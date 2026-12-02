@@ -182,6 +182,10 @@ cargo test --workspace
 cargo run -p sue -- --self-check
 ```
 
+`cargo nextest run --workspace` followed by `cargo test --workspace --doc`
+counts as `cargo test --workspace` and is many times faster (each test in
+its own process, all cores busy); CONTRIBUTING.md says how to set it up.
+
 ## Guidelines for feature code (advice, not law)
 
 - Put values people may want to tune in the rice (`sue-rice`), so they appear

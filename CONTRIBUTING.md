@@ -101,6 +101,22 @@ cargo test --workspace
 cargo run -p sue -- --self-check
 ```
 
+`cargo test` runs the tests that boot a whole Sue one at a time (they share
+the language, the fonts and the job pool inside one process), which takes
+about half an hour. [cargo-nextest](https://nexte.st) gives each test a
+process of its own, so they run side by side on every core and the same
+tests pass in a few minutes. It does not run doctests, so add them:
+
+```bash
+cargo nextest run --workspace
+cargo test --workspace --doc
+```
+
+Builds also go faster with [sccache](https://github.com/mozilla/sccache)
+as `RUSTC_WRAPPER`, which shares compiled dependencies between checkouts,
+and with the toolchain's own linker on Windows (`linker = "rust-lld.exe"`
+under `[target.x86_64-pc-windows-msvc]` in your own `.cargo/config.toml`).
+
 The CI workflow runs the same four on Windows, macOS and Linux. It also
 checks every dependency with [cargo-deny](https://github.com/EmbarkStudios/cargo-deny)
 by the rules in `deny.toml`: no known security problem, a license Sue can

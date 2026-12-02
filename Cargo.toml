@@ -160,10 +160,17 @@ opt-level = 3
 [profile.web.package.sue-core]
 opt-level = 3
 
+# Debug builds keep only line tables (file and line in a backtrace, no
+# locals): far less to write and link, which is most of a test build's
+# time. Dependencies carry no debug info at all.
+[profile.dev]
+debug = "line-tables-only"
+
 # Codecs, the GPU stack and the audio backend are far too slow unoptimized;
 # Sue's own crates stay at the default debug level for fast rebuilds.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Hand tracking cuts and scales every camera picture before its models
 # run; unoptimized, that alone would halve the Hand Scanner's speed.
@@ -197,3 +204,8 @@ opt-level = 2
 
 [profile.dev.package.sue-io]
 opt-level = 2
+
+# The app crate itself: its tests step whole frames of Sue, and at
+# level 1 they run much faster while a rebuild stays quick.
+[profile.dev.package.sue]
+opt-level = 1
