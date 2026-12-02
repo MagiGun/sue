@@ -95,11 +95,13 @@ fn quitting_asks_about_unsaved_work_in_the_dialog_host() {
     let start = Instant::now();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     // A new picture in Sue Paint, with a stroke on it: work not saved.
-    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-    assert!(
-        runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-            shell.sue_menu_pick(&["New", "Picture", "Square Post"], io, now)
-        })
+    runtime.request(
+        ShellRequest::Create {
+            applet: AppletId::new(sue_paint::ID).unwrap(),
+            key: "Square Post".to_owned(),
+        },
+        &mut NoTextures,
+        start,
     );
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     let middle = paint_middle(&runtime);
@@ -201,7 +203,7 @@ fn files_open_through_the_system_dialog_in_the_studio_or_tool_that_takes_them() 
     assert_eq!(runtime.shell.page(), Some(&paint));
     assert!(!runtime.answer_pick(&picture, &mut NoTextures, start));
 
-    // Open File (Ctrl+O on the Hub) puts a picture in Sue Paint, as a new
+    // Open File (Ctrl+O on Sue START) puts a picture in Sue Paint, as a new
     // canvas that says which file it came from.
     runtime.request(ShellRequest::Hub, &mut NoTextures, start);
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |frame| {
@@ -211,7 +213,7 @@ fn files_open_through_the_system_dialog_in_the_studio_or_tool_that_takes_them() 
             Vec::new()
         }
     });
-    assert_eq!(runtime.shell.page(), None, "on the Hub");
+    assert_eq!(runtime.shell.page(), None, "on Sue START");
     let asked = runtime.pending_pick().cloned().expect("Ctrl+O asked");
     assert_eq!((asked.requester, asked.title.as_str()), (None, "Open File"));
     let before = pictures(&runtime);
@@ -229,14 +231,12 @@ fn files_open_through_the_system_dialog_in_the_studio_or_tool_that_takes_them() 
         Some(picture.display().to_string().as_str()),
         "Sue Paint shows the file"
     );
-    // Text goes to Sue Writer.
+    // Text has no workspace while Sue Writer waits to be folded into
+    // Sue: nothing takes it over, and the workspace stays.
     let notes = root.join("notes.md");
     std::fs::write(&notes, "# Hello\n\nSome *words*.\n").unwrap();
     runtime.open_path(&notes, &mut NoTextures, start);
-    assert_eq!(
-        runtime.shell.page().map(AppletId::as_str),
-        Some(sue_writer::ID)
-    );
+    assert_eq!(runtime.shell.page(), Some(&paint));
 
     // Nothing opens an unknown file, and it does not stay behind.
     let data = root.join("data.bin");
@@ -269,7 +269,11 @@ fn studios_keep_the_keys_they_reserve() {
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
         Vec::new()
     });
-    // On the Hub, Tab opens the command palette.
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
+        Vec::new()
+    });
+    // On Sue START, Tab opens the command palette.
     frame_with(
         &mut runtime,
         &ctx,
@@ -313,48 +317,32 @@ fn studios_keep_the_keys_they_reserve() {
 }
 
 #[test]
-fn the_sue_menu_follows_the_context_and_sends_work_between_studios() {
+fn the_sue_menu_follows_the_context() {
     let (mut runtime, root) = runtime("sue-menu");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
 
     // The Sue button sits in the window's top left corner; a click
-    // opens the Sue menu.
+    // opens the Sue menu, which on Sue START holds four things.
     let button = runtime.shell.sue_button();
     assert_eq!(button.min, egui::Pos2::ZERO);
     frames(&mut runtime, &ctx, size, start, click_at(button.center()));
     assert!(runtime.shell.sue_menu_open());
-    let first = runtime.shell.sue_menu_labels(&[]);
-    for wanted in [
-        "Hub",
-        "Studios",
-        "New",
-        "File",
-        "Project",
-        "Interface",
-        "Command Palette",
-        "Settings",
-        "Quit Sue",
-    ] {
-        assert!(
-            first.iter().any(|label| label == wanted),
-            "{wanted} in {first:?}"
-        );
-    }
-    // The language and the studio Sue opens at launch are Settings'.
-    for gone in ["Language", "Layout"] {
-        assert!(
-            !first.iter().any(|label| label == gone),
-            "{gone} in {first:?}"
-        );
-    }
-    assert!(
-        !first.iter().any(|label| label.ends_with("at Launch")),
-        "{first:?}"
+    assert_eq!(
+        runtime.shell.sue_menu_labels(&[]),
+        [
+            "Command Palette",
+            "Check for Updates",
+            "Settings",
+            "Quit Sue"
+        ]
     );
-    // The palette's key stands in the key column, as Settings' does.
+    // The palette's key stands in the key column, as Settings' and
+    // Quit's do.
     assert_eq!(
         runtime.shell.sue_menu_key(&["Command Palette"]).as_deref(),
         Some("Tab")
@@ -364,56 +352,30 @@ fn the_sue_menu_follows_the_context_and_sends_work_between_studios() {
         Some("Ctrl+,")
     );
     assert_eq!(
-        runtime.shell.sue_menu_labels(&["Studios"]),
-        ["Sue Paint", "Sue Writer", "Sue VE"]
+        runtime.shell.sue_menu_key(&["Quit Sue"]).as_deref(),
+        Some("Ctrl+Q")
     );
-    // Sue ships no tool, so the menu has no empty Tools entry.
-    assert!(
-        !first.iter().any(|label| label == "Tools"),
-        "Tools in {first:?}"
-    );
-    assert_eq!(runtime.shell.sue_menu_labels(&["Tools"]), [""; 0]);
-    assert_eq!(
-        runtime.shell.sue_menu_labels(&["New"]),
-        ["Picture", "Writing", "Video"]
-    );
-    assert!(
-        runtime
-            .shell
-            .sue_menu_labels(&["File"])
-            .iter()
-            .any(|label| label == "Open File...")
-    );
+    runtime.shell.dismiss_overlays();
 
-    // New, Picture, Square Post: into Sue Paint on a new picture.
-    let picked = runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-        shell.sue_menu_pick(&["New", "Picture", "Square Post"], io, now)
-    });
-    assert!(picked);
-    assert!(!runtime.shell.sue_menu_open(), "a pick closes the menu");
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    // In the workspace: Sue START, the Interface and the four. Opening
+    // and saving are Sue Paint's own File menu's, nothing pins, and there
+    // are no studios to send to.
     let paint = AppletId::new(sue_paint::ID).unwrap();
-    assert_eq!(runtime.shell.page(), Some(&paint));
-    let picture = runtime
-        .engine
-        .world
-        .arena
-        .iter()
-        .find(|(_, entity)| sue_model::picture::is_picture(entity))
-        .map(|(_, entity)| entity.id())
-        .unwrap();
-
-    // In Sue Paint: Send To offers the others. Opening and saving are
-    // Sue Paint's own File menu's, and nothing pins.
-    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-    let send = runtime.shell.sue_menu_labels(&["Send To"]);
-    assert_eq!(
-        send,
-        ["Sue Writer", "Sue VE"],
-        "the other studios, and only them"
+    runtime.request(
+        ShellRequest::Create {
+            applet: paint.clone(),
+            key: "Square Post".to_owned(),
+        },
+        &mut NoTextures,
+        start,
     );
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert_eq!(runtime.shell.page(), Some(&paint));
+    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
     let inside = runtime.shell.sue_menu_labels(&[]);
-    for gone in ["File", "Project", "Language"] {
+    for gone in [
+        "File", "Project", "Language", "Studios", "Tools", "New", "Send To",
+    ] {
         assert!(
             !inside.iter().any(|label| label == gone),
             "{gone} in {inside:?}"
@@ -423,64 +385,22 @@ fn the_sue_menu_follows_the_context_and_sends_work_between_studios() {
         !inside.iter().any(|label| label.ends_with("at Launch")),
         "{inside:?}"
     );
-    for kept in [
-        "Hub",
-        "Studios",
-        "New",
-        "Interface",
-        "Command Palette",
-        "Settings",
-    ] {
+    assert_eq!(inside.first().map(String::as_str), Some("Sue START"));
+    for kept in ["Interface", "Command Palette", "Settings", "Quit Sue"] {
         assert!(
             inside.iter().any(|label| label == kept),
             "{kept} in {inside:?}"
         );
     }
-
-    // The picture goes to Sue Writer by its id: no file is written.
-    let files_before =
-        std::fs::read_dir(&runtime.engine.catalog.folders["home"]).map_or(0, Iterator::count);
-    let sent = runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-        shell.sue_menu_pick(&["Send To", "Sue Writer"], io, now)
-    });
-    assert!(sent);
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let writer = AppletId::new(sue_writer::ID).unwrap();
-    assert_eq!(runtime.shell.page(), Some(&writer));
-    assert_eq!(
-        std::fs::read_dir(&runtime.engine.catalog.folders["home"]).map_or(0, Iterator::count),
-        files_before,
-        "sending work exports nothing"
-    );
-
-    // Open In goes back to Sue Paint on the very same picture; the Hub
-    // item goes home.
-    runtime.request(
-        ShellRequest::OpenIn {
-            entity: picture,
-            applet: paint.clone(),
-        },
-        &mut NoTextures,
-        start,
-    );
-    assert_eq!(runtime.shell.page(), Some(&paint));
-    assert_eq!(
-        runtime
-            .applets
-            .get(&paint)
-            .and_then(|applet| applet.focus()),
-        Some(picture)
-    );
-    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
     let home_picked = runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-        shell.sue_menu_pick(&["Hub"], io, now)
+        shell.sue_menu_pick(&["Sue START"], io, now)
     });
     assert!(home_picked && runtime.shell.hub_open());
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn the_sue_menus_interface_switches_the_hub_and_sue_paint_and_stays() {
+fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
     let (host, root) = temp_host("layout");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
@@ -498,10 +418,13 @@ fn the_sue_menus_interface_switches_the_hub_and_sue_paint_and_stays() {
         frames(runtime, &ctx, size, start, |_| Vec::new());
     };
 
-    // Phone: the Hub and Sue Paint draw the phone layout, with the
-    // phone's taller bar, in the same window.
+    // Phone (picked in the workspace, where the Interface is): Sue START
+    // and Sue Paint draw the phone layout, with the phone's taller bar,
+    // in the same window.
     pick(&mut runtime, "Phone");
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(runtime.shell.hub_open());
     assert!(runtime.shell.page_rect().top() > desktop_top);
     assert_eq!(runtime.shell.page_rect().width(), size.x);
@@ -580,6 +503,9 @@ fn the_sue_menu_speaks_sues_language_and_a_tool_can_keep_its_own() {
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    // On Sue START, Sue's own history is the one in front.
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
 
     // Headless runs start in English. The language is chosen in
     // Settings, as an undoable rice edit, and the Sue menu speaks it.
@@ -607,9 +533,9 @@ fn the_sue_menu_speaks_sues_language_and_a_tool_can_keep_its_own() {
     assert!(labels.contains(&settings), "{labels:?}");
     runtime.shell.dismiss_overlays();
 
-    // Sue Writer set apart in Spanish: what it says is Spanish, while
+    // Sue Paint set apart in Spanish: what it says is Spanish, while
     // Sue's own menu stays Japanese.
-    let writer = AppletId::new(sue_writer::ID).unwrap();
+    let writer = AppletId::new(sue_paint::ID).unwrap();
     runtime
         .engine
         .world

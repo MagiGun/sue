@@ -39,8 +39,8 @@ pub(super) fn sue_menu_in_paint(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// 12 and 13. Back to the Hub, then into Sue Paint again: the page comes
-/// in over the Hub and its palettes slide in.
+/// 12 and 13. Back to Sue START, then into Sue Paint again: the page
+/// comes in over Sue START and its palettes slide in.
 pub(super) fn entering(tour: &mut Tour<'_>) -> Result<(), String> {
     to_the_hub(tour);
     tour.settle();
@@ -81,15 +81,17 @@ fn layout(tour: &mut Tour<'_>, path: &[&str]) {
     tour.sue_menu_pick(path);
 }
 
-/// 19f to 19k. The Sue menu's Interface in a computer's window: the phone
+/// 19f to 19k. The Sue menu's Interface (in the workspace) in a computer's window: the phone
 /// layout filling it and phone shaped, the tablet layout, and back.
 pub(super) fn layouts(tour: &mut Tour<'_>) -> Result<(), String> {
-    to_the_hub(tour);
+    // The Interface menu is the workspace's: Sue START keeps four items.
+    open_paint(tour);
     click_the_sue_button(tour);
     tour.shoot("19f-sue-menu-layout")?;
     tour.runtime.shell.dismiss_overlays();
     layout(tour, &["Interface", "Phone"]);
-    tour.shoot("19g-desktop-as-phone-hub")?;
+    to_the_hub(tour);
+    tour.shoot("19g-desktop-as-phone-start")?;
     open_paint(tour);
     tour.shoot("19h-desktop-as-phone-sue-paint")?;
     layout(tour, &["Interface", "Phone Shaped"]);
@@ -98,7 +100,7 @@ pub(super) fn layouts(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("19j-desktop-as-tablet-sue-paint")?;
     layout(tour, &["Interface", "Automatic (Desktop)"]);
     to_the_hub(tour);
-    tour.shoot("19k-desktop-again-hub")?;
+    tour.shoot("19k-desktop-again-start")?;
     tour.set(sue_wm::PHONE_FRAME_KEY, RiceValue::Bool(false));
     Ok(())
 }

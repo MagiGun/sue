@@ -315,11 +315,13 @@ fn the_sue_menu_answers_the_keyboard() {
     let button = runtime.shell.sue_button();
     frames(&mut runtime, &ctx, size, start, click_at(button.center()));
     assert!(runtime.shell.sue_menu_open());
-    let studios = runtime.shell.sue_menu_labels(&["Studios"]);
-    assert!(!studios.is_empty(), "Studios lists the studios");
+    // Sue opened in the workspace (nothing recent): its Sue menu has
+    // the Interface submenu.
+    let studios = runtime.shell.sue_menu_labels(&["Interface"]);
+    assert!(!studios.is_empty(), "Interface lists the layouts");
 
-    // Typing finds Studios, Right opens it on its first row.
-    for letter in ["s", "t", "u"] {
+    // Typing finds Interface, Right opens it on its first row.
+    for letter in ["i", "n", "t"] {
         shown(&mut runtime, &ctx, size, &mut now, vec![typed(letter)]);
     }
     shown(
@@ -333,10 +335,10 @@ fn the_sue_menu_answers_the_keyboard() {
     for _ in 0..3 {
         texts = shown(&mut runtime, &ctx, size, &mut now, Vec::new());
     }
-    // The Hub shows the studios too: the nested menu's rows are the
-    // ones at the right of the row that opened it.
-    let row = rect_in(&texts, "Studios").unwrap();
-    let nested = beside(&texts, &studios[0], row).expect("Studios is open");
+    // The nested menu's rows are the ones at the right of the row that
+    // opened it.
+    let row = rect_in(&texts, "Interface").unwrap();
+    let nested = beside(&texts, &studios[0], row).expect("Interface is open");
     assert!(nested.top() < row.bottom(), "{nested:?} beside {row:?}");
 
     // Left leaves it; Left again has no menu beside to go to.
@@ -358,8 +360,11 @@ fn the_sue_menu_answers_the_keyboard() {
         texts = shown(&mut runtime, &ctx, size, &mut now, Vec::new());
     }
     assert!(runtime.shell.sue_menu_open());
-    assert!(beside(&texts, &studios[0], row).is_none(), "Studios closed");
-    assert!(has(&texts, "Studios"));
+    assert!(
+        beside(&texts, &studios[0], row).is_none(),
+        "Interface closed"
+    );
+    assert!(has(&texts, "Interface"));
 
     // Escape closes the Sue menu.
     shown(

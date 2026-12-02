@@ -155,8 +155,10 @@ pub(super) fn desktop(tour: &mut Tour<'_>) -> Result<(), String> {
     // File, Preferences in Sue Paint opens this page.
     tour.request(ShellRequest::OpenSettings(Some(sue_paint::ID.to_owned())));
     tour.shoot("04d-settings-sue-paint")?;
-    tour.request(ShellRequest::OpenSettings(Some(sue_writer::ID.to_owned())));
-    tour.shoot("04e-settings-sue-writer")?;
+    if crate::applets::FOLDED_STUDIOS {
+        tour.request(ShellRequest::OpenSettings(Some(sue_writer::ID.to_owned())));
+        tour.shoot("04e-settings-sue-writer")?;
+    }
     // Keyboard Shortcuts: Sue Paint's Tools, with R given to Bigger Brush
     // as well, so both rows are marked.
     let both: sue_rice::Keybinds = "] or R".parse().map_err(|error| format!("{error}"))?;

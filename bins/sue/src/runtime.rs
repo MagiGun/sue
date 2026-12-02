@@ -345,8 +345,8 @@ impl Runtime {
         self
     }
 
-    /// The files of late and the work Sue kept (tests).
-    #[cfg(test)]
+    /// The files of late and the work Sue kept (tests and the
+    /// self-check).
     #[must_use]
     pub fn work(&self) -> &WorkList {
         &self.work
@@ -482,7 +482,7 @@ impl Runtime {
             self.next_tick = Some(self.next_tick.map_or(now, |due| due.min(now)));
         }
         self.refresh_rice();
-        // The Hub's lists are read again each time it opens.
+        // Sue START's list is read again each time it opens.
         let hub = self.shell.hub_open();
         if hub && !self.hub_was_open {
             self.work.refresh();

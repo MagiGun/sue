@@ -58,7 +58,6 @@ fn a_view_gets_a_window_of_its_own_and_closes_alone() {
     // Sue goes on: the main window still draws and Sue does not quit.
     frame(&mut runtime, &mut host, now);
     assert!(!runtime.wants_exit());
-    assert!(runtime.shell.hub_open());
 }
 
 #[test]

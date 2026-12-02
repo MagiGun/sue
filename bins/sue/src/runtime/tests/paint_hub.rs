@@ -1,8 +1,8 @@
 //! Sue Paint without its launcher (owner note 11, D8): with no canvas it
 //! shows its menus, palettes and an empty canvas area with New and Open;
-//! File, Back to the Hub and a phone's back button go to the Hub; its
-//! materials are the Hub's Materials place; and what the launcher's
-//! popups held lives in the Help menu, Settings and the places' menus.
+//! File, Back to Sue START and a phone's back button go to Sue START;
+//! and what the launcher's popups held lives in the Help menu and
+//! Settings.
 
 use super::*;
 
@@ -20,18 +20,6 @@ fn go(paint: &mut PaintDriver, target: &str) -> bool {
         .is_some_and(|applet| applet.navigate(target))
 }
 
-/// The Hub's Materials place, shown.
-fn to_materials(paint: &mut PaintDriver) {
-    paint.runtime.request(
-        ShellRequest::HubPlace("materials".to_owned()),
-        &mut NoTextures,
-        paint.now,
-    );
-    paint.settle(80);
-    assert!(paint.runtime.shell.hub_open(), "{:?}", paint.texts);
-    assert_eq!(paint.runtime.shell.hub_place(), Some("materials"));
-}
-
 /// The pictures in the arena.
 fn pictures(paint: &PaintDriver) -> usize {
     paint
@@ -44,33 +32,6 @@ fn pictures(paint: &PaintDriver) -> usize {
         .count()
 }
 
-/// The names of the entities in the arena.
-fn layer_names(paint: &PaintDriver) -> Vec<String> {
-    paint
-        .runtime
-        .engine
-        .world
-        .arena
-        .iter()
-        .map(|(_, entity)| entity.name().to_owned())
-        .collect()
-}
-
-/// Every entity in the arena, ids and content, in id order: what undo
-/// and redo must give back exactly (rule 7).
-fn entities(paint: &PaintDriver) -> Vec<sue_core::Entity> {
-    let mut all: Vec<sue_core::Entity> = paint
-        .runtime
-        .engine
-        .world
-        .arena
-        .iter()
-        .map(|(_, entity)| entity.clone())
-        .collect();
-    all.sort_by_key(sue_core::Entity::id);
-    all
-}
-
 /// The text of Sue's notice, if one shows.
 fn notice(paint: &PaintDriver) -> String {
     paint
@@ -79,24 +40,6 @@ fn notice(paint: &PaintDriver) -> String {
         .message()
         .map(|(text, _)| text.to_owned())
         .unwrap_or_default()
-}
-
-/// A right click in the middle of `text`; what the frames after draw.
-fn right_click_text(paint: &mut PaintDriver, text: &str) {
-    let at = paint
-        .rect_of(text)
-        .unwrap_or_else(|| panic!("{text:?} is on screen: {:?}", paint.texts))
-        .center();
-    let press = |pressed| egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Secondary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    paint.step(vec![egui::Event::PointerMoved(at)]);
-    paint.step(vec![press(true)]);
-    paint.step(vec![press(false)]);
-    paint.settle(6);
 }
 
 /// Tutorial step B1: closing the last canvas leaves Sue Paint's
@@ -167,15 +110,15 @@ fn closing_the_last_canvas_leaves_the_palettes_menus_and_new_and_open() {
     assert_eq!(pictures(&paint), 1, "the picture is closed, not deleted");
 }
 
-/// File, Back to the Hub (and the palette's entry, under the name
-/// shortcuts saved for the launcher's Start Page) go to the Hub; the
+/// File, Back to Sue START (and the palette's entry, under the name
+/// shortcuts saved for the launcher's Start Page) go to Sue START; the
 /// launcher's routes are gone.
 #[test]
 fn back_to_the_hub_replaces_the_start_page_and_its_routes_are_gone() {
     let mut paint = PaintDriver::new("paint-back-to-hub");
     paint.command("file.start_page");
     paint.settle(80);
-    assert!(paint.runtime.shell.page().is_none(), "the Hub shows");
+    assert!(paint.runtime.shell.page().is_none(), "Sue START shows");
     assert!(
         paint
             .runtime
@@ -193,7 +136,7 @@ fn back_to_the_hub_replaces_the_start_page_and_its_routes_are_gone() {
     }
     paint.settle(4);
     assert!(
-        paint.rect_of("Sue Paint: Back to the Hub").is_some(),
+        paint.rect_of("Sue Paint: Back to Sue START").is_some(),
         "{:?}",
         paint.texts
     );
@@ -215,7 +158,7 @@ fn back_to_the_hub_replaces_the_start_page_and_its_routes_are_gone() {
 
 /// On a phone, Sue Paint with no canvas shows its canvas area with New
 /// and Open; New opens the New canvas page, and the back button goes to
-/// the Hub, whose tab bar has the Materials place.
+/// Sue START.
 #[test]
 fn on_a_phone_new_opens_the_new_canvas_page_and_back_opens_the_hub() {
     let (mut runtime, root) = runtime("paint-phone-flow");
@@ -281,7 +224,7 @@ fn on_a_phone_new_opens_the_new_canvas_page_and_back_opens_the_hub() {
     assert!(find(&texts, "New canvas").is_some(), "{texts:?}");
     assert!(find(&texts, "Advanced Settings").is_some());
     assert!(!runtime.applets.captures_keys(), "no dialog on a phone");
-    // The phone's back button runs Back to the Hub.
+    // The phone's back button runs Back to Sue START.
     runtime
         .applets
         .get_mut(&paint_id())
@@ -298,196 +241,11 @@ fn on_a_phone_new_opens_the_new_canvas_page_and_back_opens_the_hub() {
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(
         runtime.shell.hub_open(),
-        "the Hub shows: {:?} {:?}",
+        "Sue START shows: {:?} {:?}",
         runtime.shell.page(),
         runtime.shell.message()
     );
-    let materials = runtime
-        .shell
-        .hub_buttons()
-        .iter()
-        .find(|(button, _)| *button == sue_wm::HubButton::Place("materials".to_owned()))
-        .map(|(_, rect)| *rect)
-        .expect("the Materials place in the tab bar");
-    assert!(materials.bottom() > size.y - 2.0, "{materials:?}");
-    frames(
-        &mut runtime,
-        &ctx,
-        size,
-        start,
-        click_at(materials.center()),
-    );
-    assert_eq!(runtime.shell.hub_place(), Some("materials"));
-    for _ in 0..6 {
-        texts = draw(&mut runtime, Vec::new());
-    }
-    assert!(find(&texts, "Search materials").is_some(), "{texts:?}");
-    // The kinds are a row of chips on a phone.
-    assert!(find(&texts, "All").is_some(), "{texts:?}");
-    assert!(find(&texts, "All materials").is_none());
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// The Materials place lists Sue Paint's materials, and its menu finds
-/// them again, draws their pictures again, shows and moves their folder
-/// (what the launcher's Settings and Maintenance popups did).
-#[test]
-fn the_materials_place_and_its_menu_find_redraw_show_and_move_them() {
-    let mut paint = PaintDriver::new("paint-materials-place");
-    to_materials(&mut paint);
-    for text in [
-        "Materials",
-        "All materials",
-        "Favorite",
-        "Recently used",
-        "Sue Paint's own",
-        "Added by you",
-        "Add a material",
-    ] {
-        assert!(paint.rect_of(text).is_some(), "{text}: {:?}", paint.texts);
-    }
-    let menu = |paint: &mut PaintDriver, entry: &str| {
-        assert!(go(paint, "materials/menu"));
-        paint.settle(6);
-        paint.click_text(entry);
-        paint.settle(6);
-    };
-    menu(&mut paint, "Find Materials Again");
-    assert_eq!(notice(&paint), "The materials were looked through again");
-    menu(&mut paint, "Rebuild Thumbnails");
-    assert_eq!(
-        notice(&paint),
-        "The pictures of the materials are drawn again"
-    );
-    menu(&mut paint, "Show Materials Folder");
-    assert!(notice(&paint).contains("materials"), "{}", notice(&paint));
-
-    // Another location, picked with the system's folder dialog.
-    menu(&mut paint, "Choose Location of Materials...");
-    let pick = paint.runtime.pending_pick().expect("a folder is asked for");
-    assert_eq!(pick.purpose, "materials-location");
-    let elsewhere = paint.root.join("my materials");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    assert!(
-        paint
-            .runtime
-            .answer_pick(&elsewhere, &mut NoTextures, paint.now)
-    );
-    paint.settle(6);
-    let location = |paint: &PaintDriver| {
-        paint
-            .runtime
-            .engine
-            .world
-            .rice
-            .get_str("sue_paint.materials_dir")
-            .unwrap_or("")
-            .to_owned()
-    };
-    assert_eq!(location(&paint), elsewhere.display().to_string());
-    // And back to Sue Paint's own folder.
-    menu(&mut paint, "Use Sue Paint's Own Folder");
-    assert_eq!(location(&paint), "");
-}
-
-/// A picture added in the Materials place is copied into the materials
-/// folder and listed; a click on it while a canvas is open goes to the
-/// canvas and pastes it there as a layer, one undo step; its popup
-/// deletes it in two clicks.
-#[test]
-fn a_material_added_in_the_hub_is_listed_pasted_on_the_canvas_and_deleted() {
-    let mut paint = PaintDriver::new("paint-materials-add");
-    std::fs::create_dir_all(&paint.root).unwrap();
-    let picture = paint.root.join("Starfish.png");
-    let pixels = vec![200_u8; 16 * 12 * 4];
-    std::fs::write(&picture, sue_io::encode_png_rgba(16, 12, &pixels).unwrap()).unwrap();
-    to_materials(&mut paint);
-    paint.click_text("Add a material");
-    let pick = paint
-        .runtime
-        .pending_pick()
-        .expect("a picture is asked for");
-    assert_eq!(pick.purpose, "material-add");
-    assert!(
-        paint
-            .runtime
-            .answer_pick(&picture, &mut NoTextures, paint.now)
-    );
-    // The copy runs in the background, into the materials folder; the
-    // place lists it once done.
-    let begun = Instant::now();
-    while paint.rect_of("Starfish").is_none() {
-        assert!(
-            begun.elapsed().as_secs() < 30,
-            "the copy is listed: {:?}",
-            paint.texts
-        );
-        std::thread::sleep(Duration::from_millis(10));
-        // What the runtime's tick does between frames.
-        paint.runtime.transfers.poll();
-        paint.settle(2);
-    }
-
-    assert_eq!(starfish(&paint.root), 2, "a copy in the materials folder");
-    // A click with the canvas open puts it on the canvas, in Sue Paint.
-    let before = layer_names(&paint);
-    let arena_before = entities(&paint);
-    paint.click_text("Starfish");
-    paint.settle(80);
-    assert_eq!(
-        paint.runtime.shell.page().map(AppletId::as_str),
-        Some(sue_paint::ID),
-        "Sue Paint shows"
-    );
-    let after = layer_names(&paint);
-    let count = |names: &[String]| names.iter().filter(|name| *name == "Starfish").count();
-    assert_eq!(count(&after), count(&before) + 1, "{after:?}");
-    let arena_after = entities(&paint);
-    // One undo step on the canvas's own history gives back the arena as
-    // it was, ids included; redo the arena with the paste.
-    paint.command("edit.undo");
-    paint.settle(4);
-    assert!(entities(&paint) == arena_before, "undo restores the arena");
-    paint.command("edit.redo");
-    paint.settle(4);
-    assert!(entities(&paint) == arena_after, "redo restores the paste");
-
-    // Its popup: Delete, then Really delete.
-    to_materials(&mut paint);
-    right_click_text(&mut paint, "Starfish");
-    paint.click_text("Details");
-    paint.settle(6);
-    assert!(paint.rect_of("Kind").is_some(), "{:?}", paint.texts);
-    paint.click_text("Delete the chosen materials");
-    paint.click_text("Really delete the chosen materials");
-    paint.settle(10);
-    assert!(paint.rect_of("Starfish").is_none(), "{:?}", paint.texts);
-    assert_eq!(starfish(&paint.root), 1, "only the picture it came from");
-}
-
-/// How many files under `dir` are called Starfish.
-fn starfish(dir: &std::path::Path) -> usize {
-    walk(dir)
-        .iter()
-        .filter(|name| name.starts_with("Starfish"))
-        .count()
-}
-
-/// Every file name under `dir`.
-fn walk(dir: &std::path::Path) -> Vec<String> {
-    let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            found.extend(walk(&path));
-        } else {
-            found.push(entry.file_name().to_string_lossy().into_owned());
-        }
-    }
-    found
 }
 
 /// What the launcher's Help popup held is in Sue Paint's Help menu: the
