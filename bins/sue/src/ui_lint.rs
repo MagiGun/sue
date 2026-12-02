@@ -161,7 +161,7 @@ const AREAS: [Area; 12] = [
     },
     Area {
         folder: "crates/sue-wm/src/shell",
-        baseline: Counts::new([0, 1, 9, 0, 16, 0, 2]),
+        baseline: Counts::new([0, 1, 9, 0, 13, 0, 2]),
     },
     // Phase 4's touch modes (P4-10), each a file of its own, held at
     // zero from the start.
