@@ -174,7 +174,7 @@ fn sue_paint_menus_answer_the_keyboard() {
     assert!(paint.rect_of("Save As...").is_none(), "Enter closed File");
     assert!(
         paint.runtime.shell.page().is_none(),
-        "Enter ran Back to the Hub: {:?}",
+        "Enter ran Back to Sue START: {:?}",
         paint.texts
     );
 }

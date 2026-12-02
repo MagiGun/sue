@@ -1664,7 +1664,9 @@ mod tests {
         let mut subject = Subject { host, runtime };
         let report = run(&mut subject);
         assert!(report.passed(), "{report}");
-        assert_eq!(report.checks.len(), 11);
+        // Sue Writer's and Sue VE's checks run only while they are registered.
+        let folded = if crate::applets::FOLDED_STUDIOS { 2 } else { 0 };
+        assert_eq!(report.checks.len(), 9 + folded);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
