@@ -7,9 +7,10 @@ musicians, filmmakers, makers and coders. It has no technical jargon. When a ter
 needs explaining, it is explained the first time it appears.
 
 > **Where things stand:** This guide describes the experience Sue is built for.
-> Sue already opens its own window on the Hub, where you pick a studio.
-> You can paint in Sue Paint, where any picture file opens as a canvas, and
-> write and publish in Sue Writer. Everything you change can be undone, and
+> Sue already opens its own window on Sue START, the list of your recent
+> projects (or straight in the workspace when there are none). You can
+> paint in Sue Paint, where any picture file opens as a canvas; writing
+> and video editing are disabled for now, to be folded into Sue. Everything you change can be undone, and
 > `Ctrl+S` saves everything you made as one project file. The big studios
 > (music, video, 3D) are added in the releases that follow. Sue reads your
 > `.suerice` file when it starts (or when you press Reload in Settings), so
@@ -19,23 +20,21 @@ needs explaining, it is explained the first time it appears.
 
 ## What Sue is
 
-Sue is **one small app that can become many apps**.
+Sue is **one application with different layouts**: a Blender for
+drawing in the spirit of Clip Studio Paint, for writing and for editing,
+before 3D. There are no separate studios any more. For now the one
+workspace is Sue Paint's (draw, paint, ink comics and animate); writing and
+video editing will be folded into the same Sue as layouts of their own.
 
-One click turns Sue into a full **studio**:
-
-| Studio | What you do there |
+| Part | What you do there |
 | --- | --- |
-| Sue Paint | Draw, paint, ink comics and animate |
-| Sue Writer | Write and lay out letters, reports, novels and scripts |
-| Music studio (DAW) | Record, arrange and mix songs (planned) |
-| Video editor | Cut, color and caption videos (planned) |
-| CAD / 3D modeler | Design parts and build 3D scenes (planned) |
-| Code editor (IDE) | Write and run programs (planned) |
-| Game engine | Build and play games (planned) |
+| The workspace (Sue Paint) | Draw, paint, ink comics and animate |
+| Writing (Sue Writer) | Disabled for now, to be folded into Sue |
+| Video editing (Sue VE) | Disabled for now, to be folded into Sue |
+| Music, CAD and 3D, code, games | Planned |
 
-Every studio works on **the same files at the same time**. A picture you
-paint in Sue Paint is the very picture you put in a chapter in Sue Writer.
-Nothing is exported, imported or converted between them.
+Everything works on **the same files at the same time**: nothing is
+exported, imported or converted between the parts of Sue.
 
 ---
 
@@ -52,132 +51,89 @@ Folder**. New notices stack under the older ones. Out of the box Sue is black,
 white and grays only, so your own pictures and words are the only color you
 see (you can color it yourself in Settings).
 
-Notices stay few: at most three show at once (one on a phone, just above
-the tab bar), and older ones fold behind them, as card edges with a small
+Notices stay few: at most three show at once (one on a phone), and older ones fold behind them, as card edges with a small
 **2 more** button that unfolds them (and **Show fewer** folds them again).
 A folded notice keeps its own time, so old news leaves by itself. A
 notice never covers a dialog: while one is open the notices wait under it
-with their clock stopped, and come back when it closes. On the Hub the
-page leaves room at its end, so you can always scroll past them.
+with their clock stopped, and come back when it closes. On Sue START
+the page leaves room at its end, so you can always scroll past them.
 
 ```text
 ┌──────┬────────────────────────────────────────────────────────────┐
-│ Sue  │ File  Edit  Layer  ...   (the menus of what is open)       │
+│ Sue  │                                                            │
 ├──────┴────────────────────────────────────────────────────────────┤
-│  Studios                                                          │
-│  ┌──────────────┐ ┌──────────────┐                                │
-│  │ Sue Paint    │ │ Sue Writer   │                                │
-│  │          [⚲] │ │          [⚲] │                                │
-│  └──────────────┘ └──────────────┘                                │
-│  Recent            Saved Projects     Unsaved Work                │
-│  ┌──────────────┐  ┌──────────────┐   ┌──────────────────────┐    │
-│  │ album  Proj. │  │ album        │   │ Novel   [Recover]    │    │
-│  └──────────────┘  └──────────────┘   └──────────────────────┘    │
+│  Sue START                                                        │
+│  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐               │
+│  │  (picture)   │ │  (picture)   │ │   (greyed)   │               │
+│  │ album     [x]│ │ photo     [x]│ │ old     [x]  │               │
+│  │ 5 min ago    │ │ yesterday    │ │ File not...  │               │
+│  └──────────────┘ └──────────────┘ └──────────────┘               │
 ├───────────────────────────────────────────────────────────────────┤
-│ Hub                                    0 entities  Undo 0  Idle   │
+│ Sue START                              0 entities  Undo 0  Idle   │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
-### The Hub
+### Sue START
 
-Sue opens on the **Hub**, your workspace. Down its left side runs a rail
-of places: **Home**, **Files**, and any place a studio adds (Sue Paint's
-materials). On a phone, or whenever the window is narrow, the rail becomes a
-tab bar along the bottom.
+**Sue START** is the page Sue opens on when you have work to go back to.
+It shows your **recent projects**, newest first, as cards with their
+pictures, and nothing else. Click a card to open it where it belongs.
 
-**Home** greets you with **New** (a menu of everything every studio can
-make, by kind) and **Open** (your computer's open dialog), then:
+- A project whose file is gone (moved, renamed or deleted) stays on the
+  list **greyed out**, with **File not found** under its name. It cannot be
+  opened.
+- Every card has an **x** at the end of its name: **Remove from the list**.
+  It goes at once, with no question. Only the list forgets it: the file
+  itself is never touched.
+- Work Sue kept for you that was never saved (Sue keeps it a minute after
+  you change it, and again when you quit, so a crash loses nothing) shows
+  among the cards too, as **Not saved**. Click it to bring it back.
+- With nothing on the list, Sue START says so in one line.
 
-- **Studios**: a card for each studio (Sue Paint, Sue Writer) with its icon
-  and what it is for. Click one to go there: it comes in over the Hub, and a
-  studio slides its panels in from the edges. New studios and tools appear
-  here by themselves as they are added.
-- **Jump Back In**: your newest work as cards with pictures, one click from
-  open, and **All Files** to see everything. It shows only once there is
-  work, so a first run is not a page of empty boxes.
-- **Start Something New** (while there is nothing to jump back into): a
-  row per studio of its kinds of work (Illustration, Print A4, Blank
-  Document, Letter and more). One click makes the file and opens its
-  studio; **New** has every kind.
-- **Your Work**: buttons that open Files already sorted: **Recent**,
-  **Projects**, **Unsaved Work**, **Favorites**, each with how many it
-  holds, and **Folder**, which opens Sue's own folder in your file manager
-  where your system has one. Unsaved Work is outlined while there is work
-  to recover, so you notice it.
-- **Good to Know** (on a first run, under Your Work): **Find Any
-  Command** opens the command search and names its key, **Open Your
-  Files** reminds you that files dropped on Sue open where they belong
-  (and opens the open dialog), and **Make Sue Yours** opens Settings for
-  themes, icon packs, layouts and keys.
+**How you make and open files.** Sue START has no New or Open buttons on
+purpose. When there is nothing recent, Sue does not open on an empty Sue
+START at all: it opens straight into the workspace, whose empty page
+("No canvas is open") offers **New** and **Open**. The workspace's File
+menu has New, Open and Open Recent as always. On Sue START itself,
+`Ctrl+N` still makes a new file (it goes into the workspace and asks for
+the canvas) and `Ctrl+O` still opens one, and the command palette (`Tab`)
+finds everything.
 
-At the top right of every studio card is a round **pin** (it shows when you
-point at the card). Pin the studio or tool you use most and Sue opens
-straight into it from then on, with no stop at the Hub. Only one can be
-pinned: pinning another moves the pin, and clicking the pinned one again
-takes it away. `Ctrl+Z` undoes a pin like any other change, and you can
-also choose it under Settings, General, Startup.
+The Sue menu goes back to Sue START from the workspace. In Settings,
+General, **Open At Launch** can send Sue straight into the workspace
+every time instead; `Ctrl+Z` undoes that like any other change.
 
-**Files** shows the work of every studio as cards with pictures (or as a
-list): the files and projects you opened or saved lately, and the work Sue
-kept for you. Search it, narrow it by studio and by type, sort it by date or
-name, mark favorites and sort work under labels of your own. A card's
-`>` says what it is, where it is, and offers Show in Folder and Remove from
-List (the file itself stays). Sue keeps whatever you have not saved a
-minute after you change it, and again when you quit, so a crash or a quick
-Quit loses nothing; that kept work has **Recover** on its card (or click
-the card), which brings it back in the studio it was made in, and
-**Discard**, which asks once more and then throws it away. The `...` menu
-of Files rebuilds the thumbnails, forgets files that are gone, and clears
-the transfers that are done.
-
-Click a file or project to open it where it belongs: a project opens in the
-studio it was saved from. Opening a project while you have unsaved work
-does not lose that work: it goes to Unsaved Work. Files that are gone drop
-off the list by themselves.
-
-Over the Hub the top bar holds a **search field** (click it, or press
-`Tab`, to find any command, setting or studio) and, at its right,
-**Transfers** (what Sue opened, saved and copied in this run) and
-**Settings**. The arrow keys walk the Hub's places, buttons and cards, and
-`Enter` uses the one in focus.
+The arrow keys walk the cards, and `Enter` opens the one in focus.
 
 ### The Sue button and its menu
 
 At the very top left of the window, always in the same place, is the **Sue**
 button (Sue's silhouette). Right after it come the menus of whatever is open:
-Sue Paint's File, Edit, Story and the rest, or Sue Writer's, or a tool's. On
-the Hub the bar holds the search field and the Transfers and Settings
-buttons.
+Sue Paint's File, Edit, Story and the rest. On Sue START the bar holds only
+the Sue button.
 
-The Sue button opens the **Sue menu**, for Sue as a whole:
+On Sue START the button opens the **Sue menu** with exactly four things:
 
-- **Hub**: back to the Hub;
-- **Studios** and **Tools**: go straight to any of them;
-- **New**: a new picture (Illustration, Print A4, Full HD, Square Post,
-  Sprite or a custom size) or a new writing project (a blank document, a
-  novel, a short story, a screenplay and more), opened right where it
-  belongs;
-- **File**: Open File (`Ctrl+O`) and Open Recent, the Hub's recent files;
-- **Project**: open, save and save as;
-- **Send To**: the thing you are working on, into another studio or tool,
-  with no exporting and importing. A picture in Sue Paint goes into the
-  text in Sue Writer. Studios that come later appear here by themselves;
+- **Command Palette** (`Tab`), **Check for Updates**, **Settings**
+  (`Ctrl+,`) and **Quit Sue** (`Ctrl+Q`; on a computer: phones and tablets
+  leave Sue as they leave any app, so their menus and command palette have
+  no Quit).
+
+In the workspace the Sue menu also has:
+
+- **Sue START**: back to Sue START;
+- what the workspace adds to it;
 - **Interface**: Automatic (what your device is), Desktop, Tablet or Phone,
   for the whole of Sue at once. On a computer, Tablet and Phone show the
   same buttons, bars and sheets as on a tablet or phone, in your window;
   **Phone Shaped** keeps the phone layout to a phone-wide column in the
   middle. Phones and tablets switch between their two layouts. It works in
-  the browser too, and Sue remembers it;
-- **Command Palette** (its key stands beside it, as Settings' and Quit
-  Sue's do; where the studio you are in keeps that key for itself, none
-  is shown), **Check for Updates**, Settings and Quit Sue (on a computer:
-  phones and tablets leave Sue as they leave any app, so their menus and
-  command palette have no Quit).
+  the browser too, and Sue remembers it.
 
-Inside a studio, File and Project are not in the Sue menu: the studio's own
-File menu opens and saves. The language Sue speaks and what Sue opens at
-launch are chosen in Settings (General, and Language); the Hub's pin and the
-command palette pin too.
+Where the workspace keeps a key for itself, the menu shows none beside
+that item. Files and projects are the workspace's own File menu's. The
+language Sue speaks and what Sue opens at launch are chosen in Settings
+(General, and Language); the command palette pins too.
 
 When you quit with work not saved, Sue asks about each piece in a dialog:
 **Save** (or `Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which
@@ -252,9 +208,8 @@ the folder it went to. Click that message to see the file, selected, in your
 system's file manager.
 
 Every file you open and every project or picture you save goes first in
-Sue's one list of recent files: the Hub's Recent, the Sue menu's File, Open
-Recent, and Sue Paint's File, Open Recent (its pictures) all show the same
-list.
+Sue's one list of recent files: Sue START and Sue Paint's File, Open
+Recent (its pictures) show the same list.
 
 **On a phone or tablet** the system's own picker slides over Sue: on Android
 the Files picker, which also reaches Google Drive and other apps' storage,
@@ -267,7 +222,7 @@ file Sue makes in it lands there (Android lets you choose any folder but
 the top of Download). iPhone and iPad save
 first and then ask where in Files the file goes, each time you save; a
 folder you choose there is written to directly. Wherever Sue names such a
-file (the status bar's "Saved", the Hub's recent work), it names what
+file (the status bar's "Saved", Sue START's recent projects), it names what
 you chose, such as "Picture.png in Download", with its folder where the
 system says it. A phone has no file manager for Sue to show files in, so
 those messages are not clickable there, and Show in Folder is left
@@ -291,8 +246,8 @@ to select, double-click a word, `Ctrl+A` to select all, `Ctrl+C`, `Ctrl+X` and
 Each document keeps its own history, as in Clip Studio Paint: undo in one
 canvas of Sue Paint (or one story's pages) takes back only that canvas's
 steps, never another's, and each studio and tool keeps its own for each file
-it works on. Sue's own changes (Settings, the Hub's pin, the language) have
-their own history too, undone from the Hub. Sue Paint's Edit, Clear work
+it works on. Sue's own changes (Settings, Open At Launch, the language) have
+their own history too, undone from Sue START. Sue Paint's Edit, Clear work
 history, History forgets the steps of the canvas in front.
 
 ### Settings
@@ -330,10 +285,11 @@ the left, as wide as the tablet upright and as tall as it on its side. On a
 computer it is a window that grows with yours up to a comfortable size and
 shrinks into a small one.
 
-Under General, **Open At Launch** is the Hub's pin: the Hub, or the studio or
-tool Sue opens straight into. **Recent Files on the Hub** says how many the
-Hub's Recent list shows (0 hides it), and **Autosave Every** how soon after a
-change Sue keeps unsaved work for the Hub's Unsaved Work (0 turns it off). Under Display & Graphics, **Performance
+Under General, **Open At Launch** is Sue START (Sue opens there when you
+have recent projects, else in the workspace) or the workspace every time.
+**Recent Files on Sue START** says how many Sue START lists (0 hides
+them), and **Autosave Every** how soon after a change Sue keeps unsaved
+work that Sue START can bring back (0 turns it off). Under Display & Graphics, **Performance
 Preference** sets how smooth and how frugal Sue is (Auto picks for your
 machine). **GPU preference** chooses which graphics card draws the window:
 Auto uses the one your screen is plugged into, Integrated the power-saving
@@ -368,8 +324,8 @@ Sue. CONTRIBUTING.md explains how to add a language or improve one.
 
 ## Sue Paint: painting and illustration
 
-Click **Sue Paint** in the Hub (or find it with `Tab`) and the page becomes a
-painting studio. If you have used a painting app, it will feel familiar.
+Sue Paint is Sue's workspace: open a recent project on Sue START, or
+start Sue with nothing recent, and the page becomes a painting studio. If you have used a painting app, it will feel familiar.
 How close it is to Clip Studio Paint EX is tracked in
 [`docs/paint-parity.md`](docs/paint-parity.md), a row for every feature,
 with percentages and how to check and update it.
@@ -377,34 +333,20 @@ with percentages and how to check and update it.
 **With no canvas open** Sue Paint shows its workspace as it is: the menu
 bar, the palettes and, where the canvas goes, **New...** and **Open...**.
 Close the last canvas and nothing else moves; the Window menu still opens
-any palette. Your pictures and projects are in the Hub's **Files**, and
-File, **Back to the Hub** goes there (the command palette finds it too).
-
-**Materials in the Hub.** Sue Paint adds a **Materials** place to the
-Hub's rail, beside Home and Files. It shows every material: Sue Paint's
-own tones and patterns, your pictures and your brush tips, under All
-materials, by kind, Favorite and Recently used, as large or small cards
-or a list. Search by name, choose Sue Paint's own or Added by you, tick
-several to make them favorites or delete the ones you added. **Add a
-material** copies a PNG picture in. With a canvas open, a click on a
-material goes back to Sue Paint and puts it on the canvas (Edit, Undo
-takes it off again); right-click and **Details** shows what it is, where
-its file is, and deletes one you added (click twice). The place's menu
-(the three dots) has **Find Materials Again**, **Rebuild Thumbnails**,
-**Show Materials Folder**, **Choose Location of Materials...** and **Use
-Sue Paint's Own Folder**. Nothing here goes online.
+any palette. Your recent pictures and projects are on Sue START, and
+File, **Back to Sue START** goes there (the command palette finds it too).
+Materials are in the Material palette.
 
 **Help** in Sue Paint's menu bar links to the basic tips, this guide
 online, frequently asked questions, contact and feedback on the Sue
 site and GitHub. Sue Paint's colors, where its materials are kept and the pen
-pressure curve are rows of Settings, Sue Paint; Transfers is the
-Hub's two arrows in the top bar.
+pressure curve are rows of Settings, Sue Paint.
 
 **Saving keeps a Sue project.** File, Save keeps a picture in a Sue
 project (`.sue`), with everything Sue Paint knows about it. Clip Studio
 Paint's `.clip` is a conversion both ways. Sue Paint opens `.clip` files
 however they are opened (its own Open, the Sue menu's Open File, a drop on
-the window, the Hub's recent files), with folders and their blend modes,
+the window, Sue START), with folders and their blend modes,
 clipping, masks, paper, gray layers and pixels past the canvas's edges;
 text and vector layers come in as the pixels Clip Studio last drew for
 them, and correction, gradient and fill layers as empty layers in their
@@ -437,11 +379,10 @@ templates to swipe through (Create from image, Custom size, your screen's
 size; 690 x 20000, 1380 x 20000 and 800 x 10000 px webtoons; A4, A5 and A6
 color comics; an animation from a movie, 1:1 or 9:16). Tap one and draw.
 **Advanced Settings** opens every setting and **Import** brings in a
-picture. Your work and the materials are in the Hub, whose tab bar along
-the bottom has Home, Files and Materials.
+picture. Your recent work is on Sue START.
 
 **Simple Mode** is how Sue Paint draws on a phone or tablet at first: the
-canvas alone, with the back arrow (to the Hub), Draw with Fingers, Undo,
+canvas alone, with the back arrow (to Sue START), Draw with Fingers, Undo,
 Redo, your reference pictures and **...** along the top. Near the bottom
 are the brush size and opacity sliders with their numbers; the bar under
 them swaps brush and eraser, picks a pen, picks a brush and its settings, opens the
@@ -1153,7 +1094,7 @@ Once a canvas is open:
   screentones and patterns ready to use, your own pictures and your brush
   tips. Double-click one to put it on a new layer (tones and patterns in
   your drawing color). Edit, Register Material, Image keeps the current
-  layer there for every project. Settings (or the Hub's Materials menu)
+  layer there for every project. Settings
   can keep them in a folder of your choice.
 - **Camera folder** (Animation, New Animation Layer, Camera Folder): the
   layers in it are filmed by a camera that can move, zoom and turn over the
@@ -1187,8 +1128,7 @@ Once a canvas is open:
 - **Exports in the background.** Movies, image sequences, animated
   pictures, cels and timelapses are made while you keep working: a
   notice at the bottom shows how far each is, with Cancel (which leaves
-  no file, not even part of one), and the Hub's Transfers list has them
-  too. What is exported is the picture as it was when you started the
+  no file, not even part of one). What is exported is the picture as it was when you started the
   export; what you draw meanwhile is not in it. When it is done the
   notice says where the file went and offers Show in Folder. Quitting
   while one runs asks first: Keep Exporting, or Stop and Quit.
@@ -1205,8 +1145,8 @@ lists every shortcut as you have set it, and **Change Shortcuts** takes you
 to Settings to set them.
 
 Your pictures are part of your project: `Ctrl+S` saves them with everything
-else, and every stroke can be undone with `Ctrl+Z`. File, **Back to the Hub**
-(or the Sue menu's Hub) leaves Sue Paint; your pictures wait for you there
+else, and every stroke can be undone with `Ctrl+Z`. File, **Back to Sue START**
+(or the Sue menu's Sue START) leaves Sue Paint; your pictures wait for you there
 the next time you open it.
 
 Each open canvas is a tab over the canvas. Drag a tab along the strip to
@@ -1218,9 +1158,9 @@ its canvas; close it to put the canvas back in the tabs. Drop a picture
 file on the canvas to add it as a new layer; drop it on the tabs to open
 it as a canvas of its own.
 
-Going in and out is smooth: opening Sue Paint, its page comes in over the Hub
+Going in and out is smooth: opening Sue Paint, its page comes in over Sue START
 and the palettes slide in from the edges around the picture. Leaving, they
-slide back out and the Hub comes back. How fast this happens follows the
+slide back out and Sue START comes back. How fast this happens follows the
 Motion settings (Settings, Display & Graphics): a faster animation speed
 shortens it, and "Instant transitions" makes it immediate.
 
@@ -1256,8 +1196,14 @@ plays: the action waits for you to press OK, and Cancel stops it.
 
 ## Sue Writer: writing and publishing
 
+> **Disabled for now.** Sue is one application now, and writing will be
+> folded into it as a layout of its own. Until then Sue Writer is built
+> and tested but not shown anywhere in Sue: no menu, no Settings page, no
+> command, no key, no file it opens. What follows is what it does when it
+> comes back.
+
 **Sue Writer** is where you write, from a letter to a trilogy. Open it from
-the Hub or the Sue menu's Studios. Its start page works like Word's: a blank
+the Sue menu's Studios when it is registered. Its start page works like Word's: a blank
 document first, then templates shown as little pictures of their first page
 (a letter, a cover letter, a resume, a report, an essay or paper, a
 newsletter, a memo and meeting notes). Long work is in the **Presets** list
@@ -1431,8 +1377,12 @@ Everything you do can be undone, and it all saves inside your project.
 
 ## Sue VE: video editing
 
+> **Disabled for now.** Video editing will be folded into Sue as a layout
+> of its own. Until then Sue VE is built and tested but not shown anywhere
+> in Sue. What follows is what it does when it comes back.
+
 **Sue VE** (SVE for short) is where you edit video. Start one from the
-Hub's New (HD, 4K, a vertical video for phones or a square one), or open
+New menu (HD, 4K, a vertical video for phones or a square one), or open
 the studio and press **New Project**. On a computer it looks like DaVinci
 Resolve with Premiere Pro's tools and After Effects' effects; on phones
 and tablets it looks like CapCut.
@@ -1574,7 +1524,7 @@ now, so nobody waits for them:
   another program's material store, has no button that opens it and
   downloads no brush or picture from a link. Brushes, pictures and
   materials that are already on your device are imported instead (the
-  Sub Tool palette, the Hub's Materials place).
+  Sub Tool palette, the Material palette).
 - **Clip Studio account features.** Nothing in Sue signs in to a Clip
   Studio account, so its cloud files and anything tied to that account
   or to Clip Studio's own hardware have no menu item and no settings
@@ -1614,14 +1564,14 @@ your browser**. It is the same app with the same files and the same tools on
 each.
 
 Everywhere it is laid out the same way: the Sue button at the top left with
-the menus after it, the Hub or a studio or tool filling the page, and the
+the menus after it, Sue START or the workspace filling the page, and the
 status bar at the bottom.
 
 - **On a computer**, you work with the mouse and keyboard.
 - **On a tablet**, the top bar is taller, so its buttons are easy to tap, and
   a pen gets pressure-sensitive strokes.
-- **On a phone**, the top bar is taller still, for your thumb, and the Hub
-  shows its boxes two by two with big pins.
+- **On a phone**, the top bar is taller still, for your thumb, and Sue
+  START shows its cards in smaller columns.
 
 On phones and tablets the on-screen keyboard never covers Sue: when it comes
 up, Sue fits itself into the space above it, and takes the whole screen back
@@ -1664,8 +1614,8 @@ system's own picker, which needs no permission.
 
 **Trying Sue in your browser.** Open https://magigun.github.io/sue/try/ in a
 recent Chrome, Edge, Firefox or Safari: Sue downloads once (about 5 MB) and
-opens with nothing to install. It is the same Sue, with the Hub, Sue Paint
-and Sue Writer.
+opens with nothing to install. It is the same Sue, with Sue START and Sue
+Paint.
 
 - **The layout** follows your device: a computer gets the desktop layout,
   a tablet the tablet one and a phone the phone one. On a phone, turn on
@@ -1677,8 +1627,8 @@ and Sue Writer.
 - **Saving** asks where to save in Chrome and Edge, and later saves go to that
   same file. Other browsers save a download each time.
 - **Settings and unsaved work** stay in the browser, for this site only, until
-  you clear its site data; the Hub offers to recover unsaved work after a
-  reload. Files you opened are not kept, so open them again.
+  you clear its site data; Sue START offers to recover unsaved work after
+  a reload. Files you opened are not kept, so open them again.
 - **Typing** works from a keyboard. Input methods that compose text (such as
   for Japanese or Chinese) do not reach Sue yet.
 

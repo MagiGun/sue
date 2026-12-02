@@ -5,7 +5,7 @@
 
 general = General
 startup = Startup
-sue-opens-hub-straight-into-studio = Sue opens on the Hub, or straight into the studio or tool whose pin you set there.
+sue-opens-hub-straight-into-studio = Sue opens on Sue START when you have recent projects, else in the workspace. Open At Launch can send it straight into the workspace every time.
 quitting = Quitting
 language = Language
 each-studio-tool-follows-sues-language = Each studio and tool follows Sue's language, or speaks one of its own.
@@ -30,15 +30,15 @@ packages = Packages
 updates = Updates
 check-for-updates = Check for Updates
 every-action-can-have-as-many = Every action can have as many shortcuts as you like: + adds one, x takes one away, and clicking one changes it.
-the-hub = The Hub
+the-hub = Sue START
 system-default = System default
 format = Format
 abilities = Abilities
 library = Library
 lives-in = Lives in
 what-it-does = What it does
-hub-studios = Hub, Studios
-hub-tools = Hub, Tools
+hub-studios = Workspace
+hub-tools = Command Palette
 window = Window
 package = Package
 version = Version
@@ -95,7 +95,7 @@ applet-summary = Everything you can change in Sue.
 ## engine.rs
 
 unsaved-work = Unsaved Work
-sue-keeps-work-you-have-not = Sue keeps work you have not saved by itself. The Hub lists it under Unsaved Work, to recover or discard.
+sue-keeps-work-you-have-not = Sue keeps work you have not saved by itself. Sue START lists it among the recent projects, to bring it back.
 
 ## engine.rs: the pages of Settings (0.0.8)
 

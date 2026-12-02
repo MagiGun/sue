@@ -557,7 +557,7 @@ pub enum Slot {
     Print,
     /// File, Settings.
     Settings,
-    /// File, Back to the Hub.
+    /// File, Back to Sue START.
     Hub,
     /// File, Quit Sue.
     Quit,
@@ -715,8 +715,8 @@ pub fn note_needs_selection() -> String {
 }
 
 /// The menus every studio shares (D11 of the 0.0.8 plan): File (New, Open,
-/// Open Recent, Close, Save, Save As, Export, Print, Settings, Back to the
-/// Hub, Quit Sue), Edit (Undo, Redo, Cut, Copy, Paste, Select All), View,
+/// Open Recent, Close, Save, Save As, Export, Print, Settings, Back to Sue
+/// START, Quit Sue), Edit (Undo, Redo, Cut, Copy, Paste, Select All), View,
 /// the studio's own menus, Window, Help (the guide, Keyboard Shortcuts,
 /// Check for Updates, About).
 ///
@@ -1179,7 +1179,7 @@ mod tests {
                 "-",
                 "Settings...",
                 "-",
-                "Back to the Hub",
+                "Back to Sue START",
                 "Quit Sue",
             ]
         );

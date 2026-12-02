@@ -1,53 +1,84 @@
-//! The Hub: its places, its cards and buttons, the Files place, pages
-//! over it, what a run remembers.
+//! Sue START: where Sue opens, the recent projects (a gone file greyed,
+//! Remove at once, kept work brought back), pages over it, the keys that
+//! still make and open files there, and what a run remembers.
 
 use super::*;
+use sue_wm::HubRow;
+
+/// Frames with one key pressed in the first.
+fn press(
+    runtime: &mut Runtime,
+    ctx: &egui::Context,
+    start: Instant,
+    pressed: egui::Key,
+    modifiers: egui::Modifiers,
+) {
+    frames(runtime, ctx, vec2(1440.0, 900.0), start, |frame| {
+        if frame == 0 {
+            vec![key(pressed, modifiers)]
+        } else {
+            Vec::new()
+        }
+    });
+}
+
+/// A small PNG at `path`.
+fn png(path: &Path) {
+    let pixels = vec![200_u8; 4 * 4 * 4];
+    std::fs::write(path, sue_io::encode_png_rgba(4, 4, &pixels).unwrap()).unwrap();
+}
 
 #[test]
-fn a_click_on_a_hub_box_glides_its_studio_in_and_then_sleeps() {
-    let (mut runtime, root) = runtime("hub");
+fn sue_opens_in_the_workspace_with_nothing_recent_and_on_start_with_recents() {
+    let (host, root) = temp_host("start-boot");
     let ctx = egui::Context::default();
+    let size = vec2(1440.0, 900.0);
     let start = Instant::now();
-    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
-        Vec::new()
-    });
-    assert!(runtime.shell.hub_open());
-    // The studios, each a box with its pin. Sue ships no tool; one that
-    // a package adds would follow them.
-    let boxes: Vec<&str> = runtime
-        .shell
-        .hub_boxes()
-        .iter()
-        .map(|(id, _, _)| id.as_str())
-        .collect();
-    assert_eq!(boxes, [sue_paint::ID, sue_writer::ID, sue_ve::ID]);
-    let (rect, _) = hub_box(&runtime, sue_paint::ID).expect("Sue Paint's box");
-    let at = rect.left_top() + vec2(30.0, 30.0);
-    let count = frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, click_at(at));
-    assert!(count > 10, "the page must glide in ({count} frames)");
+    let boot = || {
+        Runtime::new(Engine::boot(&host).unwrap())
+            .unwrap()
+            .remembering(true)
+    };
+    // A first start: nothing recent, so the workspace and its empty page
+    // with New and Open, never an empty Sue START.
+    let mut runtime = boot();
+    frame_with(&mut runtime, &ctx, start, Vec::new());
     assert_eq!(
         runtime.shell.page().map(AppletId::as_str),
         Some(sue_paint::ID)
     );
-    assert!(runtime.shell.reveal() > 0.999);
-    assert!(!matches!(
-        runtime.pacing(start + Duration::from_secs(60)),
-        FramePacing::Animate { .. }
-    ));
+    assert!(runtime.shell.reveal() > 0.999, "already in place");
+    std::fs::create_dir_all(&root).unwrap();
+    let photo = root.join("photo.png");
+    png(&photo);
+    runtime.request(
+        ShellRequest::OpenFile(photo.clone()),
+        &mut NoTextures,
+        start,
+    );
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    runtime.shutdown();
+    // With a recent project Sue opens on Sue START, which lists it.
+    let mut runtime = boot();
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert!(runtime.shell.hub_open());
+    assert!(hub_row(&runtime, &HubRow::Open(photo.clone())).is_some());
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn pages_slide_in_over_the_hub_and_back_out() {
+fn pages_slide_in_over_start_and_back_out() {
     let (mut runtime, root) = runtime("page-motion");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(runtime.shell.hub_open());
     let paint = AppletId::new(sue_paint::ID).unwrap();
     // New, Picture, Square Post: Sue Paint makes it and opens on it,
-    // coming in over the Hub.
+    // coming in over Sue START.
     runtime.request(
         ShellRequest::Create {
             applet: paint.clone(),
@@ -57,14 +88,10 @@ fn pages_slide_in_over_the_hub_and_back_out() {
         start,
     );
     assert_eq!(runtime.shell.page(), Some(&paint));
-    assert!(runtime.shell.reveal() < 0.01, "it starts on the Hub");
+    assert!(runtime.shell.reveal() < 0.01, "it starts on Sue START");
     let opening = frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(opening > 10, "coming in takes a moment ({opening} frames)");
     assert!(runtime.shell.reveal() > 0.999);
-    assert!(
-        runtime.shell.hub_boxes().is_empty(),
-        "the Hub is not drawn under a page in place"
-    );
     assert!(
         runtime
             .engine
@@ -80,11 +107,6 @@ fn pages_slide_in_over_the_hub_and_back_out() {
     let closing = frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(closing > 10, "going out takes a moment ({closing})");
     assert!(runtime.shell.reveal() < 0.001);
-    assert_eq!(
-        runtime.shell.hub_boxes().len(),
-        3,
-        "the Hub shows every studio again"
-    );
 
     // With instant transitions the same trip takes a frame or two.
     runtime
@@ -116,9 +138,8 @@ fn pages_slide_in_over_the_hub_and_back_out() {
 }
 
 #[test]
-fn the_hub_lists_recent_files_saved_projects_and_unsaved_work() {
-    use sue_wm::HubRow;
-    let (host, root) = temp_host("hub-lists");
+fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
+    let (host, root) = temp_host("start-lists");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
@@ -137,37 +158,24 @@ fn the_hub_lists_recent_files_saved_projects_and_unsaved_work() {
             .filter(|(_, entity)| sue_model::picture::is_picture(entity))
             .count()
     };
-    let files = |runtime: &mut Runtime| {
-        runtime.request(
-            ShellRequest::HubPlace(sue_wm::HUB_FILES.to_owned()),
-            &mut NoTextures,
-            start,
-        );
+    let to_start = |runtime: &mut Runtime| {
+        runtime.request(ShellRequest::Hub, &mut NoTextures, start);
         frames(runtime, &ctx, size, start, |_| Vec::new());
     };
     let mut runtime = boot();
-    files(&mut runtime);
-    assert_eq!(runtime.shell.hub_place(), Some(sue_wm::HUB_FILES));
+    to_start(&mut runtime);
     assert!(runtime.shell.hub_rows().is_empty(), "nothing yet");
 
-    // A picture opened from a file goes first among the recent files. It
-    // is a canvas of Sue Paint's.
+    // A picture opened from a file goes first among the recent projects.
     std::fs::create_dir_all(&root).unwrap();
     let photo = root.join("photo.png");
-    let pixels = vec![200_u8; 4 * 4 * 4];
-    std::fs::write(&photo, sue_io::encode_png_rgba(4, 4, &pixels).unwrap()).unwrap();
+    png(&photo);
     runtime.request(
         ShellRequest::OpenFile(photo.clone()),
         &mut NoTextures,
         start,
     );
-    assert_eq!(
-        runtime.work().recent().next().map(|file| &file.path),
-        Some(&photo)
-    );
-
-    // A picture made in Sue Paint and saved as a project is a saved
-    // project too.
+    // A picture made in Sue Paint and saved as a project comes before it.
     runtime.request(
         ShellRequest::Create {
             applet: paint.clone(),
@@ -178,24 +186,6 @@ fn the_hub_lists_recent_files_saved_projects_and_unsaved_work() {
     );
     let album = root.join("album.sue");
     runtime.save_project_to(&album).unwrap();
-    let first: Vec<&Path> = runtime
-        .work()
-        .recent()
-        .map(|file| file.path.as_path())
-        .collect();
-    assert_eq!(first, [album.as_path(), photo.as_path()]);
-    assert_eq!(runtime.work().projects().len(), 1);
-    assert_eq!(runtime.work().projects()[0].page.as_ref(), Some(&paint));
-    // The Sue menu opens them too, on the Hub (in a studio its own File
-    // menu does).
-    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
-    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-    assert_eq!(
-        runtime.shell.sue_menu_labels(&["File", "Open Recent"]),
-        ["album.sue", "photo.png"]
-    );
-    runtime.shell.dismiss_overlays();
-
     // A second picture, never saved, is kept at quit.
     runtime.request(
         ShellRequest::Create {
@@ -208,71 +198,68 @@ fn the_hub_lists_recent_files_saved_projects_and_unsaved_work() {
     assert_eq!(pictures(&runtime), 3);
     runtime.shutdown();
 
-    // The next start lists all three in the Hub's Files.
+    // The next start opens on Sue START with all three, newest first.
     let mut runtime = boot();
-    files(&mut runtime);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert!(runtime.shell.hub_open());
     let kept = runtime.work().unsaved().next().cloned().unwrap();
-    assert_eq!(kept.project.as_deref(), Some(album.as_path()));
-    assert_eq!(kept.title(), "album");
-    for row in [
-        HubRow::Open(photo.clone()),
-        HubRow::Open(album.clone()),
-        HubRow::Recover(kept.id.clone()),
-        HubRow::Discard(kept.id.clone()),
-    ] {
-        assert!(hub_row(&runtime, &row).is_some(), "{row:?} is on the Hub");
-    }
+    let cards: Vec<HubRow> = runtime
+        .shell
+        .hub_rows()
+        .iter()
+        .map(|(row, _)| row.clone())
+        .filter(|row| !matches!(row, HubRow::Remove(_)))
+        .collect();
+    // Newest first: the album was saved after the photo was opened.
+    assert_eq!(cards.len(), 3, "{cards:?}");
+    let at = |row: &HubRow| cards.iter().position(|card| card == row).unwrap();
+    assert!(at(&HubRow::Open(album.clone())) < at(&HubRow::Open(photo.clone())));
+    assert!(cards.contains(&HubRow::Recover(kept.id.clone())));
+    assert!(
+        hub_row(&runtime, &HubRow::Remove(photo.clone())).is_some(),
+        "a recent project has a Remove"
+    );
 
-    // A click on its card brings it back in Sue Paint, every picture, and
-    // the project it belongs to.
-    let at = hub_row(&runtime, &HubRow::Recover(kept.id.clone()))
-        .unwrap()
-        .left_center()
-        + vec2(40.0, 0.0);
-    frames(&mut runtime, &ctx, size, start, click_at(at));
+    // A recent project whose file is gone stays, greyed: a click opens
+    // nothing, and its Remove takes it off the list at once, with no
+    // question and no file touched.
+    std::fs::remove_file(&photo).unwrap();
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    let card = hub_row(&runtime, &HubRow::Open(photo.clone())).unwrap();
+    frames(
+        &mut runtime,
+        &ctx,
+        size,
+        start,
+        click_at(card.center_top() + vec2(0.0, 30.0)),
+    );
+    assert!(runtime.shell.hub_open(), "a gone file opens nothing");
+    let remove = hub_row(&runtime, &HubRow::Remove(photo.clone())).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
+    assert!(!runtime.work().recent().any(|file| file.path == photo));
+    assert!(hub_row(&runtime, &HubRow::Open(photo.clone())).is_none());
+    // Remove only forgets: a file that is there stays on disk.
+    let remove = hub_row(&runtime, &HubRow::Remove(album.clone())).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
+    assert!(!runtime.work().recent().any(|file| file.path == album));
+    assert!(album.exists(), "the file itself is never touched");
+
+    // A click on the kept work's card brings it back in Sue Paint, every
+    // picture, and the project it belongs to.
+    let card = hub_row(&runtime, &HubRow::Recover(kept.id.clone())).unwrap();
+    frames(
+        &mut runtime,
+        &ctx,
+        size,
+        start,
+        click_at(card.center_top() + vec2(0.0, 30.0)),
+    );
     assert_eq!(runtime.shell.page(), Some(&paint));
     assert_eq!(pictures(&runtime), 3);
     assert_eq!(runtime.project(), Some(album.as_path()));
     assert_eq!(runtime.work().unsaved().count(), 0, "it is this run's now");
-    assert!(kept.file.exists(), "kept until it is saved");
     runtime.save_project_to(&album).unwrap();
     assert!(!kept.file.exists(), "saved, it is let go");
-
-    // Opening another project keeps the unsaved work it replaces.
-    runtime.request(
-        ShellRequest::Create {
-            applet: paint.clone(),
-            key: "Square Post".to_owned(),
-        },
-        &mut NoTextures,
-        start,
-    );
-    assert_eq!(pictures(&runtime), 4);
-    runtime.request(
-        ShellRequest::OpenFile(album.clone()),
-        &mut NoTextures,
-        start,
-    );
-    assert_eq!(pictures(&runtime), 3, "the saved project");
-    assert_eq!(
-        runtime.shell.page(),
-        Some(&paint),
-        "in the studio it was saved from"
-    );
-    let replaced = runtime.work().unsaved().next().cloned().unwrap();
-
-    // Discard, on its card, asks once more, then throws it away.
-    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
-    files(&mut runtime);
-    let discard = HubRow::Discard(replaced.id.clone());
-    let button = hub_row(&runtime, &discard).unwrap().center();
-    frames(&mut runtime, &ctx, size, start, click_at(button));
-    assert!(replaced.file.exists(), "a first click only asks");
-    let button = hub_row(&runtime, &discard).unwrap().center();
-    frames(&mut runtime, &ctx, size, start, click_at(button));
-    assert!(!replaced.file.exists());
-    assert_eq!(runtime.work().unsaved().count(), 0);
-    assert!(hub_row(&runtime, &discard).is_none());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -296,14 +283,12 @@ fn runs_that_do_not_remember_leave_no_trace() {
 }
 
 #[test]
-fn a_pinned_studio_opens_at_launch_and_the_pin_undoes() {
+fn open_at_launch_pins_the_workspace_and_the_pin_undoes() {
     let (host, root) = temp_host("pin");
     let ctx = egui::Context::default();
-    let size = vec2(1440.0, 900.0);
     let start = Instant::now();
     let mut runtime = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    assert!(runtime.shell.hub_open(), "nothing pinned: the Hub");
+    frame_with(&mut runtime, &ctx, start, Vec::new());
     let pinned = |runtime: &Runtime| {
         runtime
             .engine
@@ -313,258 +298,103 @@ fn a_pinned_studio_opens_at_launch_and_the_pin_undoes() {
             .unwrap_or_default()
             .to_owned()
     };
-    // A click on Sue Writer's pin, at the top right of its card.
-    let (rect, pin) = hub_box(&runtime, sue_writer::ID).expect("Sue Writer's box");
-    assert!(
-        (pin.right() - rect.right()).abs() < 20.0 && (pin.top() - rect.top()).abs() < 20.0,
-        "the pin sits at the card's top right"
+    assert_eq!(pinned(&runtime), "", "nothing pinned");
+    // Sue's own history is the one in front on Sue START.
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
+        Vec::new()
+    });
+    runtime.request(
+        ShellRequest::Pin(Some(AppletId::new(sue_paint::ID).unwrap())),
+        &mut NoTextures,
+        start,
     );
-    frames(&mut runtime, &ctx, size, start, click_at(pin.center()));
-    assert_eq!(pinned(&runtime), sue_writer::ID);
-    assert!(runtime.shell.hub_open(), "pinning does not open it");
-    // One undo step, like any other change.
-    frames(&mut runtime, &ctx, size, start, |frame| {
-        if frame == 1 {
-            vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]
-        } else {
-            Vec::new()
-        }
-    });
-    assert_eq!(pinned(&runtime), "");
-    frames(&mut runtime, &ctx, size, start, |frame| {
-        if frame == 1 {
-            vec![key(egui::Key::Y, egui::Modifiers::COMMAND)]
-        } else {
-            Vec::new()
-        }
-    });
-    assert_eq!(pinned(&runtime), sue_writer::ID);
-    // One pin at a time: Sue Paint's pin takes it over.
-    let paint_pin = hub_box(&runtime, sue_paint::ID)
-        .expect("Sue Paint's box")
-        .1
-        .center();
-    frames(&mut runtime, &ctx, size, start, click_at(paint_pin));
     assert_eq!(pinned(&runtime), sue_paint::ID);
-    frames(&mut runtime, &ctx, size, start, click_at(pin.center()));
-    assert_eq!(pinned(&runtime), sue_writer::ID);
-    // The rice file keeps it.
+    // One undo step, like any other change.
+    press(
+        &mut runtime,
+        &ctx,
+        start,
+        egui::Key::Z,
+        egui::Modifiers::COMMAND,
+    );
+    assert_eq!(pinned(&runtime), "");
+    press(
+        &mut runtime,
+        &ctx,
+        start,
+        egui::Key::Y,
+        egui::Modifiers::COMMAND,
+    );
+    assert_eq!(pinned(&runtime), sue_paint::ID);
     let rice = std::fs::read_to_string(runtime.engine.rice_path()).unwrap();
-    assert!(rice.contains("pinned = \"sue-writer\""), "{rice}");
-
-    // Started again, Sue opens straight into Sue Writer, already in place.
+    assert!(rice.contains("pinned = \"sue-paint\""), "{rice}");
+    // Started again, Sue opens straight into the workspace, in place.
     let mut again = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
     frame_with(&mut again, &ctx, start, Vec::new());
     assert_eq!(
         again.shell.page().map(AppletId::as_str),
-        Some(sue_writer::ID)
+        Some(sue_paint::ID)
     );
-    assert!(again.shell.reveal() > 0.999, "no trip through the Hub");
-    // Taking the pin away (Settings or the palette): the next start is
-    // on the Hub.
-    again.request(ShellRequest::Pin(None), &mut NoTextures, start);
-    frames(&mut again, &ctx, size, start, |_| Vec::new());
-    let third = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
-    let mut third = third;
-    frame_with(&mut third, &ctx, start, Vec::new());
-    assert!(third.shell.hub_open());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// Where the Hub drew `button` in the last frame.
-fn hub_button(runtime: &Runtime, button: &sue_wm::HubButton) -> Option<egui::Rect> {
-    runtime
-        .shell
-        .hub_buttons()
-        .iter()
-        .find(|(drawn, _)| drawn == button)
-        .map(|(_, rect)| *rect)
-}
-
-#[test]
-fn the_hub_is_a_rail_of_places_and_your_work_opens_files_already_sorted() {
-    use sue_wm::{HubButton, WorkShelf};
-    let (mut runtime, root) = runtime("hub-places");
-    let ctx = egui::Context::default();
-    let size = vec2(1440.0, 900.0);
-    let start = Instant::now();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    // Home and Files sit in a rail at the left, Home chosen.
-    let place = |runtime: &Runtime, id: &str| {
-        hub_button(runtime, &HubButton::Place(id.to_owned())).expect("a place in the rail")
-    };
-    let (home, files) = (
-        place(&runtime, sue_wm::HUB_HOME),
-        place(&runtime, sue_wm::HUB_FILES),
+    assert!(again.shell.reveal() > 0.999, "no trip through Sue START");
+    // A pin to a studio that is not registered (Sue Writer, waiting to
+    // be folded into Sue) is no pin: Sue opens as if nothing were pinned.
+    again.request(
+        ShellRequest::Pin(Some(AppletId::new(sue_writer::ID).unwrap())),
+        &mut NoTextures,
+        start,
     );
-    assert!(
-        home.left() < 1.0 && files.top() > home.top(),
-        "{home:?} {files:?}"
-    );
-    assert_eq!(runtime.shell.hub_place(), None, "Home");
-    // New, Open, the four shelves of Your work, and the top bar's search,
-    // Transfers and Settings.
-    for button in [
-        HubButton::New,
-        HubButton::Open,
-        HubButton::Work(WorkShelf::Recent),
-        HubButton::Work(WorkShelf::Projects),
-        HubButton::Work(WorkShelf::Unsaved),
-        HubButton::Work(WorkShelf::Favorites),
-        HubButton::Search,
-        HubButton::Transfers,
-        HubButton::Settings,
-    ] {
-        assert!(
-            hub_button(&runtime, &button).is_some(),
-            "{button:?} is on the Hub"
-        );
-    }
-    // Nothing to jump back into on a first run.
-    assert!(hub_button(&runtime, &HubButton::AllFiles).is_none());
-
-    // Your work's Unsaved Work opens Files.
-    let unsaved = hub_button(&runtime, &HubButton::Work(WorkShelf::Unsaved)).unwrap();
-    frames(&mut runtime, &ctx, size, start, click_at(unsaved.center()));
-    assert_eq!(runtime.shell.hub_place(), Some(sue_wm::HUB_FILES));
-    assert!(
-        hub_button(&runtime, &HubButton::Upkeep).is_some(),
-        "the Files menu"
-    );
-    // The rail takes it back Home.
-    let home = place(&runtime, sue_wm::HUB_HOME);
-    frames(&mut runtime, &ctx, size, start, click_at(home.center()));
-    assert_eq!(runtime.shell.hub_place(), None);
-
-    // The search field opens the command palette; Settings its window.
-    let search = hub_button(&runtime, &HubButton::Search).unwrap();
-    frames(&mut runtime, &ctx, size, start, click_at(search.center()));
-    assert!(runtime.shell.palette_open());
-    runtime.shell.dismiss_overlays();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let settings = hub_button(&runtime, &HubButton::Settings).unwrap();
-    frames(&mut runtime, &ctx, size, start, click_at(settings.center()));
     assert_eq!(
-        runtime.shell.window().map(AppletId::as_str),
-        Some(crate::settings::ID)
+        sue_wm::pinned(&again.engine.world.rice, &again.applets),
+        None
     );
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
-fn your_work_opens_files_on_its_shelf() {
-    use sue_wm::{HubButton, HubRow, WorkShelf};
-    let (host, root) = temp_host("hub-shelves");
+fn ctrl_n_and_ctrl_o_still_make_and_open_files_on_start() {
+    let (mut runtime, root) = runtime("start-keys");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
-    let boot = || {
-        Runtime::new(Engine::boot(&host).unwrap())
-            .unwrap()
-            .remembering(true)
-    };
-    // A picture opened, a project saved, and work kept at quit.
-    let mut runtime = boot();
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert!(runtime.shell.hub_open());
+    // Ctrl+O asks the system's open dialog.
+    press(
+        &mut runtime,
+        &ctx,
+        start,
+        egui::Key::O,
+        egui::Modifiers::COMMAND,
+    );
     std::fs::create_dir_all(&root).unwrap();
     let photo = root.join("photo.png");
-    std::fs::write(
-        &photo,
-        sue_io::encode_png_rgba(2, 2, &[120_u8; 16]).unwrap(),
-    )
-    .unwrap();
-    runtime.request(
-        ShellRequest::OpenFile(photo.clone()),
-        &mut NoTextures,
-        start,
-    );
-    let paint = AppletId::new(sue_paint::ID).unwrap();
-    runtime.request(
-        ShellRequest::Create {
-            applet: paint.clone(),
-            key: "Square Post".to_owned(),
-        },
-        &mut NoTextures,
-        start,
-    );
-    let album = root.join("album.sue");
-    runtime.save_project_to(&album).unwrap();
-    runtime.request(
-        ShellRequest::Create {
-            applet: paint,
-            key: "Square Post".to_owned(),
-        },
-        &mut NoTextures,
-        start,
-    );
-    runtime.shutdown();
-    let mut runtime = boot();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let kept = runtime.work().unsaved().next().cloned().unwrap();
-    // Jump back in holds the two files, newest first; All Files opens
-    // Files on everything.
-    let jumps: Vec<_> = runtime
-        .shell
-        .hub_buttons()
-        .iter()
-        .filter_map(|(button, _)| match button {
-            HubButton::Jump(path) => Some(path.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(jumps, [album.clone(), photo.clone()]);
-    let shown = |runtime: &Runtime| {
-        let mut rows: Vec<String> = runtime
-            .shell
-            .hub_rows()
-            .iter()
-            .map(|(row, _)| match row {
-                HubRow::Open(path) => path.display().to_string(),
-                HubRow::Recover(id) | HubRow::Discard(id) => id.clone(),
-            })
-            .collect();
-        rows.dedup();
-        rows
-    };
-    let all = hub_button(&runtime, &HubButton::AllFiles).unwrap();
-    frames(&mut runtime, &ctx, size, start, click_at(all.center()));
-    assert_eq!(runtime.shell.hub_place(), Some(sue_wm::HUB_FILES));
-    assert_eq!(shown(&runtime).len(), 3, "{:?}", shown(&runtime));
-    // Each shelf of Your work shows its own.
-    for (shelf, expected) in [
-        (WorkShelf::Projects, vec![album.display().to_string()]),
-        (WorkShelf::Unsaved, vec![kept.id.clone()]),
-        (WorkShelf::Favorites, Vec::new()),
-    ] {
-        runtime.request(ShellRequest::Hub, &mut NoTextures, start);
-        frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-        let button = hub_button(&runtime, &HubButton::Work(shelf)).unwrap();
-        frames(&mut runtime, &ctx, size, start, click_at(button.center()));
-        assert_eq!(runtime.shell.hub_place(), Some(sue_wm::HUB_FILES));
-        assert_eq!(shown(&runtime), expected, "{shelf:?}");
-    }
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn on_a_narrow_screen_the_places_are_a_tab_bar_and_the_cards_rows() {
-    use sue_wm::HubButton;
-    let (mut runtime, root) = runtime("hub-narrow");
-    let ctx = egui::Context::default();
-    let size = vec2(420.0, 860.0);
-    let start = Instant::now();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let place = |id: &str| {
-        hub_button(&runtime, &HubButton::Place(id.to_owned())).expect("a place in the tab bar")
-    };
-    let (home, files) = (place(sue_wm::HUB_HOME), place(sue_wm::HUB_FILES));
-    assert!(home.bottom() > size.y - 2.0, "along the bottom: {home:?}");
-    assert!((home.top() - files.top()).abs() < 0.5 && files.left() > home.left());
-    // A studio's card spans the page, its pin at its end.
-    let (card, pin) = hub_box(&runtime, sue_paint::ID).unwrap();
-    assert!(card.width() > size.x - 60.0, "{card:?}");
+    png(&photo);
     assert!(
-        (pin.center().y - card.center().y).abs() < 1.0,
-        "the pin at its end"
+        runtime.answer_pick(&photo, &mut NoTextures, start),
+        "Ctrl+O asked for a file"
+    );
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert_eq!(
+        runtime.shell.page().map(AppletId::as_str),
+        Some(sue_paint::ID)
+    );
+    // Ctrl+N goes into the workspace and asks for a new canvas there.
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert!(runtime.shell.hub_open());
+    press(
+        &mut runtime,
+        &ctx,
+        start,
+        egui::Key::N,
+        egui::Modifiers::COMMAND,
+    );
+    assert_eq!(
+        runtime.shell.page().map(AppletId::as_str),
+        Some(sue_paint::ID)
     );
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -591,21 +421,34 @@ fn idle_frame(
 }
 
 #[test]
-fn an_idle_hub_asks_for_no_frame() {
-    let (mut runtime, root) = runtime("hub-idle");
+fn an_idle_start_asks_for_no_frame() {
+    let (host, root) = temp_host("start-idle");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
+    std::fs::create_dir_all(&root).unwrap();
+    let photo = root.join("photo.png");
+    png(&photo);
+    let mut runtime = Runtime::new(Engine::boot(&host).unwrap())
+        .unwrap()
+        .remembering(true);
+    runtime.request(
+        ShellRequest::OpenFile(photo.clone()),
+        &mut NoTextures,
+        start,
+    );
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    // The pointer crosses a studio's card and leaves: its hover fades in
-    // and out, asking for frames while it moves, then nothing moves.
-    let (card, _) = hub_box(&runtime, sue_paint::ID).unwrap();
+    while runtime.shell.hub_working() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The pointer crosses a card and leaves: its hover fades in and out,
+    // asking for frames while it moves, then nothing moves.
+    let card = hub_row(&runtime, &HubRow::Open(photo.clone())).unwrap();
     frames(&mut runtime, &ctx, size, start, |frame| match frame {
         0 => vec![egui::Event::PointerMoved(card.center())],
         _ => Vec::new(),
     });
-    let fading = idle_frame(&mut runtime, &ctx, size, start);
-    assert!(fading < Duration::from_secs(1), "the hover fades in");
     let mut gone = vec![egui::Event::PointerGone];
     let mut delay = Duration::ZERO;
     for _ in 0..120 {
@@ -625,169 +468,11 @@ fn an_idle_hub_asks_for_no_frame() {
             break;
         }
     }
-    assert_eq!(delay, Duration::MAX, "the idle Hub asks for no frame");
+    assert_eq!(delay, Duration::MAX, "the idle Sue START asks for no frame");
     assert_eq!(idle_frame(&mut runtime, &ctx, size, start), Duration::MAX);
     assert!(!matches!(
         runtime.pacing(start + Duration::from_secs(60)),
         FramePacing::Animate { .. }
     ));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn with_instant_transitions_the_hub_hover_snaps() {
-    let (mut runtime, root) = runtime("hub-instant");
-    let ctx = egui::Context::default();
-    let size = vec2(1440.0, 900.0);
-    let start = Instant::now();
-    runtime
-        .engine
-        .history
-        .apply(
-            &mut runtime.engine.world,
-            RiceEdit(sue_rice::SetRiceValue::new(
-                "motion.instant_transitions",
-                sue_rice::RiceValue::Bool(true),
-            )),
-        )
-        .unwrap();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let (card, _) = hub_box(&runtime, sue_paint::ID).unwrap();
-    frames(&mut runtime, &ctx, size, start, |frame| match frame {
-        0 => vec![egui::Event::PointerMoved(card.center())],
-        _ => Vec::new(),
-    });
-    assert_eq!(
-        idle_frame(&mut runtime, &ctx, size, start),
-        Duration::MAX,
-        "nothing fades: the hover is there at once"
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_files_menu_rebuilds_thumbnails_forgets_what_is_gone_and_clears_transfers() {
-    let (host, root) = temp_host("hub-upkeep");
-    let ctx = egui::Context::default();
-    let size = vec2(1440.0, 900.0);
-    let start = Instant::now();
-    let mut runtime = Runtime::new(Engine::boot(&host).unwrap())
-        .unwrap()
-        .remembering(true);
-    std::fs::create_dir_all(&root).unwrap();
-    let kept = root.join("kept.png");
-    let gone = root.join("gone.png");
-    for path in [&kept, &gone] {
-        std::fs::write(path, sue_io::encode_png_rgba(2, 2, &[90_u8; 16]).unwrap()).unwrap();
-        runtime.request(ShellRequest::OpenFile(path.clone()), &mut NoTextures, start);
-    }
-    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
-    runtime.request(
-        ShellRequest::HubPlace(sue_wm::HUB_FILES.to_owned()),
-        &mut NoTextures,
-        start,
-    );
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    assert!(hub_row(&runtime, &sue_wm::HubRow::Open(gone.clone())).is_some());
-    std::fs::remove_file(&gone).unwrap();
-    let pick = |runtime: &mut Runtime, label: &str| {
-        let picked = runtime.with_shell(&mut NoTextures, start, |shell, io, _| {
-            shell.hub_files_menu_pick(label, io)
-        });
-        assert!(picked, "the Files menu has {label}");
-    };
-    // Forget Files That Are Gone: the gone file leaves the list, the
-    // other stays.
-    pick(&mut runtime, "Forget Files That Are Gone");
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let paths: Vec<_> = runtime
-        .work()
-        .recent()
-        .map(|file| file.path.clone())
-        .collect();
-    assert_eq!(paths, std::slice::from_ref(&kept));
-    assert!(hub_row(&runtime, &sue_wm::HubRow::Open(gone)).is_none());
-    // Rebuild Thumbnails forgets the pictures made, makes them again,
-    // and says so.
-    for _ in 0..400 {
-        frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-        if runtime.shell.hub_has_thumbnail(&kept) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(runtime.shell.hub_has_thumbnail(&kept), "made once");
-    pick(&mut runtime, "Rebuild Thumbnails");
-    assert!(!runtime.shell.hub_has_thumbnail(&kept), "forgotten");
-    for _ in 0..400 {
-        frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-        if runtime.shell.hub_has_thumbnail(&kept) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(runtime.shell.hub_has_thumbnail(&kept), "made again");
-    assert_eq!(
-        runtime.shell.message().map(|(text, _)| text.to_owned()),
-        Some("The thumbnails are drawn again".to_owned())
-    );
-    // Clear Completed Transfers empties the list of what is done.
-    runtime
-        .transfers
-        .done(sue_wm::TransferKind::Import, "kept.png", Some(kept));
-    assert!(!runtime.transfers.list().is_empty());
-    pick(&mut runtime, "Clear Completed Transfers");
-    assert!(
-        runtime
-            .transfers
-            .list()
-            .iter()
-            .all(|transfer| !transfer.finished()),
-        "only what still runs stays"
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_keyboard_walks_the_hub_and_enter_uses_what_has_focus() {
-    let (mut runtime, root) = runtime("hub-keys");
-    let ctx = egui::Context::default();
-    let size = vec2(1440.0, 900.0);
-    let start = Instant::now();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    // Tab is the command palette's; the arrow keys walk the Hub, from the
-    // place shown: Home, then Files. Enter uses what has focus.
-    let press = |runtime: &mut Runtime, key_pressed: egui::Key| {
-        frames(runtime, &ctx, size, start, |frame| {
-            if frame == 0 {
-                vec![key(key_pressed, egui::Modifiers::NONE)]
-            } else {
-                Vec::new()
-            }
-        });
-    };
-    press(&mut runtime, egui::Key::ArrowDown);
-    press(&mut runtime, egui::Key::Enter);
-    assert_eq!(runtime.shell.hub_place(), Some(sue_wm::HUB_FILES));
-    assert!(!runtime.shell.palette_open());
-    // In Files the walk goes on past the rail (Sue Paint's Materials
-    // place is the last of it) to the place's menu.
-    press(&mut runtime, egui::Key::ArrowDown);
-    press(&mut runtime, egui::Key::ArrowDown);
-    let focused = ctx
-        .memory(|memory| memory.focused())
-        .and_then(|id| ctx.read_response(id))
-        .map(|response| response.rect);
-    assert_eq!(
-        focused,
-        hub_button(&runtime, &sue_wm::HubButton::Upkeep),
-        "the Files menu has focus"
-    );
-    // And back up to Home.
-    press(&mut runtime, egui::Key::ArrowUp);
-    press(&mut runtime, egui::Key::ArrowUp);
-    press(&mut runtime, egui::Key::ArrowUp);
-    press(&mut runtime, egui::Key::Enter);
-    assert_eq!(runtime.shell.hub_place(), None);
     let _ = std::fs::remove_dir_all(&root);
 }

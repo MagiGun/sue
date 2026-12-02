@@ -12,40 +12,40 @@
 ![unsafe](https://img.shields.io/badge/unsafe-forbidden-111111)
 
 **Sue, the Singular Unified Engine,** is one lightweight, endlessly expandable
-creative environment. Its tools view and touch up pictures and convert any
-file into another kind; its studios are **Sue Paint** for illustration, comics
-and animation and **Sue Writer** for writing and publishing, and later a DAW,
-video editor, CAD/3D modeler, IDE or game engine.
+creative environment: one application with different layouts, a Blender
+for drawing in the spirit of Clip Studio Paint, writing and editing before
+3D. Its one workspace today is **Sue Paint** for illustration, comics and
+animation; writing (**Sue Writer**) and video editing (**Sue VE**) are built
+but disabled for now, to be folded into Sue as layouts of their own.
 
 Sue does this without a pile of separate apps or an N×N grid of file converters.
-Every tool works on the same data in one shared, generation-indexed **Arena**.
-A picture painted in Sue Paint is the very picture a chapter in Sue Writer
-shows; putting something on a timeline attaches a new *projection* to the data
-that is already there. Nothing is copied or converted.
+Every part works on the same data in one shared, generation-indexed
+**Arena**; putting something on a timeline attaches a new *projection* to the
+data that is already there. Nothing is copied or converted.
 
 ## Where things stand
 
 Sue is made of the crates below and the `sue` executable. It opens a native GPU window drawn with egui in a pure monochrome
-theme (black to white, nothing else), straight onto the **Hub**:
+theme (black to white, nothing else), onto **Sue START** (or straight into
+the workspace when there is nothing recent):
 
-- **The Hub:** a full page with a box for every studio (Sue Paint, Sue Writer)
-  and every tool a package adds. A click opens one. The pin at each box's
-  bottom right makes Sue open straight into it at launch, one pin at a time
-  (`launchpad.pinned` in the rice, so it shows in Settings).
+- **Sue START:** the recent projects as cards with pictures, newest first, and
+  nothing else. A project whose file is gone stays greyed; Remove takes one
+  off the list at once. Settings' Open At Launch (`launchpad.pinned`) can
+  open the workspace every time instead.
 - **The top bar:** the **Sue button** sits once in the top left corner,
-  followed by the open studio's or tool's own menus. It opens the Sue menu:
-  the Hub, every studio and tool, New, Open File, projects, Send To (the
-  thing you work on, into another studio or tool by its id), the pin, the
-  command palette and Settings.
+  followed by the workspace's own menus. On Sue START its menu holds the
+  command palette, Check for Updates, Settings and Quit Sue; in the
+  workspace also Sue START and the Interface.
 - **Sue Paint:** a painting studio with the usual menus (File, Edit, Story,
   Animation, Layer, Select, View, Filter, Window, Help), a command bar, tools
   and sub tools (pens, pencils, brushes, airbrushes, erasers, fill, gradient,
   figures, selections, eyedropper, hand, zoom, move layer) with pen pressure
   and stabilization, a color wheel and sets, canvas tabs with a turnable
   view, a navigator, and layers with 28 blend modes, clipping and locks. Its
-  page comes in over the Hub and its palettes slide in from the edges.
-- **Sue Writer:** pages, styles, a binder, a corkboard, an outliner,
-  composition mode and compiling to PDF, Word, OpenDocument, EPUB and more.
+  page comes in over Sue START and its palettes slide in from the edges.
+- **Sue Writer** and **Sue VE:** disabled for now (`FOLDED_STUDIOS` in
+  `bins/sue/src/applets.rs`); their crates still build and test.
 - **The command palette:** `Tab` or `/` for a fuzzy search over every action
   and template.
 - **Settings:** a dialog over the page (the Sue menu or `Ctrl+,`) with a list
@@ -84,11 +84,11 @@ feature Sue may grow into onto the backbone.
 | [`sue-io`](crates/sue-io) | Magic-byte sniffer, JPEG XL, PNG, JPEG and audio codecs, every format handler, ingest, tile cache, byte map | `sniff_stream`, `formats`, `ingest_bytes`, `NativeJxlPipeline`, `decode_audio`, `encode_jpeg`, `TileCache` |
 | [`sue-pkg`](crates/sue-pkg) | Content-addressed packages, Ed25519 trust, resolver, atomic generations | `PackageManifest`, `ContentHash`, `TrustStore`, `PackageIndex`, `resolve`, `AtomicUpdater` |
 | [`sue-ai`](crates/sue-ai) | Offline, zero-copy AI substrate | `LocalModelRegistry`, `ComputeBackend`, `ZeroCopyTensorTask`, `OnnxModel` |
-| [`sue-wm`](crates/sue-wm) | The shell: the Hub with its pins, the top bar with the Sue button and menus, studios and tools, palette, springs, theme | `SueApplet`, `Launchpad`, `Shell`, `MenuBar`, `DockLayout`, `SpringDamper`, `Typing`, `Transport` |
+| [`sue-wm`](crates/sue-wm) | The shell: Sue START, the top bar with the Sue button and menus, studios and tools, palette, springs, theme | `SueApplet`, `Launchpad`, `Shell`, `MenuBar`, `DockLayout`, `SpringDamper`, `Typing`, `Transport` |
 | [`sue-picture`](crates/sue-picture) | The picture engine every studio uses: layered pictures, compositing, the brush engine, selections, fills, filters, transforms, animation; no interface of its own | `doc`, `Compositor`, `Stroke`, `Selection`, `Filter` |
 | [`sue-paint`](crates/sue-paint) | Sue Paint: the painting studio (canvas, palettes, tools and commands) on the picture engine | `SuePaint` |
 | [`sue-type`](crates/sue-type) | Typography for every studio that sets text: paragraph styles, the rich text editor, page layout and typesetting | `Editor`, `StyleSheet`, `PageSetup` |
-| [`sue-writer`](crates/sue-writer) | Sue Writer: the writing and publishing studio | `SueWriter` |
+| [`sue-writer`](crates/sue-writer) | Sue Writer: the writing and publishing studio (disabled for now, to be folded into Sue) | `SueWriter` |
 | [`bins/sue`](bins/sue) | The executable: runtime, built-in applets, self-check, snapshots | `Engine`, `Runtime` |
 
 ```text
@@ -161,19 +161,22 @@ you changed (except tinted colors) and saves the old file beside it as
 
 `--self-check` boots every subsystem headlessly and prints a diagnostics log:
 the Arena, the rice introspection, the sniffer, the package manager, the AI
-registry and the shell working together through real egui frames (Sue opening
-on the Hub, a click on a pin with `Ctrl+Z` and `Ctrl+Y`, a click on a box that
-glides Sue Paint in (and snaps on legacy hardware), the Sue button's menu, a
-PNG opened in Sue Paint and saved as JPEG XL, the palette and Settings,
-then 0 FPS), the studios (a painting and a novel made, undone,
+registry and the shell working together through real egui frames (where Sue
+opens, Sue START's four-item Sue menu, Open At Launch with `Ctrl+Z` and
+`Ctrl+Y`, the workspace gliding in (and snapping on legacy hardware), the Sue
+menu in the workspace, a PNG opened in Sue Paint and saved as JPEG XL, its
+card greyed on Sue START once the file is gone and removed, the palette and
+Settings, then 0 FPS), the workspace (a painting made, undone,
 redone, saved and exported), and the backbone (the project saved and opened
 again, pictures and tables through the format registry, an operator run with
 a preset and undone, a background job). When a GPU is available it also
 renders a frame and checks that not one pixel is tinted. The process exits
 non-zero if any check fails. `--snapshot <dir>` renders the main scenes into
-PNG files in `<dir>`, from a fresh temporary profile: the Hub and a pin, the
-Sue menu, the palette, Settings, Sue Paint and its menus and dialogs, Sue
-Writer's views, and the Hub and Sue Paint on a phone and a tablet.
+PNG files in `<dir>`, from a fresh temporary profile: Sue START empty and
+with recent projects, the Sue menu, the palette, Settings, Sue Paint and its
+menus and dialogs, and Sue START and Sue Paint on a phone and a tablet
+(`SUE_SNAPSHOT_ONLY=start` shoots Sue START alone at 1366 by 768 and 1920 by
+1080).
 
 A snapshot run takes options, and two runs can be compared:
 

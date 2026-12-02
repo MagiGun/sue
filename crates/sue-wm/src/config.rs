@@ -54,15 +54,15 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             RiceParameter::Text {
                 value: String::new(),
             },
-            "The studio or tool Sue opens straight into (the pin on its box in the Hub; empty opens the Hub)",
+            "The studio or tool Sue opens straight into (empty opens Sue START, or the workspace when Sue START has nothing to show)",
         )
         .labeled("Open At Launch"),
         declare(
             "launchpad.recent_count",
             int(8, 0, 50),
-            "How many recent files and projects the Hub lists (0 hides the list)",
+            "How many recent files and projects Sue START lists (0 hides the list)",
         )
-        .labeled("Recent Files on the Hub"),
+        .labeled("Recent Files on Sue START"),
         declare(
             crate::LANGUAGE_KEY,
             RiceParameter::Text {

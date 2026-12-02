@@ -278,6 +278,7 @@ fn the_sue_menus_interface_changes_what_every_studio_draws() {
         60,
         FormFactor::Mobile,
     );
+    phone.open(AppletId::new("layouts").unwrap(), &rig.applets);
     rig.with(|io| phone.open_sue_menu(io));
     assert_eq!(
         phone.sue_menu_labels(&["Interface"]),
@@ -290,124 +291,179 @@ fn the_sue_menus_interface_changes_what_every_studio_draws() {
     assert!(shell.sue_menu_labels(&[]).iter().any(|l| l == "Quit Sue"));
 }
 
-#[test]
-fn a_hub_place_request_goes_to_the_hub_and_remembers_the_place() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut launchpad = Launchpad::new();
-    let probe = Arc::clone(&seen);
-    launchpad
-        .register(move || Box::new(Layouts(Arc::clone(&probe))))
-        .unwrap();
-    let mut rig = Rig::new(&launchpad);
-    let mut shell = Shell::new(
+fn start_shell(rig: &Rig) -> Shell {
+    Shell::new(
         WmConfig::from_rice(&rig.world.rice).unwrap(),
         Theme::from_rice(&rig.world.rice),
         HardwareProfile::Balanced,
         60,
         FormFactor::Desktop,
+    )
+}
+
+fn layouts_pad() -> Launchpad {
+    let mut launchpad = Launchpad::new();
+    launchpad
+        .register(|| Box::new(Layouts(Arc::new(Mutex::new(Vec::new())))))
+        .unwrap();
+    launchpad
+}
+
+#[test]
+fn sue_start_has_only_four_items_in_the_sue_menu_and_the_workspace_more() {
+    let launchpad = layouts_pad();
+    let mut rig = Rig::new(&launchpad);
+    let mut shell = start_shell(&rig);
+    rig.with(|io| shell.open_sue_menu(io));
+    assert_eq!(
+        shell.sue_menu_labels(&[]),
+        [
+            "Command Palette",
+            "Check for Updates",
+            "Settings",
+            "Quit Sue"
+        ]
     );
+    // In the workspace the menu leads back to Sue START and keeps the
+    // interface; it lists no studios and no New of its own.
+    shell.open(AppletId::new("layouts").unwrap(), &rig.applets);
+    rig.with(|io| shell.open_sue_menu(io));
+    let labels = shell.sue_menu_labels(&[]);
+    assert_eq!(labels.first().map(String::as_str), Some("Sue START"));
+    assert!(
+        labels.iter().any(|label| label == "Interface"),
+        "{labels:?}"
+    );
+    for gone in ["Studios", "Tools", "New"] {
+        assert!(!labels.iter().any(|label| label == gone), "{labels:?}");
+    }
+    assert!(labels.ends_with(&[
+        "Command Palette".to_owned(),
+        "Check for Updates".to_owned(),
+        "Settings".to_owned(),
+        "Quit Sue".to_owned()
+    ]));
+    rig.pick(&mut shell, &["Sue START"]);
+    assert!(shell.hub_open());
+}
+
+#[test]
+fn sue_opens_on_start_only_with_recent_projects_else_in_the_workspace() {
+    let launchpad = layouts_pad();
     let studio = AppletId::new("layouts").unwrap();
-    shell.open(studio.clone(), &rig.applets);
-    rig.frames(&mut shell);
-    assert_eq!(shell.page(), Some(&studio));
-    assert_eq!(shell.hub_place(), None);
-
-    // A studio's link to one of the Hub's places leaves the studio for it.
-    let left = rig.with(|io| {
-        shell.handle(
-            ShellRequest::HubPlace("materials".to_owned()),
-            io,
-            Instant::now(),
-        )
-    });
-    assert_eq!(left, None, "the shell's own request");
-    assert_eq!(shell.page(), None);
-    assert_eq!(shell.hub_place(), Some("materials"));
-
-    // Back to the Hub plainly is its Home.
-    shell.open(studio, &rig.applets);
-    rig.with(|io| shell.handle(ShellRequest::Hub, io, Instant::now()));
-    assert_eq!(shell.page(), None);
-    assert_eq!(shell.hub_place(), None);
-}
-
-/// A studio that adds a place to the Hub and notes when it draws it.
-struct Places(Arc<Mutex<Vec<String>>>);
-
-impl SueApplet for Places {
-    fn manifest(&self) -> AppletManifest {
-        AppletManifest::new(
-            "places",
-            "Places",
-            AppletRole::Studio,
-            crate::icons::Icon::AppGeneric,
-        )
-    }
-
-    fn hub_places(&self) -> Vec<crate::HubPlace> {
-        vec![crate::HubPlace::new(
-            "shelf",
-            "Shelf",
-            crate::icons::Icon::Materials,
-        )]
-    }
-
-    fn hub_ui(&mut self, place: &str, _ui: &mut Ui, _cx: &mut AppletContext<'_>) {
-        self.0.lock().unwrap().push(place.to_owned());
-    }
-}
-
-#[test]
-fn an_applets_place_joins_the_hubs_rail_and_draws_its_pane() {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let mut launchpad = Launchpad::new();
-    let probe = Arc::clone(&seen);
-    launchpad
-        .register(move || Box::new(Places(Arc::clone(&probe))))
-        .unwrap();
+    // Nothing recent: the workspace, so there is always a way in.
     let mut rig = Rig::new(&launchpad);
-    let mut shell = Shell::new(
-        WmConfig::from_rice(&rig.world.rice).unwrap(),
-        Theme::from_rice(&rig.world.rice),
-        HardwareProfile::Balanced,
-        60,
-        FormFactor::Desktop,
-    );
+    let mut shell = start_shell(&rig);
+    rig.with(|io| shell.boot(io));
+    assert_eq!(shell.page(), Some(&studio));
+
+    // Something recent: Sue START, which lists it.
+    let mut rig = Rig::new(&launchpad);
+    let root = std::env::temp_dir().join(format!("sue-start-{}", std::process::id()));
+    sue_platform::fs::create_dir_all(&root).unwrap();
+    let here = root.join("here.png");
+    sue_platform::fs::write(&here, b"not a picture").unwrap();
+    let gone = root.join("gone.png");
+    rig.work.remember(&gone, false, None, 10).unwrap();
+    rig.work.remember(&here, false, None, 20).unwrap();
+    let mut shell = start_shell(&rig);
+    rig.with(|io| shell.boot(io));
+    assert!(shell.hub_open());
     rig.frames(&mut shell);
-    let places: Vec<String> = shell
-        .hub_buttons()
+    let opens: Vec<PathBuf> = shell
+        .hub_rows()
         .iter()
-        .filter_map(|(button, _)| match button {
-            crate::HubButton::Place(id) => Some(id.clone()),
-            _ => None,
+        .filter_map(|(row, _)| match row {
+            HubRow::Open(path) => Some(path.clone()),
+            HubRow::Remove(_) | HubRow::Recover(_) => None,
         })
         .collect();
-    assert_eq!(places, [crate::HUB_HOME, crate::HUB_FILES, "shelf"]);
-    assert!(seen.lock().unwrap().is_empty(), "Home shows first");
-    rig.with(|io| {
-        shell.handle(
-            ShellRequest::HubPlace("shelf".to_owned()),
-            io,
-            Instant::now(),
-        )
-    });
-    rig.frames(&mut shell);
-    assert!(seen.lock().unwrap().iter().all(|place| place == "shelf"));
+    assert_eq!(opens, [here.clone(), gone.clone()], "newest first");
+
+    // A card whose file is gone stays, greyed: a click opens nothing,
+    // and its Remove takes it off the list at once.
+    let card = |shell: &Shell, want: &HubRow| {
+        shell
+            .hub_rows()
+            .iter()
+            .find(|(row, _)| row == want)
+            .map(|(_, rect)| *rect)
+            .unwrap()
+    };
+    let click = |rig: &mut Rig, shell: &mut Shell, at: egui::Pos2| {
+        let ctx = rig.ctx.clone();
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ] {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1440.0, 900.0))),
+                events,
+                ..egui::RawInput::default()
+            };
+            rig.with(|io| {
+                ctx.run_ui(raw, |ui| shell.ui(ui, io, Instant::now()))
+                    .drop_without_applying_deltas();
+            });
+        }
+    };
+    let at = card(&shell, &HubRow::Open(gone.clone())).center_top() + vec2(0.0, 20.0);
+    click(&mut rig, &mut shell, at);
     assert!(
-        !seen.lock().unwrap().is_empty(),
-        "the studio drew its place"
+        !rig.requests
+            .iter()
+            .any(|request| matches!(request, ShellRequest::OpenFile(_))),
+        "{:?}",
+        rig.requests
     );
-    // A place no applet has falls back to Home.
-    rig.with(|io| {
-        shell.handle(
-            ShellRequest::HubPlace("nowhere".to_owned()),
-            io,
-            Instant::now(),
-        )
-    });
-    seen.lock().unwrap().clear();
-    rig.frames(&mut shell);
-    assert!(seen.lock().unwrap().is_empty());
+    let at = card(&shell, &HubRow::Remove(gone.clone())).center();
+    click(&mut rig, &mut shell, at);
+    assert!(
+        rig.requests
+            .iter()
+            .any(|request| matches!(request, ShellRequest::Forget(path) if *path == gone)),
+        "{:?}",
+        rig.requests
+    );
+    // A file that is there opens.
+    rig.requests.clear();
+    let at = card(&shell, &HubRow::Open(here.clone())).center_top() + vec2(0.0, 20.0);
+    click(&mut rig, &mut shell, at);
+    assert!(
+        rig.requests
+            .iter()
+            .any(|request| matches!(request, ShellRequest::OpenFile(path) if *path == here)),
+        "{:?}",
+        rig.requests
+    );
+    let _ = sue_platform::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_silver_of_start_reads_in_every_shipped_theme() {
+    for preset in sue_rice::builtin_presets() {
+        let mut rice = RiceSchema::new();
+        crate::register_rice(&mut rice).unwrap();
+        let theme = Theme::from_rice(&rice).with_preset(&preset);
+        let silver = theme.silver();
+        assert_ne!(silver, theme.text, "{}", preset.id);
+        assert!(
+            crate::ui::contrast(silver, theme.surface(0)) >= crate::ui::EDGE_CONTRAST,
+            "{}",
+            preset.id
+        );
+    }
 }
 
 #[test]

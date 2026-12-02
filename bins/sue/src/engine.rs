@@ -109,7 +109,7 @@ pub fn shell_declarations() -> Vec<RiceDeclaration> {
         declare(
             "general.autosave_seconds",
             int(60, 0, 3600),
-            "Keep unsaved work this often, so the Hub can bring it back (s; 0 turns autosave off)",
+            "Keep unsaved work this often, so Sue START can bring it back (s; 0 turns autosave off)",
         )
         .labeled("Autosave Every"),
         declare(
@@ -963,7 +963,9 @@ pub(crate) mod tests {
     fn every_declaration() -> Vec<RiceDeclaration> {
         let mut declarations = sue_wm::rice_declarations();
         declarations.extend(shell_declarations());
-        declarations.extend(applets::launchpad().unwrap().rice_declarations());
+        // The shipped file keeps the settings of the studios waiting to be
+        // folded into Sue, so they come back as they were.
+        declarations.extend(applets::launchpad_with(true).unwrap().rice_declarations());
         declarations
     }
 
@@ -1051,19 +1053,17 @@ pub(crate) mod tests {
                 .map(|manifest| manifest.name.clone())
                 .collect()
         };
-        assert_eq!(
-            pages(AppletRole::Studio),
-            ["Sue Paint", "Sue Writer", "Sue VE"]
-        );
+        // One workspace: Sue Writer and Sue VE wait to be folded into it.
+        assert_eq!(pages(AppletRole::Studio), ["Sue Paint"]);
         // Sue ships no tool of its own; a package may add one.
         assert_eq!(pages(AppletRole::Tool), Vec::<String>::new());
         assert_eq!(pages(AppletRole::Window), ["Settings"]);
-        // Settings offers every studio and tool to pin, and the Hub.
+        // Settings offers the workspace to pin, and Sue START.
         let pins: Vec<&str> = engine.catalog.choices[sue_wm::PIN_KEY]
             .iter()
             .map(|choice| choice.value.as_str())
             .collect();
-        assert_eq!(pins, ["", "sue-paint", "sue-writer", "sue-ve"]);
+        assert_eq!(pins, ["", "sue-paint"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1132,8 +1132,6 @@ pub(crate) mod tests {
                 "Sound",
                 "Files",
                 "Sue Paint",
-                "Sue Writer",
-                "Sue VE",
                 "Keyboard Shortcuts",
                 "Packages",
                 "Advanced"
@@ -1157,6 +1155,11 @@ pub(crate) mod tests {
                     })
         };
         for entry in engine.world.rice.entries() {
+            // A studio waiting to be folded into Sue keeps its settings in
+            // the file, on no page.
+            if applets::folded_section(entry.section()) {
+                continue;
+            }
             assert!(
                 claimed(entry.path()),
                 "{} is on no Settings page",
@@ -1166,7 +1169,7 @@ pub(crate) mod tests {
         assert_eq!(
             engine.world.rice.get_str(sue_wm::PIN_KEY),
             Some(""),
-            "nothing is pinned: Sue opens on the Hub"
+            "nothing is pinned: Sue opens on Sue START or the workspace"
         );
         assert!(
             engine

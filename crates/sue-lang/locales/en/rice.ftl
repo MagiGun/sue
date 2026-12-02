@@ -11,15 +11,15 @@ general-confirm_on_exit = Confirm on exit
 general-language = Language
     .description = Sue's language, which every studio and tool follows unless set apart (system follows the system's language)
 general-autosave_seconds = Autosave Every
-    .description = Keep unsaved work this often, so the Hub can bring it back (s; 0 turns autosave off)
+    .description = Keep unsaved work this often, so Sue START can bring it back (s; 0 turns autosave off)
 
 ## [launchpad]
 
 launchpad-pinned = Open At Launch
-    .description = The studio or tool Sue opens straight into (the pin on its box in the Hub; empty opens the Hub)
-    .empty = The Hub
-launchpad-recent_count = Recent Files on the Hub
-    .description = How many recent files and projects the Hub lists (0 hides the list)
+    .description = The studio or tool Sue opens straight into (empty opens Sue START, or the workspace when Sue START has nothing to show)
+    .empty = Sue START
+launchpad-recent_count = Recent Files on Sue START
+    .description = How many recent files and projects Sue START lists (0 hides the list)
 
 ## [profile]
 
@@ -102,7 +102,7 @@ layout-shadow_blur = Shadow blur
 ## [colors]
 
 colors-void = Page background
-    .description = Behind the Hub, the pages and the canvas
+    .description = Behind Sue START, the pages and the canvas
 colors-panel = Bars and panels
     .description = The top bar, side panels and palettes
 colors-pill = Menus and cards

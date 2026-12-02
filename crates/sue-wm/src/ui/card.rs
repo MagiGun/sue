@@ -349,6 +349,7 @@ pub struct ThumbnailCard<'a> {
     actions: &'a [RowAction<'a>],
     selected: bool,
     enabled: bool,
+    actions_always: bool,
     size: Option<Vec2>,
 }
 
@@ -366,6 +367,7 @@ impl<'a> ThumbnailCard<'a> {
             actions: &[],
             selected: false,
             enabled: true,
+            actions_always: false,
             size: None,
         }
     }
@@ -406,6 +408,13 @@ impl<'a> ThumbnailCard<'a> {
     /// Whether it can be used.
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// Keeps its actions usable while the card itself cannot be used (a
+    /// file that is gone can still be taken off a list).
+    pub const fn actions_always(mut self) -> Self {
+        self.actions_always = true;
         self
     }
 
@@ -464,7 +473,7 @@ impl<'a> ThumbnailCard<'a> {
                 density.min_hit().min(footer),
             ),
             (fill, false),
-            enabled,
+            enabled || (self.actions_always && ui.is_enabled()),
         );
         if visible {
             let painter = ui.painter();

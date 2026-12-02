@@ -362,6 +362,9 @@ const MIX_STEPS: u16 = 64;
 
 /// The color nearest `from`, on the way to `to` and no nearer than the
 /// share `start`, that `passes`; `to` itself when none does.
+/// How far the shine of [`Theme::silver`] goes toward the text color.
+const SILVER_SHINE: f32 = 0.7;
+
 fn toward(from: Color32, to: Color32, start: f32, passes: impl Fn(Color32) -> bool) -> Color32 {
     (0..=MIX_STEPS)
         .map(|step| f32::from(step) / f32::from(MIX_STEPS))
@@ -571,6 +574,27 @@ impl Theme {
         toward(self.border, self.text, 0.0, |color| {
             (0..=2).all(|level| contrast(color, self.surface(level)) >= EDGE_CONTRAST)
         })
+    }
+
+    /// Silver: a metallic gray for a large word that should shine without
+    /// shouting (the START of Sue START). The lower tone starts at the
+    /// muted color and moves toward the text color only until it reads on
+    /// the page as large text must (3 to 1), so it holds in every theme
+    /// and stands apart from the text color. [`Theme::silver_shine`] is
+    /// the bright upper tone drawn over it.
+    #[must_use]
+    pub fn silver(&self) -> Color32 {
+        let page = self.surface(0);
+        toward(self.muted, self.text, 0.0, |color| {
+            contrast(color, page) >= EDGE_CONTRAST
+        })
+    }
+
+    /// The bright upper tone of [`Theme::silver`]: most of the way to the
+    /// text color, so the word looks lit from above like polished metal.
+    #[must_use]
+    pub fn silver_shine(&self) -> Color32 {
+        mix(self.silver(), self.text, SILVER_SHINE)
     }
 
     /// The color of the focus ring.

@@ -11,6 +11,34 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Sue is one application now, with different layouts to come, instead of
+  separate studios. The Hub is gone: Sue opens on **Sue START** ("START"
+  in silver), which shows your recent projects and nothing else, newest
+  first, as cards with their pictures. A project whose file is gone stays
+  greyed and cannot be opened. Removing one from the list happens at once,
+  with no "really remove?" question, and never touches the file. Work Sue
+  kept that was never saved shows there too, to bring it back.
+- With nothing recent, Sue opens straight into the workspace, whose empty
+  page offers New and Open. On Sue START, `Ctrl+N` and `Ctrl+O` still make
+  and open files.
+- On Sue START the Sue menu holds only Command Palette, Check for Updates,
+  Settings and Quit Sue. In the workspace it starts with Sue START and
+  keeps the Interface; Studios, Tools and New are gone from it.
+- The window's title ends in "Sue" instead of "Sue Paint". Menus, Settings
+  and the guides say Sue START where they said the Hub.
+
+### Removed
+
+- The Hub's Home, Files and Materials pages, its studio cards and pins,
+  Start Something New, Your Work, Good to Know, and its search, Transfers
+  and Settings buttons. Materials stay in the workspace's Material
+  palette.
+- Sue Writer and Sue VE are disabled for now: they show up nowhere in Sue
+  (no menu, Settings page, command, key or file type) until they are
+  folded into Sue as layouts of their own.
+
 ## [0.0.83] - 2026-11-18
 
 ### Added

@@ -406,7 +406,7 @@ transactions as one step and takes back the done ones if a later one fails.
 `UndoStack<sue_wm::World>`, where `World { arena, rice }` holds everything
 undoable; `ArenaEdit(txn)` and `RiceEdit(txn)` lift arena and rice
 transactions onto the world. The engine's history in use belongs to a
-`HistoryKey`: Sue's own (`Sue`: settings, the Hub's pin, the language) or a
+`HistoryKey`: Sue's own (`Sue`: settings, the pin, the language) or a
 studio's or tool's for one document (`Applet(id, scope)`, the scope being
 `SueApplet::history_scope`: the entity in `focus` by default, a Sue Paint
 canvas or its story). Each frame the runtime puts in use the history of the
@@ -1077,7 +1077,7 @@ confirmation, and `exit` lets it save before the loop ends.
 | --- | --- | --- |
 | `Desktop` | Mouse + keyboard, keybinds from rice | The top bar is `layout.bar_height` (28 points) tall |
 | `Tablet` | Stylus pressure curves ($p' = p^{\gamma}$), larger targets | The top bar is at least 36 points tall; Sue Paint docks its tool strip and layers and iconizes the rest |
-| `Mobile` | Touch | The top bar is at least 52 points tall, for 44 point buttons; the Hub's rail becomes a tab bar and its studio cards rows; Sue Paint moves its palettes into bottom sheets |
+| `Mobile` | Touch | The top bar is at least 52 points tall, for 44 point buttons; Sue START's cards narrow; Sue Paint moves its palettes into bottom sheets |
 
 Classification follows Android's resource-qualifier convention: on a mobile OS, a
 smallest screen side of **at least 600 dp** is a tablet (`FormFactor::classify`).
@@ -1087,7 +1087,7 @@ People can override it: `display.interface` (`auto`, `desktop`, `tablet`,
 `phone`) goes through `FormFactor::chosen` before the shell lays out or hands
 `ShellView::form_factor` to applets, so a phone can run the desktop layout and
 a desktop the touch ones. `Shell::form_factor` is that one path: the shell's
-layout, the Hub and every `ShellView` read it, so no studio has code of its
+layout, Sue START and every `ShellView` read it, so no studio has code of its
 own for the switch. The Sue menu's Layout sets it (`ShellRequest::Interface`,
 an undoable rice edit that the shell takes at once), offering Automatic,
 Desktop, Tablet and Phone on a computer and only Automatic, Tablet and Phone
@@ -1096,7 +1096,7 @@ on a touch device. `display.phone_frame` (Phone Shaped,
 the middle of a computer's window while it shows the phone layout
 (`Shell::frame`). Input stays what the device has: mouse and keyboard keep
 working in the touch layouts. Every form factor has the same structure: the top
-bar with the Sue button, the page (the Hub, a studio or a tool) across the
+bar with the Sue button, the page (Sue START, a studio or a tool) across the
 whole width, and the status bar. Sue Paint draws its own phone layout
 (`phone.rs`: its row of 44 point buttons in the top bar after the Sue button, a
 bottom bar of them, palettes and menus as bottom sheets) and, on tablets, docks
@@ -1280,7 +1280,7 @@ left and the `menus` after it, the `page` and the `status` bar.
 │  Sue   │ File  Edit  ...  (the open studio's or tool's menus)             │ bar
 ├────────┴──────────────────────────────────────────────────────────────────┤
 │                                                                           │
-│              the page: the Hub, a studio or a tool                        │
+│              the page: Sue START, a studio or a tool                      │
 │                                                                           │
 ├───────────────────────────────────────────────────────────────────────────┤
 └──────────────────────────── status bar (22 px) ───────────────────────────┘
@@ -1342,7 +1342,7 @@ Each frame measures real elapsed time, `dt = now - last_frame` clamped to
 $[0.0001, 0.05]$ s; the first frame after sleeping advances by one nominal
 frame. Springs see `dt x motion.animation_speed`. The self-check drives the
 whole shell through real egui frames and asserts that a page clicked open in
-the Hub glides in over many frames (and snaps in one on `LegacyLowSpec`), and
+Sue START glides in over many frames (and snaps in one on `LegacyLowSpec`), and
 that afterwards neither the runtime nor egui asks for a frame.
 
 **Spring physics.** Everything that moves uses a damped harmonic oscillator,
@@ -1369,7 +1369,7 @@ they average in the encoded bytes instead, and the chain is the same either
 way. Magnified pixels still take the base level through the nearest filter, so
 painting at 800% is as crisp as it was.
 
-**Telemetry.** The status bar shows where you are (the Hub, or the studio or
+**Telemetry.** The status bar shows where you are (Sue START, or the studio or
 tool) and the latest message on the left; the arena entity count, the undo
 depth, the hardware profile and the frame state (`Idle` while asleep, `N FPS`
 measured over the last second while animating) on the right.
@@ -1410,7 +1410,7 @@ next slice of the clip, resampled linearly to the
 device rate; the ring is the device boundary, like a texture upload. A DAW graph
 will run on the same ring discipline.
 
-### 3.6 Applets, the Launchpad, the Hub and the top bar
+### 3.6 Applets, the Launchpad, Sue START and the top bar
 
 Every studio, tool and window implements `SueApplet`:
 
@@ -1437,29 +1437,35 @@ pub trait SueApplet: Send {
     fn reserved_keys(&self) -> Vec<Keybind> { Vec::new() }
     fn settings_page(&self) -> Option<SettingsPage> { None }       // its own page of Settings
     fn setting_choices(&self) -> Vec<(String, Vec<Choice>)> { Vec::new() }
-    fn hub_places(&self) -> Vec<HubPlace> { Vec::new() }            // places it adds to the Hub
-    fn hub_ui(&mut self, place: &str, ui: &mut Ui, cx: &mut AppletContext<'_>) {}
     fn thumbnail(&self) -> Option<Thumbnailer> { None }             // card pictures of its files
 }
 ```
 
 The **role** decides where an applet lives. A `Studio` is a whole workspace
-for making something (Sue Paint, Sue Writer); a `Tool` does a focused job on a
+for making something (Sue Paint, the one workspace for now); a `Tool` does a focused job on a
 file or an entity (Sue ships none of its own; a package may add one). Both
 fill the **page** under the top bar (`page_ui`) and put their menus in the
 bar after the Sue button (`bar_ui`), so a tool opens exactly like a studio.
 A `Window` (Settings) floats over the page. There are no side panels.
 
-Five hooks let applets reach the Hub and Settings without the shell
+Three hooks let applets reach Sue START and Settings without the shell
 naming them; each does nothing until an applet fills it. `settings_page`
 and `setting_choices` give Settings an applet's own page and its live
-choices (a choice can show grayed out). `hub_places` adds places to the
-Hub beside Home and Files (`HubPlace`: an id, a label, an icon), drawn
-by `hub_ui` and reached with `ShellRequest::HubPlace(id)`, which leaves
-the open page for the Hub and remembers the place (`Shell::hub_place`;
-a plain `ShellRequest::Hub` is Home). `thumbnail` hands the Hub a
+choices (a choice can show grayed out). `thumbnail` hands Sue START a
 `Thumbnailer`, how the studio turns one of its files into a card picture
-in the background.
+in the background. (The Hub's places, `hub_places`, `hub_ui`, `HubPlace`
+and `ShellRequest::HubPlace`, went with the Hub in 0.0.9.)
+
+**Which applets Sue registers** is decided in one place,
+`bins/sue/src/applets.rs`. Sue is one application with one workspace (Sue
+Paint) for now. Sue Writer and Sue VE wait to be folded into it as
+layouts: their crates build and their own tests run, but
+`applets::FOLDED_STUDIOS` is `false`, so `applets::launchpad()` does not
+register them and nothing of theirs shows (no menu entry, no Settings
+page or keys, no command, no file type they claim, no self-check or
+snapshot scene). Setting it to `true` (or calling
+`applets::launchpad_with(true)`) brings both back as studios of their own,
+with their self-checks and snapshot scenes.
 
 **The files browser** (`sue_wm::files`) lists the work Sue remembers as
 cards, for one studio or for several: `items(work, studios)` takes each
@@ -1474,58 +1480,40 @@ the returned `Event`s ask. `Thumbs` makes the cards' pictures on a
 background job, kept until the file changes: a `.sue` file's own
 preview (its `THMB` part, read without decoding the document) first,
 else the `Thumbnailer` of the studio whose work it is
-(`Thumbs::set_maker`), else the picture formats `sue-io` reads. The
-Hub's Files place draws it for every studio. `browse` takes a `Browse`:
+(`Thumbs::set_maker`), else the picture formats `sue-io` reads. Sue
+START uses `Thumbs` for its cards. `browse` takes a `Browse`:
 `compact` (labels as chips over the cards, a toolbar of sort and view)
 and `drawn`, where each card (`Spot::Card`) and kept work's Recover and
 Discard were drawn; cards are `ui::ThumbnailCard`s and rows
 `ui::ListRow`s, so their text ends before their buttons.
 
-**The Hub** is the page Sue opens on, a full page and not an overlay
-(`shell/hub.rs`, with `hub/home.rs`, `hub/files.rs` and the pieces in
-`hub/kit.rs`): a workspace of **places**. A rail at the left lists them
-(`HubButton::Place`): Home (`HUB_HOME`), Files (`HUB_FILES`) and every
-`HubPlace` an applet adds, whose pane its `hub_ui` draws. Under 560 points
-of room (`hub::NARROW`, on any device) the rail is a tab bar along the
-bottom and the cards become rows; a touch layout makes every target 44
-points. `ShellRequest::HubPlace(id)` goes to a place, `ShellRequest::Hub`
-to Home; an unknown place shows Home.
+**Sue START** is the page Sue opens on when there is work to go back to,
+a full page and not an overlay (`shell/hub.rs`; the code keeps the name
+`hub` and `ShellRequest::Hub` so ids and settings stay stable). Under the
+title (Sue in the text color, START in the theme's `silver()` token) it
+shows only the recent projects: the `WorkList`'s recent files, newest
+first and at most `launchpad.recent_count`, as `ui::ThumbnailCard`s with
+their thumbnails, plus work Sue kept that was never saved (its card
+recovers it, `ShellRequest::Recover`). A file that is gone stays,
+greyed (`ThumbnailCard::enabled(false)` with `actions_always`), and opens
+nothing. Every file card has a Remove action that forgets it at once
+(`ShellRequest::Forget`; no question, no file touched). With nothing to
+show, one muted line names the keys that make and open files.
 
-Home has **New** (a menu of every applet's `templates`, by category;
-`ShellRequest::Create`) and **Open** (`file.open`), a card per `Studio`
-manifest, then per `Tool`, in manifest order (the manifest's `Icon` on a
-badge, its name and summary; a click is `ShellRequest::Open`), **Jump Back
-In** (the newest work of `files::items`, as many as fit one row and at most
-`launchpad.recent_count`, as `ui::ThumbnailCard`s with their thumbnails,
-and All Files), and **Your Work** (`WorkShelf`: Recent, Projects, Unsaved
-Work, Favorites, each with its count, and Folder, `reveal:<home>`, only
-where `sue_platform::file_manager()` is some). Each shelf opens Files on
-it. At each studio card's top right is a round **pin**, shown on hover,
-on touch and while pinned. Pinning makes that studio or tool the one Sue
-opens straight into at launch, already in place; there is one pin at a
-time, so pinning another moves it, and a click on the pinned one takes it
-away (`ShellRequest::Pin`). The pin is the rice key `launchpad.pinned`
-(empty for the Hub), set as one undoable `RiceEdit`, so `Ctrl+Z` takes it
-back, and it shows in Settings, General, Startup as a drop-down of the Hub
-and every studio and tool.
+`Shell::boot` decides where Sue opens: the pinned studio or tool
+(`launchpad.pinned`, Settings' Open At Launch, empty for Sue START), else
+Sue START when it has something to show, else the first studio (the
+workspace), whose empty page offers New and Open, so a first start never
+lands on an empty page. On Sue START `Ctrl+O` asks the system's open
+dialog (`file.open`) and the workspace's New key (its `file.new` palette
+entry's chord, `Ctrl+N`) opens the workspace and runs it there.
 
-Files is the shared browser (`files::browse`, below) over the work of
-every page applet, compact on a narrow page. A file opens with
-`ShellRequest::OpenFile` (a file that is gone is forgotten with a word);
-kept work's card recovers it (`ShellRequest::Recover`) and its Discard
-arms on a first click and acts on a second (`ShellRequest::Discard`). Its
-menu rebuilds the thumbnails, forgets the files that are gone and clears
-the finished transfers (`Shell::hub_files_menu_pick` runs it by name).
-
-Every card and button fades its hover on the riced motion
-(`ui::motion::hover_t`) and snaps when transitions are instant, so an idle
-Hub asks for no frame. Tab is the command palette's, so the arrow keys walk
-the Hub's controls in reading order (`ui::FocusScope`, roving both ways),
-starting on the place shown, and `Enter` uses the one in focus.
-`Shell::hub_boxes` (studio cards and pins), `Shell::hub_rows` (the cards
-and buttons of Files, as `HubRow`) and `Shell::hub_buttons` (everything
-else, as `HubButton`) report where the last frame drew them, for scripted
-runs and tests.
+Every card fades its hover on the riced motion (`ui::motion::hover_t`)
+and snaps when transitions are instant, so an idle Sue START asks for no
+frame. Tab is the command palette's, so the arrow keys walk the cards
+(`ui::FocusScope`) and `Enter` opens the one in focus. `Shell::hub_rows`
+reports where the last frame drew each card and its Remove (`HubRow`),
+for scripted runs and tests.
 
 **The top bar** runs across the window (§3.3). The **Sue button** sits once,
 in its top left corner, with Sue's silhouette; no studio or tool draws one of
@@ -1533,7 +1521,7 @@ its own. Right after it come the open page's menus: a studio or tool draws
 them in `bar_ui` with a `MenuBar` (menus are data, `Menu` and `MenuItem` with
 a command and a shortcut; each frame the applet says per command whether it
 works and whether it is checked, `ItemState`, so items whose feature is not
-built yet are grayed out). On the Hub the bar reads Hub. On a phone Sue Paint
+built yet are grayed out). On Sue START the bar holds the Sue button only. On a phone Sue Paint
 puts its row of large buttons there instead. While a page comes in or goes
 out, its part of the bar fades with it and takes no clicks.
 
@@ -1542,17 +1530,22 @@ down under the button, built for what is open (`MenuBar::dropdown`):
 
 | Item | What it does |
 | --- | --- |
-| Hub | Back to the Hub (checked there) |
-| Studios, Tools | Every studio and every tool (the open one checked) |
-| New | A submenu per kind of file from the applets' `templates` (a `FileTemplate` names a category such as Picture, the exact kind such as Square Post, and a key the applet's `create` gets back; the applet makes it and opens itself) |
-| File | Open File (`Ctrl+O`), Open Recent (the `WorkList`'s ten newest), and what applets add there |
-| Project | Open Project, Save Project (`Ctrl+S`), Save Project As |
-| Send To | What the page works on (`focus`), into every other studio or tool whose `accepts` takes it (`ShellRequest::OpenIn`), and what applets add (`SueAction`s, such as Sue Writer for a picture) |
+On Sue START it holds exactly Command Palette, Check for Updates,
+Settings and Quit Sue (Quit on a computer only). With a page open it
+starts with more:
+
+| Item | What it does |
+| --- | --- |
+| Sue START | Back to Sue START (`ShellRequest::Hub`) |
+| File | In a tool only (a studio has its own File menu): Open File (`Ctrl+O`), Open Recent (the `WorkList`'s ten newest), and what applets add there |
+| Project | In a tool only: Open Project, Save Project (`Ctrl+S`), Save Project As |
+| Send To | What the page works on (`focus`), into every other studio or tool whose `accepts` takes it (`ShellRequest::OpenIn`); empty, so hidden, while the workspace is the only page |
 | Any other submenu | `SueAction`s on a menu of an applet's own |
-| Language | Sue's language (`ShellRequest::Language`) |
-| Layout | Automatic (naming the device's own), Desktop, Tablet, Phone (`ShellRequest::Interface`; no Desktop on a touch device), and Phone Shaped while a computer shows the phone layout (`ShellRequest::PhoneFrame`) |
-| Open ... at Launch | The open page's pin (checked when it is pinned) |
-| Command Palette, Settings, Quit Sue | With their shortcuts |
+| Interface | Automatic (naming the device's own), Desktop, Tablet, Phone (`ShellRequest::Interface`; no Desktop on a touch device), and Phone Shaped while a computer shows the phone layout (`ShellRequest::PhoneFrame`) |
+| Command Palette, Check for Updates, Settings, Quit Sue | As on Sue START, with their shortcuts |
+
+The Studios, Tools and New submenus went in 0.0.9: there is one
+workspace, and its File menu makes new files.
 
 Applets add to it with `sue_actions(focus, current)`: `SueAction`s on a named
 submenu (`sue_menu::FILE`, `sue_menu::PROJECT`, `sue_menu::SEND_TO`, or one of
@@ -1586,15 +1579,16 @@ itself stays as it was. A file nothing opens is not kept in the project,
 and the status bar says so.
 
 **The work Sue remembers.** `sue_wm::WorkList` is one list for every studio
-and tool, kept in Sue's data folder (`<data>/work`), read by the shell for the
-Hub and the Sue menu and by applets through `AppletContext::work` (Sue
+and tool, kept in Sue's data folder (`<data>/work`), read by the shell for
+Sue START and by applets through `AppletContext::work` (Sue
 Paint's File, Open Recent filters it to the pictures it opens). Only the
 runtime changes it; applets ask with `ShellRequest::Remember { path, saved }`
 and `ShellRequest::Forget`. `recent.txt` holds one line per file (when it
 was opened, when saved, the page it was worked on in, the path), newest
 first, at most 100, under a format line. The runtime remembers every file
-`open_path` opens and every project `save_project_to` writes; files that are
-gone drop off when the Hub opens (`WorkList::refresh`). On first use the list
+`open_path` opens and every project `save_project_to` writes; Sue START keeps
+files that are gone on its list, greyed, until they are removed
+(`ShellRequest::Forget`). On first use the list
 takes over Sue Paint's old `paint/recent.txt`.
 
 **Labels.** The same list keeps labels for its files (`labels.txt`, under a
@@ -1602,7 +1596,7 @@ format line: `label`, `mark` and `favorite` lines, each path last): a
 first run has Work, people add, rename and remove their own, and any file
 can be a favorite. Applets change them with `ShellRequest::Labels`
 (`LabelEdit::{Add, Rename, Remove, Mark, Favorite}`); the runtime writes
-them; `WorkList::{labels, has_label, is_favorite}` read them. The Hub's
+them; `WorkList::{labels, has_label, is_favorite}` read them. Sue START's
 Files place sorts the work with them.
 
 **Data transfers.** `sue_wm::Transfers` lists what this run brought in,
@@ -1612,7 +1606,7 @@ first: the runtime notes every file it opens and every project it saves,
 the shell every `ShellRequest::Saved`, and an applet runs a long transfer
 with `AppletContext::transfers.spawn`, a `JobPool` job reporting progress
 that the runtime polls every 100 ms while one runs. `clear_completed`
-forgets the finished ones. The Hub shows it in its Transfers popup.
+forgets the finished ones.
 Work a person waits for (an export) is spawned with
 `spawn_noticed`: while it runs the shell keeps a notice for it with a
 progress bar (`Toast::progress`, moved on in place with
@@ -1633,7 +1627,7 @@ dropdown, category rows and trees (`category`), cards with a picture, a
 tick, a heart and a `>` (`card`, `list_row`), and popups (`popup`) centered
 over the dimmed page with a title, an X and grouped rows (`group`, `Row`,
 `Trailing::{More, External, Switch, Text}`). Corners take the theme's
-radius and every color is the theme's, as on the Hub.
+radius and every color is the theme's, as on Sue START.
 `ShellRequest::Command("open-url:<link>")` opens a
 web page in the system's browser.
 
@@ -1650,7 +1644,7 @@ replaces, then starts a new id. Recovering loads the copy as the project,
 with its project file, opens it in its page (`open_first_page`: the page it
 names if it takes something, else the first studio, then tool, that does)
 and adopts its id, so it stays kept until saved. Kept work its project file
-has since caught up with is let go when the Hub opens. Only a runtime that
+has since caught up with is let go when Sue START opens. Only a runtime that
 remembers (`Runtime::remembering`, on in the desktop and mobile window)
 touches the data folder; tests choose it, and the self-check never does.
 
@@ -1710,7 +1704,7 @@ methods on `Theme` that derive from the rice: six radii (`Radius`: 2, 4,
 `layout.control_radius` 6, `layout.card_radius` 10, `layout.pill_radius`
 14, and full), a spacing scale on a 4 pt grid (`Space`, shares of
 `layout.padding`), control sizes for three densities (`Density`: Compact
-for palettes, Regular for dialogs, Settings and the Hub, Touch; a
+for palettes, Regular for dialogs, Settings and Sue START, Touch; a
 `Density::scope` reaches everything drawn inside it), a type scale of
 seven roles with a floor of 10 px (`TextRole`, with the new
 `typography.title_size`), one stroke rule (hairline, icon, focus and
@@ -1957,20 +1951,19 @@ clear, tinted to the theme's text color, on the Sue button. On Windows,
 MSVC linker takes, so `sue.exe` itself carries the icon (plain Rust reading
 Cargo's target variables, no resource compiler).
 
-**Going in and out of a page.** Opening a studio or tool from the Hub, its
-reveal spring runs from 0 to 1: the page, drawn on a layer above the Hub,
+**Going in and out of a page.** Opening a studio or tool from Sue START, its
+reveal spring runs from 0 to 1: the page, drawn on a layer above Sue START,
 fades in and a studio slides its palettes in from the window's edges
 (`ShellView::reveal`); a shield takes the clicks until it is in place, and
-from then on the Hub is not drawn under it. Going back to the Hub
-(`ShellRequest::Hub`, the Sue menu's Hub, or a studio's Back to the Hub) runs
-the reveal back to 0 over the Hub, which takes clicks at once. Opening one
+from then on Sue START is not drawn under it. Going back to Sue START
+(`ShellRequest::Hub`, the Sue menu's Sue START, or a studio's Back to Sue START) runs
+the reveal back to 0 over Sue START, which takes clicks at once. Opening one
 page from another switches straight to it. A pinned page opens at launch
 already in place. Every spring follows `motion.animation_speed` and
 `motion.instant_transitions`.
 
-Nothing in the shell names an applet: the Hub's boxes and the Sue menu's
-Studios and Tools come from manifests' `role` and `order`, New from the
-applets' `templates`, Send To from `accepts` and `sue_actions`, the palette
+Nothing in the shell names an applet: where Sue opens comes from the
+manifests' `role` and `order`, New from the applets' `templates`, Send To from `accepts` and `sue_actions`, the palette
 from `commands`, and opened files go to the first applet that `opens_file`
 or `accepts` them. `Launchpad` is the runtime registry of factories;
 `Applets` is the set of live instances, sorted by `order`.
@@ -1979,21 +1972,21 @@ Applets hold `AssetHandle`s and `EntityId`s, never media. They change the
 world only through the global `UndoStack<World>` (`cx.apply`, `cx.edit_rice`,
 or `cx.record` for an edit that already happened in place), and ask for
 things through `cx.request(ShellRequest::…)`: open a studio or tool or the
-Hub, pin one, make a new file from a template, open an entity in an applet,
+Sue START, pin one, make a new file from a template, open an entity in an applet,
 send one, ask for a file, run an engine command, open Settings or the
 palette, show a message.
 
 **The world.** `World` holds the arena and the live rice: every project is
 the arena's entities and relations (§1.9), with no layout of its own.
 
-**The shell** (`Shell::ui`) draws, in order: the Hub (unless a page covers it
+**The shell** (`Shell::ui`) draws, in order: Sue START (unless a page covers it
 whole), the page, the top bar with the Sue button and the page's menus, the
 status bar, then the floating surfaces:
 
 | Surface | Behavior |
 | --- | --- |
 | Sue menu | A drop-down under the Sue button, built for what is open; submenus open on hover; `Esc` or a click outside closes it. |
-| Command palette | `Tab` or `/` when no text field has focus (unless the page keeps the key): fuzzy search (in-order letters, bonuses for runs and word starts) over the Hub, every studio and tool, the pin, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
+| Command palette | `Tab` or `/` when no text field has focus (unless the page keeps the key): fuzzy search (in-order letters, bonuses for runs and word starts) over Sue START, every studio and tool, the pin, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
 | Settings window | Over a scrim, sized to the screen by `sheet_rect`; category sidebar (190 px on a desktop, 30% on a tablet) or, on a phone, a list that opens one page at a time; filter field (§4.3). |
 | Quit dialog | When `general.confirm_on_exit` is on. |
 
@@ -2024,7 +2017,7 @@ out the way painting apps usually are. It fills the window with:
 
 | Part | What it holds |
 | --- | --- |
-| Menus | File, Edit, Story, Animation, Layer, Select, View, Filter, Window, Help, in Sue's top bar after the Sue button (`SueApplet::bar_ui`); about 230 items, the unbuilt ones grayed out; File, Back to the Hub; hidden with `Shift+Tab` |
+| Menus | File, Edit, Story, Animation, Layer, Select, View, Filter, Window, Help, in Sue's top bar after the Sue button (`SueApplet::bar_ui`); about 230 items, the unbuilt ones grayed out; File, Back to Sue START; hidden with `Shift+Tab` |
 | Command bar | New, Open, Save (with a menu for Save As and the exports); Undo, Redo; Clear, Clear Outside, Fill, Deselect, Transform; view flip, rotate and fit; snapping; shortcuts, about, and search (the command palette) |
 | Tool strip | Zoom, Hand, Operation, Move Layer, Selection, Auto Select, Eyedropper, Pen, Pencil, Brush, Airbrush, Decoration, Eraser, Blend, Fill, Gradient, Figure, Frame Border, Ruler, Text, Balloon, Correct Line; main and sub color chips |
 | Sub Tool and Tool Property | The sub tools of the tool (G-Pen, Mapping Pen, Turnip Pen, Marker; Pencil, Mechanical, Rough; Watercolor, Opaque Watercolor, Gouache, Ink Brush; Soft, Strong, Fine airbrushes; Hard, Soft, Rough erasers; fill, gradient, figure, selection modes) and their settings, with a live stroke preview |
@@ -2533,7 +2526,7 @@ a PNG in the materials location's `materials/` so every project has it)
 and the brush tips made from pictures (`tips/`). The kinds are not a fixed
 list: each registers in `sue_paint::materials::MaterialKinds` with an id
 under `sue_paint.`, a name, a glyph, a placement (`Cover` or `Fit`) and a
-scan that finds its materials, and the palette's tabs and the Hub's
+scan that finds its materials, and the palette's tabs and Sue START's
 Materials place's tree come from the registry. The materials location is
 `sue_paint.materials_dir`, or Sue Paint's folder when empty. Double-clicking
 one, or Paste to Canvas, puts it on a new layer above the current one:
@@ -2548,22 +2541,17 @@ arena is kept in the materials location as `library.sue` (the `.sue`
 container), so ids and favorites survive a restart and a material that
 comes back keeps its entity.
 
-**No canvas, and the Hub** (`hub.rs`, `mobile.rs`). Sue Paint has no
+**No canvas, and Sue START** (`hub.rs`, `mobile.rs`). Sue Paint has no
 launcher of its own (removed in 0.0.8, owner note 11). With no canvas
 open it draws its workspace as with one: the menu bar, the dock and, in
 the canvas area, `sue_wm::ui::empty_state` with New and Open (New is the
 New dialog on the desktop, the New canvas page on a touch screen). File,
-Back to the Hub is `file.leave`; `file.start_page`, the name shortcuts
+Back to Sue START is `file.leave`; `file.start_page`, the name shortcuts
 saved for the old Start Page, now does the same and is the palette's
-entry. Through `SueApplet::hub_places` Sue Paint adds one place to the
-Hub, `materials` (`hub::PLACE`), which `hub_ui` draws: the `Library`'s
-tree (chips under 560 points), search, origin chips, the toolbar, the
-cards, a popup per material and the place's menu (find again, redraw the
-pictures, show, choose or reset `sue_paint.materials_dir`). A click on a
-material while a canvas is open stores it in `MaterialsPlace::paste` and
-asks for `ShellRequest::Open`; Sue Paint pastes it on its next frame, so
-the paste lands on the canvas's own `UndoStack`, not on the history the
-Hub was drawn with. `SueApplet::thumbnail` gives the Hub Sue Paint's
+entry. The Hub's Materials place went with the Hub in 0.0.9; `hub.rs`
+keeps the material `Library` the Material palette reads
+(`MaterialsPlace::library`) and the old cache's clean-up.
+`SueApplet::thumbnail` gives Sue START Sue Paint's
 `Thumbnailer` (a project's first picture flattened, a `.clip` or `.psd`
 composite) for files without a `THMB` preview. What the launcher's popups
 held: Help is the Help menu's `help.tips`, `help.online_guide`,
@@ -3314,7 +3302,7 @@ text entity (`PublishFormat`). `zip` writes and reads the archives.
 
 | Part | What it holds |
 | --- | --- |
-| Menus | File, Edit, View, Insert, Format, Table, Review (comments), Project, Help, in Sue's top bar after the Sue button; Table as LibreOffice Writer's (Insert Table, rows and columns, delete, heading row, convert text and tables); File, Back to the Hub. Each keeps to a dozen entries at most (a test checks): Format groups like LibreOffice Writer's (Text, Text Color, Highlight, Align Text, Line Spacing, Lists, Clear Direct Formatting), View puts the zooms in a submenu |
+| Menus | File, Edit, View, Insert, Format, Table, Review (comments), Project, Help, in Sue's top bar after the Sue button; Table as LibreOffice Writer's (Insert Table, rows and columns, delete, heading row, convert text and tables); File, Back to Sue START. Each keeps to a dozen entries at most (a test checks): Format groups like LibreOffice Writer's (Text, Text Color, Highlight, Align Text, Line Spacing, Lists, Clear Direct Formatting), View puts the zooms in a submenu |
 | Toolbar | what Word's mini toolbar and LibreOffice Writer's single toolbar (26.8) keep at hand: undo, redo, paragraph style, font (every installed family, searchable), size, bold, italic, underline, text color, highlight, alignment, lists, indents; Find at the right; it wraps onto a second row in a narrow window, and a tablet's buttons are 32 points |
 | Binder | the project's folders and documents: click to open (a folder shows its documents one after another), double-click to rename, drag to move (above, below or into a folder), a right-click menu (new, rename, duplicate, include in compile, snapshot, merge, label, status, trash, Open in Sue Paint for pictures) |
 | Text | the editor on pages that fit the window (until you zoom) or one column |
@@ -3421,7 +3409,7 @@ first of the system's languages Sue has, read by
 sets it apart. The shell opens a scope around every call into an applet
 (`page_ui`, `bar_ui`, `tick`, `commands`, `sue_actions`, requests), so a studio
 set apart speaks its own language inside the same window, and Sue's own
-parts (the Hub, the Sue menu, Settings) speak Sue's. The Sue menu has a
+parts (Sue START, the Sue menu, Settings) speak Sue's. The Sue menu has a
 Language submenu, Settings a Language page, and each studio's section in
 Settings its own Language choice ("Follow Sue" plus every language). A
 change is an undoable rice edit and shows at once: applets that keep text
@@ -3575,7 +3563,7 @@ Paint's page) and `search` words (Clip Studio's option names).
 
 | Page | Holds |
 | --- | --- |
-| General | Where Sue opens (`launchpad.pinned`), how many recent files the Hub lists, how often unsaved work is kept, quit confirmation, and updates (version, check automatically, Check for Updates, generation and rollback) |
+| General | Where Sue opens (`launchpad.pinned`), how many recent files Sue START lists, how often unsaved work is kept, quit confirmation, and updates (version, check automatically, Check for Updates, generation and rollback) |
 | Language | Sue's language and each studio's and tool's |
 | Appearance | Theme presets; interface font, text size and interface scale; rounded corners; motion; Icons (packs, a sheet of each, install, remove, single icons replaced, Sue's set as a template); closed: every color, sizes and spacing, more text sizes, animation details |
 | Display and Performance | The interface (device layout); the performance preference and the active profile, the frame-rate limit; the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
@@ -3638,7 +3626,7 @@ palette of format 1 and the blue `#3b82f6` accent of format 2 become the
 monochrome palette), a value the user changed is carried over when its key
 still exists and the value passes the new checks, and the rest is reported. A
 key that moved is carried to its new name: format 5 turned the boot mode into
-the Hub's pin, so `launchpad.boot_mode` set to a studio becomes
+the pin, so `launchpad.boot_mode` set to a studio becomes
 `launchpad.pinned`, while `hub` and `canvas` mean no pin; the keys of the
 canvas, the drawers, the File Manager, Notes and the Player are gone. Any color
 that is not a gray is reset to its default even in a current file (`purged`),
@@ -3788,7 +3776,7 @@ GitHub releases of MagiGun/sue. The OS side lives in
   refused. Progress is two atomics the window reads between frames, waking
   every 250 ms while a check or download runs.
 - **Handing over.** `run_update` starts the setup program on Windows (Sue
-  keeps the unsaved work for the Hub and closes; the MSI's MajorUpgrade
+  keeps the unsaved work for Sue START and closes; the MSI's MajorUpgrade
   replaces the old install), opens the disk image on macOS, and on Android
   writes the APK into a `PackageInstaller` session through `SueActivity`
   (`REQUEST_INSTALL_PACKAGES`), whose confirmation comes back to
@@ -3958,7 +3946,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.4 Multi-pass shader effects | Planned (the `ShaderPath` parameter type exists; no shipped parameter uses it yet) | n/a |
 | §3.5 Audio output (ring, atomic gain, real-time priority) and the shared transport | **Implemented** with `cpal`; the transport is tested headlessly with `NullAudio`, and a device test streams to the real output | `sue-platform/src/audio.rs`, `sue-wm/src/transport.rs` |
 | §3.5 DAW audio graph | Specified; planned with the DAW studio | n/a |
-| §3.6 Applets, Launchpad, the Hub with its pins, the top bar with the Sue button and the page's menus, palette, status bar | **Implemented** (five built-in applets: two studios, two tools and Settings, see §3.6) | `sue-wm`, `bins/sue/src`, `sue-paint`, `sue-writer` |
+| §3.6 Applets, Launchpad, Sue START (recent projects only), the top bar with the Sue button and the page's menus, palette, status bar | **Implemented** (registered: one workspace, Sue Paint, and Settings; Sue Writer and Sue VE built and tested but disabled until folded into Sue, see §3.6) | `sue-wm`, `bins/sue/src`, `sue-paint` |
 | §3.6 Text editing over the arena with one global undo (`ArenaText`, `Typing`) | **Implemented**; the self-check types, undoes with `Ctrl+Z` and redoes with `Ctrl+Y` through egui events | `sue-wm/src/text.rs`, `sue-core/src/txn.rs` |
 | §3.6 Timeline: lanes, projected blocks, playhead, playback of audio blocks | **Implemented** (blocks are moved, not trimmed; video lanes arrive with the video studio) | `sue-wm/src/timeline.rs`, `shell.rs` |
 | §3.6 Studio role, data-driven menu bars with grayed items | **Implemented** | `sue-wm/src/applet.rs`, `shell.rs`, `menubar.rs` |
@@ -3979,7 +3967,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.7 Sue Paint: Polyline, Selection pen and Erase selection; expand, shrink and blur selections; Select Color Gamut; selection layers; Quick Mask; the Selection Launcher | **Implemented**; a unit test for growing, shrinking, blurring, painting and picking colors, and an end-to-end run that shrinks a full selection, keeps it as a layer and turns Quick Mask on and off | `sue-paint/src/select.rs`, `canvas.rs`, `studio.rs`, `bins/sue/src/runtime.rs` |
 | §3.7 Sue Paint: 3D layers (shapes and OBJ models), their camera and look, and lines and tones from them | **Implemented**; unit tests for the renderer's coverage, outlines and folds (a sphere smooth inside), each look, and a layer turned and undone; an end-to-end run makes a cube, turns it with the Object tool, undoes, converts it to lines and tones and imports an OBJ model | `sue-paint/src/three.rs`, `canvas.rs`, `panels.rs`, `bins/sue/src/runtime.rs` |
 | §3.7 Sue Paint: audio tracks on the animation timeline, played in step | **Implemented**; a unit test for a sound imported, mixed from its frame, moved, removed and undone; the animation end-to-end run imports a WAV and plays and stops it with the animation | `sue-paint/src/anim.rs`, `anim_ui.rs`, `bins/sue/src/runtime.rs` |
-| §3.7 Sue Paint: no launcher (0.0.8); with no canvas the workspace with New and Open; the Hub's Materials place; Back to the Hub; the launcher's Help in the Help menu | **Implemented**; runtime tests for the empty workspace and the Window menu (tutorial step B1), Back to the Hub, the phone's New canvas page and back to the Hub, the Materials place's menu, a material added, pasted (one undo step) and deleted, and the Help menu's pages; unit tests for the place, its filters, the thumbnails and the routes; the snapshot run shoots no canvas, the Help menu and the Materials place | `sue-paint/src/hub.rs`, `mobile.rs`, `materials.rs`, `sue-wm/src/start.rs`, `work.rs`, `transfers.rs`, `bins/sue/src/runtime.rs` |
+| §3.7 Sue Paint: no launcher (0.0.8); with no canvas the workspace with New and Open; Back to Sue START; the launcher's Help in the Help menu (the Hub's Materials place went with the Hub in 0.0.9) | **Implemented**; runtime tests for the empty workspace and the Window menu (tutorial step B1), Back to Sue START, the phone's New canvas page and back to Sue START, and the Help menu's pages; unit tests for the thumbnails and the old cache; the snapshot run shoots no canvas and the Help menu | `sue-paint/src/hub.rs`, `mobile.rs`, `materials.rs`, `sue-wm/src/start.rs`, `work.rs`, `transfers.rs`, `bins/sue/src/runtime.rs` |
 | §3.7 Sue Paint: brush tip materials | Partly; brush tips made from pictures list as materials and can be added from PNG files; the Edit menu item is grayed out | `sue-paint/src/materials.rs` |
 | §3.6 Embedded web view | Planned (a Browser drawer of earlier builds was retired) | n/a |
 | §3.6 A bold typeface for documents | Planned; the bundled fonts have no bold weight, so bold spans show in full white with wider spacing | `bins/sue/src/document.rs` |

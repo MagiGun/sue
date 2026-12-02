@@ -4,7 +4,7 @@ use sue_platform::FormFactor;
 use sue_platform::time::Instant;
 use sue_rice::{RiceValue, SetRiceValue};
 
-use super::{INTERFACE_KEY, PHONE_FRAME_KEY, Shell, ShellIo, layout_name, templates};
+use super::{INTERFACE_KEY, PHONE_FRAME_KEY, Shell, ShellIo, layout_name};
 use crate::{AppletRole, FilePick, MenuItem, RiceEdit, ShellRequest, WmConfig, sue_menu};
 
 /// An item of the Sue menu that runs `request`.
@@ -44,7 +44,7 @@ impl Shell {
     }
 
     /// Sets the layout the whole app uses (`auto`, `desktop`, `tablet` or
-    /// `phone`) as an undoable rice edit; the shell, the Hub and every
+    /// `phone`) as an undoable rice edit; the shell, Sue START and every
     /// studio and tool take it on the next frame.
     pub fn set_interface(&mut self, setting: &str, io: &mut ShellIo<'_>) {
         self.edit_display(INTERFACE_KEY, RiceValue::Text(setting.to_owned()), io);
@@ -71,12 +71,13 @@ impl Shell {
         }
     }
 
-    /// Builds the Sue menu for what is open: the Hub, the studios and
-    /// tools, new files, files and projects (on the Hub and in a tool: a
-    /// studio has a File menu of its own), Send To for what the page works
-    /// on, every submenu applets add to, the interface, the palette,
-    /// Settings. The language and the studio Sue opens at launch are
-    /// chosen in Settings.
+    /// Builds the Sue menu for what is open. On Sue START it holds only
+    /// the command palette, Check for Updates, Settings and Quit. In the
+    /// workspace it starts with Sue START, then files and projects (in a
+    /// tool: a studio has a File menu of its own), Send To for what the
+    /// page works on, every submenu applets add to and the interface, and
+    /// ends as on Sue START. The language and where Sue opens at launch
+    /// are chosen in Settings.
     pub(super) fn build_sue_menu(&mut self, io: &ShellIo<'_>) {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));
         let mut runs = Vec::new();
@@ -85,67 +86,70 @@ impl Shell {
         // A key shows where it works: not where the open studio keeps it.
         let reserved = self.reserved_keys(io);
         let key = |binds: &[&sue_rice::Keybinds]| Self::shown_key(&reserved, binds);
+        let mut items = Vec::new();
+        if self.page.is_some() {
+            self.workspace_items(io, run, &mut items);
+            items.push(MenuItem::Separator);
+        }
+        items.push(
+            sue_item(
+                run,
+                tr!("command-palette-item"),
+                ShellRequest::Palette,
+                false,
+            )
+            .key(key(&[&keymap.command_palette, &keymap.command_palette_alt])),
+        );
+        items.push(sue_item(
+            run,
+            tr!("check-for-updates"),
+            ShellRequest::Command("app.check_updates".to_owned()),
+            false,
+        ));
+        items.push(
+            sue_item(
+                run,
+                tr!("settings"),
+                ShellRequest::OpenSettings(None),
+                false,
+            )
+            .key(key(&[&keymap.open_settings])),
+        );
+        // Phones and tablets leave Sue the way they leave any app.
+        if self.form_factor() == FormFactor::Desktop {
+            items.push(
+                sue_item(
+                    run,
+                    tr!("quit-sue"),
+                    ShellRequest::Command(crate::menubar::QUIT.to_owned()),
+                    false,
+                )
+                .key(key(&[&keymap.quit])),
+            );
+        }
+        self.sue_items = items;
+        self.sue_runs = runs;
+    }
+
+    /// The Sue menu's items for the workspace: Sue START, files and
+    /// projects (in a tool), Send To, the applets' submenus, the
+    /// interface.
+    fn workspace_items(
+        &self,
+        io: &ShellIo<'_>,
+        run: &mut Vec<(ShellRequest, bool)>,
+        items: &mut Vec<MenuItem>,
+    ) {
+        let keymap = &self.config.keymap;
+        let reserved = self.reserved_keys(io);
+        let key = |binds: &[&sue_rice::Keybinds]| Self::shown_key(&reserved, binds);
         let in_studio = self
             .page
             .as_ref()
             .and_then(|page| io.applets.manifest(page))
             .is_some_and(|manifest| manifest.role == AppletRole::Studio);
-        let mut items = vec![sue_item(
-            run,
-            tr!("hub"),
-            ShellRequest::Hub,
-            self.page.is_none(),
-        )];
-        for (title, role) in [
-            (tr!("studios"), AppletRole::Studio),
-            (tr!("tools"), AppletRole::Tool),
-        ] {
-            let pages: Vec<MenuItem> = io
-                .applets
-                .with_role(role)
-                .map(|manifest| {
-                    sue_item(
-                        run,
-                        manifest.title(),
-                        ShellRequest::Open(manifest.id.clone()),
-                        self.page.as_ref() == Some(&manifest.id),
-                    )
-                })
-                .collect();
-            if !pages.is_empty() {
-                items.push(MenuItem::sub(title, pages));
-            }
-        }
+        items.push(sue_item(run, tr!("hub"), ShellRequest::Hub, false));
         items.push(MenuItem::Separator);
-        // New: a submenu per kind of file, each with its exact kinds.
-        let mut kinds: Vec<(String, Vec<MenuItem>)> = Vec::new();
-        for (applet, template) in templates(io.applets, &io.world.rice) {
-            let item = sue_item(
-                run,
-                template.label,
-                ShellRequest::Create {
-                    applet,
-                    key: template.key,
-                },
-                false,
-            );
-            match kinds
-                .iter_mut()
-                .find(|(kind, _)| *kind == template.category)
-            {
-                Some((_, list)) => list.push(item),
-                None => kinds.push((template.category, vec![item])),
-            }
-        }
-        if !kinds.is_empty() {
-            items.push(MenuItem::sub(
-                tr!("new"),
-                kinds
-                    .into_iter()
-                    .map(|(kind, list)| MenuItem::sub(kind, list))
-                    .collect(),
-            ));
-        }
         // The named submenus, Sue's own first.
         let mut named: Vec<(String, Vec<MenuItem>)> = vec![
             (sue_menu::FILE.to_owned(), {
@@ -298,45 +302,6 @@ impl Shell {
             ));
         }
         items.push(MenuItem::sub(tr!("interface-menu"), layouts));
-        items.push(MenuItem::Separator);
-        items.push(
-            sue_item(
-                run,
-                tr!("command-palette-item"),
-                ShellRequest::Palette,
-                false,
-            )
-            .key(key(&[&keymap.command_palette, &keymap.command_palette_alt])),
-        );
-        items.push(sue_item(
-            run,
-            tr!("check-for-updates"),
-            ShellRequest::Command("app.check_updates".to_owned()),
-            false,
-        ));
-        items.push(
-            sue_item(
-                run,
-                tr!("settings"),
-                ShellRequest::OpenSettings(None),
-                false,
-            )
-            .key(key(&[&keymap.open_settings])),
-        );
-        // Phones and tablets leave Sue the way they leave any app.
-        if self.form_factor() == FormFactor::Desktop {
-            items.push(
-                sue_item(
-                    run,
-                    tr!("quit-sue"),
-                    ShellRequest::Command(crate::menubar::QUIT.to_owned()),
-                    false,
-                )
-                .key(key(&[&keymap.quit])),
-            );
-        }
-        self.sue_items = items;
-        self.sue_runs = runs;
     }
 
     /// Opens the Sue menu under the Sue button, built for what is open.

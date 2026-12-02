@@ -4,8 +4,8 @@
 //! with the [`Launchpad`]. The [`Shell`] draws Sue's window with egui: a top
 //! bar with the Sue button in its corner (the Sue menu, a
 //! [`MenuBar::dropdown`]) followed by the open studio's or tool's menus,
-//! the page under it (the Hub, a box for every studio and tool with a pin
-//! that opens one at launch, or the studio or tool itself), a status bar,
+//! the page under it (Sue START, the recent projects, or the studio or
+//! tool itself), a status bar,
 //! a fuzzy command [`Palette`] and the Settings window.
 //!
 //! Every moving part is a [`SpringDamper`] (`F = -kx - cv`) stepped with the
@@ -62,7 +62,6 @@ pub mod widgets;
 mod work;
 mod world;
 
-pub use applet::HubPlace;
 pub use applet::{
     AppletContext, AppletError, AppletId, AppletManifest, AppletRole, FilePick, FileTemplate,
     FileType, PaletteEntry, ShellRequest, ShellView, SueAction, SueApplet, Tick, sue_menu,
@@ -96,8 +95,7 @@ pub use palette::{Palette, PaletteOutcome, fuzzy_score};
 pub use scheduler::{Damage, FrameScheduler, FrameTicket, RenderDemand};
 pub use shell::view_key;
 pub use shell::{
-    HUB_FILES, HUB_HOME, HubButton, HubRow, INTERFACE_KEY, PHONE_FRAME_KEY, PIN_KEY, Shell,
-    ShellIo, WorkShelf, pinned, profile_label,
+    HubRow, INTERFACE_KEY, PHONE_FRAME_KEY, PIN_KEY, Shell, ShellIo, pinned, profile_label,
 };
 pub use spring::{SpringDamper, SpringMode, SpringParams};
 pub use text::{ArenaText, TYPING_PAUSE, Typing};

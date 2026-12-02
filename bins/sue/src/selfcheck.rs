@@ -93,7 +93,7 @@ type CheckFn = fn(&mut Subject) -> Result<String, String>;
 
 /// Runs every check against `subject`, in dependency order.
 pub fn run(subject: &mut Subject) -> Report {
-    let checks: [(&'static str, CheckFn); 11] = [
+    let mut checks: Vec<(&'static str, CheckFn)> = vec![
         ("platform", check_platform),
         ("rice", check_rice),
         ("arena", check_arena),
@@ -103,9 +103,13 @@ pub fn run(subject: &mut Subject) -> Report {
         ("window manager", check_window_manager),
         ("backbone", check_backbone),
         ("sue paint", check_paint_studio),
-        ("sue writer", check_writer_studio),
-        ("sue ve", check_ve_studio),
     ];
+    // Sue Writer and Sue VE are checked only while they are registered
+    // (see `applets::FOLDED_STUDIOS`).
+    if crate::applets::FOLDED_STUDIOS {
+        checks.push(("sue writer", check_writer_studio));
+        checks.push(("sue ve", check_ve_studio));
+    }
     Report {
         checks: checks
             .into_iter()
@@ -700,16 +704,6 @@ fn click_at(
     3 + run_frames(runtime, ctx, clock, Vec::new())
 }
 
-/// Where the Hub drew `applet`'s box and its pin in the last frame.
-fn hub_box(runtime: &Runtime, applet: &str) -> Option<(egui::Rect, egui::Rect)> {
-    runtime
-        .shell
-        .hub_boxes()
-        .iter()
-        .find(|(id, _, _)| id.as_str() == applet)
-        .map(|(_, rect, pin)| (*rect, *pin))
-}
-
 /// The pin in the live rice.
 fn pin_of(runtime: &Runtime) -> String {
     runtime
@@ -721,29 +715,29 @@ fn pin_of(runtime: &Runtime) -> String {
         .to_owned()
 }
 
-/// Pins Sue Writer with a click on its pin in the Hub, then walks the pin
-/// through the global undo keys. The pin is set back afterwards whatever
-/// happens, so the self-check never leaves one in the rice.
+/// Pins the workspace (Open At Launch), then walks the pin through the
+/// global undo keys. The pin is set back afterwards whatever happens, so
+/// the self-check never leaves one in the rice.
 fn check_pin(
     runtime: &mut Runtime,
     ctx: &egui::Context,
     clock: &mut Instant,
+    paint: &sue_wm::AppletId,
 ) -> Result<(), String> {
     let before = pin_of(runtime);
+    let mut tex = NoTextures;
     let outcome = (|| {
-        let (_, pin) = hub_box(runtime, sue_writer::ID).ok_or("the Hub has no Sue Writer")?;
-        click_at(runtime, ctx, clock, pin.center());
+        runtime.request(ShellRequest::Pin(None), &mut tex, *clock);
+        run_frames(runtime, ctx, clock, Vec::new());
+        let unpinned = pin_of(runtime);
+        runtime.request(ShellRequest::Pin(Some(paint.clone())), &mut tex, *clock);
+        run_frames(runtime, ctx, clock, Vec::new());
         ensure(
-            pin_of(runtime) == sue_writer::ID,
-            "the pin did not pin Sue Writer",
+            pin_of(runtime) == paint.as_str(),
+            "the pin did not pin the workspace",
         )?;
         ensure(
-            runtime.shell.hub_open(),
-            "the pin opened the studio instead of pinning it",
-        )?;
-        ensure(
-            sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets).as_ref()
-                == Some(&sue_wm::AppletId::new(sue_writer::ID).map_err(text)?),
+            sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets).as_ref() == Some(paint),
             "the pinned studio is not the one Sue would open into",
         )?;
         run_frames(
@@ -753,7 +747,7 @@ fn check_pin(
             vec![key(egui::Key::Z, egui::Modifiers::COMMAND)],
         );
         ensure(
-            pin_of(runtime) == before,
+            pin_of(runtime) == unpinned,
             "Ctrl+Z did not take the pin away",
         )?;
         run_frames(
@@ -763,19 +757,9 @@ fn check_pin(
             vec![key(egui::Key::Y, egui::Modifiers::COMMAND)],
         );
         ensure(
-            pin_of(runtime) == sue_writer::ID,
+            pin_of(runtime) == paint.as_str(),
             "Ctrl+Y did not pin it again",
-        )?;
-        // One pin at a time: pinning Sue Paint moves it.
-        let (_, pin) = hub_box(runtime, sue_paint::ID).ok_or("the Hub has no Sue Paint")?;
-        click_at(runtime, ctx, clock, pin.center());
-        ensure(
-            pin_of(runtime) == sue_paint::ID,
-            "pinning the other studio did not move the pin to it",
-        )?;
-        // A second click on the same pin takes it away.
-        click_at(runtime, ctx, clock, pin.center());
-        ensure(pin_of(runtime).is_empty(), "the pin did not come off")
+        )
     })();
     if pin_of(runtime) != before {
         runtime
@@ -789,6 +773,16 @@ fn check_pin(
         run_frames(runtime, ctx, clock, Vec::new());
     }
     outcome
+}
+
+/// Where Sue START drew `row` in the last frame.
+fn start_row(runtime: &Runtime, row: &sue_wm::HubRow) -> Option<egui::Rect> {
+    runtime
+        .shell
+        .hub_rows()
+        .iter()
+        .find(|(drawn, _)| drawn == row)
+        .map(|(_, rect)| *rect)
 }
 
 /// Opens a PNG written into `dir` the way opening the file from outside
@@ -875,115 +869,97 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     let mut clock = (*ORIGIN).max(Instant::now());
     let mut tex = NoTextures;
     let paint = sue_wm::AppletId::new(sue_paint::ID).map_err(text)?;
-    let writer = sue_wm::AppletId::new(sue_writer::ID).map_err(text)?;
 
-    // Sue opens on the Hub: a box for every studio, and for every tool a
-    // package adds (Sue itself ships none).
+    // One workspace and Settings; Sue Writer and Sue VE wait to be
+    // folded in and show up nowhere.
     let roles = |role: AppletRole| runtime.applets.with_role(role).count();
-    let (studios, tools, windows) = (
-        roles(AppletRole::Studio),
-        roles(AppletRole::Tool),
-        roles(AppletRole::Window),
-    );
+    let (studios, windows) = (roles(AppletRole::Studio), roles(AppletRole::Window));
     ensure(
-        studios >= 2 && windows == 1,
-        "the studios and Settings are not all installed",
+        studios == 1 && windows == 1,
+        "the workspace and Settings are not all installed, or more studios are",
     )?;
-    // Sue opens on the Hub, or straight into what is pinned there (the
-    // check runs against this machine's own settings).
+    for id in crate::applets::FOLDED {
+        let id = sue_wm::AppletId::new(id).map_err(text)?;
+        ensure(
+            runtime.applets.manifest(&id).is_none(),
+            "a studio waiting to be folded into Sue is registered",
+        )?;
+    }
+    // Sue opens straight into what is pinned, else on Sue START when it
+    // has recent projects, else in the workspace (the check runs against
+    // this machine's own settings).
     let pinned_at_boot = sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets);
+    let recents_at_boot = runtime.work().recent().next().is_some();
     run_frames(runtime, &ctx, &mut clock, Vec::new());
-    let opened = match &pinned_at_boot {
-        None => {
-            ensure(
-                runtime.shell.hub_open() && runtime.shell.page().is_none(),
-                "with nothing pinned, Sue did not open on the Hub",
-            )?;
-            "booted on the Hub".to_owned()
-        }
-        Some(id) => {
+    let opened = match (&pinned_at_boot, recents_at_boot) {
+        (Some(id), _) => {
             ensure(
                 runtime.shell.page() == Some(id) && runtime.shell.reveal() > 0.999,
                 "Sue did not open straight into the pinned studio or tool",
             )?;
-            runtime.request(ShellRequest::Hub, &mut tex, clock);
-            run_frames(runtime, &ctx, &mut clock, Vec::new());
-            format!("booted straight into the pinned {id}, then the Hub")
+            format!("booted straight into the pinned {id}")
+        }
+        (None, true) => {
+            ensure(
+                runtime.shell.hub_open(),
+                "with recent projects, Sue did not open on Sue START",
+            )?;
+            "booted on Sue START".to_owned()
+        }
+        (None, false) => {
+            ensure(
+                runtime.shell.page() == Some(&paint),
+                "with nothing recent, Sue did not open in the workspace",
+            )?;
+            "booted in the workspace (nothing recent)".to_owned()
         }
     };
-    ensure(
-        runtime.shell.hub_boxes().len() == studios + tools,
-        "the Hub does not show a box for every studio and tool",
-    )?;
-    // Its rail holds Home, Files and Sue Paint's Materials, and Files and
-    // Materials are one request away.
-    let has = |runtime: &Runtime, button: &sue_wm::HubButton| {
-        runtime
-            .shell
-            .hub_buttons()
-            .iter()
-            .any(|(drawn, _)| drawn == button)
-    };
-    for place in [sue_wm::HUB_HOME, sue_wm::HUB_FILES, sue_paint::hub::PLACE] {
-        ensure(
-            has(runtime, &sue_wm::HubButton::Place(place.to_owned())),
-            "the Hub's rail misses Home, Files or Materials",
-        )?;
-    }
-    runtime.request(
-        ShellRequest::HubPlace(sue_paint::hub::PLACE.to_owned()),
-        &mut tex,
-        clock,
-    );
-    run_frames(runtime, &ctx, &mut clock, Vec::new());
-    ensure(
-        runtime.shell.hub_place() == Some(sue_paint::hub::PLACE),
-        "the Hub's Materials place did not open",
-    )?;
-    runtime.request(
-        ShellRequest::HubPlace(sue_wm::HUB_FILES.to_owned()),
-        &mut tex,
-        clock,
-    );
-    run_frames(runtime, &ctx, &mut clock, Vec::new());
-    ensure(
-        runtime.shell.hub_place() == Some(sue_wm::HUB_FILES)
-            && has(runtime, &sue_wm::HubButton::Upkeep),
-        "the Hub's Files place did not open",
-    )?;
     runtime.request(ShellRequest::Hub, &mut tex, clock);
     run_frames(runtime, &ctx, &mut clock, Vec::new());
+    ensure(runtime.shell.hub_open(), "Sue START did not open")?;
     let sue = runtime.shell.sue_button();
     ensure(
         sue.min == egui::Pos2::ZERO,
         "the Sue button is not in the window's top left corner",
     )?;
-
-    // The pin, one at a time, through the undo keys.
-    check_pin(runtime, &ctx, &mut clock)?;
-
-    // A click on a box opens its studio, gliding in over the Hub; on
-    // legacy hardware it snaps.
-    let (paint_box, _) = hub_box(runtime, sue_paint::ID).ok_or("the Hub has no Sue Paint")?;
-    let glide = click_at(
+    // On Sue START the Sue menu holds four things and nothing else.
+    click_at(runtime, &ctx, &mut clock, sue.center());
+    ensure(
+        runtime.shell.sue_menu_labels(&[])
+            == [
+                "Command Palette",
+                "Check for Updates",
+                "Settings",
+                "Quit Sue",
+            ],
+        "the Sue menu on Sue START is not Command Palette, Check for Updates, Settings, Quit Sue",
+    )?;
+    run_frames(
         runtime,
         &ctx,
         &mut clock,
-        paint_box.left_top() + egui::vec2(24.0, 24.0),
+        vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
     );
+
+    // Open At Launch, through the undo keys.
+    check_pin(runtime, &ctx, &mut clock, &paint)?;
+
+    // The workspace glides in over Sue START; on legacy hardware it snaps.
+    runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
+    let glide = run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(
         runtime.shell.page() == Some(&paint) && runtime.shell.reveal() > 0.999,
-        "a click on Sue Paint's box did not open it",
+        "the workspace did not open",
     )?;
     ensure(
-        runtime.shell.hub_boxes().is_empty(),
-        "the Hub still shows under an open studio",
+        runtime.shell.hub_rows().is_empty(),
+        "Sue START still shows under the workspace",
     )?;
     runtime.request(ShellRequest::Hub, &mut tex, clock);
     run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(
         runtime.shell.hub_open() && runtime.shell.reveal() == 0.0,
-        "Sue Paint did not go back to the Hub",
+        "the workspace did not go back to Sue START",
     )?;
     let profile = runtime.engine.profile;
     runtime
@@ -1011,35 +987,27 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the page did not glide in, or legacy did not snap",
     )?;
 
-    // The Sue button opens the Sue menu over the studio: the way back to
-    // the Hub, every studio and tool, the interface and Settings. Files
-    // and projects are the studio's own File menu's.
+    // In the workspace the Sue menu leads back to Sue START and keeps
+    // the interface; no studios, no New. Files and projects are the
+    // workspace's own File menu's.
     click_at(runtime, &ctx, &mut clock, sue.center());
     ensure(
         runtime.shell.sue_menu_open(),
         "the Sue button did not open the Sue menu",
     )?;
     let labels = runtime.shell.sue_menu_labels(&[]);
-    for wanted in ["Hub", "Studios", "New", "Interface", "Settings", "Quit Sue"] {
+    for wanted in ["Sue START", "Interface", "Settings", "Quit Sue"] {
         ensure(
             labels.iter().any(|label| label == wanted),
             &format!("the Sue menu has no {wanted}"),
         )?;
     }
-    for gone in ["File", "Project"] {
+    for gone in ["Studios", "Tools", "New", "File", "Project"] {
         ensure(
             !labels.iter().any(|label| label == gone),
-            &format!("the Sue menu over a studio still has {gone}"),
+            &format!("the Sue menu over the workspace still has {gone}"),
         )?;
     }
-    ensure(
-        runtime.shell.sue_menu_labels(&["Studios"]) == ["Sue Paint", "Sue Writer", "Sue VE"],
-        "the Sue menu's Studios are not the studios",
-    )?;
-    ensure(
-        labels.iter().any(|label| label == "Tools") == (tools > 0),
-        "the Sue menu shows Tools with no tool installed, or hides the ones there are",
-    )?;
     run_frames(
         runtime,
         &ctx,
@@ -1057,10 +1025,13 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     let exported = check_picture_file(runtime, &ctx, &mut clock, &paint, &dir);
     let _ = std::fs::remove_dir_all(&dir);
     exported?;
+    let png = dir.join("card.png");
 
-    // The palette finds a studio; Settings floats over it and Esc closes it.
+    // The palette goes to Sue START, where the picture is a recent
+    // project; its file is gone now, so its card is greyed, opens
+    // nothing, and its Remove takes it off the list at once.
     runtime.shell.open_palette();
-    runtime.shell.palette_query("open sue writer");
+    runtime.shell.palette_query("go to sue start");
     run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(runtime.shell.palette_open(), "the palette did not open")?;
     run_frames(
@@ -1070,8 +1041,27 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
     );
     ensure(
-        runtime.shell.page() == Some(&writer),
-        "the palette's Open Sue Writer did not run",
+        runtime.shell.hub_open(),
+        "the palette's Go to Sue START did not run",
+    )?;
+    let card = start_row(runtime, &sue_wm::HubRow::Open(png.clone()))
+        .ok_or("Sue START does not list the picture just opened")?;
+    click_at(
+        runtime,
+        &ctx,
+        &mut clock,
+        card.center_top() + egui::vec2(0.0, 24.0),
+    );
+    ensure(
+        runtime.shell.hub_open(),
+        "a card whose file is gone opened something",
+    )?;
+    let remove =
+        start_row(runtime, &sue_wm::HubRow::Remove(png.clone())).ok_or("the card has no Remove")?;
+    click_at(runtime, &ctx, &mut clock, remove.center());
+    ensure(
+        !runtime.work().recent().any(|file| file.path == png),
+        "Remove did not take the card off the list",
     )?;
     run_frames(
         runtime,
@@ -1093,9 +1083,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         runtime.shell.window().is_none(),
         "Esc did not close Settings",
     )?;
-    runtime.request(ShellRequest::Hub, &mut tex, clock);
-    run_frames(runtime, &ctx, &mut clock, Vec::new());
-    ensure(runtime.shell.hub_open(), "the Hub did not come back")?;
+    ensure(runtime.shell.hub_open(), "Sue START did not stay")?;
 
     // Then the shell sleeps, and egui asks for no frame either (its own hover
     // fades finish first, a second or so of headless time, and the notice
@@ -1106,7 +1094,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     while runtime.shell.hub_working() {
         ensure(
             begun.elapsed() < Duration::from_secs(60),
-            "the Hub's thumbnails never finished",
+            "Sue START's pictures never finished",
         )?;
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -1144,7 +1132,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the idle shell keeps drawing",
     )?;
     let mut detail = format!(
-        "{opened} ({}, {}); Home, Files and Materials in its rail; pinned with a click, one pin at a time, Ctrl+Z and Ctrl+Y; a box opened Sue Paint, gliding in {glide} frames ({}) vs {snap} (legacy snap); the Sue button's menu; a PNG opened in Sue Paint and saved as JPEG XL; palette, Settings, back to the Hub; then 0 FPS",
+        "{opened} ({}, {}); Sue START's Sue menu holds four items; Open At Launch with Ctrl+Z and Ctrl+Y; the workspace glided in {glide} frames ({}) vs {snap} (legacy snap); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
         count(studios, "studio", "studios"),
         count(windows, "window", "windows"),
         sue_wm::profile_label(profile)
@@ -1676,7 +1664,9 @@ mod tests {
         let mut subject = Subject { host, runtime };
         let report = run(&mut subject);
         assert!(report.passed(), "{report}");
-        assert_eq!(report.checks.len(), 11);
+        // Sue Writer's and Sue VE's checks run only while they are registered.
+        let folded = if crate::applets::FOLDED_STUDIOS { 2 } else { 0 };
+        assert_eq!(report.checks.len(), 9 + folded);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

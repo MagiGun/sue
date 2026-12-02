@@ -111,7 +111,9 @@ pub fn all_pages(catalog: &Catalog, rice: &RiceSchema) -> Vec<SettingsPage> {
     let mut pages = catalog.pages.clone();
     let mut other: Vec<(String, Vec<SettingsItem>)> = Vec::new();
     for entry in rice.entries() {
-        if claimed(&pages, catalog, entry.path(), entry.section()) {
+        if claimed(&pages, catalog, entry.path(), entry.section())
+            || crate::applets::folded_section(entry.section())
+        {
             continue;
         }
         let item = SettingsItem::Param(entry.path().to_owned());
@@ -1558,6 +1560,24 @@ mod tests {
         ("rice", "keys-open_settings"),
         ("rice", "keys-open_file"),
         ("rice", "keys-redo_alt"),
+        // The Hub became Sue START, and the window title says Sue (0.0.9).
+        ("wm", "hub"),
+        ("wm", "sue-hub-every-studio-tool-files"),
+        ("wm", "go-to-the-hub"),
+        ("wm", "unpin-open-hub-launch"),
+        ("wm", "menu-back-to-hub"),
+        ("settings", "sue-opens-hub-straight-into-studio"),
+        ("settings", "the-hub"),
+        ("settings", "hub-studios"),
+        ("settings", "hub-tools"),
+        ("settings", "sue-keeps-work-you-have-not"),
+        ("paint", "back-to-the-hub"),
+        (
+            "paint",
+            "pref-sue-keeps-unsaved-work-this-often-and-the-hub-of",
+        ),
+        ("paint", "paint-window-title"),
+        ("paint", "paint-window-title-empty"),
     ];
 
     /// The language files of every language but English, as (language,
@@ -1667,6 +1687,12 @@ mod tests {
         twice.dedup();
         assert!(twice.is_empty(), "rows shown twice: {twice:?}");
         for entry in rice.entries() {
+            // The settings of a studio waiting to be folded into Sue have
+            // no row anywhere, not even under Advanced.
+            if crate::applets::folded_section(entry.section()) {
+                assert!(!rows.iter().any(|row| row == entry.path()));
+                continue;
+            }
             assert!(
                 rows.iter().any(|row| row == entry.path()),
                 "{} has no row",
@@ -1685,8 +1711,6 @@ mod tests {
                 "audio",
                 "files",
                 sue_paint::ID,
-                sue_writer::ID,
-                sue_ve::ID,
                 "keymaps",
                 "packages",
                 ADVANCED_PAGE,
@@ -1856,15 +1880,8 @@ mod tests {
             command: "command_palette".to_owned(),
         };
         assert_eq!(keys::others(&on_paint, "window.hide_all", &tab), [palette]);
-        // Two studios never meet: only one is in front.
-        let writer = engine.catalog.keymap(sue_writer::ID).expect("Sue Writer's");
-        assert!(
-            keys::resolve(&rice, writer, &maps)
-                .conflicts
-                .iter()
-                .flat_map(|conflict| &conflict.commands)
-                .all(|name| !name.starts_with(sue_paint::ID))
-        );
+        // Sue Writer waits to be folded into Sue: it has no keys here.
+        assert!(engine.catalog.keymap(sue_writer::ID).is_none());
         // Taken from Sue Paint on Sue's row: Tab is the palette's alone.
         let Some(Edit::Set(path, value)) = keys::take_from(&rice, sue, &maps, &hide, &tab) else {
             panic!("an edit");
