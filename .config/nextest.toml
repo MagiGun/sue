@@ -1,0 +1,24 @@
+# cargo-nextest runs every test in a process of its own, so the tests that
+# boot a whole Sue (and take their turn on a process-wide lock under
+# `cargo test`) run side by side on every core. See CONTRIBUTING.md.
+
+[profile.default]
+test-threads = "num-cpus"
+fail-fast = false
+# A test that boots Sue and steps frames can take a while; one that takes
+# ten minutes is stuck.
+slow-timeout = { period = "60s", terminate-after = 10 }
+status-level = "fail"
+final-status-level = "slow"
+
+# The longest tests start first, so they do not run alone at the end.
+[[profile.default.overrides]]
+filter = '''
+test(every_control_of_settings_shows_a_focus_ring_and_a_tooltip)
+| test(every_built_in_brush_paints_through_the_engine)
+| test(every_layer_command_runs_and_its_changes_undo_and_redo)
+| test(every_filter_command_runs_undoes_and_redoes)
+| test(sue_paint_every_menu_command_and_tool_works)
+| test(every_picture_file_opens_as_a_canvas_in_sue_paint)
+'''
+priority = 50
