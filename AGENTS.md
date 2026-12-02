@@ -210,6 +210,6 @@ cargo run -p sue -- --self-check
 
 - Docs, interface text and comments use no em dashes, en dashes or middle dots.
   A test (`bins/sue/src/style.rs`) scans the repository. The window title is
-  `Sue`, or, while a studio has something open, what its model program
-  shows there (Sue Paint's: `Illustration* (1600 x 1200px 72dpi 65.3%) -
-  Sue Paint`).
+  `Sue`, or, while something is open, what the model program shows
+  there, ending in `- Sue` (a picture: `Illustration* (1600 x 1200px
+  72dpi 65.3%) - Sue`).

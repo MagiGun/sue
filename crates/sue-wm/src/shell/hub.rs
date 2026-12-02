@@ -244,7 +244,8 @@ impl Shell {
             });
     }
 
-    /// The page's name: "Sue" in the title color, "START" in silver.
+    /// The page's name: "Sue" in the title color, "START" in two-tone
+    /// silver.
     fn start_title(ui: &mut Ui, width: f32, theme: &Theme) {
         let font = theme.text_font(TextRole::Display);
         let height = Density::of(ui)
@@ -260,13 +261,16 @@ impl Shell {
         let sue_width = sue.size().x;
         let y = row.center().y;
         painter.galley(pos2(row.left(), y - sue.size().y / 2.0), sue, theme.text);
-        painter.text(
-            pos2(row.left() + sue_width + space, y),
-            Align2::LEFT_CENTER,
-            tr!("start-title-start"),
-            font,
-            theme.silver(),
-        );
+        // START in silver: the lower tone, then the shine over its upper
+        // half, clipped, so the word looks like polished metal.
+        let start = painter.layout_no_wrap(tr!("start-title-start"), font, theme.silver());
+        let at = pos2(row.left() + sue_width + space, y - start.size().y / 2.0);
+        let word = Rect::from_min_size(at, start.size());
+        let shine = Rect::from_min_max(word.min, pos2(word.max.x, word.center().y));
+        painter.galley(at, start.clone(), theme.silver());
+        painter
+            .with_clip_rect(shine.intersect(painter.clip_rect()))
+            .galley_with_override_text_color(at, start, theme.silver_shine());
     }
 
     /// No recent project: one calm line, naming the keys that make and
