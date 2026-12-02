@@ -230,10 +230,6 @@ impl SuePaint {
         self.sync_docs(&cx.world.arena);
         self.hub
             .forget_old_cache(cx.catalog.folders.get("cache").map(PathBuf::as_path));
-        if present {
-            // A material the Hub's Materials place put on the canvas.
-            self.paste_from_hub(cx);
-        }
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);

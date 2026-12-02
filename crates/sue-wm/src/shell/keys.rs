@@ -3,9 +3,26 @@
 use sue_platform::time::Instant;
 
 use super::{Shell, ShellIo, split};
-use crate::{ShellRequest, keys};
+use crate::{AppletId, AppletRole, ShellRequest, keys};
+
+/// The command a studio makes a new file with.
+const NEW_FILE: &str = "file.new";
 
 impl Shell {
+    /// The workspace (the first studio) and the keys of its New command,
+    /// which work on Sue START too.
+    pub(super) fn start_new_key(io: &ShellIo<'_>) -> Option<(AppletId, sue_rice::Keybinds)> {
+        let manifest = io.applets.with_role(AppletRole::Studio).next()?;
+        let applet = io.applets.get(&manifest.id)?;
+        let hint = applet
+            .commands()
+            .into_iter()
+            .find(|entry| entry.command == NEW_FILE)?
+            .hint;
+        let keys = hint.parse::<sue_rice::Keybinds>().ok()?;
+        (!keys.chords().is_empty()).then(|| (manifest.id.clone(), keys))
+    }
+
     /// The chords the open studio or tool uses itself: they stay with it,
     /// so Sue's keys that share them do nothing while it is open.
     pub(super) fn reserved_keys(&self, io: &ShellIo<'_>) -> Vec<sue_rice::Keybind> {
@@ -103,6 +120,21 @@ impl Shell {
         if quit {
             io.requests
                 .push(ShellRequest::Command("app.quit".to_owned()));
+        }
+        // On Sue START the workspace's New key still makes a new file:
+        // the studio opens and asks for it.
+        if self.page.is_none()
+            && let Some((studio, keys)) = Self::start_new_key(io)
+            && ctx.input_mut(|input| keys::consume_except(input, &keys, &[]))
+        {
+            let view = self.view(now, 0.0);
+            let theme = self.theme.clone();
+            let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &studio));
+            let (applets, mut cx) = split(io, &theme, view);
+            if let Some(applet) = applets.get_mut(&studio) {
+                applet.command(NEW_FILE, &mut cx);
+            }
+            self.open(studio, io.applets);
         }
         if typing || self.palette.is_some() {
             return;

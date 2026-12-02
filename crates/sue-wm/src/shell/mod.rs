@@ -1,17 +1,17 @@
 //! The shell: Sue's whole window as one immediate-mode egui frame.
 //!
 //! A top bar runs across the window. The Sue button sits once, in its top
-//! left corner, and opens the Sue menu: the Hub, every studio and tool,
-//! new files, projects, Send To, the command palette and Settings. The
-//! studio or tool filling the page draws its own menus right after it
+//! left corner, and opens the Sue menu: on Sue START only the command
+//! palette, Check for Updates, Settings and Quit; in the workspace also
+//! Sue START, the applets' own submenus and the interface. The studio or
+//! tool filling the page draws its own menus right after it
 //! ([`SueApplet::bar_ui`](crate::SueApplet::bar_ui)). Under the bar is the
-//! page: the Hub, a box for every studio and tool with a pin that makes Sue
-//! open straight into it, or the studio or tool itself. A status bar runs
-//! along the bottom; the command palette and the Settings window float over
-//! everything. Nothing here names an applet: the Hub, the menus and the
-//! palette are read from the registered manifests.
+//! page: Sue START (the recent projects), or the studio or tool itself. A
+//! status bar runs along the bottom; the command palette and the Settings
+//! window float over everything. Nothing here names an applet: the menus
+//! and the palette are read from the registered manifests.
 //!
-//! Motion: a page comes in over the Hub and goes back out on a
+//! Motion: a page comes in over Sue START and goes back out on a
 //! [`SpringDamper`] stepped with the real, clamped frame time (studios
 //! slide their palettes in with it). While any spring moves the shell calls
 //! `request_repaint`, so frames come at the display rate with no input;
@@ -44,11 +44,11 @@ mod status;
 mod sue_menu;
 mod window;
 
-pub use hub::{HUB_FILES, HUB_HOME, HubButton, HubRow, WorkShelf};
+pub use hub::HubRow;
 pub use window::view_key;
 
-/// The rice key of the Hub's pin: the studio or tool Sue opens into at
-/// launch, empty for the Hub.
+/// The rice key of the pin: the studio or tool Sue opens into at launch,
+/// empty for Sue START (the key keeps the name it had under the Hub).
 pub const PIN_KEY: &str = "launchpad.pinned";
 
 /// The rice key of the layout the whole app uses: `auto`, `desktop`,
@@ -105,7 +105,7 @@ pub struct ShellIo<'a> {
     /// The arena and the live rice.
     pub world: &'a mut World,
     /// The undo tree of the studio or tool on the page and its document (or
-    /// Sue's own on the Hub).
+    /// Sue's own on Sue START).
     pub history: &'a mut UndoStack<World>,
     /// Sue's own undo tree, for settings, pins and the language, when it
     /// is not [`Self::history`].
@@ -124,7 +124,7 @@ pub struct ShellIo<'a> {
     pub transport: &'a mut Transport,
     /// Requests for the engine.
     pub requests: &'a mut Vec<ShellRequest>,
-    /// The files of late and the work Sue kept, for the Hub's lists.
+    /// The files of late and the work Sue kept, for Sue START.
     pub work: &'a WorkList,
     /// The files brought in, written out and copied in this run.
     pub transfers: &'a mut crate::Transfers,
@@ -182,11 +182,11 @@ pub struct Shell {
     form_factor: FormFactor,
     safe_area: SafeAreaInsets,
     scheduler: FrameScheduler,
-    /// The studio or tool asked for; `None` is the Hub.
+    /// The studio or tool asked for; `None` is Sue START.
     page: Option<AppletId>,
-    /// The studio or tool drawn, also while it leaves for the Hub.
+    /// The studio or tool drawn, also while it leaves for Sue START.
     shown: Option<AppletId>,
-    /// How far the shown page has come in over the Hub, 0 to 1.
+    /// How far the shown page has come in over Sue START, 0 to 1.
     reveal: SpringDamper,
     palette: Option<Palette>,
     window: Option<AppletId>,
@@ -210,8 +210,6 @@ pub struct Shell {
     sue_button: Rect,
     /// Where the last frame drew the floating window (Settings).
     window_rect: Rect,
-    /// Where the last frame drew the Hub's boxes and their pins.
-    hub_boxes: Vec<(AppletId, Rect, Rect)>,
     /// The window's title as last sent.
     window_title: String,
     /// Sue draws the main window's frame itself (see
@@ -223,18 +221,13 @@ pub struct Shell {
     /// Quitting: the person chose Stop and Quit, so the exports still
     /// running were stopped and are not asked about again.
     quit_stops_work: bool,
-    /// Where the last frame drew the rows (and buttons) of the Hub's lists.
+    /// Where the last frame drew the cards of Sue START and their Remove.
     hub_rows: Vec<(HubRow, Rect)>,
-    /// The kept work whose Discard was clicked once and asks again.
-    discard_armed: Option<String>,
     booted: bool,
-    /// The Hub's place [`ShellRequest::HubPlace`] asked for last (`None`:
-    /// its Home).
-    hub_place: Option<String>,
     /// The languages in use when the fonts last covered them, and the
     /// characters they (and every language's name) need.
     scripts: (Vec<String>, String),
-    /// The Hub's places, browser, menus and buttons.
+    /// Sue START's pictures and keyboard walk.
     hub: hub::HubState,
     /// The notices on screen (each [`notify`](Self::notify) puts one up).
     toasts: crate::ui::Toasts,
@@ -282,7 +275,7 @@ fn templates(applets: &Applets, rice: &RiceSchema) -> Vec<(AppletId, crate::File
 }
 
 impl Shell {
-    /// A shell on the Hub.
+    /// A shell on Sue START.
     #[must_use]
     pub fn new(
         config: WmConfig,
@@ -315,15 +308,12 @@ impl Shell {
             page_rect: Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0)),
             sue_button: Rect::NOTHING,
             window_rect: Rect::NOTHING,
-            hub_boxes: Vec::new(),
             window_title: "Sue".to_owned(),
             own_frame: false,
             quitting: None,
             quit_stops_work: false,
             hub_rows: Vec::new(),
-            discard_armed: None,
             booted: false,
-            hub_place: None,
             scripts: (Vec::new(), String::new()),
             hub: hub::HubState::default(),
             toasts: crate::ui::Toasts::new("sue-notices"),
@@ -436,50 +426,27 @@ impl Shell {
         self.sue_button
     }
 
-    /// Where the last frame drew each box of the Hub, and its pin (empty
-    /// when a page covered the Hub).
-    #[must_use]
-    pub fn hub_boxes(&self) -> &[(AppletId, Rect, Rect)] {
-        &self.hub_boxes
-    }
-
-    /// Where the last frame drew the rows of the Hub's lists and the
-    /// buttons of kept work (empty when a page covered the Hub).
+    /// Where the last frame drew the cards of Sue START and their Remove
+    /// buttons (empty when a page covered it).
     #[must_use]
     pub fn hub_rows(&self) -> &[(HubRow, Rect)] {
         &self.hub_rows
     }
 
-    /// Where the last frame drew the Hub's other buttons: its places, New,
-    /// Open, the buttons of Your work, the cards of Jump back in, and the
-    /// top bar's search, Transfers and Settings (empty when a page covered
-    /// the Hub).
-    #[must_use]
-    pub fn hub_buttons(&self) -> &[(HubButton, Rect)] {
-        &self.hub.buttons
-    }
-
-    /// The Hub's place [`ShellRequest::HubPlace`] asked for last, by its
-    /// id (`None`: the Hub's Home, as [`ShellRequest::Hub`] leaves it).
-    #[must_use]
-    pub fn hub_place(&self) -> Option<&str> {
-        self.hub_place.as_deref()
-    }
-
-    /// The studio or tool filling the page (`None` on the Hub, and as soon
-    /// as one starts leaving for it).
+    /// The studio or tool filling the page (`None` on Sue START, and as
+    /// soon as one starts leaving for it).
     #[must_use]
     pub fn page(&self) -> Option<&AppletId> {
         self.page.as_ref()
     }
 
-    /// `true` while the Hub is the page.
+    /// `true` while Sue START is the page.
     #[must_use]
     pub fn hub_open(&self) -> bool {
         self.page.is_none()
     }
 
-    /// How far the page has come in over the Hub, 0 to 1.
+    /// How far the page has come in over Sue START, 0 to 1.
     #[must_use]
     pub fn reveal(&self) -> f32 {
         if self.shown.is_some() {
@@ -714,7 +681,7 @@ impl Shell {
 
     // ----- Pages ------------------------------------------------------------
 
-    /// Fills the page with studio or tool `id`, which comes in over the Hub
+    /// Fills the page with studio or tool `id`, which comes in over Sue START
     /// (or takes the place of the one open).
     pub fn open(&mut self, id: AppletId, applets: &Applets) {
         match applets.manifest(&id).map(|manifest| manifest.role) {
@@ -738,16 +705,15 @@ impl Shell {
         self.touch();
     }
 
-    /// Goes back to the Hub: the page slides away over it.
+    /// Goes back to Sue START: the page slides away over it.
     pub fn hub(&mut self) {
         self.dismiss_overlays();
-        self.discard_armed = None;
         self.page = None;
         self.reveal.set_target(0.0);
         self.touch();
     }
 
-    /// Lets a page that left for the Hub go once it is out of sight.
+    /// Lets a page that left for Sue START go once it is out of sight.
     fn advance(&mut self) {
         if self.page.is_none()
             && self.shown.is_some()
@@ -836,14 +802,7 @@ impl Shell {
             }
             ShellRequest::Palette => self.open_palette(),
             ShellRequest::Open(id) => self.open(id, io.applets),
-            ShellRequest::Hub => {
-                self.hub_place = None;
-                self.hub();
-            }
-            ShellRequest::HubPlace(place) => {
-                self.hub_place = Some(place);
-                self.hub();
-            }
+            ShellRequest::Hub => self.hub(),
             ShellRequest::Pin(id) => self.pin(id, io),
             ShellRequest::Language(setting) => self.set_language(&setting, io),
             ShellRequest::Interface(setting) => self.set_interface(&setting, io),
@@ -949,16 +908,29 @@ impl Shell {
         None
     }
 
-    /// Boots: opens the pinned studio or tool, already in place, or stays
-    /// on the Hub.
+    /// Boots: opens the pinned studio or tool, already in place; else
+    /// stays on Sue START when it has recent projects to show; else opens
+    /// the workspace (the first studio), whose empty page offers New and
+    /// Open, so a first start never lands on an empty page.
     pub fn boot(&mut self, io: &mut ShellIo<'_>) {
         if self.booted {
             return;
         }
         self.booted = true;
-        if self.page.is_none()
-            && let Some(id) = pinned(&io.world.rice, io.applets)
-        {
+        if self.page.is_some() {
+            return;
+        }
+        let into = pinned(&io.world.rice, io.applets).or_else(|| {
+            if self.start_has_recents(io) {
+                None
+            } else {
+                io.applets
+                    .with_role(AppletRole::Studio)
+                    .next()
+                    .map(|manifest| manifest.id.clone())
+            }
+        });
+        if let Some(id) = into {
             self.open(id, io.applets);
             self.reveal.snap_to(1.0);
         }
@@ -1114,16 +1086,14 @@ impl Shell {
         });
         self.page_rect = layout.page;
         self.sue_button = layout.sue_button;
-        self.hub_boxes.clear();
         self.hub_rows.clear();
-        self.hub.buttons.clear();
         // Covered once the page has come all the way in: a swing back
-        // past it (a bouncy spring) does not uncover the Hub again, which
-        // flickered.
+        // past it (a bouncy spring) does not uncover Sue START again,
+        // which flickered.
         let settled = self.shown.is_some() && self.reveal.target() >= 1.0 && self.reveal.reached();
-        // The Hub, unless a page covers it whole.
+        // Sue START, unless a page covers it whole.
         if !settled {
-            self.hub_ui(root, layout.page, io, &theme, now, dt);
+            self.hub_ui(root, layout.page, io, &theme);
         }
         // The page, wearing its own theme if it has one, with its menus in
         // the bar after the Sue button.
@@ -1153,22 +1123,8 @@ impl Shell {
             self.status_ui(root, layout.status, io, &theme);
         }
         self.views_ui(&ctx, layout.page, io, &theme, now, dt);
-        // On a narrow Hub the places are a tab bar along the bottom of the
-        // page: notices sit above it, so they never cover a place.
         let mut room = layout.page;
-        if self.hub_open()
-            && let Some(top) = self
-                .hub
-                .buttons
-                .iter()
-                .filter(|(button, rect)| {
-                    matches!(button, HubButton::Place(_)) && rect.bottom() >= room.bottom() - 1.0
-                })
-                .map(|(_, rect)| rect.top())
-                .reduce(f32::min)
-        {
-            room.max.y = top.max(room.top());
-        }
+
         // A studio may keep the notices off its work (Sue Paint: on the
         // canvas's view, never on a timeline or a palette docked under
         // it). A small room keeps them too: a notice narrows to it, and
@@ -1226,7 +1182,7 @@ impl Shell {
     }
 
     /// The studio or tool itself. While it comes in or goes out (`lifted`)
-    /// it paints on a layer above the Hub and a shield takes the clicks;
+    /// it paints on a layer above Sue START and a shield takes the clicks;
     /// its widgets keep the same ids either way.
     #[allow(clippy::too_many_arguments, reason = "one layer of a page")]
     fn page_layer(
@@ -1254,7 +1210,7 @@ impl Shell {
         let mut page_ui = root.new_child(builder);
         page_ui.set_clip_rect(area);
         if lifted {
-            // A gentle fade over the Hub; studios slide their palettes too.
+            // A gentle fade over Sue START; studios slide their palettes too.
             let t = self.reveal();
             page_ui.set_opacity(t * t * (3.0 - 2.0 * t));
         }

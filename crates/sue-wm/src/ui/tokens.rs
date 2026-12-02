@@ -573,6 +573,19 @@ impl Theme {
         })
     }
 
+    /// Silver: a light metallic gray for a large word that should shine
+    /// without shouting (the START of Sue START). A third of the way from
+    /// the muted to the text color, moved toward the text color until it
+    /// reads on the page as large text must (3 to 1), so it holds in every
+    /// theme and still stands apart from the text color.
+    #[must_use]
+    pub fn silver(&self) -> Color32 {
+        let page = self.surface(0);
+        toward(self.muted, self.text, 0.35, |color| {
+            contrast(color, page) >= EDGE_CONTRAST
+        })
+    }
+
     /// The color of the focus ring.
     #[must_use]
     pub fn focus(&self) -> Color32 {

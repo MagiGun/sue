@@ -649,9 +649,10 @@ impl WorkList {
         self.autosaves = autosaves;
     }
 
-    /// Reads the list again (another run may have changed it), forgets
-    /// files that are gone, and lets go of kept work its project file has
-    /// since caught up with.
+    /// Reads the list again (another run may have changed it) and lets go
+    /// of kept work its project file has since caught up with. Files that
+    /// are gone stay on the list: Sue START shows them greyed until they
+    /// are removed ([`Self::forget`]).
     pub fn refresh(&mut self) {
         if self.dir.is_some() {
             self.files = self
@@ -661,12 +662,6 @@ impl WorkList {
                 .unwrap_or_default();
             self.read_autosaves();
             self.read_labels();
-        }
-        let before = self.files.len();
-        self.files
-            .retain(|file| sue_platform::fs::exists(&file.path));
-        if self.files.len() != before {
-            let _ = self.write_recent();
         }
         let stale: Vec<String> = self
             .autosaves
@@ -988,10 +983,12 @@ mod tests {
         let projects: Vec<String> = again.projects().iter().map(|file| file.title()).collect();
         assert_eq!(projects, ["Album", "story"]);
 
-        // A file that is gone is forgotten; so is one asked for.
+        // A file that is gone stays on the list (Sue START greys it);
+        // one asked for is forgotten.
         sue_platform::fs::remove_file(&album).unwrap();
         again.refresh();
-        assert_eq!(again.recent().count(), 2);
+        assert_eq!(again.recent().count(), 3);
+        again.forget(&album).unwrap();
         again.forget(&picture).unwrap();
         assert_eq!(WorkList::open(root.join("work")).recent().count(), 1);
         let _ = sue_platform::fs::remove_dir_all(&root);

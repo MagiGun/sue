@@ -1,9 +1,9 @@
-## The shell (crates/sue-wm): the top bar, the Sue menu, the Hub, the
+## The shell (crates/sue-wm): the top bar, the Sue menu, Sue START, the
 ## status bar, the command palette and the shared widgets.
 
 ## The Sue menu
 
-hub = Hub
+hub = Sue START
 studios = Studios
 tools = Tools
 new = New
@@ -37,7 +37,7 @@ layout-phone-shaped = Phone Shaped
 
 ## The Hub and the pin
 
-sue-hub-every-studio-tool-files = Sue: the Hub, every studio and tool, files, projects and Settings
+sue-hub-every-studio-tool-files = The Sue menu: the command palette, updates and Settings
 pinned-sue-opens-here-launch-click = Pinned: Sue opens here at launch. Click to take the pin away
 pin-sue-opens-here-launch = Pin: Sue opens here at launch
 could-not-pin-it = Could not pin it: { $error }
@@ -46,10 +46,10 @@ could-not-pin-it = Could not pin it: { $error }
 
 type-command-mode-entity-action = Type a command, mode or entity action
 nothing-matches = Nothing matches
-go-to-the-hub = Go to the Hub
+go-to-the-hub = Go to Sue START
 open = Open { $name }
 pin-open-it-at-launch = Pin { $name }: Open It at Launch
-unpin-open-hub-launch = Unpin: Open the Hub at Launch
+unpin-open-hub-launch = Unpin: Open Sue START at Launch
 open-settings = Open Settings
 undo = Undo
 redo = Redo
@@ -106,7 +106,7 @@ really-discard = Really Discard
 discard = Discard
 recover = Recover
 
-## How long ago (the Hub's lists)
+## How long ago (Sue START's list)
 
 ago-just-now = just now
 ago-yesterday = yesterday
@@ -207,7 +207,7 @@ menu-save-as = Save As...
 menu-export = Export...
 menu-print = Print...
 menu-settings = Settings...
-menu-back-to-hub = Back to the Hub
+menu-back-to-hub = Back to Sue START
 menu-quit = Quit Sue
 menu-undo = Undo
 menu-redo = Redo
@@ -464,3 +464,15 @@ package-offline = Sue could not reach the server. Check the internet connection,
 package-damaged = The download did not match what the package names, so it was thrown away. Try again.
 package-disk = A file could not be written: { $why }
 package-failed = The package could not be installed: { $why }
+
+## shell/hub.rs: Sue START, the recent projects (v0.0.9)
+
+# The page's name is two words drawn apart: "Sue" in the title color,
+# "START" in silver.
+start-title-sue = Sue
+start-title-start = START
+start-empty = No recent projects yet.
+start-empty-keys = No recent projects yet. { $new } makes a new one, { $open } opens a file.
+start-missing = File not found
+start-not-saved = Not saved, kept { $ago }
+start-remove = Remove from the list

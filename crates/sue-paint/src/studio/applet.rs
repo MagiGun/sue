@@ -320,17 +320,8 @@ impl SueApplet for SuePaint {
         }
     }
 
-    /// The Materials place, beside the Hub's Home and Files.
-    fn hub_places(&self) -> Vec<sue_wm::HubPlace> {
-        crate::hub::places()
-    }
-
-    fn hub_ui(&mut self, place: &str, ui: &mut Ui, cx: &mut AppletContext<'_>) {
-        self.place_ui(place, ui, cx);
-    }
-
     /// The pictures of Sue Paint's projects, `.clip` and `.psd` files on
-    /// the Hub's cards.
+    /// Sue START's cards.
     fn thumbnail(&self) -> Option<sue_wm::files::Thumbnailer> {
         Some(crate::hub::thumbnailer())
     }
@@ -699,7 +690,6 @@ impl SueApplet for SuePaint {
                 self.dialog = Some(Dialog::Pressure(pressure));
                 true
             }
-            place if place.starts_with("materials/") => self.hub.navigate(place),
             detail if detail.starts_with("detail/") => self.detail_navigate(detail),
             bar if bar.starts_with("bar/") => self.bar_navigate(bar),
             extras if extras.starts_with("extras/") => self.extras_navigate(extras),
@@ -858,8 +848,7 @@ impl SuePaint {
             }
             return;
         }
-        if self.place_picked(&pick.purpose, path, cx)
-            || self.bar_picked(&pick.purpose, path, cx)
+        if self.bar_picked(&pick.purpose, path, cx)
             || self.auto_picked(&pick.purpose, path, cx)
             || self.bank_picked(&pick.purpose, path, cx)
         {

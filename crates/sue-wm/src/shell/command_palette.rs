@@ -23,7 +23,7 @@ fn entry(label: &str, hint: String) -> PaletteEntry {
 }
 
 impl Shell {
-    /// Every palette entry: the Hub, every studio and tool, the pin, Sue's
+    /// Every palette entry: Sue START, every studio and tool, the pin, Sue's
     /// own actions, new files and the applets' own commands.
     fn palette_entries(&self, io: &ShellIo<'_>) -> Vec<(PaletteEntry, PaletteAction)> {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));

@@ -1,11 +1,10 @@
 //! The applet contract every studio, tool and window implements.
 //!
-//! Nothing in the shell names an applet. Studios (Sue Paint, Sue Writer),
-//! tools (Sue ships none; a package may add one) and the Settings window
-//! all register at runtime and describe themselves through an
-//! [`AppletManifest`] and their [`FileTemplate`]s: the Hub's boxes, the Sue
-//! menu's Studios, Tools and New submenus and the command palette are all
-//! read from them.
+//! Nothing in the shell names an applet. Studios (Sue Paint, the one
+//! workspace for now), tools (Sue ships none; a package may add one) and
+//! the Settings window all register at runtime and describe themselves
+//! through an [`AppletManifest`] and their [`FileTemplate`]s: the Sue
+//! menu, Settings and the command palette are read from them.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -62,13 +61,12 @@ impl fmt::Display for AppletId {
 /// Where an applet lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AppletRole {
-    /// A whole workspace for making something (Sue Paint, Sue Writer). It
-    /// fills the page under the top bar and is listed under Studios in the
-    /// Hub.
+    /// A whole workspace for making something (Sue Paint). It fills the
+    /// page under the top bar.
     Studio,
     /// A focused job on a file or an entity (Sue ships none of its own; a
     /// package may add one). It opens like a studio, in a page of its own,
-    /// and is listed under Tools in the Hub.
+    /// and is offered in the command palette.
     Tool,
     /// A floating window over the page (Settings).
     Window,
@@ -116,7 +114,7 @@ pub struct AppletManifest {
     pub id: AppletId,
     /// Display name.
     pub name: String,
-    /// What it does, in a sentence (the Hub shows it on the applet's box).
+    /// What it does, in a sentence (Settings shows it in its list of applets).
     pub summary: String,
     /// Where it lives.
     pub role: AppletRole,
@@ -237,14 +235,11 @@ pub enum ShellRequest {
     Palette,
     /// Fill the page with a studio or tool.
     Open(AppletId),
-    /// Go back to the Hub.
+    /// Go back to Sue START (the variant keeps the Hub's name).
     Hub,
-    /// Go to the Hub and show one of its places: a place an applet adds
-    /// ([`SueApplet::hub_places`], by its [`HubPlace::id`]), or one of the
-    /// Hub's own, such as `files`.
-    HubPlace(String),
     /// Pin a studio or tool, so Sue opens straight into it at launch, or
-    /// take the pin away (`None`: Sue opens on the Hub).
+    /// take the pin away (`None`: Sue opens on Sue START, or in the
+    /// workspace when Sue START has nothing to show).
     Pin(Option<AppletId>),
     /// Ask for a file through the system's open or save dialog.
     PickFile(FilePick),
@@ -311,8 +306,8 @@ pub enum ShellRequest {
         /// What it is, e.g. `JPEG XL, lossless, 1.2 MiB`.
         note: String,
     },
-    /// Put a file first in the work Sue remembers (the Hub's lists and
-    /// every Open Recent): it was opened, or `saved`.
+    /// Put a file first in the work Sue remembers (Sue START's list
+    /// and every Open Recent): it was opened, or `saved`.
     Remember {
         /// The file.
         path: PathBuf,
@@ -558,30 +553,6 @@ impl SueAction {
     }
 }
 
-/// A place an applet adds to the Hub, beside Home and Files: Sue Paint's
-/// materials, for example. The applet draws it ([`SueApplet::hub_ui`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HubPlace {
-    /// Its id, unique within the applet, e.g. `materials`. It is what
-    /// [`ShellRequest::HubPlace`] and [`SueApplet::hub_ui`] name.
-    pub id: String,
-    /// What people read, in the language in use, e.g. `Materials`.
-    pub label: String,
-    /// Its icon in the Hub's rail or tab bar.
-    pub icon: Icon,
-}
-
-impl HubPlace {
-    /// A place.
-    pub fn new(id: impl Into<String>, label: impl Into<String>, icon: Icon) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            icon,
-        }
-    }
-}
-
 /// What an applet's tick asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tick {
@@ -620,10 +591,10 @@ pub struct ShellView {
     pub now: Instant,
     /// Seconds since the last frame (clamped).
     pub dt: f32,
-    /// The studio or tool filling the page, if any (`None` on the Hub and
+    /// The studio or tool filling the page, if any (`None` on Sue START and
     /// while one leaves).
     pub page: Option<AppletId>,
-    /// How far the page has come in, 0 (the Hub) to 1 (all in place).
+    /// How far the page has come in, 0 (Sue START) to 1 (all in place).
     /// Between the two it is entering or leaving.
     pub reveal: f32,
     /// `true` in the desktop window, where native dialogs can open;
@@ -651,7 +622,7 @@ pub struct AppletContext<'a> {
     /// takes back only that document's changes.
     pub history: &'a mut UndoStack<World>,
     /// Sue's own undo tree, for settings changed from inside a studio, when
-    /// it is not [`Self::history`] (the Hub and Settings use Sue's).
+    /// it is not [`Self::history`] (Sue START and Settings use Sue's).
     pub sue_history: Option<&'a mut UndoStack<World>>,
     /// Typing waiting to become one undo step.
     pub typing: &'a mut Typing,
@@ -824,23 +795,10 @@ pub trait SueApplet: Send {
         Vec::new()
     }
 
-    /// The places this applet adds to the Hub (Sue Paint's materials). Each
-    /// is drawn by [`Self::hub_ui`] and reached with
-    /// [`ShellRequest::HubPlace`].
-    fn hub_places(&self) -> Vec<HubPlace> {
-        Vec::new()
-    }
-
-    /// Draws the Hub place `place` (an id from [`Self::hub_places`]) in
-    /// `ui`, which covers the Hub's pane.
-    fn hub_ui(&mut self, place: &str, ui: &mut Ui, cx: &mut AppletContext<'_>) {
-        let _ = (place, ui, cx);
-    }
-
     /// How this applet makes a small picture of one of its files for the
-    /// Hub's cards when the file holds none of its own (a `.sue` file's
+    /// cards of Sue START when the file holds none of its own (a `.sue` file's
     /// `THMB` part is read without asking). The [`Thumbnailer`] runs in
-    /// the background, so the Hub never waits for it. `None`: the Hub
+    /// the background, so Sue START never waits for it. `None`: Sue START
     /// draws only the pictures Sue reads by itself.
     fn thumbnail(&self) -> Option<Thumbnailer> {
         None
@@ -1056,15 +1014,10 @@ mod tests {
     }
 
     #[test]
-    fn the_hub_and_settings_hooks_do_nothing_unless_an_applet_fills_them() {
+    fn the_start_and_settings_hooks_do_nothing_unless_an_applet_fills_them() {
         let bare = Bare;
         assert!(bare.settings_page().is_none());
         assert!(bare.setting_choices().is_empty());
-        assert!(bare.hub_places().is_empty());
         assert!(bare.thumbnail().is_none());
-        let place = HubPlace::new("materials", "Materials", Icon::Folder);
-        assert_eq!(place.id, "materials");
-        assert_eq!(place.label, "Materials");
-        assert_eq!(place.icon, Icon::Folder);
     }
 }

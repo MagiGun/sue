@@ -1,273 +1,146 @@
-//! The Hub: Sue's workspace, a set of places. A rail at the left holds
-//! them (a tab bar at the bottom when the room is narrow): Home, Files,
-//! then the places applets add through [`crate::SueApplet::hub_places`]
-//! (Sue Paint's materials). Home has a card per studio, New and Open, the
-//! work to jump back into (on a first run, kinds of work that start with
-//! one click and what is good to know) and the buttons of Your work,
-//! which open Files already sorted; Files is the shared browser of
-//! [`crate::files`] over the work of every studio, kept work included.
+//! Sue START: the page Sue opens on when there is work to go back to.
+//! It shows the recent projects, newest first, as cards with their
+//! pictures, and nothing else. A project whose file is gone stays on the
+//! list greyed out: it cannot be opened, and its Remove takes it off at
+//! once (only the list forgets it; no file is touched). Work Sue kept by
+//! itself that was never saved shows among them too, so it can be brought
+//! back: a click recovers it. With nothing on
+//! the list the page says so in one line, and Sue opens straight into the
+//! workspace instead (see [`Shell::boot`]).
 //!
-//! Layout by room, sizes by touch: under [`NARROW`] points the rail turns
-//! into a tab bar and the cards into rows, on any device; a touch layout
-//! makes every target finger sized. Hover and press fade on the riced
-//! motion and snap when transitions are instant, so an idle Hub asks for
-//! no frame.
-
-mod files;
-mod home;
-mod kit;
+//! The code keeps the name `hub` (and [`HubRow`], [`Shell::hub_open`])
+//! from the page it replaced, so ids and settings stay stable; people
+//! read Sue START everywhere.
 
 use std::path::PathBuf;
 
-use egui::{Align, Layout, Rect, Ui, UiBuilder};
+use egui::{Align, Align2, Layout, Rect, Ui, UiBuilder, Vec2, pos2, vec2};
 use sue_platform::FormFactor;
-use sue_platform::time::Instant;
 
-use super::{Shell, ShellIo, split};
-use crate::files::{Browse, ProjectKey, ProjectsState, Thumbs};
+use super::{Shell, ShellIo};
+use crate::files::{Thumbs, texture_key};
 use crate::icons::Icon;
-use crate::ui::{Density, FocusScope, Roving, Space};
-use crate::{AppletId, MenuBar, ShellRequest, Theme};
+use crate::ui::{
+    Density, FocusScope, ListRow, Roving, RowAction, Space, TextRole, Thumbnail, ThumbnailCard,
+};
+use crate::{ShellRequest, Theme};
 
-/// Narrower than this many points, the Hub lays out as on a phone: a tab
-/// bar for the rail, rows for the cards.
+/// Narrower than this many points, Sue START lays out as on a phone:
+/// tighter margins and smaller cards.
 pub const NARROW: f32 = 560.0;
 
-/// The id of the Hub's Home place.
-pub const HUB_HOME: &str = "home";
+/// The widest the list grows; past it the page keeps a calm column in
+/// the middle.
+const COLUMN: f32 = 1240.0;
 
-/// The id of the Hub's Files place.
-pub const HUB_FILES: &str = "files";
-
-/// What a card or a row of the Hub's Files place does when clicked.
+/// What a part of a recent project's card does when clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HubRow {
-    /// Open a recent file or a saved project in its studio or tool.
+    /// The card: opens the project (only while its file is there).
     Open(PathBuf),
-    /// Bring back work Sue kept and open it in its studio.
+    /// The card's Remove: takes the project off the list at once.
+    Remove(PathBuf),
+    /// The card of work Sue kept that was never saved: brings it back.
     Recover(String),
-    /// Throw kept work away (a first click asks, a second one does it).
-    Discard(String),
 }
 
-/// A shelf of Your work: the Files place, sorted and filtered for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WorkShelf {
-    /// Everything, newest first.
-    Recent,
-    /// Sue projects only.
-    Projects,
-    /// The work Sue kept that nobody saved.
-    Unsaved,
-    /// What was marked a favorite.
-    Favorites,
-}
-
-impl WorkShelf {
-    /// Every shelf, in the order Home shows them.
-    pub const ALL: [Self; 4] = [Self::Recent, Self::Projects, Self::Unsaved, Self::Favorites];
-
-    /// Its name.
-    #[must_use]
-    pub fn label(self) -> String {
-        match self {
-            Self::Recent => tr!("recent"),
-            Self::Projects => tr!("hub-projects"),
-            Self::Unsaved => tr!("hub-unsaved-work"),
-            Self::Favorites => tr!("hub-favorites"),
-        }
-    }
-
-    /// Its icon.
-    #[must_use]
-    pub const fn icon(self) -> Icon {
-        match self {
-            Self::Recent => Icon::Recent,
-            Self::Projects => Icon::Projects,
-            Self::Unsaved => Icon::Recover,
-            Self::Favorites => Icon::Heart,
-        }
-    }
-}
-
-/// A button of the Hub other than a studio's card (those are in
-/// [`Shell::hub_boxes`]) and a file's card (in [`Shell::hub_rows`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HubButton {
-    /// A place in the rail or the tab bar, by its id: [`HUB_HOME`], [`HUB_FILES`]
-    /// or an applet's.
-    Place(String),
-    /// New: a menu of every studio's kinds of work.
-    New,
-    /// Open: the system's open dialog.
-    Open,
-    /// A button of Your work: the Files place on that shelf.
-    Work(WorkShelf),
-    /// Folder: Sue's home folder in the system's file manager (only where
-    /// there is one).
-    Folder,
-    /// All Files, beside Jump back in.
-    AllFiles,
-    /// A card of Jump back in, by its file.
-    Jump(PathBuf),
-    /// The search field of the top bar: the command palette.
-    Search,
-    /// The Transfers button of the top bar.
-    Transfers,
-    /// The Settings button of the top bar.
-    Settings,
-    /// The menu of the Files place: rebuild thumbnails, forget missing
-    /// files, clear finished transfers.
-    Upkeep,
-    /// A kind of work under Start Something New, which Home shows while
-    /// there is no work to jump back into: the studio that makes it and
-    /// the template's key.
-    Start(AppletId, String),
-    /// Good to Know's Find Any Command: the command palette.
-    FindCommands,
-    /// Good to Know's Open Your Files: the system's open dialog.
-    OpenFiles,
-    /// Good to Know's Make Sue Yours: Settings.
-    MakeItYours,
-}
-
-/// What the Hub was asked to do this frame, done after drawing.
-#[derive(Clone, Debug, PartialEq)]
-enum HubAct {
-    /// Go to a place.
-    Place(String),
-    /// Go to Files on a shelf of Your work.
-    Work(WorkShelf),
-    /// Open a studio or tool.
-    Applet(AppletId),
-    /// Pin a studio, or take its pin away.
-    Pin(AppletId),
-    /// Hand the engine a request.
-    Request(Box<ShellRequest>),
-    /// Open a file, or forget it with a word when it is gone.
-    OpenFile(PathBuf),
-}
-
-impl HubAct {
-    /// A request for the engine (boxed: a request is far larger than
-    /// the other things the Hub does).
-    fn request(request: ShellRequest) -> Self {
-        Self::Request(Box::new(request))
-    }
-}
-
-/// The Hub's state between frames.
+/// Sue START's state between frames.
 pub(super) struct HubState {
-    /// The Files place's browser: shelf, search, chips, sort and view.
-    files: ProjectsState,
-    /// Its shape and where it drew its cards.
-    browse: Browse,
     /// The cards' pictures, made in the background.
     thumbs: Thumbs,
     /// The studios' own thumbnail makers were handed to [`Self::thumbs`].
     makers: bool,
-    /// New's menu.
-    new_menu: MenuBar,
-    /// The Files place's menu.
-    upkeep: MenuBar,
-    /// The item whose details show, and whether its Remove asks again.
-    details: Option<(ProjectKey, bool)>,
-    /// The Transfers popup shows.
-    transfers: bool,
-    /// Where the last frame drew each button.
-    pub(super) buttons: Vec<(HubButton, Rect)>,
-    /// This frame's controls in reading order, for the arrow keys, and
-    /// the one focus starts on.
+    /// This frame's controls in reading order, for the arrow keys.
     walk: Vec<egui::Response>,
-    first: Option<egui::Response>,
 }
 
 impl Default for HubState {
     fn default() -> Self {
         Self {
-            files: ProjectsState::default(),
-            browse: Browse::default(),
             thumbs: Thumbs::new(None),
             makers: false,
-            new_menu: MenuBar::new(),
-            upkeep: MenuBar::new(),
-            details: None,
-            transfers: false,
-            buttons: Vec::new(),
             walk: Vec::new(),
-            first: None,
         }
     }
 }
 
-/// A place of the rail: its id, its name, its icon, and the applet that
-/// draws it (`None`: one of the Hub's own).
-struct Place {
-    id: String,
-    label: String,
+/// A recent project as Sue START shows it.
+struct Recent {
+    path: PathBuf,
+    title: String,
+    when: u64,
+    page: Option<crate::AppletId>,
     icon: Icon,
-    applet: Option<AppletId>,
+    gone: bool,
+    /// Work Sue kept, by its id: it is recovered, never removed here.
+    kept: Option<String>,
 }
 
 impl Shell {
-    /// The places of the rail: Home, Files, then every applet's.
-    fn hub_places(io: &ShellIo<'_>) -> Vec<Place> {
-        let mut places = vec![
-            Place {
-                id: HUB_HOME.to_owned(),
-                label: tr!("hub-home"),
-                icon: Icon::Home,
-                applet: None,
-            },
-            Place {
-                id: HUB_FILES.to_owned(),
-                label: tr!("hub-files"),
-                icon: Icon::Files,
-                applet: None,
-            },
-        ];
-        for (manifest, applet) in io.applets.iter() {
-            let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &manifest.id));
-            for place in applet.hub_places() {
-                if places.iter().any(|known| known.id == place.id) {
-                    continue;
-                }
-                places.push(Place {
-                    id: place.id,
-                    label: place.label,
-                    icon: place.icon,
-                    applet: Some(manifest.id.clone()),
-                });
-            }
-        }
-        places
+    /// The recent projects Sue START lists, newest first, as many as
+    /// Settings allows.
+    fn start_recents(&self, io: &ShellIo<'_>) -> Vec<Recent> {
+        let mut recent: Vec<Recent> = io
+            .work
+            .recent()
+            .map(|file| Recent {
+                path: file.path.clone(),
+                title: file.title(),
+                when: file.last(),
+                page: file.page.clone(),
+                icon: if file.is_project() {
+                    Icon::Projects
+                } else {
+                    Icon::Picture
+                },
+                gone: !sue_platform::fs::exists(&file.path),
+                kept: None,
+            })
+            .collect();
+        recent.extend(
+            io.work
+                .unsaved()
+                .filter(|kept| Self::kept_is_ours(io, kept))
+                .map(|kept| Recent {
+                    path: kept.file.clone(),
+                    title: kept.title(),
+                    when: kept.at,
+                    page: kept.page.clone(),
+                    icon: Icon::Recover,
+                    gone: false,
+                    kept: Some(kept.id.clone()),
+                }),
+        );
+        recent.sort_by_key(|item| std::cmp::Reverse(item.when));
+        recent.truncate(self.config.recent_count);
+        recent
     }
 
-    /// The place the Hub shows: the one asked for, if it exists, else
-    /// Home.
-    fn hub_current(&self, places: &[Place]) -> String {
-        self.hub_place
+    /// `true` when kept work belongs to a studio or tool that is here.
+    fn kept_is_ours(io: &ShellIo<'_>, kept: &crate::Autosave) -> bool {
+        kept.page
             .as_ref()
-            .filter(|asked| places.iter().any(|place| &place.id == *asked))
-            .cloned()
-            .unwrap_or_else(|| HUB_HOME.to_owned())
+            .is_some_and(|page| io.applets.manifest(page).is_some())
     }
 
-    /// The Hub: the rail (or the tab bar) and the place chosen.
-    #[allow(clippy::too_many_arguments, reason = "one frame of the Hub")]
+    /// `true` when Sue START has a recent project to show.
+    pub(super) fn start_has_recents(&self, io: &ShellIo<'_>) -> bool {
+        self.config.recent_count > 0
+            && (io.work.recent().next().is_some()
+                || io.work.unsaved().any(|kept| Self::kept_is_ours(io, kept)))
+    }
+
+    /// Sue START: its name, then the recent projects.
     pub(super) fn hub_ui(
         &mut self,
         root: &mut Ui,
         area: Rect,
         io: &mut ShellIo<'_>,
         theme: &Theme,
-        now: Instant,
-        dt: f32,
     ) {
         root.painter().rect_filled(area, 0.0, theme.surface(0));
-        self.hub.buttons.clear();
+        self.hub_rows.clear();
         self.hub.walk.clear();
-        self.hub.first = None;
         if !self.hub.makers {
             for (manifest, applet) in io.applets.iter() {
                 if let Some(maker) = applet.thumbnail() {
@@ -276,12 +149,10 @@ impl Shell {
             }
             self.hub.makers = true;
         }
-        // A page on its way in takes no clicks on the Hub under it.
+        // A page on its way in takes no clicks on the page under it.
         let live = self.page.is_none();
         let touch = self.form_factor() != FormFactor::Desktop;
         let narrow = area.width() < NARROW;
-        let places = Self::hub_places(io);
-        let current = self.hub_current(&places);
         let mut ui = root.new_child(
             UiBuilder::new()
                 .max_rect(area)
@@ -299,68 +170,14 @@ impl Shell {
         };
         let mut acts = Vec::new();
         density.scope(&mut ui, |ui| {
-            let items: Vec<(String, String, Icon)> = places
-                .iter()
-                .map(|place| (place.id.clone(), place.label.clone(), place.icon))
-                .collect();
-            let (nav, pane) = kit::split_area(area, narrow, density, theme);
-            let (clicked, rects) = kit::places(ui, nav, &items, &current, narrow, theme);
-            for (id, response) in rects {
-                if id == current {
-                    self.hub.first = Some(response.clone());
-                }
-                self.hub.buttons.push((HubButton::Place(id), response.rect));
-                self.hub.walk.push(response);
-            }
-            if let Some(id) = clicked {
-                acts.push(HubAct::Place(id));
-            }
-            let mut pane_ui = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(pane)
-                    .id_salt(("sue-hub-place", current.as_str()))
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            pane_ui.set_clip_rect(pane.intersect(area));
-            match current.as_str() {
-                HUB_HOME => self.home_ui(&mut pane_ui, pane, io, theme, narrow, &mut acts),
-                HUB_FILES => {
-                    let view = self.view(now, dt);
-                    self.files_ui(
-                        &mut pane_ui,
-                        pane,
-                        io,
-                        theme,
-                        view,
-                        narrow || touch,
-                        &mut acts,
-                    );
-                }
-                place => {
-                    let view = self.view(now, dt);
-                    if let Some(id) = places
-                        .iter()
-                        .find(|known| known.id == place)
-                        .and_then(|known| known.applet.clone())
-                    {
-                        let _language =
-                            sue_lang::scope(&crate::applet_language(&io.world.rice, &id));
-                        let (applets, mut cx) = split(io, theme, view);
-                        if let Some(applet) = applets.get_mut(&id) {
-                            applet.hub_ui(place, &mut pane_ui, &mut cx);
-                        }
-                    }
-                }
-            }
+            self.start_page(ui, area, io, theme, narrow, &mut acts)
         });
         // The keyboard: Tab is the command palette's, so the arrow keys
-        // walk the Hub's controls in reading order, starting on the place
-        // shown; Enter or Space uses the one that has focus.
+        // walk the cards in reading order; Enter or Space opens one.
         if live {
             let mut scope = FocusScope::new("sue-hub").roving(Roving::Both);
-            let first = self.hub.first.take();
-            for response in self.hub.walk.drain(..) {
-                if first.as_ref().is_some_and(|first| first.id == response.id) {
+            for (index, response) in self.hub.walk.drain(..).enumerate() {
+                if index == 0 {
                     scope.add_initial(&response);
                 } else {
                     scope.add(&response);
@@ -372,16 +189,6 @@ impl Shell {
             root.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
-        if self.hub.transfers {
-            let view = self.view(now, dt);
-            let (_, mut cx) = split(io, theme, view);
-            let full = narrow || touch;
-            if crate::files::transfers_popup(full, root.ctx(), &mut cx, theme)
-                == crate::start::PopupOutcome::Closed
-            {
-                self.hub.transfers = false;
-            }
-        }
         if live {
             for act in acts {
                 self.hub_act(act, io);
@@ -389,57 +196,228 @@ impl Shell {
         }
     }
 
-    /// Does what the Hub was asked to.
-    fn hub_act(&mut self, act: HubAct, io: &mut ShellIo<'_>) {
+    /// The page in `area`: the name, then the cards or the empty line.
+    fn start_page(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        io: &mut ShellIo<'_>,
+        theme: &Theme,
+        narrow: bool,
+        acts: &mut Vec<HubRow>,
+    ) {
+        let margin = theme.space(if narrow { Space::S6 } else { Space::S9 });
+        let gap = theme.space(if narrow { Space::S4 } else { Space::S5 });
+        let recents = self.start_recents(io);
+        egui::ScrollArea::vertical()
+            .id_salt("sue-hub-start")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let room = (ui.available_width() - margin * 2.0).max(0.0);
+                let width = room.min(COLUMN);
+                let left = area.left() + margin + (room - width) / 2.0;
+                let top = ui.cursor().top() + margin * if narrow { 1.0 } else { 0.8 };
+                let mut column = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(Rect::from_min_size(
+                            pos2(left, top),
+                            vec2(width, f32::INFINITY),
+                        ))
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                column.spacing_mut().item_spacing = Vec2::splat(gap);
+                Self::start_title(&mut column, width, theme);
+                column.add_space(gap);
+                if recents.is_empty() {
+                    self.start_empty(&mut column, width, io, theme);
+                } else {
+                    self.start_cards(&mut column, width, &recents, io, theme, narrow, acts);
+                }
+                // Room at the end for the notices, so nothing has to stay
+                // under them: the page scrolls clear of the stack.
+                column.add_space(margin.max(self.toasts.covered()));
+                let used = column.min_rect();
+                ui.allocate_space(vec2(
+                    ui.available_width(),
+                    used.bottom() - ui.cursor().top(),
+                ));
+            });
+    }
+
+    /// The page's name: "Sue" in the title color, "START" in silver.
+    fn start_title(ui: &mut Ui, width: f32, theme: &Theme) {
+        let font = theme.text_font(TextRole::Display);
+        let height = Density::of(ui)
+            .icon_button()
+            .max(theme.text_size(TextRole::Display) * 1.4);
+        let (row, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+        let painter = ui.painter();
+        let sue = painter.layout_no_wrap(tr!("start-title-sue"), font.clone(), theme.text);
+        let space = painter
+            .layout_no_wrap(" ".to_owned(), font.clone(), theme.text)
+            .size()
+            .x;
+        let sue_width = sue.size().x;
+        let y = row.center().y;
+        painter.galley(pos2(row.left(), y - sue.size().y / 2.0), sue, theme.text);
+        painter.text(
+            pos2(row.left() + sue_width + space, y),
+            Align2::LEFT_CENTER,
+            tr!("start-title-start"),
+            font,
+            theme.silver(),
+        );
+    }
+
+    /// No recent project: one calm line, naming the keys that make and
+    /// open one where Sue knows them.
+    fn start_empty(&self, ui: &mut Ui, width: f32, io: &ShellIo<'_>, theme: &Theme) {
+        let open = Self::shown_key(&[], &[&self.config.keymap.open_file]);
+        let new = Self::start_new_key(io).map(|(_, keys)| keys.to_string());
+        let text = match new {
+            Some(new) if !new.is_empty() && !open.is_empty() => {
+                tr!("start-empty-keys", new = new, open = open)
+            }
+            _ => tr!("start-empty"),
+        };
+        let font = theme.text_font(TextRole::Body);
+        let (row, _) = ui.allocate_exact_size(
+            vec2(width, theme.text_size(TextRole::Body) * 2.0),
+            egui::Sense::hover(),
+        );
+        ui.painter().text(
+            row.left_center(),
+            Align2::LEFT_CENTER,
+            text,
+            font,
+            theme.text_muted(),
+        );
+    }
+
+    /// The recent projects as cards with their pictures, in rows.
+    #[allow(clippy::too_many_arguments, reason = "one section of the page")]
+    fn start_cards(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        recents: &[Recent],
+        io: &mut ShellIo<'_>,
+        theme: &Theme,
+        narrow: bool,
+        acts: &mut Vec<HubRow>,
+    ) {
+        let density = Density::of(ui);
+        let gap = ui.spacing().item_spacing.x;
+        let least = theme.space(Space::S9) * if narrow { 3.5 } else { 4.5 };
+        let columns = ((width + gap) / (least + gap)).floor().max(1.0) as usize;
+        let each = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
+        let footer = ListRow::height(theme, density, true);
+        let size = vec2(each, (each * 0.75).round() + footer);
+        let now = crate::unix_now();
+        let remove = tr!("start-remove");
+        let actions = [RowAction::new(Icon::Close, &remove)];
+        for chunk in recents.chunks(columns) {
+            ui.horizontal(|ui| {
+                for item in chunk {
+                    let thumbnail = if item.gone {
+                        Thumbnail::Placeholder(item.icon)
+                    } else {
+                        self.hub
+                            .thumbs
+                            .get_for(&item.path, item.page.as_ref())
+                            .and_then(|(at, thumb)| {
+                                io.textures
+                                    .texture(
+                                        texture_key(&item.path.display().to_string()),
+                                        at.max(1),
+                                        thumb.size,
+                                        4,
+                                        &thumb.pixels,
+                                        false,
+                                    )
+                                    .map(|texture| Thumbnail::Picture(texture, thumb.size))
+                            })
+                            .unwrap_or(Thumbnail::Placeholder(item.icon))
+                    };
+                    let detail = if item.gone {
+                        tr!("start-missing")
+                    } else if item.kept.is_some() {
+                        tr!("start-not-saved", ago = crate::ago(item.when, now))
+                    } else {
+                        crate::ago(item.when, now)
+                    };
+                    let out = ThumbnailCard::new(("sue-hub-recent", &item.path), &item.title)
+                        .detail(&detail)
+                        .thumbnail(thumbnail)
+                        .size(size)
+                        .enabled(!item.gone)
+                        .actions(if item.kept.is_some() { &[] } else { &actions })
+                        .actions_always()
+                        .show(ui, theme);
+                    let response = out
+                        .response
+                        .on_hover_text(sue_platform::shown_path(&item.path));
+                    let card = response.rect;
+                    // Where the card's Remove sits: the end of its footer,
+                    // as the card lays its actions out.
+                    let side = density.min_hit().min(footer);
+                    let remove_at = Rect::from_center_size(
+                        pos2(
+                            card.right() - theme.space(Space::S2) - side / 2.0,
+                            card.bottom() - footer / 2.0,
+                        ),
+                        Vec2::splat(side),
+                    );
+                    let (open, remove) = match &item.kept {
+                        Some(id) => (HubRow::Recover(id.clone()), None),
+                        None => (
+                            HubRow::Open(item.path.clone()),
+                            Some(HubRow::Remove(item.path.clone())),
+                        ),
+                    };
+                    self.hub_rows.push((open.clone(), card));
+                    if let Some(remove) = &remove {
+                        self.hub_rows.push((remove.clone(), remove_at));
+                    }
+                    if !item.gone {
+                        self.hub.walk.push(response.clone());
+                    }
+                    if out.action == Some(0)
+                        && let Some(remove) = remove
+                    {
+                        acts.push(remove);
+                    } else if response.clicked() && !item.gone {
+                        acts.push(open);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Does what Sue START was asked to.
+    fn hub_act(&mut self, act: HubRow, io: &mut ShellIo<'_>) {
         match act {
-            HubAct::Place(id) => {
-                self.discard_armed = None;
-                self.hub_place = (id != HUB_HOME).then_some(id);
-            }
-            HubAct::Work(shelf) => {
-                self.hub.files = files::state_for(shelf);
-                self.hub_place = Some(HUB_FILES.to_owned());
-            }
-            HubAct::Applet(id) => self.open(id, io.applets),
-            HubAct::Pin(id) => {
-                let again = super::pinned(&io.world.rice, io.applets).as_ref() == Some(&id);
-                self.pin((!again).then_some(id), io);
-            }
-            HubAct::Request(request) => io.requests.push(*request),
-            HubAct::OpenFile(path) => {
-                self.discard_armed = None;
+            HubRow::Open(path) => {
                 if sue_platform::fs::exists(&path) {
                     io.requests.push(ShellRequest::OpenFile(path));
-                } else {
-                    self.notify(tr!("hub-file-gone", path = path.display()), true);
-                    io.requests.push(ShellRequest::Forget(path));
                 }
             }
+            // Off the list at once: no question, and no file is touched.
+            HubRow::Remove(path) => io.requests.push(ShellRequest::Forget(path)),
+            HubRow::Recover(id) => io.requests.push(ShellRequest::Recover(id)),
         }
         self.touch();
     }
 
-    /// `true` while the Hub's thumbnails are still being made (it takes
+    /// `true` while Sue START's pictures are still being made (it takes
     /// in those that are done).
     pub fn hub_working(&mut self) -> bool {
         self.hub.thumbs.poll()
     }
 
-    /// `true` when the Files place holds a finished thumbnail of `path`
-    /// (asking starts one in the background if there is none).
+    /// `true` when Sue START holds a finished picture of `path` (asking
+    /// starts one in the background if there is none).
     pub fn hub_has_thumbnail(&mut self, path: &std::path::Path) -> bool {
         self.hub.thumbs.get(path).is_some()
-    }
-
-    /// Opens the Transfers popup over the Hub.
-    pub(super) fn hub_transfers(&mut self) {
-        self.hub.transfers = true;
-        self.touch();
-    }
-
-    /// The margin around the Hub's places: roomy on a wide screen, tight
-    /// on a narrow one.
-    fn hub_margin(narrow: bool, theme: &Theme) -> f32 {
-        theme.space(if narrow { Space::S6 } else { Space::S9 })
     }
 }
