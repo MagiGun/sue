@@ -11,6 +11,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Transforming a selection or a layer (Scale/Rotate, Free Transform,
+  Mesh Transformation, the Move tool) no longer lags on big pictures:
+  while a handle is dragged the piece is drawn straight through the box,
+  and it is laid into the layer once when the handle is let go. On a
+  4000 by 3000 picture a drag frame went from about 390 ms to about
+  3 ms. Reported by kurohe in #13.
+
 ### Changed
 
 - Sue is one application now, with different layouts to come, instead of

@@ -19,6 +19,12 @@
 //! ratio, Keep original image, the scale, angle and position as numbers)
 //! with Reset, Cancel and OK. Enter keeps it as one undo step for every
 //! layer it changed, Esc puts everything back.
+//!
+//! While a handle is dragged nothing is resampled: the layers show what
+//! stays of them, and each piece is uploaded once as a texture and drawn
+//! through the box as a mesh, so a drag frame costs a few vertices. Let
+//! go, the pieces are laid in for real, redoing only the pixels they
+//! covered or cover now.
 
 use egui::{Align2, Id, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2};
 use sue_core::{EntityId, RasterTile2D};
@@ -209,6 +215,34 @@ pub(crate) struct TransformSession {
     pub asked: Option<bool>,
     /// The layers with only their piece, for the lattice to bend.
     alone: Vec<Vec<u8>>,
+    /// While the box is dragged the layers hold only what stays of them
+    /// (Keep original image as this says) and the pieces are a ghost
+    /// drawn over the canvas; `shown` is then `None`.
+    pub bare: Option<bool>,
+    /// The pieces as textures for that ghost, made once.
+    pub ghost: Option<Ghost>,
+}
+
+/// The pieces of a transform as textures, `lod` times halved, sampled
+/// nearest or smoothly: what is drawn through the box while it is
+/// dragged, so a drag costs a few vertices a frame and no pixel work.
+#[derive(Clone)]
+pub(crate) struct Ghost {
+    lod: u32,
+    nearest: bool,
+    /// Each piece's texture and its size there (a clear pixel all round
+    /// it besides).
+    textures: Vec<(egui::TextureHandle, [usize; 2])>,
+}
+
+impl std::fmt::Debug for Ghost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ghost")
+            .field("lod", &self.lod)
+            .field("nearest", &self.nearest)
+            .field("textures", &self.textures.len())
+            .finish()
+    }
 }
 
 impl TransformSession {
@@ -317,16 +351,7 @@ impl TransformSession {
             let bent = local.apply(&self.alone[index], w, h);
             return over(part.base(keep_original), &bent);
         }
-        let quad = self.quad();
-        let [bx0, by0, _, _] = self.rect;
-        let [bw, bh] = self.box_size().map(|value| value.max(1.0));
-        let [px0, py0, px1, py1] = part.picture_rect();
-        let uv = |x: f32, y: f32| [(x - bx0) / bw, (y - by0) / bh];
-        let [ox, oy] = part.offset.map(|value| value as f32);
-        let local: Quad = [uv(px0, py0), uv(px1, py0), uv(px1, py1), uv(px0, py1)].map(|at| {
-            let [x, y] = transform::on_quad(&quad, at);
-            [x - ox, y - oy]
-        });
+        let local = self.local_quad(index, &self.quad());
         transform::place_with(
             part.base(keep_original),
             w,
@@ -337,6 +362,129 @@ impl TransformSession {
             interpolation,
         )
     }
+}
+
+impl TransformSession {
+    /// Where part `index`'s piece lands for the box `quad`, in its
+    /// layer's pixels.
+    fn local_quad(&self, index: usize, quad: &Quad) -> Quad {
+        let part = &self.parts[index];
+        let [bx0, by0, _, _] = self.rect;
+        let [bw, bh] = self.box_size().map(|value| value.max(1.0));
+        let [px0, py0, px1, py1] = part.picture_rect();
+        let uv = |x: f32, y: f32| [(x - bx0) / bw, (y - by0) / bh];
+        let [ox, oy] = part.offset.map(|value| value as f32);
+        [uv(px0, py0), uv(px1, py0), uv(px1, py1), uv(px0, py1)].map(|at| {
+            let [x, y] = transform::on_quad(quad, at);
+            [x - ox, y - oy]
+        })
+    }
+
+    /// Brings part `index`'s layer `bytes` from what they show now to
+    /// `target` (`None`: only what stays of the layer, Keep original
+    /// image as `keep` says). Only the pixels the piece covered or will
+    /// cover are redone, unless the lattice bends it or what stays of
+    /// the layer changed. The rectangle redone, in the layer's pixels.
+    fn show(
+        &self,
+        index: usize,
+        target: Option<&Shown>,
+        keep: bool,
+        bytes: &mut [u8],
+    ) -> Option<[u32; 4]> {
+        let part = &self.parts[index];
+        let [width, height] = part.size;
+        let was = self.bare.or(self.shown.as_ref().map(|shown| shown.2));
+        if self.mesh.is_some() || was != Some(keep) {
+            match target {
+                Some((_, _, keep, interpolation)) => {
+                    bytes.copy_from_slice(&self.render(index, *keep, *interpolation));
+                }
+                None => bytes.copy_from_slice(part.base(keep)),
+            }
+            return Some([0, 0, width, height]);
+        }
+        let reach = |quad: &Quad| transform::reach(&self.local_quad(index, quad), part.size);
+        let before = self.shown.as_ref().and_then(|shown| reach(&shown.0));
+        let after = target.and_then(|shown| reach(&shown.0));
+        let rect = match (before, after) {
+            (Some(a), Some(b)) => [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ],
+            (one, other) => one.or(other)?,
+        };
+        let base = part.base(keep);
+        let row = width as usize * 4;
+        for y in rect[1] as usize..rect[3] as usize {
+            let span = y * row + rect[0] as usize * 4..y * row + rect[2] as usize * 4;
+            bytes[span.clone()].copy_from_slice(&base[span]);
+        }
+        if let Some((quad, _, _, interpolation)) = target {
+            transform::place_into(
+                bytes,
+                part.size,
+                &part.piece,
+                part.piece_size(),
+                &self.local_quad(index, quad),
+                *interpolation,
+                rect,
+            );
+        }
+        Some(rect)
+    }
+}
+
+/// The level of detail for a view of `scale` screen pixels a picture
+/// pixel: how many times a piece can be halved before it shows smaller
+/// than its pixels (Krita's `scaleToLod`).
+fn scale_to_lod(scale: f32, most: u32) -> u32 {
+    if scale >= 1.0 || scale <= 0.0 {
+        0
+    } else {
+        ((1.0 / scale).log2().floor() as u32).min(most)
+    }
+}
+
+/// `piece` (straight RGBA8, `width` by `height`) shrunk to `1 / 2^lod`
+/// a side by averaging over premultiplied color, so clear pixels add
+/// no tint, with a clear pixel all round it: a ghost's texture.
+fn ghost_pixels(piece: &[u8], width: u32, height: u32, lod: u32) -> ([usize; 2], Vec<u8>) {
+    let f = 1_u32 << lod;
+    let (nw, nh) = (width.div_ceil(f).max(1), height.div_ceil(f).max(1));
+    let (pw, ph) = (nw as usize + 2, nh as usize + 2);
+    let mut out = vec![0_u8; pw * ph * 4];
+    for ny in 0..nh {
+        for nx in 0..nw {
+            let to = ((ny as usize + 1) * pw + nx as usize + 1) * 4;
+            if lod == 0 {
+                let at = ((ny * width + nx) * 4) as usize;
+                out[to..to + 4].copy_from_slice(&piece[at..at + 4]);
+                continue;
+            }
+            let (mut sum, mut a, mut n) = ([0.0_f32; 3], 0.0_f32, 0.0_f32);
+            for y in (ny * f)..((ny + 1) * f).min(height) {
+                for x in (nx * f)..((nx + 1) * f).min(width) {
+                    let at = ((y * width + x) * 4) as usize;
+                    let alpha = f32::from(piece[at + 3]);
+                    for channel in 0..3 {
+                        sum[channel] += f32::from(piece[at + channel]) * alpha;
+                    }
+                    a += alpha;
+                    n += 1.0;
+                }
+            }
+            if a > 0.0 {
+                for channel in 0..3 {
+                    out[to + channel] = (sum[channel] / a).round().clamp(0.0, 255.0) as u8;
+                }
+                out[to + 3] = (a / n).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    ([nw as usize, nh as usize], out)
 }
 
 /// `top` (straight RGBA8) laid over `under`, the same size.
@@ -535,6 +683,8 @@ impl SuePaint {
             selected: selection.is_some(),
             asked: None,
             alone,
+            bare: None,
+            ghost: None,
         };
         if session.pivot == Pivot::Free {
             session.pivot = Pivot::Middle;
@@ -546,30 +696,193 @@ impl SuePaint {
         self.transform = Some(session);
     }
 
-    /// Shows the layers with the pieces where the box puts them.
+    /// Shows the layers with the pieces where the box puts them. While a
+    /// handle is dragged the layers show only what stays of them, once,
+    /// and the pieces are a ghost (see [`Self::transform_ghost`]); let
+    /// go, the pieces are laid in for real. Only the pixels a piece
+    /// covered or covers are redone, and only they are composited again.
     pub(crate) fn transform_preview(&mut self, cx: &mut AppletContext<'_>) {
         let keep = self.transform_prefs.keep_original;
         let interpolation = self.transform_prefs.interpolation;
+        let dragging = matches!(
+            self.gesture,
+            Some(Gesture::Transform { handle, .. }) if handle != Handle::Pivot
+        );
         let Some(session) = self.transform.as_mut() else {
             return;
         };
-        let now = (session.quad(), session.points(), keep, interpolation);
-        if session.shown.as_ref() == Some(&now) {
+        let target = (!dragging).then(|| (session.quad(), session.points(), keep, interpolation));
+        if dragging && session.bare == Some(keep) {
             return;
         }
+        if target.is_some() && session.bare.is_none() && session.shown == target {
+            return;
+        }
+        // What changed, in picture pixels.
+        let mut dirty: Option<[i64; 4]> = None;
         for index in 0..session.parts.len() {
-            let pixels = session.render(index, keep, interpolation);
-            if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, session.parts[index].layer)
+            let part = &session.parts[index];
+            let Some(bytes) = doc::raster_mut(&mut cx.world.arena, part.layer)
                 .and_then(RasterTile2D::bytes_mut)
-                .filter(|bytes| bytes.len() == pixels.len())
-            {
-                bytes.copy_from_slice(&pixels);
+                .filter(|bytes| bytes.len() == part.before.len())
+            else {
+                continue;
+            };
+            if let Some([x0, y0, x1, y1]) = session.show(index, target.as_ref(), keep, bytes) {
+                let [ox, oy] = part.offset;
+                let rect = [
+                    i64::from(x0) + ox,
+                    i64::from(y0) + oy,
+                    i64::from(x1) + ox,
+                    i64::from(y1) + oy,
+                ];
+                dirty = Some(dirty.map_or(rect, |d| {
+                    [
+                        d[0].min(rect[0]),
+                        d[1].min(rect[1]),
+                        d[2].max(rect[2]),
+                        d[3].max(rect[3]),
+                    ]
+                }));
             }
         }
-        session.shown = Some(now);
-        if let Some(doc) = self.docs.get_mut(self.active) {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+        session.bare = dragging.then_some(keep);
+        session.shown = target;
+        if let Some(dirty) = dirty
+            && let Some(doc) = self.docs.get_mut(self.active)
+        {
+            let rect = dirty.map(|value| value.clamp(0, i64::from(u32::MAX)) as u32);
+            if rect[0] < rect[2] && rect[1] < rect[3] {
+                doc.compositor.refresh(&cx.world.arena, rect);
+            }
+        }
+    }
+
+    /// The ghost of the pieces while the box is dragged: each piece's
+    /// texture (made once, at the detail the zoom shows) drawn through
+    /// the box, or through the lattice, as a mesh. It is drawn over the
+    /// canvas, so a layer above the transformed ones is covered by it
+    /// until the handle is let go.
+    fn transform_ghost(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        screen: &dyn Fn([f32; 2]) -> Pos2,
+    ) {
+        let nearest = self.transform_prefs.interpolation == transform::Interpolation::Nearest;
+        let Some(session) = self.transform.as_mut() else {
+            return;
+        };
+        if session.bare.is_none() {
+            return;
+        }
+        let ctx = ui.ctx();
+        let (a, b) = (screen([0.0, 0.0]), screen([1.0, 0.0]));
+        let scale = (b - a).length() * ctx.pixels_per_point();
+        let side = ctx.input(|input| input.max_texture_side).max(64) as u32 - 2;
+        let mut lod = scale_to_lod(scale, 4);
+        for part in &session.parts {
+            let [w, h] = part.piece_size();
+            while lod < 12 && (w.div_ceil(1 << lod) > side || h.div_ceil(1 << lod) > side) {
+                lod += 1;
+            }
+        }
+        if session
+            .ghost
+            .as_ref()
+            .is_none_or(|ghost| ghost.lod != lod || ghost.nearest != nearest)
+        {
+            let options = if nearest {
+                egui::TextureOptions::NEAREST
+            } else {
+                egui::TextureOptions::LINEAR
+            };
+            let textures = session
+                .parts
+                .iter()
+                .enumerate()
+                .map(|(index, part)| {
+                    let [w, h] = part.piece_size();
+                    let (size, pixels) = ghost_pixels(&part.piece, w, h, lod);
+                    let image = egui::ColorImage::from_rgba_unmultiplied(
+                        [size[0] + 2, size[1] + 2],
+                        &pixels,
+                    );
+                    let texture = ctx.load_texture(
+                        format!("sue-paint-transform-ghost-{index}"),
+                        image,
+                        options,
+                    );
+                    (texture, size)
+                })
+                .collect();
+            session.ghost = Some(Ghost {
+                lod,
+                nearest,
+                textures,
+            });
+        }
+        let Some(ghost) = &session.ghost else {
+            return;
+        };
+        let quad = session.quad();
+        for (index, part) in session.parts.iter().enumerate() {
+            let Some((texture, size)) = ghost.textures.get(index) else {
+                continue;
+            };
+            let mut mesh = egui::Mesh::with_texture(texture.id());
+            let [px0, py0, px1, py1] = part.picture_rect();
+            let (pw, ph) = ((px1 - px0).max(1.0), (py1 - py0).max(1.0));
+            // The point (s, t) of the piece, 0 to 1 each way, in the
+            // texture past its clear border.
+            let uv = |s: f32, t: f32| {
+                pos2(
+                    (s * size[0] as f32 + 1.0) / (size[0] as f32 + 2.0),
+                    (t * size[1] as f32 + 1.0) / (size[1] as f32 + 2.0),
+                )
+            };
+            let mut vertex = |at: [f32; 2], s: f32, t: f32| {
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: screen(at),
+                    uv: uv(s, t),
+                    color: egui::Color32::WHITE,
+                });
+            };
+            let (columns, rows) = if let Some(lattice) = &session.mesh {
+                for (from, to) in lattice.from.iter().zip(&lattice.to) {
+                    vertex(*to, (from[0] - px0) / pw, (from[1] - py0) / ph);
+                }
+                (lattice.columns as u32, lattice.rows as u32)
+            } else {
+                // Free corners bend in perspective, which two triangles
+                // would not: a grid follows it closely.
+                let cells: u32 = if session.free { 16 } else { 1 };
+                let [bx0, by0, _, _] = session.rect;
+                let [bw, bh] = session.box_size().map(|value| value.max(1.0));
+                for j in 0..=cells {
+                    for i in 0..=cells {
+                        let (s, t) = (i as f32 / cells as f32, j as f32 / cells as f32);
+                        let (x, y) = (px0 + pw * s, py0 + ph * t);
+                        let at = transform::on_quad(&quad, [(x - bx0) / bw, (y - by0) / bh]);
+                        vertex(at, s, t);
+                    }
+                }
+                (cells + 1, cells + 1)
+            };
+            for row in 0..rows.saturating_sub(1) {
+                for column in 0..columns.saturating_sub(1) {
+                    let a = row * columns + column;
+                    mesh.indices.extend([
+                        a,
+                        a + 1,
+                        a + columns + 1,
+                        a,
+                        a + columns + 1,
+                        a + columns,
+                    ]);
+                }
+            }
+            painter.add(egui::Shape::mesh(mesh));
         }
     }
 
@@ -669,16 +982,8 @@ impl SuePaint {
     ) -> bool {
         let part = &session.parts[index];
         let [width, height] = part.size;
-        let [ox, oy] = part.offset.map(|value| value as f32);
         // Where this part's corners land, in the layer's pixels.
-        let [bx0, by0, _, _] = session.rect;
-        let [bw, bh] = session.box_size().map(|value| value.max(1.0));
-        let [px0, py0, px1, py1] = part.picture_rect();
-        let uv = |x: f32, y: f32| [(x - bx0) / bw, (y - by0) / bh];
-        let local: Quad = [uv(px0, py0), uv(px1, py0), uv(px1, py1), uv(px0, py1)].map(|at| {
-            let [x, y] = transform::on_quad(quad, at);
-            [x - ox, y - oy]
-        });
+        let local = session.local_quad(index, quad);
         let (mut low, mut high) = ([0.0_f32, 0.0], [width as f32, height as f32]);
         for [x, y] in local {
             low = [low[0].min(x), low[1].min(y)];
@@ -959,9 +1264,14 @@ impl SuePaint {
             return;
         };
         let screen = |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0], p[1]));
+        let painter = ui.painter().with_clip_rect(viewport);
+        let ghosting = session.bare.is_some();
+        self.transform_ghost(ui, &painter, &screen);
+        let Some(session) = self.transform.as_ref() else {
+            return;
+        };
         let quad = session.quad();
         let corners: Vec<Pos2> = quad.iter().map(|p| screen(*p)).collect();
-        let painter = ui.painter().with_clip_rect(viewport);
         let held = match &self.gesture {
             Some(Gesture::Transform { handle, .. }) => Some(*handle),
             _ => None,
@@ -1113,6 +1423,15 @@ impl SuePaint {
             Some(BarAction::Cancel) => self.finish_transform(cx, false),
             Some(BarAction::Ok) => self.finish_transform(cx, true),
             None => self.transform_preview(cx),
+        }
+        // Let go: the ghost gave way to the real pixels, drawn next frame.
+        if ghosting
+            && self
+                .transform
+                .as_ref()
+                .is_none_or(|session| session.bare.is_none())
+        {
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1507,6 +1826,8 @@ mod tests {
             selected: false,
             asked: None,
             alone: Vec::new(),
+            bare: None,
+            ghost: None,
         };
         session.reset();
         session
