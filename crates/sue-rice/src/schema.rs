@@ -704,8 +704,8 @@ accent = \"#c9a227\" # Focus ring
         );
         assert!(schema.len() >= 20);
         assert_eq!(schema.sections()[0], "general");
-        assert_eq!(schema.get_i64("layout.bar_height"), Some(28));
-        assert_eq!(schema.get_f64("motion.spring_stiffness"), Some(260.0));
+        assert_eq!(schema.get_i64("typography.ui_size"), Some(13));
+        assert_eq!(schema.get_i64("motion.caret_blink_ms"), Some(530));
         assert_eq!(schema.get_str("profile.hardware"), Some("auto"));
         assert_eq!(
             schema.get_keybind("keys.redo").unwrap().to_string(),

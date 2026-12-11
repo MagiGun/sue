@@ -8,7 +8,7 @@ use egui::{
 };
 
 use crate::Theme;
-use crate::ui::{Density, Elevation, Layer, Radius, Space, TextRole, focus_ring, motion};
+use crate::ui::{Density, Elevation, Layer, Radius, Space, TextRole, focus_ring};
 
 /// What a color control did this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -408,7 +408,7 @@ fn shape_button(ui: &mut Ui, area: Rect, id: Id, shape: WheelShape) -> Option<Re
     // without a theme at hand.
     let visuals = ui.visuals().widgets.clone();
     let lit = response.hovered() || response.is_pointer_button_down_on();
-    let t = motion::hover_t(ui.ctx(), response.id, lit);
+    let t = if lit { 1.0 } else { 0.0 };
     let corner = visuals.inactive.corner_radius;
     let painter = ui.painter();
     painter.rect_filled(
@@ -686,7 +686,7 @@ pub fn color_button(
     }
     let mut pick = ColorPick::default();
     // The popup fades in when it opens and out when it closes.
-    let shown = motion::fade(ui.ctx(), id.with("fade"), open);
+    let shown = if open { 1.0 } else { 0.0 };
     if shown > 0.0 {
         // Below the swatch, right-aligned to it, flipped above when the
         // window has no room; over the window it was opened from.

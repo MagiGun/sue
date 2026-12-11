@@ -13,8 +13,7 @@
 //! - [`editor`]: the rich text editor, on one document or several in a
 //!   row, as pages or a column, with its own caret, selection, clipboard,
 //!   input methods and lists.
-//! - [`caret`]: how that caret moves: it glides to its new place instead of
-//!   jumping, and blinks only at rest.
+//! - [`caret`]: how that caret blinks: only at rest.
 //! - [`tables`]: tables in running text, on the shared `Table` model:
 //!   laid out, broken across pages, painted and typed in.
 //! - [`contents`]: tables of contents made from the headings, with pages.

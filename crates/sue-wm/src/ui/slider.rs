@@ -35,7 +35,7 @@ use super::input::{
     Look, STATES, Table, control_id, disabled_ink, hit_rect, line, mix, number_field,
     paint_number_sample,
 };
-use super::{Density, Radius, Space, TextRole, focus, motion};
+use super::{Density, Radius, Space, TextRole, focus};
 use crate::Theme;
 
 /// How much a pressed handle grows, and a hovered one.
@@ -1102,11 +1102,11 @@ impl<'a> RangeSlider<'a> {
         let held: Option<bool> = ui.data(|data| data.get_temp(grab_key));
         let look_of = |handle: &Response, high: bool| Look {
             pressed: held == Some(high) && (look.pressed || response.dragged()),
-            focus: motion::hover_t(
-                ui.ctx(),
-                handle.id.with("sue-focus-ring"),
-                enabled && focus::focus_visible(ui.ctx()) && handle.has_focus(),
-            ),
+            focus: if enabled && focus::focus_visible(ui.ctx()) && handle.has_focus() {
+                1.0
+            } else {
+                0.0
+            },
             ..look
         };
         let painter = ui.painter();

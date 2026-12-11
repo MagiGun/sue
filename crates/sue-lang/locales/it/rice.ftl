@@ -48,39 +48,15 @@ display-gpu_preference = Preferenza GPU
 
 ## [motion]
 
-motion-instant_transitions = Transizioni istantanee
-    .description = Cambia pagine, menu e finestre in 0 ms senza animazioni
-motion-animation_speed = Velocita animazione
-    .description = Velocita di ogni animazione a molla
-motion-spring_stiffness = Rigidita molla
-    .description = Costante elastica k di ogni animazione
-motion-spring_damping = Smorzamento molla
-    .description = Coefficiente di smorzamento c di ogni animazione
 motion-settle_grace_ms = Tolleranza assestamento (ms)
     .description = Continua a ridisegnare per questo tempo dopo l'ultima modifica (ms)
 motion-caret_blink_ms = Lampeggio cursore (ms)
     .description = Intervallo di lampeggio del cursore di testo (0 mantiene il cursore fisso)
-motion-smooth_caret = Cursore fluido
-    .description = Lascia scorrere il cursore di testo verso la nuova posizione anziche saltare
-motion-caret_glide_ms = Tempo scorrimento cursore
-    .description = Tempo impiegato dal cursore per scorrere verso la nuova posizione (ms; minore e piu veloce)
 motion-message_seconds = Durata messaggi
     .description = Durata di permanenza dei messaggi nella barra di stato (s)
 
 ## [layout]
 
-layout-padding = Spaziatura interna
-    .description = Spazio all'interno di barre, controlli e pulsanti (px)
-layout-border_width = Spessore bordo
-    .description = Spessore del bordo sottile (px)
-layout-control_radius = Raggio controlli
-    .description = Arrotondamento degli angoli di pulsanti e campi (px)
-layout-card_radius = Raggio schede
-    .description = Arrotondamento degli angoli di schede, righe di elenco e palette mobili (px)
-layout-pill_radius = Raggio pillole
-    .description = Arrotondamento degli angoli di finestre, menu e pulsanti a pillola (px)
-layout-pill_height = Altezza pillole
-    .description = Altezza dei pulsanti a pillola (px)
 layout-status_bar = Barra di stato
     .description = Mostra la barra di stato sottile in fondo alla finestra (senza di essa i messaggi appaiono come avvisi)
 
@@ -404,18 +380,6 @@ sue_paint_keys-brush_bigger = Pennello piu grande
 
 ## [layout]
 
-
-layout-bar_height = Altezza barra
-    .description = Altezza della barra superiore con il pulsante Sue e i menu (px; i layout touch la rendono piu alta)
-
-layout-status_bar_height = Altezza barra di stato
-    .description = Altezza della barra di stato (px)
-
-layout-settings_sidebar_width = Larghezza barra laterale Impostazioni
-    .description = Larghezza dell'elenco categorie in Impostazioni (px)
-
-layout-shadow_blur = Sfocatura ombra
-    .description = Sfocatura dell'ombra sotto menu e finestre (px)
 
 colors-grid = Griglia
     .description = Linee della griglia negli editor di curve

@@ -18,7 +18,6 @@ open-folder = フォルダーを開く
 performance = パフォーマンス
 graphics-card = グラフィックカード
 restart-sue = Sue を再起動
-motion = 動き
 output = 出力
 status = 状態
 opening-files = ファイルを開く

@@ -1,13 +1,10 @@
-//! Sue's design system: the tokens every surface is drawn from, the one
-//! motion helper and the focus ring.
+//! Sue's design system: the tokens every surface is drawn from and the
+//! focus ring.
 //!
 //! - [`tokens`]: radii, the spacing scale, control sizes per [`Density`],
 //!   the type scale, strokes, elevation, the layer order and the color
 //!   roles. All of them are read from a [`Theme`](crate::Theme), which
 //!   reads them from the rice, so a settings file restyles every one.
-//! - [`motion`]: timed transitions and springs that honour
-//!   `motion.instant_transitions` and `motion.animation_speed`, and ask
-//!   for a new frame only while something moves.
 //! - [`focus`]: the focus ring, and a [`FocusScope`] that gives a group of
 //!   controls a first focus, keeps Tab inside it and walks it with the
 //!   arrow keys.
@@ -47,7 +44,6 @@ pub mod focus;
 pub mod input;
 pub mod list;
 pub mod menu;
-pub mod motion;
 pub mod progress;
 pub mod scroll;
 pub mod slider;
@@ -83,7 +79,6 @@ pub use list::{
     heading, list_row, tree_row,
 };
 pub use menu::{MenuEvent, MenuRequest, MenuState, context_menu, popover};
-pub use motion::{Motion, Pace};
 pub use progress::{
     ProgressBar, Skeleton, Spinner, paint_skeleton, progress_bar, skeleton, spinner,
 };

@@ -49,47 +49,14 @@ display-gpu_preference = 使う GPU
 
 ## [motion]
 
-motion-instant_transitions = 即時の切り替え
-    .description = ページ、メニュー、ウィンドウをアニメーションせず 0 ms で切り替える
-motion-animation_speed = アニメーションの速度
-    .description = すべてのばねアニメーションの速度
-motion-spring_stiffness = ばねの硬さ
-    .description = 各アニメーションのばね定数 k
-motion-spring_damping = ばねの減衰
-    .description = 各アニメーションの減衰係数 c
 motion-settle_grace_ms = 落ち着くまでの猶予 (ms)
     .description = 最後の変化のあと、この時間だけ描画を続ける (ms)
 motion-caret_blink_ms = キャレットの点滅 (ms)
     .description = キャレットの点滅間隔 (0 で点滅しない)
-motion-smooth_caret = なめらかなキャレット
-    .description = テキストのキャレットを跳ばさず新しい位置まで滑らせる
-motion-caret_glide_ms = キャレットの移動時間
-    .description = キャレットが新しい位置まで滑る時間 (ms、短いほど速い)
 motion-message_seconds = メッセージの表示時間
     .description = ステータスバーにメッセージを表示する時間 (秒)
 
 ## [layout]
-
-layout-padding = 余白
-    .description = バー、ピル、コントロールの内側の余白 (px)
-layout-border_width = 枠線の太さ
-    .description = 細い枠線の太さ (px)
-layout-control_radius = コントロールの角丸
-    .description = ボタンと入力欄の角の丸み (px)
-layout-card_radius = カードの角丸
-    .description = カード、リストの行、フローティングパレットの角の丸み (px)
-layout-pill_radius = ピルの角丸
-    .description = ウィンドウ、メニュー、ピル型ボタンの角の丸み (px)
-layout-pill_height = ピルの高さ
-    .description = ピル型ボタンの高さ (px)
-layout-bar_height = バーの高さ
-    .description = Sue ボタンとメニューがある上部バーの高さ (px。タッチ用レイアウトでは高くなります)
-layout-status_bar_height = ステータスバーの高さ
-    .description = ステータスバーの高さ (px)
-layout-settings_sidebar_width = 設定のサイドバーの幅
-    .description = 設定のカテゴリ一覧の幅 (px)
-layout-shadow_blur = 影のぼかし
-    .description = メニューとウィンドウの下の影のぼかし (px)
 
 ## [colors]
 

@@ -48,6 +48,14 @@ follow [Semantic Versioning](https://semver.org/).
   bars, workspaces in other languages, layer comps and timelines are not
   read; a `.clip` always opens from its layers. The settings migrations,
   the copy for older Sue and the golden test files of 0.0.75 are gone.
+- Interface animation: pages, windows, menus, dialogs, sheets, notices,
+  tabs, the command palette, hovers and switches no longer slide, fade or
+  spring; they appear at once. The text caret jumps instead of gliding.
+  Progress bars and spinners still move.
+- Settings that only changed looks: Instant transitions, Animation speed,
+  Springiness, Bounce, Smooth Caret, Caret Glide Time, and the sizes of
+  padding, borders, corners, buttons, the top bar, the status bar, the
+  Settings list and shadows. The Status bar switch stays.
 
 ## [0.0.83] - 2026-11-18
 

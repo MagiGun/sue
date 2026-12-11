@@ -17,7 +17,6 @@ open-folder = 打开文件夹
 performance = 性能
 graphics-card = 显卡
 restart-sue = 重启 Sue
-motion = 动画效果
 output = 输出
 status = 状态
 opening-files = 打开文件

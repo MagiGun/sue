@@ -16,10 +16,7 @@ use sue_platform::{EguiPainter, GpuContext, wgpu};
 use sue_rice::{RiceSchema, ThemePreset, builtin_presets};
 use sue_wm::ui::Density;
 use sue_wm::widgets::{self, CurveLabels};
-use sue_wm::{
-    Palette, PaletteEntry, SpringMode, SpringParams, Theme, WheelShape, color_button,
-    set_wheel_shape,
-};
+use sue_wm::{Palette, PaletteEntry, Theme, WheelShape, color_button, set_wheel_shape};
 use zune_core::bit_depth::BitDepth;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::EncoderOptions;
@@ -43,13 +40,7 @@ struct Sheet {
 
 impl Sheet {
     fn new(theme: Theme) -> Self {
-        let spring = SpringParams {
-            stiffness: 260.0,
-            damping: 32.0,
-            mass: 1.0,
-        };
-        let mut palette = Palette::open(spring, SpringMode::InstantSnap);
-        palette.step(1.0);
+        let mut palette = Palette::open();
         palette.set_query("new");
         let entry = |label: &str, hint: &str| PaletteEntry {
             label: label.to_owned(),

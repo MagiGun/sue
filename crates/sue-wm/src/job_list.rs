@@ -1121,7 +1121,6 @@ mod tests {
     fn the_dialog_draws_an_empty_and_a_full_list() {
         let ctx = Context::default();
         let theme = Theme::from_rice(&RiceSchema::default());
-        theme.motion.store(&ctx);
         let dir = folder("dialog");
         std::fs::write(dir.join("a.png"), png(4, 4)).unwrap();
         let mut list = JobList::default().with_pool(JobPool::inline());

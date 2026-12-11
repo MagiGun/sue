@@ -33,7 +33,7 @@ use egui::{
     Response, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
-use super::{Density, Radius, Space, TextRole, contrast, focus, motion, nested_radius};
+use super::{Density, Radius, Space, TextRole, contrast, focus, nested_radius};
 use crate::Theme;
 use crate::icons::{self, Icon, IconStyle};
 
@@ -156,9 +156,9 @@ impl Visual {
         let focused = enabled && focus::focus_visible(ctx) && response.has_focus();
         Self {
             enabled,
-            hover: motion::hover_t(ctx, response.id.with("sue-hover"), hovered),
+            hover: if hovered { 1.0 } else { 0.0 },
             pressed,
-            focus: motion::hover_t(ctx, response.id.with("sue-focus-ring"), focused),
+            focus: if focused { 1.0 } else { 0.0 },
         }
     }
 }
@@ -897,12 +897,7 @@ impl SplitButton<'_> {
         let main = interact(ui, label_rect, id.with("sue-split-main"), enabled);
         let menu = interact(ui, menu_rect, id.with("sue-split-menu"), enabled);
         if ui.is_rect_visible(rect) {
-            let turned = motion::timed(
-                ui.ctx(),
-                id.with("sue-split-open"),
-                self.open,
-                motion::Pace::Base,
-            );
+            let turned = if self.open { 1.0 } else { 0.0 };
             let mut menu_visual = Visual::of(ui, &menu, enabled);
             menu_visual.pressed |= enabled && self.open;
             self.paint(
@@ -1497,7 +1492,7 @@ pub(super) mod testkit {
     use sue_rice::RiceSchema;
 
     use crate::Theme;
-    use crate::ui::{Density, Motion};
+    use crate::ui::Density;
 
     /// What assistive technology is told about one control: its role, its
     /// name, whether it is on and whether it is disabled.
@@ -1541,17 +1536,12 @@ pub(super) mod testkit {
     }
 
     impl Bench {
-        /// A bench in Sue's default theme. With `instant`, every
-        /// transition lands at once, so one frame shows a state whole.
-        pub fn new(instant: bool) -> Self {
+        /// A bench in Sue's default theme. Nothing animates, so one
+        /// frame shows a state whole.
+        pub fn new() -> Self {
             let ctx = Context::default();
             let theme = default_theme();
             theme.apply(&ctx, None, None);
-            Motion {
-                instant,
-                ..Motion::default()
-            }
-            .store(&ctx);
             ctx.enable_accesskit();
             Self {
                 ctx,
@@ -1788,7 +1778,7 @@ mod tests {
 
     #[test]
     fn buttons_take_the_sizes_of_their_density() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         for density in Density::ALL {
             let (shown, _) = bench.frame(density, Vec::new(), |ui, theme| {
                 let room = ui.available_width();
@@ -1827,7 +1817,7 @@ mod tests {
 
     #[test]
     fn a_long_label_is_cut_short_and_never_spills() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let label = "A label far longer than the room the caller left for it";
         let (_, output) = bench.frame(Density::Regular, Vec::new(), |ui, theme| {
             let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(120.0, 30.0));
@@ -1860,7 +1850,7 @@ mod tests {
 
     #[test]
     fn a_click_lands_on_the_part_under_the_pointer() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let (shown, _) = bench.frame(Density::Regular, Vec::new(), column);
         let places: Vec<Rect> = shown.iter().map(|response| response.rect).collect();
         for (index, place) in places.iter().enumerate() {
@@ -1881,7 +1871,7 @@ mod tests {
 
     #[test]
     fn a_control_is_named_by_its_salt_not_by_its_place() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let ids = |bench: &mut Bench, before: usize| {
             bench
                 .frame(Density::Regular, Vec::new(), |ui, theme| {
@@ -1904,7 +1894,7 @@ mod tests {
 
     #[test]
     fn buttons_tell_assistive_technology_what_they_are() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let (_, output) = bench.frame(Density::Regular, Vec::new(), |ui, theme| {
             let _ = button("save", "Save").primary().show(ui, theme);
             let _ = toggle_button("snap", "Snap", true).show(ui, theme);
@@ -1931,7 +1921,7 @@ mod tests {
 
     #[test]
     fn the_focus_ring_follows_the_keyboard_and_goes_with_a_click() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let show = |ui: &mut Ui, theme: &Theme| button("save", "Save").show(ui, theme);
         let (response, _) = bench.frame(Density::Regular, Vec::new(), show);
         let place = response.rect;
@@ -1959,7 +1949,7 @@ mod tests {
 
     #[test]
     fn buttons_at_rest_ask_for_no_frames() {
-        let mut bench = Bench::new(false);
+        let mut bench = Bench::new();
         let all = |ui: &mut Ui, theme: &Theme| {
             [
                 button("save", "Save").primary().show(ui, theme).rect,
@@ -1974,19 +1964,18 @@ mod tests {
             (0..60).any(|_| !moving(&bench.frame(Density::Regular, Vec::new(), all).1))
         };
         assert!(settle(&mut bench), "the buttons come to rest");
-        // Under the pointer a fill fades in, then rests again.
+        // Under the pointer a fill shows at once and asks for nothing.
         let (places, _) = bench.frame(Density::Regular, Vec::new(), all);
         for place in places {
-            let (_, output) = bench.frame(
+            let _ = bench.frame(
                 Density::Regular,
                 vec![egui::Event::PointerMoved(place.center())],
                 all,
             );
-            assert!(moving(&output), "a hover fades in at {place:?}");
-            assert!(settle(&mut bench), "and then rests");
+            assert!(settle(&mut bench), "rests at {place:?}");
         }
         bench.away();
-        assert!(settle(&mut bench), "and fades out to rest");
+        assert!(settle(&mut bench), "and rests away from them");
     }
 
     #[test]
@@ -2003,7 +1992,7 @@ mod tests {
             assert_ne!(up, down, "{kind:?}");
         }
         // The open menu half is drawn held down with the pointer elsewhere.
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let (halves, output): ((Rect, Rect), FullOutput) =
             bench.frame(Density::Regular, Vec::new(), |ui, theme| {
                 let split = split_button("export", "Export", "More")
@@ -2038,7 +2027,7 @@ mod tests {
             }
             out
         }
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let at = std::cell::Cell::new(Rect::NOTHING);
         let add = |ui: &mut Ui, theme: &Theme| {
             at.set(

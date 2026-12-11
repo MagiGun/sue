@@ -27,10 +27,9 @@ use egui::{
 };
 
 use super::focus::focus_ring;
-use super::motion::{self, Motion, Pace};
 use super::toast::{Tone, close_button};
 use super::tokens::{Density, Elevation, Layer, Radius, Space, TextRole, contrast};
-use crate::{SpringDamper, Theme};
+use crate::Theme;
 
 /// How wide a dialog is when it does not say, in points.
 const WIDTH: f32 = 440.0;
@@ -362,8 +361,7 @@ impl<'a> Dialog<'a> {
     fn show_embedded<R>(self, ctx: &Context, body: impl FnOnce(&mut Ui) -> R) -> DialogResponse<R> {
         let theme = self.theme;
         let screen = ctx.content_rect();
-        let (appeared, shown) = entered(ctx, self.id, Pace::Slow);
-        let rise = (1.0 - shown) * theme.space(Space::S4);
+        let (appeared, settled) = entered(ctx, self.id);
         // Once it has come in it keeps its top where it stood: a body that
         // grows or shrinks (a list, a row shown or hidden) moves only its
         // bottom, never the controls under the pointer. Only when it would
@@ -406,7 +404,7 @@ impl<'a> Dialog<'a> {
                 let size = placed.map_or(vec2(self.width, chrome), |rect| rect.size());
                 area.fixed_pos(keep_in(at, size, screen, chrome.min(size.y)))
             }
-            (None, Some(last)) if shown >= 1.0 => {
+            (None, Some(last)) if settled => {
                 let room = theme.space(Space::S6);
                 let top = last
                     .top()
@@ -414,7 +412,7 @@ impl<'a> Dialog<'a> {
                     .max(screen.top() + room);
                 area.fixed_pos(pos2(last.left(), top))
             }
-            _ => area.anchor(Align2::CENTER_CENTER, vec2(0.0, rise)),
+            _ => area.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO),
         };
         let area = area
             .sense(Sense::hover())
@@ -448,15 +446,13 @@ impl<'a> Dialog<'a> {
                         .max_rect(screen),
                 );
                 scrim.set_min_size(screen.size());
-                ui.painter()
-                    .rect_filled(screen, 0.0, theme.scrim().gamma_multiply(shown));
+                ui.painter().rect_filled(screen, 0.0, theme.scrim());
                 scrim_clicked = scrim.response().clicked();
             }
             // The panel takes the clicks on it, so they do not reach the
             // scrim.
             let panel =
                 ui.scope_builder(UiBuilder::new().sense(Sense::CLICK | Sense::DRAG), |ui| {
-                    ui.set_opacity(shown);
                     frame
                         .show(ui, |ui| {
                             // The outline is part of the width asked for.
@@ -490,9 +486,9 @@ impl<'a> Dialog<'a> {
             (parts, rect, resize)
         });
         let (parts, rect, resize) = shown_area.inner;
-        // Not the frame it appears in: egui learns its size then, and it
+        // Not in its first frames: egui learns its size then, and it
         // may not stand in its place yet.
-        if shown >= 1.0 && !appeared {
+        if settled {
             ctx.data_mut(|data| data.insert_temp(kept, rect));
         }
         if parts.dragged != egui::Vec2::ZERO || resize != egui::Vec2::ZERO {
@@ -1125,35 +1121,27 @@ fn one_line(
 struct Shown {
     /// The frame it was last drawn in.
     frame: u64,
-    /// When it appeared.
-    since: f64,
+    /// The frame it appeared in.
+    first: u64,
 }
 
-/// Follows something that is drawn every frame while it is open. Returns
-/// whether it appeared in this frame, and how far it has come in at
-/// `pace`: 0 on the frame it appears, 1 once it is in place (at once
-/// when transitions are instant). Asks for frames while it comes in.
-fn entered(ctx: &Context, id: Id, pace: Pace) -> (bool, f32) {
+/// How many frames egui takes to size a new area and stand it in place.
+const SETTLE_FRAMES: u64 = 3;
+
+/// Follows something that is drawn every frame while it is open.
+/// Returns whether it appeared in this frame, and whether egui has had
+/// the frames it needs to size it and stand it in its place.
+fn entered(ctx: &Context, id: Id) -> (bool, bool) {
     let id = id.with("sue-entered");
     let frame = ctx.cumulative_frame_nr();
-    let now = ctx.input(|input| input.time);
     let known: Option<Shown> = ctx.data(|data| data.get_temp(id));
     let appeared = known.is_none_or(|known| frame > known.frame + 1);
-    let since = match known {
-        Some(known) if !appeared => known.since,
-        _ => now,
+    let first = match known {
+        Some(known) if !appeared => known.first,
+        _ => frame,
     };
-    ctx.data_mut(|data| data.insert_temp(id, Shown { frame, since }));
-    let seconds = Motion::of(ctx).seconds(pace);
-    let along = if seconds <= 0.0 {
-        1.0
-    } else {
-        ((now - since) as f32 / seconds).clamp(0.0, 1.0)
-    };
-    if along < 1.0 {
-        ctx.request_repaint();
-    }
-    (appeared, motion::ease(along))
+    ctx.data_mut(|data| data.insert_temp(id, Shown { frame, first }));
+    (appeared, frame >= first + SETTLE_FRAMES)
 }
 
 /// A footer button at `rect`: the accepting one filled with the text
@@ -1176,11 +1164,11 @@ fn action_button(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
     let radius = theme.radius(Radius::Md);
     let surface = theme.surface(1);
-    let lit = motion::hover_t(
-        ui.ctx(),
-        id.with("sue-hover"),
-        enabled && response.hovered(),
-    );
+    let lit = if enabled && response.hovered() {
+        1.0
+    } else {
+        0.0
+    };
     let down = enabled && response.is_pointer_button_down_on();
     let (fill, edge, text) = match kind {
         _ if !enabled => (
@@ -1302,10 +1290,6 @@ struct SheetState {
     offset: f32,
     /// How tall it was drawn last.
     height: f32,
-    /// Let go too early: the spring that takes it back up.
-    back: Option<SpringDamper>,
-    /// Sent away: when, and from which offset it slides out.
-    leaving: Option<(f64, f32)>,
 }
 
 impl<'a> Sheet<'a> {
@@ -1330,9 +1314,7 @@ impl<'a> Sheet<'a> {
     pub fn show<R>(self, ctx: &Context, body: impl FnOnce(&mut Ui) -> R) -> SheetResponse<R> {
         let theme = self.theme;
         let screen = ctx.content_rect();
-        let now = ctx.input(|input| input.time);
-        let motion = Motion::of(ctx);
-        let (appeared, shown) = entered(ctx, self.id, Pace::Slow);
+        let (appeared, _) = entered(ctx, self.id);
         let memory = self.id.with("sue-sheet-state");
         let mut state = ctx
             .data(|data| data.get_temp::<SheetState>(memory))
@@ -1340,41 +1322,14 @@ impl<'a> Sheet<'a> {
             .unwrap_or(SheetState {
                 offset: 0.0,
                 height: 0.0,
-                back: None,
-                leaving: None,
             });
 
-        // Where it is this frame.
-        let mut dismissed = false;
-        if let Some((since, from)) = state.leaving {
-            let seconds = motion.seconds(Pace::Slow);
-            let along = if seconds <= 0.0 {
-                1.0
-            } else {
-                ((now - since) as f32 / seconds).clamp(0.0, 1.0)
-            };
-            state.offset = from + (state.height - from) * motion::ease(along);
-            dismissed = along >= 1.0;
-            ctx.request_repaint();
-        } else if let Some(spring) = &mut state.back {
-            spring.set_params(motion.spring);
-            spring.set_mode(motion.mode());
-            let dt = ctx.input(|input| input.stable_dt) * motion.speed.max(0.01);
-            let moving = spring.step(dt);
-            state.offset = spring.position().max(0.0);
-            if moving {
-                ctx.request_repaint();
-            } else {
-                state.offset = 0.0;
-                state.back = None;
-            }
-        }
-        let rising = (1.0 - shown) * state.height;
-        let down = state.offset + rising;
+        // Where it is this frame: as far down as it is dragged.
+        let down = state.offset;
         let there = if state.height > 0.0 {
             (1.0 - down / state.height).clamp(0.0, 1.0)
         } else {
-            shown
+            1.0
         };
 
         let area = Area::new(self.id)
@@ -1425,11 +1380,6 @@ impl<'a> Sheet<'a> {
             leave |= scrim.response().clicked();
             let panel =
                 ui.scope_builder(UiBuilder::new().sense(Sense::CLICK | Sense::DRAG), |ui| {
-                    // Unseen on the frame it appears: its height is not
-                    // known yet, so it cannot start below the edge.
-                    if appeared && shown < 1.0 {
-                        ui.set_opacity(0.0);
-                    }
                     frame
                         .show(ui, |ui| {
                             // The outline is part of the width: a sheet
@@ -1500,35 +1450,26 @@ impl<'a> Sheet<'a> {
         let ((inner, grip), rect) = shown_area.inner;
         state.height = rect.height();
 
-        // The drag, Escape and the scrim.
-        if state.leaving.is_none() {
-            if grip.dragged() {
-                state.offset = (state.offset + grip.drag_delta().y).max(0.0);
-                state.back = None;
-            }
-            if grip.drag_stopped() {
-                let speed = ctx.input(|input| input.pointer.velocity().y);
-                if state.offset > state.height * SHEET_LEAVES || speed > SHEET_FLICK {
-                    leave = true;
-                } else if state.offset > 0.0 {
-                    let mut spring = SpringDamper::new(motion.spring, motion.mode(), state.offset);
-                    spring.set_target(0.0);
-                    state.back = Some(spring);
-                    ctx.request_repaint();
-                }
-            }
-            if top
-                && !popup_open
-                && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-            {
+        // The drag, Escape and the scrim. Let go too early, it is back in
+        // place at once.
+        if grip.dragged() {
+            state.offset = (state.offset + grip.drag_delta().y).max(0.0);
+        }
+        if grip.drag_stopped() {
+            let speed = ctx.input(|input| input.pointer.velocity().y);
+            if state.offset > state.height * SHEET_LEAVES || speed > SHEET_FLICK {
                 leave = true;
-            }
-            if leave {
-                state.leaving = Some((now, state.offset));
-                state.back = None;
-                ctx.request_repaint();
+            } else {
+                state.offset = 0.0;
             }
         }
+        if top
+            && !popup_open
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            leave = true;
+        }
+        let dismissed = leave;
         if dismissed {
             ctx.data_mut(|data| data.remove::<SheetState>(memory));
         } else {

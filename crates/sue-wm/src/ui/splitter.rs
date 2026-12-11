@@ -19,7 +19,6 @@ use egui::{
 use super::focus::focus_visible;
 use super::focus::paint_focus_ring;
 use super::list::{blend, salted, scoped};
-use super::motion;
 use super::tokens::{Density, Space};
 use crate::Theme;
 
@@ -192,7 +191,7 @@ impl<'a> Splitter<'a> {
             ui.ctx().set_cursor_icon(self.cursor(*size, sign));
         }
         if ui.is_rect_visible(rect) {
-            let lit = motion::hover_t(ui.ctx(), self.id.with("sue-lit"), hot);
+            let lit = if hot { 1.0 } else { 0.0 };
             let thick = theme.border_width.max(1.0)
                 + (Theme::STRONG_STROKE - theme.border_width.max(1.0)) * lit;
             let stroke = Stroke::new(thick, blend(theme.border, theme.focus(), lit));
@@ -205,7 +204,7 @@ impl<'a> Splitter<'a> {
                 }
             }
             let shows = focus_visible(ui.ctx()) && response.has_focus();
-            let ring = motion::hover_t(ui.ctx(), self.id.with("sue-focus-ring"), shows);
+            let ring = if shows { 1.0 } else { 0.0 };
             let line = match self.axis {
                 SplitAxis::Columns => Rect::from_x_y_ranges(Rangef::point(at).expand(1.0), span),
                 SplitAxis::Rows => Rect::from_x_y_ranges(span, Rangef::point(at).expand(1.0)),

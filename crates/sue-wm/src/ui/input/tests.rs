@@ -6,7 +6,6 @@ use egui::{Context, Event, FullOutput, MouseWheelSource, PointerButton, RawInput
 use sue_rice::RiceSchema;
 
 use super::*;
-use crate::ui::Motion;
 
 // ----- A window to drive -------------------------------------------------------
 
@@ -29,11 +28,6 @@ impl Harness {
         crate::register_rice(&mut rice).expect("the rice of sue-wm registers");
         let theme = Theme::from_rice(&rice);
         theme.apply(&ctx, None, None);
-        Motion {
-            instant: true,
-            ..Motion::of(&ctx)
-        }
-        .store(&ctx);
         Self {
             ctx,
             theme,

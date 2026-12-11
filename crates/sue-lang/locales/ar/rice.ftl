@@ -48,39 +48,15 @@ display-gpu_preference = تفضيل وحدة معالجة الرسوميات
 
 ## [motion]
 
-motion-instant_transitions = انتقالات فورية
-    .description = تبديل الصفحات والقوائم في 0 مللي ثانية دون حركات
-motion-animation_speed = سرعة الحركة
-    .description = سرعة جميع حركات النوابض
-motion-spring_stiffness = صلابة النابض
-    .description = ثابت المرونة k لكل حركة
-motion-spring_damping = تخميد النابض
-    .description = معامل التخميد c لكل حركة
 motion-settle_grace_ms = مهلة الاستقرار (مللي ثانية)
     .description = استمرار الرسم لهذه المدة بعد آخر تغيير (مللي ثانية)
 motion-caret_blink_ms = وميض المؤشر (مللي ثانية)
     .description = الفاصل الزمني لوميض مؤشر النص (0 يبقيه ثابتاً)
-motion-smooth_caret = مؤشر سلس
-    .description = انزلاق مؤشر النص بسلاسة إلى موقعه الجديد بدلاً من القفز
-motion-caret_glide_ms = مدة انزلاق المؤشر
-    .description = المدة المستغرقة لانزلاق المؤشر إلى مكانه الجديد (مللي ثانية؛ الأقل أسرع)
 motion-message_seconds = ثواني بقاء الرسالة
     .description = مدة بقاء الرسائل في شريط الحالة (ث)
 
 ## [layout]
 
-layout-padding = الحشو
-    .description = المسافة داخل الأشرطة والأزرار وعناصر التحكم (بكسل)
-layout-border_width = عرض الحدود
-    .description = سُمك الحدود الرفيعة (بكسل)
-layout-control_radius = نصف قطر التحكم
-    .description = تدوير زوايا الأزرار والحقول (بكسل)
-layout-card_radius = نصف قطر البطاقات
-    .description = تدوير زوايا البطاقات وصفوف القوائم واللوحات العائمة (بكسل)
-layout-pill_radius = نصف قطر الأزرار البيضاوية
-    .description = تدوير زوايا النوافذ والقوائم والأزرار البيضاوية (بكسل)
-layout-pill_height = ارتفاع الزر البيضاوي
-    .description = ارتفاع الأزرار البيضاوية (بكسل)
 layout-status_bar = شريط الحالة
     .description = إظهار شريط الحالة الرفيع أسفل النافذة (بدونه تظهر الرسائل كتنبيهات)
 
@@ -404,18 +380,6 @@ sue_paint_keys-brush_bigger = فرشاة أكبر
 
 ## [layout]
 
-
-layout-bar_height = ارتفاع الشريط
-    .description = ارتفاع الشريط العلوي مع زر Sue والقوائم (بكسل؛ تخطيطات اللمس تجعله أطول)
-
-layout-status_bar_height = ارتفاع شريط الحالة
-    .description = ارتفاع شريط الحالة (بكسل)
-
-layout-settings_sidebar_width = عرض الشريط الجانبي للإعدادات
-    .description = عرض قائمة الفئات في الإعدادات (بكسل)
-
-layout-shadow_blur = ضبابية الظل
-    .description = ضبابية الظل أسفل القوائم والنوافذ (بكسل)
 
 colors-grid = شبكة
     .description = خطوط الشبكة في محررات المنحنيات

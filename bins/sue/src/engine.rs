@@ -490,38 +490,8 @@ impl Engine {
                             "display.ui_scale",
                         ]),
                     ),
-                    group(
-                        tr!("rounded-corners"),
-                        params(&[
-                            "layout.control_radius",
-                            "layout.card_radius",
-                            "layout.pill_radius",
-                        ]),
-                    ),
-                    group(
-                        tr!("motion"),
-                        params(&[
-                            "motion.instant_transitions",
-                            "motion.animation_speed",
-                            "motion.smooth_caret",
-                        ]),
-                    ),
                     group(tr!("icons"), vec![SettingsItem::Icons]),
                     group(tr!("colors"), vec![section("colors")]).advanced(),
-                    group(
-                        tr!("sizes-and-spacing"),
-                        params(&[
-                            "layout.padding",
-                            "layout.border_width",
-                            "layout.pill_height",
-                            "layout.bar_height",
-                            "layout.status_bar",
-                            "layout.status_bar_height",
-                            "layout.settings_sidebar_width",
-                            "layout.shadow_blur",
-                        ]),
-                    )
-                    .advanced(),
                     group(
                         tr!("more-text-sizes"),
                         params(&[
@@ -533,13 +503,11 @@ impl Engine {
                     )
                     .advanced(),
                     group(
-                        tr!("animation-details"),
+                        tr!("status-and-timing"),
                         params(&[
-                            "motion.spring_stiffness",
-                            "motion.spring_damping",
+                            "layout.status_bar",
                             "motion.settle_grace_ms",
                             "motion.caret_blink_ms",
-                            "motion.caret_glide_ms",
                             "motion.message_seconds",
                         ]),
                     )

@@ -55,49 +55,17 @@ display-gpu_preference = Graphics card
 
 ## [motion]
 
-motion-instant_transitions = Instant transitions
-    .description = Snap pages, menus and windows in 0 ms instead of animating them
-motion-animation_speed = Animation speed
-    .description = Speed of every spring animation
-motion-spring_stiffness = Springiness
-    .description = How stiff the spring of every animation is
-motion-spring_damping = Bounce
-    .description = How quickly every animation stops bouncing (more stops sooner)
 motion-settle_grace_ms = Keep drawing after a change (ms)
     .description = How long Sue keeps drawing after the last change, so motion ends smoothly
 motion-caret_blink_ms = Caret blink (ms)
     .description = Caret blink interval (0 keeps the caret solid)
-motion-smooth_caret = Smooth Caret
-    .description = Let the text caret glide to its new place instead of jumping
-motion-caret_glide_ms = Caret Glide Time
-    .description = How long the caret takes to glide to its new place (ms; less is faster)
 motion-message_seconds = How long messages stay
     .description = How long messages stay in the status bar (s)
 
 ## [layout]
 
-layout-padding = Padding
-    .description = Space inside bars, pills and controls (px)
-layout-border_width = Border thickness
-    .description = Hairline border thickness (px)
-layout-control_radius = Button and field corners
-    .description = Corner rounding of buttons and fields (px)
-layout-card_radius = Card corners
-    .description = Corner rounding of cards, list rows and floating palettes (px)
-layout-pill_radius = Window and menu corners
-    .description = Corner rounding of windows, menus and pill buttons (px)
-layout-pill_height = Button height
-    .description = Height of pill buttons (px)
-layout-bar_height = Top bar height
-    .description = Height of the top bar with the Sue button and the menus (px; touch layouts make it taller)
 layout-status_bar = Status bar
     .description = Show the thin status bar along the bottom of the window (messages show as a notice without it)
-layout-status_bar_height = Status bar height
-    .description = Height of the status bar (px)
-layout-settings_sidebar_width = Settings list width
-    .description = Width of the category list in Settings (px)
-layout-shadow_blur = Shadow blur
-    .description = Blur of the shadow under menus and windows (px)
 
 ## [colors]
 

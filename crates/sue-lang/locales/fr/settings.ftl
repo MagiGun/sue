@@ -13,7 +13,6 @@ open-folder = Ouvrir le dossier
 performance = Performances
 graphics-card = Carte graphique
 restart-sue = Redémarrer Sue
-motion = Mouvement
 output = Sortie
 status = État
 opening-files = Ouverture des fichiers

@@ -1,7 +1,7 @@
 //! Offscreen snapshots: boots the real shell headlessly against a fresh,
 //! temporary profile (so the defaults are what you see), drives it through
-//! scripted scenes with real egui frames (springs glide to rest at a fixed
-//! frame time), and paints each scene with the GPU into a PNG.
+//! scripted scenes with real egui frames at a fixed frame time, and
+//! paints each scene with the GPU into a PNG.
 //!
 //! The scenes are one tour: each starts where the one before it left Sue.
 //! They live in `scenes/`, one file per area, and `scenes::run` holds

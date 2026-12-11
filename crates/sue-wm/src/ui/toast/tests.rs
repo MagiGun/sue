@@ -423,26 +423,18 @@ fn a_long_notice_wraps_inside_its_width() {
 }
 
 #[test]
-fn notices_come_in_at_once_with_instant_transitions() {
-    let mut bench = Bench::instant();
+fn notices_come_in_at_once() {
+    let mut bench = Bench::new();
     let mut toasts = Toasts::new("instant");
     toasts.push(Toast::info("Saved").seconds(2.0));
     let within = room(&bench);
     // egui sizes a new area in its first frames; after that nothing
-    // moves, where a timed notice still comes in.
+    // moves.
     for _ in 0..2 {
         bench.frame(Vec::new(), |ui, theme| toasts.show(ui.ctx(), within, theme));
     }
     let frame = bench.frame(Vec::new(), |ui, theme| toasts.show(ui.ctx(), within, theme));
     assert!(!frame.repaint_now, "nothing moves");
-    let mut bench = Bench::new();
-    let mut toasts = Toasts::new("timed");
-    toasts.push(Toast::info("Saved").seconds(2.0));
-    let moving = (0..3)
-        .map(|_| bench.frame(Vec::new(), |ui, theme| toasts.show(ui.ctx(), within, theme)))
-        .last()
-        .expect("three frames");
-    assert!(moving.repaint_now);
 }
 
 #[test]

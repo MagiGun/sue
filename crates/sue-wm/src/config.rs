@@ -4,12 +4,7 @@ use std::time::Duration;
 
 use sue_rice::{Keybinds, RiceDeclaration, RiceError, RiceParameter, RiceSchema};
 
-use crate::{LayoutMetrics, SpringParams, WmError};
-
-/// The rice key that lets the text caret glide (`true`) or jump.
-pub const SMOOTH_CARET_KEY: &str = "motion.smooth_caret";
-/// The rice key of how long a caret glide takes (ms).
-pub const CARET_GLIDE_KEY: &str = "motion.caret_glide_ms";
+use crate::{LayoutMetrics, WmError};
 
 /// Every parameter the shell reads, with defaults. The shipped
 /// `default.suerice` must match these exactly (tested below).
@@ -112,26 +107,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "GPU that draws the window; auto uses the display's GPU (applies after a restart)",
         ),
         declare(
-            "motion.instant_transitions",
-            toggle(false),
-            "Snap pages, menus and windows in 0 ms instead of animating them",
-        ),
-        declare(
-            "motion.animation_speed",
-            float(1.0, 0.25, 4.0),
-            "Speed of every spring animation",
-        ),
-        declare(
-            "motion.spring_stiffness",
-            float(260.0, 10.0, 1000.0),
-            "Spring constant k of every animation",
-        ),
-        declare(
-            "motion.spring_damping",
-            float(32.0, 0.0, 120.0),
-            "Damping coefficient c of every animation",
-        ),
-        declare(
             "motion.settle_grace_ms",
             int(300, 0, 2000),
             "Keep drawing this long after the last change (ms)",
@@ -142,56 +117,9 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "Caret blink interval (0 keeps the caret solid)",
         ),
         declare(
-            SMOOTH_CARET_KEY,
-            toggle(true),
-            "Let the text caret glide to its new place instead of jumping",
-        )
-        .labeled("Smooth Caret"),
-        declare(
-            CARET_GLIDE_KEY,
-            int(100, 20, 400),
-            "How long the caret takes to glide to its new place (ms; less is faster)",
-        )
-        .labeled("Caret Glide Time"),
-        declare(
             "motion.message_seconds",
             int(4, 1, 30),
             "How long messages stay in the status bar (s)",
-        ),
-        declare(
-            "layout.padding",
-            int(8, 2, 24),
-            "Space inside bars, pills and controls (px)",
-        ),
-        declare(
-            "layout.border_width",
-            int(1, 0, 4),
-            "Hairline border thickness (px)",
-        ),
-        declare(
-            "layout.control_radius",
-            float(6.0, 0.0, 12.0),
-            "Corner rounding of buttons and fields (px)",
-        ),
-        declare(
-            "layout.card_radius",
-            float(10.0, 0.0, 24.0),
-            "Corner rounding of cards, list rows and floating palettes (px)",
-        ),
-        declare(
-            "layout.pill_radius",
-            float(14.0, 0.0, 24.0),
-            "Corner rounding of windows, menus and pill buttons (px)",
-        ),
-        declare(
-            "layout.pill_height",
-            int(34, 24, 64),
-            "Height of pill buttons (px)",
-        ),
-        declare(
-            "layout.bar_height",
-            int(28, 22, 64),
-            "Height of the top bar with the Sue button and the menus (px; touch layouts make it taller)",
         ),
         declare(
             "layout.status_bar",
@@ -199,21 +127,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "Show the thin status bar along the bottom of the window (messages show as a notice without it)",
         )
         .labeled("Status bar"),
-        declare(
-            "layout.status_bar_height",
-            int(22, 16, 48),
-            "Height of the status bar (px)",
-        ),
-        declare(
-            "layout.settings_sidebar_width",
-            int(190, 140, 360),
-            "Width of the category list in Settings (px)",
-        ),
-        declare(
-            "layout.shadow_blur",
-            int(18, 0, 48),
-            "Blur of the shadow under menus and windows (px)",
-        ),
         declare("colors.void", color("#2b2b2b"), "Page background"),
         declare("colors.panel", color("#3a3a3a"), "Bars and panels"),
         declare(
@@ -351,12 +264,6 @@ pub struct Keymap {
 pub struct WmConfig {
     /// Layout sizes.
     pub metrics: LayoutMetrics,
-    /// Page, menu and window springs.
-    pub spring: SpringParams,
-    /// Snap everything instead of animating.
-    pub instant_transitions: bool,
-    /// Multiplier on spring time.
-    pub animation_speed: f32,
     /// How long to keep drawing after the last change.
     pub settle_grace: Duration,
     /// Caret blink half period, `None` for a solid caret.
@@ -409,23 +316,14 @@ impl WmConfig {
         let caret = millis("motion.caret_blink_ms")?;
         Ok(Self {
             metrics: LayoutMetrics {
-                bar_height: number("layout.bar_height")?,
+                bar_height: LayoutMetrics::BAR_HEIGHT,
                 // Off unless asked for: the layout then gives it no room.
                 status_bar_height: if schema.get_bool("layout.status_bar").unwrap_or(false) {
-                    number("layout.status_bar_height")?
+                    LayoutMetrics::STATUS_BAR_HEIGHT
                 } else {
                     0.0
                 },
             },
-            spring: SpringParams {
-                stiffness: number("motion.spring_stiffness")?,
-                damping: number("motion.spring_damping")?,
-                mass: 1.0,
-            },
-            instant_transitions: schema
-                .get_bool("motion.instant_transitions")
-                .ok_or(WmError::MissingRice("motion.instant_transitions"))?,
-            animation_speed: number("motion.animation_speed")?,
             settle_grace: millis("motion.settle_grace_ms")?,
             caret_blink: (!caret.is_zero()).then_some(caret),
             message_duration: Duration::from_secs(

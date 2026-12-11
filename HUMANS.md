@@ -232,8 +232,8 @@ Press **Tab** (or `/`) for the **command palette**: start typing and it finds
 any action by a few letters, such as "new square" for a new square picture. (In Sue Paint, Tab hides the palettes
 instead, as in other painting apps; the palette is in the Sue menu.)
 
-Everything moves on springs: nothing jumps, it glides into place and then
-stops. When nothing moves, Sue draws nothing at all.
+Nothing in the interface animates: pages, menus and windows appear and go at
+once. When nothing changes, Sue draws nothing at all.
 
 ### Text, everywhere
 
@@ -1158,11 +1158,8 @@ its canvas; close it to put the canvas back in the tabs. Drop a picture
 file on the canvas to add it as a new layer; drop it on the tabs to open
 it as a canvas of its own.
 
-Going in and out is smooth: opening Sue Paint, its page comes in over Sue START
-and the palettes slide in from the edges around the picture. Leaving, they
-slide back out and Sue START comes back. How fast this happens follows the
-Motion settings (Settings, Display & Graphics): a faster animation speed
-shortens it, and "Instant transitions" makes it immediate.
+Going in and out is instant: opening Sue Paint shows its page and palettes
+at once, and leaving shows Sue START at once.
 
 **Materials, templates and file objects.** The Material palette has a
 row of buttons, one per folder (Tones, Patterns, Effect lines, Balloons,
@@ -1380,8 +1377,8 @@ checked to make sure it hasn't been tampered with before it is installed.
 ## Interactive ricing (`.suerice`)
 
 "Ricing" is the hobby of customizing exactly how your setup looks and feels.
-In Sue you can change **every border, gap, color, font, animation, spring and
-keyboard shortcut**.
+In Sue you can change **colors, fonts, text sizes and every keyboard
+shortcut**.
 
 All of it lives in a plain text file ending in **`.suerice`**. You can edit it in
 any text editor, but you never have to. Sue reads the file and builds the
@@ -1445,11 +1442,9 @@ Sue is built to be **light when it can be and powerful when it should be**:
 
 - When nothing on screen is changing, Sue **draws nothing**, so it uses next to
   no processor or graphics power. Old laptops stay cool and batteries last.
-- On older or low-power machines, Sue skips animations and jumps straight to
-  the end result, so it stays quick.
 - On phones in battery-saver mode, Sue lowers its frame rate to save power.
-- On high-end machines, Sue uses all of it: smooth 120 Hz and faster motion on
-  springs, at the full refresh rate of your screen.
+- On high-end machines, Sue draws at the full refresh rate of your screen
+  (120 Hz and faster) while you paint.
 - On computers with two graphics chips, Sue draws with the one your screen is
   plugged into, so an idle window really stays idle. You can pick the other
   chip under **Display & Graphics** in Settings; the change applies the next

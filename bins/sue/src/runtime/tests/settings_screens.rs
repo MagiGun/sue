@@ -383,6 +383,8 @@ fn an_icon_pack_without_its_filled_twins_reads_no_problem() {
         scroll(&mut paint, 200.0);
     }
     paint.click_text("Show What Could Not Be Read");
+    // The details open under it.
+    scroll(&mut paint, 200.0);
     assert!(said(&paint, "no-such-icon.svg"), "{:?}", paint.texts);
     paint.runtime.shell.close_window();
 }

@@ -1049,7 +1049,7 @@ window opens, so a change applies after a restart. Offscreen rendering
 `DesktopApp`. Every time the loop is about to wait (`about_to_wait`) it combines
 two questions: the application's `FramePacing`, and when egui wants its next
 frame (`repaint_delay` of the last frame: zero while a widget animates or the
-shell called `request_repaint` or the editor's caret glides, the caret's blink
+shell called `request_repaint`, the caret's blink
 time while a text field has focus, never otherwise).
 
 | Answer | Loop step |
@@ -1070,7 +1070,7 @@ confirmation, and `exit` lets it save before the loop ends.
 
 | `FormFactor` | Input model | Geometry |
 | --- | --- | --- |
-| `Desktop` | Mouse + keyboard, keybinds from rice | The top bar is `layout.bar_height` (28 points) tall |
+| `Desktop` | Mouse + keyboard, keybinds from rice | The top bar is 28 points tall |
 | `Tablet` | Stylus pressure curves ($p' = p^{\gamma}$), larger targets | The top bar is at least 36 points tall; Sue Paint docks its tool strip and layers and iconizes the rest |
 | `Mobile` | Touch | The top bar is at least 52 points tall, for 44 point buttons; Sue START's cards narrow; Sue Paint moves its palettes into bottom sheets |
 
@@ -1282,8 +1282,9 @@ left and the `menus` after it, the `page` and the `status` bar.
 ```
 
 - **Inputs:** viewport, safe-area insets, form factor and `LayoutMetrics` (the
-  bar and status bar heights), read from rice.
-- **The bar** is `layout.bar_height` tall on a desktop, at least 36 points on
+  bar and status bar heights; the status bar is 0 unless `layout.status_bar`
+  is on).
+- **The bar** is 28 points tall on a desktop, at least 36 points on
   a tablet and 52 on a phone (`bar_height`); the Sue button is as wide as the
   bar is tall (12 points wider on a desktop).
 - **Invariants (tested):** the bar, the page and the status bar stack without
@@ -1304,12 +1305,12 @@ flag. With no damage and no running animation it reports `Sleep`. The frame-rate
 target comes from the active `HardwareProfile`, lowered by
 `display.frame_rate_cap` when the user sets one:
 
-| `HardwareProfile` | Frame cap | Shader passes | Spring physics | Blur | Graphics path |
-| --- | --- | --- | --- | --- | --- |
-| `HighRefresh` | display rate (240 Hz+) | 8 | yes | yes | Vulkan / DX12 / Metal, multi-pass |
-| `Balanced` | 60 | 4 | yes | yes | Vulkan / DX12 / Metal |
-| `LegacyLowSpec` | 30 | 0 | **no: instant 0 ms snap** | no | OpenGL / GLES |
-| `MobileBatterySaver` | 30 | 1 | yes | no | GLES / Vulkan / Metal |
+| `HardwareProfile` | Frame cap | Shader passes | Blur | Graphics path |
+| --- | --- | --- | --- | --- |
+| `HighRefresh` | display rate (240 Hz+) | 8 | yes | Vulkan / DX12 / Metal, multi-pass |
+| `Balanced` | 60 | 4 | yes | Vulkan / DX12 / Metal |
+| `LegacyLowSpec` | 30 | 0 | no | OpenGL / GLES |
+| `MobileBatterySaver` | 30 | 1 | no | GLES / Vulkan / Metal |
 
 `HardwareProfile::recommend` picks a profile from `HardwareCapabilities`:
 low-power mode becomes `MobileBatterySaver`; a software or legacy GPU, or at most
@@ -1320,9 +1321,8 @@ low-power mode becomes `MobileBatterySaver`; a software or legacy GPU, or at mos
 **Pacing in the runtime.** The runtime answers the host's pacing question from
 these facts, in order:
 
-1. A spring is moving (a page coming in or going out, a window, the palette):
-   `Animate`. The shell also calls `request_repaint`, so egui asks for the next
-   frame too.
+1. Something asked egui for the next frame (a stroke, a progress bar):
+   `Animate`.
 2. Within `motion.settle_grace_ms` (300 ms) of the last change: `Animate`.
 3. Timed work is pending: `WakeAt(earliest)` for the next audio top-up while
    something plays (every 40 ms), a burst of typing to close into one undo step
@@ -1330,25 +1330,19 @@ these facts, in order:
 4. Otherwise `Sleep`: 0 FPS and no CPU. A focused text field still blinks its
    caret through egui's own repaint delay (`motion.caret_blink_ms`; 0 keeps it
    solid and the window fully asleep). The rich text editor's caret asks egui
-   for every frame only while it glides, then for one at each turn of its
-   blink, and for none once it has rested `sue_type::caret::BLINK_FOR` (10 s).
+   for one frame at each turn of its blink, and for none once it has rested
+   `sue_type::caret::BLINK_FOR` (10 s).
 
 Each frame measures real elapsed time, `dt = now - last_frame` clamped to
 $[0.0001, 0.05]$ s; the first frame after sleeping advances by one nominal
-frame. Springs see `dt x motion.animation_speed`. The self-check drives the
-whole shell through real egui frames and asserts that a page clicked open in
-Sue START glides in over many frames (and snaps in one on `LegacyLowSpec`), and
-that afterwards neither the runtime nor egui asks for a frame.
+frame. The self-check drives the whole shell through real egui frames and
+asserts that a page clicked open in Sue START is in place at once, and that
+afterwards neither the runtime nor egui asks for a frame.
 
-**Spring physics.** Everything that moves uses a damped harmonic oscillator,
-$F = -kx - cv$, so $m\ddot{x} = -k(x - x_\text{target}) - c\dot{x}$. The
-damping ratio is $\zeta = c / (2\sqrt{km})$. Pages, windows and the palette
-use $k = 260$, $c = 32$ ($\zeta \approx 0.99$). `SpringDamper` integrates with
-semi-implicit (symplectic) Euler in sub-steps of at most 1/240 s. A spring is
-**settled** when $|x - x_\text{target}|$ and $|v|$ are both below $10^{-3}$;
-it then snaps exactly to the target. Under `LegacyLowSpec`, or with
-`motion.instant_transitions`, `SpringMode::InstantSnap` skips integration:
-transitions take 0 ms.
+**No interface motion.** Pages, windows, menus, dialogs, sheets, notices,
+tabs and the palette appear and go at once: nothing slides, fades, springs
+or eases. What still moves says something: a progress bar or spinner while
+work goes on, and the canvas following the pen.
 
 **Painting.** egui tessellates every frame and `EguiPainter` draws it with
 `egui-wgpu`. Images (pictures, Sue Paint's layers) are uploaded from the arena's own bytes into
@@ -1498,8 +1492,7 @@ lands on an empty page. On Sue START `Ctrl+O` asks the system's open
 dialog (`file.open`) and the workspace's New key (its `file.new` palette
 entry's chord, `Ctrl+N`) opens the workspace and runs it there.
 
-Every card fades its hover on the riced motion (`ui::motion::hover_t`)
-and snaps when transitions are instant, so an idle Sue START asks for no
+Every card shows its hover at once, so an idle Sue START asks for no
 frame. Tab is the command palette's, so the arrow keys walk the cards
 (`ui::FocusScope`) and `Enter` opens the one in focus. `Shell::hub_rows`
 reports where the last frame drew each card and its Remove (`HubRow`),
@@ -1512,8 +1505,7 @@ them in `bar_ui` with a `MenuBar` (menus are data, `Menu` and `MenuItem` with
 a command and a shortcut; each frame the applet says per command whether it
 works and whether it is checked, `ItemState`, so items whose feature is not
 built yet are grayed out). On Sue START the bar holds the Sue button only. On a phone Sue Paint
-puts its row of large buttons there instead. While a page comes in or goes
-out, its part of the bar fades with it and takes no clicks.
+puts its row of large buttons there instead.
 
 **The Sue menu** (`ShellRequest::SueMenu`, or a click on the Sue button) drops
 down under the button, built for what is open (`MenuBar::dropdown`):
@@ -1689,10 +1681,9 @@ starts from egui's light visuals, so what egui picks by itself reads on it.
 
 **Design tokens** (`sue_wm::ui`). Everything drawn takes its numbers from
 the theme by name, not as literals. `ui::tokens` holds the names, all
-methods on `Theme` that derive from the rice: six radii (`Radius`: 2, 4,
-`layout.control_radius` 6, `layout.card_radius` 10, `layout.pill_radius`
-14, and full), a spacing scale on a 4 pt grid (`Space`, shares of
-`layout.padding`), control sizes for three densities (`Density`: Compact
+methods on `Theme`: six radii (`Radius`: 2, 4, 6 for controls, 10 for
+cards, 14 for windows and menus, and full), a spacing scale on a 4 pt
+grid (`Space`, shares of the 8 pt padding), control sizes for three densities (`Density`: Compact
 for palettes, Regular for dialogs, Settings and Sue START, Touch; a
 `Density::scope` reaches everything drawn inside it), a type scale of
 seven roles with a floor of 10 px (`TextRole`, with the new
@@ -1710,15 +1701,9 @@ surface and on a hovered control, 3 to 1 for strong borders, the focus
 ring and disabled text. `Theme::visuals` and `Theme::apply` build egui's
 own style from the same tokens.
 
-`ui::motion` is the one way things move: `fade`, `slide`, `hover_t` and
-`timed` at three paces (90, 160 and 240 ms, divided by
-`motion.animation_speed`, eased out on the way in and in on the way
-out) and `spring` on the riced spring. Each answers with its target at
-once when `motion.instant_transitions` is on or the hardware profile
-forbids spring physics, and asks for another frame only while its value
-moves. `Theme::apply` hands the settings to the egui context and sets
-egui's own animation time from them, so the toggle switches obey the
-settings too.
+Nothing in the design system animates: a hover, a press, a toggle or a
+chosen tab shows in the frame it happens. `Theme::apply` sets egui's own
+animation time to 0, so egui's toggle switches snap too.
 
 `ui::focus` draws the focus ring (`focus_ring`, 2 px in the focus
 color just outside the control, shown for focus that came by keyboard
@@ -1925,16 +1910,11 @@ clear, tinted to the theme's text color, on the Sue button. On Windows,
 MSVC linker takes, so `sue.exe` itself carries the icon (plain Rust reading
 Cargo's target variables, no resource compiler).
 
-**Going in and out of a page.** Opening a studio or tool from Sue START, its
-reveal spring runs from 0 to 1: the page, drawn on a layer above Sue START,
-fades in and a studio slides its palettes in from the window's edges
-(`ShellView::reveal`); a shield takes the clicks until it is in place, and
-from then on Sue START is not drawn under it. Going back to Sue START
-(`ShellRequest::Hub`, the Sue menu's Sue START, or a studio's Back to Sue START) runs
-the reveal back to 0 over Sue START, which takes clicks at once. Opening one
-page from another switches straight to it. A pinned page opens at launch
-already in place. Every spring follows `motion.animation_speed` and
-`motion.instant_transitions`.
+**Going in and out of a page.** Opening a studio or tool from Sue START
+puts it in place at once (`ShellView::reveal` is 1), and Sue START is not
+drawn under it. Going back to Sue START (`ShellRequest::Hub`, the Sue
+menu's Sue START, or a studio's Back to Sue START) shows Sue START at
+once. Opening one page from another switches straight to it.
 
 Nothing in the shell names an applet: where Sue opens comes from the
 manifests' `role` and `order`, New from the applets' `templates`, Send To from `accepts` and `sue_actions`, the palette
@@ -2756,8 +2736,8 @@ even-odd one. Words are
 typed on the canvas (`lettering::Typing`): a hidden egui text box takes the
 keys (so the studio's shortcuts and the global undo stay away), the words
 are drawn into a texture over the canvas as they change, and
-`sue_type::raster::caret_slots` places the caret, which glides and blinks
-with the shared `sue_type::caret`. An edited layer shows empty in place
+`sue_type::raster::caret_slots` places the caret, which blinks with the
+shared `sue_type::caret`. An edited layer shows empty in place
 while typed over, and gets its pixels back before the change is kept as
 one transaction when typing ends.
 
@@ -3217,29 +3197,13 @@ marks, and `Typing::record_with` makes each burst one undo step for both;
 formatting is a `SetExtension` transaction. The editor registers as a text
 field, so the shell's keys (the command palette) leave typing alone.
 
-**The caret (`sue-type::caret`).** The editor's caret glides to its new place
-instead of jumping, the approach of WordCraft (MIT or Apache 2.0), which
-measured it from Word for Windows. Each frame the editor hands `CaretGlide` the
-caret's bar in content space (points from the scrolled content's top left, so
-scrolling does not bend the path), a fingerprint of what put it there (the
-caret and its document's revision) and one of the view (documents, zoom, page,
-width). When the first changes, the bar's top and bottom ease from where the
-caret was heading to the new place in `motion.caret_glide_ms` (100 ms) along
-Word's curve, `cubic-bezier(0, 0, 0, 1)`, whose closed form is
-`3s^(2/3) - 2s`: the same time for a character, a line or the next page.
-Another move before it lands sets off from the end of the glide under way, so
-fast typing and held keys keep the caret at most one move behind the text and
-never send it back. Typing, Backspace and Delete, the arrows, Home and End, a
-click, text wrapping to a new line or page and a heading's taller caret all
-glide; a view change, a hidden caret, a pointer dragging a selection, a start
-off screen or a jump further than the view is tall (Ctrl+End) put it straight
-there. A gliding caret stays lit; at rest it blinks at egui's text cursor
-timing (`motion.caret_blink_ms`), lit first after each move, and after 10 s
-without one it stays lit. `motion.smooth_caret` off, or a `HardwareProfile`
-without spring physics (`LegacyLowSpec`), makes it jump. The motion is pure
-and tested apart from egui (curve, landing exactly, retargeting, the blink, no
-frames at rest); `bins/sue` types in Sue Writer and checks egui's repaint
-delay: zero while it glides, the blink at rest, nothing after.
+**The caret (`sue-type::caret`).** The editor's caret jumps to its new
+place. Each frame the editor hands `CaretBlink` the caret's bar and a
+fingerprint of what put it there (the caret and its document's revision).
+At rest the caret blinks at egui's text cursor timing
+(`motion.caret_blink_ms`), lit first after each move, and after 10 s
+without one it stays lit. The blink is pure and tested apart from egui (lit
+after each move, the blink, no frames at rest).
 
 **Find and case (`sue-type::find`, `case`).** `Finder` searches plain
 text (case folded unless asked, whole words) or a regular expression (the
@@ -3453,7 +3417,7 @@ never stops Sue from booting.
 
 **Settings.** Preferences open as a floating window over the page (the Sue
 menu's Settings, or `keys.open_settings`, `Ctrl+,`). A
-category sidebar (`layout.settings_sidebar_width`, 190 px) lists the pages; the
+category sidebar (190 px) lists the pages; the
 right pane shows only the chosen page, under a "Filter settings..." field.
 While a filter is active, matching parameters from every page are listed.
 
@@ -3820,7 +3784,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | Built-in brushes, the brush library and `.sut` files (`sue_brush::presets`, `sue_io::brushes::{library, sut}`) | **Implemented** with tests: every built-in sub tool of the brush tools is a hand-written preset; the library as entities with stable ids, saved as `.sue`, every edit an undo pair; `.sut` import of every setting the model has and export that keeps unknown columns, each built-in round-tripping; described in `docs/brush-files.md`. Sue Paint's palettes do not show the library yet | `sue-brush/src/presets.rs`, `sue-io/src/brushes/`, `sue-io/tests/brushes.rs` |
 | §3.8 Rich text with paragraph marks, manuscripts | **Implemented** | `sue-model/src/text.rs`, `manuscript.rs` |
 | §3.8 Installed fonts | **Implemented** (a background scan; faces installed into egui on first use) | `sue-wm/src/fonts.rs`, `sue-platform/src/paths.rs` |
-| §3.8 Rich text editor, styles, page layout, typesetting | **Implemented**; the caret glides and blinks at rest (`sue-type/src/caret.rs`) | `sue-type` |
+| §3.8 Rich text editor, styles, page layout, typesetting | **Implemented**; the caret blinks at rest (`sue-type/src/caret.rs`) | `sue-type` |
 | §3.8 Publishing formats and PDF | **Implemented** (Word both ways; OpenDocument, EPUB, HTML, RTF, Markdown, text out; HTML and Markdown in; fonts embedded whole, not subset) | `sue-io/src/publish`, `pdf.rs`, `zip.rs` |
 | §3.8 Writing engine (templates, manuscripts, compile) | **Implemented**, no interface: Sue Writer is no longer a studio | `sue-writer` |
 | §2.1 Three-tier sniffer | **Implemented** | `sue-io/src/sniff.rs` |
@@ -3840,7 +3804,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.1 The system's own file pickers on Android and iOS (staged copies handed back) | **Implemented**; the engine is tested headless with a stand-in system; Android's picker is tried on an emulator; the iOS picker is type-checked but not yet run on a device | `sue-platform/src/picks.rs`, `android.rs`, `ios.rs`, `crates/sue-platform/ios`, `packaging/android/java` |
 | §3.1 Layout above the on-screen keyboard on Android and iOS | **Implemented**; Android reads the activity's content rectangle; iOS watches UIKit's keyboard notifications, type-checked but not yet run on a device (the geometry is tested on every system) | `sue-platform/src/desktop.rs`, `crates/sue-platform/ios/src/keyboard.rs`, `cover.rs` |
 | §3.1 Native mobile hosts (Android, iOS) | Planned (the mobile topologies already run on `HeadlessHost`) | n/a |
-| §3.2 to 3.4 Form factors, layout, springs, scheduler | **Implemented** | `sue-wm` |
+| §3.2 to 3.4 Form factors, layout, scheduler | **Implemented** | `sue-wm` |
 | §3.4 Painting with egui (`egui-wgpu`), arena images as native textures | **Implemented**; the self-check renders a frame on the GPU and counts tinted pixels (zero) | `sue-platform/src/paint.rs` |
 | §3.4 Multi-pass shader effects | Planned (the `ShaderPath` parameter type exists; no shipped parameter uses it yet) | n/a |
 | §3.5 Audio output (ring, atomic gain, real-time priority) and the shared transport | **Implemented** with `cpal`; the transport is tested headlessly with `NullAudio`, and a device test streams to the real output | `sue-platform/src/audio.rs`, `sue-wm/src/transport.rs` |

@@ -48,39 +48,15 @@ display-gpu_preference = Preferencia de GPU
 
 ## [motion]
 
-motion-instant_transitions = Transicoes instantaneas
-    .description = Muda paginas, menus e janelas em 0 ms sem animacoes
-motion-animation_speed = Velocidade da animacao
-    .description = Velocidade de todas as animacoes de mola
-motion-spring_stiffness = Rigidez da mola
-    .description = Constante elastica k de cada animacao
-motion-spring_damping = Amortecimento da mola
-    .description = Coeficiente de amortecimento c de cada animacao
 motion-settle_grace_ms = Tolerancia de estabilizacao (ms)
     .description = Continua desenhando por este tempo apos a ultima mudanca (ms)
 motion-caret_blink_ms = Piscar do cursor (ms)
     .description = Intervalo de intermitencia do cursor de texto (0 mantem solido)
-motion-smooth_caret = Cursor suave
-    .description = Faz o cursor de texto deslizar suavemente ate a nova posicao em vez de pular
-motion-caret_glide_ms = Tempo de deslizamento do cursor
-    .description = Quanto tempo o cursor leva para deslizar ate o novo local (ms; menor e mais rapido)
 motion-message_seconds = Duracao das mensagens
     .description = Quanto tempo as mensagens permanecem na barra de status (s)
 
 ## [layout]
 
-layout-padding = Espacamento interno
-    .description = Espaco dentro de barras, botoes e controles (px)
-layout-border_width = Espessura da borda
-    .description = Espessura das bordas finas (px)
-layout-control_radius = Raio dos controles
-    .description = Arredondamento dos cantos de botoes e campos (px)
-layout-card_radius = Raio dos cartoes
-    .description = Arredondamento dos cantos de cartoes, linhas de lista e paletas flutuantes (px)
-layout-pill_radius = Raio dos botoes em capsula
-    .description = Arredondamento dos cantos de janelas, menus e botoes em capsula (px)
-layout-pill_height = Altura dos botoes em capsula
-    .description = Altura dos botoes em capsula (px)
 layout-status_bar = Barra de status
     .description = Exibe a barra de status fina na parte inferior da janela (sem ela as mensagens surgem como aviso)
 
@@ -404,18 +380,6 @@ sue_paint_keys-brush_bigger = Pincel maior
 
 ## [layout]
 
-
-layout-bar_height = Altura da barra
-    .description = Altura da barra superior com o botao Sue e os menus (px; layouts de toque tornam mais alta)
-
-layout-status_bar_height = Altura da barra de status
-    .description = Altura da barra de status (px)
-
-layout-settings_sidebar_width = Larghezza lateral de Configuracoes
-    .description = Largura da lista de categorias em Configuracoes (px)
-
-layout-shadow_blur = Desfoque de sombra
-    .description = Desfoque da sombra sob menus e janelas (px)
 
 colors-grid = Grade
     .description = Linhas de grade em editores de curvas

@@ -159,10 +159,12 @@ fn advanced_groups_start_closed_and_open_on_a_click() {
     let mut paint = PaintDriver::new("settings-advanced");
     paint.settings("appearance");
     paint.scroll_settings(3000.0);
-    assert!(paint.shows("Sizes and Spacing"), "{:?}", paint.texts);
-    assert!(!paint.shows("Border thickness"), "{:?}", paint.texts);
-    paint.click_text("Sizes and Spacing");
-    assert!(paint.shows("Border thickness"), "{:?}", paint.texts);
+    assert!(paint.shows("Status Bar and Timing"), "{:?}", paint.texts);
+    assert!(!paint.shows("Caret blink (ms)"), "{:?}", paint.texts);
+    paint.click_text("Status Bar and Timing");
+    // It opens at the page's foot: its rows are further down.
+    paint.scroll_settings(3000.0);
+    assert!(paint.shows("Caret blink (ms)"), "{:?}", paint.texts);
     // Sue Paint's custom colors wait for its Custom theme (scrolled to the
     // bottom of the page, their last row shows).
     paint.settings(sue_paint::ID);

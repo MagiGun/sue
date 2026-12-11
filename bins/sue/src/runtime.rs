@@ -2,8 +2,8 @@
 //! frame of the shell, timers, engine commands, the system's file dialogs,
 //! and opening and saving files and projects.
 //!
-//! Pacing: frames keep coming while a spring moves (the shell asks
-//! egui for them with `request_repaint`) and for a short riced grace period
+//! Pacing: frames keep coming while something asks egui for them with
+//! `request_repaint` (a stroke, a progress bar) and for a short riced grace period
 //! after any change. Then the window sleeps at 0 FPS, waking only for timed
 //! work: the audio queue while something plays, a status message to clear,
 //! a typing burst to close into one undo step, unsaved work to keep.
@@ -489,7 +489,9 @@ impl Runtime {
         }
         self.hub_was_open = hub;
         self.schedule_autosave(now);
-        if self.shell.is_animating() {
+        // Frames drawn one after another (something asked for the next)
+        // count toward the frame rate; a frame drawn after a rest starts over.
+        if ui.ctx().has_requested_repaint() {
             self.telemetry.record(now);
         } else {
             self.telemetry.reset();

@@ -50,47 +50,14 @@ display-gpu_preference = Preferencia de GPU
 
 ## [motion]
 
-motion-instant_transitions = Transiciones instantáneas
-    .description = Mostrar páginas, menús y ventanas en 0 ms en lugar de animarlos
-motion-animation_speed = Velocidad de animación
-    .description = Velocidad de todas las animaciones de resorte
-motion-spring_stiffness = Rigidez del resorte
-    .description = Constante k del resorte de cada animación
-motion-spring_damping = Amortiguación del resorte
-    .description = Coeficiente de amortiguación c de cada animación
 motion-settle_grace_ms = Margen de reposo (ms)
     .description = Seguir dibujando este tiempo tras el último cambio (ms)
 motion-caret_blink_ms = Parpadeo del cursor (ms)
     .description = Intervalo de parpadeo del cursor de texto (0 lo deja fijo)
-motion-smooth_caret = Cursor suave
-    .description = El cursor de texto se desliza a su nuevo lugar en lugar de saltar
-motion-caret_glide_ms = Tiempo de deslizamiento del cursor
-    .description = Cuánto tarda el cursor en deslizarse a su nuevo lugar (ms; menos es más rápido)
 motion-message_seconds = Duración de los mensajes
     .description = Cuánto tiempo quedan los mensajes en la barra de estado (s)
 
 ## [layout]
-
-layout-padding = Relleno
-    .description = Espacio dentro de barras, píldoras y controles (px)
-layout-border_width = Grosor del borde
-    .description = Grosor de los bordes finos (px)
-layout-control_radius = Radio de los controles
-    .description = Redondeo de las esquinas de botones y campos (px)
-layout-card_radius = Radio de las tarjetas
-    .description = Redondeo de las esquinas de tarjetas, filas de listas y paletas flotantes (px)
-layout-pill_radius = Radio de las píldoras
-    .description = Redondeo de las esquinas de ventanas, menús y botones píldora (px)
-layout-pill_height = Altura de las píldoras
-    .description = Altura de los botones píldora (px)
-layout-bar_height = Altura de la barra
-    .description = Altura de la barra superior con el botón Sue y los menús (px; las disposiciones táctiles la hacen más alta)
-layout-status_bar_height = Altura de la barra de estado
-    .description = Altura de la barra de estado (px)
-layout-settings_sidebar_width = Ancho de la lista de Ajustes
-    .description = Ancho de la lista de categorías de Ajustes (px)
-layout-shadow_blur = Desenfoque de la sombra
-    .description = Desenfoque de la sombra bajo menús y ventanas (px)
 
 ## [colors]
 

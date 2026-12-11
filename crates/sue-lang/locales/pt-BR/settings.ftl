@@ -17,7 +17,6 @@ open-folder = Abrir Pasta
 performance = Desempenho
 graphics-card = Placa de Vídeo
 restart-sue = Reiniciar o Sue
-motion = Movimento
 output = Saída
 status = Status
 opening-files = Abertura de Arquivos

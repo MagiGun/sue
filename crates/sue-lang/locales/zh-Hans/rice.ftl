@@ -48,39 +48,15 @@ display-gpu_preference = GPU 偏好
 
 ## [motion]
 
-motion-instant_transitions = 即时过渡
-    .description = 页面、菜单和窗口在 0 毫秒内瞬间完成切换而不播放动画
-motion-animation_speed = 动画速度
-    .description = 所有弹簧动画的播放速度
-motion-spring_stiffness = 弹簧刚度
-    .description = 所有动画的弹簧弹性系数 k
-motion-spring_damping = 弹簧阻尼
-    .description = 所有动画的阻尼系数 c
 motion-settle_grace_ms = 静止缓冲时间 (ms)
     .description = 最后一次改动后保持重绘的时长（毫秒）
 motion-caret_blink_ms = 光标闪烁间隔 (ms)
     .description = 文本光标闪烁周期（0 保持光标常亮）
-motion-smooth_caret = 平滑光标
-    .description = 文本光标平滑滑动至新位置而不是跳变
-motion-caret_glide_ms = 光标平滑时间
-    .description = 光标平滑滑动至新位置所需时长（毫秒；越小越快）
 motion-message_seconds = 状态栏消息时长
     .description = 消息在状态栏保留显示的秒数 (s)
 
 ## [layout]
 
-layout-padding = 内边距
-    .description = 栏、药丸按钮和控件内部的间距 (px)
-layout-border_width = 边框粗细
-    .description = 细边框厚度 (px)
-layout-control_radius = 控件圆角
-    .description = 按钮和输入框的圆角半径 (px)
-layout-card_radius = 卡片圆角
-    .description = 卡片、列表行和浮动面板的圆角半径 (px)
-layout-pill_radius = 药丸圆角
-    .description = 窗口、菜单和药丸按钮的圆角半径 (px)
-layout-pill_height = 药丸高度
-    .description = 药丸按钮的高度 (px)
 layout-status_bar = 状态栏
     .description = 在窗口底部显示窄状态栏（隐藏时消息将以通知形式弹出）
 
@@ -404,18 +380,6 @@ sue_paint_keys-brush_bigger = 笔刷放大
 
 ## [layout]
 
-
-layout-bar_height = 顶栏高度
-    .description = 带有 Sue 按钮和菜单的顶部栏高度（px；触摸布局会更高）
-
-layout-status_bar_height = 状态栏高度
-    .description = 底部状态栏高度 (px)
-
-layout-settings_sidebar_width = 设置侧边栏宽度
-    .description = 设置中分类列表的宽度 (px)
-
-layout-shadow_blur = 阴影模糊
-    .description = 菜单和窗口下方的阴影模糊半径 (px)
 
 colors-grid = 曲线网格
     .description = 曲线编辑器中的网格线

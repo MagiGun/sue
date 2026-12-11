@@ -168,18 +168,21 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
         tree.widget_count() == engine.world.rice.len(),
         "a parameter has no Settings widget",
     )?;
-    let gap = engine
+    let size = engine
         .world
         .rice
-        .get_i64("layout.padding")
-        .ok_or("layout.padding is missing")?;
-    let edited = (gap + 4).min(24);
+        .get_i64("typography.ui_size")
+        .ok_or("typography.ui_size is missing")?;
+    let edited = (size + 4).min(32);
 
     engine
         .history
         .apply(
             &mut engine.world,
-            RiceEdit(SetRiceValue::new("layout.padding", RiceValue::Int(edited))),
+            RiceEdit(SetRiceValue::new(
+                "typography.ui_size",
+                RiceValue::Int(edited),
+            )),
         )
         .map_err(text)?;
     ensure(
@@ -189,17 +192,17 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let written = engine.world.rice.to_suerice();
     let reparsed = RiceSchema::parse(&written).map_err(text)?;
     ensure(
-        reparsed.get_i64("layout.padding") == Some(edited),
+        reparsed.get_i64("typography.ui_size") == Some(edited),
         "the edit was not written back",
     )?;
     ensure(
-        Theme::from_rice(&engine.world.rice).padding == edited as f32,
+        Theme::from_rice(&engine.world.rice).ui_size == edited as f32,
         "the live theme did not follow the edit",
     )?;
     engine.history.undo(&mut engine.world).map_err(text)?;
     ensure(
-        engine.world.rice.get_i64("layout.padding") == Some(gap),
-        "undo did not restore the padding",
+        engine.world.rice.get_i64("typography.ui_size") == Some(size),
+        "undo did not restore the text size",
     )?;
     ensure(
         RiceSchema::parse(DEFAULT_RICE).map_err(text)?.to_suerice()
@@ -208,7 +211,7 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     )?;
 
     Ok(format!(
-        "{} params, {} widgets in {} sections; padding {gap} to {edited} and back via global undo; {}; profile {}",
+        "{} params, {} widgets in {} sections; text size {size} to {edited} and back via global undo; {}; profile {}",
         engine.world.rice.len(),
         tree.widget_count(),
         tree.sections.len(),
@@ -930,9 +933,9 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     // Open At Launch, through the undo keys.
     check_pin(runtime, &ctx, &mut clock, &paint)?;
 
-    // The workspace glides in over Sue START; on legacy hardware it snaps.
+    // The workspace is there at once over Sue START, and goes at once.
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
-    let glide = run_frames(runtime, &ctx, &mut clock, Vec::new());
+    let opened_in = run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(
         runtime.shell.page() == Some(&paint) && runtime.shell.reveal() > 0.999,
         "the workspace did not open",
@@ -948,30 +951,8 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the workspace did not go back to Sue START",
     )?;
     let profile = runtime.engine.profile;
-    runtime
-        .engine
-        .history
-        .apply(
-            &mut runtime.engine.world,
-            RiceEdit(SetRiceValue::new(
-                "profile.hardware",
-                RiceValue::Text("legacy-low-spec".to_owned()),
-            )),
-        )
-        .map_err(text)?;
-    run_frames(runtime, &ctx, &mut clock, Vec::new());
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
-    let snap = run_frames(runtime, &ctx, &mut clock, Vec::new());
-    runtime
-        .engine
-        .history
-        .undo(&mut runtime.engine.world)
-        .map_err(text)?;
     run_frames(runtime, &ctx, &mut clock, Vec::new());
-    ensure(
-        glide > snap,
-        "the page did not glide in, or legacy did not snap",
-    )?;
 
     // In the workspace the Sue menu leads back to Sue START and keeps
     // the interface; no studios, no New. Files and projects are the
@@ -1118,7 +1099,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the idle shell keeps drawing",
     )?;
     let mut detail = format!(
-        "{opened} ({}, {}); Sue START's Sue menu holds four items; Open At Launch with Ctrl+Z and Ctrl+Y; the workspace glided in {glide} frames ({}) vs {snap} (legacy snap); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
+        "{opened} ({}, {}); Sue START's Sue menu holds four items; Open At Launch with Ctrl+Z and Ctrl+Y; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
         count(studios, "studio", "studios"),
         count(windows, "window", "windows"),
         sue_wm::profile_label(profile)
