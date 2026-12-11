@@ -66,13 +66,15 @@ code.
   `OperatorRegistry`, node types in a `NodeRegistry`, and classes and property
   keys under the feature's own namespace.
 - Data a build does not understand survives untouched: unknown component types
-  and unknown file chunks round-trip as opaque bytes.
+  and unknown file chunks of the current version round-trip as opaque bytes.
 
-## Rule 4: Stable files
+## Rule 4: Versioned files
 
-- The `.sue` container and every component encoding carry a version. A new
-  version reads every older file. A change that would break that needs a
-  migration and a test that loads an old file.
+- The `.sue` container and every component encoding carry a version.
+  Until 1.0, Sue reads only the current version: an older file is refused
+  with a clear message, never upgraded. There are no migrations, no
+  history of old settings files and no code for older Sue versions.
+  (Importers of other programs' formats are features and stay.)
 - Saving and loading again reproduces the same entities, ids, components,
   properties and relations. Every encoding has a round-trip test.
 
