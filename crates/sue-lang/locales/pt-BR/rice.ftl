@@ -244,24 +244,6 @@ sue_paint_colors-grid = Grade
 sue_paint_colors-shadow = Sombra
     .description = Sombra sob superficies flutuantes
 
-## [sue_writer]
-
-sue_writer-theme = Tema
-    .description = Cores do Sue Writer: tema do Sue (segue) ou uma predefinicao
-    .sue-theme = Tema do Sue
-    .gray = Cinza
-    .void = Vazio
-    .graphite = Grafite
-    .paper = Papel
-sue_writer-smart_quotes = Aspas inteligentes
-    .description = Converter aspas retas em curvas ao digitar
-sue_writer-dark_paper = Papel escuro
-    .description = Mostrar a pagina nas cores escuras do tema em vez de papel branco
-sue_writer-spell_check = Verificacao ortografica
-    .description = Sublinhar palavras incorretas ao digitar
-sue_writer-language = Idioma
-    .description = Idioma: sue segue o idioma do Sue, ou defina um dedicado
-
 ## [keys]
 
 keys-command_palette = Paleta de comandos
@@ -419,93 +401,6 @@ sue_paint_keys-brush_smaller = Pincel menor
     .description = Reduzir tamanho do pincel
 sue_paint_keys-brush_bigger = Pincel maior
     .description = Aumentar tamanho do pincel
-
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = Fichario nova pasta
-    .description = Nova pasta
-sue_writer_keys-binder_new_doc = Fichario novo doc
-    .description = Novo documento
-sue_writer_keys-compile_open = Compilar abrir
-    .description = Compilar
-sue_writer_keys-compile_pdf = Compilar PDF
-    .description = PDF
-sue_writer_keys-format_bold = Formatar negrito
-    .description = Negrito
-sue_writer_keys-format_italic = Formatar italico
-    .description = Italico
-sue_writer_keys-format_underline = Formatar sublinhado
-    .description = Sublinhado
-sue_writer_keys-format_strike = Formatar tachado
-    .description = Tachado
-sue_writer_keys-project_split = Projeto dividir
-    .description = Dividir na selecao
-sue_writer_keys-format_superscript = Formatar sobrescrito
-    .description = Sobrescrito
-sue_writer_keys-format_subscript = Formatar subscrito
-    .description = Subscrito
-sue_writer_keys-format_clear = Formatar limpar
-    .description = Limpar formatacao direta
-sue_writer_keys-align_center = Alinhar centro
-    .description = Centralizar
-sue_writer_keys-align_left = Alinhar esquerda
-    .description = Esquerda
-sue_writer_keys-align_right = Alinhar direita
-    .description = Direita
-sue_writer_keys-align_justify = Alinhar justificar
-    .description = Justificar
-sue_writer_keys-style_heading1 = Estilo titulo 1
-    .description = Titulo 1
-sue_writer_keys-style_heading2 = Estilo titulo 2
-    .description = Titulo 2
-sue_writer_keys-style_heading3 = Estilo titulo 3
-    .description = Titulo 3
-sue_writer_keys-style_body = Estilo corpo
-    .description = Texto do corpo
-sue_writer_keys-insert_footnote = Inserir nota de rodape
-    .description = Nota de rodape
-sue_writer_keys-insert_page_break = Inserir quebra de pagina
-    .description = Quebra de pagina
-sue_writer_keys-insert_link = Inserir link
-    .description = Link
-sue_writer_keys-edit_find = Editar localizar
-    .description = Localizar
-sue_writer_keys-edit_replace = Editar substituir
-    .description = Substituir
-sue_writer_keys-edit_find_previous = Editar localizar anterior
-    .description = Localizar anterior
-sue_writer_keys-edit_find_next = Editar localizar proximo
-    .description = Localizar proximo
-sue_writer_keys-view_composition = Exibir composicao
-    .description = Modo de composicao
-sue_writer_keys-view_document = Exibir documento
-    .description = Texto
-sue_writer_keys-view_corkboard = Exibir mural
-    .description = Mural
-sue_writer_keys-view_outliner = Exibir topicos
-    .description = Topicos
-sue_writer_keys-project_snapshot = Projeto captura
-    .description = Criar instantaneo
-sue_writer_keys-list_bullet = Lista de marcadores
-    .description = Lista de marcadores
-sue_writer_keys-table_insert = Inserir tabela
-    .description = Inserir tabela
-sue_writer_keys-custom = Personalizadas
-    .description = Teclas dos comandos que não têm tecla padrão
-sue_writer_keys-review_comment = Revisao comentario
-    .description = Novo comentario
-sue_writer_keys-insert_endnote = Inserir nota de fim
-    .description = Nota de fim
-sue_writer_keys-review_track = Revisao controlar alteracoes
-    .description = Registrar alteracoes
-sue_writer_keys-review_next_misspelling = Revisao proximo erro
-    .description = Proximo erro ortografico
-sue_writer_keys-format_grow = Formatar aumentar fonte
-    .description = Aumentar fonte
-sue_writer_keys-format_shrink = Formatar diminuir fonte
-    .description = Diminuir fonte
-sue_writer_keys-insert_mark_nbsp = Inserir espaco inseparavel
-    .description = Espaco inseparavel
 
 ## [layout]
 

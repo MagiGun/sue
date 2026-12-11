@@ -23,14 +23,13 @@ needs explaining, it is explained the first time it appears.
 Sue is **one application with different layouts**: a Blender for
 drawing in the spirit of Clip Studio Paint, for writing and for editing,
 before 3D. There are no separate studios any more. For now the one
-workspace is Sue Paint's (draw, paint, ink comics and animate); writing and
-video editing will be folded into the same Sue as layouts of their own.
+workspace is Sue Paint's (draw, paint, ink comics and animate). Sue Writer
+and Sue VE are no longer studios: their writing and video engines stay, for
+Sue's story boards and its animation timeline to use later.
 
 | Part | What you do there |
 | --- | --- |
 | The workspace (Sue Paint) | Draw, paint, ink comics and animate |
-| Writing (Sue Writer) | Disabled for now, to be folded into Sue |
-| Video editing (Sue VE) | Disabled for now, to be folded into Sue |
 | Music, CAD and 3D, code, games | Planned |
 
 Everything works on **the same files at the same time**: nothing is
@@ -198,8 +197,7 @@ Open, Save or folder window, the one every other app uses. Open File (in the
 Sue menu, or `Ctrl+O`) and dropping a file anywhere on the window both put
 the file where it belongs: a picture opens in Sue Paint as a new canvas, a
 brush file (`.sut`, `.abr`, `.gbr`, `.gih`) becomes sub tools there, a
-sound file goes on the timeline of the canvas in front, a Word, Markdown or
-text file opens in Sue Writer, and a `.sue` project replaces what is open.
+sound file goes on the timeline of the canvas in front, and a `.sue` project replaces what is open.
 A file nothing in Sue opens yet is left alone, and the status bar says so.
 
 Whenever Sue saves or exports a file (a project, a picture from Sue Paint,
@@ -231,8 +229,7 @@ out.
 ### The command palette
 
 Press **Tab** (or `/`) for the **command palette**: start typing and it finds
-any action by a few letters, such as "open writer" for Sue Writer or
-"new square" for a new square picture. (In Sue Paint, Tab hides the palettes
+any action by a few letters, such as "new square" for a new square picture. (In Sue Paint, Tab hides the palettes
 instead, as in other painting apps; the palette is in the Sue menu.)
 
 Everything moves on springs: nothing jumps, it glides into place and then
@@ -1197,302 +1194,6 @@ plays: the action waits for you to press OK, and Cancel stops it.
 
 ---
 
-## Sue Writer: writing and publishing
-
-> **Disabled for now.** Sue is one application now, and writing will be
-> folded into it as a layout of its own. Until then Sue Writer is built
-> and tested but not shown anywhere in Sue: no menu, no Settings page, no
-> command, no key, no file it opens. What follows is what it does when it
-> comes back.
-
-**Sue Writer** is where you write, from a letter to a trilogy. Open it from
-the Sue menu's Studios when it is registered. Its start page works like Word's: a blank
-document first, then templates shown as little pictures of their first page
-(a letter, a cover letter, a resume, a report, an essay or paper, a
-newsletter, a memo and meeting notes). Long work is in the **Presets** list
-beside them: a novel, a short story, a screenplay, a non-fiction book and a
-poetry collection, each with its chapters, research and manuscript
-formatting ready. The Sue menu's New offers the same.
-
-Templates are files, so you can add your own. File, **Save as Template**
-keeps the open document (its page, fonts, headers and footers, styles and
-starter text) as a template, and File, **Templates Folder** opens the folder
-they live in. Word (`.docx`, `.dotx`) and LibreOffice (`.odt`, `.ott`)
-files you drop there are offered as templates too.
-
-It looks like a word processor: pages that fit the window and one short
-toolbar, with what Word and LibreOffice Writer keep at hand: Undo and Redo,
-paragraph styles, every font installed on your computer (each one's name
-shown in that font in the menu), sizes, bold, italic,
-underline, colors, highlights, alignment, lists and indents. Everything else
-is one menu away, grouped the way LibreOffice groups it: Format, Text for
-strikethrough, raised and lowered text and small capitals, then Align Text,
-Line Spacing and Lists. Draft and Page sit at the bottom right beside the
-zoom. The usual keys work: `Ctrl+B`,
-`Ctrl+I`, `Ctrl+U`, `Ctrl+E` to center, `Ctrl+J` to justify, `Ctrl+Alt+1` for
-a heading, `Ctrl+Enter` for a new page, `Ctrl+K` for a link, `Ctrl+F` to find
-and `Ctrl+H` to replace. Enter after a heading goes on in body text, Enter on
-an empty list item ends the list, and Tab moves a list item in. In a
-screenplay, Enter and Tab move between scene headings, action, characters,
-parentheticals and dialogue, each at its proper indent, typed in capitals
-where it should be. Quotes turn curly as you type (Settings, Sue Writer).
-
-Typing feels smooth: the caret glides to its new place instead of jumping,
-whether you type, delete, move with the arrow keys, Home and End, click
-somewhere else, or the text wraps to a new line or page. It blinks only while
-it rests, and after ten seconds without a move it stays lit, so an idle
-window draws nothing. **Smooth Caret** (Settings, Display & Graphics, Motion)
-turns the glide off, and **Caret Glide Time** sets how fast it is; older
-machines skip it.
-
-For long work it is also a writing studio:
-
-- **The binder** on the left holds your chapters and scenes, research and a
-  trash. Click a folder to read all its scenes one after another; drag to
-  reorder; right-click for the rest.
-- **The corkboard** shows each item as an index card with its synopsis,
-  label color and status; **the outliner** lists them in a table.
-- **The inspector** (View, Inspector) keeps each scene's synopsis, notes,
-  label, status, word target and keywords, and **snapshots**: take one
-  before a big rewrite and put it back whenever you like.
-- **Targets**: a word target for the book and for each scene, and a daily
-  goal; the status bar counts as you go, and Writing Statistics shows the
-  words you wrote each day.
-- **Composition mode** (`F11`) leaves nothing but your words on a dark page,
-  the line you are on kept in the middle. `Esc` comes back.
-- **Find and replace** across one scene or the whole project, matching
-  case or whole words, or with **regular expressions**: `\d+` finds numbers,
-  `^Chapter` finds lines that start with it, and in the replacement `$1`
-  puts back what the first group in brackets caught (`(\w+), (\w+)` with
-  `$2 $1` turns "Smith, John" into "John Smith").
-- **Change Case** (Format, Text, Change Case): Sentence case, lowercase,
-  UPPERCASE, Capitalize Every Word and tOGGLE cASE, for the selection or the
-  word you are in, keeping its formatting.
-
-**Tables** come from Table, Insert Table (`Ctrl+F12`): choose the columns
-and rows, and whether the first row is a heading. Click in a cell and type;
-`Tab` goes to the next cell and, in the last one, adds a row; `Shift+Tab`
-goes back, and the arrow keys move between cells and out of the table. The
-Table menu inserts rows and columns, deletes them or the whole table, turns
-the heading row on and off, and converts text with tabs or commas into a
-table and back. A table that runs onto the next page breaks between rows and
-repeats its heading row at the top. Tables go into every format you compile
-to, PDF and Word included.
-
-**Footnotes** (Insert, Footnote, `Ctrl+Alt+F`) print at the foot of the
-page that calls them, under a short rule; **endnotes** (Insert, Endnote,
-`Ctrl+Alt+D`) are numbered i, ii, iii and gathered under Notes at the end.
-Word and OpenDocument files keep both kinds.
-
-`Shift+Enter` starts a new line without starting a new paragraph (for
-addresses and verse); it keeps its place in every format Sue writes.
-
-Format, Text also has **All Capitals** (shown and printed in capitals,
-kept as typed) and **Grow Font** and **Shrink Font** (`Ctrl+]` and `Ctrl+[`,
-along the usual sizes). Insert, Formatting Mark puts in a non-breaking space
-(`Ctrl+Shift+Space`), a non-breaking hyphen, a soft hyphen, a narrow
-non-breaking space or a zero width space.
-
-**Spelling** is checked as you type: a misspelled word gets a red wavy
-underline (not the word you are still typing). Right-click it for what you
-may have meant, **Ignore All** for this sitting, or **Add to Dictionary**,
-which keeps the word in the project's own dictionary. Review, Next
-Misspelling (`F7`) goes to the next one, and Review, Check Spelling While
-Typing (or Settings, Sue Writer) turns the underlines off. English
-ships with Sue; words in other alphabets are left alone for now.
-
-**Comments** are in the Review menu. Select some words and choose New
-Comment (`Ctrl+Alt+C`); type it and press `Ctrl+Enter`. The words are shaded,
-and Review, Comments shows every comment beside the text: the words it is
-about (click them to go there), who wrote it and when, its replies, a box to
-reply in, Resolve and Delete. Previous and Next Comment step through them.
-Comments carry the project's author (Project Settings). They go into Word
-and OpenDocument files as real comments with their replies, and into web
-pages as notes on the words.
-
-**Track changes** (Review, Track Changes, Record Changes, `Ctrl+Shift+C`)
-keeps every edit for someone to look over: what you type is underlined in
-blue, and what you delete stays, struck through in red, instead of
-disappearing (deleting something you typed while recording takes it out for
-good). Previous and Next Change step through them; Accept Change keeps one
-and Reject Change undoes it, or Accept All and Reject All do every one at
-once. Word files keep the changes with who made them and when, and web pages
-show them; PDFs and the other formats print the text with every change
-accepted.
-
-A **table of contents** comes from Insert, Table of Contents: give it a
-title and how many heading levels it lists. It shows every heading with its
-page and a dotted leader, set in by level, and it keeps up by itself as you
-write, so there is nothing to update. Click an entry to go to its heading. It
-prints in PDFs with the right page numbers, and goes into Word (as Word's
-own table of contents, which Word fills in when it opens), OpenDocument, web
-pages, e-books, RTF, Markdown and plain text.
-
-**Headers and footers** come from Insert, Header and Footer: each has a
-left, a middle and a right part, and the buttons below put in the page
-number, the page count, the title, the author or the date, which every page
-fills in (`Page {page} of {pages}`). The footer holds the page number until
-you change it. **Different first page** leaves a title page without them.
-They show on the pages as you write, print in PDFs, and go into Word,
-OpenDocument and RTF files as live page numbers.
-
-When you are done, **Compile** (`Ctrl+Shift+E`) puts the book together, with
-chapter titles from your folders, scene breaks and a title page, and saves it
-as a PDF (set in your fonts, with bookmarks and page numbers), a Word
-document, an OpenDocument file, an EPUB e-book, a web page, RTF, Markdown or
-plain text. `Ctrl+P` goes straight to PDF.
-
-**Sue Writer on a phone** shows the whole page across the screen, upright or
-turned on its side, and pinching zooms in and out (View, Draft View flows
-the text to the width of the screen at a size you can read instead, on
-paper that fills the screen). Drag a finger to scroll, and pinch with two to zoom. Tap
-to put the caret there, double tap to select a word, or press and hold on a
-word: it is selected between two handles you can drag, under a bar with Cut,
-Copy, Paste and Select All (Copy and Paste use your phone's clipboard, so
-text moves to and from other apps). The keyboard stays up while you tap
-around the text or the toolbar. The top bar also holds Page View, Insert
-Picture, Comments and Save as PDF when there is room, and the formatting row
-at the bottom slides sideways to strikethrough, Clear, Link, Picture, Table,
-Footnote, Comment and Page Break. A tablet's top bar has Find, Page View,
-Picture, Comments, Save as PDF and Table beside the menus. The top bar has the Sue button, a menu button with every
-menu, Undo, Redo, the binder and Find. The formatting is a row of big
-buttons at the bottom (style, bold, italic, underline, alignment, lists,
-indents, font, size and colors; swipe it sideways for the rest), so it sits
-right above the keyboard while you type, and tapping one keeps the keyboard
-up. When the keyboard comes up, the line you are writing moves into sight
-above it, on Android phones and on iPhones alike. The binder covers the
-page when you open it and closes when you pick a scene. **On a tablet** the
-toolbar's buttons are larger, for fingers.
-
-Pages can be turned on their side: Project Settings, Orientation,
-Landscape.
-
-Sue Writer works with the rest of Sue. Pictures from Sue Paint go straight
-into your text with the Sue menu's Send To. Open a Word, OpenDocument
-(LibreOffice), PDF, Markdown, HTML or plain text file anywhere in Sue and it
-comes into Sue Writer, formatting and all (a PDF brings its text, paragraphs
-and headings; its pictures and exact layout stay behind); tables come in as tables, heading rows
-and column widths kept, and an OpenDocument table of contents comes in as
-one.
-Everything you do can be undone, and it all saves inside your project.
-
----
-
-## Sue VE: video editing
-
-> **Disabled for now.** Video editing will be folded into Sue as a layout
-> of its own. Until then Sue VE is built and tested but not shown anywhere
-> in Sue. What follows is what it does when it comes back.
-
-**Sue VE** (SVE for short) is where you edit video. Start one from the
-New menu (HD, 4K, a vertical video for phones or a square one), or open
-the studio and press **New Project**. On a computer it looks like DaVinci
-Resolve with Premiere Pro's tools and After Effects' effects; on phones
-and tablets it looks like CapCut.
-
-- **The pages** along the bottom: **Media** (the pool large, with the
-  clip you picked in the viewer and its facts under it), **Edit**,
-  **Effects**, **Color**, **Audio** and **Deliver**. `Shift+3` to
-  `Shift+8` switch pages as in Resolve. View, Workspaces arranges the
-  Edit page's palettes for editing, effects, color or sound
-  (`Alt+Shift+1` to `4`); a palette dragged off the dock floats.
-- **The media pool** (left) holds the project's movies, sounds, pictures,
-  titles, solids and sequences, as thumbnails or a list. **Import** brings
-  in MP4 and MOV movies, sound files and pictures (File, **Import Image
-  Sequence** takes a numbered run of pictures as one clip). A picture or
-  an animation from Sue Paint comes in from the Sue menu's **Send To**,
-  and plays as it is drawn. Double click an item to see it in the source
-  monitor; drag it onto the timeline to place it (hold `Ctrl` to insert
-  instead of covering what is there).
-- **The monitors**: the source monitor shows a pool item, with its own
-  in and out marks (`I`, `O`), and puts the marked part on the timeline
-  at the playhead with **Insert** (`,`) or **Overwrite** (`.`) on the
-  targeted tracks. The program monitor shows the sequence. Both have a
-  bar to scrub along and the playback buttons.
-- **The timeline**: video tracks over audio tracks, with thumbnails on
-  pictures and waveforms on sound. Each track can be targeted, locked,
-  hidden or muted, soloed, and sync locked. The tools are above it:
-  **Selection** (`V`: move clips, drag their edges), **Ripple** (`B`),
-  **Roll** (`N`), **Slip** (`Y`), **Slide** (`U`) and **Razor** (`C`),
-  with **Snapping** (`S`) and **Linked Selection**. While you drag, the
-  timeline shows what the edit will make; letting go makes it one undo
-  step. `Ctrl+K` cuts at the playhead, `Shift+Delete` deletes and closes
-  the gap, `;` and `'` lift and extract the in to out range.
-- **Playing**: `Space` plays and pauses, `J` and `L` play backward and
-  forward (again for 2, 4 and 8 times), `K` stops, the arrows step a
-  frame, `Up` and `Down` jump to the cuts. The sound keeps the time: if
-  the computer cannot decode every frame in time, frames are skipped,
-  never the sound.
-- **The inspector** (right) changes the selected clip: scale, position,
-  rotation and opacity for pictures, volume and fades for sound, speed
-  for both, and a title's words, size and color. The diamond beside a
-  value puts a keyframe at the playhead.
-- **Transitions**: the effects browser's dissolve, dips to black and
-  white, wipe, slide, push, cross zoom, blur dissolve and the sound
-  crossfade go onto a cut by dragging, or with `Ctrl+D` (a dissolve)
-  at the cut nearest the playhead.
-- **Effects**: search the effects browser and drag an effect onto a clip
-  (or double click it to add it to the selected clips). **Effect
-  Controls** lists the clip's Motion (position, scale, rotation, anchor
-  point, motion blur), Opacity and blend mode, Time Remapping, its
-  effects (switch, reorder, remove) and its masks. Every number has a
-  diamond for a keyframe at the playhead; click a value's name to see
-  its curve in the **graph editor**, drag keys and handles there, and
-  ease them (`F9` Easy Ease, `Shift+F9` in, `Ctrl+Shift+F9` out). Effects
-  menu, **Save Effect Preset** keeps a clip's stack (shared as a
-  `.sveffect` file); **Copy Effects** and **Paste Effects** move it to
-  other clips. An adjustment clip's effects change what is under it.
-- **The Effects page** puts the browser, the monitor (drag the picked
-  mask's points on it), Effect Controls, the timeline and the graph
-  editor together, as After Effects does.
-- **The Color page** grades the selected clip with correctors one after
-  another (`Alt+S` adds one): lift, gamma, gain and offset wheels (drag
-  the dot; the slider under each sets its level; double click resets),
-  contrast and pivot, saturation, temperature and tint; Curves; Hue
-  Curves; a Qualifier that limits the corrector to a range of hue,
-  saturation and luminance; and a LUT (File, **Import LUT** reads a
-  `.cube`). The scopes beside the viewer show the waveform, the RGB
-  parade, the vectorscope or the histogram; **Before and After**
-  (`Ctrl+Alt+W`) splits the viewer. Copy and paste a grade with
-  `Ctrl+Shift+C` and `Ctrl+Shift+V`.
-- **The Audio page** is a mixer: each audio track's fader, pan, meter
-  with its loudness, mute and solo, and switches for its equalizer,
-  gate and compressor, set at the right for the picked track. The
-  master shows the mix's loudness in LUFS. **Normalize Loudness** sets
-  a sound clip's gain to -16 LUFS; **Record Voice Over** (`Shift+R`)
-  records from the microphone onto the targeted audio track. On the
-  timeline, drag a sound clip's volume line, or `Ctrl` and click it to
-  add a key.
-- **Rendering**: frames with effects, grades or masks are drawn by the
-  same code the export uses; the ruler's bar is red where they are not
-  rendered yet and green where they are. Paused, Sue VE renders the
-  next few seconds by itself; Sequence, **Render In to Out** (`Enter`)
-  renders the whole range.
-- **More editing**: the **Rate Stretch** tool (`R`) changes a clip's
-  speed by its edge; **Nest** (Clip menu) turns the selected clips into
-  a sequence used as one clip; `Shift+M` puts a marker on a clip; File,
-  **New Bin** and **Relink Media**; text animators (Effects menu:
-  Typewriter and letters dropping, spinning or growing in) and
-  **shapes** (File, **New Shape**).
-- **On a phone or a tablet**: the preview on top, the play row, the
-  timeline scrolled with a finger under the playhead in the middle
-  (pinch to zoom it; press and hold a clip, then drag, to move it), and
-  the tools along the bottom: Edit, Audio, Text, Effects, Filters (looks
-  such as Warm, Cool, Vivid, Mono), Overlay, Aspect (9:16, 16:9, 1:1,
-  4:5), Canvas (the color behind the video), Speed, Split and Delete.
-  **Export** at the top right asks the size and frame rate.
-- **Deliver** exports the sequence: MP4 (by quality, or at a bit rate
-  you choose), WAV, a PNG or JPEG of the frame at the playhead, or every
-  frame as PNG files. It runs in the background with its progress and a
-  Cancel button.
-
-Movies decode through Windows' own decoders (on other systems Sue VE
-says decoding is not available yet). A project links to its movies by
-default; Settings can keep them inside the `.sue` instead. View, **Use
-Proxies** plays smaller copies made by File, **Make Proxies**.
-
----
-
 ## Projects: one file for everything
 
 Press `Ctrl+S` to save your work as a **project**, a single `.sue` file. It
@@ -1699,7 +1400,7 @@ controls for it in **Settings**:
 - shortcuts become **key caps**, one for each set of keys: click one and
   press the new keys, `×` takes one away and `+` adds another, as many as
   you like. Sue's own shortcuts and every studio's (Sue Paint's, tools and
-  brush keys included, and Sue Writer's) are all under
+  brush keys included) are all under
   Keyboard Shortcuts, grouped as each studio's menus are, and the menus
   show what you chose. Every command can get a key, not only those that
   ship with one, and the search finds a command by its name or its key.

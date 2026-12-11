@@ -38,9 +38,11 @@ follow [Semantic Versioning](https://semver.org/).
   Start Something New, Your Work, Good to Know, and its search, Transfers
   and Settings buttons. Materials stay in the workspace's Material
   palette.
-- Sue Writer and Sue VE are disabled for now: they show up nowhere in Sue
-  (no menu, Settings page, command, key or file type) until they are
-  folded into Sue as layouts of their own.
+- Sue Writer and Sue VE are no longer studios: their interfaces, menus,
+  keys, settings, self-checks and snapshot scenes are gone. Their engines
+  stay as crates with no interface (`sue-writer`: templates, manuscripts,
+  compiling to publishing formats; `sue-ve`: timeline, playback, audio,
+  effects, export) for Sue to use later.
 - Reading files of older Sue versions. Settings of an older format are set
   aside and the defaults used; older color sets, Auto Actions, command
   bars, workspaces in other languages, layer comps and timelines are not

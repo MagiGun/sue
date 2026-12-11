@@ -34,8 +34,8 @@ style).
 
 ```text
 bins/sue      ──► every crate below                   + egui
-sue-writer    ──► sue-type, sue-picture, sue-wm, sue-lang, sue-io, sue-model, sue-rice, sue-core   + egui
-sue-ve        ──► sue-type, sue-picture, sue-wm, sue-lang, sue-io, sue-model, sue-rice, sue-platform, sue-core   + egui
+sue-writer    ──► sue-type, sue-picture, sue-wm, sue-lang, sue-io, sue-model, sue-platform, sue-core   (the writing engine: templates, manuscripts, publishing; no interface)
+sue-ve        ──► sue-type, sue-picture, sue-lang, sue-io, sue-model, sue-platform, sue-core   (the video engine: timeline, playback, audio, effects, export; no interface)
 sue-paint     ──► sue-picture, sue-wm, sue-lang, sue-io, sue-model, sue-rice, sue-platform, sue-core   + egui
 sue-picture   ──► sue-type, sue-lang, sue-io, sue-model, sue-platform, sue-core   (the picture engine: layered pictures, compositing, brushes, selections, fills, filters; no interface code of its own, no studio)
 sue-type      ──► sue-wm, sue-lang, sue-io, sue-model, sue-core   + egui, ttf-parser
@@ -1453,14 +1453,9 @@ and `ShellRequest::HubPlace`, went with the Hub in 0.0.9.)
 
 **Which applets Sue registers** is decided in one place,
 `bins/sue/src/applets.rs`. Sue is one application with one workspace (Sue
-Paint) for now. Sue Writer and Sue VE wait to be folded into it as
-layouts: their crates build and their own tests run, but
-`applets::FOLDED_STUDIOS` is `false`, so `applets::launchpad()` does not
-register them and nothing of theirs shows (no menu entry, no Settings
-page or keys, no command, no file type they claim, no self-check or
-snapshot scene). Setting it to `true` (or calling
-`applets::launchpad_with(true)`) brings both back as studios of their own,
-with their self-checks and snapshot scenes.
+Paint) for now. Sue Writer and Sue VE are no longer studios: what is
+left of them is their engines (`sue-writer`, `sue-ve`), which nothing
+registers.
 
 **The files browser** (`sue_wm::files`) lists the work Sue remembers as
 cards, for one studio or for several: `items(work, studios)` takes each
@@ -1560,8 +1555,7 @@ and `ShellRequest::SendEntity` hands one to an applet for a purpose of its
 own (`figure`, `adopt`).
 
 **Opening files.** A file opened anywhere (Open File, a drop on the window)
-goes first to an applet whose `opens_file` takes it as it is (Sue Writer:
-Word, Markdown, HTML, Fountain and plain text; Sue Paint: every picture
+goes first to an applet whose `opens_file` takes it as it is (Sue Paint: every picture
 file, which opens as a new canvas whose entity carries the file's path and
 size as `source` and `bytes`, brush files, and a sound file while a canvas
 is in front). Anything else is read into the arena through the ingest path
@@ -1863,7 +1857,7 @@ one text setting, `<section>.custom` (`shortcuts::SparseKeys`, written
 `view.grid=F7 or F8 layer.merge_down=Ctrl+E`); `shortcuts::bind` says
 where a new key goes, `shortcuts::conflicts` finds a chord two commands
 hold as set now, and `show_in_menus` also writes the shell's own keys
-beside Undo, Redo, Open, Save and Quit. Sue Paint and Sue Writer read
+beside Undo, Redo, Open, Save and Quit. Sue Paint reads
 the registry (below).
 
 **Sue Paint's commands.** `crates/sue-paint/src/commands` holds Sue
@@ -1920,21 +1914,6 @@ holds for the column while the current canvas is in a window. A
 picture dropped on the canvas is noted for that frame
 (`Chrome::drops`), so the file the shell hands back as `import` becomes
 a layer; anything else handed to Sue Paint opens as a canvas.
-
-**Sue Writer's commands.** `crates/sue-writer/src/commands` holds Sue
-Writer's registry: one file per menu (`file.rs`, `edit.rs`, `view.rs`,
-`insert.rs`, `format.rs`, `table.rs`, `review.rs`, `project.rs`,
-`help.rs`), each with its `const` table, a `run` that does the menu's
-commands and a `state` that says when they work. The menus
-(`menus.rs`) hold names and take labels from the registry, keys from
-the settings; the shortcut table is a row for every command but the
-three the shell's keys run (`edit.undo`, `edit.redo`, `file.open`); the
-command palette lists the commands flagged `PALETTE`. Each paragraph
-style of the built-in style sheets and each export format is a command
-of its own, and a test holds both lists to `sue_type::StyleSheet` and
-`compile::FORMATS`. Open-ended choices stay families (`format.case.`,
-`format.color.`, `format.highlight.`, `status.`, `label.`, and the
-hidden `table.insert.` that takes a size such as `3x4`).
 
 **Sue's icon.** `assets/icons` holds the app icon and the bare silhouette,
 each as SVG (the source), PNG and JPEG XL at 1024 pixels, and a Windows
@@ -2002,7 +1981,6 @@ register its own:
 | Applet | Role | Templates | What it does |
 | --- | --- | --- | --- |
 | Sue Paint | Studio | Picture: Illustration, Print A4, Full HD, Square Post, Sprite, Custom... | The painting studio (§3.7) |
-| Sue Writer | Studio | Document (Blank Document, Letter, Resume, Report and the other templates) and Presets (Novel, Short Story, Screenplay, ...), all read from template files (§3.8) | The writing and publishing studio (§3.8) |
 | Settings | Window | n/a | Preferences by category (§4.3) |
 
 ### 3.7 Sue Paint (`sue-paint`)
@@ -3048,12 +3026,13 @@ folders folded into their layers and the original file kept as
 
 ---
 
-### 3.8 Sue Writer (`sue-writer`) and typography (`sue-type`)
+### 3.8 The writing engine (`sue-writer`) and typography (`sue-type`)
 
-Sue Writer is the writing and publishing studio: a word processor's pages
-and a long-form writing studio's binder in one. It owns little itself; it is
-assembled from features Sue owns, so the next studio that sets text (notes,
-slides, page layout, a font studio) uses the same ones.
+Sue Writer is no longer a studio. What it was built from stays, for Sue
+to use for writing elsewhere (story boards, lettering, scripts): rich
+text, fonts, styles, layout and typesetting in `sue-model` and
+`sue-type`, and in `sue-writer` the templates, manuscript projects and
+compiling to publishing formats, with no interface of their own.
 
 **Rich text (`sue-model::text`).** A document is a `StringBuffer` with
 `TextMarks`. Paragraphs end with a newline, and that newline carries the
@@ -3190,7 +3169,7 @@ fields at a centered and a right tab stop (`w:titlePg` for a title page),
 OpenDocument a master page's `style:header` and `style:footer` with
 `text:page-number` and `text:page-count` (and `style:header-first`), RTF
 `\header` and `\footer` groups with `PAGE` and `NUMPAGES` fields
-(`\titlepg`). Sue Writer keeps them on the project
+(`\titlepg`). A writing project keeps them on the project
 (`sue_writer.header`, `sue_writer.footer`, `sue_writer.different_first`).
 
 **Manuscripts (`sue-model::manuscript`).** A long work is an entity of class
@@ -3289,47 +3268,6 @@ Markdown and plain text; Word, HTML and Markdown read back into rich text.
 The registry offers Word (both ways), OpenDocument, EPUB and RTF for any
 text entity (`PublishFormat`). `zip` writes and reads the archives.
 
-**The studio.**
-
-| Part | What it holds |
-| --- | --- |
-| Menus | File, Edit, View, Insert, Format, Table, Review (comments), Project, Help, in Sue's top bar after the Sue button; Table as LibreOffice Writer's (Insert Table, rows and columns, delete, heading row, convert text and tables); File, Back to Sue START. Each keeps to a dozen entries at most (a test checks): Format groups like LibreOffice Writer's (Text, Text Color, Highlight, Align Text, Line Spacing, Lists, Clear Direct Formatting), View puts the zooms in a submenu |
-| Toolbar | what Word's mini toolbar and LibreOffice Writer's single toolbar (26.8) keep at hand: undo, redo, paragraph style, font (every installed family, searchable), size, bold, italic, underline, text color, highlight, alignment, lists, indents; Find at the right; it wraps onto a second row in a narrow window, and a tablet's buttons are 32 points |
-| Binder | the project's folders and documents: click to open (a folder shows its documents one after another), double-click to rename, drag to move (above, below or into a folder), a right-click menu (new, rename, duplicate, include in compile, snapshot, merge, label, status, trash, Open in Sue Paint for pictures) |
-| Text | the editor on pages that fit the window (until you zoom) or one column |
-| Corkboard | index cards of a folder's items with their synopsis, label color, status and words; drag to reorder |
-| Outliner | a table of everything under a folder: title, synopsis, label, status, words, included |
-| Inspector | hidden until View, Inspector: synopsis, label, status, include, word target with progress, keywords, statistics, notes, snapshots (take, restore) and the outline of the headings |
-| Status bar | words in the document (or the selection), the draft against its target, today's words against the daily goal, the page; Draft and Page and the zoom at the right, where Word and LibreOffice keep them |
-
-**On a phone** (`FormFactor::Mobile`) the same studio lays out for a thumb
-and an on-screen keyboard:
-
-| Part | On a phone |
-| --- | --- |
-| Top bar | the Sue button, a menu button (every menu but Help as a submenu, `MenuBar::dropdown`), undo, redo; Find and the binder at the right; 44 point buttons |
-| Text | reflowed to the screen's width at 100% with 14 point margins (`EditorView::gap`), as Word's mobile view does; View, Page View shows pages, fitted down to 30% |
-| Formatting | the toolbar's controls as 44 point buttons in one row at the bottom (alignment as one button that steps through them), scrolling sideways; it sits above the status bar and so right above the keyboard |
-| Binder, inspector | each covers the page when asked for; picking a document closes the binder |
-| Status bar | the words and the page |
-
-Two rules keep the line being written in sight. The host lays the window
-out above the keyboard and redraws when the keyboard comes up, goes away or
-changes height (winit passes no event for it): on Android when the
-activity's content rectangle moves, on iPhone and iPad when UIKit's keyboard
-notifications move the keyboard's frame (§3.1). And the editor scrolls the
-caret back into view whenever its view changes size while it has the
-keyboard. A press on the Writer's own bars
-calls `Editor::keep_focus`, so the editor keeps egui's focus (and the IME
-its keyboard) through the tap, and a formatting command from a menu gives
-the keyboard back to the text (`run_typing`).
-
-Composition mode (`F11`) leaves only the text, set large on dark paper with
-typewriter scrolling. Find and replace work in what is shown or across the
-whole project. Compile (`Ctrl+Shift+E`) puts the draft together (folder
-titles as chapter headings, scene breaks or new pages between documents, a
-title page) and writes any of the formats above.
-
 **Templates are data** (`sue-writer::templates`). Each is a `.template`
 file: a header of `key: value` lines (name and about, `tr:key` for the
 language database; `group: template` for a start page card or `preset` for
@@ -3351,14 +3289,6 @@ and the tests check that a project saved and made
 again comes out the same. Projects made before keep every property they
 had, and the old keys (`novel`, `blank`, ...) still name templates, so
 nothing about opening them changed.
-
-**Woven in.** A project is an entity of the arena; its documents are the
-shared rich text, its pictures the shared pictures. The Sue menu offers Send
-To Sue Writer for any text (opened in place) and any picture (put into the
-text at the caret, drawn with Sue Paint's compositing). Opening a Word,
-Markdown, HTML, Fountain or plain text file anywhere in Sue
-(`SueApplet::opens_file`) brings it into Sue Writer. Writing sessions are
-counted and kept on the project by day (`sue_writer.history`).
 
 ### 3.9 Languages (`sue-lang`)
 
@@ -3434,9 +3364,11 @@ language").
 
 ---
 
-### 3.10 Sue VE (`sue-ve`)
+### 3.10 The video engine (`sue-ve`)
 
-Sue VE is the video editing studio. Where it sits on the backbone:
+Sue VE is no longer a studio. Its engine stays, for Sue's animation
+timeline to take on video editing later; it has no interface of its own.
+Where it sits on the backbone:
 
 | Part | On the backbone | Where |
 | --- | --- | --- |
@@ -3450,7 +3382,6 @@ Sue VE is the video editing studio. Where it sits on the backbone:
 | Pictures on screen | `render::layers_at` gives the layers at a time (placement, opacity, tints of dips, dissolves); the program monitor draws each as a textured quad through Sue's painter (`TextureUpload`), the export with `render::composite` on the processor | `render.rs`, `ui/monitor.rs` |
 | Playback | `playback::Clock`: the sound device's played frames are the clock while playing at normal speed; the wall clock while shuttling | `playback.rs`, `mix.rs` |
 | Export | a `Transfers` job on a clone of the arena (no pixel copied), with progress and Cancel; MP4 through `sue_platform::movie` (now with a bit rate), WAV, PNG, JPEG, PNG runs | `export.rs` |
-| Interface | `sue-wm`'s dock (`DockLayout<Panel>`, workspaces, floating palettes), widgets, icons and theme tokens; commands in a `CommandRegistry` (menus, shortcuts in Settings, the palette); the phone and tablet layout in `ui/mobile.rs` | `ui/`, `commands.rs`, `menus.rs`, `actions.rs` |
 | Effects | a clip's stack is a list in its properties (`ve.effects`), the serial form of a chain of registered effect kinds (`fx::register`, rule 3); number parameters keyframe on the clip's `Animation` (`fx.<id>.<param>`), so the sequence's `SequenceEdit` undoes them; masks (`ve.masks`), blend mode, anchor point, motion blur and time remapping (`ve.remap`) likewise; presets are Sue's `Preset` in a `.sveffect` file | `fx/`, `keys.rs`, `layers.rs` |
 | Pixels of effects | Sue's own filters from `sue-picture` (blur, sharpen, tone, levels, curves, color balance, drop shadow), run in strips on every core; video's own (keys, glow, stroke, vignette, grain, crop, mirror); one implementation of picture adjustments (`sue-io` `picture_ops`) through them | `fx/pixels.rs` |
 | Compositing | `compose::frame` draws a frame on the processor: effects, grade, masks, track matte, motion blur, blend modes (`sue_model::BlendMode`), adjustment clips, nested sequences, wipes; the export's `Renderer` and the program monitor's worker both call it, so the preview is the export; frames kept in the render cache by `compose::frame_key` | `compose.rs`, `preview.rs` |
@@ -3461,10 +3392,6 @@ The edit algebra (insert, overwrite, razor, lift, extract, ripple delete,
 trims, roll, slip, slide, moves, speed, frame holds, keys, links,
 transitions, marks, snapping) is adapted from FilmCraft's
 (`crates/edit/src/lib.rs`, MIT OR Apache-2.0) onto Sue's `Sequence`.
-Stage 2 (effects, Color, Audio, the phone layout) is described in
-`docs/sve-handover.md`, with what the next stage builds on; parity with
-Premiere Pro, DaVinci Resolve, After Effects and CapCut is tracked in
-`docs/ve-parity.md`.
 
 ## 4. Introspective rice engine (`sue-rice`)
 
@@ -3561,7 +3488,6 @@ Paint's page) and `search` words (Clip Studio's option names).
 | Sound | Output device, volume, sample rate, buffer size, real-time priority, and the live stream and real-time status |
 | Files | The largest file to open; the export folder, JPEG quality, JPEG XL effort, bit-exact JPEG recompression; the built-in formats; closed: the byte map width |
 | Sue Paint (`sue-paint`) | Layout, New Canvas, Saving, Pen and Tools (modifier keys, Pen Pressure and Command Bar buttons), Phones and Tablets (Studio Mode keys as command drop-downs), Layers, Colors, Custom Colors (only while the theme is Custom), closed: the pressure curve as text |
-| Sue Writer (`sue-writer`) | Writing, Page, Colors |
 | Keyboard Shortcuts (`keymaps`) | Sue's own keys, then a group per studio: one closed group per menu (and Tools), every command that can take a key, search by name or key, a mark on both rows of a key held twice with an offer to take it from the other |
 | Packages (`packages`) | The optional downloads (`SettingsItem::Packages`: a card per package, Install with progress, speed and Cancel, Uninstall, Install from a File), the signature policy, the studios and tools installed, the parts of Sue |
 | Advanced | The settings file with Reload, Export and Open Folder; any setting no page claims, one closed group per section (tested: every setting has exactly one row) |
@@ -3886,17 +3812,17 @@ separators are measured against, and it exercises the full zero-copy path.
 | §1.8 `RasterEdit` (pixel rectangles before and after) | **Implemented**; Sue Paint records every stroke, fill and filter with it | `sue-core/src/txn.rs` |
 | §1.13 Shared models (text marks, table, curves, sequence, notes, graph, geometry, layout, encoded) | **Implemented** as data with tests; no applet edits them yet | `sue-model` |
 | §1.13 Layered pictures and blend modes | **Implemented**; Sue Paint makes and edits them | `sue-model/src/picture.rs`, `blend.rs` |
-| §1.13 The brush model (`sue.brush`) | **Implemented** as data with tests (round trip, unknown fields, a version 1 fixture, every built-in brush of 0.0.75 read from its text); Sue Paint still paints from its own `Tip` until the 0.0.8 engine lands | `sue-model/src/brush.rs`, `sue-model/tests/brush.rs`, `sue-brush` |
+| §1.13 The brush model (`sue.brush`) | **Implemented** as data with tests (round trip, unknown fields); Sue Paint still paints from its own `Tip` until the 0.0.8 engine lands | `sue-model/src/brush.rs`, `sue-model/tests/brush.rs`, `sue-brush` |
 | The brush engine's input pipeline (`sue_brush::input`) | **Implemented** with tests (smoothness of a jittered circle and line at stabilization 0, 10 and 50; stroke ends that never grow for a mouse and for pens that ramp, lift abruptly or stop sending pressure; the same points however the samples are split into frames); not yet wired to a canvas | `sue-brush/src/input/`, `sue-brush/tests/input.rs` |
 | The brush engine's paint behaviours and papers (`sue_brush::paint`, `sue_brush::texture`) | **Implemented** with tests and a sheet of one row a behaviour (mixing and the blenders, build-up, blend modes, behind, lock transparent pixels, papers and their settings, color jitter, scatter, spray, several tips, flips, the dual brush, the watercolor edge, thickness and direction, sharp angles, tone scraping, the eraser on one layer or many, anti-overflow, gap presets, continuous spraying); stored on the brush as `docs/brush-behaviours.md` says; not yet wired to a canvas | `sue-brush/src/paint/`, `sue-brush/src/texture/`, `sue-brush/tests/paint.rs` |
-| Deterministic replay and lines of the new engine (`sue_brush::replay`, `sue_brush::math`, `vector.rs`) | **Implemented** with tests (a stroke drawn live, kept, saved, read and painted again gives the same bytes for thirteen kinds of stroke; frames of any size give the same bytes; the engine's hash of a fixed stroke set is committed for engine 1, recorded on Windows; no system math function on the pixel path; the golden 0.0.75 vector lines paint again to their saved pixels through the legacy engine; "Update lines to the new brush engine" as one step undo takes back); the stored stroke is described in `docs/stored-stroke-format.md`; the action is not yet on a menu | `sue-brush/src/replay/`, `sue-brush/src/math.rs`, `sue-brush/tests/replay.rs`, `sue-picture/src/vector.rs` |
+| Deterministic replay and lines of the new engine (`sue_brush::replay`, `sue_brush::math`, `vector.rs`) | **Implemented** with tests (a stroke drawn live, kept, saved, read and painted again gives the same bytes for thirteen kinds of stroke; frames of any size give the same bytes; the engine's hash of a fixed stroke set is committed for engine 1, recorded on Windows; no system math function on the pixel path; "Update lines to the new brush engine" as one step undo takes back); the stored stroke is described in `docs/stored-stroke-format.md`; the action is not yet on a menu | `sue-brush/src/replay/`, `sue-brush/src/math.rs`, `sue-brush/tests/replay.rs`, `sue-picture/src/vector.rs` |
 | The brush engine on Sue Paint's canvas (P4-1a, the Phase 4 finish) | **Implemented**: every brush sub tool draws through `sue_brush::worker` (a plain round tip as coverage on the pool's threads; every other brush through its paint behaviours on one worker, shown as the layer's pixels with the stroke laid on a snapshot of it, symmetry, the selection and locked pixels laid by that worker), on a layer or its gray mask, with rulers and the grid, Shift's line, flicks (in the engine's pipeline, `sue_brush::input::flick`), post correction, Smart Shape and ribbons; a new line on a vector layer is recorded and kept as a line of the engine that paints again to the bytes drawn; the figure tools, the sample picture and the focus and speed lines paint with the engine; the legacy engine only paints old lines again (and keeps the `Tip` the Tool Property palette edits). Runtime tests walk every built-in brush sub tool (painted by the engine, end no wider than the body, undo and redo), new vector lines, grid snapping, post correction, the mask, the selection, locked pixels, symmetry, the rulers, Shift's line and Smart Shape; an ignored test draws a sheet of every built-in brush | `sue-paint/src/canvas/engine.rs`, `canvas/lay.rs`, `sue-brush/src/worker/paint.rs`, `sue-picture/src/brush/engine.rs`, `bins/sue/src/runtime/tests/paint_brush.rs`, `paint_brush_engine.rs` |
-| Built-in brushes, the brush library and `.sut` files (`sue_brush::presets`, `sue_io::brushes::{library, sut}`) | **Implemented** with tests: every built-in sub tool of the brush tools is a hand-written preset whose 0.0.75 tip text equals the P0-4 golden; the library as entities with stable ids, saved as `.sue`, every edit an undo pair; custom sub tools of 0.0.75 moved in; `.sut` import of every setting the model has and export that keeps unknown columns, each built-in round-tripping; described in `docs/brush-files.md`. Sue Paint's palettes do not show the library yet | `sue-brush/src/presets.rs`, `sue-io/src/brushes/`, `sue-io/tests/brushes.rs` |
-| §3.8 Rich text with paragraph marks, manuscripts | **Implemented**; Sue Writer edits them | `sue-model/src/text.rs`, `manuscript.rs` |
+| Built-in brushes, the brush library and `.sut` files (`sue_brush::presets`, `sue_io::brushes::{library, sut}`) | **Implemented** with tests: every built-in sub tool of the brush tools is a hand-written preset; the library as entities with stable ids, saved as `.sue`, every edit an undo pair; `.sut` import of every setting the model has and export that keeps unknown columns, each built-in round-tripping; described in `docs/brush-files.md`. Sue Paint's palettes do not show the library yet | `sue-brush/src/presets.rs`, `sue-io/src/brushes/`, `sue-io/tests/brushes.rs` |
+| §3.8 Rich text with paragraph marks, manuscripts | **Implemented** | `sue-model/src/text.rs`, `manuscript.rs` |
 | §3.8 Installed fonts | **Implemented** (a background scan; faces installed into egui on first use) | `sue-wm/src/fonts.rs`, `sue-platform/src/paths.rs` |
 | §3.8 Rich text editor, styles, page layout, typesetting | **Implemented**; the caret glides and blinks at rest (`sue-type/src/caret.rs`) | `sue-type` |
 | §3.8 Publishing formats and PDF | **Implemented** (Word both ways; OpenDocument, EPUB, HTML, RTF, Markdown, text out; HTML and Markdown in; fonts embedded whole, not subset) | `sue-io/src/publish`, `pdf.rs`, `zip.rs` |
-| §3.8 Sue Writer | **Implemented**; on a phone laid out for a thumb and an on-screen keyboard (text reflowed to the screen, formatting above the keyboard, the caret kept in sight); snapshots show the phone with and without the keyboard | `sue-writer`, `sue-type/src/editor.rs`, `sue-platform/src/desktop.rs`, `crates/sue-platform/ios/src/keyboard.rs` |
+| §3.8 Writing engine (templates, manuscripts, compile) | **Implemented**, no interface: Sue Writer is no longer a studio | `sue-writer` |
 | §2.1 Three-tier sniffer | **Implemented** | `sue-io/src/sniff.rs` |
 | §2.2 JXL probe (boxes + `SizeHeader`) | **Implemented** | `sue-io/src/jxl.rs` |
 | §2.2 JXL pixel decode and JPEG reconstruction | **Implemented** with `jxl-oxide` (no CMYK yet; the DC preview and pass targets come from a full decode until a streaming decoder lands) | `sue-io/src/jxl.rs` |
@@ -3919,7 +3845,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.4 Multi-pass shader effects | Planned (the `ShaderPath` parameter type exists; no shipped parameter uses it yet) | n/a |
 | §3.5 Audio output (ring, atomic gain, real-time priority) and the shared transport | **Implemented** with `cpal`; the transport is tested headlessly with `NullAudio`, and a device test streams to the real output | `sue-platform/src/audio.rs`, `sue-wm/src/transport.rs` |
 | §3.5 DAW audio graph | Specified; planned with the DAW studio | n/a |
-| §3.6 Applets, Launchpad, Sue START (recent projects only), the top bar with the Sue button and the page's menus, palette, status bar | **Implemented** (registered: one workspace, Sue Paint, and Settings; Sue Writer and Sue VE built and tested but disabled until folded into Sue, see §3.6) | `sue-wm`, `bins/sue/src`, `sue-paint` |
+| §3.6 Applets, Launchpad, Sue START (recent projects only), the top bar with the Sue button and the page's menus, palette, status bar | **Implemented** (registered: one workspace, Sue Paint, and Settings; Sue Writer and Sue VE are engines only, see §3.6) | `sue-wm`, `bins/sue/src`, `sue-paint` |
 | §3.6 Text editing over the arena with one global undo (`ArenaText`, `Typing`) | **Implemented**; the self-check types, undoes with `Ctrl+Z` and redoes with `Ctrl+Y` through egui events | `sue-wm/src/text.rs`, `sue-core/src/txn.rs` |
 | §3.6 Timeline: lanes, projected blocks, playhead, playback of audio blocks | **Implemented** (blocks are moved, not trimmed; video lanes arrive with the video studio) | `sue-wm/src/timeline.rs`, `shell.rs` |
 | §3.6 Studio role, data-driven menu bars with grayed items | **Implemented** | `sue-wm/src/applet.rs`, `shell.rs`, `menubar.rs` |
@@ -3968,8 +3894,7 @@ the formats involved, and what the feature itself must still add. Programs are
 named only to say which kind of work is meant. Where a studio is catching up
 with one of those programs, its parity list in `docs/` tracks the gap feature
 by feature: [`docs/paint-parity.md`](docs/paint-parity.md) (Sue Paint against
-Clip Studio Paint EX), [`docs/writer-parity.md`](docs/writer-parity.md) (Sue
-Writer against WordCraft and LibreOffice Writer).
+Clip Studio Paint EX).
 
 ### 8.1 How a feature plugs in
 
@@ -4003,10 +3928,10 @@ their files as `Encoded` bytes.
 
 | Area (for example) | Entities and data | Backbone pieces | Still to build |
 | --- | --- | --- | --- |
-| Word processing (Word, Pages) | `sue.document`: `StringBuffer` plus `TextMarks` (paragraph marks on the newline); pictures by `embed` marks | rich text edits and their undo, style sheets, pagination, footnotes, Word both ways, OpenDocument out (Sue Writer, §3.8) | tables, comments, tracked changes (as transactions), spelling, footnotes at the foot of each page, OpenDocument and RTF in |
+| Word processing (Word, Pages) | `sue.document`: `StringBuffer` plus `TextMarks` (paragraph marks on the newline); pictures by `embed` marks | rich text edits and their undo, style sheets, pagination, footnotes, Word both ways, OpenDocument out (§3.8) | tables, comments, tracked changes (as transactions), spelling, footnotes at the foot of each page, OpenDocument and RTF in |
 | Spreadsheets (Excel, Sheets) | `sue.sheet`: `Table`; several sheets as `CHILD` entities of a workbook folder | `Table`, `SetCell`, `Value`, `Quantity`, CSV and TSV handlers (done) | a formula engine with dependency tracking, charts (entities that `REF` a table), XLSX and ODS handlers |
 | Slideshows (PowerPoint, Keynote) | `sue.slides`: `PageLayout` with slide-sized pages; frames show text, pictures, video | `PageLayout`, `Animation` (builds), `Sequence` (timed shows) | transitions, presenter view, PPTX handler |
-| Long-form writing and manuscripts | a `sue.manuscript`: a binder of folders and documents (`CHILD`, ordered), research as any entity under its research folder | `sue-model::manuscript`, the binder, corkboard, outliner, snapshots, targets and compile to every format (Sue Writer, §3.8) | keywords search, linked research (`REF`), revision marks, collections |
+| Long-form writing and manuscripts | a `sue.manuscript`: a binder of folders and documents (`CHILD`, ordered), research as any entity under its research folder | `sue-model::manuscript`, templates and compile to every format (`sue-writer`, §3.8) | keywords search, linked research (`REF`), revision marks, collections |
 | Book publishing and ebook libraries (Calibre) | books as `sue.publication`; library metadata in properties; a catalogue `Table` | `PageLayout`, `Bundle` export, properties | EPUB and MOBI handlers, library index |
 | PDF editing and signing | `sue.publication` holding `Encoded` PDF bytes today; later pages as `PageLayout` with frames | `Encoded` (done), `PageLayout`, a signature `ComponentType` | a PDF parser and writer, annotation and form models, signing through `sue-platform` key stores |
 | Notes and knowledge bases (Obsidian, Notion) | notes as documents, links as `REF` relations (backlinks are `sources`), databases as `Table` with typed columns | relations, `Table`, `TextMarks` (`link` marks), Markdown handler (done) | graph view, templates, queries over properties |

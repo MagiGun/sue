@@ -13,7 +13,7 @@ body:
     id: studio
     attributes:
       label: Where
-      description: Which studio or part of Sue (Sue Paint, Sue Writer, the canvas, Settings).
+      description: Which studio or part of Sue (Sue Paint, the canvas, Settings).
   - type: textarea
     id: more
     attributes:

@@ -921,9 +921,7 @@ pub(crate) mod tests {
     fn every_declaration() -> Vec<RiceDeclaration> {
         let mut declarations = sue_wm::rice_declarations();
         declarations.extend(shell_declarations());
-        // The shipped file keeps the settings of the studios waiting to be
-        // folded into Sue, so they come back as they were.
-        declarations.extend(applets::launchpad_with(true).unwrap().rice_declarations());
+        declarations.extend(applets::launchpad().unwrap().rice_declarations());
         declarations
     }
 
@@ -1096,11 +1094,6 @@ pub(crate) mod tests {
                     })
         };
         for entry in engine.world.rice.entries() {
-            // A studio waiting to be folded into Sue keeps its settings in
-            // the file, on no page.
-            if applets::folded_section(entry.section()) {
-                continue;
-            }
             assert!(
                 claimed(entry.path()),
                 "{} is on no Settings page",

@@ -186,7 +186,6 @@ fn every_control_of_settings_shows_a_focus_ring_and_a_tooltip() {
         ("packages", 15),
         ("advanced", 20),
         (sue_paint::ID, 30),
-        ("sue-writer", 20),
     ] {
         open(&mut paint, page);
         let (walked, found) = walk(&mut paint, page, most);

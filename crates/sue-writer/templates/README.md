@@ -1,6 +1,7 @@
-# Sue Writer templates
+# Writing templates
 
-Every file here is a template that Sue Writer offers for a new document:
+Every file here is a template the writing engine (`sue-writer`) makes a
+new document or project from:
 adding a template is adding a file, and no list in the code names them.
 Sue also reads the same kind of file from the templates folder in Sue's
 data folder (`templates/writer`), with Word (`.docx`, `.dotx`),
@@ -29,7 +30,7 @@ The header, one `key: value` a line:
 
 | Key | Meaning |
 | --- | --- |
-| `name`, `about` | What people read. `tr:key` looks `key` up in the language database (Sue Writer's messages); other text is shown as written. |
+| `name`, `about` | What people read. `tr:key` looks `key` up in the language database (the `writer` messages); other text is shown as written. |
 | `group` | `template` (a card on the start page) or `preset` (in the Presets list). |
 | `order` | Where it sorts in its group, smallest first. |
 | `sheet` | The style sheet: `standard`, `manuscript` or `screenplay`. |

@@ -337,10 +337,10 @@ fn open_at_launch_pins_the_workspace_and_the_pin_undoes() {
         Some(sue_paint::ID)
     );
     assert!(again.shell.reveal() > 0.999, "no trip through Sue START");
-    // A pin to a studio that is not registered (Sue Writer, waiting to
-    // be folded into Sue) is no pin: Sue opens as if nothing were pinned.
+    // A pin to a studio that is not registered (Sue Writer, which is no
+    // studio any more) is no pin: Sue opens as if nothing were pinned.
     again.request(
-        ShellRequest::Pin(Some(AppletId::new(sue_writer::ID).unwrap())),
+        ShellRequest::Pin(Some(AppletId::new("sue-writer").unwrap())),
         &mut NoTextures,
         start,
     );

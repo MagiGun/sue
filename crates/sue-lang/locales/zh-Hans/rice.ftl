@@ -244,24 +244,6 @@ sue_paint_colors-grid = 网格
 sue_paint_colors-shadow = 阴影
     .description = 浮动面板下方阴影
 
-## [sue_writer]
-
-sue_writer-theme = 主题
-    .description = Sue Writer 配色：Sue 自带主题（跟随）或预设
-    .sue-theme = Sue 主题
-    .gray = 灰色
-    .void = 纯黑
-    .graphite = 石墨
-    .paper = 纸白
-sue_writer-smart_quotes = 智能引号
-    .description = 键入时自动将直引号转换为弯引号
-sue_writer-dark_paper = 深色纸张
-    .description = 页面显示为主题深色背景而非白纸
-sue_writer-spell_check = 拼写检查
-    .description = 键入时标出拼写错误的单词
-sue_writer-language = 语言
-    .description = 语言：sue 跟随 Sue 语言，也可单独指定
-
 ## [keys]
 
 keys-command_palette = 命令面板
@@ -419,93 +401,6 @@ sue_paint_keys-brush_smaller = 笔刷缩小
     .description = 缩小笔刷尺寸
 sue_paint_keys-brush_bigger = 笔刷放大
     .description = 放大笔刷尺寸
-
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = 活页夹 新建文件夹
-    .description = 新建文件夹
-sue_writer_keys-binder_new_doc = 活页夹 新建文档
-    .description = 新建文档
-sue_writer_keys-compile_open = 编译 打开
-    .description = 编译
-sue_writer_keys-compile_pdf = 编译 PDF
-    .description = PDF
-sue_writer_keys-format_bold = 格式 加粗
-    .description = 加粗
-sue_writer_keys-format_italic = 格式 斜体
-    .description = 斜体
-sue_writer_keys-format_underline = 格式 下划线
-    .description = 下划线
-sue_writer_keys-format_strike = 格式 删除线
-    .description = 删除线
-sue_writer_keys-project_split = 项目 分割
-    .description = 在选中位置分割
-sue_writer_keys-format_superscript = 格式 上标
-    .description = 上标
-sue_writer_keys-format_subscript = 格式 下标
-    .description = 下标
-sue_writer_keys-format_clear = 格式 清除
-    .description = 清除直接格式
-sue_writer_keys-align_center = 对齐 居中
-    .description = 居中对齐
-sue_writer_keys-align_left = 对齐 居左
-    .description = 左对齐
-sue_writer_keys-align_right = 对齐 居右
-    .description = 右对齐
-sue_writer_keys-align_justify = 对齐 两端对齐
-    .description = 两端对齐
-sue_writer_keys-style_heading1 = 样式 标题1
-    .description = 标题 1
-sue_writer_keys-style_heading2 = 样式 标题2
-    .description = 标题 2
-sue_writer_keys-style_heading3 = 样式 标题3
-    .description = 标题 3
-sue_writer_keys-style_body = 样式 正文
-    .description = 正文
-sue_writer_keys-insert_footnote = 插入 脚注
-    .description = 脚注
-sue_writer_keys-insert_page_break = 插入 分页符
-    .description = 分页符
-sue_writer_keys-insert_link = 插入 链接
-    .description = 链接
-sue_writer_keys-edit_find = 编辑 查找
-    .description = 查找
-sue_writer_keys-edit_replace = 编辑 替换
-    .description = 替换
-sue_writer_keys-edit_find_previous = 编辑 查找上一个
-    .description = 查找上一个
-sue_writer_keys-edit_find_next = 编辑 查找下一个
-    .description = 查找下一个
-sue_writer_keys-view_composition = 视图 专注模式
-    .description = 专注模式
-sue_writer_keys-view_document = 视图 文档
-    .description = 文本
-sue_writer_keys-view_corkboard = 视图 软木板
-    .description = 软木板
-sue_writer_keys-view_outliner = 视图 大纲
-    .description = 大纲
-sue_writer_keys-project_snapshot = 项目 快照
-    .description = 创建快照
-sue_writer_keys-list_bullet = 列表 项目符号
-    .description = 项目符号列表
-sue_writer_keys-table_insert = 插入表格
-    .description = 插入表格
-sue_writer_keys-custom = 自定义
-    .description = 没有默认按键的命令的按键
-sue_writer_keys-review_comment = 审阅 批注
-    .description = 新建批注
-sue_writer_keys-insert_endnote = 插入 尾注
-    .description = 尾注
-sue_writer_keys-review_track = 审阅 修订
-    .description = 记录修订
-sue_writer_keys-review_next_misspelling = 审阅 下一拼写错误
-    .description = 下一拼写错误
-sue_writer_keys-format_grow = 格式 增大字号
-    .description = 增大字号
-sue_writer_keys-format_shrink = 格式 减小字号
-    .description = 减小字号
-sue_writer_keys-insert_mark_nbsp = 插入 不换行空格
-    .description = 不换行空格
 
 ## [layout]
 

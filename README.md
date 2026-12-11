@@ -15,8 +15,8 @@
 creative environment: one application with different layouts, a Blender
 for drawing in the spirit of Clip Studio Paint, writing and editing before
 3D. Its one workspace today is **Sue Paint** for illustration, comics and
-animation; writing (**Sue Writer**) and video editing (**Sue VE**) are built
-but disabled for now, to be folded into Sue as layouts of their own.
+animation. Sue Writer and Sue VE are no longer studios; their writing and
+video engines stay for Sue to use later.
 
 Sue does this without a pile of separate apps or an N×N grid of file converters.
 Every part works on the same data in one shared, generation-indexed
@@ -44,8 +44,6 @@ the workspace when there is nothing recent):
   and stabilization, a color wheel and sets, canvas tabs with a turnable
   view, a navigator, and layers with 28 blend modes, clipping and locks. Its
   page comes in over Sue START and its palettes slide in from the edges.
-- **Sue Writer** and **Sue VE:** disabled for now (`FOLDED_STUDIOS` in
-  `bins/sue/src/applets.rs`); their crates still build and test.
 - **The command palette:** `Tab` or `/` for a fuzzy search over every action
   and template.
 - **Settings:** a dialog over the page (the Sue menu or `Ctrl+,`) with a list
@@ -88,12 +86,14 @@ feature Sue may grow into onto the backbone.
 | [`sue-picture`](crates/sue-picture) | The picture engine every studio uses: layered pictures, compositing, the brush engine, selections, fills, filters, transforms, animation; no interface of its own | `doc`, `Compositor`, `Stroke`, `Selection`, `Filter` |
 | [`sue-paint`](crates/sue-paint) | Sue Paint: the painting studio (canvas, palettes, tools and commands) on the picture engine | `SuePaint` |
 | [`sue-type`](crates/sue-type) | Typography for every studio that sets text: paragraph styles, the rich text editor, page layout and typesetting | `Editor`, `StyleSheet`, `PageSetup` |
-| [`sue-writer`](crates/sue-writer) | Sue Writer: the writing and publishing studio (disabled for now, to be folded into Sue) | `SueWriter` |
+| [`sue-writer`](crates/sue-writer) | The writing engine: templates, manuscript projects and compiling to publishing formats; no interface | `create`, `compile`, `import`, `templates` |
+| [`sue-ve`](crates/sue-ve) | The video engine: timeline and clips, playback, audio and its mix, effects, grades, render cache and export; no interface | `model`, `edit`, `playback`, `mix`, `export` |
 | [`bins/sue`](bins/sue) | The executable: runtime, built-in applets, self-check, snapshots | `Engine`, `Runtime` |
 
 ```text
 bins/sue      ──► every crate below                                        + egui
-sue-writer    ──► sue-picture, sue-type, sue-wm, sue-io, sue-model, sue-rice, sue-lang, sue-platform, sue-core
+sue-writer    ──► sue-picture, sue-type, sue-wm, sue-io, sue-model, sue-lang, sue-platform, sue-core
+sue-ve        ──► sue-picture, sue-type, sue-io, sue-model, sue-lang, sue-platform, sue-core
 sue-paint     ──► sue-picture, sue-type, sue-wm, sue-ai, sue-io, sue-model, sue-rice, sue-lang, sue-platform, sue-core
 sue-picture   ──► sue-type, sue-io, sue-model, sue-lang, sue-platform, sue-core
 sue-type      ──► sue-wm, sue-io, sue-model, sue-lang, sue-platform, sue-core

@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use egui::{Pos2, Rect, vec2};
-use sue_core::{EntityId, PCMFloat1D, PixelFormat, RasterTile2D, ReversibleTransaction};
+use sue_core::{PCMFloat1D, PixelFormat, RasterTile2D, ReversibleTransaction};
 use sue_io::{JxlPipeline, NativeJxlPipeline, encode_png, encode_png_rgba, encode_wav};
 use sue_platform::time::Instant;
 use sue_platform::{
@@ -287,9 +287,6 @@ struct Tour<'a> {
     /// The profile's home folder, where the sample files are.
     home: PathBuf,
     paint: AppletId,
-    writer: AppletId,
-    /// The sample novel, once Sue Writer's first scene has made it.
-    novel: Option<EntityId>,
     /// The size of the desktop window, in points: what a scene that
     /// shows Sue on a computer is shot at.
     desktop: [u32; 2],
@@ -384,15 +381,6 @@ impl Tour<'_> {
         }
     }
 
-    /// Sends Sue Writer to each of `targets` in turn.
-    fn writer_go(&mut self, targets: &[&str]) {
-        if let Some(applet) = self.runtime.applets.get_mut(&self.writer) {
-            for target in targets {
-                applet.navigate(target);
-            }
-        }
-    }
-
     /// Sets a setting directly, outside the history.
     fn set(&mut self, key: &str, value: sue_rice::RiceValue) {
         let _ = self.runtime.engine.world.rice.set(key, value);
@@ -405,16 +393,6 @@ impl Tour<'_> {
             self.camera.now,
             |shell, io, now| shell.sue_menu_pick(path, io, now),
         );
-    }
-
-    /// Opens the sample novel in Sue Writer.
-    fn open_novel(&mut self) -> Result<(), String> {
-        let entity = self.novel.ok_or("the sample novel was not made")?;
-        self.request(ShellRequest::OpenIn {
-            entity,
-            applet: self.writer.clone(),
-        });
-        Ok(())
     }
 }
 
@@ -674,8 +652,6 @@ fn tour_with(
         entering: Vec::new(),
         home: paths.home_dir,
         paint: id(sue_paint::ID)?,
-        writer: id(sue_writer::ID)?,
-        novel: None,
         desktop: [width, height],
         keep_notices: false,
     };

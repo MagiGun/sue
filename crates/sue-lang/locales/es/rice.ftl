@@ -186,8 +186,6 @@ sue_paint-dpi = PPP
 ## [sue_paint_colors]
 
 
-## [sue_writer]
-
 
 ## [keys]
 
@@ -316,24 +314,6 @@ sue_paint_colors-grid = Cuadricula
     .description = Cuadriculas y reglas
 sue_paint_colors-shadow = Sombra
     .description = Sombra bajo superficies flotantes
-
-## [sue_writer]
-
-sue_writer-theme = Tema
-    .description = Colores de Sue Writer: tema de Sue (lo sigue) o un ajuste predeterminado
-    .sue-theme = Tema de Sue
-    .gray = Gris
-    .void = Vacio
-    .graphite = Grafito
-    .paper = Papel
-sue_writer-smart_quotes = Comillas tipograficas
-    .description = Convertir comillas rectas en tipograficas al escribir
-sue_writer-dark_paper = Papel oscuro
-    .description = Mostrar la pagina con los colores oscuros del tema en lugar de papel blanco
-sue_writer-spell_check = Corrector ortografico
-    .description = Subrayar palabras mal escritas al teclear
-sue_writer-language = Idioma
-    .description = Idioma: sue sigue el idioma de Sue, una etiqueta de idioma distingue este
 
 ## [sue_paint_keys]
 
@@ -471,90 +451,3 @@ sue_paint_keys-brush_smaller = Pincel mas pequeno
     .description = Pincel mas pequeno
 sue_paint_keys-brush_bigger = Pincel mas grande
     .description = Pincel mas grande
-
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = Archivador nueva carpeta
-    .description = Nueva carpeta
-sue_writer_keys-binder_new_doc = Archivador nuevo doc
-    .description = Nuevo documento
-sue_writer_keys-compile_open = Compilar abrir
-    .description = Compilar
-sue_writer_keys-compile_pdf = Compilar pdf
-    .description = PDF
-sue_writer_keys-format_bold = Formato negrita
-    .description = Negrita
-sue_writer_keys-format_italic = Formato cursiva
-    .description = Cursiva
-sue_writer_keys-format_underline = Formato subrayado
-    .description = Subrayado
-sue_writer_keys-format_strike = Formato tachado
-    .description = Tachado
-sue_writer_keys-project_split = Proyecto dividir
-    .description = Dividir en la seleccion
-sue_writer_keys-format_superscript = Formato superindice
-    .description = Superindice
-sue_writer_keys-format_subscript = Formato subindice
-    .description = Subindice
-sue_writer_keys-format_clear = Formato limpiar
-    .description = Borrar formato directo
-sue_writer_keys-align_center = Alinear centro
-    .description = Centrar
-sue_writer_keys-align_left = Alinear izquierda
-    .description = Izquierda
-sue_writer_keys-align_right = Alinear derecha
-    .description = Derecha
-sue_writer_keys-align_justify = Alinear justificar
-    .description = Justificar
-sue_writer_keys-style_heading1 = Estilo encabezado 1
-    .description = Encabezado 1
-sue_writer_keys-style_heading2 = Estilo encabezado 2
-    .description = Encabezado 2
-sue_writer_keys-style_heading3 = Estilo encabezado 3
-    .description = Encabezado 3
-sue_writer_keys-style_body = Estilo cuerpo
-    .description = Texto del cuerpo
-sue_writer_keys-insert_footnote = Insertar nota al pie
-    .description = Nota al pie
-sue_writer_keys-insert_page_break = Insertar salto de pagina
-    .description = Salto de pagina
-sue_writer_keys-insert_link = Insertar enlace
-    .description = Enlace
-sue_writer_keys-edit_find = Edicion buscar
-    .description = Buscar
-sue_writer_keys-edit_replace = Edicion reemplazar
-    .description = Reemplazar
-sue_writer_keys-edit_find_previous = Edicion buscar anterior
-    .description = Buscar anterior
-sue_writer_keys-edit_find_next = Edicion buscar siguiente
-    .description = Buscar siguiente
-sue_writer_keys-view_composition = Ver composicion
-    .description = Modo composicion
-sue_writer_keys-view_document = Ver documento
-    .description = Texto
-sue_writer_keys-view_corkboard = Ver corcho
-    .description = Tablon
-sue_writer_keys-view_outliner = Ver esquema
-    .description = Esquema
-sue_writer_keys-project_snapshot = Proyecto instantanea
-    .description = Tomar instantanea
-sue_writer_keys-list_bullet = Lista vinetas
-    .description = Lista con vinetas
-sue_writer_keys-table_insert = Insertar tabla
-    .description = Insertar tabla
-sue_writer_keys-custom = Personalizadas
-    .description = Teclas de los comandos que no tienen tecla predeterminada
-sue_writer_keys-review_comment = Revision comentario
-    .description = Nuevo comentario
-sue_writer_keys-insert_endnote = Insertar nota al final
-    .description = Nota al final
-sue_writer_keys-review_track = Revision control
-    .description = Registrar cambios
-sue_writer_keys-review_next_misspelling = Revision siguiente falta
-    .description = Siguiente falta
-sue_writer_keys-format_grow = Formato agrandar
-    .description = Aumentar fuente
-sue_writer_keys-format_shrink = Formato encoger
-    .description = Reducir fuente
-sue_writer_keys-insert_mark_nbsp = Insertar espacio de no separacion
-    .description = Espacio de no separacion

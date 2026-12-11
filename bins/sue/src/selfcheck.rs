@@ -93,7 +93,7 @@ type CheckFn = fn(&mut Subject) -> Result<String, String>;
 
 /// Runs every check against `subject`, in dependency order.
 pub fn run(subject: &mut Subject) -> Report {
-    let mut checks: Vec<(&'static str, CheckFn)> = vec![
+    let checks: Vec<(&'static str, CheckFn)> = vec![
         ("platform", check_platform),
         ("rice", check_rice),
         ("arena", check_arena),
@@ -104,12 +104,6 @@ pub fn run(subject: &mut Subject) -> Report {
         ("backbone", check_backbone),
         ("sue paint", check_paint_studio),
     ];
-    // Sue Writer and Sue VE are checked only while they are registered
-    // (see `applets::FOLDED_STUDIOS`).
-    if crate::applets::FOLDED_STUDIOS {
-        checks.push(("sue writer", check_writer_studio));
-        checks.push(("sue ve", check_ve_studio));
-    }
     Report {
         checks: checks
             .into_iter()
@@ -870,21 +864,13 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     let mut tex = NoTextures;
     let paint = sue_wm::AppletId::new(sue_paint::ID).map_err(text)?;
 
-    // One workspace and Settings; Sue Writer and Sue VE wait to be
-    // folded in and show up nowhere.
+    // One workspace and Settings.
     let roles = |role: AppletRole| runtime.applets.with_role(role).count();
     let (studios, windows) = (roles(AppletRole::Studio), roles(AppletRole::Window));
     ensure(
         studios == 1 && windows == 1,
         "the workspace and Settings are not all installed, or more studios are",
     )?;
-    for id in crate::applets::FOLDED {
-        let id = sue_wm::AppletId::new(id).map_err(text)?;
-        ensure(
-            runtime.applets.manifest(&id).is_none(),
-            "a studio waiting to be folded into Sue is registered",
-        )?;
-    }
     // Sue opens straight into what is pinned, else on Sue START when it
     // has recent projects, else in the workspace (the check runs against
     // this machine's own settings).
@@ -1141,239 +1127,6 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         Some(rendered) => detail = format!("{detail}; {rendered}"),
         None => detail = format!("{detail}; GPU render skipped (no adapter)"),
     }
-    Ok(detail)
-}
-
-/// Sue Writer: a novel made and written, saved in the project and opened
-/// again, compiled to every publishing format, and its Word file read back.
-fn check_writer_studio(subject: &mut Subject) -> Result<String, String> {
-    use sue_model::manuscript::{self, role};
-
-    let runtime = &mut subject.runtime;
-    let studio = sue_wm::AppletId::new(sue_writer::ID).map_err(text)?;
-    let now = Instant::now();
-    let mut textures = sue_platform::NoTextures;
-    runtime.request(ShellRequest::Open(studio.clone()), &mut textures, now);
-    ensure(
-        runtime.shell.page() == Some(&studio),
-        "Sue Writer did not open",
-    )?;
-    let depth = runtime.engine.history.depth();
-    let novel = runtime
-        .with_context(&mut textures, now, sue_writer::sample_project)
-        .ok_or("the sample novel was not made")?;
-    let steps = runtime.engine.history.depth() - depth;
-    let arena = &runtime.engine.world.arena;
-    let draft = manuscript::folder(arena, novel, role::DRAFT).ok_or("the novel has no draft")?;
-    let words = manuscript::total_words(arena, draft);
-    ensure(words > 100, "the scenes were not written")?;
-
-    // Every step undoes, and comes back.
-    for _ in 0..steps {
-        runtime
-            .engine
-            .history
-            .undo(&mut runtime.engine.world)
-            .map_err(text)?;
-    }
-    ensure(
-        runtime.engine.world.arena.get_by_id(novel).is_err(),
-        "undo left the novel behind",
-    )?;
-    for _ in 0..steps {
-        runtime
-            .engine
-            .history
-            .redo(&mut runtime.engine.world)
-            .map_err(text)?;
-    }
-    ensure(
-        manuscript::total_words(&runtime.engine.world.arena, draft) == words,
-        "redo did not bring every word back",
-    )?;
-
-    // The novel lives in the project.
-    let dir = runtime.engine.paths.cache_dir.join("self-check-writer");
-    std::fs::create_dir_all(&dir).map_err(text)?;
-    let path = dir.join("writer.sue");
-    runtime.save_project_to(&path)?;
-    let bytes = std::fs::read(&path).map_err(text)?;
-    runtime.open_project(&path, &bytes)?;
-    let arena = &runtime.engine.world.arena;
-    ensure(
-        manuscript::total_words(arena, draft) == words,
-        "the project changed the novel",
-    )?;
-
-    // Every format compiles; the Word file reads back to the same words.
-    let fonts = sue_type::Fonts::installed(12.0);
-    let look = |sheet: sue_type::StyleSheet| sue_writer::Look {
-        sheet,
-        page: sue_type::PageSetup::default(),
-        title: "The Lighthouse Keeper".to_owned(),
-        author: "A. Writer".to_owned(),
-    };
-    let mut sizes = Vec::new();
-    for (format, _, _) in sue_writer::FORMATS {
-        let options = sue_writer::Options {
-            format: (*format).to_owned(),
-            from: draft,
-            titles: sue_writer::Titles::Folders,
-            separator: sue_writer::Separator::SceneBreak,
-            title_page: true,
-            chapter_pages: true,
-            text: sue_writer::system_text(),
-        };
-        let bytes = sue_writer::compile(
-            arena,
-            &options,
-            &look(sue_type::StyleSheet::manuscript(&fonts)),
-        )?;
-        if *format == "docx" {
-            let (text, _) = sue_io::publish::from_docx(&bytes)?;
-            ensure(
-                text.contains("Mara had kept the light"),
-                "the Word file lost the text",
-            )?;
-        }
-        if *format == "pdf" {
-            ensure(bytes.starts_with(b"%PDF-"), "the PDF is not a PDF")?;
-        }
-        sizes.push((*format, bytes.len()));
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-    runtime.request(ShellRequest::Hub, &mut textures, now);
-    ensure(
-        runtime.shell.hub_open(),
-        "Sue Writer did not go back to the Hub",
-    )?;
-    let pdf = sizes
-        .iter()
-        .find(|(format, _)| *format == "pdf")
-        .map_or(0, |(_, size)| *size);
-    Ok(format!(
-        "novel of {words} words written in {steps} undo steps, undone, redone, saved in the project, compiled to {} formats (PDF {} KiB with its fonts), Word read back",
-        sizes.len(),
-        pdf.div_ceil(1024)
-    ))
-}
-
-/// Sue VE: a sample edit made (a movie written by Sue's own MP4 export,
-/// imported, cut, dissolved, a title over it), every step undone and
-/// redone, saved in the project and opened again, an exact frame decoded,
-/// and a second of the edit exported to MP4 and read back.
-fn check_ve_studio(subject: &mut Subject) -> Result<String, String> {
-    let runtime = &mut subject.runtime;
-    let studio = sue_wm::AppletId::new(sue_ve::ID).map_err(text)?;
-    let now = Instant::now();
-    let mut textures = sue_platform::NoTextures;
-    runtime.request(ShellRequest::Open(studio.clone()), &mut textures, now);
-    ensure(runtime.shell.page() == Some(&studio), "Sue VE did not open")?;
-    let dir = runtime.engine.paths.cache_dir.join("self-check-ve");
-    std::fs::create_dir_all(&dir).map_err(text)?;
-    let depth = runtime.engine.history.depth();
-    let (project, sequence) = runtime
-        .with_context(&mut textures, now, |cx| {
-            sue_ve::sample::sample_project(cx, &dir)
-        })
-        .ok_or("the sample edit was not made")?;
-    let steps = runtime.engine.history.depth() - depth;
-    let read =
-        |runtime: &Runtime| sue_ve::model::sequence(&runtime.engine.world.arena, sequence).cloned();
-    let made = read(runtime).ok_or("the sample has no sequence")?;
-    let movies = sue_platform::movie::mp4_available();
-    let clips: usize = made.tracks.iter().map(|track| track.clips().len()).sum();
-    ensure(
-        clips >= if movies { 5 } else { 1 },
-        "the sample edit has too few clips",
-    )?;
-    // Every step undoes, and comes back.
-    for _ in 0..steps {
-        runtime
-            .engine
-            .history
-            .undo(&mut runtime.engine.world)
-            .map_err(text)?;
-    }
-    ensure(
-        runtime.engine.world.arena.get_by_id(project).is_err(),
-        "undo left the project behind",
-    )?;
-    for _ in 0..steps {
-        runtime
-            .engine
-            .history
-            .redo(&mut runtime.engine.world)
-            .map_err(text)?;
-    }
-    ensure(
-        read(runtime).as_ref() == Some(&made),
-        "redo did not bring the edit back",
-    )?;
-    // The edit lives in the project.
-    let path = dir.join("video.sue");
-    runtime.save_project_to(&path)?;
-    let bytes = std::fs::read(&path).map_err(text)?;
-    runtime.open_project(&path, &bytes)?;
-    ensure(
-        read(runtime).as_ref() == Some(&made),
-        "the project changed the edit",
-    )?;
-    let mut detail = format!(
-        "sample edit of {clips} clips in {steps} undo steps, undone, redone, saved in the project"
-    );
-    if movies {
-        // An exact frame, decoded by the system's decoder.
-        let movie = dir.join("sue-ve-sample.mp4");
-        let mut decoder =
-            sue_platform::video::VideoDecoder::open(&movie, None, false).map_err(text)?;
-        let target = 37_i64;
-        let time = target * 10_000_000 / 25;
-        let mut rgba = Vec::new();
-        decoder.seek(time).map_err(text)?;
-        let frame = decoder
-            .frame_at(time, &mut rgba)
-            .map_err(text)?
-            .ok_or("no frame decoded")?;
-        let expected = sue_ve::sample::frame(1280, 720, target as u32);
-        let at = (100 * 1280 + 100) * 4;
-        ensure(
-            (frame.time - time).abs() < 200_000 && rgba[at].abs_diff(expected[at]) <= 8,
-            "the decoder did not land on the exact frame",
-        )?;
-        // A second of the edit, exported and read back.
-        let mut settings = sue_ve::export::Settings::whole(&made);
-        settings.size = (320, 180);
-        settings.range = (sue_core::Time::ZERO, sue_core::Time::SECOND);
-        let out = dir.join("second.mp4");
-        let report = sue_ve::export::run(
-            runtime.engine.world.arena.clone(),
-            sequence,
-            settings,
-            &out,
-            false,
-            None,
-        )?;
-        let facts = sue_platform::video::probe(&out).map_err(text)?;
-        ensure(
-            report.frames == 25
-                && (facts.width, facts.height) == (320, 180)
-                && facts.audio.is_some(),
-            "the exported movie is not what was asked for",
-        )?;
-        detail = format!(
-            "{detail}; frame 37 decoded exactly; one second exported to MP4 ({} KiB) and read back",
-            report.bytes.div_ceil(1024)
-        );
-    } else {
-        detail = format!("{detail}; no MP4 route on this system, so no movie was decoded");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-    runtime.request(ShellRequest::Hub, &mut textures, now);
-    ensure(
-        runtime.shell.hub_open(),
-        "Sue VE did not go back to the Hub",
-    )?;
     Ok(detail)
 }
 
@@ -1664,9 +1417,7 @@ mod tests {
         let mut subject = Subject { host, runtime };
         let report = run(&mut subject);
         assert!(report.passed(), "{report}");
-        // Sue Writer's and Sue VE's checks run only while they are registered.
-        let folded = if crate::applets::FOLDED_STUDIOS { 2 } else { 0 };
-        assert_eq!(report.checks.len(), 9 + folded);
+        assert_eq!(report.checks.len(), 9);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
