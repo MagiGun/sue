@@ -219,7 +219,6 @@ to both. Every common assistant finds the rules on its own:
 | Claude Code | `CLAUDE.md` (an exact copy of `AGENTS.md`) |
 | GitHub Copilot | `.github/copilot-instructions.md` |
 | Cursor | `.cursor/rules/sue.mdc` |
-| Gemini CLI | `GEMINI.md` |
 | Windsurf | `.windsurfrules` |
 | Aider | `.aider.conf.yml` (loads `AGENTS.md`) |
 
