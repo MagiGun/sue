@@ -603,12 +603,27 @@ pub fn place_into(
         return;
     }
     let stride = width as usize * 4;
+    // Which side of the horizon the quad is on: a pixel on the other
+    // side maps backwards (a perspective quad's mirror image) and must
+    // not draw.
+    let w_of = |x: f64, y: f64| back[6] * x + back[7] * y + back[8];
+    let mid = middle(quad);
+    let side = w_of(f64::from(mid[0]), f64::from(mid[1])).signum();
+    // One source pixel of margin, so the edge fades instead of cutting.
+    let (mu, mv) = (
+        1.0 / f64::from(size[0].max(1)),
+        1.0 / f64::from(size[1].max(1)),
+    );
     // One row of the result: every pixel of it inside the quad samples
     // the piece and is laid over what is there.
     let row = |y: u32, line: &mut [u8]| {
         for x in x0..x1 {
-            let [u, v] = apply(&back, [f64::from(x) + 0.5, f64::from(y) + 0.5]);
-            if !(-0.01..=1.01).contains(&u) || !(-0.01..=1.01).contains(&v) {
+            let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            if w_of(px, py) * side <= 0.0 {
+                continue;
+            }
+            let [u, v] = apply(&back, [px, py]);
+            if !(-mu..=1.0 + mu).contains(&u) || !(-mv..=1.0 + mv).contains(&v) {
                 continue;
             }
             let source = interpolation.sample(
@@ -728,6 +743,50 @@ mod tests {
             "the rest stays"
         );
         assert!(lift(&[0; 64], 4, 4, None).is_none(), "nothing to lift");
+    }
+
+    #[test]
+    fn a_turned_piece_keeps_its_edge_and_stays_inside_its_quad() {
+        let (width, height) = (24, 24);
+        let piece = vec![255_u8; 6 * 6 * 4];
+        let rest = vec![0_u8; (width * height * 4) as usize];
+        let quad = rotated([12.0, 12.0], 6.0, 6.0, [2.0, 2.0], 0.5);
+        let out = place(&rest, width, height, &piece, [6, 6], &quad);
+        let alpha = |x: u32, y: u32| out[((y * width + x) * 4 + 3) as usize];
+        assert_eq!(alpha(12, 12), 255);
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(23, 0), 0);
+    }
+
+    #[test]
+    fn a_folded_quad_draws_nothing_past_its_horizon() {
+        // A corner dragged past its neighbour: the quad's horizon cuts
+        // through its bounds, and the pixels past it map backwards onto
+        // the piece, a mirror image that must not draw.
+        let (width, height) = (64_u32, 64_u32);
+        let piece = vec![255_u8; 8 * 8 * 4];
+        let rest = vec![0_u8; (width * height * 4) as usize];
+        let quad: Quad = [[17.0, 8.0], [32.0, 15.0], [63.0, 57.0], [60.0, 48.0]];
+        let out = place(&rest, width, height, &piece, [8, 8], &quad);
+        let back = invert(&square_to_quad(&quad)).unwrap();
+        let w_of = |x: f64, y: f64| back[6] * x + back[7] * y + back[8];
+        let mid = middle(&quad);
+        let side = w_of(f64::from(mid[0]), f64::from(mid[1])).signum();
+        let mut past = 0;
+        for y in 0..height {
+            for x in 0..width {
+                let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let [u, v] = apply(&back, [px, py]);
+                if w_of(px, py) * side <= 0.0
+                    && (0.0..=1.0).contains(&u)
+                    && (0.0..=1.0).contains(&v)
+                {
+                    past += 1;
+                    assert_eq!(out[((y * width + x) * 4 + 3) as usize], 0, "{x}, {y}");
+                }
+            }
+        }
+        assert!(past > 0, "the mirror image falls in the bounds");
     }
 
     #[test]

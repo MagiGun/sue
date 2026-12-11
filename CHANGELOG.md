@@ -19,6 +19,10 @@ follow [Semantic Versioning](https://semver.org/).
   and it is laid into the layer once when the handle is let go. On a
   4000 by 3000 picture a drag frame went from about 390 ms to about
   3 ms. Reported by kurohe in #13.
+- A transform whose corner is dragged past another (Free Transform,
+  Distort, Ctrl on a corner) no longer draws a mirrored copy of the
+  piece beside it, and a transformed piece's edge fades over a pixel
+  instead of being cut off.
 
 ### Changed
 
