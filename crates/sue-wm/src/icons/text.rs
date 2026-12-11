@@ -574,7 +574,7 @@ mod tests {
             return;
         };
         std::fs::create_dir_all(&folder).unwrap();
-        for (id, name) in [("void", "dark"), ("paper", "paper")] {
+        for (id, name) in [("gray", "gray"), ("dark-gray", "dark-gray")] {
             let theme = theme(id);
             let all: Vec<Icon> = REFERENCE.into_iter().chain(TEXT).collect();
             sheet(&theme, &all, &[16, 24, 48], 1, 8)

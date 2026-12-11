@@ -3587,12 +3587,11 @@ back with `write_atomic` to `<config>/rice/default.suerice`. A test edits a
 value, persists it, checks that exactly one line changed, undoes the edit, and
 checks that the file is identical to the original again.
 
-**Theme presets.** Void (the default), Graphite and Paper ship as `.suerice`
-files with a `[colors]` section. All three are pure grays, from `#000000` to
-`#ffffff`; a test checks that every shipped color, preset or default, is
-achromatic. Applying one is a single
-`SetRiceValues` step; the switcher marks the preset whose colors are all in
-effect, or none for custom colors.
+**Theme presets.** Gray (the default) and Dark Gray ship as `.suerice` files
+with a `[colors]` section (`rice/presets/`). Both are pure grays; a test
+checks that every shipped color, preset or default, is achromatic. Applying
+one is a single `SetRiceValues` step; the switcher marks the preset whose
+colors are all in effect, or none for custom colors.
 
 The file is read at boot (and by Reload from Disk), and is not watched yet. An
 edit made in a text editor while Sue runs is overwritten by the next change made

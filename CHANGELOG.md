@@ -28,6 +28,9 @@ follow [Semantic Versioning](https://semver.org/).
   keeps the Interface; Studios, Tools and New are gone from it.
 - The window's title ends in "Sue" instead of "Sue Paint". Menus, Settings
   and the guides say Sue START where they said the Hub.
+- Sue ships two themes, **Gray** (the default, also for Sue's own colors)
+  and **Dark Gray** (the old Graphite). Void and Paper are gone; a setting
+  that named them falls back to Sue's theme.
 
 ### Removed
 

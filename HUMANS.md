@@ -1706,15 +1706,16 @@ controls for it in **Settings**:
   A key that two commands hold is marked on both rows with a button that
   takes it from the other one.
 
-**Appearance** also offers ready-made themes (Void, Graphite, Paper and
-Gray) that change every color at once, and one `Ctrl+Z` brings yours back.
+**Appearance** also offers the two ready-made themes, **Gray** (the
+default) and **Dark Gray**, that change every color at once, and one
+`Ctrl+Z` brings yours back.
 
 Each studio can wear its own theme (Settings, the studio's page). Sue
-Paint starts in its own **Gray**, the mid grays painting apps use so your
-colors read true; every other studio starts in Sue's theme. Choose
-**Follow Sue's theme** for Sue Paint and it wears Sue's own colors (Dark
-unless you change them), so picking Paper or changing a color changes it
-with the rest of Sue. Give a studio a preset of its own instead, or
+Paint starts in **Gray**, the mid grays painting apps use so your
+colors read true. Choose
+**Follow Sue's theme** for Sue Paint and it wears Sue's own colors (Gray
+unless you change them), so picking Dark Gray or changing a color changes
+it with the rest of Sue. Give a studio a preset of its own instead, or
 choose **Custom** and color Sue Paint with its own color wheels, which
 appear below once Custom is chosen. The side panels
 always keep Sue's theme. They are

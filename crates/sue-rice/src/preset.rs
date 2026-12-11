@@ -5,9 +5,9 @@ use crate::{RiceError, RiceSchema, RiceValue, SetRiceValues};
 /// A named set of rice values, applied as one undoable step.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemePreset {
-    /// Short id, e.g. `graphite`.
+    /// Short id, e.g. `dark-gray`.
     pub id: String,
-    /// Display name, e.g. `Graphite`.
+    /// Display name, e.g. `Dark Gray`.
     pub name: String,
     /// The values the preset sets.
     pub values: Vec<(String, RiceValue)>,
@@ -57,18 +57,12 @@ impl ThemePreset {
 #[must_use]
 pub fn builtin_presets() -> Vec<ThemePreset> {
     [
-        ("void", "Void", include_str!("../rice/presets/void.suerice")),
-        (
-            "graphite",
-            "Graphite",
-            include_str!("../rice/presets/graphite.suerice"),
-        ),
-        (
-            "paper",
-            "Paper",
-            include_str!("../rice/presets/paper.suerice"),
-        ),
         ("gray", "Gray", include_str!("../rice/presets/gray.suerice")),
+        (
+            "dark-gray",
+            "Dark Gray",
+            include_str!("../rice/presets/dark-gray.suerice"),
+        ),
     ]
     .into_iter()
     .map(|(id, name, source)| {
@@ -96,7 +90,7 @@ mod tests {
                 .iter()
                 .map(|preset| preset.id.as_str())
                 .collect::<Vec<_>>(),
-            ["void", "graphite", "paper", "gray"]
+            ["gray", "dark-gray"]
         );
         // Every preset is achromatic.
         for preset in &presets {
@@ -114,11 +108,11 @@ mod tests {
         let presets = builtin_presets();
         let mut rice = RiceSchema::parse(DEFAULT_RICE).unwrap();
         let mut history = UndoStack::new();
-        let txn = presets[2].transaction(&rice);
+        let txn = presets[1].transaction(&rice);
         assert!(!txn.is_empty());
         history.apply(&mut rice, txn).unwrap();
-        assert!(presets[2].is_active(&rice));
-        assert_eq!(history.history(), vec!["Apply the Paper theme"]);
+        assert!(presets[1].is_active(&rice));
+        assert_eq!(history.history(), vec!["Apply the Dark Gray theme"]);
         history.undo(&mut rice).unwrap();
         assert!(presets[0].is_active(&rice));
         assert!(presets[0].transaction(&rice).is_empty());

@@ -182,19 +182,19 @@ impl Theme {
         let number =
             |path: &str, fallback: f32| rice.get_f64(path).map_or(fallback, |value| value as f32);
         Self {
-            void: paint("colors.void", 0x0a),
-            panel: paint("colors.panel", 0x11),
-            pill: paint("colors.pill", 0x18),
-            hover: paint("colors.hover", 0x26),
-            active: paint("colors.active", 0x33),
-            border: paint("colors.border", 0x2e),
-            border_active: paint("colors.border_active", 0xff),
-            text: paint("colors.text", 0xff),
-            muted: paint("colors.muted", 0x9a),
-            selection: paint("colors.selection", 0x40),
+            void: paint("colors.void", 0x2b),
+            panel: paint("colors.panel", 0x3a),
+            pill: paint("colors.pill", 0x44),
+            hover: paint("colors.hover", 0x50),
+            active: paint("colors.active", 0x5e),
+            border: paint("colors.border", 0x2a),
+            border_active: paint("colors.border_active", 0xd8),
+            text: paint("colors.text", 0xe6),
+            muted: paint("colors.muted", 0xc4),
+            selection: paint("colors.selection", 0x6a),
             selection_text: paint("colors.selection_text", 0xff),
-            grid: paint("colors.grid", 0x26),
-            shadow: paint("colors.shadow", 0x00),
+            grid: paint("colors.grid", 0x47),
+            shadow: paint("colors.shadow", 0x14),
             padding: number("layout.padding", 8.0),
             border_width: number("layout.border_width", 1.0),
             control_radius: number("layout.control_radius", 6.0),
@@ -541,9 +541,9 @@ mod tests {
         crate::register_rice(&mut rice).unwrap();
         let presets = sue_rice::builtin_presets();
         let sue = Theme::from_rice(&rice);
-        // Sue Paint ships in its own Gray, as Clip Studio Paint does.
+        // Sue Paint ships in Gray, as Sue does.
         assert_eq!(rice.get_str("sue_paint.theme"), Some("gray"));
-        assert_ne!(sue.for_studio(&rice, "sue_paint", &presets), sue);
+        assert_eq!(sue.for_studio(&rice, "sue_paint", &presets), sue);
         // Follow Sue's theme wears Sue's.
         rice.set(
             "sue_paint.theme",
@@ -554,11 +554,11 @@ mod tests {
         // A preset it is set to wears that preset's colors only.
         rice.set(
             "sue_paint.theme",
-            sue_rice::RiceValue::Text("gray".to_owned()),
+            sue_rice::RiceValue::Text("dark-gray".to_owned()),
         )
         .unwrap();
         let paint = sue.for_studio(&rice, "sue_paint", &presets);
-        assert_eq!(paint.panel, Color32::from_gray(0x3a));
+        assert_eq!(paint.panel, Color32::from_gray(0x1c));
         assert_eq!(paint.padding, sue.padding, "only the colors change");
         // A studio with no theme setting wears Sue's.
         assert_eq!(sue.for_studio(&rice, "no_such_studio", &presets), sue);
@@ -603,8 +603,8 @@ mod tests {
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let theme = Theme::from_rice(&rice);
-        assert_eq!(theme.void, Color32::from_gray(0x0a));
-        assert_eq!(theme.selection, Color32::from_gray(0x40));
+        assert_eq!(theme.void, Color32::from_gray(0x2b));
+        assert_eq!(theme.selection, Color32::from_gray(0x6a));
         let visuals = theme.visuals(None);
         for color in [
             visuals.widgets.inactive.bg_fill,
@@ -728,14 +728,17 @@ mod tests {
     }
 
     #[test]
-    fn light_presets_make_light_visuals() {
+    fn light_colors_make_light_visuals() {
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let sue = Theme::from_rice(&rice);
         assert!(!sue.is_light() && sue.visuals(None).dark_mode);
-        let presets = sue_rice::builtin_presets();
-        let paper = presets.iter().find(|preset| preset.id == "paper").unwrap();
-        let paper = sue.with_preset(paper);
+        let paper = Theme {
+            void: Color32::from_gray(0xf4),
+            panel: Color32::from_gray(0xfa),
+            text: Color32::from_gray(0x10),
+            ..sue
+        };
         let visuals = paper.visuals(None);
         assert!(paper.is_light() && !visuals.dark_mode);
         // Its own colors still win over egui's light ones.
@@ -743,10 +746,9 @@ mod tests {
         assert_eq!(visuals.window_fill, paper.panel);
     }
 
-    /// Phase 6 polish: Paper's secondary text (a layer's "100 % Normal",
-    /// a caption, a field's unit) read faint, since egui drew dark glyphs
-    /// on light pages from their raw coverage, thin in the light
-    /// interface font. Every preset now draws glyphs at full weight, and
+    /// Phase 6 polish: secondary text (a layer's "100 % Normal", a
+    /// caption, a field's unit) read faint from glyphs drawn at their raw
+    /// coverage, thin in the light interface font. Every preset now draws glyphs at full weight, and
     /// its secondary text reads at 4.5 to 1 or more on every surface.
     #[test]
     fn every_preset_draws_secondary_text_readably() {

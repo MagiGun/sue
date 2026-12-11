@@ -181,7 +181,7 @@ menus and dialogs, and Sue START and Sue Paint on a phone and a tablet
 A snapshot run takes options, and two runs can be compared:
 
 ```bash
-cargo run -p sue -- --snapshot target/snapshots-paper --scale 1.5 --preset paper
+cargo run -p sue -- --snapshot target/snapshots-dark --scale 1.5 --preset dark-gray
 ```
 
 ```bash
@@ -190,8 +190,8 @@ cargo run -p sue -- --snapshot-compare target/before target/after --changed "04-
 
 `--scale <n>` draws at `<n>` pixels per point (0.5 to 4), as a display set to
 150 % or 200 % does: every scene keeps its size in points, so the pictures get
-larger. `--preset <id>` applies a theme preset (`void`, `graphite`, `paper`,
-`gray`) before the first scene. `--profile <dir>` puts the temporary profile in
+larger. `--preset <id>` applies a theme preset (`gray` or `dark-gray`) before the
+first scene. `--profile <dir>` puts the temporary profile in
 a folder you name instead of `<dir>/profile`; a few scenes draw a path inside
 the profile, so two runs that are to be compared need the same one (a folder
 that does not exist yet; it is removed again at the end).

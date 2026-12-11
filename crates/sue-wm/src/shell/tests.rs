@@ -27,7 +27,7 @@ impl SueApplet for Probe {
         vec![RiceDeclaration::new(
             "probe.theme",
             RiceParameter::Text {
-                value: "paper".to_owned(),
+                value: "dark-gray".to_owned(),
             },
             "The probe's colors",
         )]
@@ -102,11 +102,10 @@ fn a_page_and_its_menus_wear_their_own_theme() {
         })
         .drop_without_applying_deltas();
     }
-    // Sue wears its dark default; the page and its menus wear Paper,
-    // whose fields are white.
+    // Sue wears its Gray default; the page and its menus wear Dark Gray.
     let paper = sue_rice::builtin_presets()
         .into_iter()
-        .find(|preset| preset.id == "paper")
+        .find(|preset| preset.id == "dark-gray")
         .map(|preset| theme.with_preset(&preset))
         .unwrap();
     assert_ne!(paper.pill, theme.pill);

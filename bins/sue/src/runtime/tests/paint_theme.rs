@@ -336,21 +336,21 @@ fn hard_to_read(painted: &Painted, theme: &sue_wm::Theme) -> Vec<String> {
     texts.chain(icons).collect()
 }
 
-/// Every surface of Sue Paint changes between Void and Paper: none of
-/// them keeps a color of its own (a palette table, a literal, the Gray it
-/// used to ship in) in place of the theme's.
+/// Every surface of Sue Paint changes between Gray and Dark Gray: none
+/// of them keeps a color of its own (a palette table, a literal) in place
+/// of the theme's.
 #[test]
-fn no_surface_of_sue_paint_looks_the_same_in_void_and_paper() {
+fn no_surface_of_sue_paint_looks_the_same_in_gray_and_dark_gray() {
     for (layout, scenes) in LAYOUTS {
         let mut paint = sue_paint(layout);
         for &scene in scenes {
-            let (void, _) = wearing(&mut paint, "void", scene);
-            let (paper, _) = wearing(&mut paint, "paper", scene);
+            let (void, _) = wearing(&mut paint, "gray", scene);
+            let (paper, _) = wearing(&mut paint, "dark-gray", scene);
             showing(&void, layout, scene);
-            let same = same_surfaces(&void, &paper, &["void", "paper", "gray"]);
+            let same = same_surfaces(&void, &paper, &["gray", "dark-gray"]);
             assert!(
                 same.is_empty(),
-                "{layout:?} {scene:?}: {} places are the same in Void and Paper: {same:#?}",
+                "{layout:?} {scene:?}: {} places are the same in Gray and Dark Gray: {same:#?}",
                 same.len()
             );
             assert!(void.fills.len() > 100, "{layout:?} {scene:?}");
@@ -367,9 +367,9 @@ fn no_surface_of_sue_paint_looks_the_same_in_void_and_paper() {
                 sue_rice::RiceValue::Text("gray".to_owned()),
             )
             .unwrap();
-        let (void, _) = wearing(&mut paint, "void", Scene::Canvas);
-        let (paper, _) = wearing(&mut paint, "paper", Scene::Canvas);
-        let same = same_surfaces(&void, &paper, &["void", "paper", "gray"]);
+        let (void, _) = wearing(&mut paint, "gray", Scene::Canvas);
+        let (paper, _) = wearing(&mut paint, "dark-gray", Scene::Canvas);
+        let same = same_surfaces(&void, &paper, &["gray", "dark-gray"]);
         assert!(same.len() > 1000, "{layout:?}: {}", same.len());
     }
 }

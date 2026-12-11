@@ -432,9 +432,8 @@ pub struct Options {
     /// keep their size in points, so a picture is this many times larger
     /// in pixels. 1.0 is the plain run.
     pub scale: f32,
-    /// The id of a built-in theme preset (`void`, `graphite`, `paper`
-    /// and so on) applied before the first scene. `None` leaves the
-    /// defaults.
+    /// The id of a built-in theme preset (`gray` or `dark-gray`) applied
+    /// before the first scene. `None` leaves the defaults.
     pub preset: Option<String>,
     /// Where the throwaway profile goes. `None` puts it in the output
     /// folder, as `profile`. A few scenes draw paths inside the profile,
@@ -704,12 +703,12 @@ mod tests {
     #[test]
     fn options_are_read_in_any_order() {
         let options =
-            Options::parse(&["--preset", "paper", "--scale", "1.5", "--profile", "p"]).unwrap();
+            Options::parse(&["--preset", "dark-gray", "--scale", "1.5", "--profile", "p"]).unwrap();
         assert_eq!(
             options,
             Options {
                 scale: 1.5,
-                preset: Some("paper".to_owned()),
+                preset: Some("dark-gray".to_owned()),
                 profile: Some(PathBuf::from("p")),
             }
         );
