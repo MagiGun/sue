@@ -1899,6 +1899,32 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_glb_human_imports_as_a_figure_to_pose() {
+        // kurohe's own model (CC0, see assets/models/LICENSE.md): a
+        // skinned body from Blender, its bones named as Blender names
+        // them.
+        let bytes = include_bytes!("../assets/models/human.glb").to_vec();
+        let model = import(bytes, "Human", "glb", &|_| None).unwrap();
+        assert!(figure::is_figure(&model));
+        let body = figure::Body::of(&model);
+        let joints = body.joints().len();
+        assert!(joints > 40, "{joints} joints");
+        let rest = figure::Pose::of(&model);
+        let before = figure::surface(&rest, &body).positions;
+        assert!(before.len() > 100, "{} points", before.len());
+        // Turning every joint moves the surface.
+        let turned = figure::Pose(vec![[0.0, 0.0, 30.0]; joints]);
+        let after = figure::surface(&turned, &body).positions;
+        assert_eq!(after.len(), before.len());
+        assert!(
+            before
+                .iter()
+                .zip(&after)
+                .any(|(a, b)| (a[0] - b[0]).abs() > 1e-3)
+        );
+    }
+
+    #[test]
     fn models_of_many_bones_pose_and_too_many_are_refused_with_a_reason() {
         // More bones than one byte numbers: the last one still carries
         // its point.

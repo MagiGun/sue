@@ -11,22 +11,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Transforming a selection or a layer (Scale/Rotate, Free Transform,
-  Mesh Transformation, the Move tool) no longer lags on big pictures:
-  while a handle is dragged the piece is drawn straight through the box,
-  and it is laid into the layer once when the handle is let go. On a
-  4000 by 3000 picture a drag frame went from about 390 ms to about
-  3 ms. Reported by kurohe in #13.
-- A transform whose corner is dragged past another (Free Transform,
-  Distort, Ctrl on a corner) no longer draws a mirrored copy of the
-  piece beside it, and a transformed piece's edge fades over a pixel
-  instead of being cut off.
-- In Sue Paint `Ctrl+C`, `Ctrl+X` and `Ctrl+V` work from the keyboard
-  again on the desktop (they reached only text fields), and what Copy
-  and Cut take also goes on the system clipboard as a picture, to paste
-  in other programs.
+- A posable human body model by kurohe, `human.glb` (CC0), ships with
+  Sue's sources; File, Import, 3D Data brings it in as a drawing
+  figure.
 
 ### Changed
 
@@ -45,6 +34,23 @@ follow [Semantic Versioning](https://semver.org/).
   keeps the Interface; Studios, Tools and New are gone from it.
 - The window's title ends in "Sue" instead of "Sue Paint". Menus, Settings
   and the guides say Sue START where they said the Hub.
+
+### Fixed
+
+- Transforming a selection or a layer (Scale/Rotate, Free Transform,
+  Mesh Transformation, the Move tool) no longer lags on big pictures:
+  while a handle is dragged the piece is drawn straight through the box,
+  and it is laid into the layer once when the handle is let go. On a
+  4000 by 3000 picture a drag frame went from about 390 ms to about
+  3 ms. Reported by kurohe in #13.
+- A transform whose corner is dragged past another (Free Transform,
+  Distort, Ctrl on a corner) no longer draws a mirrored copy of the
+  piece beside it, and a transformed piece's edge fades over a pixel
+  instead of being cut off.
+- In Sue Paint `Ctrl+C`, `Ctrl+X` and `Ctrl+V` work from the keyboard
+  again on the desktop (they reached only text fields), and what Copy
+  and Cut take also goes on the system clipboard as a picture, to paste
+  in other programs.
 
 ### Removed
 
