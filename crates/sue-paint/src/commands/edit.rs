@@ -79,12 +79,14 @@ fn redo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn cut(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.copy(cx) {
+        paint.publish_clipboard();
         paint.run_clear(cx, false, &tr!("cut"));
     }
 }
 
 fn copy(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.copy(cx) {
+        paint.publish_clipboard();
         cx.notify(tr!("copied"));
     }
 }

@@ -23,6 +23,10 @@ follow [Semantic Versioning](https://semver.org/).
   Distort, Ctrl on a corner) no longer draws a mirrored copy of the
   piece beside it, and a transformed piece's edge fades over a pixel
   instead of being cut off.
+- In Sue Paint `Ctrl+C`, `Ctrl+X` and `Ctrl+V` work from the keyboard
+  again on the desktop (they reached only text fields), and what Copy
+  and Cut take also goes on the system clipboard as a picture, to paste
+  in other programs.
 
 ### Changed
 

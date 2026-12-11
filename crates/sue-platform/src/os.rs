@@ -32,6 +32,58 @@ pub fn copy_text(text: &str) -> Result<(), String> {
     }
 }
 
+/// Puts a picture (`width` by `height` pixels of RGBA, 8 bits each,
+/// alpha not premultiplied) on the system clipboard, for another program
+/// to paste: a web page, a chat, another editor. The work is done on a
+/// thread of its own, so a big picture never holds up a frame; a
+/// clipboard that cannot be reached loses nothing but that.
+pub fn copy_image(width: u32, height: u32, rgba: Vec<u8>) {
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    {
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || rgba.len() != w * h * 4 {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("sue-copy-image".to_owned())
+            .spawn(move || {
+                let Ok(mut clipboard) = arboard::Clipboard::new() else {
+                    return;
+                };
+                let image = arboard::ImageData {
+                    width: w,
+                    height: h,
+                    bytes: std::borrow::Cow::Owned(rgba),
+                };
+                if clipboard.set_image(image).is_ok() {
+                    hold_clipboard(clipboard);
+                }
+            });
+    }
+    #[cfg(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))]
+    {
+        let _ = (width, height, rgba);
+    }
+}
+
+/// On X11 and Wayland the program that copied is the one that hands the
+/// data over when another program pastes, so the clipboard is kept for
+/// as long as the app runs (or until the next copy).
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
+))]
+fn hold_clipboard(clipboard: arboard::Clipboard) {
+    static HELD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+    if let Ok(mut held) = HELD.lock() {
+        *held = Some(clipboard);
+    }
+}
+
+/// Windows and macOS keep what was copied themselves.
+#[cfg(any(windows, target_os = "macos"))]
+fn hold_clipboard(_: arboard::Clipboard) {}
+
 /// The text on the system clipboard, if there is any: for a Paste button
 /// (keyboard shortcuts paste through egui on their own). `None` in the
 /// browser, which hands the clipboard over only in its own paste event.
