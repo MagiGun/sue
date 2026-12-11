@@ -48,6 +48,26 @@ impl Shell {
             .unwrap_or_default()
     }
 
+    /// Runs `command` the way the open page's own menu does; with no page
+    /// that has it, the engine runs it (the project is saved or opened).
+    fn page_or_engine(&mut self, io: &mut ShellIo<'_>, now: Instant, command: &str) {
+        let handled = match self.page.clone() {
+            Some(page) => {
+                let view = self.view(now, 0.0);
+                let theme = self.theme.clone();
+                let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &page));
+                let (applets, mut cx) = split(io, &theme, view);
+                applets
+                    .get_mut(&page)
+                    .is_some_and(|applet| applet.command(command, &mut cx))
+            }
+            None => false,
+        };
+        if !handled {
+            io.requests.push(ShellRequest::Command(command.to_owned()));
+        }
+    }
+
     pub(super) fn global_keys(&mut self, ctx: &egui::Context, io: &mut ShellIo<'_>, now: Instant) {
         if io.applets.captures_keys() {
             return;
@@ -79,43 +99,12 @@ impl Shell {
             self.handle(ShellRequest::OpenSettings(None), io, now);
         }
         if open {
-            // The page opens files its own way first.
-            let handled = match self.page.clone() {
-                Some(page) => {
-                    let view = self.view(now, 0.0);
-                    let theme = self.theme.clone();
-                    let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &page));
-                    let (applets, mut cx) = split(io, &theme, view);
-                    applets
-                        .get_mut(&page)
-                        .is_some_and(|applet| applet.command("file.open", &mut cx))
-                }
-                None => false,
-            };
-            if !handled {
-                io.requests
-                    .push(ShellRequest::Command("file.open".to_owned()));
-            }
+            self.page_or_engine(io, now, "file.open");
         }
         if save {
-            // The page saves its own way first (Sue Paint writes the
-            // picture's .clip); else the project is saved.
-            let handled = match self.page.clone() {
-                Some(page) => {
-                    let view = self.view(now, 0.0);
-                    let theme = self.theme.clone();
-                    let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &page));
-                    let (applets, mut cx) = split(io, &theme, view);
-                    applets
-                        .get_mut(&page)
-                        .is_some_and(|applet| applet.command("file.save", &mut cx))
-                }
-                None => false,
-            };
-            if !handled {
-                io.requests
-                    .push(ShellRequest::Command("file.save".to_owned()));
-            }
+            // Sue Paint writes the picture's .clip; else the project is
+            // saved.
+            self.page_or_engine(io, now, "file.save");
         }
         if quit {
             io.requests

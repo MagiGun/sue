@@ -613,6 +613,28 @@ pub struct PaletteEntry {
     pub hint: String,
 }
 
+/// The one place that steps the undo history: the words being typed are
+/// kept first, then the last change is undone (or, with `redo`, redone).
+/// The menus, the shell's keys, the command palette and every studio's
+/// Undo and Redo go through here, so they cannot drift apart. Returns
+/// `false` when there was nothing to undo (or redo).
+///
+/// # Errors
+/// If the change could not be undone.
+pub fn step_history(
+    typing: &mut Typing,
+    history: &mut UndoStack<World>,
+    world: &mut World,
+    redo: bool,
+) -> Result<bool, TxnError> {
+    typing.flush(history);
+    if redo {
+        history.redo(world)
+    } else {
+        history.undo(world)
+    }
+}
+
 /// Everything an applet may touch during a call.
 pub struct AppletContext<'a> {
     /// The arena and the live rice.
@@ -680,12 +702,7 @@ impl AppletContext<'_> {
     /// # Errors
     /// If the change could not be undone.
     pub fn undo(&mut self, redo: bool) -> Result<bool, TxnError> {
-        self.typing.flush(self.history);
-        if redo {
-            self.history.redo(self.world)
-        } else {
-            self.history.undo(self.world)
-        }
+        step_history(self.typing, self.history, self.world, redo)
     }
 
     /// Records `txn`, whose effect already happened in place (a finished
