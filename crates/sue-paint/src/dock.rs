@@ -2223,5 +2223,4 @@ mod tests {
         dock = Dock::default();
         assert_eq!(dock, Palette::default_layout());
     }
-
 }
