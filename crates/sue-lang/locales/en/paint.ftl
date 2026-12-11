@@ -477,16 +477,8 @@ new-versions-are-published-as-releases = New versions are published as releases,
 sue-never-downloads-installs-anything-itself = Sue never downloads or installs anything by itself.
 flip-canvas-and-fit = Flip Canvas and Fit
 rotate-canvas-right = Rotate Canvas Right
-panels = panels { $bits }
 sue-paint-has-no-data-folder = Sue Paint has no data folder
-hide = 
-    hide { $command }
-
-add-3 = 
-    add { $command }
-
 cannot-keep-the-palettes-settings = Cannot keep the palettes' settings: { $error }
-menus = menus { $value }
 record = Record
 auto-action = Auto Action { $value }
 recording-run-commands-menus = Recording: run commands from the menus
@@ -2491,8 +2483,6 @@ change-playback-settings = Playback Settings
 set-output-frame = Output Frame
 clip-folders-too-deep = The file's folders are nested too deep to open
 clip-layer-too-big = A layer of the file is too big to open
-clip-report-own-copy = opened from the copy of the Sue project it carries
-clip-report-stale-copy = the copy of the Sue project inside does not match the layers (they were changed after Sue saved it), so it opened from the layers
 clip-report-exact = { $count ->
     [one] 1 layer converted exactly
    *[other] { $count } layers converted exactly

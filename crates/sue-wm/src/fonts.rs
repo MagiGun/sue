@@ -32,20 +32,8 @@ pub const SANS: &str = "Ubuntu Light";
 /// The bundled monospace family.
 pub const MONO: &str = "Hack";
 
-/// The names the bundled families had before, as documents saved them.
-const LEGACY: [(&str, &str); 2] = [("Sue Sans", SANS), ("Sue Mono", MONO)];
-
 /// How many faces the font menus keep loaded for their previews.
 const PREVIEW_FACES: usize = 48;
-
-/// `name`, or the bundled family an older name stands for.
-#[must_use]
-pub fn canonical(name: &str) -> &str {
-    LEGACY
-        .iter()
-        .find(|(old, _)| name.eq_ignore_ascii_case(old))
-        .map_or(name, |(_, new)| new)
-}
 
 /// One face of an installed font file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,7 +252,6 @@ pub fn resolve(ctx: &egui::Context, name: &str, bold: bool, italic: bool) -> Res
         fake_bold: bold,
         fake_italic: italic,
     };
-    let name = canonical(name);
     if name.eq_ignore_ascii_case(MONO) {
         return bundled(FontFamily::Monospace);
     }
@@ -327,7 +314,6 @@ pub fn face_bytes(name: &str, bold: bool, italic: bool) -> Option<(Arc<Vec<u8>>,
         let data = definitions.font_data.get(font)?;
         Some((Arc::new((*data.font).as_ref().to_vec()), data.index))
     };
-    let name = canonical(name);
     if name.eq_ignore_ascii_case(MONO) {
         return bundled("Hack");
     }
@@ -395,7 +381,6 @@ fn definitions_of(library: &Library) -> FontDefinitions {
 /// The key a family's regular face is installed under, with the face, or
 /// `None` for the bundled families and unknown names.
 fn regular_key(name: &str) -> Option<(String, FontFace)> {
-    let name = canonical(name);
     if name.eq_ignore_ascii_case(SANS) || name.eq_ignore_ascii_case(MONO) {
         return None;
     }
@@ -450,7 +435,6 @@ pub fn preview(ctx: &egui::Context, names: &[String]) {
 /// [`preview`] loaded it, else the interface font.
 #[must_use]
 pub fn preview_family(ctx: &egui::Context, name: &str) -> FontFamily {
-    let name = canonical(name);
     if name.eq_ignore_ascii_case(MONO) {
         return FontFamily::Monospace;
     }
@@ -487,7 +471,6 @@ pub fn list_ui(ui: &mut egui::Ui, selected: &str, filter: &str) -> Option<String
         .into_iter()
         .filter(|name| needle.is_empty() || name.to_lowercase().contains(&needle))
         .collect();
-    let selected = canonical(selected);
     // The body size egui was given is the theme's body step.
     let size = ui.style().text_styles[&egui::TextStyle::Body].size * LIST_NAME_SCALE;
     let row = crate::ui::Density::of(ui).row().max(size * 1.6);
@@ -833,23 +816,6 @@ mod tests {
         );
         assert!(face_bytes(SANS, false, false).is_some_and(|(bytes, _)| bytes.len() > 1000));
         assert_eq!(&families()[..2], &[SANS.to_owned(), MONO.to_owned()]);
-    }
-
-    #[test]
-    fn older_names_of_the_bundled_families_still_resolve() {
-        let ctx = egui::Context::default();
-        assert_eq!(canonical("Sue Sans"), SANS);
-        assert_eq!(canonical("sue mono"), MONO);
-        assert_eq!(canonical("Georgia"), "Georgia");
-        assert_eq!(
-            resolve(&ctx, "Sue Mono", false, false).family,
-            FontFamily::Monospace
-        );
-        assert_eq!(
-            face_bytes("Sue Sans", false, false),
-            face_bytes(SANS, false, false)
-        );
-        assert!(!families().iter().any(|name| name.starts_with("Sue ")));
     }
 
     #[test]

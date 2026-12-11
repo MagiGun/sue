@@ -22,8 +22,8 @@
 //!
 //! The sets live in `auto_actions.txt` in Sue Paint's data folder, in the
 //! format `docs/paint-auto-action-files.md` describes; an exported set is
-//! the same format in a `.sueactions` file. A file of Sue Paint 0.0.75
-//! (sections of command names) still reads, as one set.
+//! the same format in a `.sueactions` file. A file without the header
+//! is not read.
 
 use egui::{Rect, Ui, pos2, vec2};
 use sue_wm::icons::Icon;
@@ -302,8 +302,7 @@ fn read_line(action: &mut AutoAction, line: &str) {
 }
 
 impl AutoActions {
-    /// The actions of an Auto Action file's first set, or of a file of
-    /// Sue Paint 0.0.75 (sections of command names).
+    /// The actions of an Auto Action file's first set.
     #[cfg(test)]
     #[must_use]
     pub fn parse(text: &str) -> Vec<AutoAction> {
@@ -315,28 +314,14 @@ impl AutoActions {
             .unwrap_or_default()
     }
 
-    /// Every set of an Auto Action file, and which one was in use; a file
-    /// of 0.0.75 is one set of Sue Paint's name.
+    /// Every set of an Auto Action file, and which one was in use; none
+    /// when the text is not such a file.
     #[must_use]
     pub fn read_sets(text: &str) -> (Vec<ActionSet>, usize) {
         let mut sets: Vec<ActionSet> = Vec::new();
         let mut in_use = 0;
-        let new = text.lines().next().map(str::trim) == Some(HEADER);
-        if !new {
-            let actions = crate::extras::sections(text)
-                .into_iter()
-                .map(|(name, steps)| AutoAction {
-                    id: slug(&name),
-                    name,
-                    steps,
-                    ..AutoAction::default()
-                })
-                .collect();
-            sets.push(ActionSet {
-                name: tr!("auto-set-sue-paint"),
-                actions,
-            });
-            return (Self::unique(sets), 0);
+        if text.lines().next().map(str::trim) != Some(HEADER) {
+            return (sets, 0);
         }
         for line in text.lines().skip(1) {
             let line = line.trim_end();
@@ -1270,15 +1255,9 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_0_0_75_reads_as_one_set() {
-        let _english = sue_lang::scope(sue_lang::ENGLISH);
-        let text =
-            "[Flip Canvas and Fit]\ncanvas.flip_h\nview.fit\n[Fit]\nview.fit\n[Fit]\nview.fit\n";
-        let (sets, in_use) = AutoActions::read_sets(text);
-        assert_eq!((sets.len(), in_use), (1, 0));
-        let ids: Vec<&str> = sets[0].actions.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["flip-canvas-and-fit", "fit", "fit-2"]);
-        assert_eq!(sets[0].actions[0].steps, ["canvas.flip_h", "view.fit"]);
+    fn a_file_without_the_header_is_not_read() {
+        let text = "[Fit]\nview.fit\n";
+        assert_eq!(AutoActions::read_sets(text), (Vec::new(), 0));
     }
 
     #[test]

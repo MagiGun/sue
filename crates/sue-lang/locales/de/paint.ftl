@@ -437,15 +437,9 @@ new-versions-are-published-as-releases = Neue Versionen erscheinen für Windows,
 sue-never-downloads-installs-anything-itself = Sue lädt oder installiert nichts selbstständig.
 flip-canvas-and-fit = Leinwand spiegeln und einpassen
 rotate-canvas-right = Leinwand nach rechts drehen
-panels = Panels { $bits }
 sue-paint-has-no-data-folder = Sue Paint hat keinen Datenordner
  sue-paint-has-no-data-folder = Sue Paint hat keinen Datenordner
-hide = 
-    { $command } ausblenden
-add-3 = 
-    { $command } hinzufügen
 cannot-keep-the-palettes-settings = Paletteneinstellungen konnten nicht gespeichert werden: { $error }
-menus = Menüs { $value }
 record = Aufzeichnen
 auto-action = Auto-Aktion { $value }
 recording-run-commands-menus = Aufzeichnung: Menübefehle ausführen

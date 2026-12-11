@@ -1284,32 +1284,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_clip_from_0_0_75_reads_and_writes_without_loss() {
-        let golden = include_bytes!("../../tests/golden/picture.clip");
-        let doc = read(golden).unwrap();
-        assert!(doc.sue.is_some());
-        let again = write(&doc).unwrap();
-        assert_eq!(read(&again).unwrap(), doc);
-        assert_eq!(write(&read(&again).unwrap()).unwrap(), again);
-        assert_eq!(decode_clip(&again).unwrap(), decode_clip(golden).unwrap());
-        // Nothing was unknown in a file Sue wrote.
-        assert!(doc.foreign.rows.is_empty() && doc.foreign.chunks.is_empty());
-        assert!(doc.foreign.external.is_empty());
-        let kept: Vec<&str> = doc.foreign.tables.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(
-            kept,
-            [
-                "Project",
-                "CanvasItemBank",
-                "AnimationCutBank",
-                "LayerCompManager",
-                "LayerThumbnail",
-                "ExternalTableAndColumnName"
-            ]
-        );
-    }
-
     /// Reads `bytes`, and when that answers a document, writes it and
     /// decodes every bitmap of small size: none of it may panic.
     fn survives(bytes: &[u8]) {

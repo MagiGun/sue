@@ -54,9 +54,8 @@ My inks<TAB>#14141c #781e28/Wine%20red - - -
   line breaks are written so; its spaces stay as they are.
 - The order of the lines is the order of the sets in the palette.
 
-Version 1 (Sue 0.0.75) had the header `# sue paint color sets 1`, no
-names and no empty cells; Sue still reads it and writes version 2 the
-next time a set changes.
+A file with another header is not read; Sue Paint starts with its
+built-in sets instead.
 
 ## Sharing a set: GIMP palettes
 

@@ -473,16 +473,8 @@ new-versions-are-published-as-releases = Las nuevas versiones se publican como l
 sue-never-downloads-installs-anything-itself = Sue nunca descarga ni instala nada por su cuenta.
 flip-canvas-and-fit = Voltear lienzo y ajustar
 rotate-canvas-right = Girar lienzo a la derecha
-panels = paneles { $bits }
 sue-paint-has-no-data-folder = Sue Paint no tiene carpeta de datos
-hide =
-    ocultar { $command }
-
-add-3 =
-    añadir { $command }
-
 cannot-keep-the-palettes-settings = No se pueden conservar los ajustes de las paletas: { $error }
-menus = menús { $value }
 record = Grabar
 auto-action = Acción automática { $value }
 recording-run-commands-menus = Grabando: ejecute comandos desde los menús

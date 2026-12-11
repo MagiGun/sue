@@ -38,6 +38,11 @@ follow [Semantic Versioning](https://semver.org/).
 - Sue Writer and Sue VE are disabled for now: they show up nowhere in Sue
   (no menu, Settings page, command, key or file type) until they are
   folded into Sue as layouts of their own.
+- Reading files of older Sue versions. Settings of an older format are set
+  aside and the defaults used; older color sets, Auto Actions, command
+  bars, workspaces in other languages, layer comps and timelines are not
+  read; a `.clip` always opens from its layers. The settings migrations,
+  the copy for older Sue and the golden test files of 0.0.75 are gone.
 
 ## [0.0.83] - 2026-11-18
 

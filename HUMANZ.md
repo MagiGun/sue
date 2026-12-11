@@ -278,8 +278,9 @@ work for any type. `components_equal` compares two components by encoding.
 
 Compatibility follows from three rules:
 
-1. **Decode every old version.** `decode` receives the stored version and MUST
-   read every version up to `VERSION` (a test per old version).
+1. **Only the current version.** `decode` receives the stored version; a
+   version older than `VERSION` is refused with an error that says it is
+   from an older Sue. Sue does not convert files of older versions.
 2. **Never lose the unknown.** A type that is not registered, or a version newer
    than this build knows, decodes as an `OpaqueComponent` holding the bytes, and
    encodes back byte for byte. A document made by a Sue with more features
@@ -537,14 +538,8 @@ for lossless JPEG XL at less than half the speed. Save writes level 3
 reader reads every level. Tiles are encoded, and decoded, on as many
 threads as the machine has, and the bytes do not depend on how many.
 
-A document without rasters is written as `ARNA` version 1, byte for byte
-as 0.0.75 wrote it. Sue 0.0.75 refuses an `ARNA` of version 2 as "saved by
-a newer Sue", a clear failure and not a corruption.
-`SueFile::copy_for_older_sue` writes the copy an older Sue opens: `ARNA`
-version 1, every raster inline, no `PIXL`, the other chunks as they are,
-and it names what it had to leave out (today: components a later Sue wrote
-that this build keeps without reading). For the golden files of 0.0.75 the
-copy is their arena byte for byte.
+A document without rasters is written as `ARNA` version 1 (every raster
+inline, no `PIXL`). There is no copy for older Sue.
 
 Rule 3 for blobs: when the file being saved was read with a store, and it
 holds a chunk this build does not know or an entity holding an unread
@@ -2084,11 +2079,8 @@ start; registered workspaces are the same lines by name in
 `default_workspace.txt`, which Reset to Default
 (`window.workspace.reset`) goes back to (and Sue Paint starts with when
 no layout was kept). The lines are a file format written with `format!`,
-never through the language database (`docs/paint-workspace-files.md`);
-lines 0.0.75 wrote in another language are read through `OLD_WORDS` in
-`extras.rs` and written again in English, and `SuePaint::read_layout`
-puts the palettes that were inner tabs then back as tabs of the same
-palettes. A tablet layout keeps the desktop's aside and gives it back.
+never through the language database (`docs/paint-workspace-files.md`).
+A tablet layout keeps the desktop's aside and gives it back.
 
 **Timeline navigation** (`anim_ui::TimelineView`): the Timeline keeps its
 zoom (points per frame, 4 to 60), the frame at its left edge (fractional
@@ -2981,10 +2973,9 @@ still matches, so a layer not changed in Sue round-trips exactly, across
 a save and reopen of the `.sue` too (revisions are not saved, a hash
 is); a changed layer is written from the model and loses only its own
 kept data. Both directions fill a `Report` (exact, approximated, kept,
-flattened, left out) that the status bar says in one line. The hidden
-`SueProject` copy is no longer written; one written by Sue 0.0.75 opens
-only while `psd_io::to_psd` of it draws the same layers as the file (that
-copy left masks out, so a masked picture opens from its layers). Save in
+flattened, left out) that the status bar says in one line. A `.clip`
+always opens from its layers; a hidden `SueProject` copy is neither
+written nor read. Save in
 Sue Paint (`studio/saving.rs`) writes the project unless the canvas was
 opened from a `.clip` (asks once: export back or a project beside it) or
 from a flat picture Sue writes (writes it back, asks once before merging
@@ -3356,7 +3347,7 @@ where one with the same key replaces Sue's and `.docx`, `.dotx`, `.odt`,
 through the importers. `project::create(&Template, ...)` makes the project
 as one undo step and records its key (`sue_writer.template`);
 `Template::from_project` and `to_text` write a project back as a template
-(File, Save as Template), and the tests check that a project saved and made
+and the tests check that a project saved and made
 again comes out the same. Projects made before keep every property they
 had, and the old keys (`novel`, `blank`, ...) still name templates, so
 nothing about opening them changed.
@@ -3608,7 +3599,7 @@ edit made in a text editor while Sue runs is overwritten by the next change made
 in Settings; Reload from Disk applies the file's differences as one undoable
 step first.
 
-### 4.4 Registration and migration
+### 4.4 Registration and format
 
 Subsystems and applets declare their riceables as `RiceDeclaration { path,
 default, description }`. `RiceSchema::register` inserts a missing key, or keeps the
@@ -3618,29 +3609,12 @@ declares the window manager's constants and `shell_declarations` the shell's.
 Tests check that the shipped `default.suerice` matches the declarations key for
 key, description included, and that it holds no undeclared key.
 
-**Format and migration.** The shipped file declares its format in its header
-(`# sue-rice format 7`). Each released default is frozen in `rice/history/`
-(`v1` to `v6`). At boot, `migrate` brings an older file up to date: a value
-still equal to the old default takes the new default (so the purple and gold
-palette of format 1 and the blue `#3b82f6` accent of format 2 become the
-monochrome palette), a value the user changed is carried over when its key
-still exists and the value passes the new checks, and the rest is reported. A
-key that moved is carried to its new name: format 5 turned the boot mode into
-the pin, so `launchpad.boot_mode` set to a studio becomes
-`launchpad.pinned`, while `hub` and `canvas` mean no pin; the keys of the
-canvas, the drawers, the File Manager, Notes and the Player are gone. Any color
-that is not a gray is reset to its default even in a current file (`purged`),
-so a tinted color never survives a start. The old file is kept as
-`default.suerice.v<format>.bak`. A file that does not parse is moved to
-`default.suerice.broken` and the defaults are used, so a typo never stops Sue
-from starting.
-
-**Format 7.** The shipped file is format 7 since 0.0.8, and the default of
-0.0.75 is frozen as `rice/history/v6.suerice` (a test holds that every earlier
-format has its frozen file). The bump is made once for the whole release:
-every default that changes in 0.0.8 rides on it. A file that is already format
-7 is never migrated again, so a build made between two such changes is tried
-with a fresh `SUE_HOME`, or with a copy of a 0.0.75 settings folder.
+**Format.** The shipped file declares its format in its header
+(`# sue-rice format 8`). Sue reads only this format: at boot a file of an
+older format (`sue_rice::check_format`), or one that does not parse, is
+moved to `default.suerice.broken` and the defaults are used, so neither
+stops Sue from starting. There are no migrations and no frozen old
+defaults.
 
 ---
 
@@ -3973,7 +3947,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.6 A bold typeface for documents | Planned; the bundled fonts have no bold weight, so bold spans show in full white with wider spacing | `bins/sue/src/document.rs` |
 | §4 Rice parser, GUI descriptors, write-back, profiles | **Implemented** | `sue-rice` |
 | §4.3 Settings window: categories, filter, segmented, slider, switch, color and keycap controls, presets, undoable edits, atomic persistence | **Implemented** (the file is read at boot and by Reload from Disk; watching it for outside edits is planned) | `bins/sue/src/settings.rs`, `runtime.rs`, `engine.rs` |
-| §4.4 Rice format marker, migration from formats 1 and 2, tinted colors reset | **Implemented**, with a backup of the old file | `sue-rice/src/migrate.rs`, `bins/sue/src/engine.rs` |
+| §4.4 Rice format marker; an older format is set aside | **Implemented** | `sue-rice/src/format.rs`, `bins/sue/src/engine.rs` |
 | §5 Hashes, Ed25519, resolver, generations, atomic pointer | **Implemented** | `sue-pkg` |
 | §5.5 Sue's own updates from GitHub releases | **Implemented**: checked against the real release and run end to end on Windows; macOS, Linux and Android hand-overs are built and unit tested, not yet run on those systems | `sue-platform/src/update.rs`, `bins/sue/src/update.rs` |
 | §5 Package download, binary deltas, WASM plugin loading | Planned (the signature policy is riced and shown; nothing installs packages yet) | n/a |

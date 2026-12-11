@@ -3,18 +3,13 @@
 //!
 //! A mask is an entity of class [`MASK_CLASS`] related to its layer by
 //! [`MASK`]. Its raster is `Gray8`, whose value is the cover: what Sue
-//! makes and paints. Masks of 0.0.75 and of the first 0.0.8 builds are
-//! `Rgba8`, whose alpha is the cover; they become `Gray8` as their file
-//! is read ([`migrate_masks`], run on the decoded document before it is
-//! the world's, so it bumps no revision and leaves nothing unsaved), and
-//! every reader goes through
-//! [`cover`], so both show the same until then.
+//! makes and paints. Every reader goes through [`cover`].
 //!
 //! Where a mask sits: while it is linked to its layer ([`MASK_LINKED`],
 //! the default) its own `layer.x` and `layer.y` are relative to the
 //! layer's, so it moves with the layer; unlinked they are picture pixels,
 //! so the layer moves under it. A mask without them sits where its layer
-//! does, as every mask of 0.0.75 did.
+//! does.
 
 use sue_core::txn::{DespawnEntity, SetProperty, SpawnEntity};
 use sue_core::{Arena, Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
@@ -194,51 +189,6 @@ pub fn set_mask_linked(arena: &Arena, layer: EntityId, linked: bool) -> Option<E
     )
 }
 
-/// Turns every `Rgba8` layer mask in `arena` (0.0.75's, and the first
-/// 0.0.8 builds') into the `Gray8` mask Sue makes, its alpha becoming the
-/// value, so each pixel covers as it did. A migration on load: it puts
-/// nothing on the undo stack, and a picture whose masks it turned looks
-/// and saves as before. Answers how many masks it turned; a second run
-/// turns none.
-pub fn migrate_masks(arena: &mut Arena) -> usize {
-    let old: Vec<EntityId> = arena
-        .iter()
-        .filter(|(_, entity)| entity.class() == MASK_CLASS)
-        .filter(|(_, entity)| {
-            entity
-                .component(sue_core::ComponentKind::RasterTile2D)
-                .and_then(sue_core::ComponentData::as_raster)
-                .is_some_and(|tile| tile.format() == PixelFormat::Rgba8 && tile.bytes().is_some())
-        })
-        .map(|(_, entity)| entity.id())
-        .collect();
-    let mut turned = 0;
-    for id in old {
-        let Some(gray) = raster(arena, id).and_then(gray_of) else {
-            continue;
-        };
-        if let Ok(entity) = arena.get_by_id_mut(id)
-            && let Some(data) = entity.component_mut(sue_core::ComponentKind::RasterTile2D)
-        {
-            *data = sue_core::ComponentData::RasterTile2D(gray);
-            turned += 1;
-        }
-    }
-    turned
-}
-
-/// The `Gray8` raster whose values are `tile`'s alpha (an `Rgba8` mask).
-fn gray_of(tile: &RasterTile2D) -> Option<RasterTile2D> {
-    let bytes = tile.bytes()?;
-    let values = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|pixel| pixel[3])
-        .collect();
-    RasterTile2D::from_bytes(tile.width(), tile.height(), PixelFormat::Gray8, values).ok()
-}
-
 /// The edit that takes `layer`'s mask away (undo brings it back).
 #[must_use]
 pub fn delete_mask(arena: &Arena, layer: EntityId) -> Option<Edit> {
@@ -328,33 +278,5 @@ mod tests {
         assert_eq!(shown(&arena, picture), vec![255, 128, 0, 255]);
         history.undo(&mut arena).unwrap();
         assert_eq!(mask_of(&arena, layer), None, "undo takes it away");
-    }
-
-    /// An `Rgba8` mask as 0.0.75 wrote it (color white, alpha the cover)
-    /// becomes `Gray8` and shows the same; the undo stack is untouched and
-    /// a second run changes nothing.
-    #[test]
-    fn old_rgba_masks_turn_gray_and_show_the_same() {
-        let (mut arena, history, picture, layer) = white_picture();
-        let covers = [255_u8, 200, 77, 0];
-        let pixels = covers.iter().flat_map(|&a| [255, 255, 255, a]).collect();
-        let old = Entity::new(
-            "Mask",
-            RasterTile2D::from_bytes(4, 1, PixelFormat::Rgba8, pixels).unwrap(),
-        )
-        .with_class(MASK_CLASS);
-        let mask = old.id();
-        arena.insert(old);
-        arena.relate(Relation::new(layer, MASK, mask)).unwrap();
-        let before = shown(&arena, picture);
-        let steps = history.len();
-        assert_eq!(migrate_masks(&mut arena), 1);
-        let tile = raster(&arena, mask).unwrap();
-        assert_eq!(tile.format(), PixelFormat::Gray8);
-        assert_eq!(tile.bytes().unwrap(), &covers);
-        assert_eq!(shown(&arena, picture), before, "it shows as it did");
-        assert_eq!(history.len(), steps, "nothing on the undo stack");
-        assert_eq!(mask_of(&arena, layer), Some(mask), "the same entity");
-        assert_eq!(migrate_masks(&mut arena), 0, "a second run turns none");
     }
 }

@@ -1,8 +1,6 @@
 //! Each frame: the language, the layout for the device, the body, and
 //! keeping the canvases in step with the arena.
 
-use std::path::PathBuf;
-
 use egui::{Rect, Ui};
 use sue_core::txn::{Batch, SetProperty};
 use sue_core::{Arena, EntityId};
@@ -228,8 +226,6 @@ impl SuePaint {
             self.shown = true;
         }
         self.sync_docs(&cx.world.arena);
-        self.hub
-            .forget_old_cache(cx.catalog.folders.get("cache").map(PathBuf::as_path));
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);

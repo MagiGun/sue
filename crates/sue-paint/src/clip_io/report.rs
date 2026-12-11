@@ -71,11 +71,6 @@ pub struct Report {
     /// converted (the timeline, the layer comps, the rulers), named in
     /// words people read.
     pub parts: Vec<Line>,
-    /// The file carried a copy of Sue's own project, but its layers were
-    /// changed after Sue wrote it, so it opened from its layers.
-    pub stale_copy: bool,
-    /// The file opened from the copy of Sue's own project it carried.
-    pub own_copy: bool,
     /// What the file held beyond its layers had to be left behind (the
     /// canvas changed size).
     pub canvas_dropped: bool,
@@ -96,8 +91,7 @@ impl Report {
     /// Whether every layer came out exactly.
     #[must_use]
     pub fn exact(&self) -> bool {
-        !self.stale_copy
-            && !self.canvas_dropped
+        !self.canvas_dropped
             && self
                 .lines
                 .iter()
@@ -108,13 +102,7 @@ impl Report {
     /// The report in one line of the language in use.
     #[must_use]
     pub fn summary(&self) -> String {
-        if self.own_copy {
-            return tr!("clip-report-own-copy");
-        }
         let mut parts = Vec::new();
-        if self.stale_copy {
-            parts.push(tr!("clip-report-stale-copy"));
-        }
         let exact = self
             .lines
             .iter()
@@ -233,19 +221,7 @@ mod tests {
             "2 layers converted exactly; approximated: Gray; \
              kept as Clip Studio data: Tone"
         );
-        report.lines = ["A", "B", "C", "D", "E"]
-            .iter()
-            .map(|name| line(name, Outcome::LeftOut))
-            .collect();
-        report.stale_copy = true;
-        assert_eq!(
-            report.summary(),
-            "the copy of the Sue project inside does not match the layers \
-             (they were changed after Sue saved it), so it opened from the \
-             layers; left out: A, B, C and 2 more"
-        );
         report.lines = vec![line("Only", Outcome::Exact)];
-        report.stale_copy = false;
         assert!(report.exact());
         assert_eq!(report.summary(), "1 layer converted exactly");
         report.lines = vec![

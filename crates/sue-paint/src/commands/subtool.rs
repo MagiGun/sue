@@ -7,8 +7,7 @@
 //! space and no `=` ([`command_name`]). Its keys live where every command
 //! without a default chord keeps them, the studio's sparse keys setting
 //! (`sue_wm::shortcuts::SparseKeys`), so Settings binds them like any
-//! other command, a sub tool someone made by hand included, and a sub tool
-//! renamed by Sue Paint is still found by its old name.
+//! other command, a sub tool someone made by hand included.
 //!
 //! Picking a sub tool changes no document, so the family has no undo
 //! pair. Auto Actions may record it. The family itself is hidden from
@@ -20,7 +19,7 @@ use sue_wm::shortcuts::SparseKeys;
 use sue_wm::{AppletContext, Call, Command, Flags};
 
 use crate::studio::{KEYS_SECTION, SuePaint};
-use crate::tools::{SubTool, Tool, Toolbox};
+use crate::tools::{Tool, Toolbox};
 
 /// The start of every sub tool's command name.
 pub(crate) const PREFIX: &str = "subtool.";
@@ -66,11 +65,9 @@ pub(crate) fn parse(arg: &str) -> Option<(Tool, String)> {
 }
 
 /// Where sub tool `name` of `tool` is in `toolbox`: its tool palette
-/// entry and its place there. A name Sue Paint has since changed is found
-/// by its old one too.
+/// entry and its place there.
 #[must_use]
 pub(crate) fn find(toolbox: &Toolbox, tool: Tool, name: &str) -> Option<(usize, usize)> {
-    let renamed = SubTool::renamed(name);
     toolbox
         .slots()
         .iter()
@@ -79,7 +76,7 @@ pub(crate) fn find(toolbox: &Toolbox, tool: Tool, name: &str) -> Option<(usize, 
             entry
                 .subs()
                 .iter()
-                .position(|sub| sub.tool == tool && (sub.name == name || sub.name == renamed))
+                .position(|sub| sub.tool == tool && sub.name == name)
                 .map(|index| (slot, index))
         })
 }

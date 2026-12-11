@@ -746,9 +746,7 @@ impl SuePaint {
     }
 
     /// Opens a Clip Studio file as a new canvas with its layers, or into
-    /// the current canvas. A file Sue 0.0.75 wrote comes back whole from
-    /// the Sue project it carries, while its layers still match it. Save
-    /// on the new canvas asks once where to go; the status bar says what
+    /// the current canvas. Save on the new canvas asks once where to go; the status bar says what
     /// became of layers that did not convert exactly.
     pub(super) fn open_clip(
         &mut self,
@@ -776,13 +774,8 @@ impl SuePaint {
             }
             return Ok(());
         }
-        let (opened, report) =
-            crate::clip_io::open(&cx.world.arena, bytes, name, &label).map_err(failed)?;
-        let (edit, picture) = match opened {
-            crate::clip_io::Opened::Copy(edit, picture) => (edit, picture),
-            crate::clip_io::Opened::Layers(edit, picture) => (Some(edit), picture),
-        };
-        if edit.is_none_or(|edit| Self::apply(cx, edit)) {
+        let (edit, picture, report) = crate::clip_io::open(bytes, name, &label).map_err(failed)?;
+        if Self::apply(cx, edit) {
             self.activate(&cx.world.arena, picture);
             self.saved_at.insert(picture, cx.history.cursor());
             self.opened_from(

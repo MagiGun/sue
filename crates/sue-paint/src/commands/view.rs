@@ -845,25 +845,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_view_group_keeps_every_name_of_the_ledger() {
-        // The names 0.0.75 saved (shortcut settings, Auto Actions, touch
-        // keys) are each a command of this group still.
-        let ledger = include_str!("../../tests/golden/ledger/paint-commands.txt");
-        let names: Vec<&str> = ledger
-            .lines()
-            .map(str::trim)
-            .filter(|line| line.starts_with("view."))
-            .collect();
-        assert_eq!(names.len(), 35);
-        for name in names {
-            assert!(
-                COMMANDS.iter().any(|command| command.name == name),
-                "{name} left the View group"
-            );
-        }
-    }
-
     /// Runs `work` with Sue Paint and a context holding one picture of
     /// 200 by 100 with a symmetrical ruler, as the studio sees it.
     fn with_picture(work: impl FnOnce(&mut SuePaint, &mut AppletContext<'_>, EntityId)) {

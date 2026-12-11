@@ -444,21 +444,19 @@ fn encode_clip(out: &mut Writer, clip: &Clip) {
     out.nested(|out| ComponentType::encode(&clip.animation, out));
 }
 
-fn decode_clip(version: u32, input: &mut Reader<'_>) -> Result<Clip, CodecError> {
+fn decode_clip(input: &mut Reader<'_>) -> Result<Clip, CodecError> {
     let mut clip = Clip::new(read_id(input)?, Time::ZERO, Time::ZERO);
     clip.start = Time(input.varint_signed()?);
     clip.source_in = Time(input.varint_signed()?);
     clip.duration = Time(input.varint_signed()?);
     clip.speed = input.f64()?;
     clip.properties = Properties::decode(input)?;
-    if version >= 2 {
-        clip.id = input.varint()?;
-        clip.enabled = input.bool()?;
-        clip.link = input.varint()?;
-        let animation_version = input.u32()?;
-        let mut nested = input.nested()?;
-        clip.animation = Animation::decode(animation_version, &mut nested)?;
-    }
+    clip.id = input.varint()?;
+    clip.enabled = input.bool()?;
+    clip.link = input.varint()?;
+    let animation_version = input.u32()?;
+    let mut nested = input.nested()?;
+    clip.animation = Animation::decode(animation_version, &mut nested)?;
     Ok(clip)
 }
 
@@ -519,6 +517,11 @@ impl ComponentType for Sequence {
     }
 
     fn decode(version: u32, input: &mut Reader<'_>) -> Result<Self, CodecError> {
+        if version < Self::VERSION {
+            return Err(input.error(format!(
+                "a sequence of version {version} is from an older Sue"
+            )));
+        }
         let (numerator, denominator) = (input.u32()?, input.u32()?);
         if numerator == 0 || denominator == 0 {
             return Err(input.error("a rate must be positive"));
@@ -530,27 +533,23 @@ impl ComponentType for Sequence {
             track.locked = input.bool()?;
             track.properties = Properties::decode(input)?;
             for _ in 0..input.len(28)? {
-                track.insert(decode_clip(version, input)?);
+                track.insert(decode_clip(input)?);
             }
-            if version >= 2 {
-                for _ in 0..input.len(5)? {
-                    track.transitions.push(decode_transition(input)?);
-                }
+            for _ in 0..input.len(5)? {
+                track.transitions.push(decode_transition(input)?);
             }
             sequence.tracks.push(track);
         }
-        if version >= 2 {
-            for _ in 0..input.len(4)? {
-                let at = Time(input.varint_signed()?);
-                let duration = Time(input.varint_signed()?);
-                let mut marker = Marker::new(at, input.str()?);
-                marker.duration = duration;
-                marker.properties = Properties::decode(input)?;
-                sequence.markers.push(marker);
-            }
-            sequence.properties = Properties::decode(input)?;
-            sequence.next_id = input.varint()?.max(1);
+        for _ in 0..input.len(4)? {
+            let at = Time(input.varint_signed()?);
+            let duration = Time(input.varint_signed()?);
+            let mut marker = Marker::new(at, input.str()?);
+            marker.duration = duration;
+            marker.properties = Properties::decode(input)?;
+            sequence.markers.push(marker);
         }
+        sequence.properties = Properties::decode(input)?;
+        sequence.next_id = input.varint()?.max(1);
         Ok(sequence)
     }
 
@@ -895,32 +894,6 @@ mod tests {
         );
     }
 
-    /// A sequence as version 1 (0.0.82 and before) wrote it.
-    fn version_1_bytes(sequence: &Sequence) -> Vec<u8> {
-        let mut out = Writer::new();
-        out.u32(sequence.rate.numerator());
-        out.u32(sequence.rate.denominator());
-        out.u32(sequence.sample_rate);
-        out.len(sequence.tracks.len());
-        for track in &sequence.tracks {
-            out.str(&track.name);
-            out.str(&track.kind);
-            out.bool(track.muted);
-            out.bool(track.locked);
-            track.properties.encode(&mut out);
-            out.len(track.clips().len());
-            for clip in track.clips() {
-                write_id(&mut out, clip.source);
-                out.varint_signed(clip.start.flicks());
-                out.varint_signed(clip.source_in.flicks());
-                out.varint_signed(clip.duration.flicks());
-                out.f64(clip.speed);
-                clip.properties.encode(&mut out);
-            }
-        }
-        out.into_bytes()
-    }
-
     fn edit() -> Sequence {
         let (film, song) = (EntityId::new(), EntityId::new());
         let mut sequence = Sequence::new(Rate::FPS_29_97, 48_000);
@@ -940,26 +913,11 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_sequence_reads_with_the_new_fields_at_their_defaults() {
-        let old = edit();
-        let bytes = version_1_bytes(&old);
-        let mut read = Sequence::decode(1, &mut Reader::new(&bytes)).unwrap();
-        assert_eq!(read, old, "the same clips, ids 0, enabled, unlinked");
-        assert!(read.tracks[0].clips().iter().all(|clip| clip.enabled));
-        assert!(read.markers.is_empty() && read.tracks[0].transitions.is_empty());
-        read.ensure_ids();
-        let ids: Vec<u64> = read
-            .tracks
-            .iter()
-            .flat_map(|track| track.clips().iter().map(|clip| clip.id))
-            .collect();
-        assert_eq!(ids, [1, 2, 3]);
-        assert_eq!(read.next_id, 4);
-        // Saved again it is version 2 and reads back the same.
+    fn a_version_1_sequence_is_refused() {
         let mut out = Writer::new();
-        ComponentType::encode(&read, &mut out);
+        ComponentType::encode(&edit(), &mut out);
         let bytes = out.into_bytes();
-        assert_eq!(Sequence::decode(2, &mut Reader::new(&bytes)).unwrap(), read);
+        assert!(Sequence::decode(1, &mut Reader::new(&bytes)).is_err());
     }
 
     #[test]

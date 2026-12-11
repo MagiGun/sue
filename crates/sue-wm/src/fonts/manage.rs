@@ -5,7 +5,7 @@
 
 use egui::{RichText, Ui, Vec2};
 
-use super::{FontFamilyInfo, canonical, families, find, ready, resolve};
+use super::{FontFamilyInfo, families, find, ready, resolve};
 use crate::Theme;
 use crate::ui::{self, Space, TextRole};
 
@@ -50,7 +50,7 @@ impl FontManager {
     #[must_use]
     pub fn faces(&self) -> Option<FontFamilyInfo> {
         (!self.selected.is_empty())
-            .then(|| find(canonical(&self.selected)))
+            .then(|| find(&self.selected))
             .flatten()
     }
 }

@@ -471,14 +471,10 @@ new-versions-are-published-as-releases = 新版本将作为发布版公开发布
 sue-never-downloads-installs-anything-itself = Sue 从不私自下载或安装任何内容。
 flip-canvas-and-fit = 翻转画布并适应窗口
 rotate-canvas-right = 向右顺时针旋转画布
-panels = 面板 { $bits }
 sue-paint-has-no-data-folder = Sue Paint 没有数据文件夹
-hide =     隐藏 { $command }
 
-add-3 =     添加 { $command }
 
 cannot-keep-the-palettes-settings = 无法保存面板设置: { $error }
-menus = 菜单 { $value }
 record = 录制
 auto-action = 自动动作 { $value }
 recording-run-commands-menus = 录制中：从菜单中执行命令

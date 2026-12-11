@@ -175,7 +175,7 @@ impl ToolLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{SubTool, Toolbox};
+    use super::super::Toolbox;
     use super::*;
 
     #[test]
@@ -256,19 +256,6 @@ mod tests {
         let after: usize = toolbox.slots().iter().map(|slot| slot.subs().len()).sum();
         assert_eq!(after, before);
         assert!(toolbox.slots().iter().any(|slot| slot.kind == Tool::Eraser));
-    }
-
-    #[test]
-    fn a_layout_finds_sub_tools_by_their_former_names() {
-        let text = "sue-tool-layout 1\ntool\tPens\tpen\tP\nsub\tpen\tReal G-Pen\n";
-        let (layout, problems) = ToolLayout::parse(text);
-        assert!(problems.is_empty());
-        let mut toolbox = Toolbox::default();
-        assert!(toolbox.arrange(&layout).is_empty());
-        assert_eq!(
-            toolbox.slots()[0].subs()[0].name,
-            SubTool::renamed("Real G-Pen")
-        );
     }
 
     #[test]

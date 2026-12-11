@@ -352,20 +352,6 @@ impl Entity {
         self.unread.components.get(&kind).map(Vec::as_slice)
     }
 
-    /// Drops every built-in component this build could not read, for a
-    /// copy that an older Sue must open (it refuses such a component).
-    /// Returns whether there was one.
-    pub(crate) fn forget_unread_components(&mut self) -> bool {
-        let had = self
-            .unread
-            .components
-            .keys()
-            .any(|kind| !self.components.contains_key(kind));
-        self.unread.components.clear();
-        self.unread.base = None;
-        had
-    }
-
     /// The bytes a newer Sue wrote after the fields this build knows.
     /// Saving writes them back.
     #[must_use]

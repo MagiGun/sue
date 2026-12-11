@@ -9,14 +9,14 @@
 //! with every untouched byte preserved.
 //!
 //! [`HardwareProfile`] lives here too, so the frame and shader budget is itself
-//! riceable. [`ThemePreset`]s apply a whole palette as one undoable step, and
-//! [`migrate`] brings files written by older releases up to [`RICE_FORMAT`].
+//! riceable. [`ThemePreset`]s apply a whole palette as one undoable step. A file
+//! of an older [`RICE_FORMAT`] is refused by [`check_format`].
 //!
 //! Specification: `HUMANZ.md` §4.
 
 mod error;
+mod format;
 mod gui;
-mod migrate;
 mod parameter;
 mod parser;
 mod preset;
@@ -25,8 +25,8 @@ mod schema;
 mod value;
 
 pub use error::{RiceDiagnostic, RiceError};
+pub use format::{RICE_FORMAT, check_format, format_of};
 pub use gui::{Control, SettingsSection, SettingsTree, SettingsWidget};
-pub use migrate::{Migration, RICE_FORMAT, format_of, migrate};
 pub use parameter::{RiceDeclaration, RiceParameter};
 pub use preset::{ThemePreset, builtin_presets};
 pub use profile::{FrameBudget, HardwareProfile};

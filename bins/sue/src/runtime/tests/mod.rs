@@ -107,25 +107,24 @@ pub(crate) fn until_exports_end(runtime: &mut Runtime, mut step: impl FnMut(&mut
 
 pub(crate) fn runtime(tag: &str) -> (Runtime, PathBuf) {
     let (host, root) = temp_host(tag);
-    // Sue Paint's palettes as 0.0.75 laid them out by default (the
-    // Timeline open under the canvas, Tool Sliders docked), kept as a
-    // person's layout: the tests that draw at places on the canvas were
-    // written for that canvas, and it is read as any layout kept then.
-    // `fresh_runtime` starts from the layout style's own arrangement.
+    // A layout kept as a person's (the Timeline open under the canvas,
+    // Tool Sliders docked): the tests that draw at places on the canvas
+    // were written for that canvas. `fresh_runtime` starts from the
+    // layout style's own arrangement.
     let paint = root.join("data").join("paint");
     sue_platform::fs::create_dir_all(&paint).unwrap();
-    sue_platform::fs::write(paint.join("layout.txt"), LAYOUT_0_0_75).unwrap();
+    sue_platform::fs::write(paint.join("layout.txt"), TEST_LAYOUT).unwrap();
     let runtime = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
     (runtime, root)
 }
 
-/// The palette layout Sue Paint 0.0.75 started with, as it kept it.
-pub(crate) const LAYOUT_0_0_75: &str = "column left 46 1:tool
-column left 236 0.44:sub_tool 0.3:color 0.26:color_set
+/// The palette layout the runtime tests start with.
+pub(crate) const TEST_LAYOUT: &str = "column left 46 1:tool
+column left 236 0.44:sub_tool+tool_property+brush_grid 0.3:color+color_slider+intermediate_color+approximate_color 0.26:color_set+color_history
 column left 86 1:brush_size
 column right 300 0.42:navigator 0.58:layer
 top 38 1:command_bar
-bottom 160 1:timeline
+bottom 250 1:timeline
 icon material
 icon layer_property
 icon animation_cels
@@ -134,6 +133,7 @@ icon sub_view
 icon auto_action
 icon item_bank
 icon info
+icon quick_access
 panels 1111111111
 menus 1
 ";
@@ -186,7 +186,7 @@ pub(crate) fn frames(
 /// Where Sue Paint's canvas has its middle in a 1440 by 900 window: the
 /// middle of the canvas's view as the last frame laid it (a fitted
 /// picture's middle), else the page's middle moved by Sue Paint's
-/// palettes as 0.0.75 laid them.
+/// palettes as [`TEST_LAYOUT`] lays them.
 pub(crate) fn paint_middle(runtime: &Runtime) -> Pos2 {
     runtime
         .applets

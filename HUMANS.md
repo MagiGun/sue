@@ -367,10 +367,13 @@ pages of a TIFF, more than 8 bits a channel, or float pixels) is never
 written over: Save keeps it in the Sue project instead. File, Save As can
 make a Sue project, a `.clip`, a Photoshop document or a flat picture;
 with Settings (Sue Paint, Save format) on Clip Studio Paint, Save on a new
-canvas asks where to write a `.clip` instead of a project. A `.clip` that
-an older Sue saved opens from the copy of the project it carries, as long
-as its layers still match that copy; when they were changed in Clip
-Studio since, it opens from its layers and says so.
+canvas asks where to write a `.clip` instead of a project. A `.clip`
+always opens from its layers.
+
+Sue reads only files of its own current versions: a settings file, project
+part or data file written by an older Sue is refused with a clear message
+(an old settings file is set aside as `default.suerice.broken` and the
+defaults are used), never converted.
 
 **On a phone or tablet** Sue Paint with no canvas shows its canvas area
 with **New...** and **Open...**. New opens the **New canvas** page:

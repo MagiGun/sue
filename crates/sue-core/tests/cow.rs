@@ -12,14 +12,13 @@
 //! The benchmark at the end is ignored; run it with
 //! `cargo test -p sue-core --release --test cow -- --ignored --nocapture`.
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use sue_core::codec::Writer;
 use sue_core::txn::{RasterEdit, RasterPatch};
 use sue_core::{
-    Arena, AssetHandle, ComponentData, ComponentKind, ComponentRegistry, Entity, EntityId,
-    PixelFormat, RasterTile2D, SueFile, UndoStack, shared_copies,
+    Arena, AssetHandle, ComponentData, ComponentKind, Entity, EntityId, PixelFormat, RasterTile2D,
+    UndoStack, shared_copies,
 };
 
 const WIDTH: u32 = 8;
@@ -244,51 +243,6 @@ fn a_refused_edit_copies_nothing_and_changes_nothing() {
     );
     assert_eq!(shared_copies(), start);
     assert!(raster(&arena, ids[0]).shares_pixels_with(raster(&snapshot, ids[0])));
-}
-
-#[test]
-fn the_golden_file_is_written_back_the_same_from_a_snapshot() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/kernel.sue");
-    let golden = std::fs::read(path).expect("the golden file is committed");
-    let file = SueFile::from_bytes(&golden).expect("a 0.0.75 file reads");
-    let registry = ComponentRegistry::new();
-    let arena = file.arena(&registry).expect("the arena reads");
-    let rasters: Vec<EntityId> = arena
-        .iter()
-        .filter(|(_, entity)| entity.component(ComponentKind::RasterTile2D).is_some())
-        .map(|(_, entity)| entity.id())
-        .collect();
-    assert!(!rasters.is_empty(), "the golden file holds rasters");
-
-    let start = shared_copies();
-    let mut painted = arena.clone();
-    let snapshot = arena.clone();
-    assert_eq!(shared_copies(), start);
-    // Write every raster of one clone.
-    for &id in &rasters {
-        let layer = raster_mut(&mut painted, id);
-        if let Some(pixels) = layer.bytes_mut() {
-            pixels.iter_mut().for_each(|byte| *byte = !*byte);
-        } else if let Some(samples) = layer.f32_samples_mut() {
-            samples.iter_mut().for_each(|sample| *sample += 1.0);
-        }
-    }
-    assert_eq!(shared_copies(), start + rasters.len() as u64);
-    // The file written from the arena, and from its untouched snapshot,
-    // is the same file.
-    let save = |arena: &Arena| {
-        let mut out = file.clone();
-        out.set_arena(arena);
-        out.to_bytes()
-    };
-    let saved = save(&arena);
-    assert_eq!(save(&snapshot), saved);
-    assert_ne!(save(&painted), saved);
-    // And it reads back to the same arena bytes.
-    let again = SueFile::from_bytes(&saved)
-        .and_then(|file| file.arena(&registry))
-        .expect("what was saved reads");
-    assert_eq!(encoded(&again), encoded(&arena));
 }
 
 // The cost that remains: one copy of one layer on the first write after a

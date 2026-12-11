@@ -180,10 +180,6 @@ pub(crate) fn classic_layout() -> Dock {
 /// more tracks, as Clip Studio Paint's animation workspace gives it.
 pub(crate) const TIMELINE_HEIGHT: f32 = 250.0;
 
-/// The Timeline's height before 0.0.8, which a layout kept even when no
-/// one had dragged it.
-const OLD_TIMELINE_HEIGHT: f32 = 160.0;
-
 /// Every palette.
 const PALETTES: [Palette; 25] = [
     Palette::CommandBar,
@@ -359,18 +355,6 @@ impl Palette {
             Self::SubTool => crate::panels::SUB_TOOL_MENU,
             Self::ToolProperty | Self::SubToolDetail => crate::panels::PROPERTY_MENU,
             _ => &[],
-        }
-    }
-
-    /// The palette whose tab this one was in Sue Paint 0.0.75, before
-    /// every palette was one of its own; a layout kept then that lacks it
-    /// gets it back as a tab beside its host, where it showed.
-    pub fn old_host(self) -> Option<Self> {
-        match self {
-            Self::ToolProperty | Self::BrushGrid => Some(Self::SubTool),
-            Self::ColorSlider | Self::Intermediate | Self::Approximate => Some(Self::Color),
-            Self::ColorHistory => Some(Self::ColorSet),
-            _ => None,
         }
     }
 
@@ -1044,52 +1028,11 @@ impl SuePaint {
     }
 
     /// A layout from its kept lines, palettes the lines lack placed as
-    /// `model` (the style in use) has them; a palette that was a tab of
-    /// another in Sue Paint 0.0.75 goes back beside that palette instead
-    /// ([`Self::rejoin_old_tabs`]), so a layout kept then looks as it did.
+    /// `model` (the style in use) has them.
     pub(crate) fn read_layout(lines: &[String], model: &Dock) -> Option<Dock> {
-        let mut bare = model.clone();
-        for palette in PALETTES {
-            if palette.old_host().is_some() {
-                bare.close(palette);
-            }
-        }
-        let mut dock = Dock::from_lines_with(lines, &bare)?;
-        Self::rejoin_old_tabs(&mut dock);
+        let mut dock = Dock::from_lines_with(lines, model)?;
         dock.fill_missing_from(model);
-        // The Timeline's height Sue Paint gave before 0.0.8, never
-        // dragged (a drag leaves a height with a fraction): the frames
-        // were a thin strip, so it takes today's.
-        if dock.bottom_height == OLD_TIMELINE_HEIGHT {
-            dock.bottom_height = TIMELINE_HEIGHT;
-        }
         Some(dock)
-    }
-
-    /// Puts every palette `dock` lacks (and did not close for good) that
-    /// was a tab of another palette in Sue Paint 0.0.75 back as a tab of
-    /// that palette (or into its icon's group).
-    fn rejoin_old_tabs(dock: &mut Dock) {
-        for palette in PALETTES {
-            let Some(host) = palette.old_host() else {
-                continue;
-            };
-            if dock.has(palette) || dock.is_closed(palette) {
-                continue;
-            }
-            if dock.find(host).is_some() {
-                dock.put(
-                    palette,
-                    Target::Join {
-                        anchor: host,
-                        before: false,
-                    },
-                );
-                dock.choose(host);
-            } else if dock.iconized.contains(&host) {
-                dock.join_icon(palette, host);
-            }
-        }
     }
 
     /// Hide All Palettes, and Show All Palettes while they are hidden:
@@ -2227,27 +2170,6 @@ mod tests {
     }
 
     #[test]
-    fn a_timeline_never_dragged_takes_the_new_height_and_a_dragged_one_stays() {
-        assert_eq!(classic_layout().bottom_height, TIMELINE_HEIGHT);
-        let with = |height: &str| -> Vec<String> {
-            [
-                "column left 46 1:tool",
-                &format!("bottom {height} 1:timeline"),
-            ]
-            .map(String::from)
-            .to_vec()
-        };
-        // The height Sue Paint kept before 0.0.8 without a drag.
-        let old = SuePaint::read_layout(&with("160"), &classic_layout()).unwrap();
-        assert_eq!(old.bottom_height, TIMELINE_HEIGHT);
-        // A height a person dragged stays theirs.
-        for height in ["160.5", "120", "333.25"] {
-            let kept = SuePaint::read_layout(&with(height), &classic_layout()).unwrap();
-            assert_eq!(kept.bottom_height, height.parse::<f32>().unwrap());
-        }
-    }
-
-    #[test]
     fn sides_fold_into_icons_and_close_and_come_back() {
         let mut dock = Dock::default();
         let open = dock.layout(body(), &all, 0.0);
@@ -2302,76 +2224,4 @@ mod tests {
         assert_eq!(dock, Palette::default_layout());
     }
 
-    #[test]
-    fn workspaces_saved_before_tabs_still_open() {
-        // Lines as Sue Paint wrote them before, palettes named by title,
-        // with Tool Property, Brush Size and four color palettes as inner
-        // tabs of Sub Tool, Color Wheel and Color Set.
-        let old = [
-            format!("left 46 {}=1", Palette::Tools.title()),
-            format!(
-                "left 236 {}=0.44,{}=0.3,{}=0.26",
-                Palette::SubTool.title(),
-                Palette::Color.title(),
-                Palette::ColorSet.title()
-            ),
-            format!("left 86 {}=1", Palette::BrushSize.title()),
-            format!(
-                "right 300 {}=0.42,{}=0.58",
-                Palette::Navigator.title(),
-                Palette::Layer.title()
-            ),
-            "timeline 210".to_owned(),
-        ];
-        let mut old = old.to_vec();
-        old.extend(
-            [
-                Palette::Material,
-                Palette::LayerProperty,
-                Palette::Cels,
-                Palette::History,
-                Palette::SubView,
-                Palette::AutoAction,
-                Palette::ItemBank,
-                Palette::Info,
-            ]
-            .iter()
-            .map(|palette| format!("icon {}", palette.title())),
-        );
-        let read = SuePaint::read_layout(&old, &classic_layout()).unwrap();
-        let tabs = |side: &[Column<Palette>], column: usize| -> Vec<Vec<Palette>> {
-            side[column]
-                .groups
-                .iter()
-                .map(|group| group.tabs.clone())
-                .collect()
-        };
-        assert_eq!(
-            tabs(&read.left, 1),
-            [
-                vec![Palette::SubTool, Palette::ToolProperty, Palette::BrushGrid],
-                vec![
-                    Palette::Color,
-                    Palette::ColorSlider,
-                    Palette::Intermediate,
-                    Palette::Approximate
-                ],
-                vec![Palette::ColorSet, Palette::ColorHistory],
-            ],
-            "the old inner tabs come back as tabs, where they showed"
-        );
-        assert!(read.left[1].groups.iter().all(|group| group.active == 0));
-        assert_eq!(tabs(&read.left, 2), [vec![Palette::BrushSize]]);
-        assert_eq!(
-            tabs(&read.right, 0),
-            [vec![Palette::Navigator], vec![Palette::Layer]]
-        );
-        assert_eq!(read.bottom_height, 210.0);
-        assert!(!read.row_folded[1], "the Timeline stays open as it was");
-        for palette in PALETTES.into_iter().filter(|palette| !palette.optional()) {
-            let places = usize::from(read.find(palette).is_some())
-                + usize::from(read.iconized.contains(&palette));
-            assert_eq!(places, 1, "{palette:?}");
-        }
-    }
 }

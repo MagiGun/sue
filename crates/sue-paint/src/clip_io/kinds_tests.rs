@@ -237,10 +237,7 @@ fn a_rich_picture(arena: &mut Arena) -> EntityId {
 
 fn opened(bytes: &[u8]) -> (Arena, EntityId, Report) {
     let mut arena = Arena::new();
-    let (opened, report) = open(&arena, bytes, "Opened", "Open").unwrap();
-    let Opened::Layers(edit, picture) = opened else {
-        panic!("opened from a copy of Sue's project");
-    };
+    let (edit, picture, report) = open(bytes, "Opened", "Open").unwrap();
     apply(&mut arena, edit);
     (arena, picture, report)
 }
@@ -624,10 +621,7 @@ fn opening_a_rich_picture_is_one_step_undone_and_redone_whole() {
     let picture = a_rich_picture(&mut arena);
     let bytes = encode(&arena, picture).unwrap();
     let mut world = Arena::new();
-    let (opened, _) = open(&world, &bytes, "Opened", "Open").unwrap();
-    let Opened::Layers(mut edit, again) = opened else {
-        panic!("from layers");
-    };
+    let (mut edit, again, _) = open(&bytes, "Opened", "Open").unwrap();
     edit.apply(&mut world).unwrap();
     let after: Vec<Entity> = world.iter().map(|(_, entity)| entity.clone()).collect();
     let relations = world.relations().iter().count();
