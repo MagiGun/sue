@@ -48,10 +48,8 @@ Folder**. New notices stack under the older ones. Out of the box Sue is black,
 white and grays only, so your own pictures and words are the only color you
 see (you can color it yourself in Settings).
 
-Notices stay few: at most three show at once (one on a phone), and older ones fold behind them, as card edges with a small
-**2 more** button that unfolds them (and **Show fewer** folds them again).
-A folded notice keeps its own time, so old news leaves by itself. A
-notice never covers a dialog: while one is open the notices wait under it
+Notices stay few: at most three show at once (one on a phone), and a
+newer one sends the oldest away. A notice never covers a dialog: while one is open the notices wait under it
 with their clock stopped, and come back when it closes. On Sue START
 the page leaves room at its end, so you can always scroll past them.
 
@@ -136,9 +134,10 @@ that item. Files and projects are the workspace's own File menu's. The
 language Sue speaks and what Sue opens at launch are chosen in Settings
 (General, and Language).
 
-When you quit with work not saved, Sue asks about each piece in a dialog:
-**Save** (or `Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which
-keeps Sue open.
+When you quit with work not saved, Sue asks in a dialog: **Save** (or
+`Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which keeps Sue
+open. With several pieces not saved it asks once, listing them: **Save
+All**, **Do Not Save** or **Cancel**.
 
 The Sue menu and the menus along the top work from the keyboard too: Up and
 Down walk the items, Home and End jump to the first and the last, Right

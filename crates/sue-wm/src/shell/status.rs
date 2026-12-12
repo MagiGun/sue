@@ -170,20 +170,6 @@ impl Shell {
         self.touch();
     }
 
-    /// How many notices were folded behind the newest in the last frame
-    /// (the stack shows a few and says how many more there are).
-    #[must_use]
-    pub fn notices_folded(&self) -> usize {
-        self.toasts.folded()
-    }
-
-    /// Where the button that unfolds the notices ("2 more") or folds them
-    /// again was drawn last, while there is one.
-    #[must_use]
-    pub fn notices_fold_rect(&self) -> Option<Rect> {
-        self.toasts.fold_rect()
-    }
-
     /// The band the notices took in the last frame: from the top of the
     /// highest to the bottom of their room, across the room. `None` when
     /// none showed.

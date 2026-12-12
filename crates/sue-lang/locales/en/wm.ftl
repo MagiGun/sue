@@ -123,6 +123,8 @@ transfer-export = Export
 transfer-copy = Copy
 unsaved-save-it = { $name } has been changed. Do you want to save it?
 do-not-save = Do Not Save
+save-all = Save All
+unsaved-save-them = These have been changed. Do you want to save them?
 save = Save
 cancel = Cancel
 shortcuts-custom = Keys of commands that have no default key
@@ -216,9 +218,7 @@ dialog-close = Close
 toast-dismiss = Dismiss
 notices = Notices
 # The button over notices folded behind the newest: it shows them all.
-toast-more = { $count } more
 # The same button once they show: it folds them again.
-toast-fewer = Show fewer
 ## icons/pack.rs: what an icon pack could not read, and why a pack
 ## action failed. { $file } is a file of the pack, as it is named there.
 

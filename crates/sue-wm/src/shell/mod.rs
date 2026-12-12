@@ -215,6 +215,9 @@ pub struct Shell {
     /// Quitting: the person chose Stop and Quit, so the exports still
     /// running were stopped and are not asked about again.
     quit_stops_work: bool,
+    /// Save All was answered while quitting: what is still not saved is
+    /// asked about one by one.
+    quit_saving_all: bool,
     /// Where the last frame drew the cards of Sue START and their Remove.
     hub_rows: Vec<(HubRow, Rect)>,
     booted: bool,
@@ -305,6 +308,7 @@ impl Shell {
             own_frame: false,
             quitting: None,
             quit_stops_work: false,
+            quit_saving_all: false,
             hub_rows: Vec::new(),
             booted: false,
             scripts: (Vec::new(), String::new()),
@@ -371,11 +375,13 @@ impl Shell {
     }
 
     /// Starts quitting: each studio's work not saved is asked about first
-    /// (Save, Do Not Save, Cancel), then `app.quit.checked` is requested.
+    /// (one in one question, several in one that lists them), then
+    /// `app.quit.checked` is requested.
     pub fn begin_quit(&mut self) {
         if self.quitting.is_none() {
             self.quitting = Some(Vec::new());
             self.quit_stops_work = false;
+            self.quit_saving_all = false;
         }
         self.touch();
     }

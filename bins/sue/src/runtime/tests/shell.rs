@@ -69,7 +69,7 @@ fn notices_stack_as_toasts_and_twins_do_not_pile_up() {
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert_eq!(runtime.shell.notices(), 2, "the same words twice are one");
     assert_eq!(runtime.shell.message(), Some(("Two", true)));
-    // Without the status bar (a phone) they show all the same.
+    // A phone holds only the newest.
     runtime
         .engine
         .world
@@ -83,7 +83,7 @@ fn notices_stack_as_toasts_and_twins_do_not_pile_up() {
     frames(&mut runtime, &ctx, phone, start, |_| Vec::new());
     runtime.shell.notify("Three", false);
     frames(&mut runtime, &ctx, phone, start, |_| Vec::new());
-    assert_eq!(runtime.shell.notices(), 3);
+    assert_eq!(runtime.shell.notices(), 1, "a phone holds the newest");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -155,8 +155,22 @@ fn quitting_asks_about_unsaved_work_in_the_dialog_host() {
     assert!(!runtime.wants_exit());
     assert_eq!(unsaved(&runtime).len(), 1);
 
-    // Do Not Save, one Tab from Save (which holds focus first), lets it
-    // go, and Sue quits.
+    // A second picture with a stroke: two pieces of work not saved, and
+    // one question about both.
+    runtime.request(
+        ShellRequest::Create {
+            applet: paint.clone(),
+            key: "Square Post".to_owned(),
+        },
+        &mut NoTextures,
+        start,
+    );
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    frames(&mut runtime, &ctx, size, start, drag);
+    assert_eq!(unsaved(&runtime).len(), 2, "two pictures to save");
+
+    // Do Not Save, one Tab from Save All (which holds focus first), lets
+    // both go at once, and Sue quits.
     ask(&mut runtime);
     frames(&mut runtime, &ctx, size, start, |frame| match frame {
         1 => vec![key(egui::Key::Tab, egui::Modifiers::NONE)],

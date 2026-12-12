@@ -235,11 +235,11 @@ fn the_same_notice_twice_starts_its_time_again() {
 }
 
 #[test]
-fn more_notices_than_a_stack_holds_send_the_oldest_away() {
+fn a_fourth_notice_sends_the_oldest_away_and_all_held_show() {
     let mut bench = Bench::new();
     let mut toasts = Toasts::new("many");
-    let ids: Vec<ToastId> = (0..MAX_HELD + 2)
-        .map(|n| toasts.push(Toast::info(format!("Notice {n}"))))
+    let ids: Vec<ToastId> = (0..MAX_SHOWN + 2)
+        .map(|n| toasts.push(Toast::info(format!("Notice {n}")).sticky()))
         .collect();
     let events = show(&mut bench, &mut toasts, Vec::new());
     assert_eq!(
@@ -247,90 +247,36 @@ fn more_notices_than_a_stack_holds_send_the_oldest_away() {
         vec![ToastEvent::Expired(ids[0]), ToastEvent::Expired(ids[1])]
     );
     run(&mut bench, &mut toasts, 40);
-    assert_eq!(toasts.len(), MAX_HELD);
-    assert!(ids[2..].iter().all(|id| toasts.get(*id).is_some()));
-}
-
-#[test]
-fn older_notices_fold_behind_the_newest_and_unfold_on_a_click() {
-    let mut bench = Bench::new();
-    let mut toasts = Toasts::new("fold");
-    let ids: Vec<ToastId> = (0..5)
-        .map(|n| toasts.push(Toast::info(format!("Notice {n}")).sticky()))
-        .collect();
-    run(&mut bench, &mut toasts, 40);
-    // The newest three show; the two older fold behind them.
-    assert_eq!(toasts.folded(), 2);
-    assert!(ids[..2].iter().all(|id| toasts.rects(*id).is_none()));
+    assert_eq!(toasts.len(), MAX_SHOWN);
+    // The newest three show, the newest lowest; nothing folds.
     let shown: Vec<Rect> = ids[2..]
         .iter()
         .map(|id| toasts.rects(*id).expect("shown").toast)
         .collect();
-    let fold = toasts.fold_rect().expect("a button says how many more");
-    assert!(fold.bottom() < shown[0].top(), "it sits over the stack");
-    assert!(fold.height() >= Density::Regular.min_hit() * 0.75);
-    assert_eq!(tr!("toast-more", count = 2), "2 more");
-    // A click unfolds them all, and the same button folds them again.
-    click(&mut bench, &mut toasts, fold.center());
-    run(&mut bench, &mut toasts, 40);
-    assert!(toasts.unfolded());
-    assert_eq!(toasts.folded(), 0);
-    assert!(ids.iter().all(|id| toasts.rects(*id).is_some()));
-    let fold = toasts.fold_rect().expect("Show fewer");
-    click(&mut bench, &mut toasts, fold.center());
-    run(&mut bench, &mut toasts, 40);
-    assert!(!toasts.unfolded());
-    assert_eq!(toasts.folded(), 2);
-    // Closing a shown one brings the next older forward.
+    assert!(shown.windows(2).all(|pair| pair[0].bottom() < pair[1].top()));
+    // Closing one leaves the other two; nothing comes back.
     let close = toasts.rects(ids[4]).expect("shown").close.center();
     assert_eq!(
         click(&mut bench, &mut toasts, close),
         vec![ToastEvent::Dismissed(ids[4])]
     );
     run(&mut bench, &mut toasts, 40);
-    assert_eq!(toasts.folded(), 1);
-    assert!(toasts.rects(ids[1]).is_some());
-    // With no more than fit, there is no button.
-    for id in &ids[..2] {
-        toasts.dismiss(*id);
-    }
-    run(&mut bench, &mut toasts, 40);
-    assert_eq!(toasts.folded(), 0);
-    assert_eq!(toasts.fold_rect(), None);
+    assert_eq!(toasts.len(), 2);
 }
 
 #[test]
-fn a_folded_notice_keeps_its_own_time_and_leaves_unseen() {
-    let mut bench = Bench::new();
-    let mut toasts = Toasts::new("folded-time");
-    let old = toasts.push(Toast::info("Old news").seconds(1.0));
-    for n in 0..MAX_SHOWN {
-        toasts.push(Toast::info(format!("Fresh {n}")).sticky());
-    }
-    run(&mut bench, &mut toasts, 10);
-    assert!(toasts.rects(old).is_none(), "folded");
-    let events = run(&mut bench, &mut toasts, frames_in(1.2));
-    assert_eq!(events, vec![ToastEvent::Expired(old)]);
-    assert_eq!(toasts.get(old), None, "gone at once: it was not in sight");
-    assert_eq!(toasts.folded(), 0);
-}
-
-#[test]
-fn a_narrow_room_shows_only_the_newest_notice() {
+fn a_narrow_room_holds_only_the_newest_notice() {
     let mut bench = Bench::with(egui::vec2(393.0, 851.0), &[]);
     let mut toasts = Toasts::new("narrow");
     let ids: Vec<ToastId> = (0..4)
         .map(|n| toasts.push(Toast::info(format!("Notice {n}"))))
         .collect();
     run(&mut bench, &mut toasts, 40);
-    assert_eq!(toasts.folded(), 3);
+    assert_eq!(toasts.len(), MAX_SHOWN_NARROW);
     let newest = toasts.rects(ids[3]).expect("the newest shows").toast;
     let within = room(&bench);
     assert!(within.contains_rect(newest));
-    // What it covers is the card, the edges behind it and the button.
-    let fold = toasts.fold_rect().expect("3 more");
     let covered = toasts.covered();
-    assert!((covered - (within.bottom() - fold.top())).abs() < 1.0);
     assert!(covered < within.height() / 4.0, "{covered}");
 }
 

@@ -22,6 +22,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Quitting with several pictures not saved asks once, listing them, with
+  Save All, Do Not Save and Cancel, instead of once per picture.
+- Notices no longer fold: the newest three show (one on a phone), and a
+  newer one sends the oldest away. The "2 more" and "Show fewer" buttons
+  are gone.
 - Settings' **Open At Launch** is a choice between Sue START and the
   workspace (`launchpad.open_at_launch`) instead of a studio's id.
 - Sue START has one name everywhere: the Sue menu, File, the command

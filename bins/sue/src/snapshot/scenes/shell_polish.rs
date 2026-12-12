@@ -15,22 +15,15 @@ const NEWS: [&str; 5] = [
     "no.such.command is not available",
 ];
 
-/// 00n to 00q. Five notices on the empty Hub: three show and two fold
-/// behind them; unfolded; waiting under the Settings dialog; and on a
-/// phone, the newest alone over the tab bar. Leaves no notice behind.
+/// 00n, 00p and 00q. Five notices on the empty Sue START: the newest three
+/// show; waiting under the Settings dialog; and on a phone, the newest
+/// alone over the tab bar. Leaves no notice behind.
 pub(super) fn notices(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.keep_notices = true;
     for (index, text) in NEWS.iter().enumerate() {
         tour.runtime.shell.notify(*text, index == NEWS.len() - 1);
     }
-    tour.shoot("00n-notices-folded")?;
-    if let Some(more) = tour.runtime.shell.notices_fold_rect() {
-        tour.camera.click(more.center());
-    }
-    tour.shoot("00o-notices-unfolded")?;
-    if let Some(fewer) = tour.runtime.shell.notices_fold_rect() {
-        tour.camera.click(fewer.center());
-    }
+    tour.shoot("00n-notices")?;
     tour.settle();
     tour.request(ShellRequest::OpenSettings(None));
     tour.shoot("00p-notices-under-a-dialog")?;
