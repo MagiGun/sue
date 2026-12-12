@@ -631,6 +631,14 @@ impl PackageHome {
             copy_local(file, folder, start, &mut sink)
         };
         let synced = out.sync_all().map_err(io(&part));
+        // Closed before it is renamed (the web's files close nothing).
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::drop_non_drop,
+                reason = "a file on the web holds nothing to close"
+            )
+        )]
         drop(out);
         if let Some(error) = failed {
             // A file that grew past its size is not the one named: the

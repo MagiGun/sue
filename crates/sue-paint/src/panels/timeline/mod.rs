@@ -266,7 +266,7 @@ pub(crate) struct AnimUi {
     pub peaks: HashMap<EntityId, (u64, Vec<f32>)>,
     /// Playback measured: when the frame last changed, and the frames a
     /// second seen over the last second.
-    pub clock: Option<(std::time::Instant, u32)>,
+    pub clock: Option<(sue_platform::time::Instant, u32)>,
     /// The frames a second playback reached.
     pub measured: f64,
     /// The Animation Cels palette's picked entry, held slider and drop

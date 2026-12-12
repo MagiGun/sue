@@ -46,6 +46,11 @@ const WORDS_WIDTH: u32 = 2048;
 /// gets one of its own size): sent when full.
 const STAGING_BYTES: u64 = 32 << 20;
 
+/// The size of the first staging buffer of a frame: each next one is
+/// twice as big, up to [`STAGING_BYTES`], so a frame that sends one tile
+/// does not make (and clear) 32 MiB for it.
+const STAGING_FIRST: u64 = 256 << 10;
+
 /// How much work one submission may hold: pixels times words, summed
 /// over its tiles. About 2 ms on a small integrated GPU.
 const BATCH_COST: u64 = 1 << 25;
@@ -516,6 +521,13 @@ struct ProgramsInner {
 
 impl Programs {
     /// The layout of the inputs and no program yet, on `device`.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the web has one thread; elsewhere wgpu's objects are Send"
+        )
+    )]
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
@@ -625,9 +637,22 @@ impl Programs {
         if self.made().contains_key(&key) {
             return Ok(true);
         }
-        if cfg!(target_arch = "wasm32") {
-            return self.make(device, key, source).map(|_| true);
-        }
+        // On the web wgpu's objects stay on the page's thread: made there
+        // and then.
+        #[cfg(target_arch = "wasm32")]
+        return self.make(device, key, source).map(|_| true);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ready_beside(device, key, source)
+    }
+
+    /// [`Self::ready`] where threads may hold wgpu's objects.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ready_beside(
+        &self,
+        device: &wgpu::Device,
+        key: u64,
+        source: &str,
+    ) -> Result<bool, CanvasGpuError> {
         let mut making = self.making();
         if let Some(started) = making.get(&key) {
             return match started.try_recv() {
@@ -904,6 +929,8 @@ pub struct GpuCanvas {
     /// many of its bytes they take.
     staging: Option<wgpu::Buffer>,
     staged: u64,
+    /// The size of the next staging buffer (see [`STAGING_FIRST`]).
+    staging_next: u64,
     batch_cost: u64,
     /// The mesh passes, made when first wanted.
     mesh: Option<mesh::MeshState>,
@@ -983,6 +1010,7 @@ impl GpuCanvas {
             waiting: Vec::new(),
             staging: None,
             staged: 0,
+            staging_next: STAGING_FIRST,
             batch_cost: BATCH_COST,
             mesh: None,
             filter: None,
@@ -1391,9 +1419,11 @@ impl CanvasGpu for GpuCanvas {
             // pages are made, and a picture of a thousand pages never
             // holds them all in memory twice.
             self.flush();
+            let size = need.max(self.staging_next);
+            self.staging_next = (size * 2).min(STAGING_BYTES);
             self.staging = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("sue-canvas-staging"),
-                size: need.max(STAGING_BYTES),
+                size,
                 usage: wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: true,
             }));
@@ -1514,6 +1544,7 @@ impl CanvasGpu for GpuCanvas {
             return Err(CanvasGpuError::Unknown);
         }
         self.flush();
+        self.staging_next = STAGING_FIRST;
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         for batch in self.batches(tiles) {
             let tiles = &tiles[batch];
@@ -1557,6 +1588,7 @@ impl CanvasGpu for GpuCanvas {
 
     fn finish(&mut self) {
         self.flush();
+        self.staging_next = STAGING_FIRST;
         let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
