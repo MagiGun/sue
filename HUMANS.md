@@ -666,6 +666,13 @@ Once a canvas is open:
 - **Object** (O): click a vector line to pick it (Shift picks more), drag
   to move it, Delete to remove it. **Select layer** picks the layer under
   the pointer.
+- **Select layer** (the Object tool's sub tool, or Ctrl+Shift+click from
+  any tool) works like a selection tool on layers: click to pick the
+  topmost layer painted there, or drag a box to pick every layer painted
+  in it. Shift adds to the layers picked, Alt takes away, Shift and Alt
+  keeps only the picked ones hit. Only paint that shows counts: a layer
+  in a hidden folder, at no opacity, hidden by its mask or clipped to
+  nothing there is passed over.
 - **Picked lines** (Object on a vector layer): draw a loop round several
   lines to pick them all (Shift adds). One box goes round what is picked:
   drag its eight handles to stretch the lines (Mode: Scale, Shift keeps

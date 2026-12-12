@@ -295,7 +295,8 @@ The order of work is the plan at the end.
 | Quick Mask | Select > Quick Mask | done | Paint the selection in red, then turn it back |
 | Select Overlapping Vectors, Select Vectors Within Area | Select | done | Pick the lines of a vector layer for the Object tool |
 | Selection Launcher bar | View > Selection Launcher | done | Clip Studio's buttons and order; Selection Launcher Settings adds any menu command |
-| Select the layer under the pointer | Canvas | done | Ctrl+Shift+click |
+| Select the layer under the pointer | Canvas | done | Ctrl+Shift+click; only paint that shows counts (hidden folders, opacity, masks, clipping) |
+| Select layer sub tool: click or box, Shift adds, Alt takes away | Object tool | done | Shift and Alt keeps only the picked layers hit; its Exclude row leaves kinds of layers out |
 
 ## Rulers and symmetry
 

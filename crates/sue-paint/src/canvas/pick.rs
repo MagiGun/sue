@@ -9,6 +9,7 @@ use sue_wm::AppletContext;
 use super::overlays::segment_distance;
 use crate::doc;
 use crate::fill::{Exclude, Refer};
+use crate::select::Op;
 use crate::studio::SuePaint;
 use crate::tools::Tool;
 
@@ -37,9 +38,11 @@ impl SuePaint {
             .copied()
     }
 
-    /// Every shown layer with paint in the picture box between the two
+    /// Every layer that shows paint in the picture box between the two
     /// pixels of `area` (both in it), topmost first, less what `exclude`
-    /// leaves out.
+    /// leaves out. What counts is what the compositor lays there in the
+    /// frame shown: a layer in a hidden folder, at no opacity, masked
+    /// away or clipped to nothing there shows none.
     pub(crate) fn layers_painted_in(
         &self,
         arena: &sue_core::Arena,
@@ -49,39 +52,47 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return Vec::new();
         };
+        let Some([width, height]) = arena
+            .get_by_id(doc.picture)
+            .ok()
+            .and_then(sue_model::picture::size)
+        else {
+            return Vec::new();
+        };
+        let clamp = |value: i64, most: u32| value.clamp(0, i64::from(most)) as u32;
         let (left, right) = (area[0][0].min(area[1][0]), area[0][0].max(area[1][0]));
         let (top, bottom) = (area[0][1].min(area[1][1]), area[0][1].max(area[1][1]));
+        let rect = [
+            clamp(left, width),
+            clamp(top, height),
+            clamp(right + 1, width),
+            clamp(bottom + 1, height),
+        ];
+        let mut view = self.frame_view(arena);
+        // Onion skins are seen, not picked.
+        if let Some(view) = view.as_mut() {
+            view.onion.clear();
+        }
+        let shown = crate::composite::painted_in(
+            arena,
+            doc.picture,
+            rect,
+            crate::composite::RenderOptions {
+                paper: !exclude.paper,
+                drafts: !exclude.drafts,
+            },
+            view.as_ref(),
+        );
         doc::layers(arena, doc.picture)
             .into_iter()
             .rev()
             .filter(|info| {
-                info.style.visible
-                    && !(exclude.drafts && info.style.draft)
+                shown.contains(&info.id)
                     && !(exclude.locked && info.locked)
-                    && !(exclude.paper && info.kind == sue_model::picture::LayerKind::Paper)
                     && !(exclude.text
                         && arena
                             .get_by_id(info.id)
                             .is_ok_and(|entity| entity.class() == doc::TEXT))
-            })
-            .filter(|info| {
-                let Some(raster) = doc::raster(arena, info.id) else {
-                    return false;
-                };
-                let Some(bytes) = raster.bytes() else {
-                    return false;
-                };
-                let (w, h) = (i64::from(raster.width()), i64::from(raster.height()));
-                let [ox, oy] = info.style.offset;
-                let (x0, x1) = ((left - ox).max(0), (right - ox).min(w - 1));
-                let (y0, y1) = ((top - oy).max(0), (bottom - oy).min(h - 1));
-                (y0..=y1).any(|y| {
-                    (x0..=x1).any(|x| {
-                        bytes
-                            .get(((y * w + x) * 4 + 3) as usize)
-                            .is_some_and(|alpha| *alpha > 0)
-                    })
-                })
             })
             .map(|info| info.id)
             .collect()
@@ -91,12 +102,76 @@ impl SuePaint {
     /// the current layer (Ctrl, Shift and click; Select layer), less what
     /// `exclude` leaves out.
     pub(super) fn pick_layer_at(&mut self, arena: &sue_core::Arena, p: Pos2, exclude: Exclude) {
-        if let Some(hit) = self.layer_painted_at(arena, p, exclude)
-            && let Some(doc) = self.docs.get_mut(self.active)
-        {
-            doc.layer = Some(hit);
-            doc.picked.clear();
+        let hits: Vec<EntityId> = self
+            .layer_painted_at(arena, p, exclude)
+            .into_iter()
+            .collect();
+        self.pick_layers(arena, &hits, Op::Replace);
+    }
+
+    /// Picks the layers `hits` (topmost first) as a selection tool
+    /// combines a new area with the one there: `Replace` makes them the
+    /// picked layers, the topmost the current one (nothing hit changes
+    /// nothing); `Add` adds them to the picked ones; `Subtract` takes them
+    /// away; `Intersect` keeps only the picked ones among them. The
+    /// current layer stays current while it is still picked, else the
+    /// topmost picked one takes over; when nothing would be left picked,
+    /// the current layer stays, alone.
+    pub(in crate::canvas) fn pick_layers(
+        &mut self,
+        arena: &sue_core::Arena,
+        hits: &[EntityId],
+        op: Op,
+    ) {
+        let Some(doc) = self.docs.get_mut(self.active) else {
+            return;
+        };
+        let before: Vec<EntityId> = doc.layer.into_iter().chain(doc.picked.clone()).collect();
+        let picked: Vec<EntityId> = match op {
+            Op::Replace => hits.to_vec(),
+            Op::Add => {
+                let mut all = before.clone();
+                all.extend(hits.iter().filter(|hit| !before.contains(hit)));
+                all
+            }
+            Op::Subtract => before
+                .iter()
+                .copied()
+                .filter(|layer| !hits.contains(layer))
+                .collect(),
+            Op::Intersect => before
+                .iter()
+                .copied()
+                .filter(|layer| hits.contains(layer))
+                .collect(),
+        };
+        if picked.is_empty() {
+            // A plain click on nothing changes nothing; with everything
+            // taken away the current layer stays, alone.
+            if op != Op::Replace {
+                doc.picked.clear();
+            }
+            return;
         }
+        let current = match (op, doc.layer) {
+            (Op::Replace, _) | (_, None) => picked[0],
+            (_, Some(layer)) if picked.contains(&layer) => layer,
+            // The current layer was taken away: the topmost picked one.
+            _ => doc::layers(arena, doc.picture)
+                .into_iter()
+                .rev()
+                .map(|info| info.id)
+                .find(|layer| picked.contains(layer))
+                .unwrap_or(picked[0]),
+        };
+        if doc.layer != Some(current) {
+            doc.mask_edit = false;
+        }
+        doc.layer = Some(current);
+        doc.picked = picked
+            .into_iter()
+            .filter(|layer| *layer != current)
+            .collect();
     }
 
     /// Picks the color under `pos`: as shown (`mode` 0, less what the

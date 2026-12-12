@@ -14,6 +14,7 @@ mod folders_tests;
 mod gather;
 #[cfg(test)]
 mod layer_ops_tests;
+mod painted;
 mod preview;
 mod rows;
 mod stroke;
@@ -22,6 +23,7 @@ mod tiles;
 mod tiles_tests;
 mod view;
 
+pub use painted::painted_in;
 pub use preview::{preview, signature, thumbnail};
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
