@@ -171,6 +171,13 @@ fn drag_and_end(
     let at = drag_slider(paint, from, 90.0);
     match gpu_key {
         Some(key) => {
+            // The CPU's preview shows until the GPU's filter programs are
+            // made beside the interface (longer on a busy machine).
+            let started = std::time::Instant::now();
+            while pixels(paint, layer) != before && started.elapsed().as_secs() < 60 {
+                paint.step(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             assert!(
                 pixels(paint, layer) == before,
                 "{command}: the layer's pixels are not touched while the GPU shows the preview"
@@ -208,10 +215,12 @@ fn drag_and_end(
     pixels(paint, layer)
 }
 
-const FILTERS: [(&str, &str); 3] = [
+const FILTERS: [(&str, &str); 5] = [
     ("filter.gaussian", "Radius"),
     ("filter.hue", "Hue"),
     ("filter.unsharp", "Radius"),
+    ("filter.motion_blur", "Distance"),
+    ("filter.mosaic", "Block Size"),
 ];
 
 /// Esc after dragging each filter's slider: the arena exactly as before.
@@ -219,12 +228,21 @@ fn cancel_takes_it_back(tag: &str, on_gpu: bool) {
     let Some((mut paint, layer, key)) = studio(tag, on_gpu) else {
         return;
     };
-    for (command, label) in FILTERS {
-        let before = arena_bytes(&paint);
+    take_back_each(&mut paint, layer, key, &FILTERS);
+}
+
+fn take_back_each(
+    paint: &mut PaintDriver,
+    layer: sue_core::EntityId,
+    key: Option<u64>,
+    filters: &[(&str, &str)],
+) {
+    for &(command, label) in filters {
+        let before = arena_bytes(paint);
         let depth = paint.runtime.engine.history.depth();
-        drag_and_end(&mut paint, layer, key, command, label, egui::Key::Escape);
+        drag_and_end(paint, layer, key, command, label, egui::Key::Escape);
         assert!(
-            arena_bytes(&paint) == before,
+            arena_bytes(paint) == before,
             "{command}: Esc takes it all back"
         );
         assert_eq!(
@@ -243,6 +261,50 @@ fn filter_preview_on_the_cpu_esc_takes_it_back_exactly() {
 #[test]
 fn filter_preview_on_the_gpu_esc_takes_it_back_exactly() {
     cancel_takes_it_back("p9-filter-gpu-esc", true);
+}
+
+/// With something selected the GPU still draws the preview (the
+/// selection mixed in on the GPU), the layer untouched; Esc takes it
+/// back exactly, and OK keeps what the CPU keeps.
+#[test]
+fn filter_preview_with_a_selection_on_the_gpu() {
+    let Some((mut on_gpu, gpu_layer, key)) = studio("p9-filter-gpu-select", true) else {
+        return;
+    };
+    let Some((mut on_cpu, cpu_layer, _)) = studio("p9-filter-cpu-select", false) else {
+        return;
+    };
+    for paint in [&mut on_gpu, &mut on_cpu] {
+        paint.command("select.all");
+        paint.settle(4);
+    }
+    let filters = [
+        ("filter.gaussian", "Radius"),
+        ("filter.motion_blur", "Distance"),
+    ];
+    take_back_each(&mut on_gpu, gpu_layer, key, &filters);
+    for (command, label) in filters {
+        let kept_gpu = drag_and_end(
+            &mut on_gpu,
+            gpu_layer,
+            key,
+            command,
+            label,
+            egui::Key::Enter,
+        );
+        let kept_cpu = drag_and_end(
+            &mut on_cpu,
+            cpu_layer,
+            None,
+            command,
+            label,
+            egui::Key::Enter,
+        );
+        assert!(
+            kept_gpu == kept_cpu,
+            "{command}: OK keeps the same either way"
+        );
+    }
 }
 
 /// OK after the same drag of each filter's slider, on the CPU and on

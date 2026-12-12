@@ -2887,6 +2887,86 @@ on a headless GPU. At 4000 by 3000 a slider frame took the interface
 with the GPU drawing it, or about 48 ms (writing in and compositing
 what changed) with the worker beside it.
 
+**Filter previews on the GPU, more of them and with a selection
+(0.0.9).** This updates the paragraph above.
+`GpuCompositor::previews_filter_on` says what the GPU draws for a
+layer of a size,
+with or without a selection: the tonal corrections as before and,
+through the filter programs, Gaussian Blur, Smooth, Sharpen, Unsharp
+Mask, Motion, Radial and Zoom Blur, Lens Blur, Mosaic, Add Noise and
+the distortions (Wave, Ripple, Twirl, Zigzag, Pinch, Fisheye, Polar
+Coordinates, Curved Surface); with a selection also every tonal
+correction: those that change each channel alone as a table of 256
+values a channel, Hue/Saturation, Color Balance, Binarize and the
+gradient maps worked as the composite program works them (a gradient
+map read from 2048 of its colors). `filters.wgsl` is a
+shared part and five programs (blurs, directional blurs, distortions,
+sums, per pixel), small enough for every GPU's compiler. They work in
+bytes as `filters.rs` does, sample between pixels as `warp::sample`
+does and are handed what is the same for every pixel (a step's offset
+or turn, Wave's sines) in `weights`; their own sines turn the angle
+back into one round first. The blurs keep floats between their passes
+(`across`, four 32 bit numbers a pixel, two of them, so their dialogs
+keep 40 bytes a pixel of the layer on the GPU, about 480 MB at 4000 by
+3000); the 16 bit fractions they kept before made colors far off where
+the blur's alpha was a hair above nothing, beside clear pixels, and
+half floats (tried for 0.0.9) round values near 255 to an eighth, which
+put the blurs a byte off in about a third of the pixels and Sharpen 2
+or more off in 5 percent. Lens Blur and Mosaic add whole bytes in 32
+bit sums and give the very same bytes as the CPU. The other programs
+read the layer alone and do all their work in the finish (no passes,
+no `across`): 8 bytes a pixel, about 100 MB at 4000 by 3000. A selection reaches the program as a byte a pixel of the
+layer (`filter_preview::cover`, lent by `LayerFilter::lend_mask` under
+a number the layer filter carries, so it stays `Copy`) and the finish
+mixes by it as `apply` does. The dialog first asks the GPU only to get
+ready (`LayerFilter::warm`): the worker's preview shows until
+`filter_preview_shown` says every program is made, then the dialog
+takes its pixels back and the GPU draws; the 120 frame wait is gone.
+The canvas's compositor (`making_filter_programs`) starts the programs
+beside the interface once the first picture shows, after its own
+program, so a dialog finds them made. Every preview is drawn in parts
+(`CanvasGpu::draw_filter_part`): bands of rows, pass by pass, each
+submit at most `SUBMIT_READS` (100 million) pixel reads from the reads
+a pixel the job names, a share of such submits a frame, doubled while
+the GPU is done with them within 30 ms and halved past 70 ms, and none
+sent while the last are still on the GPU. The layer's earlier preview
+shows until the new one is all drawn, and a change of settings drops
+a half drawn one. So no submit runs long enough for the system to
+reset the GPU (Motion Blur 200 at 4000 by 3000 in one submit kept an
+integrated GPU busy 2.8 s and had it reset), and long blurs over large
+layers stay on the GPU: at 4000 by 3000 Motion Blur 200 shows after 3.4
+s (Direct3D 12) or 4.1 s (Vulkan) on the integrated AMD, frames of at
+most 63 ms meanwhile, against 8 to 14 s on the worker, and after 105 to
+140 ms on an RTX 5070; Radial Blur 20 after 0.7 to 0.9 s on the AMD and
+20 ms on the RTX (`frame_costs` with `SUE_FRAMES_GPU_ONLY`). A
+program that fails to compile is an error the canvas catches (internal
+errors too), not a lost device. `gpu_filter_tests` compare what shows
+(a color's difference times the larger alpha) on the picture and on
+the preview's own pixels: blurs within 1, Sharpen within 2 (3 at amount
+3), Unsharp Mask's threshold tipping in a few pixels in 100000 (by the
+threshold times the amount), the directional blurs and distortions
+within 1, Lens Blur, Mosaic, Add Noise and the tables exact, with and
+without a selection, the corrections that mix channels within 1 with
+one, and a filter changed while drawn in parts shows the new one; `p9_filter_preview` drags Motion Blur and Mosaic
+too, and two filters with a selection, on a headless GPU. On the CPU
+`Filter::apply` runs the directional blurs, distortions, Lens Blur, the
+box blurs, the per-pixel filters, Crystallize, Remove JPEG Noise and
+Chromatic Aberration row by row on every core (`by_rows`; the box
+blur's columns in bands), each row worked as before so the bytes are
+the same (`filters_exact_tests` keeps the old loops to compare);
+`filter_costs` times them (Crystallize from 1.55 s to 49 ms, Remove
+JPEG Noise from 480 to 51 ms, Chromatic Aberration from 434 to 61 ms,
+best of 5): at 4000 by 3000 Motion Blur 30 went from
+15.4 to 2.1 s, Motion Blur 200 from 109 to 14 s, Radial Blur 20 from 36
+to 3 s, Zoom Blur from 20 to 1.8 s, Lens Blur 64 from 9.5 to 0.4 s, the
+distortions from about 600 to 50 ms and Add Noise from 240 to 15 ms (8
+worker threads). On the GPU a frame of these previews costs the
+interface about 1.3 to 3 ms (`frame_costs`, `filter`); the GPU's own
+part is 14 ms for Motion Blur 30 and 87 ms for Motion Blur 200 on an
+RTX 5070, and on the integrated AMD 500 ms for Motion Blur 30, 390 ms
+for Zoom Blur, 240 ms for Lens Blur 20, 107 ms for Mosaic and 47 to 70
+ms for Add Noise, Twirl and Wave (Gaussian Blur 50: 770 ms).
+
 **Figure skinning, whole body moves, faces and model looks (0.0.82).**
 `figure::skin` bends the skin: the joints' moves are blended as dual
 quaternions (a per joint share in `Shaped::dual` keeps the plain blend

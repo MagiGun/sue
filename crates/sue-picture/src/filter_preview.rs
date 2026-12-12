@@ -245,6 +245,28 @@ pub fn reads(filter: &Filter, rect: [u32; 4], [w, h]: [u32; 2]) -> Option<[u32; 
     }
 }
 
+/// How much of a filter shows at each pixel of a layer of `size` whose
+/// top left sits at `offset` in the picture, limited to `selection`: a
+/// byte a pixel, rows from the top, the selection's own bytes (what the
+/// GPU's preview mixes by, as [`Filter::apply`] does).
+#[must_use]
+pub fn cover(selection: &Selection, [w, h]: [u32; 2], offset: [i64; 2]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(w as usize * h as usize);
+    for y in 0..i64::from(h) {
+        for x in 0..i64::from(w) {
+            let (px, py) = (x + offset[0], y + offset[1]);
+            let value = if px < 0 || py < 0 || px > i64::from(u32::MAX) || py > i64::from(u32::MAX)
+            {
+                0.0
+            } else {
+                selection.at(px as u32, py as u32)
+            };
+            out.push((value * 255.0).round() as u8);
+        }
+    }
+    out
+}
+
 /// How far the three box passes of a blur of `radius` reach.
 fn blur_reach(radius: f32) -> u32 {
     let box_radius = ((radius * radius * 4.0 / 3.0 + 1.0).sqrt() / 2.0)

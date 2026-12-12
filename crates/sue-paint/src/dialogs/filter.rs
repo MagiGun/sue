@@ -53,9 +53,12 @@ pub(crate) struct FilterDialog {
     /// The GPU was asked to show the preview, and the settings it was
     /// last asked for.
     pub on_gpu: Option<Filter>,
-    /// Frames the GPU was asked and did not show it yet (its program
-    /// being made); past [`GPU_PATIENCE`] the CPU makes the preview.
-    pub gpu_waited: u32,
+    /// The GPU said it is ready to show the preview (its filter program
+    /// is made); until then the CPU's preview shows.
+    pub gpu_ready: bool,
+    /// The selection as the GPU's preview mixes by it, lent to it by
+    /// this number, made when first needed.
+    pub mask: Option<(u64, std::sync::Arc<Vec<u8>>)>,
     pub preview: bool,
     /// The quick looks' small previews of this layer, made once.
     pub thumbs: Thumbs,
@@ -89,7 +92,8 @@ impl FilterDialog {
             asked: None,
             previewer: None,
             on_gpu: None,
-            gpu_waited: 0,
+            gpu_ready: false,
+            mask: None,
             preview: true,
             thumbs: Thumbs::default(),
             merged: false,
@@ -197,6 +201,21 @@ impl FilterDialog {
         previewer.busy() || self.shown != wanted
     }
 
+    /// The number of the selection lent to the GPU's preview, when
+    /// something is selected.
+    fn gpu_mask(&mut self) -> Option<u64> {
+        let selection = self.selection.as_ref()?;
+        let (number, _) = self.mask.get_or_insert_with(|| {
+            let cover = std::sync::Arc::new(sue_picture::filter_preview::cover(
+                selection,
+                self.size,
+                self.offset,
+            ));
+            (crate::composite::gpu::LayerFilter::lend_mask(&cover), cover)
+        });
+        Some(*number)
+    }
+
     /// The layer's pixels as they were, when a preview is in them.
     fn take_back(&mut self, cx: &mut AppletContext<'_>) {
         if self.dirty {
@@ -208,10 +227,6 @@ impl FilterDialog {
         self.asked = None;
     }
 }
-
-/// How many frames a filter's dialog waits for the GPU to show its
-/// preview (its program being made) before the CPU makes it.
-const GPU_PATIENCE: u32 = 120;
 
 /// How large a filter's dialog is before the screen clamps it, so every
 /// control and OK and Cancel fit.
@@ -1737,20 +1752,30 @@ fn quick_gallery(ui: &mut Ui, dialog: &mut FilterDialog, theme: &Theme) {
 impl SuePaint {
     /// Shows `dialog`'s preview drawn on the GPU, in place of the layer's
     /// pixels (which are left as they were), when the GPU shows the
-    /// picture and draws the filter, and nothing is selected; `false`
-    /// when the CPU makes the preview instead.
+    /// picture and draws the filter (with the selection, if any); `false`
+    /// when the CPU makes the preview instead. Until the GPU says it is
+    /// ready (its filter program is made beside the interface) the CPU's
+    /// preview shows and the GPU only gets ready.
     pub(super) fn filter_on_gpu(
         &mut self,
         ctx: &egui::Context,
         cx: &mut AppletContext<'_>,
         dialog: &mut FilterDialog,
     ) -> bool {
+        use crate::composite::gpu::{GpuCompositor, LayerFilter};
         let key = self.doc().map(|doc| doc.gpu_key);
+        let shown = key.is_some_and(|key| self.gpu.shows_key(key));
+        if !shown {
+            // A GPU shown again (perhaps a new one) gets ready again.
+            dialog.gpu_ready = false;
+        }
         let usable = dialog.preview
-            && dialog.selection.is_none()
-            && dialog.gpu_waited < GPU_PATIENCE
-            && crate::composite::gpu::GpuCompositor::previews_filter(&dialog.filter)
-            && key.is_some_and(|key| self.gpu.shows_key(key));
+            && shown
+            && GpuCompositor::previews_filter_on(
+                &dialog.filter,
+                dialog.size,
+                dialog.selection.is_some(),
+            );
         let Some(key) = key.filter(|_| usable) else {
             if dialog.on_gpu.take().is_some() {
                 self.gpu.end_filter_previews();
@@ -1758,24 +1783,33 @@ impl SuePaint {
             }
             return false;
         };
+        let wanted = LayerFilter {
+            layer: dialog.layer,
+            filter: dialog.filter,
+            mask: dialog.gpu_mask(),
+            warm: !dialog.gpu_ready,
+        };
+        dialog.on_gpu = Some(dialog.filter);
+        if wanted.warm {
+            if !self.gpu.filter_preview(key, wanted) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(15));
+                return false;
+            }
+            dialog.gpu_ready = true;
+        }
         // The layer's own pixels under the GPU's preview, never one made
         // on the CPU.
         dialog.take_back(cx);
         let shown = self.gpu.filter_preview(
             key,
-            crate::composite::gpu::LayerFilter {
-                layer: dialog.layer,
-                filter: dialog.filter,
+            LayerFilter {
+                warm: false,
+                ..wanted
             },
         );
-        if dialog.on_gpu != Some(dialog.filter) {
-            dialog.on_gpu = Some(dialog.filter);
-            ctx.request_repaint();
-        }
         if shown {
-            dialog.gpu_waited = 0;
+            ctx.request_repaint();
         } else {
-            dialog.gpu_waited += 1;
             ctx.request_repaint_after(std::time::Duration::from_millis(15));
         }
         true
