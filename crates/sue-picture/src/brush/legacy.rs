@@ -3254,7 +3254,7 @@ mod tests {
         // The setting is saved, and older text without it reads as off.
         let on = Tip {
             size: 33.0,
-            ..Tip::default()
+            ..Default::default()
         }
         .with_tilt_turning();
         let text = on.to_text();
