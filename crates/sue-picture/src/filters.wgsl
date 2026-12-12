@@ -25,7 +25,11 @@
 //   params[0].y the block's size, two steps add the blocks up.
 // point: 7 Noise, params[0].y the amount; 8 a table of 256 values a
 //   channel (`weights`, red then green then blue), the corrections that
-//   change each channel on its own.
+//   change each channel on its own; 9 the corrections that mix the
+//   channels, params[0].y which (1 Hue/Saturation, 2 Color Balance,
+//   3 Binarize, 4 a gradient between two colors, 5 a gradient map read
+//   from `weights`, 2048 colors of four floats), params[1] to params[3]
+//   its numbers.
 //
 // params[62].x is 1 when `mask` holds the selection (a byte a pixel of
 // the layer): the result is mixed with the layer by it as `apply` does.
@@ -561,6 +565,107 @@ fn table(original: vec4<f32>) -> vec4<f32> {
     );
 }
 
+// `f32::rem_euclid`.
+fn rem_euclid(a: f32, b: f32) -> f32 {
+    var r = a - b * trunc(a / b);
+    if r < 0.0 {
+        r = r + b;
+    }
+    if r >= b {
+        r = r - b;
+    }
+    return r;
+}
+
+// `picture_ops::hue_saturation`: HSV, its hue turned and its saturation
+// changed, back to RGB.
+fn hue_saturation(c: vec3<f32>, hue: f32, saturation: f32) -> vec3<f32> {
+    let top = max(max(c.x, c.y), c.z);
+    let bottom = min(min(c.x, c.y), c.z);
+    let delta = top - bottom;
+    var h = 0.0;
+    if delta <= 0.0 {
+        h = 0.0;
+    } else if top == c.x {
+        let k = (c.y - c.z) / delta;
+        h = 60.0 * select(k, k + 6.0, k < 0.0);
+    } else if top == c.y {
+        h = 60.0 * ((c.z - c.x) / delta + 2.0);
+    } else {
+        h = 60.0 * ((c.x - c.y) / delta + 4.0);
+    }
+    var s = select(delta / top, 0.0, top <= 0.0);
+    h = h + hue;
+    s = clamp(s * (1.0 + saturation), 0.0, 1.0);
+    let hh = rem_euclid(h, 360.0) / 60.0;
+    let chroma = top * s;
+    let x = chroma * (1.0 - abs(hh - 2.0 * trunc(hh * 0.5) - 1.0));
+    let sector = u32(hh);
+    var rgb = vec3<f32>(chroma, 0.0, x);
+    if sector == 0u {
+        rgb = vec3<f32>(chroma, x, 0.0);
+    } else if sector == 1u {
+        rgb = vec3<f32>(x, chroma, 0.0);
+    } else if sector == 2u {
+        rgb = vec3<f32>(0.0, chroma, x);
+    } else if sector == 3u {
+        rgb = vec3<f32>(0.0, x, chroma);
+    } else if sector == 4u {
+        rgb = vec3<f32>(x, 0.0, chroma);
+    }
+    return rgb + vec3<f32>(top - chroma);
+}
+
+// The gradient map's color at brightness `t`, between the two nearest of
+// its 2048 colors in `weights`.
+const RAMP: f32 = 2047.0;
+
+fn ramp_color(n: i32) -> vec4<f32> {
+    return vec4<f32>(weight(n * 4), weight(n * 4 + 1), weight(n * 4 + 2), weight(n * 4 + 3));
+}
+
+fn ramp(t: f32) -> vec4<f32> {
+    let f = clamp(t, 0.0, 1.0) * RAMP;
+    let n = min(i32(f), i32(RAMP) - 1);
+    return mix(ramp_color(n), ramp_color(n + 1), f - f32(n));
+}
+
+// `point` for the corrections that mix the channels, in its units (0 to
+// 1) and order.
+fn mixed(original: vec4<f32>) -> vec4<f32> {
+    let rgb = original.rgb / 255.0;
+    let light = 0.299 * rgb.x + 0.587 * rgb.y + 0.114 * rgb.z;
+    let which = u32(params[0].y + 0.5);
+    let p0 = params[1];
+    let p1 = params[2];
+    let p2 = params[3];
+    var out = rgb;
+    if which == 1u {
+        let turned = hue_saturation(rgb, p0.x, p0.y);
+        if p0.z >= 0.0 {
+            out = turned + (vec3<f32>(1.0) - turned) * p0.z;
+        } else {
+            out = turned * (1.0 + p0.z);
+        }
+    } else if which == 2u {
+        let shadow = (1.0 - light) * (1.0 - light);
+        let highlight = light * light;
+        let middle = max(1.0 - shadow - highlight, 0.0);
+        out = out + p0.xyz * shadow * 0.5;
+        out = out + p1.xyz * middle * 0.5;
+        out = out + p2.xyz * highlight * 0.5;
+    } else if which == 3u {
+        out = vec3<f32>(select(0.0, 1.0, light >= p0.x));
+    } else if which == 4u {
+        out = p0.xyz + (p1.xyz - p0.xyz) * light;
+    } else if which == 5u {
+        let mapped = ramp(light);
+        out = rgb + (mapped.xyz - rgb) * mapped.w;
+    }
+    let byte = floor(clamp(out, vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0 + vec3<f32>(0.5));
+    return vec4<f32>(byte, original.a);
+}
+
 @fragment
 fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
     return vec4<u32>(0u);
@@ -570,8 +675,12 @@ fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
 fn filter_finish(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(at.xy);
     let original = pixel_bytes(pixel);
-    if what() == 7u {
+    let what = what();
+    if what == 7u {
         return written(pixel, original, noise(pixel, original));
+    }
+    if what == 9u {
+        return written(pixel, original, mixed(original));
     }
     return written(pixel, original, table(original));
 }

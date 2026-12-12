@@ -439,21 +439,127 @@ fn filters_previewed_on_the_gpu_keep_to_the_selection() {
     check_layer(drawing, Some(&selection), &filters);
 }
 
-/// A directional blur too long for the GPU to make in a moment is left
-/// to the worker; a large layer's blurs and distortions stay on the GPU.
+/// The corrections that mix the channels, limited by a selection: drawn
+/// by the filter program (without one the composite program does them).
 #[test]
-fn long_directional_blurs_over_large_layers_stay_on_the_cpu() {
-    let long = Filter::MotionBlur {
-        angle: 10.0,
-        distance: 200.0,
-    };
-    assert!(GpuCompositor::previews_filter_on(&long, [700, 500], false));
-    assert!(!GpuCompositor::previews_filter_on(
-        &long,
-        [4000, 3000],
-        false
-    ));
+fn corrections_that_mix_channels_keep_to_the_selection_on_the_gpu() {
+    let mut selection = crate::select::Selection::new(700, 500);
+    selection.ellipse([80.0, 60.0, 520.0, 420.0], crate::select::Op::Replace);
+    selection.dab([500.0, 300.0], 90.0, 0.2, 1.0, true);
+    let near = |filter| (filter, 0.01, 1, 0.0);
+    check_layer(
+        drawing,
+        Some(&selection),
+        &[
+            near(Filter::HueSaturation {
+                hue: 35.0,
+                saturation: 0.4,
+                luminosity: -0.2,
+            }),
+            near(Filter::HueSaturation {
+                hue: -120.0,
+                saturation: -0.5,
+                luminosity: 0.3,
+            }),
+            near(Filter::ColorBalance {
+                shifts: [[0.2, -0.1, 0.05], [-0.1, 0.15, 0.0], [0.05, 0.0, -0.2]],
+                range: 1,
+            }),
+            (Filter::Binarize { threshold: 0.45 }, 0.01, 255, 0.0001),
+            near(Filter::GradientMap {
+                from: [20, 40, 200],
+                to: [250, 200, 30],
+            }),
+            near(Filter::Gradient {
+                map: crate::gradient_map::GradientMap::two([30, 10, 90], [240, 230, 120]),
+            }),
+        ],
+    );
+}
+
+/// A filter drawn in parts over several frames whose settings change
+/// before it is done: what shows at the end is the new one, whole.
+#[test]
+fn a_filter_changed_while_drawn_in_parts_shows_the_new_one() {
+    let size = [700, 500];
+    let (mut arena, picture, mut history) = picture(size[0], size[1], None);
+    let layer = painted(&mut arena, &mut history, picture, size, drawing);
+    let before = doc::raster(&arena, layer)
+        .unwrap()
+        .bytes()
+        .unwrap()
+        .to_vec();
+    let mut compositor = GpuCompositor::new(13);
+    with_own_canvas(|canvas| {
+        let first = Filter::MotionBlur {
+            angle: 0.0,
+            distance: 200.0,
+        };
+        let then = Filter::MotionBlur {
+            angle: 90.0,
+            distance: 150.0,
+        };
+        let render = |compositor: &mut GpuCompositor, canvas: &mut sue_platform::GpuCanvas| {
+            compositor.invalidate();
+            compositor
+                .render(canvas, &arena, picture, RenderOptions::default(), None)
+                .expect("the GPU draws it");
+        };
+        compositor.set_filter_preview(Some(LayerFilter::new(layer, first)));
+        // The filter program, made beside the test.
+        for _ in 0..2000 {
+            render(&mut compositor, &mut *canvas);
+            if compositor.filter_drawing() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            !compositor.filter_preview_shown(),
+            "a long blur takes more than one part"
+        );
+        compositor.set_filter_preview(Some(LayerFilter::new(layer, then)));
+        let mut frames = 0;
+        for _ in 0..2000 {
+            render(&mut compositor, &mut *canvas);
+            frames += 1;
+            if compositor.filter_preview_shown() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(compositor.filter_preview_shown(), "the new one shows");
+        assert!(frames > 1, "drawn in parts");
+        let shown = canvas.read_filter().expect("the preview's pixels");
+        let mut want = before.clone();
+        then.apply(&mut want, size[0], size[1], None, [0, 0]);
+        let got = found(&shown, &want);
+        println!("{then:?} after {first:?}, {frames} frames: {got:?}");
+        assert!(
+            got.mean <= 0.05 && got.worst <= 2 && got.over <= 0.001,
+            "{got:?}"
+        );
+        compositor.set_filter_preview(None);
+        render(&mut compositor, &mut *canvas);
+        compositor.release(canvas);
+        assert_eq!(canvas.pages_used(sue_platform::PageKind::Color), 0);
+    });
+}
+
+/// Long directional blurs over large layers stay on the GPU too (drawn
+/// in parts); only a layer past what every GPU takes is left to the
+/// worker.
+#[test]
+fn large_layers_are_previewed_on_the_gpu() {
     for filter in [
+        Filter::MotionBlur {
+            angle: 10.0,
+            distance: 200.0,
+        },
+        Filter::RadialBlur {
+            angle: 20.0,
+            center: [0.5, 0.5],
+        },
         Filter::MotionBlur {
             angle: 10.0,
             distance: 30.0,
@@ -461,6 +567,11 @@ fn long_directional_blurs_over_large_layers_stay_on_the_cpu() {
         Filter::GaussianBlur { radius: 100.0 },
         Filter::Twirl { angle: 90.0 },
         Filter::LensBlur { radius: 64 },
+        Filter::HueSaturation {
+            hue: 10.0,
+            saturation: 0.0,
+            luminosity: 0.0,
+        },
     ] {
         assert!(
             GpuCompositor::previews_filter_on(&filter, [4000, 3000], true),

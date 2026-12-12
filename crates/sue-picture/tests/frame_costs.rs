@@ -12,7 +12,8 @@
 //! (`first`, `stroke`, `layer`, `view`, `camera`, `3d`, `filter`,
 //! `transform`),
 //! `SUE_FRAMES_FILTERS` the filters of the filter case whose name holds
-//! the text, `SUE_FRAMES_LAYERS` the layer counts (`1,20,20fx,100` by default;
+//! the text (`SUE_FRAMES_GPU_ONLY` times only the GPU's previews there),
+//! `SUE_FRAMES_LAYERS` the layer counts (`1,20,20fx,100` by default;
 //! `fx` adds tones, a gradient layer and a hue correction),
 //! `SUE_GPU` picks the GPU the uploads go to (`discrete` by default, or
 //! `integrated`, or `none`) and `WGPU_BACKEND` its API (`dx12`,
@@ -1083,6 +1084,51 @@ fn three_case(size: [u32; 2], gpu: &mut Option<Gpu>) {
 // Filter preview and transform
 // ---------------------------------------------------------------------
 
+/// The GPU's own previews of `filter_at` alone, drawn in parts as the
+/// canvas draws them (no full composite forced between frames): the
+/// frames and the time from the first frame that draws to the preview
+/// shown, each setting.
+fn filter_on_gpu(
+    scene: &mut Scene,
+    gpu: &mut Option<Gpu>,
+    name: &str,
+    filter_at: &dyn Fn(f32) -> sue_picture::filters::Filter,
+) {
+    let layer = scene.painted;
+    if !GpuCompositor::previews_filter_on(&filter_at(0.0), scene.size, false) {
+        println!("filter {name}: the GPU does not draw it");
+        return;
+    }
+    let (mut on_gpu, _) = gpu_path(scene, gpu);
+    if let (Some(gpu_now), Some(on)) = (gpu.as_mut(), on_gpu.as_mut()) {
+        for frame in 0..4 {
+            on.set_filter_preview(Some(LayerFilter::new(layer, filter_at(frame as f32 + 0.5))));
+            let (mut drawn, mut longest, mut first) = (0, 0.0_f64, None);
+            for _ in 0..20000 {
+                let mut timed = Parts::default();
+                let at = Instant::now();
+                gpu_frame(gpu_now, on, scene, &mut timed);
+                let shown = on.filter_preview_shown();
+                if frame > 0 || shown || timed.gpu_wait > 1.0 {
+                    first.get_or_insert(at);
+                    longest = longest.max(timed.gpu_ui + timed.gpu_wait);
+                    drawn += 1;
+                }
+                if shown {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            println!(
+                "filter {name} on the GPU, setting {frame}: {drawn} frames, {:.0} ms to show, longest frame {longest:.1} ms",
+                first.map_or(0.0, ms)
+            );
+        }
+        on.set_filter_preview(None);
+    }
+    gpu_done(gpu, on_gpu, scene.size);
+}
+
 /// A filter's slider dragged over the painted layer, frame by frame, the
 /// setting a little different each time, as the dialog previewed it
 /// before 0.0.9 (`before`: the filter over the whole layer on the
@@ -1219,8 +1265,13 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
             .copy_from_slice(&original);
     };
     let only = std::env::var("SUE_FRAMES_FILTERS").unwrap_or_default();
+    let gpu_only = std::env::var("SUE_FRAMES_GPU_ONLY").is_ok();
     for (name, filter_at) in &filters {
         if !name.contains(only.as_str()) {
+            continue;
+        }
+        if gpu_only {
+            filter_on_gpu(scene, gpu, name, filter_at.as_ref());
             continue;
         }
         // Before: everything on the interface thread.
@@ -1292,24 +1343,36 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
         }
         restore(scene);
         // The GPU's own preview, over the layer's pixels from before.
+        // Drawn in parts, a frame each: the gpu columns add up every frame
+        // until the preview shows (the program made before), and the line
+        // under them gives the frames and the longest wait for one.
+        let mut in_parts = Vec::new();
         if gpu_shows && let (Some(gpu_now), Some(on)) = (gpu.as_mut(), on_gpu.as_mut()) {
             for (frame, parts) in frames.iter_mut().enumerate() {
                 let start = Instant::now();
                 on.set_filter_preview(Some(LayerFilter::new(layer, filter_at(frame as f32 + 0.5))));
                 parts.gpu_ui += ms(start);
-                let mut tries = 0;
+                let (mut tries, mut drawn, mut longest) = (0, 0, 0.0_f64);
+                let mut first = None;
                 loop {
                     let mut timed = Parts::default();
+                    let at = Instant::now();
                     gpu_frame(gpu_now, on, scene, &mut timed);
-                    if on.filter_preview_shown() || tries > 2000 {
+                    let shown = on.filter_preview_shown();
+                    if frame > 0 || shown || timed.gpu_wait > 1.0 {
+                        first.get_or_insert(at);
                         parts.gpu_ui += timed.gpu_ui;
                         parts.gpu_wait += timed.gpu_wait;
+                        longest = longest.max(timed.gpu_wait);
+                        drawn += 1;
+                    }
+                    if shown || tries > 20000 {
                         break;
                     }
                     tries += 1;
-                    on.invalidate();
-                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
                 }
+                in_parts.push((drawn, longest, first.map_or(0.0, ms)));
             }
             on.set_filter_preview(None);
         } else {
@@ -1320,6 +1383,18 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
         }
         gpu_done(gpu, on_gpu, scene.size);
         report(&format!("filter {name}: after"), &frames);
+        if !in_parts.is_empty() {
+            let frames: Vec<String> = in_parts
+                .iter()
+                .map(|(n, _, took)| format!("{n} ({took:.0} ms)"))
+                .collect();
+            let longest = in_parts.iter().map(|(_, l, _)| *l).fold(0.0, f64::max);
+            println!(
+                "{:<44} gpu frames to show each (wall time): {}, longest wait {longest:.1} ms",
+                "",
+                frames.join(", ")
+            );
+        }
         println!(
             "{:<44} worker beside it: on screen {}, whole layer {:.0} ms{}",
             "",

@@ -8,8 +8,11 @@
 //! - the filters that look round each pixel (the blurs, Sharpen, Unsharp
 //!   Mask, Mosaic, Noise, the distortions) run `filters.wgsl` over the
 //!   layer's pages into pages of their own, which the composite program
-//!   reads in place of the layer's; so do the corrections that change
-//!   each channel alone when a selection limits them (as a table).
+//!   reads in place of the layer's; so do the tonal corrections when a
+//!   selection limits them (those that change each channel alone as a
+//!   table). The passes are drawn in parts, a frame's share at a time
+//!   (see `CanvasGpu::draw_filter_part`), the layer's earlier preview
+//!   shown until the new one is whole.
 //!
 //! A selection reaches the filter program as a byte a pixel of the layer
 //! ([`LayerFilter::lend_mask`]), and the program mixes the result with
@@ -132,7 +135,7 @@ fn way(filter: &Filter, masked: bool) -> Option<Way> {
         | Filter::Ripple { .. }
         | Filter::Fisheye { .. }
         | Filter::CurvedSurface { .. } => Some(Way::Program),
-        _ if masked => filter.per_channel().then_some(Way::Program),
+        _ if masked => (filter.per_channel() || mixed(filter).is_some()).then_some(Way::Program),
         _ if filter.to_text().is_some()
             && (filter.per_channel() || mixing(filter, super::NO_PAGE).is_some()) =>
         {
@@ -141,6 +144,47 @@ fn way(filter: &Filter, masked: bool) -> Option<Way> {
         _ => None,
     }
 }
+
+/// For a correction that mixes the channels (see `mixed` in
+/// `filters.wgsl`): which, its numbers and its gradient map's colors.
+fn mixed(filter: &Filter) -> Option<(f32, [[f32; 4]; 3], Vec<f32>)> {
+    let unit = |rgb: [u8; 3]| rgb.map(|value| f32::from(value) / 255.0);
+    let row = |[r, g, b]: [f32; 3]| [r, g, b, 0.0];
+    Some(match *filter {
+        Filter::HueSaturation {
+            hue,
+            saturation,
+            luminosity,
+        } => (
+            1.0,
+            [[hue, saturation, luminosity, 0.0], [0.0; 4], [0.0; 4]],
+            Vec::new(),
+        ),
+        Filter::ColorBalance { shifts, .. } => (
+            2.0,
+            [row(shifts[0]), row(shifts[1]), row(shifts[2])],
+            Vec::new(),
+        ),
+        Filter::Binarize { threshold } => (
+            3.0,
+            [[threshold, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]],
+            Vec::new(),
+        ),
+        Filter::GradientMap { from, to } => {
+            (4.0, [row(unit(from)), row(unit(to)), [0.0; 4]], Vec::new())
+        }
+        Filter::Gradient { ref map } => {
+            let colors = (0..RAMP)
+                .flat_map(|n| map.at(n as f32 / (RAMP - 1) as f32))
+                .collect();
+            (5.0, [[0.0; 4]; 3], colors)
+        }
+        _ => return None,
+    })
+}
+
+/// How many colors of a gradient map the filter program reads.
+const RAMP: u32 = 2048;
 
 /// The box radius of `blur`'s three passes for a blur of `radius`.
 fn box_radius(radius: f32) -> f32 {
@@ -157,6 +201,8 @@ struct Job {
     program: usize,
     params: Vec<[f32; 4]>,
     passes: u32,
+    /// About how many pixels a pass reads for a pixel it writes.
+    reads: u32,
     weights: Vec<f32>,
 }
 
@@ -168,7 +214,7 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
     let (w, h) = (width as f32, height as f32);
     let (cx, cy) = (w / 2.0, h / 2.0);
     let round_radius = width.min(height) as f32 / 2.0;
-    let run = |params: Vec<[f32; 4]>, passes: u32, weights: Vec<f32>| {
+    let run = |params: Vec<[f32; 4]>, passes: u32, reads: u32, weights: Vec<f32>| {
         let program = match params[0][0] as u32 {
             0..=2 => 0,
             3 => 1,
@@ -180,6 +226,7 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
             program,
             params,
             passes,
+            reads,
             weights: if weights.is_empty() {
                 vec![0.0]
             } else {
@@ -188,14 +235,17 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
         })
     };
     let blur = |what: f32, radius: f32, amount: f32, threshold: f32| {
+        let boxed = box_radius(radius);
         run(
-            vec![[what, box_radius(radius), amount, threshold]],
+            vec![[what, boxed, amount, threshold]],
             6,
+            boxed as u32 * 2 + 1,
             Vec::new(),
         )
     };
+    // The programs that read the layer alone do it all in their finish.
     let distort = |kind: f32, a: [f32; 4], b: [f32; 4], weights: Vec<f32>| {
-        run(vec![[4.0, kind, 0.0, 0.0], a, b], 1, weights)
+        run(vec![[4.0, kind, 0.0, 0.0], a, b], 0, 6, weights)
     };
     let job = match *filter {
         Filter::GaussianBlur { radius } => blur(0.0, radius, 0.0, 0.0),
@@ -220,7 +270,12 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
                 weights.push(cos * t * distance / 2.0);
                 weights.push(sin * t * distance / 2.0);
             }
-            run(vec![[3.0, 0.0, steps as f32, 0.0], [0.0; 4]], 1, weights)
+            run(
+                vec![[3.0, 0.0, steps as f32, 0.0], [0.0; 4]],
+                0,
+                along_reads(steps),
+                weights,
+            )
         }
         Filter::RadialBlur { angle, center } => {
             let steps = (angle * 2.0).round().clamp(2.0, 64.0) as i32;
@@ -235,7 +290,8 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
                     [3.0, 1.0, steps as f32, 0.0],
                     [w * center[0], h * center[1], 0.0, 0.0],
                 ],
-                1,
+                0,
+                along_reads(steps),
                 weights,
             )
         }
@@ -252,7 +308,8 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
                     [3.0, 2.0, steps as f32, 0.0],
                     [w * center[0], h * center[1], 0.0, 0.0],
                 ],
-                1,
+                0,
+                along_reads(steps),
                 weights,
             )
         }
@@ -261,15 +318,17 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
             let spans = (-r..=r)
                 .map(|dy| ((r * r - dy * dy) as f64).sqrt().floor() as f32)
                 .collect();
-            run(vec![[5.0, r as f32, 0.0, 0.0]], 2, spans)
+            // A run's first 64, the row's runs, then the disc's rows.
+            let reads = (width / 64 + 64).max(r as u32 * 4 + 2);
+            run(vec![[5.0, r as f32, 0.0, 0.0]], 2, reads, spans)
         }
         Filter::Mosaic { size } => {
             // Sums of whole bytes kept in 32 bits.
             let size = size.max(1);
             (size <= 4096).then_some(())?;
-            run(vec![[6.0, size as f32, 0.0, 0.0]], 2, Vec::new())
+            run(vec![[6.0, size as f32, 0.0, 0.0]], 2, 2, Vec::new())
         }
-        Filter::Noise { amount } => run(vec![[7.0, amount, 0.0, 0.0]], 1, Vec::new()),
+        Filter::Noise { amount } => run(vec![[7.0, amount, 0.0, 0.0]], 0, 1, Vec::new()),
         Filter::Wave {
             amplitude,
             wavelength,
@@ -343,26 +402,24 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
                     weights.push(f32::from(filter.point([value; 4], 0, 0)[channel]));
                 }
             }
-            run(vec![[8.0, 0.0, 0.0, 0.0]], 1, weights)
+            run(vec![[8.0, 0.0, 0.0, 0.0]], 0, 1, weights)
         }
-        _ => None,
+        _ => {
+            let (which, numbers, colors) = mixed(filter)?;
+            let mut params = vec![[9.0, which, 0.0, 0.0]];
+            params.extend(numbers);
+            run(params, 0, 1, colors)
+        }
     }?;
-    // The directional blurs read four pixels a step: past a few billion
-    // reads a preview keeps an integrated GPU busy for a second or more
-    // (Motion Blur 30 at 4000 by 3000, 244 reads a pixel, took 0.5 s on
-    // one; Motion Blur 200, 2.8 s, had the system reset it). The worker makes
-    // those instead.
-    if job.program == 1 {
-        let steps = u64::from(job.params[0][2] as u32) * 2 + 1;
-        if steps * 4 * u64::from(width) * u64::from(height) > ALONG_READS {
-            return None;
-        }
-    }
     (width <= LARGEST && height <= LARGEST && job.weights.len() <= LARGEST as usize).then_some(job)
 }
 
-/// The most pixel reads a directional blur's preview may take on the GPU.
-const ALONG_READS: u64 = 250 * 4000 * 3000;
+/// The pixels a directional blur of `steps` each way reads for one: four
+/// a step. (Long ones over large layers take seconds on an integrated
+/// GPU, so they are drawn in parts: see `FilterJob::reads`.)
+fn along_reads(steps: i32) -> u32 {
+    (steps.max(0) as u32 * 2 + 1) * 4
+}
 
 /// The filter shown and the pages it is drawn in.
 #[derive(Default)]
@@ -370,6 +427,16 @@ pub(super) struct FilterPreview {
     wanted: Option<LayerFilter>,
     /// What the pages hold: the filter and the layer's page stamps.
     drawn: Option<(LayerFilter, u64)>,
+    /// What is being drawn in parts (the pages keep what they held until
+    /// it is all drawn).
+    drawing: Option<(LayerFilter, u64)>,
+    /// The pages hold the filter wanted now.
+    current: bool,
+    /// Make the filter programs once a picture shows (see
+    /// [`GpuCompositor::making_filter_programs`]).
+    early: bool,
+    /// The filter programs were started on this device.
+    started: bool,
     pages: HashMap<[u32; 2], (Page, u64)>,
     /// The last render showed the filter.
     shown: Cell<bool>,
@@ -386,13 +453,18 @@ impl FilterPreview {
             gpu.free_page(PageKind::Color, page);
         }
         self.drawn = None;
+        self.drawing = None;
         self.ready = false;
+        self.current = false;
     }
 
     pub(super) fn forget(&mut self) {
+        self.started = false;
         self.pages.clear();
         self.drawn = None;
+        self.drawing = None;
         self.ready = false;
+        self.current = false;
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -438,6 +510,21 @@ impl GpuCompositor {
         self.filter_preview.shown.get() || self.filter_preview.warmed.get()
     }
 
+    /// Makes the filter programs beside the interface once the first
+    /// picture shows (its own program made first), so that a filter's
+    /// dialog shows its preview on the GPU from the start.
+    #[must_use]
+    pub fn making_filter_programs(mut self) -> Self {
+        self.filter_preview.early = true;
+        self
+    }
+
+    /// A filter is being drawn in parts (for tests).
+    #[cfg(test)]
+    pub(crate) fn filter_drawing(&self) -> bool {
+        self.filter_preview.drawing.is_some()
+    }
+
     /// For a correction: the layer and the correction made a folder of
     /// their own among `layers`.
     pub(super) fn wrap_filtered(&self, layers: &mut [Layer<'_>]) {
@@ -468,9 +555,21 @@ impl GpuCompositor {
                 self.filter_preview.release(gpu);
                 gpu.filter_done();
             }
+            if self.filter_preview.early && !self.filter_preview.started {
+                // Once a picture shows on the GPU (its own program made),
+                // the filter programs are made beside the interface too,
+                // so a filter's dialog shows its preview from the start.
+                self.filter_preview.started = true;
+                for (index, text) in programs().iter().enumerate() {
+                    if gpu.filter_ready(PROGRAM_KEY + index as u64, text).is_err() {
+                        break;
+                    }
+                }
+            }
             return Ok(());
         };
         self.filter_preview.ready = false;
+        self.filter_preview.current = false;
         let Some(paged) = self.slots.get(&Slot::Pixels(wanted.layer)) else {
             return Ok(());
         };
@@ -498,8 +597,17 @@ impl GpuCompositor {
         }
         if self.filter_preview.drawn == Some((wanted, stamp)) {
             self.filter_preview.ready = true;
+            self.filter_preview.current = true;
             return Ok(());
         }
+        // The layer's preview as it was shows until the new one is drawn
+        // (in parts, a frame or more), when there is one of the layer's
+        // whole size.
+        self.filter_preview.ready = self
+            .filter_preview
+            .drawn
+            .is_some_and(|(drawn, _)| drawn.layer == wanted.layer)
+            && self.filter_preview.pages.len() == (across * down) as usize;
         if wanted.warm {
             // Every program made beside the interface, so the filter
             // shows at once whatever the dialog is set to next.
@@ -520,27 +628,44 @@ impl GpuCompositor {
                 let square = [sx, sy];
                 let page = match self.filter_preview.pages.get(&square) {
                     Some((page, _)) => *page,
-                    None => gpu.alloc_page(PageKind::Color)?,
+                    None => {
+                        let page = gpu.alloc_page(PageKind::Color)?;
+                        self.filter_preview.ready = false;
+                        self.stamp += 1;
+                        self.filter_preview.pages.insert(square, (page, self.stamp));
+                        page
+                    }
                 };
-                self.stamp += 1;
-                self.filter_preview.pages.insert(square, (page, self.stamp));
                 pages.push((square, page));
             }
         }
-        gpu.draw_filter(
+        let start = self.filter_preview.drawing != Some((wanted, stamp));
+        self.filter_preview.drawing = Some((wanted, stamp));
+        let done = gpu.draw_filter_part(
             key,
             &FilterJob {
                 size,
                 sources: &sources,
                 params: &job.params,
                 passes: job.passes,
+                reads: job.reads,
                 weights: &job.weights,
                 pages: &pages,
                 mask: wanted.mask.zip(mask.as_deref().map(Vec::as_slice)),
             },
+            start,
         )?;
+        if !done {
+            return Ok(());
+        }
+        for (square, page) in pages {
+            self.stamp += 1;
+            self.filter_preview.pages.insert(square, (page, self.stamp));
+        }
+        self.filter_preview.drawing = None;
         self.filter_preview.drawn = Some((wanted, stamp));
         self.filter_preview.ready = true;
+        self.filter_preview.current = true;
         Ok(())
     }
 
@@ -558,7 +683,9 @@ impl GpuCompositor {
         if !self.filter_preview.ready || layer != Some(wanted.layer) {
             return None;
         }
-        self.filter_preview.shown.set(true);
+        if self.filter_preview.current {
+            self.filter_preview.shown.set(true);
+        }
         let pages = &self.filter_preview.pages;
         Some(
             paged_word(offset, tile, |x, y| {

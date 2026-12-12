@@ -455,6 +455,26 @@ pub trait CanvasGpu {
         Err(CanvasGpuError::Unknown)
     }
 
+    /// Draws the next part of `job` as [`Self::draw_filter`] draws all of
+    /// it: a band of rows of a pass, a submit of its own short enough
+    /// that the screen hardly waits behind it, and nothing while the part
+    /// before is still on the GPU. `start` begins the job again (it, or
+    /// the layer, changed); a half drawn one is dropped. `true` once all
+    /// of it is drawn and copied into its pages, which keep what they
+    /// held until then. Call it again, a frame later say, until then.
+    ///
+    /// # Errors
+    /// As [`Self::draw_filter`].
+    fn draw_filter_part(
+        &mut self,
+        key: u64,
+        job: &FilterJob<'_>,
+        start: bool,
+    ) -> Result<bool, CanvasGpuError> {
+        let _ = start;
+        self.draw_filter(key, job).map(|()| true)
+    }
+
     /// Reads the last filter job's whole result back, four bytes a pixel
     /// (for tests; it waits for the GPU).
     ///
@@ -1573,6 +1593,15 @@ impl CanvasGpu for GpuCanvas {
 
     fn draw_filter(&mut self, key: u64, job: &FilterJob<'_>) -> Result<(), CanvasGpuError> {
         self.run_filter(key, job)
+    }
+
+    fn draw_filter_part(
+        &mut self,
+        key: u64,
+        job: &FilterJob<'_>,
+        start: bool,
+    ) -> Result<bool, CanvasGpuError> {
+        self.run_filter_part(key, job, start)
     }
 
     fn read_filter(&mut self) -> Result<Vec<u8>, CanvasGpuError> {

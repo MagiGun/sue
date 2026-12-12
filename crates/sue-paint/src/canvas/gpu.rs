@@ -401,7 +401,9 @@ impl SuePaint {
         if use_gpu && !failed && (shown || !busy) {
             if let Some(gpu) = cx.textures.canvas_gpu() {
                 let show = self.gpu.shows.entry(key).or_insert_with(|| Show {
-                    compositor: GpuCompositor::shown(key).without_waiting(),
+                    compositor: GpuCompositor::shown(key)
+                        .without_waiting()
+                        .making_filter_programs(),
                     shown: false,
                     failed: false,
                     mips: None,
