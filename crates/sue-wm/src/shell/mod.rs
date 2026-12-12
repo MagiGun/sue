@@ -937,13 +937,7 @@ impl Shell {
     }
 
     fn undo(&mut self, io: &mut ShellIo<'_>, redo: bool) {
-        io.typing.flush(io.history);
-        let result = if redo {
-            io.history.redo(io.world)
-        } else {
-            io.history.undo(io.world)
-        };
-        match result {
+        match crate::applet::step_history(io.typing, io.history, io.world, redo) {
             Ok(true) => {}
             Ok(false) => self.notify(
                 if redo {

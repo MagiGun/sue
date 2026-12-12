@@ -821,25 +821,21 @@ impl WorkList {
         page: Option<AppletId>,
         now: u64,
     ) -> std::io::Result<()> {
-        let id = self.own_id(now);
-        let Some(dir) = self.autosave_dir() else {
+        let Some(autosave) = self.next_keep(project, name, page, now) else {
             return Ok(());
         };
-        sue_platform::fs::create_dir_all(&dir)?;
-        let autosave = Autosave {
-            file: dir.join(format!("{id}.sue")),
-            id: id.clone(),
-            project: project.map(Path::to_path_buf),
-            at: now,
-            name: name.to_owned(),
-            page,
-        };
+        if let Some(dir) = autosave.file.parent() {
+            sue_platform::fs::create_dir_all(dir)?;
+        }
         sue_platform::write_atomic(&autosave.file, bytes)?;
         match sue_platform::fs::remove_file(autosave.journal()) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        sue_platform::write_atomic(&dir.join(format!("{id}.txt")), autosave.note().as_bytes())?;
+        sue_platform::write_atomic(
+            &autosave.file.with_extension("txt"),
+            autosave.note().as_bytes(),
+        )?;
         self.kept(autosave);
         Ok(())
     }

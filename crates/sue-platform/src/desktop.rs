@@ -274,6 +274,9 @@ pub struct DesktopHost {
     clear: egui::Color32,
     repaint_at: Option<Instant>,
     exit_requested: bool,
+    /// The keyboard modifiers held now, as the system last said.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    os_modifiers: winit::keyboard::ModifiersState,
     /// Dialogs and floating palettes in windows of their own.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     viewports: crate::viewports::Shared,
@@ -536,6 +539,8 @@ impl DesktopHost {
             repaint_at: None,
             exit_requested: false,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+            os_modifiers: winit::keyboard::ModifiersState::empty(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             viewports,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             windows: crate::windows::WindowSet::new(),
@@ -732,6 +737,57 @@ impl DesktopHost {
     /// it arrived: a mouse and a touch are sources of the stream too, and
     /// a pen whose packets do not say where it is in the window is placed
     /// along the pointer's path.
+    /// Ctrl (Command on a Mac) with C, X or V while no text field has the
+    /// keyboard: the press goes to the shortcuts as the key it is.
+    /// egui-winit would make it a copy, cut or paste event instead, which
+    /// no shortcut sees, and which pastes only when the system clipboard
+    /// holds text (Sue Paint's own copies live in the app). `true` when
+    /// the press was taken here.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    fn press_clipboard_key(&mut self, event: &OsWindowEvent) -> bool {
+        use winit::event::ElementState;
+        use winit::keyboard::Key as OsKey;
+        let OsWindowEvent::KeyboardInput { event: press, .. } = event else {
+            return false;
+        };
+        if press.state != ElementState::Pressed || self.ctx.egui_wants_keyboard_input() {
+            return false;
+        }
+        let OsKey::Character(text) = &press.logical_key else {
+            return false;
+        };
+        let key = match text.as_str() {
+            "c" | "C" => egui::Key::C,
+            "x" | "X" => egui::Key::X,
+            "v" | "V" => egui::Key::V,
+            _ => return false,
+        };
+        let held = self.os_modifiers;
+        let command = if cfg!(target_os = "macos") {
+            held.super_key()
+        } else {
+            held.control_key()
+        };
+        if !command || held.alt_key() {
+            return false;
+        }
+        let modifiers = egui::Modifiers {
+            alt: false,
+            ctrl: held.control_key(),
+            shift: held.shift_key(),
+            mac_cmd: cfg!(target_os = "macos") && held.super_key(),
+            command,
+        };
+        self.egui.egui_input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: press.repeat,
+            modifiers,
+        });
+        true
+    }
+
     fn route_pointer(&mut self, event: &OsWindowEvent) {
         use winit::event::{ElementState, Force, MouseButton, TouchPhase};
         let relevant = matches!(
@@ -2019,6 +2075,15 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
             return;
         }
         host.route_pointer(&event);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        if let OsWindowEvent::ModifiersChanged(held) = &event {
+            host.os_modifiers = held.state();
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        if host.press_clipboard_key(&event) {
+            host.window.request_redraw();
+            return;
+        }
         let response = host.egui.on_window_event(&host.window, &event);
         // egui asks to repaint after any event, the redraw itself included;
         // answering that one would draw forever.

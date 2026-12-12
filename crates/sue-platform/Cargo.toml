@@ -39,7 +39,8 @@ egui-winit = { workspace = true, features = ["clipboard", "links", "wayland", "x
 # threads exist on desktops only; phones, tablets and the browser go
 # without them.
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))'.dependencies]
-arboard.workspace = true
+# Pictures too: Sue Paint puts what it copies there.
+arboard = { workspace = true, features = ["image-data"] }
 audio_thread_priority.workspace = true
 open.workspace = true
 rfd.workspace = true

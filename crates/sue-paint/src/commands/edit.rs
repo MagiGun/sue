@@ -64,13 +64,7 @@ fn can_redo(_: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
 
 /// Edit, Undo and Edit, Redo: the words being typed are kept first.
 fn step_history(cx: &mut AppletContext<'_>, redo: bool) {
-    cx.typing.flush(cx.history);
-    let result = if redo {
-        cx.history.redo(cx.world)
-    } else {
-        cx.history.undo(cx.world)
-    };
-    if let Err(error) = result {
+    if let Err(error) = cx.undo(redo) {
         cx.fail(tr!("undo-failed", error = error));
     }
 }
@@ -85,12 +79,14 @@ fn redo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn cut(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.copy(cx) {
+        paint.publish_clipboard();
         paint.run_clear(cx, false, &tr!("cut"));
     }
 }
 
 fn copy(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.copy(cx) {
+        paint.publish_clipboard();
         cx.notify(tr!("copied"));
     }
 }
