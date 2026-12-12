@@ -36,6 +36,10 @@ use super::gather::{Correction, Layer, Source, gather_view, prepare};
 use super::rows;
 use super::{FrameView, LiveStroke, RenderOptions};
 
+mod preview;
+
+pub use preview::LayerMesh;
+
 /// The program, after the executor's prelude.
 pub const PROGRAM: &str = include_str!("gpu.wgsl");
 
@@ -336,6 +340,8 @@ pub struct GpuCompositor {
     content: HashMap<EntityId, Content>,
     /// The device its pages are on ([`CanvasGpu::device`]).
     device: u64,
+    /// A layer shown from triangles in place of its pixels.
+    preview: preview::Preview,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -1022,6 +1028,7 @@ impl GpuCompositor {
             bake_dirty: Vec::new(),
             content: HashMap::new(),
             device: 0,
+            preview: preview::Preview::default(),
         }
     }
 
@@ -1103,7 +1110,7 @@ impl GpuCompositor {
         let live = (self.live_pages.coverage.len() as u64 * 2
             + self.live_pages.pixels.len() as u64 * 4)
             * u64::from(PAGE * PAGE);
-        slots + live
+        slots + live + self.preview.bytes()
     }
 
     /// How many pages it has written to the GPU so far (whole or in
@@ -1232,7 +1239,8 @@ impl GpuCompositor {
         let synced = self
             .sync(gpu, &layers, 0)
             .and_then(|()| self.bake(gpu, &mut layers, 0, 0, size, &force))
-            .and_then(|()| self.sync_live(gpu, &layers));
+            .and_then(|()| self.sync_live(gpu, &layers))
+            .and_then(|()| self.sync_preview(gpu, size));
         let synced = match synced {
             Ok(()) if self.over_budget(gpu) => Err(GpuRenderError::Unsupported(TOO_LARGE)),
             other => other,
@@ -1413,6 +1421,7 @@ impl GpuCompositor {
     /// every page again.
     pub fn forget(&mut self) {
         self.slots.clear();
+        self.preview.forget();
         self.live_pages = LivePages {
             shows_pixels: self.live_pages.shows_pixels,
             ..LivePages::default()
@@ -1431,6 +1440,7 @@ impl GpuCompositor {
     pub fn release(&mut self, gpu: &mut dyn CanvasGpu) {
         self.plans.clear();
         self.live_pages.release(gpu);
+        self.preview.release(gpu);
         for (_, paged) in self.slots.drain() {
             for page in paged.pages.into_iter().flatten() {
                 gpu.free_page(paged.kind, page);
@@ -1978,7 +1988,9 @@ impl GpuCompositor {
                     let slot = layer
                         .id
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
-                    let own = self.word(slot, *offset, tile, stamps);
+                    let own = self
+                        .preview_word(layer.id, tile, stamps)
+                        .unwrap_or_else(|| self.word(slot, *offset, tile, stamps));
                     match layer.live.as_ref().and_then(|live| live.brush_view()) {
                         Some(view) => {
                             let live = &self.live_pages;

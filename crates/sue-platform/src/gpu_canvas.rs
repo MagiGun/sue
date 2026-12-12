@@ -30,6 +30,10 @@ use wgpu::util::DeviceExt;
 
 use crate::gpu::GpuContext;
 
+mod mesh;
+
+pub use mesh::{MESH_PARAMS, MESH_PRELUDE, MeshJob};
+
 /// The side of a page, in pixels.
 pub const PAGE: u32 = 256;
 
@@ -387,6 +391,37 @@ pub trait CanvasGpu {
 
     /// About how many bytes of GPU memory its pages and canvases take.
     fn memory(&self) -> u64;
+
+    /// Makes mesh program `key` from `source` (after [`MESH_PRELUDE`]),
+    /// its vertices `stride` floats each, beside the caller as
+    /// [`Self::program_ready`] does; `true` once it can draw.
+    ///
+    /// # Errors
+    /// A program that does not compile, or a GPU that draws no meshes.
+    fn mesh_ready(&mut self, key: u64, source: &str, stride: u32) -> Result<bool, CanvasGpuError> {
+        let _ = (key, source, stride);
+        Err(CanvasGpuError::Unknown)
+    }
+
+    /// Draws `job` with mesh program `key` and copies the result into
+    /// the color pages it names, with no readback.
+    ///
+    /// # Errors
+    /// An unknown program, a malformed job, or a lost device.
+    fn draw_mesh(&mut self, key: u64, job: &MeshJob<'_>) -> Result<(), CanvasGpuError> {
+        let _ = (key, job);
+        Err(CanvasGpuError::Unknown)
+    }
+
+    /// Reads the top left `size` of the last mesh job's result back,
+    /// four bytes a pixel (for tests; it waits for the GPU).
+    ///
+    /// # Errors
+    /// No mesh job yet, or a lost device.
+    fn read_mesh(&mut self, size: [u32; 2]) -> Result<Vec<u8>, CanvasGpuError> {
+        let _ = size;
+        Err(CanvasGpuError::Unknown)
+    }
 }
 
 /// What one picture's pages may take on a discrete GPU.
@@ -644,6 +679,8 @@ pub struct GpuCanvas {
     waiting: Vec<Waiting>,
     staging: Vec<u8>,
     batch_cost: u64,
+    /// The mesh passes, made when first wanted.
+    mesh: Option<mesh::MeshState>,
 }
 
 impl std::fmt::Debug for GpuCanvas {
@@ -773,6 +810,7 @@ impl GpuCanvas {
             waiting: Vec::new(),
             staging: Vec::new(),
             batch_cost: BATCH_COST,
+            mesh: None,
         }
     }
 
@@ -786,6 +824,73 @@ impl GpuCanvas {
     /// so a test can see the work cut into many.
     pub fn set_batch_cost(&mut self, cost: u64) {
         self.batch_cost = cost.max(1);
+    }
+
+    /// Reads `rect` of `texture` back, four bytes a pixel, row by row.
+    fn read_texture(
+        &mut self,
+        texture: &wgpu::Texture,
+        rect: [u32; 4],
+    ) -> Result<Vec<u8>, CanvasGpuError> {
+        let [x0, y0, x1, y1] = rect;
+        let (width, height) = (x1 - x0, y1 - y0);
+        let unpadded = width * 4;
+        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sue-canvas-read"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sue-canvas-read"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = sender.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
+        receiver
+            .recv()
+            .map_err(|_| CanvasGpuError::Lost)?
+            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
+        let mapped = buffer
+            .get_mapped_range(..)
+            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
+        let mut out = Vec::with_capacity((unpadded * height) as usize);
+        for row in mapped.chunks(padded as usize) {
+            out.extend_from_slice(&row[..unpadded as usize]);
+        }
+        drop(mapped);
+        buffer.unmap();
+        Ok(out)
     }
 
     /// Lets a layer of the page textures hold only `count` pages, so a
@@ -1307,64 +1412,20 @@ impl CanvasGpu for GpuCanvas {
         if x0 >= x1 || y0 >= y1 || x1 > target.size[0] || y1 > target.size[1] {
             return Err(CanvasGpuError::Unknown);
         }
-        let (width, height) = (x1 - x0, y1 - y0);
-        let unpadded = width * 4;
-        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
-            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sue-canvas-read"),
-            size: u64::from(padded) * u64::from(height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("sue-canvas-read"),
-            });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &target.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(height),
-                },
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        self.queue.submit([encoder.finish()]);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-            let _ = sender.send(result);
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
-        receiver
-            .recv()
-            .map_err(|_| CanvasGpuError::Lost)?
-            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
-        let mapped = buffer
-            .get_mapped_range(..)
-            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
-        let mut out = Vec::with_capacity((unpadded * height) as usize);
-        for row in mapped.chunks(padded as usize) {
-            out.extend_from_slice(&row[..unpadded as usize]);
-        }
-        drop(mapped);
-        buffer.unmap();
-        Ok(out)
+        let texture = target.texture.clone();
+        self.read_texture(&texture, rect)
+    }
+
+    fn mesh_ready(&mut self, key: u64, source: &str, stride: u32) -> Result<bool, CanvasGpuError> {
+        self.mesh_program_ready(key, source, stride)
+    }
+
+    fn draw_mesh(&mut self, key: u64, job: &MeshJob<'_>) -> Result<(), CanvasGpuError> {
+        self.run_mesh(key, job)
+    }
+
+    fn read_mesh(&mut self, size: [u32; 2]) -> Result<Vec<u8>, CanvasGpuError> {
+        self.read_mesh_target(size)
     }
 
     fn is_lost(&self) -> bool {
@@ -1607,6 +1668,132 @@ fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             };
             assert_eq!(all[at..at + 4], want, "tile {index}");
         }
+    }
+
+    /// A mesh program that draws each vertex where it says, in its own
+    /// color, and finishes with that color.
+    const FLAT_MESH: &str = r"
+struct Seen {
+    @builtin(position) at: vec4<f32>,
+    @location(0) tint: vec4<f32>,
+}
+
+@vertex
+fn mesh_vertex(@location(0) place: vec4<f32>, @location(1) tint: vec4<f32>) -> Seen {
+    return Seen(vec4<f32>(place.xyz, 1.0), tint);
+}
+
+@fragment
+fn mesh_fragment(seen: Seen) -> SurfaceOut {
+    return SurfaceOut(vec4<f32>(seen.at.z, 0.0, 0.0, 1.0), vec4<f32>(1.0), seen.tint);
+}
+
+@vertex
+fn shadow_vertex(@location(0) place: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(place.xyz, 1.0);
+}
+
+@fragment
+fn shadow_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(at.z);
+}
+
+@vertex
+fn guide_vertex(@location(0) start: vec4<f32>, @location(1) end: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return vec4<f32>(start.xy, 0.0, 1.0);
+}
+
+@fragment
+fn guide_fragment() -> @location(0) vec4<f32> {
+    return vec4<f32>(1.0);
+}
+
+@fragment
+fn edge_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn finish_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(g_color, vec2<i32>(at.xy), 0);
+}
+";
+
+    #[test]
+    fn a_mesh_is_drawn_nearest_first_into_a_page_with_no_readback() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let mut canvas = GpuCanvas::new(&gpu);
+        while !canvas.mesh_ready(7, FLAT_MESH, 8).expect("compiles") {
+            std::thread::yield_now();
+        }
+        let page = canvas.alloc_page(PageKind::Color).expect("a page");
+        canvas.write_page(
+            PageKind::Color,
+            page,
+            [0, 0],
+            [PAGE, PAGE],
+            &vec![9; (PAGE * PAGE * 4) as usize],
+            (PAGE * 4) as usize,
+        );
+        // A near blue triangle and, after it, a far red one over the
+        // same top left corner: blue stays in front.
+        let corner = |x: f32, y: f32, z: f32, tint: [f32; 4]| {
+            [x, y, z, 1.0, tint[0], tint[1], tint[2], tint[3]]
+        };
+        let (blue, red) = ([0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]);
+        let vertices: Vec<f32> = [
+            corner(-1.0, 1.0, 0.2, blue),
+            corner(0.0, 1.0, 0.2, blue),
+            corner(-1.0, -1.0, 0.2, blue),
+            corner(-1.0, 1.0, 0.6, red),
+            corner(1.0, 1.0, 0.6, red),
+            corner(-1.0, 0.0, 0.6, red),
+        ]
+        .concat();
+        // The page holds the canvas square at (1, 0); the drawn
+        // rectangle is that square.
+        let job = MeshJob {
+            rect: [PAGE, 0, 2 * PAGE, PAGE],
+            stride: 8,
+            vertices: &vertices,
+            indices: &[0, 1, 2, 3, 4, 5],
+            guides: &[],
+            params: &[[0.0; 4]],
+            shadow: Some(64),
+            relief: None,
+            pages: &[([1, 0], page)],
+        };
+        canvas.draw_mesh(7, &job).expect("drawn");
+        canvas.program(1, SHOW_PAGE).expect("compiles");
+        canvas.canvas(1, [PAGE, PAGE]).expect("a canvas");
+        let words = [[0, page.0, 0, 0]];
+        canvas
+            .run(
+                1,
+                1,
+                &[Tile {
+                    rect: [0, 0, PAGE, PAGE],
+                    words: &words,
+                }],
+            )
+            .expect("shown");
+        let got = canvas.read(1, [0, 0, PAGE, PAGE]).expect("read");
+        let at = |x: u32, y: u32| {
+            let i = ((y * PAGE + x) * 4) as usize;
+            [got[i], got[i + 1], got[i + 2], got[i + 3]]
+        };
+        assert_eq!(at(10, 10), [0, 0, 255, 255], "the near one in front");
+        assert_eq!(at(200, 10), [255, 0, 0, 255], "the far one where alone");
+        assert_eq!(at(200, 200), [0, 0, 0, 0], "nothing where neither is");
+        assert_eq!(
+            canvas.read_mesh([2, 1]).expect("read")[..4],
+            [0, 0, 255, 255]
+        );
+        // A job that names no program, or a malformed one, is refused.
+        assert!(canvas.draw_mesh(8, &job).is_err());
+        assert!(canvas.draw_mesh(7, &MeshJob { stride: 6, ..job }).is_err());
     }
 
     #[test]
