@@ -2,9 +2,9 @@
 //! approximate colors. Every control is one of `sue_wm::ui`'s, so each
 //! takes the keyboard, shows its focus ring and names itself.
 
-use egui::{Align2, CornerRadius, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
+use egui::{CornerRadius, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use sue_wm::Theme;
-use sue_wm::ui::{self, Density, Radius, Space, TextRole};
+use sue_wm::ui::{self, Density, Radius, Space};
 
 use crate::color::{self, Hsv};
 use crate::colorsets::SliderMode;
@@ -12,107 +12,15 @@ use crate::dialogs::{cmyk_of, rgb_of_cmyk};
 use crate::panels::child;
 use crate::studio::SuePaint;
 
-/// How many control heights the label column of a slider row is wide.
-const LABEL_ROWS: f32 = 0.9;
+/// The label column of the color palettes' rows: room for a letter or
+/// a short word.
+const LABEL_WIDTH: f32 = 32.0;
+
+/// The widest the Color Wheel draws its wheel.
+const WHEEL_MOST: f32 = 220.0;
 
 /// How many colors a color slider's track is painted with.
 const STOPS: usize = 13;
-
-/// Where the Color Wheel palette puts its parts in `body`: the wheel as
-/// large as the palette allows, the main and sub color circles at its
-/// lower left, and the drawing color's red, green and blue as a small
-/// table at its lower right, so the three read as one balanced group.
-/// A palette too narrow for that puts the circles and the numbers in a
-/// row under the wheel.
-struct WheelLayout {
-    /// The wheel's square.
-    wheel: Rect,
-    /// The center of the main color circle (see `color_circles`).
-    main_at: egui::Pos2,
-    /// One cell per channel: the letter at its left, the number at its
-    /// right.
-    values: [Rect; 3],
-}
-
-impl WheelLayout {
-    fn new(ui: &Ui, body: Rect, theme: &Theme) -> Self {
-        // The color circles' reach around the main circle's center, as
-        // `color_circles` draws them: the sub circle down and right, the
-        // swap button above it, the transparent color under both.
-        let radius = theme.space(Space::P12);
-        let swap = theme.space(Space::P12) + theme.space(Space::P2);
-        let above = radius + swap * 0.85;
-        let below = radius * 3.2 + swap;
-        let reach = radius * 3.25;
-        let circles = vec2(reach, above + below);
-        // A number cell: a letter, a gap and three digits.
-        let font = theme.text_font(TextRole::Body);
-        let painter = ui.painter();
-        let measure = |text: &str| {
-            painter
-                .layout_no_wrap(text.to_owned(), font.clone(), theme.text)
-                .size()
-        };
-        let digits = measure("888");
-        let letter = measure("G");
-        let gap = theme.space(Space::P8);
-        let cell = vec2(
-            letter.x + theme.space(Space::P8) + digits.x,
-            digits.y.max(letter.y) + theme.space(Space::P4),
-        );
-        let row = Density::of(ui).control_height().max(cell.y);
-        // Beside: circles, wheel, numbers in one band.
-        let flanks = circles.x.max(cell.x) * 2.0 + gap * 2.0;
-        let beside = (body.width() - flanks).min(body.height());
-        // Under: the wheel above a band that holds the circles.
-        let under = body.width().min(body.height() - circles.y - gap);
-        if beside >= under {
-            let side = beside.max(circles.y);
-            let wheel = Rect::from_center_size(
-                pos2(body.center().x, body.top() + side / 2.0),
-                vec2(side, side),
-            );
-            // Both flanks sit on the wheel's lower edge, centered in the
-            // room beside it.
-            let flank = (wheel.left() - body.left()).max(circles.x);
-            let main_at = pos2(
-                body.left() + (flank - circles.x) / 2.0 + radius,
-                wheel.bottom() - below,
-            );
-            let x = wheel.right() + (body.right() - wheel.right() - cell.x) / 2.0;
-            let top = wheel.bottom() - row * 3.0;
-            let values = [0.0, 1.0, 2.0].map(|line| {
-                Rect::from_min_size(pos2(x, top + line * row + (row - cell.y) / 2.0), cell)
-            });
-            Self {
-                wheel,
-                main_at,
-                values,
-            }
-        } else {
-            let side = under.max(row * 3.0);
-            let wheel = Rect::from_min_size(
-                pos2(body.center().x - side / 2.0, body.top()),
-                vec2(side, side),
-            );
-            let band = wheel.bottom() + gap;
-            let main_at = pos2(wheel.left() + radius, band + above);
-            // The three cells spread over the rest of the wheel's width,
-            // level with the circles' middle.
-            let start = main_at.x + circles.x - radius + gap;
-            let room = (wheel.right() - start).max(cell.x * 3.0);
-            let step = (room - cell.x) / 2.0;
-            let y = band + circles.y / 2.0 - cell.y / 2.0;
-            let values = [0.0, 1.0, 2.0]
-                .map(|index| Rect::from_min_size(pos2(start + index * step, y), cell));
-            Self {
-                wheel,
-                main_at,
-                values,
-            }
-        }
-    }
-}
 
 /// The colors along a color slider's track: what `at(t)` gives from `t`
 /// 0 to 1.
@@ -140,13 +48,12 @@ fn slider_row(
     theme: &Theme,
 ) -> bool {
     let mut wide = f64::from(*value);
-    let label = Density::of(ui).control_height() * LABEL_ROWS;
-    let response = ui::slider(("sue-paint-color-slider", salt), &mut wide, range)
-        .label(name)
-        .label_width(label)
+    let slider = ui::slider(("sue-paint-color-slider", salt), &mut wide, range)
         .suffix(unit)
-        .gradient(colors)
-        .show(ui, theme);
+        .gradient(colors);
+    let response = ui::property_grid()
+        .label_width(LABEL_WIDTH)
+        .slider(ui, theme, name, slider);
     let changed = ui::tooltip(response, &ui::Tip::new(name), theme).changed();
     if changed {
         *value = wide as f32;
@@ -155,34 +62,6 @@ fn slider_row(
 }
 
 impl SuePaint {
-    /// Opens Color Settings on the main or the sub color when its circle,
-    /// drawn by `color_circles` with the main one at `main_at` (in the
-    /// tool strip and under the Color Wheel), was double clicked. The
-    /// circles are found by the ids `color_circles` gives them.
-    pub(super) fn color_circles_double_click(&mut self, ui: &Ui, main_at: egui::Pos2) {
-        for (sub, tip) in [(false, tr!("main-color")), (true, tr!("sub-color"))] {
-            let id = Id::unique((
-                "sue-paint-color-circle",
-                tip.as_str(),
-                main_at.x as i32,
-                main_at.y as i32,
-            ));
-            let Some(response) = ui.ctx().read_response(id) else {
-                continue;
-            };
-            // Named, so assistive technology (and a test) finds it.
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
-            if response.double_clicked() {
-                self.open_color_settings(if sub {
-                    crate::dialogs::ColorTarget::Sub
-                } else {
-                    crate::dialogs::ColorTarget::Main
-                });
-                return;
-            }
-        }
-    }
-
     pub(crate) fn color_panel(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
         use crate::dock::Palette;
         let tabs = [
@@ -456,10 +335,22 @@ impl SuePaint {
         }
     }
 
+    /// The Color Wheel palette: the wheel centered, as large as the
+    /// palette allows up to [`WHEEL_MOST`], and the drawing color's
+    /// channels as rows under it.
     fn color_wheel(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
-        let layout = WheelLayout::new(ui, body, theme);
-        let area = layout.wheel;
-        let side = area.width();
+        let density = Density::of(ui);
+        let rows = density.row() * 3.0 + density.gap() * 2.0;
+        let gap = theme.space(Space::P8);
+        let side = body
+            .width()
+            .min(body.height() - rows - gap)
+            .min(WHEEL_MOST)
+            .max(density.row() * 3.0);
+        let area = sue_wm::ui::snap_rect(Rect::from_min_size(
+            pos2(body.center().x - side / 2.0, body.top()),
+            vec2(side, side),
+        ));
         // Sue's own color wheel, the one every color control shares.
         let [r, g, b] = self.drawing_color();
         let mut rgba = [r, g, b, u8::MAX];
@@ -472,30 +363,18 @@ impl SuePaint {
             }
             self.set_drawing_color([rgba[0], rgba[1], rgba[2]]);
         }
-        // The main and sub color beside (or under) the wheel, and the
-        // numbers of the drawing color.
-        self.color_circles(ui, layout.main_at, theme);
-        let rgb = self.drawing_color();
-        let font = theme.text_font(TextRole::Body);
-        let letters = [tr!("color-r"), tr!("color-g"), tr!("color-b")];
-        for ((value, letter), cell) in rgb.iter().zip(letters).zip(layout.values) {
-            // The letter at the cell's left, the number at its right, so
-            // the digits of the three line up whatever their count.
-            ui.painter().text(
-                cell.left_center(),
-                Align2::LEFT_CENTER,
-                letter,
-                font.clone(),
-                theme.text_muted(),
-            );
-            ui.painter().text(
-                cell.right_center(),
-                Align2::RIGHT_CENTER,
-                value.to_string(),
-                font.clone(),
-                theme.text,
-            );
-        }
+        let mut inner = child(
+            ui,
+            Rect::from_min_max(pos2(body.left(), area.bottom() + gap), body.max),
+            "color-wheel-rows",
+        );
+        inner.spacing_mut().item_spacing.y = density.gap();
+        let mode = if self.color_ui.slider_mode == SliderMode::Hsv {
+            SliderMode::Hsv
+        } else {
+            SliderMode::Rgb
+        };
+        self.channel_rows(&mut inner, mode, "wheel", theme);
     }
 
     /// The Color Slider palette: a switch between hue, saturation and
@@ -514,9 +393,32 @@ impl SuePaint {
             self.color_ui.slider_mode = *mode;
         }
         ui.add_space(theme.space(Space::P4));
+        ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
+        let mode = self.color_ui.slider_mode;
+        self.channel_rows(ui, mode, "sliders", theme);
+        ui.add_space(theme.space(Space::P4));
+        let row = ui::property_grid()
+            .label_width(LABEL_WIDTH)
+            .row(ui, theme, &tr!("hex"));
+        let response = ui::text_field("sue-paint-color-hex", &mut self.hex)
+            .label(&tr!("hex"))
+            .show_at(ui, row.field(), theme);
+        let response = ui::tooltip(response, &ui::Tip::new(&tr!("hex")), theme);
+        if response.lost_focus() {
+            match color::parse_hex(&self.hex) {
+                Some(rgb) => self.set_drawing_color(rgb),
+                None => self.hex = color::hex(self.drawing_color()),
+            }
+        }
+    }
+
+    /// The drawing color's channels in `mode`, a slider row each, its
+    /// track painted with the colors it gives. `salt` tells apart the
+    /// palettes that show them.
+    fn channel_rows(&mut self, ui: &mut Ui, mode: SliderMode, salt: &str, theme: &Theme) {
         let rgb = self.drawing_color();
         let mut next = None;
-        match self.color_ui.slider_mode {
+        match mode {
             SliderMode::Rgb => {
                 let mut values = rgb.map(f32::from);
                 let mut changed = false;
@@ -529,7 +431,7 @@ impl SuePaint {
                     });
                     changed |= slider_row(
                         ui,
-                        ("rgb", index),
+                        ("rgb", salt, index),
                         name,
                         &mut values[index],
                         0.0..=255.0,
@@ -571,7 +473,7 @@ impl SuePaint {
                     });
                     changed |= slider_row(
                         ui,
-                        ("hsv", index),
+                        ("hsv", salt, index),
                         name,
                         &mut values[index],
                         range,
@@ -610,7 +512,7 @@ impl SuePaint {
                     });
                     changed |= slider_row(
                         ui,
-                        ("cmyk", index),
+                        ("cmyk", salt, index),
                         name,
                         &mut values[index],
                         0.0..=100.0,
@@ -628,23 +530,9 @@ impl SuePaint {
             let hue = self.hue;
             self.set_drawing_color(rgb);
             // A hue set on its slider stays while the color is gray.
-            if self.color_ui.slider_mode == SliderMode::Hsv {
+            if mode == SliderMode::Hsv {
                 self.hue = hue;
             }
         }
-        ui.add_space(theme.space(Space::P4));
-        let label = Density::of(ui).control_height() * LABEL_ROWS;
-        ui::form_row(ui, &tr!("hex"), label, theme, |ui| {
-            let response = ui::text_field("sue-paint-color-hex", &mut self.hex)
-                .label(&tr!("hex"))
-                .show(ui, theme);
-            let response = ui::tooltip(response, &ui::Tip::new(&tr!("hex")), theme);
-            if response.lost_focus() {
-                match color::parse_hex(&self.hex) {
-                    Some(rgb) => self.set_drawing_color(rgb),
-                    None => self.hex = color::hex(self.drawing_color()),
-                }
-            }
-        });
     }
 }

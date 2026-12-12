@@ -12,6 +12,9 @@ use crate::dock::Palette;
 use crate::panels::child;
 use crate::studio::{SuePaint, texture_key};
 
+/// The label column of the zoom and rotation rows.
+const LABEL_WIDTH: f32 = 64.0;
+
 /// The zoom row's buttons: View commands, as the View menu has them.
 pub(crate) const ZOOM_COMMANDS: [(&str, Icon); 4] = [
     ("view.zoom_out", Icon::ZoomOut),
@@ -67,27 +70,25 @@ impl SuePaint {
             return;
         }
         let density = Density::of(ui);
-        let row = density.icon_button();
-        let gap = theme.space(Space::P4);
-        // Two rows of a value and its wedge, each with its buttons at its
-        // end where they leave the wedge room; the buttons that do not fit
-        // go on lines under both, as many as the width takes.
-        let field = (row * 2.2).round();
-        let fits =
-            |count: usize| body.width() - field - gap - count as f32 * (row + gap) >= row * 1.5;
-        let inline = [fits(ZOOM_COMMANDS.len()), fits(TURN_COMMANDS.len())];
-        let below: Vec<(&str, Icon)> = [&ZOOM_COMMANDS[..], &TURN_COMMANDS[..]]
-            .into_iter()
-            .zip(inline)
-            .filter(|(_, inline)| !inline)
-            .flat_map(|(buttons, _)| buttons.iter().copied())
+        let row = density.row();
+        let side = density.icon_button();
+        let gap = density.gap();
+        // Under the picture: the zoom and rotation rows on the property
+        // grid, then the View commands' buttons, left aligned, on as many
+        // lines as the width takes.
+        let buttons: Vec<(&str, Icon)> = ZOOM_COMMANDS
+            .iter()
+            .chain(TURN_COMMANDS.iter())
+            .copied()
             .collect();
-        let per_line = ((body.width() + gap) / (row + gap)).floor().max(1.0) as usize;
-        let lines = below.len().div_ceil(per_line) as f32;
-        let controls = (2.0 + lines) * (row + gap) + gap;
-        let thumb_area = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - controls));
-        ui.painter()
-            .rect_filled(thumb_area, theme.corner(sue_wm::ui::Radius::Sm), theme.void);
+        let per_line = ((body.width() + gap) / (side + gap)).floor().max(1.0) as usize;
+        let lines = buttons.len().div_ceil(per_line) as f32;
+        let controls = theme.space(Space::P8) + 2.0 * (row + gap) + lines * (side + gap) - gap;
+        let thumb_area = sue_wm::ui::snap_rect(Rect::from_min_max(
+            body.min,
+            pos2(body.right(), body.bottom() - controls),
+        ));
+        ui.painter().rect_filled(thumb_area, 0.0, theme.void);
         let viewport = self.viewport;
         let mut zoomed = None;
         let mut turned = None;
@@ -170,104 +171,70 @@ impl SuePaint {
         let zoom = self.doc().map_or(1.0, |doc| doc.view.zoom);
         let rotation = self.doc().map_or(0.0, |doc| doc.view.rotation);
         let has_doc = self.doc().is_some();
-        let top = thumb_area.bottom() + gap;
-        for (index, inline_here) in inline.into_iter().enumerate() {
-            let y = top + index as f32 * (row + gap);
-            let line = Rect::from_min_max(pos2(body.left(), y), pos2(body.right(), y + row));
-            let mut inner = child(ui, line, if index == 0 { "nav-zoom" } else { "nav-turn" });
-            let buttons: &[(&str, Icon)] = if index == 0 {
-                &ZOOM_COMMANDS
-            } else {
-                &TURN_COMMANDS
-            };
-            let buttons_width = if inline_here {
-                buttons.len() as f32 * (row + gap)
-            } else {
-                0.0
-            };
-            let wedge_width = (line.width() - field - gap - buttons_width).max(0.0);
-            let field_rect = Rect::from_min_size(line.min, vec2(field, row));
-            let wedge_rect = Rect::from_min_size(
-                pos2(field_rect.right() + gap, line.top()),
-                vec2(wedge_width, row),
-            );
-            if index == 0 {
-                let mut percent = f64::from(zoom * 100.0);
-                let name = tr!("zoom");
-                let a = sue_wm::ui::number_field("sue-paint-nav-zoom", &mut percent)
-                    .range(1.0..=6400.0)
-                    .decimals(1)
-                    .suffix("%")
-                    .label(&name)
-                    .enabled(has_doc)
-                    .show_at(&mut inner, field_rect, theme);
-                let a = sue_wm::ui::tooltip(a, &Tip::new(&name), theme);
-                let mut wedged = percent;
-                let b = if wedge_width >= row {
-                    let b =
-                        sue_wm::ui::wedge("sue-paint-nav-zoom-wedge", &mut wedged, 1.0..=6400.0)
-                            .logarithmic()
-                            .decimals(1)
-                            .label(&name)
-                            .enabled(has_doc)
-                            .show_at(&mut inner, wedge_rect, theme);
-                    sue_wm::ui::tooltip(b, &Tip::new(&name), theme).changed()
-                } else {
-                    false
-                };
-                if a.changed() {
-                    zoomed = Some(percent as f32 / 100.0);
-                } else if b {
-                    zoomed = Some(wedged as f32 / 100.0);
-                }
-            } else {
-                let mut degrees = f64::from(rotation);
-                let name = tr!("rotation");
-                let a = sue_wm::ui::number_field("sue-paint-nav-turn", &mut degrees)
-                    .range(-180.0..=180.0)
-                    .decimals(1)
-                    .suffix("\u{b0}")
-                    .label(&name)
-                    .enabled(has_doc)
-                    .show_at(&mut inner, field_rect, theme);
-                let a = sue_wm::ui::tooltip(a, &Tip::new(&name), theme);
-                let mut wedged = degrees;
-                let b = if wedge_width >= row {
-                    let b =
-                        sue_wm::ui::wedge("sue-paint-nav-turn-wedge", &mut wedged, -180.0..=180.0)
-                            .decimals(1)
-                            .label(&name)
-                            .enabled(has_doc)
-                            .show_at(&mut inner, wedge_rect, theme);
-                    sue_wm::ui::tooltip(b, &Tip::new(&name), theme).changed()
-                } else {
-                    false
-                };
-                if a.changed() {
-                    turned = Some(degrees as f32);
-                } else if b {
-                    turned = Some(wedged as f32);
-                }
-            }
-            if inline_here {
-                let mut x = line.right() - buttons_width + gap;
-                for (command, icon) in buttons {
-                    let rect = Rect::from_min_size(pos2(x, line.top()), vec2(row, row));
-                    self.command_button(&inner, rect, command, *icon, cx, theme);
-                    x += row + gap;
-                }
-            }
+        let top = thumb_area.bottom() + theme.space(Space::P8);
+        let grid = sue_wm::ui::property_grid().label_width(LABEL_WIDTH);
+        let mut inner = child(
+            ui,
+            Rect::from_min_max(pos2(body.left(), top), body.max),
+            "nav-rows",
+        );
+        inner.spacing_mut().item_spacing.y = gap;
+        let name = tr!("zoom");
+        let line = grid.row(&mut inner, theme, &name);
+        let mut percent = f64::from(zoom * 100.0);
+        let a = sue_wm::ui::number_field("sue-paint-nav-zoom", &mut percent)
+            .range(1.0..=6400.0)
+            .decimals(1)
+            .suffix("%")
+            .label(&name)
+            .enabled(has_doc)
+            .show_at(&mut inner, line.value, theme);
+        let a = sue_wm::ui::tooltip(a, &Tip::new(&name), theme);
+        let mut wedged = percent;
+        let b = sue_wm::ui::wedge("sue-paint-nav-zoom-wedge", &mut wedged, 1.0..=6400.0)
+            .logarithmic()
+            .decimals(1)
+            .label(&name)
+            .enabled(has_doc)
+            .show_at(&mut inner, line.control, theme);
+        let b = sue_wm::ui::tooltip(b, &Tip::new(&name), theme).changed();
+        if a.changed() {
+            zoomed = Some(percent as f32 / 100.0);
+        } else if b {
+            zoomed = Some(wedged as f32 / 100.0);
+        }
+        let name = tr!("rotation");
+        let line = grid.row(&mut inner, theme, &name);
+        let mut degrees = f64::from(rotation);
+        let a = sue_wm::ui::number_field("sue-paint-nav-turn", &mut degrees)
+            .range(-180.0..=180.0)
+            .decimals(1)
+            .suffix("\u{b0}")
+            .label(&name)
+            .enabled(has_doc)
+            .show_at(&mut inner, line.value, theme);
+        let a = sue_wm::ui::tooltip(a, &Tip::new(&name), theme);
+        let mut wedged = degrees;
+        let b = sue_wm::ui::wedge("sue-paint-nav-turn-wedge", &mut wedged, -180.0..=180.0)
+            .decimals(1)
+            .label(&name)
+            .enabled(has_doc)
+            .show_at(&mut inner, line.control, theme);
+        let b = sue_wm::ui::tooltip(b, &Tip::new(&name), theme).changed();
+        if a.changed() {
+            turned = Some(degrees as f32);
+        } else if b {
+            turned = Some(wedged as f32);
         }
         let area = Rect::from_min_max(pos2(body.left(), top + 2.0 * (row + gap)), body.max);
-        let buttons = child(ui, area, "nav-buttons");
-        let mut at = area.min;
-        for (command, icon) in &below {
-            if at.x + row > area.right() + gap && at.x > area.left() {
-                at = pos2(area.left(), at.y + row + gap);
-            }
-            let rect = Rect::from_min_size(at, vec2(row, row));
-            self.command_button(&buttons, rect, command, *icon, cx, theme);
-            at.x += row + gap;
+        let holder = child(ui, area, "nav-buttons");
+        for (index, (command, icon)) in buttons.iter().enumerate() {
+            let at = pos2(
+                area.left() + (index % per_line) as f32 * (side + gap),
+                area.top() + (index / per_line) as f32 * (side + gap),
+            );
+            let rect = Rect::from_min_size(at, vec2(side, side));
+            self.command_button(&holder, rect, command, *icon, cx, theme);
         }
         if let Some(doc) = self.docs.get_mut(self.active) {
             let size = doc.compositor.display().1;

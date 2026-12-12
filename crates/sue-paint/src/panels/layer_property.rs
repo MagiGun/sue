@@ -56,6 +56,23 @@ fn caption(ui: &mut Ui, text: &str, theme: &Theme) {
     );
 }
 
+/// A row of the palette's property grid named `label`: where its
+/// controls go.
+fn grid_row(ui: &mut Ui, label: &str, theme: &Theme) -> sue_wm::ui::PropertyRow {
+    sue_wm::ui::property_grid().row(ui, theme, label)
+}
+
+/// Draws `add` left to right in `rect` (a grid row's columns).
+fn in_cells<R>(ui: &mut Ui, rect: egui::Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        add,
+    )
+    .inner
+}
+
 /// A caption as wide as the label column of the shared slider, so the
 /// rows of a dialog that mixes both line up.
 fn column_caption(ui: &mut Ui, text: &str, theme: &Theme) {
@@ -68,6 +85,16 @@ fn column_caption(ui: &mut Ui, text: &str, theme: &Theme) {
             caption(ui, text, theme);
         },
     );
+}
+
+/// Two number boxes of a row, right aligned: the second in the value
+/// column, the first a box and a gap before it.
+fn pair_cells(row: &sue_wm::ui::PropertyRow, theme: &Theme) -> [egui::Rect; 2] {
+    let gap = theme.space(Space::P8);
+    let first = row
+        .value
+        .translate(egui::vec2(-(row.value.width() + gap), 0.0));
+    [first.intersect(row.field()), row.value]
 }
 
 /// The names of `effects::TONE_SHAPES`, as people read them.
@@ -111,10 +138,14 @@ impl SuePaint {
             .is_ok_and(|entity| entity.class() == doc::GRADIENT_LAYER);
         sue_wm::ui::ScrollView::vertical("sue-paint-layer-property").show(ui, theme, |ui| {
             Density::Compact.scope(ui, |ui| {
-                ui.label(
-                    RichText::new(&info.name)
-                        .font(theme.text_font(TextRole::Title))
-                        .color(theme.text),
+                ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&info.name)
+                            .font(theme.text_font(TextRole::BodyStrong))
+                            .color(theme.text),
+                    )
+                    .truncate(),
                 );
                 caption(
                     ui,
@@ -157,8 +188,8 @@ impl SuePaint {
             .unwrap_or_else(|_| sue_core::Color::srgb8(255, 255, 255));
         let [r, g, b] = color::bytes(paper.rgb);
         let mut rgba = [r, g, b, 255];
-        ui.horizontal(|ui| {
-            caption(ui, &tr!("color-2"), theme);
+        let row = grid_row(ui, &tr!("color-2"), theme);
+        in_cells(ui, row.field(), |ui| {
             let pick =
                 sue_wm::color_button(ui, ("sue-paint-paper", info.id), &mut rgba, false, theme);
             let [r, g, b, _] = rgba;
@@ -185,11 +216,10 @@ impl SuePaint {
     ) {
         let mut opacity = f64::from(info.style.opacity) * 100.0;
         let name = tr!("opacity");
-        let response = sue_wm::ui::slider("sue-paint-property-opacity", &mut opacity, 0.0..=100.0)
-            .label(&name)
+        let slider = sue_wm::ui::slider("sue-paint-property-opacity", &mut opacity, 0.0..=100.0)
             .decimals(0)
-            .suffix("%")
-            .show(ui, theme);
+            .suffix("%");
+        let response = sue_wm::ui::property_grid().slider(ui, theme, &name, slider);
         self.live_property(
             cx,
             &response,
@@ -199,8 +229,9 @@ impl SuePaint {
         );
         let mut offset = info.style.offset.map(|at| at as f64);
         let px = tr!("px");
-        ui.horizontal(|ui| {
-            caption(ui, &tr!("offset"), theme);
+        let row = grid_row(ui, &tr!("offset"), theme);
+        let pair = pair_cells(&row, theme);
+        {
             for (index, key) in [picture::X, picture::Y].into_iter().enumerate() {
                 let axis = if index == 0 { tr!("x-2") } else { tr!("y-2") };
                 let response =
@@ -208,7 +239,7 @@ impl SuePaint {
                         .decimals(0)
                         .suffix(&px)
                         .label(&axis)
-                        .show(ui, theme);
+                        .show_at(ui, pair[index], theme);
                 self.live_property(
                     cx,
                     &response,
@@ -217,7 +248,7 @@ impl SuePaint {
                     Value::Int(offset[index].round() as i64),
                 );
             }
-        });
+        }
         if let Some(raster) = doc::raster(&cx.world.arena, info.id) {
             caption(
                 ui,
@@ -256,11 +287,10 @@ impl SuePaint {
             .and_then(Value::as_f64)
             .unwrap_or(or);
         let mut shown = stored * scale;
-        let response = sue_wm::ui::slider(("sue-paint-effect", key), &mut shown, range)
-            .label(label)
+        let slider = sue_wm::ui::slider(("sue-paint-effect", key), &mut shown, range)
             .decimals(if scale > 1.0 { 0 } else { 1 })
-            .suffix(suffix)
-            .show(ui, theme);
+            .suffix(suffix);
+        let response = sue_wm::ui::property_grid().slider(ui, theme, label, slider);
         self.live_property(cx, &response, id, key, Value::Float(shown / scale));
     }
 
@@ -284,8 +314,9 @@ impl SuePaint {
             .and_then(|entity| entity.property(key))
             .and_then(Value::as_bool)
             .unwrap_or(or);
-        if sue_wm::ui::switch(("sue-paint-switch", key), label, on)
-            .show(ui, theme)
+        let row = grid_row(ui, "", theme);
+        if sue_wm::ui::checkbox(("sue-paint-switch", key), label, on)
+            .show_at(ui, row.field(), theme)
             .clicked()
         {
             Self::apply(cx, doc::set(id, key, !on));
@@ -311,12 +342,10 @@ impl SuePaint {
             .map_or(0, |value| value.max(0) as usize)
             .min(names.len().saturating_sub(1));
         let mut chosen = now;
-        ui.horizontal(|ui| {
-            caption(ui, label, theme);
-            sue_wm::ui::dropdown(("sue-paint-choice", key), &mut chosen, names)
-                .label(label)
-                .show(ui, theme);
-        });
+        let row = grid_row(ui, label, theme);
+        sue_wm::ui::dropdown(("sue-paint-choice", key), &mut chosen, names)
+            .label(label)
+            .show_at(ui, row.field(), theme);
         if chosen != now {
             Self::apply(cx, doc::set(id, key, chosen as i64));
         }
@@ -344,8 +373,8 @@ impl SuePaint {
         };
         let [r, g, b] = color::bytes(color.to_space(sue_core::ColorSpace::Srgb).rgb);
         let mut rgba = [r, g, b, 255];
-        ui.horizontal(|ui| {
-            caption(ui, label, theme);
+        let row = grid_row(ui, label, theme);
+        in_cells(ui, row.field(), |ui| {
             // A click on the bar opens Sue's color settings.
             let pick = sue_wm::color_button(ui, (key, id), &mut rgba, false, theme);
             let [r, g, b, _] = rgba;
@@ -579,13 +608,13 @@ impl SuePaint {
                 );
             }
             let mut levels = f64::from(now.tone_levels);
-            ui.horizontal(|ui| {
-                caption(ui, &tr!("tone-posterization"), theme);
+            {
+                let row = grid_row(ui, &tr!("tone-posterization"), theme);
                 let response = sue_wm::ui::number_field("sue-paint-tone-levels", &mut levels)
                     .range(0.0..=255.0)
                     .decimals(0)
                     .label(&tr!("tone-posterization"))
-                    .show(ui, theme);
+                    .show_at(ui, row.value, theme);
                 self.live_property(
                     cx,
                     &response,
@@ -593,7 +622,7 @@ impl SuePaint {
                     effects::TONE_LEVELS,
                     Value::Int(levels.round() as i64),
                 );
-            });
+            }
             Self::effect_switch(
                 ui,
                 cx,
@@ -604,8 +633,9 @@ impl SuePaint {
                 theme,
             );
             let mut dot = now.tone_dot.map(f64::from);
-            ui.horizontal(|ui| {
-                caption(ui, &tr!("dot-position"), theme);
+            {
+                let row = grid_row(ui, &tr!("dot-position"), theme);
+                let pair = pair_cells(&row, theme);
                 for (index, key) in [effects::TONE_DOT_X, effects::TONE_DOT_Y]
                     .into_iter()
                     .enumerate()
@@ -616,10 +646,10 @@ impl SuePaint {
                             .decimals(1)
                             .suffix(&px)
                             .label(&axis)
-                            .show(ui, theme);
+                            .show_at(ui, pair[index], theme);
                     self.live_property(cx, &response, id, key, Value::Float(dot[index]));
                 }
-            });
+            }
         }
         if now.color.is_some() {
             sue_wm::ui::heading(ui, &tr!("layer-color-2"), theme);
@@ -632,8 +662,9 @@ impl SuePaint {
                 theme,
             );
             let sub = now.sub_color.is_some();
-            if sue_wm::ui::switch("sue-paint-sub-color", &tr!("use-sub-color"), sub)
-                .show(ui, theme)
+            let row = grid_row(ui, "", theme);
+            if sue_wm::ui::checkbox("sue-paint-sub-color", &tr!("use-sub-color"), sub)
+                .show_at(ui, row.field(), theme)
                 .clicked()
             {
                 Self::apply(
@@ -684,14 +715,12 @@ impl SuePaint {
                 theme,
             );
             // Which of black and white the layer may draw.
-            ui.horizontal(|ui| {
-                for (key, label) in [
-                    (effects::MONO_BLACK, tr!("mono-use-black")),
-                    (effects::MONO_WHITE, tr!("mono-use-white")),
-                ] {
-                    Self::effect_switch(ui, cx, id, key, true, &label, theme);
-                }
-            });
+            for (key, label) in [
+                (effects::MONO_BLACK, tr!("mono-use-black")),
+                (effects::MONO_WHITE, tr!("mono-use-white")),
+            ] {
+                Self::effect_switch(ui, cx, id, key, true, &label, theme);
+            }
         }
         if now.expression != 0
             && sue_wm::ui::button("sue-paint-apply-expression", &tr!("apply-expression-color"))

@@ -39,6 +39,9 @@ pub(crate) const BAR_COMMANDS: [(&str, Icon); 9] = [
     ("subview.remove", Icon::Delete),
 ];
 
+/// The label column of the zoom and rotation rows (the Navigator's).
+const LABEL_WIDTH: f32 = 64.0;
+
 impl SuePaint {
     /// The Sub View palette's body.
     pub(crate) fn sub_view(
@@ -61,14 +64,13 @@ impl SuePaint {
             0.0
         };
         let turn = if self.sub_view.show_turn {
-            slider + gap
+            theme.space(Space::P8) + 2.0 * (slider + gap)
         } else {
             0.0
         };
         let image_area =
             Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - bar - turn));
-        ui.painter()
-            .rect_filled(image_area, theme.corner(sue_wm::ui::Radius::Sm), theme.void);
+        ui.painter().rect_filled(image_area, 0.0, theme.void);
         let view = &mut self.sub_view;
         let current = view.images.get(view.current).cloned();
         if view.shown.as_ref().map(|shown| &shown.path) != current.as_ref() {
@@ -188,12 +190,13 @@ impl SuePaint {
         }
         // Zoom and turn.
         if view.show_turn {
-            let row = Rect::from_min_size(
-                pos2(body.left(), image_area.bottom() + gap),
-                vec2(body.width(), slider),
+            let rows = Rect::from_min_max(
+                pos2(body.left(), image_area.bottom() + theme.space(Space::P8)),
+                body.max,
             );
-            let mut inner = crate::panels::child(ui, row, "sub-view-turn");
-            let half = (row.width() - gap) / 2.0;
+            let mut inner = crate::panels::child(ui, rows, "sub-view-turn");
+            inner.spacing_mut().item_spacing.y = density.gap();
+            let grid = sue_wm::ui::property_grid().label_width(LABEL_WIDTH);
             let mut zoom = f64::from(view.zoom);
             let mut degrees = f64::from(view.rotation);
             let zoom_name = tr!("zoom-the-reference");
@@ -201,26 +204,13 @@ impl SuePaint {
             let a = sue_wm::ui::slider("sue-paint-sub-view-zoom", &mut zoom, 0.1..=8.0)
                 .logarithmic()
                 .decimals(1)
-                .suffix("x")
-                .name(&zoom_name)
-                .show_at(
-                    &mut inner,
-                    Rect::from_min_size(row.min, vec2(half, slider)),
-                    theme,
-                );
+                .suffix("x");
+            let a = grid.slider(&mut inner, theme, &tr!("zoom"), a);
             sue_wm::ui::tooltip(a, &Tip::new(&zoom_name), theme);
             let b = sue_wm::ui::slider("sue-paint-sub-view-turn", &mut degrees, -180.0..=180.0)
                 .decimals(0)
-                .suffix("\u{b0}")
-                .name(&turn_name)
-                .show_at(
-                    &mut inner,
-                    Rect::from_min_size(
-                        pos2(row.left() + half + gap, row.top()),
-                        vec2(half, slider),
-                    ),
-                    theme,
-                );
+                .suffix("\u{b0}");
+            let b = grid.slider(&mut inner, theme, &tr!("rotation"), b);
             sue_wm::ui::tooltip(b, &Tip::new(&turn_name), theme);
             view.zoom = zoom as f32;
             view.rotation = degrees as f32;
