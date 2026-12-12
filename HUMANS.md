@@ -122,12 +122,19 @@ button (Sue's silhouette). Right after it come the menus of whatever is open:
 Sue Paint's File, Edit, Story and the rest. On Sue START the bar holds only
 the Sue button.
 
-On Sue START the button opens the **Sue menu** with exactly four things:
+On Sue START the button opens the **Sue menu** with exactly five things:
 
 - **Command Palette** (`Tab`), **Check for Updates**, **Settings**
-  (`Ctrl+,`) and **Quit Sue** (`Ctrl+Q`; on a computer: phones and tablets
-  leave Sue as they leave any app, so their menus and command palette have
-  no Quit).
+  (`Ctrl+,`), **About Sue** and **Quit Sue** (`Ctrl+Q`; on a computer:
+  phones and tablets leave Sue as they leave any app, so their menus and
+  command palette have no Quit).
+
+**About Sue** (in the Sue menu, in Help, and in the command palette)
+shows Sue's version, who made it (Copyright (C) 2026 Sayn, and "Sayn was
+here"), and that Sue is free software under the GNU Affero General
+Public License, version 3 or later, with no warranty. **License** shows
+the full license text, built into Sue so it works offline; **Source
+code** opens Sue's source on GitHub in your browser.
 
 In the workspace the Sue menu also has:
 

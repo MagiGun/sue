@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- About Sue, in the Sue menu, in Help and in the command palette, shows
+  Sue's version, copyright, license and source, and the full license
+  text offline.
 - Work Sue kept that was never saved can be thrown away from Sue START:
   its card has an x and a Discard in its right-click menu, and the
   notice that says so offers Undo.
