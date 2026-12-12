@@ -2834,6 +2834,35 @@ frame costs the interface about 2.2 ms at 1600 by 1200 and 3 ms at 4000
 by 3000 on an RTX 5070, the GPU's own part under 0.3 ms (`frame_costs`,
 `3d`), against 6.5 and 11 ms for the quick drawing.
 
+**Filter previews (0.0.9).** A filter's dialog never makes its preview
+on the interface thread. When the GPU compositor shows the picture,
+nothing is selected and `GpuCompositor::previews_filter` holds (the
+tonal corrections the composite program does, Gaussian Blur, Smooth,
+Sharpen, Unsharp Mask), `GpuShows::filter_preview` hands it a
+`LayerFilter` and the layer's pixels are left alone: a correction
+becomes a folder of the layer and the correction, and the blurs run
+`sue-picture/src/filters.wgsl` through `CanvasGpu::draw_filter`
+(`sue-platform/src/gpu_canvas/filter.rs`: the layer's pages gathered,
+blur's three box passes each way over premultiplied colors kept as 16
+bit fractions, mixed with the layer as `filters.rs` mixes, into pages
+the composite program reads in place of the layer's). Otherwise
+`filter_preview::Previewer` makes it on its own thread from the
+layer's pixels as they were, the part of the layer on screen first
+where `filter_preview::reads` says a crop gives exactly the same
+pixels, then the whole layer; the dialog writes in the newest finished
+result (only the squares it covers) and shows the last one meanwhile;
+Sue keeps no work while a preview is in the layer. OK still runs
+`Filter::apply` on the CPU and records it as before; Cancel writes the
+layer's pixels back. `gpu_filter_tests` holds the GPU preview to
+`Filter::apply` (corrections within 1 of 255; blurs within 0.05 on
+average and 2 at most; Sharpen and Unsharp Mask within 0.05 on average,
+at most 2 pixels in 1000 off by more than 1, beside clear pixels);
+`p9_filter_preview` checks Cancel and OK byte for byte on the CPU and
+on a headless GPU. At 4000 by 3000 a slider frame took the interface
+150 to 400 ms (Motion Blur 12 s) and now about 2 ms on an RTX 5070
+with the GPU drawing it, or about 48 ms (writing in and compositing
+what changed) with the worker beside it.
+
 **Figure skinning, whole body moves, faces and model looks (0.0.82).**
 `figure::skin` bends the skin: the joints' moves are blended as dual
 quaternions (a per joint share in `Shaped::dual` keeps the plain blend

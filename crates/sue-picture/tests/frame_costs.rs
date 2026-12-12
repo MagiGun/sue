@@ -56,7 +56,7 @@ use sue_core::txn::SetProperty;
 use sue_core::{Arena, Color, EntityId, JobPool, ReversibleTransaction};
 use sue_model::brush::param;
 use sue_model::picture;
-use sue_picture::composite::gpu::GpuCompositor;
+use sue_picture::composite::gpu::{GpuCompositor, LayerFilter};
 use sue_picture::composite::{BrushLive, Compositor, LiveStroke, RenderOptions, share_pool};
 use sue_picture::doc::{self, NewPicture};
 use sue_platform::{EguiPainter, GpuContext, GpuPreference, TextureUpload, wgpu};
@@ -936,39 +936,206 @@ fn three_case(size: [u32; 2], gpu: &mut Option<Gpu>) {
 // Filter preview and transform
 // ---------------------------------------------------------------------
 
-/// A Gaussian blur previewed on the painted layer, as the filter dialog
-/// does on each change of its settings: the layer's pixels filtered
-/// again from the original, the whole picture composited, the whole
-/// image uploaded.
-fn filter_case(name: &str, scene: &mut Scene, gpu: &mut Option<Gpu>) {
+/// A filter's slider dragged over the painted layer, frame by frame, the
+/// setting a little different each time, as the dialog previewed it
+/// before 0.0.9 (`before`: the filter over the whole layer on the
+/// interface thread, written into the layer and composited; in the gpu
+/// columns the GPU compositor then sending the layer's pages again) and
+/// as it does now (`after`): on the CPU the worker's finished preview
+/// written into the layer and composited (the worker's own time on the
+/// line under it), and in the gpu columns the GPU drawing the preview
+/// itself in place of the layer's pixels.
+fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
+    use sue_picture::filter_preview;
     use sue_picture::filters::Filter;
-    let (mut compositor, _) = compositor(scene, gpu);
     let layer = scene.painted;
     let original = doc::raster(&scene.arena, layer)
         .and_then(sue_core::RasterTile2D::bytes)
         .expect("pixels")
         .to_vec();
     let [width, height] = scene.size;
-    let mut frames = Vec::new();
-    for frame in 0..8 {
-        let mut parts = Parts::default();
-        let start = Instant::now();
-        let bytes = doc::raster_mut(&mut scene.arena, layer)
+    // What a 1600 by 1000 window shows of the picture at 100 percent.
+    let visible = [1200, 1000, 2800, 2000];
+    type Setting = Box<dyn Fn(f32) -> Filter>;
+    let filters: Vec<(&str, Setting)> = vec![
+        (
+            "gaussian blur 10",
+            Box::new(|t| Filter::GaussianBlur { radius: 10.0 + t }),
+        ),
+        (
+            "gaussian blur 50",
+            Box::new(|t| Filter::GaussianBlur { radius: 50.0 + t }),
+        ),
+        (
+            "sharpen",
+            Box::new(|t| Filter::Sharpen {
+                amount: 1.0 + t * 0.1,
+            }),
+        ),
+        (
+            "unsharp mask",
+            Box::new(|t| Filter::Unsharp {
+                radius: 4.0 + t,
+                amount: 1.0,
+                threshold: 0.02,
+            }),
+        ),
+        (
+            "hue and saturation",
+            Box::new(|t| Filter::HueSaturation {
+                hue: 10.0 * t,
+                saturation: 0.2,
+                luminosity: 0.0,
+            }),
+        ),
+        (
+            "brightness and contrast",
+            Box::new(|t| Filter::BrightnessContrast {
+                brightness: 0.05 * t,
+                contrast: 0.2,
+            }),
+        ),
+        (
+            "level correction",
+            Box::new(|t| Filter::Levels {
+                black: 0.02 * t,
+                white: 0.9,
+                gamma: 1.2,
+                out_black: 0.0,
+                out_white: 1.0,
+            }),
+        ),
+        (
+            "motion blur 30",
+            Box::new(|t| Filter::MotionBlur {
+                angle: 10.0 * t,
+                distance: 30.0,
+            }),
+        ),
+    ];
+    let restore = |scene: &mut Scene| {
+        doc::raster_mut(&mut scene.arena, layer)
             .and_then(sue_core::RasterTile2D::bytes_mut)
-            .expect("pixels");
-        bytes.copy_from_slice(&original);
-        Filter::GaussianBlur {
-            radius: 4.0 + frame as f32,
+            .expect("pixels")
+            .copy_from_slice(&original);
+    };
+    for (name, filter_at) in &filters {
+        // Before: everything on the interface thread.
+        let (mut cpu, _) = compositor(scene, gpu);
+        let (mut on_gpu, _) = gpu_path(scene, gpu);
+        let mut frames = Vec::new();
+        for frame in 0..4 {
+            let mut parts = Parts::default();
+            let filter = filter_at(frame as f32);
+            let start = Instant::now();
+            let mut pixels = original.clone();
+            filter.apply(&mut pixels, width, height, None, [0, 0]);
+            doc::raster_mut(&mut scene.arena, layer)
+                .and_then(sue_core::RasterTile2D::bytes_mut)
+                .expect("pixels")
+                .copy_from_slice(&pixels);
+            parts.other = ms(start);
+            let start = Instant::now();
+            cpu.refresh(&scene.arena, [0, 0, u32::MAX, u32::MAX]);
+            parts.composite = ms(start);
+            upload(gpu, &cpu, &mut parts);
+            gpu_step(gpu, &mut on_gpu, scene, &mut parts);
+            frames.push(parts);
         }
-        .apply(bytes, width, height, None, [0, 0]);
-        parts.other = ms(start);
-        let start = Instant::now();
-        compositor.refresh(&scene.arena, [0, 0, u32::MAX, u32::MAX]);
-        parts.composite = ms(start);
-        upload(gpu, &compositor, &mut parts);
-        frames.push(parts);
+        gpu_done(gpu, on_gpu, scene.size);
+        report(&format!("filter {name}: before"), &frames);
+        restore(scene);
+        // After: the CPU writes in what the worker finished; the GPU
+        // draws the preview itself.
+        let (mut cpu, _) = compositor(scene, gpu);
+        let (mut on_gpu, _) = gpu_path(scene, gpu);
+        let gpu_shows = GpuCompositor::previews_filter(&filter_at(0.0));
+        let mut frames = Vec::new();
+        let (mut part_ms, mut whole_ms) = (Vec::new(), Vec::new());
+        for frame in 0..4 {
+            let mut parts = Parts::default();
+            let filter = filter_at(frame as f32);
+            // The worker's part, timed here, then written in.
+            let start = Instant::now();
+            let part = filter_preview::part(&filter, &original, scene.size, visible, None, [0, 0]);
+            if part.is_some() {
+                part_ms.push(ms(start));
+            }
+            let start = Instant::now();
+            let mut whole = original.clone();
+            filter.apply(&mut whole, width, height, None, [0, 0]);
+            whole_ms.push(ms(start));
+            let (rect, pixels) = match part {
+                Some(pixels) => (visible, pixels),
+                None => ([0, 0, width, height], whole),
+            };
+            let start = Instant::now();
+            let row = (rect[2] - rect[0]) as usize * 4;
+            let bytes = doc::raster_mut(&mut scene.arena, layer)
+                .and_then(|raster| {
+                    raster.bytes_mut_in([rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]])
+                })
+                .expect("pixels");
+            for (y, from) in (rect[1] as usize..rect[3] as usize).zip(pixels.chunks_exact(row)) {
+                let at = (y * width as usize + rect[0] as usize) * 4;
+                bytes[at..at + row].copy_from_slice(from);
+            }
+            parts.other = ms(start);
+            let start = Instant::now();
+            cpu.refresh_rects(&scene.arena, &[rect], Some(layer));
+            parts.composite = ms(start);
+            upload(gpu, &cpu, &mut parts);
+            frames.push(parts);
+        }
+        restore(scene);
+        // The GPU's own preview, over the layer's pixels from before.
+        if gpu_shows && let (Some(gpu_now), Some(on)) = (gpu.as_mut(), on_gpu.as_mut()) {
+            for (frame, parts) in frames.iter_mut().enumerate() {
+                let start = Instant::now();
+                on.set_filter_preview(Some(LayerFilter {
+                    layer,
+                    filter: filter_at(frame as f32 + 0.5),
+                }));
+                parts.gpu_ui += ms(start);
+                let mut tries = 0;
+                loop {
+                    let mut timed = Parts::default();
+                    gpu_frame(gpu_now, on, scene, &mut timed);
+                    if on.filter_preview_shown() || tries > 2000 {
+                        parts.gpu_ui += timed.gpu_ui;
+                        parts.gpu_wait += timed.gpu_wait;
+                        break;
+                    }
+                    tries += 1;
+                    on.invalidate();
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+            on.set_filter_preview(None);
+        } else {
+            for parts in &mut frames {
+                parts.gpu_ui = 0.0;
+                parts.gpu_wait = 0.0;
+            }
+        }
+        gpu_done(gpu, on_gpu, scene.size);
+        report(&format!("filter {name}: after"), &frames);
+        println!(
+            "{:<44} worker beside it: on screen {}, whole layer {:.0} ms{}",
+            "",
+            if part_ms.is_empty() {
+                "(whole only)".to_owned()
+            } else {
+                format!("{:.0} ms", median(&mut part_ms))
+            },
+            median(&mut whole_ms),
+            if gpu_shows {
+                ""
+            } else {
+                "; the GPU does not draw it"
+            }
+        );
     }
-    report(name, &frames);
 }
 
 /// The painted layer turned a little more each frame, as Transform's
@@ -1152,7 +1319,7 @@ fn frame_costs() {
             view_case("view pan, zoom, rotate", &picture, &mut gpu);
         }
         if wanted("filter") {
-            filter_case("filter preview (gaussian blur)", &mut picture, &mut gpu);
+            filter_case(&mut picture, &mut gpu);
         }
         if wanted("transform") {
             transform_case("transform drag (rotate layer)", &mut picture, &mut gpu);
