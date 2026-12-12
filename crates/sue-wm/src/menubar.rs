@@ -670,7 +670,8 @@ impl Slot {
     }
 
     /// What the item reads in the language in use; `studio` names the
-    /// studio in "Sue Paint Guide" and "About Sue Paint".
+    /// studio in "Sue Paint Guide". About reads "About Sue": there is one
+    /// Sue, and its About dialog is the shell's.
     #[must_use]
     pub fn label(self, studio: &str) -> String {
         match self {
@@ -694,7 +695,7 @@ impl Slot {
             Self::Guide => tr!("menu-guide", studio = studio),
             Self::Shortcuts => tr!("menu-keyboard-shortcuts"),
             Self::Updates => tr!("menu-check-for-updates"),
-            Self::About => tr!("menu-about", studio = studio),
+            Self::About => tr!("menu-about"),
         }
     }
 
@@ -1210,7 +1211,7 @@ mod tests {
                 "-",
                 "Check for Updates",
                 "-",
-                "About Sue Writer",
+                "About Sue",
             ]
         );
         // Every standard item runs its slot's command.

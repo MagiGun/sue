@@ -286,6 +286,9 @@ pub enum ShellRequest {
     },
     /// Open the Sue menu.
     SueMenu,
+    /// Open the About Sue dialog: the version, the copyright, the
+    /// license and where the source is.
+    About,
     /// Set Sue's language: a language tag, or `system` for the system's.
     Language(String),
     /// Hand a file to an applet, as if it had picked it.

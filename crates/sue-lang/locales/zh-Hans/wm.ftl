@@ -152,7 +152,7 @@ menu-select-all = 全选
 menu-guide = { $studio } 指南
 menu-keyboard-shortcuts = 快捷键
 menu-check-for-updates = 检查更新
-menu-about = 关于 { $studio }
+menu-about = 关于 Sue
 menu-note-coming-later = 即将推出
 menu-note-needs-selection = 需要先选择
 ## ui/dialog.rs, ui/toast.rs

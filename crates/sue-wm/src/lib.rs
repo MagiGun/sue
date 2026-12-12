@@ -26,6 +26,7 @@ macro_rules! tr {
     ($($arg:tt)*) => { sue_lang::tr!("wm", $($arg)*) };
 }
 
+pub mod about;
 mod applet;
 pub mod brand;
 mod catalog;
