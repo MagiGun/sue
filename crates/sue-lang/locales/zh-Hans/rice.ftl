@@ -118,12 +118,6 @@ updates-check_automatically = 自动检查更新
 
 ## [sue_paint]
 
-sue_paint-width = 宽度
-    .description = 新建插画的宽度 (px)
-sue_paint-height = 高度
-    .description = 新建插画的高度 (px)
-sue_paint-dpi = 分辨率
-    .description = 新建插画的分辨率 (dpi)
 sue_paint-materials_dir = 素材文件夹
     .description = Sue Paint 存放素材和笔刷笔尖的路径（留空为自带文件夹）
 sue_paint-save_format = 保存格式

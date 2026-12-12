@@ -83,21 +83,6 @@ impl SueApplet for SuePaint {
         };
         let mut declarations = vec![
             RiceDeclaration::new(
-                "sue_paint.width",
-                int(1600, 1, 10_000),
-                "Width of new illustrations (px)",
-            ),
-            RiceDeclaration::new(
-                "sue_paint.height",
-                int(1200, 1, 10_000),
-                "Height of new illustrations (px)",
-            ),
-            RiceDeclaration::new(
-                "sue_paint.dpi",
-                int(72, 1, 2400),
-                "Resolution of new illustrations (dpi)",
-            ),
-            RiceDeclaration::new(
                 crate::materials::LOCATION_KEY,
                 RiceParameter::Text {
                     value: String::new(),
@@ -564,7 +549,7 @@ impl SueApplet for SuePaint {
 
     fn create(&mut self, key: &str, cx: &mut AppletContext<'_>) {
         if key == "custom" {
-            self.dialog = Some(Dialog::New(Self::new_dialog(cx)));
+            self.dialog = Some(Dialog::New(self.new_dialog()));
         } else {
             let library = crate::dialogs::new_presets();
             let Some(preset) = library.get(crate::dialogs::NEW_PRESET_TARGET, key) else {

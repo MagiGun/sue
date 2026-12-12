@@ -157,10 +157,6 @@ pub(crate) fn page(title: &str) -> SettingsPage {
                 params(&[crate::layout_style::KEY, crate::extras::REMEMBER_LAYOUT]),
             ),
             group(
-                tr!("settings-group-new-canvas"),
-                params(&["sue_paint.width", "sue_paint.height", "sue_paint.dpi"]),
-            ),
-            group(
                 tr!("settings-group-saving"),
                 params(&[
                     crate::clip_io::SAVE_FORMAT_KEY,

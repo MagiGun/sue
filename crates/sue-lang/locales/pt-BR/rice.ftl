@@ -118,12 +118,6 @@ updates-check_automatically = Verificar automaticamente
 
 ## [sue_paint]
 
-sue_paint-width = Largura
-    .description = Largura de novas ilustracoes (px)
-sue_paint-height = Altura
-    .description = Altura de novas ilustracoes (px)
-sue_paint-dpi = Resolucao
-    .description = Resolucao de novas ilustracoes (dpi)
 sue_paint-materials_dir = Pasta de materiais
     .description = Onde o Sue Paint guarda materiais e pontas de pinceis (vazio: pasta propria)
 sue_paint-save_format = Formato de salvamento

@@ -119,6 +119,19 @@ pub(crate) fn runtime(tag: &str) -> (Runtime, PathBuf) {
     (runtime, root)
 }
 
+/// Makes Sue Paint's New dialog open at `width` by `height` (72 dpi, an
+/// illustration), as if the last canvas made was that size, for the
+/// runtime under `root` before its first frame.
+pub(crate) fn last_canvas(root: &std::path::Path, width: u32, height: u32) {
+    let paint = root.join("data").join("paint");
+    sue_platform::fs::create_dir_all(&paint).unwrap();
+    sue_platform::fs::write(
+        paint.join("last_canvas.txt"),
+        format!("Illustration\t{width}\t{height}\t72\t1\tproject=illustration\n"),
+    )
+    .unwrap();
+}
+
 /// The palette layout the runtime tests start with.
 pub(crate) const TEST_LAYOUT: &str = "column left 46 1:tool
 column left 236 0.44:sub_tool+tool_property+brush_grid 0.3:color+color_slider+intermediate_color+approximate_color 0.26:color_set+color_history

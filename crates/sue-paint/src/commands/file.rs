@@ -91,8 +91,8 @@ fn start_page(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     cx.request(ShellRequest::Hub);
 }
 
-fn new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::New(SuePaint::new_dialog(cx)));
+fn new(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.dialog = Some(Dialog::New(paint.new_dialog()));
 }
 
 /// A canvas the size of what was copied, with it pasted in.

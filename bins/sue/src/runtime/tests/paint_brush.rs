@@ -149,13 +149,7 @@ fn paint_stroke_frames(keys: &[egui::Key], bigger: usize) -> (f64, f64, f64, f64
     let start = Instant::now();
     let mut now = start;
     let paint = AppletId::new(sue_paint::ID).unwrap();
-    for (key, value) in [("sue_paint.width", 4000), ("sue_paint.height", 3000)] {
-        let _ = runtime
-            .engine
-            .world
-            .rice
-            .set(key, sue_rice::RiceValue::Int(value));
-    }
+    last_canvas(&root, 4000, 3000);
     runtime.request(ShellRequest::Open(paint.clone()), &mut NoTextures, now);
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), now, |_| Vec::new());
     let mut step = |runtime: &mut Runtime, events: Vec<egui::Event>| {

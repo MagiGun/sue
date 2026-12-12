@@ -1507,7 +1507,6 @@ mod tests {
         ("rice", "audio-buffer_frames"),
         ("rice", "audio-realtime_priority"),
         ("rice", "packages-require_signatures"),
-        ("rice", "sue_paint-dpi"),
         ("rice", "sue_paint-materials_dir"),
         ("rice", "sue_paint-touch_mode"),
         ("rice", "sue_paint-pen_pressure"),

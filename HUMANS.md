@@ -1143,7 +1143,9 @@ Once a canvas is open:
   while one runs asks first: Keep Exporting, or Stop and Quit.
 
 `Ctrl+N` makes a new canvas: pick a preset or a paper size, a unit, a
-resolution and a paper color. `Ctrl+O` opens a PNG, JPEG or JPEG XL picture,
+resolution and a paper color. The dialog opens with the last canvas you
+made (its kind, size, resolution and the rest), so `Ctrl+N` then `Enter`
+makes the same canvas again. `Ctrl+O` opens a PNG, JPEG or JPEG XL picture,
 and File, then Export Single Layer, saves your picture as one again. **Save
 As** (`Ctrl+Shift+S`) asks for a type too: a Sue project keeps every layer,
 and PNG, JPEG XL, JPEG, WebP, TIFF, BMP, TGA, GIF or QOI saves the picture

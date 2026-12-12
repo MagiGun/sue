@@ -143,12 +143,6 @@ packages-require_signatures = Exigir firmas
 
 ## [sue_paint]
 
-sue_paint-width = Ancho
-    .description = Ancho de las ilustraciones nuevas (px)
-sue_paint-height = Alto
-    .description = Alto de las ilustraciones nuevas (px)
-sue_paint-dpi = PPP
-    .description = Resolución de las ilustraciones nuevas (ppp)
 
 ## [sue_paint_colors]
 

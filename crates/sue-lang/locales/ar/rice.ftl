@@ -118,12 +118,6 @@ updates-check_automatically = تحقق تلقائياً
 
 ## [sue_paint]
 
-sue_paint-width = العرض
-    .description = عرض الرسوم التوضيحية الجديدة (بكسل)
-sue_paint-height = الارتفاع
-    .description = ارتفاع الرسوم التوضيحية الجديدة (بكسل)
-sue_paint-dpi = الدقة
-    .description = دقة الرسوم التوضيحية الجديدة (نقطة لكل بوصة)
 sue_paint-materials_dir = مجلد المواد
     .description = مكان حفظ المواد ورؤوس الفرش في Sue Paint (فارغ: المجلد الخاص)
 sue_paint-save_format = تنسيق الحفظ

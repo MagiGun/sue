@@ -85,9 +85,6 @@ require_signatures = true      # Only accept packages with a valid Ed25519 signa
 check_automatically = true     # Look for a newer Sue every time it starts
 
 [sue_paint]
-width = 1600                   # [1..10000] Width of new illustrations (px)
-height = 1200                  # [1..10000] Height of new illustrations (px)
-dpi = 72                       # [1..2400] Resolution of new illustrations (dpi)
 materials_dir = ""             # @text Where Sue Paint keeps its materials and brush tips (empty: its own folder)
 save_format = "sue"            # {clip|sue} How Save keeps a picture: a Clip Studio Paint .clip file, or a Sue project
 touch_mode = "simple"          # {simple|studio} Sue Paint on phones and tablets: Simple Mode or Studio Mode

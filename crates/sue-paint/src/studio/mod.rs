@@ -555,6 +555,9 @@ pub struct SuePaint {
     pub(crate) default_workspace: Option<crate::extras::Workspace>,
     /// Canvas presets registered in the New dialog.
     pub(crate) canvas_presets: Vec<crate::dialogs::CanvasPreset>,
+    /// The last canvas the New dialog made, which it opens with next
+    /// time; kept in Sue Paint's data folder, not a setting.
+    pub(crate) last_canvas: Option<crate::dialogs::CanvasPreset>,
     /// Every open canvas shows at once, side by side (Window, Canvas,
     /// Tile).
     pub(crate) tiled: bool,
@@ -998,6 +1001,7 @@ impl Default for SuePaint {
             recent_files: Vec::new(),
             recent_seen: None,
             canvas_presets: Vec::new(),
+            last_canvas: None,
             auto: crate::extras::AutoActions::default(),
             item_bank: Vec::new(),
             workspaces: Vec::new(),

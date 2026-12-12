@@ -1556,6 +1556,8 @@ impl SuePaint {
         let Some(picture) = self.picture().filter(|now| Some(*now) != before) else {
             return;
         };
+        // The next New dialog opens with this one.
+        self.keep_last_canvas(cx, new.to_preset(spec.name.clone()));
         if let Some(edit) = settings_edit(&cx.world.arena, picture, new)
             && !edit.is_empty()
         {
@@ -1696,6 +1698,32 @@ mod tests {
         assert!((mm - 210.0).abs() < 0.5, "{mm}");
         dialog.name = "  ".to_owned();
         assert_eq!(dialog.spec().name, "Illustration");
+    }
+
+    /// The New dialog opens with the last canvas made: its kind, size and
+    /// resolution, so Ctrl+N then Enter makes it again. With none made it
+    /// opens on Clip Studio Paint's Illustration.
+    #[test]
+    fn the_new_dialog_opens_with_the_last_canvas_made() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut paint = SuePaint::default();
+        let first = paint.new_dialog();
+        assert_eq!(first.project, Project::Illustration);
+        assert_eq!((first.width, first.height, first.dpi), (1600, 1200, 72.0));
+        let mut made = NewDialog::new(&NewPicture::default());
+        made.choose(Project::Comic);
+        made.width = 2000;
+        made.height = 3000;
+        made.dpi = 350.0;
+        made.pages = 12;
+        let line = made.to_preset("Comic".to_owned()).to_line();
+        paint.last_canvas = CanvasPreset::from_line(line.trim_end());
+        let again = paint.new_dialog();
+        assert_eq!(again.project, Project::Comic);
+        assert_eq!((again.width, again.height, again.dpi), (2000, 3000, 350.0));
+        assert_eq!(again.pages, 12);
+        assert_eq!(again.preset, None, "no preset is named as picked");
+        assert_eq!(again.spec(), made.spec());
     }
 
     #[test]

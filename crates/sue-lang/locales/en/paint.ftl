@@ -2345,7 +2345,6 @@ cancel-transform = Cancel Transform
 ## prefs.rs: Sue Paint's page of Settings
 
 settings-group-layout = Layout
-settings-group-new-canvas = New Canvas
 settings-group-saving = Saving
 settings-group-pen-and-tools = Pen and Tools
 settings-group-touch = Phones and Tablets

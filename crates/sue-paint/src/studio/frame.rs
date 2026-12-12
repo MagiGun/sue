@@ -92,26 +92,16 @@ impl SuePaint {
         }
     }
 
-    /// A New dialog filled from the rice.
-    pub(crate) fn new_dialog(cx: &AppletContext<'_>) -> NewDialog {
-        let rice = cx.rice();
-        let mut spec = NewPicture::default();
-        if let Some(width) = rice
-            .get_i64("sue_paint.width")
-            .and_then(|v| u32::try_from(v).ok())
-        {
-            spec.width = width;
+    /// A New dialog set to the last canvas made (its kind, size,
+    /// resolution and the rest), so `Ctrl+N` then `Enter` makes it again;
+    /// Clip Studio Paint's Illustration the first time.
+    pub(crate) fn new_dialog(&self) -> NewDialog {
+        let mut dialog = NewDialog::new(&NewPicture::default());
+        if let Some(last) = &self.last_canvas {
+            dialog.apply_preset(&last.preset());
+            dialog.preset = None;
         }
-        if let Some(height) = rice
-            .get_i64("sue_paint.height")
-            .and_then(|v| u32::try_from(v).ok())
-        {
-            spec.height = height;
-        }
-        if let Some(dpi) = rice.get_i64("sue_paint.dpi") {
-            spec.dpi = dpi as f64;
-        }
-        NewDialog::new(&spec)
+        dialog
     }
 
     /// Records what an unfinished gesture or slider already changed in

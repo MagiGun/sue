@@ -8,15 +8,9 @@ use super::*;
 /// The frames of a transform dragged over a `width` by `height` picture
 /// filled all over: the mean and worst drag frame, the release and the
 /// keep (Enter), in ms, and the kept layer's bounds.
-fn transform_frames(width: i64, height: i64) -> (f64, f64, f64, f64, Option<[u32; 4]>) {
-    let (mut runtime, root) = runtime("paint-transform-speed");
-    for (key, value) in [("sue_paint.width", width), ("sue_paint.height", height)] {
-        let _ = runtime
-            .engine
-            .world
-            .rice
-            .set(key, sue_rice::RiceValue::Int(value));
-    }
+fn transform_frames(width: u32, height: u32) -> (f64, f64, f64, f64, Option<[u32; 4]>) {
+    let (runtime, root) = runtime("paint-transform-speed");
+    last_canvas(&root, width, height);
     let mut paint = PaintDriver::with(runtime, root);
     paint.command("select.all");
     paint.settle(2);

@@ -142,12 +142,6 @@ packages-require_signatures = 署名を必須にする
 
 ## [sue_paint]
 
-sue_paint-width = 幅
-    .description = 新しいイラストの幅 (px)
-sue_paint-height = 高さ
-    .description = 新しいイラストの高さ (px)
-sue_paint-dpi = 解像度
-    .description = 新しいイラストの解像度 (dpi)
 
 ## [sue_paint_colors]
 

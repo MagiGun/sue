@@ -19,6 +19,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The New dialog opens with the last canvas you made (its kind, size,
+  resolution and the rest), so `Ctrl+N` then `Enter` makes it again.
 - Every button that runs a command shows its key in its tip: the
   Timeline's, the Sub Tool palette's, the Light Table's and New and Open
   on the empty canvas now too, as Shortcut Settings has them.
@@ -68,6 +70,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Sue Paint's Width, Height and Resolution settings for new canvases:
+  the New dialog remembers the last canvas instead.
 - The Hub's Home, Files and Materials pages, its studio cards and pins,
   Start Something New, Your Work, Good to Know, and its search, Transfers
   and Settings buttons. Materials stay in the workspace's Material

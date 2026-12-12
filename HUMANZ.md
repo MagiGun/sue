@@ -2505,7 +2505,10 @@ comes back keeps its entity.
 launcher of its own (removed in 0.0.8, owner note 11). With no canvas
 open it draws its workspace as with one: the menu bar, the dock and, in
 the canvas area, `sue_wm::ui::empty_state` with New and Open (New is the
-New dialog on the desktop, the New canvas page on a touch screen). A
+New dialog on the desktop, the New canvas page on a touch screen). The
+New dialog opens with the last canvas it made, kept as one preset line
+(`CanvasPreset`) in `last_canvas.txt` in Sue Paint's data folder, not a
+setting. A
 button that runs a command shows its key in its tooltip
 (`IconButton::shortcut`, `Button::shortcut`), read through
 `SuePaint::command_keys`: what the menus show (the shell's own key for

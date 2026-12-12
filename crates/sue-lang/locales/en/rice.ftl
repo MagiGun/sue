@@ -158,12 +158,6 @@ updates-check_automatically = Check automatically
 
 ## [sue_paint]
 
-sue_paint-width = Width
-    .description = Width of new illustrations (px)
-sue_paint-height = Height
-    .description = Height of new illustrations (px)
-sue_paint-dpi = Resolution
-    .description = Resolution of new illustrations (dpi)
 sue_paint-materials_dir = Materials folder
     .description = Where Sue Paint keeps its materials and brush tips (empty: its own folder)
     .empty = Sue Paint's own folder
