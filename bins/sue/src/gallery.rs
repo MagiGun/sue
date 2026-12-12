@@ -118,6 +118,10 @@ pub const COLUMNS: [&[Section]; 3] = [
     ],
     &[
         Section {
+            name: "sue_wm::ui",
+            show: sue_controls,
+        },
+        Section {
             name: "egui controls",
             show: controls,
         },
@@ -132,7 +136,7 @@ pub const COLUMNS: [&[Section]; 3] = [
 pub fn show(ui: &mut Ui, theme: &Theme, density: Density, demo: &mut Demo) {
     density.scope(ui, |ui| {
         ui.spacing_mut().interact_size.y = density.control_height();
-        ui.spacing_mut().item_spacing = vec2(theme.space(Space::S4), theme.space(Space::S3));
+        ui.spacing_mut().item_spacing = vec2(theme.space(Space::P8), theme.space(Space::P8));
         ui.label(
             RichText::new("Gallery")
                 .font(theme.text_font(TextRole::Display))
@@ -146,12 +150,12 @@ pub fn show(ui: &mut Ui, theme: &Theme, density: Density, demo: &mut Demo) {
             .font(theme.text_font(TextRole::Caption))
             .color(theme.text_muted()),
         );
-        ui.add_space(theme.space(Space::S4));
+        ui.add_space(theme.space(Space::P8));
         ui.columns(COLUMNS.len(), |columns| {
             for (ui, sections) in columns.iter_mut().zip(COLUMNS) {
                 for section in sections {
                     card(ui, theme, density, section, demo);
-                    ui.add_space(theme.space(Space::S5));
+                    ui.add_space(theme.space(Space::P12));
                 }
             }
         });
@@ -174,7 +178,7 @@ fn card(ui: &mut Ui, theme: &Theme, density: Density, section: &Section, demo: &
                     .font(theme.text_font(TextRole::Title))
                     .color(theme.text),
             );
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
             (section.show)(ui, theme, density, demo);
         });
 }
@@ -223,7 +227,7 @@ fn colors(ui: &mut Ui, theme: &Theme, density: Density, _demo: &mut Demo) {
     Grid::new("gallery-colors")
         .num_columns(4)
         .min_row_height(swatch.y)
-        .spacing(vec2(theme.space(Space::S4), theme.space(Space::S3)))
+        .spacing(vec2(theme.space(Space::P8), theme.space(Space::P8)))
         .show(ui, |ui| {
             for (role, color) in roles {
                 let (rect, _) = ui.allocate_exact_size(swatch, Sense::hover());
@@ -258,14 +262,7 @@ fn type_scale(ui: &mut Ui, theme: &Theme, _density: Density, _demo: &mut Demo) {
 fn radii(ui: &mut Ui, theme: &Theme, density: Density, _demo: &mut Demo) {
     let side = density.icon_button();
     ui.horizontal_wrapped(|ui| {
-        for step in [
-            Radius::Xs,
-            Radius::Sm,
-            Radius::Md,
-            Radius::Lg,
-            Radius::Xl,
-            Radius::Full,
-        ] {
+        for step in Radius::ALL {
             ui.vertical(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
                 ui.painter()
@@ -287,12 +284,12 @@ fn spacing(ui: &mut Ui, theme: &Theme, _density: Density, _demo: &mut Demo) {
     Grid::new("gallery-space")
         .num_columns(2)
         .min_row_height(theme.text_size(TextRole::Caption))
-        .spacing(vec2(theme.space(Space::S4), theme.space(Space::S1)))
+        .spacing(vec2(theme.space(Space::P8), theme.space(Space::P2)))
         .show(ui, |ui| {
             for step in Space::ALL {
                 name(ui, theme, &format!("{step:?} {}", theme.space(step)));
                 let (rect, _) = ui.allocate_exact_size(
-                    vec2(theme.space(step), theme.space(Space::S3)),
+                    vec2(theme.space(step), theme.space(Space::P8)),
                     Sense::hover(),
                 );
                 ui.painter().rect_filled(rect, 0.0, theme.text_muted());
@@ -305,7 +302,7 @@ fn spacing(ui: &mut Ui, theme: &Theme, _density: Density, _demo: &mut Demo) {
 fn elevation(ui: &mut Ui, theme: &Theme, density: Density, _demo: &mut Demo) {
     let side = density.icon_button() * 1.5;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = theme.space(Space::S6);
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P16);
         for level in Elevation::ALL {
             ui.vertical(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
@@ -359,7 +356,7 @@ fn controls(ui: &mut Ui, theme: &Theme, _density: Density, demo: &mut Demo) {
     let ring = theme.radius(Radius::Md);
     Grid::new("gallery-controls")
         .num_columns(2)
-        .spacing(vec2(theme.space(Space::S5), theme.space(Space::S3)))
+        .spacing(vec2(theme.space(Space::P12), theme.space(Space::P8)))
         .show(ui, |ui| {
             name(ui, theme, "Button");
             ui.horizontal(|ui| {
@@ -429,6 +426,86 @@ fn controls(ui: &mut Ui, theme: &Theme, _density: Density, demo: &mut Demo) {
             focus_ring(ui, &response, ring, theme);
             ui.end_row();
         });
+}
+
+/// Sue's own controls (`sue_wm::ui`) as the redesign draws them: the
+/// three kinds of button, an icon button, a checkbox, a segmented
+/// choice, a dropdown, a number field with a unit, a slider, a tab
+/// strip and list rows.
+fn sue_controls(ui: &mut Ui, theme: &Theme, density: Density, demo: &mut Demo) {
+    use sue_wm::icons::Icon;
+    use sue_wm::ui as w;
+    let gap = theme.space(Space::P8);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        w::button("primary", "OK").primary().show(ui, theme);
+        w::button("default", "Cancel").show(ui, theme);
+        w::button("quiet", "Quiet").ghost().show(ui, theme);
+        w::icon_button("icon", Icon::Settings, "Settings").show(ui, theme);
+        w::icon_button("icon-on", Icon::Star, "Favorite")
+            .selected(true)
+            .show(ui, theme);
+    });
+    ui.add_space(gap);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap * 2.0;
+        if w::checkbox("check", "Checkbox", demo.check)
+            .show(ui, theme)
+            .clicked()
+        {
+            demo.check = !demo.check;
+        }
+        let options = ["Left", "Middle", "Right"];
+        if let Some(picked) = w::segmented("segments", &options, Some(demo.segment))
+            .show(ui, theme)
+            .picked
+        {
+            demo.segment = picked;
+        }
+    });
+    ui.add_space(gap);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        let options = ["Normal", "Multiply", "Screen"];
+        w::dropdown("blend", &mut demo.combo, &options)
+            .width(160.0)
+            .show(ui, theme);
+        let mut value = f64::from(demo.value);
+        w::number_field("size", &mut value)
+            .suffix("px")
+            .show(ui, theme);
+        demo.value = value as f32;
+    });
+    ui.add_space(gap);
+    let mut opacity = f64::from(demo.slider) * 100.0;
+    w::slider("opacity", &mut opacity, 0.0..=100.0)
+        .label("Opacity")
+        .suffix("%")
+        .show(ui, theme);
+    demo.slider = (opacity / 100.0) as f32;
+    ui.add_space(gap);
+    let tabs = [
+        w::Tab::new("layers", "Layer").closable(true),
+        w::Tab::new("color", "Color Wheel"),
+        w::Tab::new("tools", "Tool Property"),
+    ];
+    let height = density.tab_strip();
+    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    ui.painter().rect_filled(strip, 0.0, theme.void);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(strip));
+    if let Some(chosen) = w::tab_strip("tabs", &tabs, demo.radio)
+        .show(&mut child, theme)
+        .chosen
+    {
+        demo.radio = chosen;
+    }
+    ui.add_space(gap);
+    for (index, title) in ["Layer 3", "Layer 2", "Paper"].into_iter().enumerate() {
+        w::list_row(("row", index), title)
+            .icon(Icon::Picture)
+            .selected(index == demo.selected)
+            .show(ui, theme);
+    }
 }
 
 /// The shared widgets of `sue_wm::widgets` that exist before the
