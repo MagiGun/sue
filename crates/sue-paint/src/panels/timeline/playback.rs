@@ -551,7 +551,7 @@ impl SuePaint {
 
     /// Measures how many frames a second playback reaches, for the bar's
     /// readout.
-    fn measure_playback(&mut self, now: std::time::Instant, frame: u32) {
+    fn measure_playback(&mut self, now: sue_platform::time::Instant, frame: u32) {
         match self.anim_ui.clock {
             Some((since, seen)) if seen != frame => {
                 let seconds = now.saturating_duration_since(since).as_secs_f64();

@@ -903,6 +903,9 @@ impl TextureUpload for EguiPainter {
         Some(self.suits)
     }
 
+    // The measurement runs on a thread of its own, which the web's wgpu
+    // objects may not go to: there auto keeps the processor.
+    #[cfg(not(target_arch = "wasm32"))]
     fn canvas_gpu_probe(&self) -> Option<Box<dyn CanvasGpu + Send>> {
         let mut canvas = GpuCanvas::on(
             &self.device,

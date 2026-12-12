@@ -417,28 +417,29 @@ impl GpuCanvas {
                 }
             };
         }
-        let (send, receive) = std::sync::mpsc::channel();
-        let (layout, text, there) = (
-            state.pipeline_layout.clone(),
-            source.to_owned(),
-            device.clone(),
-        );
-        let started = std::thread::Builder::new()
-            .name("sue-mesh-program".to_owned())
-            .spawn(move || {
-                let _ = send.send(make_programs(&there, &layout, &text, stride));
-            });
-        match started {
-            Ok(_) => {
+        // On a thread of its own; the web has none for wgpu (its objects
+        // stay on the page's thread), so it is made there and then.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let (send, receive) = std::sync::mpsc::channel();
+            let (layout, text, there) = (
+                state.pipeline_layout.clone(),
+                source.to_owned(),
+                device.clone(),
+            );
+            let started = std::thread::Builder::new()
+                .name("sue-mesh-program".to_owned())
+                .spawn(move || {
+                    let _ = send.send(make_programs(&there, &layout, &text, stride));
+                });
+            if started.is_ok() {
                 state.making.insert(key, receive);
-                Ok(false)
-            }
-            Err(_) => {
-                let made = make_programs(&device, &state.pipeline_layout, source, stride)?;
-                state.programs.insert(key, made);
-                Ok(true)
+                return Ok(false);
             }
         }
+        let made = make_programs(&device, &state.pipeline_layout, source, stride)?;
+        state.programs.insert(key, made);
+        Ok(true)
     }
 
     /// See [`super::CanvasGpu::draw_mesh`].

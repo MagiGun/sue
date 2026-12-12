@@ -516,6 +516,13 @@ struct ProgramsInner {
 
 impl Programs {
     /// The layout of the inputs and no program yet, on `device`.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "the web has one thread; elsewhere wgpu's objects are Send"
+        )
+    )]
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
@@ -625,9 +632,22 @@ impl Programs {
         if self.made().contains_key(&key) {
             return Ok(true);
         }
-        if cfg!(target_arch = "wasm32") {
-            return self.make(device, key, source).map(|_| true);
-        }
+        // On the web wgpu's objects stay on the page's thread: made there
+        // and then.
+        #[cfg(target_arch = "wasm32")]
+        return self.make(device, key, source).map(|_| true);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.ready_beside(device, key, source)
+    }
+
+    /// [`Self::ready`] where threads may hold wgpu's objects.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ready_beside(
+        &self,
+        device: &wgpu::Device,
+        key: u64,
+        source: &str,
+    ) -> Result<bool, CanvasGpuError> {
         let mut making = self.making();
         if let Some(started) = making.get(&key) {
             return match started.try_recv() {
