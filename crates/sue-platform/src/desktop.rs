@@ -273,9 +273,10 @@ pub struct DesktopHost {
     clear: egui::Color32,
     repaint_at: Option<Instant>,
     exit_requested: bool,
-    /// The keyboard modifiers held now, as the system last said.
+    /// Shift, Ctrl, Alt and the logo key as the last ModifiersChanged
+    /// event left them.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-    os_modifiers: winit::keyboard::ModifiersState,
+    modifiers_held: winit::keyboard::ModifiersState,
     /// Dialogs and floating palettes in windows of their own.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     viewports: crate::viewports::Shared,
@@ -538,7 +539,7 @@ impl DesktopHost {
             repaint_at: None,
             exit_requested: false,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-            os_modifiers: winit::keyboard::ModifiersState::empty(),
+            modifiers_held: winit::keyboard::ModifiersState::default(),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             viewports,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
@@ -731,62 +732,60 @@ impl DesktopHost {
         }
     }
 
+    /// Copy, cut and paste shortcuts (Ctrl, or Command on a Mac, with C, X
+    /// or V) pressed while no text field has the keyboard. Left to
+    /// egui-winit they would become its Copy, Cut and Paste events, which
+    /// no shortcut ever sees, and its Paste only fires when the system
+    /// clipboard holds text, while Sue Paint keeps copied pixels inside the
+    /// app. So the press is handed to egui as the plain key with its
+    /// modifiers. Returns whether the event was used up here.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    fn clipboard_shortcut(&mut self, event: &OsWindowEvent) -> bool {
+        let OsWindowEvent::KeyboardInput {
+            event: key_event, ..
+        } = event
+        else {
+            return false;
+        };
+        let down = key_event.state == winit::event::ElementState::Pressed;
+        if !down || self.ctx.egui_wants_keyboard_input() {
+            return false;
+        }
+        let Some(letter) = clipboard_letter(&key_event.logical_key) else {
+            return false;
+        };
+        let mods = self.modifiers_held;
+        let mac = cfg!(target_os = "macos");
+        let command_key = if mac {
+            mods.super_key()
+        } else {
+            mods.control_key()
+        };
+        // With Alt as well it is another shortcut (or AltGr typing a letter).
+        if mods.alt_key() || !command_key {
+            return false;
+        }
+        let mut modifiers = egui::Modifiers::NONE;
+        modifiers.ctrl = mods.control_key();
+        modifiers.shift = mods.shift_key();
+        modifiers.mac_cmd = mac && mods.super_key();
+        modifiers.command = command_key;
+        let queued = egui::Event::Key {
+            key: letter,
+            physical_key: None,
+            pressed: true,
+            repeat: key_event.repeat,
+            modifiers,
+        };
+        self.egui.egui_input_mut().events.push(queued);
+        true
+    }
+
     /// Hands one of the main window's mouse or touch events to the pen's
     /// sample stream, as egui will see it (in its points), with the time
     /// it arrived: a mouse and a touch are sources of the stream too, and
     /// a pen whose packets do not say where it is in the window is placed
     /// along the pointer's path.
-    /// Ctrl (Command on a Mac) with C, X or V while no text field has the
-    /// keyboard: the press goes to the shortcuts as the key it is.
-    /// egui-winit would make it a copy, cut or paste event instead, which
-    /// no shortcut sees, and which pastes only when the system clipboard
-    /// holds text (Sue Paint's own copies live in the app). `true` when
-    /// the press was taken here.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-    fn press_clipboard_key(&mut self, event: &OsWindowEvent) -> bool {
-        use winit::event::ElementState;
-        use winit::keyboard::Key as OsKey;
-        let OsWindowEvent::KeyboardInput { event: press, .. } = event else {
-            return false;
-        };
-        if press.state != ElementState::Pressed || self.ctx.egui_wants_keyboard_input() {
-            return false;
-        }
-        let OsKey::Character(text) = &press.logical_key else {
-            return false;
-        };
-        let key = match text.as_str() {
-            "c" | "C" => egui::Key::C,
-            "x" | "X" => egui::Key::X,
-            "v" | "V" => egui::Key::V,
-            _ => return false,
-        };
-        let held = self.os_modifiers;
-        let command = if cfg!(target_os = "macos") {
-            held.super_key()
-        } else {
-            held.control_key()
-        };
-        if !command || held.alt_key() {
-            return false;
-        }
-        let modifiers = egui::Modifiers {
-            alt: false,
-            ctrl: held.control_key(),
-            shift: held.shift_key(),
-            mac_cmd: cfg!(target_os = "macos") && held.super_key(),
-            command,
-        };
-        self.egui.egui_input_mut().events.push(egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: press.repeat,
-            modifiers,
-        });
-        true
-    }
-
     fn route_pointer(&mut self, event: &OsWindowEvent) {
         use winit::event::{ElementState, Force, MouseButton, TouchPhase};
         let relevant = matches!(
@@ -981,7 +980,7 @@ impl DesktopHost {
             crate::windows::keep(ui.ctx(), &app.windows());
         });
         // The pen's samples went with this frame's events.
-        crate::stylus::end_frame();
+        crate::stylus::finish_frame();
         #[cfg(any(
             target_os = "linux",
             target_os = "freebsd",
@@ -1564,12 +1563,12 @@ pub fn run_desktop<A: DesktopApp + 'static>(
         exiting: false,
         paused: false,
         #[cfg(any(
-            target_arch = "wasm32",
             target_os = "linux",
             target_os = "freebsd",
             target_os = "openbsd",
             target_os = "netbsd",
-            target_os = "dragonfly"
+            target_os = "dragonfly",
+            target_arch = "wasm32"
         ))]
         proxy: event_loop.create_proxy(),
         #[cfg(target_arch = "wasm32")]
@@ -1662,6 +1661,21 @@ enum Wake {
 #[cfg(not(target_arch = "wasm32"))]
 type Wake = ();
 
+/// The egui key for the letter of a copy, cut or paste shortcut, whatever
+/// its case (Shift, Caps Lock); `None` for any other key.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+fn clipboard_letter(key: &winit::keyboard::Key) -> Option<egui::Key> {
+    let winit::keyboard::Key::Character(text) = key else {
+        return None;
+    };
+    match text.to_ascii_lowercase().as_str() {
+        "c" => Some(egui::Key::C),
+        "x" => Some(egui::Key::X),
+        "v" => Some(egui::Key::V),
+        _ => None,
+    }
+}
+
 struct Runner<A> {
     app: A,
     options: DesktopOptions,
@@ -1670,12 +1684,12 @@ struct Runner<A> {
     /// Reaches the loop from the browser's start-up, or from the watcher
     /// that wakes it for a Wayland pen.
     #[cfg(any(
-        target_arch = "wasm32",
         target_os = "linux",
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_arch = "wasm32"
     ))]
     proxy: winit::event_loop::EventLoopProxy<Wake>,
     /// The canvas, while its GPU is being opened.
@@ -1987,7 +2001,7 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
         target_os = "netbsd",
         target_os = "dragonfly"
     ))]
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, (): Wake) {
+    fn user_event(&mut self, _: &ActiveEventLoop, (): Wake) {
         if self.exiting || self.paused {
             return;
         }
@@ -2075,11 +2089,11 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
         }
         host.route_pointer(&event);
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-        if let OsWindowEvent::ModifiersChanged(held) = &event {
-            host.os_modifiers = held.state();
+        if let OsWindowEvent::ModifiersChanged(change) = &event {
+            host.modifiers_held = change.state();
         }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-        if host.press_clipboard_key(&event) {
+        if host.clipboard_shortcut(&event) {
             host.window.request_redraw();
             return;
         }

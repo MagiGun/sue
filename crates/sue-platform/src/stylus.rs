@@ -36,8 +36,7 @@
 mod clock;
 mod route;
 
-use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::{collections::VecDeque, sync::Mutex};
 
 #[cfg_attr(
     not(any(
@@ -461,15 +460,18 @@ impl Stream {
 
     /// Queues the older readers' reading for a pointer event of this
     /// frame.
-    pub(crate) fn push_paired(&mut self, mut sample: Sample) {
-        sample.pressure = sample.pressure.map(|value| value.clamp(0.0, 1.0));
-        sample.tilt = sample
-            .tilt
-            .map(|lean| lean.map(|value| value.clamp(-1.0, 1.0)));
-        if self.paired.len() >= SAMPLES_KEPT {
+    pub(crate) fn push_paired(&mut self, sample: Sample) {
+        // Readers trust the documented ranges, whatever a driver sent.
+        let tidy = Sample {
+            pressure: sample.pressure.map(|force| force.clamp(0.0, 1.0)),
+            tilt: sample.tilt.map(|axes| axes.map(|a| a.clamp(-1.0, 1.0))),
+            ..sample
+        };
+        // A full queue drops its oldest reading to make room.
+        while self.paired.len() >= SAMPLES_KEPT {
             self.paired.pop_front();
         }
-        self.paired.push_back(sample);
+        self.paired.push_back(tidy);
     }
 
     /// A frame has run: the samples nobody took go with it, and so does
@@ -629,14 +631,14 @@ pub(crate) fn push_unplaced(
     real(|stream| stream.push_unplaced(source, time, pressure, tool));
 }
 
-/// Which pointer event a [`Sample`] goes with.
+/// The kind of egui pointer event a [`Sample`] belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SampleKind {
-    /// `egui::Event::PointerMoved`.
+    /// A move of the pointer (egui's `PointerMoved`).
     Move,
-    /// `egui::Event::PointerButton` going down.
+    /// The primary button or tip went down (a pressed `PointerButton`).
     Press,
-    /// `egui::Event::PointerButton` going up.
+    /// The primary button or tip came up (a released `PointerButton`).
     Release,
 }
 
@@ -689,7 +691,10 @@ pub fn take_samples() -> VecDeque<Sample> {
         target_os = "dragonfly",
         test
     )),
-    allow(dead_code)
+    allow(
+        dead_code,
+        reason = "only the X11 and Wayland pens queue paired readings"
+    )
 )]
 pub(crate) fn push_with_event(sample: PenSample, kind: SampleKind) {
     real(|stream| stream.push_with_event(sample, kind));
@@ -715,10 +720,11 @@ impl Stream {
     }
 }
 
-/// A frame has run: the samples nobody took go with it, and so does the
-/// pressure of a pen that lifted before it. Always the real devices'
-/// frame: no frame of the host ends for a test's own stream.
-pub(crate) fn end_frame() {
+/// Called once the host's frame is over. Readings nobody took are dropped,
+/// and a pen that lifted during the frame stops reporting its last
+/// pressure. Only the stream of the real devices is touched: a test's own
+/// stream lives outside the host's frames.
+pub(crate) fn finish_frame() {
     real(Stream::end_frame);
 }
 
@@ -754,7 +760,7 @@ mod tests {
     #[test]
     fn samples_queue_in_order_until_taken_or_the_frame_ends() {
         let _alone = alone();
-        end_frame();
+        finish_frame();
         let lean = |sample: PenSample| PenSample {
             tilt: Some([0.5, -3.0]),
             ..sample
@@ -798,7 +804,7 @@ mod tests {
         assert_eq!(stream[3].tilt, None);
         assert_eq!(stream[3].pos, [1.5, 2.0]);
         push_with_event(pen(PenKind::Move, 0.0, 0.0, None), SampleKind::Move);
-        end_frame();
+        finish_frame();
         assert!(take_samples().is_empty(), "dropped with its frame");
         assert!(take_pen_samples().is_empty(), "dropped with its frame");
         for x in 0..SAMPLES_KEPT + 10 {
@@ -807,13 +813,13 @@ mod tests {
         let kept = take_samples();
         assert_eq!(kept.len(), SAMPLES_KEPT);
         assert_eq!(kept[0].pos[0], 10.0, "the latest are kept");
-        end_frame();
+        finish_frame();
     }
 
     #[test]
     fn the_pens_pressure_reads_back_until_it_lifts() {
         let _alone = alone();
-        end_frame();
+        finish_frame();
         let report = |source, pressure: Option<f32>| {
             real(|stream| {
                 let mut sample = PenSample::at(source, [0.0, 0.0], 0.0);
@@ -830,13 +836,13 @@ mod tests {
         report(PenSource::Browser, None);
         assert_eq!(pressure(), Some(1.0), "lifted: kept for the frame");
         assert_eq!(source(), Some(PenSource::Browser));
-        end_frame();
+        finish_frame();
         assert_eq!(pressure(), None, "the frame has run");
-        end_frame();
+        finish_frame();
         assert_eq!(pressure(), None);
         report(PenSource::XInput, Some(0.5));
         assert_eq!(source(), Some(PenSource::XInput));
-        end_frame();
+        finish_frame();
         assert_eq!(
             pressure(),
             Some(0.5),
@@ -844,13 +850,13 @@ mod tests {
         );
         report(PenSource::XInput, None);
         assert_eq!(pressure(), Some(0.5));
-        end_frame();
+        finish_frame();
         assert_eq!(pressure(), None);
         // Wayland's tablet is a source like the others now.
         report(PenSource::WaylandTablet, Some(0.6));
         report(PenSource::WaylandTablet, None);
         assert_eq!(pressure(), Some(0.6));
-        end_frame();
+        finish_frame();
         assert_eq!(pressure(), None);
         // A mouse and a touch are in the stream, and none of this.
         report(PenSource::Mouse, Some(1.0));
@@ -859,7 +865,7 @@ mod tests {
         assert_eq!(source(), Some(PenSource::WaylandTablet));
         report(PenSource::Mouse, None);
         report(PenSource::Touch, None);
-        end_frame();
+        finish_frame();
     }
 
     #[test]

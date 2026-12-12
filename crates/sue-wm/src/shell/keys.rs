@@ -48,24 +48,23 @@ impl Shell {
             .unwrap_or_default()
     }
 
-    /// Runs `command` the way the open page's own menu does; with no page
-    /// that has it, the engine runs it (the project is saved or opened).
-    fn page_or_engine(&mut self, io: &mut ShellIo<'_>, now: Instant, command: &str) {
-        let handled = match self.page.clone() {
-            Some(page) => {
-                let view = self.view(now, 0.0);
-                let theme = self.theme.clone();
-                let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &page));
-                let (applets, mut cx) = split(io, &theme, view);
-                applets
-                    .get_mut(&page)
-                    .is_some_and(|applet| applet.command(command, &mut cx))
+    /// Offers `command` to the open page first, as if picked from its own
+    /// menu. If no page is open or the page does not take it, it goes on
+    /// to the engine, which saves or opens the project itself.
+    fn page_command(&mut self, io: &mut ShellIo<'_>, now: Instant, command: &str) {
+        if let Some(page) = self.page.clone() {
+            let theme = self.theme.clone();
+            let view = self.view(now, 0.0);
+            let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &page));
+            let (applets, mut cx) = split(io, &theme, view);
+            if let Some(applet) = applets.get_mut(&page)
+                && applet.command(command, &mut cx)
+            {
+                return;
             }
-            None => false,
-        };
-        if !handled {
-            io.requests.push(ShellRequest::Command(command.to_owned()));
         }
+        io.requests
+            .push(ShellRequest::Command(String::from(command)));
     }
 
     pub(super) fn global_keys(&mut self, ctx: &egui::Context, io: &mut ShellIo<'_>, now: Instant) {
@@ -99,12 +98,12 @@ impl Shell {
             self.handle(ShellRequest::OpenSettings(None), io, now);
         }
         if open {
-            self.page_or_engine(io, now, "file.open");
+            self.page_command(io, now, "file.open");
         }
         if save {
             // Sue Paint writes the picture's .clip; else the project is
             // saved.
-            self.page_or_engine(io, now, "file.save");
+            self.page_command(io, now, "file.save");
         }
         if quit {
             io.requests

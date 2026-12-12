@@ -620,25 +620,26 @@ pub struct PaletteEntry {
     pub hint: String,
 }
 
-/// The one place that steps the undo history: the words being typed are
-/// kept first, then the last change is undone (or, with `redo`, redone).
-/// The menus, the shell's keys, the command palette and every studio's
-/// Undo and Redo go through here, so they cannot drift apart. Returns
-/// `false` when there was nothing to undo (or redo).
+/// Moves `steps` one change back, or one forward when `forward` is set.
+///
+/// Every Undo and Redo in Sue lands here (the shell's shortcuts, the
+/// menus, the command palette and each studio's own buttons), so they all
+/// behave alike. Text still being typed is closed into a step of its own
+/// before anything moves, which makes it the first thing undone. `Ok(false)`
+/// means the history had no step in that direction.
 ///
 /// # Errors
-/// If the change could not be undone.
+/// When the step fails to apply.
 pub fn step_history(
-    typing: &mut Typing,
-    history: &mut UndoStack<World>,
+    typed: &mut Typing,
+    steps: &mut UndoStack<World>,
     world: &mut World,
-    redo: bool,
+    forward: bool,
 ) -> Result<bool, TxnError> {
-    typing.flush(history);
-    if redo {
-        history.redo(world)
-    } else {
-        history.undo(world)
+    typed.flush(steps);
+    match forward {
+        true => steps.redo(world),
+        false => steps.undo(world),
     }
 }
 
@@ -708,8 +709,8 @@ impl AppletContext<'_> {
     ///
     /// # Errors
     /// If the change could not be undone.
-    pub fn undo(&mut self, redo: bool) -> Result<bool, TxnError> {
-        step_history(self.typing, self.history, self.world, redo)
+    pub fn undo(&mut self, forward: bool) -> Result<bool, TxnError> {
+        step_history(self.typing, self.history, self.world, forward)
     }
 
     /// Records `txn`, whose effect already happened in place (a finished

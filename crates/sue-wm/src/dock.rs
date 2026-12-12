@@ -1438,11 +1438,11 @@ impl<P: DockPanel> DockLayout<P> {
                             P::named(name),
                         )
                     {
-                        let rect = Rect::from_min_size(pos2(x, y), vec2(w, h));
+                        let placed = Rect::from_min_size(pos2(x, y), vec2(w, h));
                         if what == "float" {
-                            dock.floating.push((panel, rect));
+                            dock.floating.push((panel, placed));
                         } else {
-                            dock.windows.push((panel, rect));
+                            dock.windows.push((panel, placed));
                         }
                     }
                 }
@@ -2280,10 +2280,10 @@ impl<P: DockPanel> DockLayout<P> {
                 ui.painter().hline(row.x_range(), edge, lit);
             }
             if response.drag_started()
-                && let Some(point) = pointer
+                && let Some(grab) = pointer
             {
                 self.drag = Some(Drag::Top {
-                    from: point.y,
+                    from: grab.y,
                     height: self.top_height,
                 });
             }

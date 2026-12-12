@@ -79,14 +79,15 @@ struct Axis {
     number: u16,
     min: f64,
     max: f64,
-    resolution: u32,
+    /// Units per radian for a tilt axis whose driver says; 0 when unknown.
+    per_radian: u32,
     value: f64,
 }
 
 impl Axis {
     /// Its value as a lean from -1 to 1 (see [`tablets::lean`]).
     fn lean(self, value: f64) -> f32 {
-        tablets::lean(value, self.min, self.max, self.resolution)
+        tablets::lean(value, self.min, self.max, self.per_radian)
     }
 }
 
@@ -224,7 +225,7 @@ impl Tablet {
                             number: valuator.number,
                             min: tablets::fixed(valuator.min.integral, valuator.min.frac),
                             max: tablets::fixed(valuator.max.integral, valuator.max.frac),
-                            resolution: valuator.resolution,
+                            per_radian: valuator.resolution,
                             value: tablets::fixed(valuator.value.integral, valuator.value.frac),
                         };
                         if valuator.label == self.labels.pressure {

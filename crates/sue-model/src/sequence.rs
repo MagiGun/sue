@@ -834,11 +834,9 @@ mod tests {
 
     #[test]
     fn clips_trim_split_and_stack() {
-        let (film, song, folder) = (EntityId::new(), EntityId::new(), EntityId::new());
+        let (film, song) = (EntityId::new(), EntityId::new());
         let mut sequence = Sequence::new(Rate::FPS_24, 48_000);
         let mut video = Track::new("V1", "video");
-        // A track naming an entity (the folder it stands for).
-        video.properties.set("anim.folder", folder);
         let mut clip = Clip::new(film, Time::from_seconds(1.0), Time::from_seconds(4.0));
         clip.source_in = Time::from_seconds(10.0);
         video.insert(clip);
@@ -871,26 +869,39 @@ mod tests {
         let bytes = out.into_bytes();
         let back = Sequence::decode(Sequence::VERSION, &mut Reader::new(&bytes)).unwrap();
         assert_eq!(back, sequence);
+    }
 
-        let (other, other_folder) = (EntityId::new(), EntityId::new());
-        let mut moved = back;
-        ComponentType::remap_entities(&mut moved, &mut |id| {
-            if id == film {
-                other
-            } else if id == folder {
-                other_folder
-            } else {
-                id
-            }
+    /// A track may stand for an entity (an animation folder) and name it in
+    /// its properties. That name survives the codec, and a remap rewrites
+    /// it together with the clips' sources.
+    #[test]
+    fn entities_named_by_track_properties_survive_and_remap() {
+        let (source, folder) = (EntityId::new(), EntityId::new());
+        let mut track = Track::new("A", "animation");
+        track.properties.set("anim.folder", folder);
+        track.insert(Clip::new(source, Time::ZERO, Time::from_seconds(2.0)));
+        let mut original = Sequence::new(Rate::FPS_24, 48_000);
+        original.tracks.push(track);
+
+        let mut writer = Writer::new();
+        ComponentType::encode(&original, &mut writer);
+        let encoded = writer.into_bytes();
+        let mut loaded = Sequence::decode(Sequence::VERSION, &mut Reader::new(&encoded))
+            .expect("the sequence decodes");
+        assert_eq!(loaded, original, "the named folder is lost on the way");
+
+        let renamed: std::collections::HashMap<EntityId, EntityId> =
+            [(source, EntityId::new()), (folder, EntityId::new())].into();
+        ComponentType::remap_entities(&mut loaded, &mut |id| {
+            renamed.get(&id).copied().unwrap_or(id)
         });
-        assert_eq!(moved.tracks[0].clips()[0].source, other);
+        let track = &loaded.tracks[0];
+        assert_eq!(track.clips()[0].source, renamed[&source]);
+        let named = track.properties.get("anim.folder");
         assert_eq!(
-            moved.tracks[0]
-                .properties
-                .get("anim.folder")
-                .and_then(sue_core::Value::as_entity),
-            Some(other_folder),
-            "a track's entity properties follow a remap"
+            named.and_then(sue_core::Value::as_entity),
+            Some(renamed[&folder]),
+            "the track still names the old folder after a remap"
         );
     }
 
