@@ -15,9 +15,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 - The canvas is composited on the graphics card where it can be
   (Settings, Display, Composite on the graphics card): strokes,
-  layer changes and big pictures with many layers stay smooth, and a
-  picture with something only the processor draws falls back to it
-  by itself.
+  layer changes and big pictures with many layers stay smooth, with
+  tones, gradients, borders, materials and every correction layer.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.
