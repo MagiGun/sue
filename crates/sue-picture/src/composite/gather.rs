@@ -123,6 +123,14 @@ impl<'a> Layer<'a> {
     }
 }
 
+/// How far past the point a camera sees its nearest pixel is taken (see
+/// [`Layer::seen`]). A camera of round numbers (zoomed by a half, moved
+/// by whole pixels) sees exact pixel edges along whole rows and columns,
+/// where the last bit of rounding would pick the pixel, and the GPU
+/// (`warped_gray` in `gpu.wgsl`) may round its sums differently: a hair
+/// past them, it never does along a row.
+const NEAREST_NUDGE: f32 = 1.0 / 1024.0;
+
 /// Side of an [`Occupancy`] tile.
 const OCCUPANCY_TILE: u32 = 64;
 
@@ -330,7 +338,10 @@ impl Layer<'_> {
             return Some((x, y));
         };
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        let (wx, wy) = (m[0] * px + m[1] * py + m[4], m[2] * px + m[3] * py + m[5]);
+        let (wx, wy) = (
+            m[0] * px + m[1] * py + m[4] + NEAREST_NUDGE,
+            m[2] * px + m[3] * py + m[5] + NEAREST_NUDGE,
+        );
         (wx >= 0.0 && wy >= 0.0).then_some((wx as u32, wy as u32))
     }
 

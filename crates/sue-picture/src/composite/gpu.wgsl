@@ -5,11 +5,15 @@
 //
 // A tile's words are records, bottom layer first. A record's first word
 // is [kind | mode << 8 | flags << 16, opacity bits, outer masks, 0];
-// after it come, in this order and only when present: the source word
+// after it come, in this order and only when present: for a layer seen
+// through a camera (WARP) the camera's two words [a, b, c, d] and
+// [tx, ty, 0, 0], the source word
 // (raster pages, a flat color or a correction's table; for the layer a
 // stroke is painted on, then its coverage pages, its laid pixel pages and
 // its ink, premultiplied), the mask word,
 // one word a Through folder mask, the tint word, and two effect words.
+// Through a camera the source and the mask are tables (see `table_page`)
+// of one head word and the table's words.
 
 const RASTER: u32 = 1u;
 const FLAT: u32 = 2u;
@@ -26,6 +30,7 @@ const EFFECT: u32 = 16u;
 const LIVE: u32 = 32u;
 const ERASE: u32 = 64u;
 const PIXELS: u32 = 128u;
+const WARP: u32 = 256u;
 
 const NO_PAGE: u32 = 0xffffu;
 const DEPTH: u32 = 8u;
@@ -64,6 +69,89 @@ fn paged_coverage(w: vec4<u32>, pixel: vec2<i32>) -> u32 {
         return 0u;
     }
     return coverage_texel(p.x, vec2<i32>(p.yz));
+}
+
+// A raster seen through a camera: the table whose head is word `at`,
+// [origin x, origin y, columns | rows << 16, table words], the origin the
+// canvas pixel of the top left of its first page, then its pages row by
+// row, two to a u32 and eight to a word (`warped_words` in `gpu.rs`).
+// The page of page square `k` counted from the first, or NO_PAGE.
+fn table_page(at: u32, k: vec2<i32>) -> u32 {
+    let head = word(at);
+    let size = vec2<i32>(i32(head.z & 0xffffu), i32(head.z >> 16u));
+    if (k.x < 0 || k.y < 0 || k.x >= size.x || k.y >= size.y) {
+        return NO_PAGE;
+    }
+    let n = u32(k.y * size.x + k.x);
+    let w = word(at + 1u + n / 8u);
+    let pair = w[(n % 8u) / 2u];
+    return (pair >> (16u * (n % 2u))) & 0xffffu;
+}
+
+// Where canvas pixel `q` falls in the table at `at`: its page and the
+// pixel in it (x, y), the page NO_PAGE where it has none.
+fn table_at(at: u32, q: vec2<i32>) -> vec3<u32> {
+    let head = word(at);
+    let local = q - vec2<i32>(bitcast<i32>(head.x), bitcast<i32>(head.y));
+    let page = table_page(at, local >> vec2<u32>(8u));
+    let inside = vec2<u32>(local & vec2<i32>(255));
+    return vec3<u32>(page, inside);
+}
+
+fn table_color(at: u32, q: vec2<i32>) -> vec4<f32> {
+    let p = table_at(at, q);
+    if (p.x == NO_PAGE) {
+        return vec4<f32>(0.0);
+    }
+    return color_texel(p.x, vec2<i32>(p.yz));
+}
+
+// `Layer::sample` through a camera ([a, b, c, d] and [tx, ty]): the four
+// pixels around the point the camera sees, premultiplied, straight
+// again.
+fn warped_color(at: u32, m0: vec4<f32>, m1: vec4<f32>, pixel: vec2<i32>) -> vec4<f32> {
+    let p = vec2<f32>(pixel) + vec2<f32>(0.5);
+    let w = vec2<f32>(
+        m0.x * p.x + m0.y * p.y + m1.x - 0.5,
+        m0.z * p.x + m0.w * p.y + m1.y - 0.5,
+    );
+    let f = floor(w);
+    let t = w - f;
+    let q = vec2<i32>(f);
+    var sum = vec4<f32>(0.0);
+    let a = table_color(at, q);
+    let b = table_color(at, q + vec2<i32>(1, 0));
+    let c = table_color(at, q + vec2<i32>(0, 1));
+    let d = table_color(at, q + vec2<i32>(1, 1));
+    sum = sum + vec4<f32>(a.xyz * a.w, a.w) * ((1.0 - t.x) * (1.0 - t.y));
+    sum = sum + vec4<f32>(b.xyz * b.w, b.w) * (t.x * (1.0 - t.y));
+    sum = sum + vec4<f32>(c.xyz * c.w, c.w) * ((1.0 - t.x) * t.y);
+    sum = sum + vec4<f32>(d.xyz * d.w, d.w) * (t.x * t.y);
+    if (sum.w <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(sum.xyz / sum.w, min(sum.w, 1.0));
+}
+
+// `own_cover` through a camera: the mask's pixel nearest the point the
+// camera sees (a hair past it, as `Layer::seen` takes it), nothing left
+// of or above the picture's corner.
+const NEAREST_NUDGE: f32 = 1.0 / 1024.0;
+
+fn warped_gray(at: u32, m0: vec4<f32>, m1: vec4<f32>, pixel: vec2<i32>) -> f32 {
+    let p = vec2<f32>(pixel) + vec2<f32>(0.5);
+    let w = vec2<f32>(
+        m0.x * p.x + m0.y * p.y + m1.x + NEAREST_NUDGE,
+        m0.z * p.x + m0.w * p.y + m1.y + NEAREST_NUDGE,
+    );
+    if (w.x < 0.0 || w.y < 0.0) {
+        return 0.0;
+    }
+    let t = table_at(at, vec2<i32>(floor(w)));
+    if (t.x == NO_PAGE) {
+        return 0.0;
+    }
+    return gray_texel(t.x, vec2<i32>(t.yz));
 }
 
 // `LiveView::over`: the layer's pixel `under` with the stroke on it. A
@@ -504,13 +592,24 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             base_alpha = 1.0;
             continue;
         }
+        var m0 = vec4<f32>(0.0);
+        var m1 = vec4<f32>(0.0);
+        let warped = (flags & WARP) != 0u;
+        if (warped) {
+            m0 = floats(word(i));
+            m1 = floats(word(i + 1u));
+            i = i + 2u;
+        }
         var source = vec4<f32>(0.0);
         var lut = 0u;
         var op = vec4<u32>(0u);
         var p0 = vec4<f32>(0.0);
         var p1 = vec4<f32>(0.0);
         var p2 = vec4<f32>(0.0);
-        if (kind == RASTER) {
+        if (kind == RASTER && warped) {
+            source = warped_color(i, m0, m1, pixel);
+            i = i + 1u + word(i).w;
+        } else if (kind == RASTER) {
             source = paged_color(word(i), pixel);
             i = i + 1u;
             if ((flags & LIVE) != 0u) {
@@ -539,7 +638,10 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             base_alpha = bases[depth];
         }
         var cover = 1.0;
-        if ((flags & MASK) != 0u) {
+        if ((flags & MASK) != 0u && warped) {
+            cover = warped_gray(i, m0, m1, pixel);
+            i = i + 1u + word(i).w;
+        } else if ((flags & MASK) != 0u) {
             cover = paged_gray(word(i), pixel);
             i = i + 1u;
         }
