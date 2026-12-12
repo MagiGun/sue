@@ -3211,7 +3211,12 @@ mod tests {
             let got = tilt_turn(lean).expect("a usable tilt");
             assert!((got - want).abs() < 1e-5, "{lean:?} gave {got}, not {want}");
         };
-        for unusable in [[0.0, 0.0], [0.02, 0.01], [f32::NAN, 0.5], [0.4, f32::INFINITY]] {
+        for unusable in [
+            [0.0, 0.0],
+            [0.02, 0.01],
+            [f32::NAN, 0.5],
+            [0.4, f32::INFINITY],
+        ] {
             assert_eq!(tilt_turn(unusable), None, "{unusable:?}");
         }
         angle_is([0.7, 0.0], 0.0);
@@ -3284,7 +3289,14 @@ mod tests {
             stroke.set_lean(lean);
             stroke.to(&mut layer, [20.0, 20.0], 1.0, None);
             stroke.end(&mut layer, Finish::default(), None);
-            layer.bytes().unwrap().iter().skip(3).step_by(4).copied().collect()
+            layer
+                .bytes()
+                .unwrap()
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .copied()
+                .collect()
         };
         let at = |alpha: &[u8], x: usize, y: usize| alpha[y * 40 + x];
         // Tilted toward +y, the horizontal bar stands upright.

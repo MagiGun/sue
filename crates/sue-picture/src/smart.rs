@@ -177,7 +177,10 @@ fn circle_fit(points: &[[f32; 2]]) -> Option<([f32; 2], f32)> {
     }
     let inv_n = 1.0 / n as f64;
     let centroid = points.iter().fold([0.0_f64; 2], |acc, p| {
-        [acc[0] + f64::from(p[0]) * inv_n, acc[1] + f64::from(p[1]) * inv_n]
+        [
+            acc[0] + f64::from(p[0]) * inv_n,
+            acc[1] + f64::from(p[1]) * inv_n,
+        ]
     });
     // Moments of the centred samples: m[0] = sum x x, m[1] = sum x y,
     // m[2] = sum y y, then z = x x + y y weighted by x, by y, and alone.
@@ -556,7 +559,13 @@ mod tests {
     fn pivots_sit_at_the_start_or_the_middle() {
         let diagonal = [[10.0, 10.0], [20.0, 20.0], [40.0, 40.0]];
         assert_eq!(pivot(&diagonal), [10.0, 10.0]);
-        let square = [[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0], [0.0, 0.0]];
+        let square = [
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 40.0],
+            [0.0, 40.0],
+            [0.0, 0.0],
+        ];
         assert_eq!(pivot(&square), [30.0, 20.0]);
         assert_eq!(pivot(&[]), [0.0, 0.0]);
 

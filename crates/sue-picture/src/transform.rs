@@ -549,7 +549,15 @@ pub fn place_with(
 ) -> Vec<u8> {
     let whole_layer = [0, 0, width, height];
     let mut layer = rest.to_vec();
-    place_into(&mut layer, [width, height], piece, size, quad, sampling, whole_layer);
+    place_into(
+        &mut layer,
+        [width, height],
+        piece,
+        size,
+        quad,
+        sampling,
+        whole_layer,
+    );
     layer
 }
 
@@ -623,10 +631,8 @@ pub fn place_into(
         crate::composite::workers().clamp(1, 32)
     };
     if workers == 1 {
-        let mut y = top;
-        for row in rows.chunks_mut(stride) {
+        for (y, row) in (top..).zip(rows.chunks_mut(stride)) {
             paint_row(y, row);
-            y += 1;
         }
         return;
     }
@@ -669,7 +675,11 @@ impl PieceLookup {
             f64::from(size[0].max(1)).recip(),
             f64::from(size[1].max(1)).recip(),
         ];
-        Some(Self { back, facing, slack })
+        Some(Self {
+            back,
+            facing,
+            slack,
+        })
     }
 
     /// The square coordinates for the layer point, or `None` when it lies
@@ -837,8 +847,15 @@ mod tests {
             place_into(&mut part, layer, &piece, piece_size, &quad, mode, clip);
             let width = layer[0] as usize;
             for (index, (got, (whole, before))) in part
-                .chunks_exact(4)
-                .zip(full.chunks_exact(4).zip(base.chunks_exact(4)))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(
+                    full.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(base.as_chunks::<4>().0.iter()),
+                )
                 .enumerate()
             {
                 let (x, y) = ((index % width) as u32, (index / width) as u32);
