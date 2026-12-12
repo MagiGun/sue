@@ -44,9 +44,10 @@ fn updates(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     ));
 }
 
-/// Help, About Sue Paint: a notice of what the studio is.
+/// Help, About Sue: the shell's About Sue dialog, with the version, the
+/// copyright and the license.
 fn about(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    cx.notify(tr!("sue-paint-layered-painting-inside-sue"));
+    cx.request(ShellRequest::About);
 }
 
 /// Asks the shell to open `link` in the system's browser.
