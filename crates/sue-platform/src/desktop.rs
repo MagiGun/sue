@@ -1563,12 +1563,12 @@ pub fn run_desktop<A: DesktopApp + 'static>(
         exiting: false,
         paused: false,
         #[cfg(any(
-            target_arch = "wasm32",
             target_os = "linux",
             target_os = "freebsd",
             target_os = "openbsd",
             target_os = "netbsd",
-            target_os = "dragonfly"
+            target_os = "dragonfly",
+            target_arch = "wasm32"
         ))]
         proxy: event_loop.create_proxy(),
         #[cfg(target_arch = "wasm32")]
@@ -1684,12 +1684,12 @@ struct Runner<A> {
     /// Reaches the loop from the browser's start-up, or from the watcher
     /// that wakes it for a Wayland pen.
     #[cfg(any(
-        target_arch = "wasm32",
         target_os = "linux",
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_arch = "wasm32"
     ))]
     proxy: winit::event_loop::EventLoopProxy<Wake>,
     /// The canvas, while its GPU is being opened.

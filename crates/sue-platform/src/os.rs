@@ -68,24 +68,21 @@ pub fn copy_image(width: u32, height: u32, rgba: Vec<u8>) {
     drop((width, height, rgba));
 }
 
-/// Keeps a clipboard that was just written to. X11 and Wayland have no
-/// clipboard store: the program that copied answers every paste itself,
-/// so the handle lives on here until the next copy takes its place.
-#[cfg(all(
-    unix,
-    not(any(target_os = "macos", target_os = "android", target_os = "ios"))
-))]
+/// Keeps a clipboard that was just written to, for as long as it matters.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 fn keep_serving(board: arboard::Clipboard) {
-    use std::sync::{Mutex, PoisonError};
-    static SERVING: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
-    let mut serving = SERVING.lock().unwrap_or_else(PoisonError::into_inner);
-    *serving = Some(board);
-}
-
-/// On Windows and macOS the system takes the copied data over at once, so
-/// the handle can simply go.
-#[cfg(any(windows, target_os = "macos"))]
-fn keep_serving(board: arboard::Clipboard) {
+    // X11 and Wayland have no clipboard store: the program that copied
+    // answers every paste itself, so the handle lives on here until the
+    // next copy takes its place.
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        use std::sync::{Mutex, PoisonError};
+        static SERVING: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+        let mut serving = SERVING.lock().unwrap_or_else(PoisonError::into_inner);
+        *serving = Some(board);
+    }
+    // Windows and macOS take the copied data over at once.
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     drop(board);
 }
 
