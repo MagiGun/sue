@@ -593,7 +593,14 @@ fn tour_with(
 ) -> Result<Vec<PathBuf>, String> {
     let theme = options.preset.as_deref().map(preset).transpose()?;
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    let gpu = GpuContext::headless().map_err(|error| error.to_string())?;
+    // The canvas comparison draws on the GPU the desktop window would
+    // take (and says which); everything else on the power-saving one.
+    let gpu = if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gpu") {
+        GpuContext::headless_as_window(crate::desktop::gpu_preference())
+    } else {
+        GpuContext::headless()
+    }
+    .map_err(|error| error.to_string())?;
     let root = fresh_profile(dir, options)?;
     let paths = PlatformPaths {
         config_dir: root.join("config"),

@@ -42,6 +42,10 @@ pub const PAGE: u32 = 256;
 /// Words in a row of the word texture.
 const WORDS_WIDTH: u32 = 2048;
 
+/// The size of a staging buffer page writes go into (one larger write
+/// gets one of its own size): sent when full.
+const STAGING_BYTES: u64 = 32 << 20;
+
 /// How much work one submission may hold: pixels times words, summed
 /// over its tiles. About 2 ms on a small integrated GPU.
 const BATCH_COST: u64 = 1 << 25;
@@ -476,6 +480,167 @@ pub const BUDGET_MOBILE: u64 = 256 << 20;
 /// A program being made beside the interface.
 type Making = std::sync::mpsc::Receiver<Result<wgpu::RenderPipeline, CanvasGpuError>>;
 
+/// The composite programs of every [`GpuCanvas`] on one device, and the
+/// layout of what they read: made once and shared, so the canvas that
+/// measures the GPU at launch (`TextureUpload::canvas_gpu_probe`) and the
+/// canvas that shows pictures never make the same program twice.
+#[derive(Clone)]
+pub(crate) struct Programs(Arc<ProgramsInner>);
+
+struct ProgramsInner {
+    inputs: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    made: std::sync::Mutex<HashMap<u64, wgpu::RenderPipeline>>,
+    making: std::sync::Mutex<HashMap<u64, Making>>,
+}
+
+impl Programs {
+    /// The layout of the inputs and no program yet, on `device`.
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: if binding == 2 {
+                wgpu::ShaderStages::VERTEX_FRAGMENT
+            } else {
+                wgpu::ShaderStages::FRAGMENT
+            },
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let float = wgpu::TextureSampleType::Float { filterable: false };
+        let mut entries = vec![
+            texture(
+                2,
+                wgpu::TextureSampleType::Uint,
+                wgpu::TextureViewDimension::D2,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ];
+        for kind in [PageKind::Color, PageKind::Gray, PageKind::Coverage] {
+            let sample = if kind == PageKind::Coverage {
+                wgpu::TextureSampleType::Uint
+            } else {
+                float
+            };
+            for chunk in 0..kind.chunks() {
+                entries.push(texture(
+                    kind.first_binding() + chunk,
+                    sample,
+                    wgpu::TextureViewDimension::D2Array,
+                ));
+            }
+        }
+        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sue-canvas"),
+            entries: &entries,
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sue-canvas"),
+            bind_group_layouts: &[Some(&inputs)],
+            immediate_size: 0,
+        });
+        Self(Arc::new(ProgramsInner {
+            inputs,
+            layout,
+            made: std::sync::Mutex::new(HashMap::new()),
+            making: std::sync::Mutex::new(HashMap::new()),
+        }))
+    }
+
+    fn made(&self) -> std::sync::MutexGuard<'_, HashMap<u64, wgpu::RenderPipeline>> {
+        self.0
+            .made
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn making(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Making>> {
+        self.0
+            .making
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Program `key`, if it is made.
+    fn get(&self, key: u64) -> Option<wgpu::RenderPipeline> {
+        self.made().get(&key).cloned()
+    }
+
+    /// Program `key` on `device` from `source`, made now when nobody has
+    /// made or started it (waiting for one being made).
+    fn make(
+        &self,
+        device: &wgpu::Device,
+        key: u64,
+        source: &str,
+    ) -> Result<wgpu::RenderPipeline, CanvasGpuError> {
+        if let Some(made) = self.get(key) {
+            return Ok(made);
+        }
+        let started = self.making().remove(&key);
+        let pipeline = match started {
+            Some(making) => making.recv().map_err(|_| CanvasGpuError::Lost)??,
+            None => make_program(device, &self.0.layout, source)?,
+        };
+        self.made().insert(key, pipeline.clone());
+        Ok(pipeline)
+    }
+
+    /// Whether program `key` is made, starting to make it from `source`
+    /// on a thread of its own when nobody has.
+    fn ready(&self, device: &wgpu::Device, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
+        if self.made().contains_key(&key) {
+            return Ok(true);
+        }
+        if cfg!(target_arch = "wasm32") {
+            return self.make(device, key, source).map(|_| true);
+        }
+        let mut making = self.making();
+        if let Some(started) = making.get(&key) {
+            return match started.try_recv() {
+                Ok(made) => {
+                    making.remove(&key);
+                    drop(making);
+                    self.made().insert(key, made?);
+                    Ok(true)
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => Ok(false),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    making.remove(&key);
+                    Err(CanvasGpuError::Lost)
+                }
+            };
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        let (device_owned, layout, text) =
+            (device.clone(), self.0.layout.clone(), source.to_owned());
+        let started = std::thread::Builder::new()
+            .name("sue-canvas-program".to_owned())
+            .spawn(move || {
+                let _ = send.send(make_program(&device_owned, &layout, &text));
+            });
+        if started.is_err() {
+            drop(making);
+            return self.make(device, key, source).map(|_| true);
+        }
+        making.insert(key, receive);
+        Ok(false)
+    }
+}
+
 /// Makes the render pipeline of a composite program from `source`.
 fn make_program(
     device: &wgpu::Device,
@@ -711,14 +876,14 @@ pub struct GpuCanvas {
     words: wgpu::Texture,
     word_rows: u32,
     max_rows: u32,
-    inputs: wgpu::BindGroupLayout,
-    layout: wgpu::PipelineLayout,
-    programs: HashMap<u64, wgpu::RenderPipeline>,
-    making: HashMap<u64, Making>,
+    programs: Programs,
     budget: u64,
     canvases: HashMap<u64, Canvas>,
     waiting: Vec<Waiting>,
-    staging: Vec<u8>,
+    /// The staging buffer the waiting writes are in, mapped, and how
+    /// many of its bytes they take.
+    staging: Option<wgpu::Buffer>,
+    staged: u64,
     batch_cost: u64,
     /// The mesh passes, made when first wanted.
     mesh: Option<mesh::MeshState>,
@@ -762,75 +927,23 @@ impl GpuCanvas {
         let flag = Arc::clone(&lost);
         gpu.device
             .set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
-        Self::on(&gpu.device, &gpu.queue, &[], lost)
+        let programs = Programs::new(&gpu.device);
+        Self::on(&gpu.device, &gpu.queue, &[], lost, programs)
     }
 
     /// An executor on `device`, whose canvases also allow views in
     /// `view_formats` (for the painter that shows them); `lost` is set
-    /// when the device goes.
+    /// when the device goes. It shares `programs` with the other
+    /// executors on the device.
     pub(crate) fn on(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view_formats: &'static [wgpu::TextureFormat],
         lost: Arc<AtomicBool>,
+        programs: Programs,
     ) -> Self {
         let device = device.clone();
         let limits = device.limits();
-        let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: if binding == 2 {
-                wgpu::ShaderStages::VERTEX_FRAGMENT
-            } else {
-                wgpu::ShaderStages::FRAGMENT
-            },
-            ty: wgpu::BindingType::Texture {
-                sample_type,
-                view_dimension,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let float = wgpu::TextureSampleType::Float { filterable: false };
-        let mut entries = vec![
-            texture(
-                2,
-                wgpu::TextureSampleType::Uint,
-                wgpu::TextureViewDimension::D2,
-            ),
-            wgpu::BindGroupLayoutEntry {
-                binding: 3,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-        ];
-        for kind in [PageKind::Color, PageKind::Gray, PageKind::Coverage] {
-            let sample = if kind == PageKind::Coverage {
-                wgpu::TextureSampleType::Uint
-            } else {
-                float
-            };
-            for chunk in 0..kind.chunks() {
-                entries.push(texture(
-                    kind.first_binding() + chunk,
-                    sample,
-                    wgpu::TextureViewDimension::D2Array,
-                ));
-            }
-        }
-        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sue-canvas"),
-            entries: &entries,
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sue-canvas"),
-            bind_group_layouts: &[Some(&inputs)],
-            immediate_size: 0,
-        });
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
@@ -844,14 +957,12 @@ impl GpuCanvas {
             device,
             queue: queue.clone(),
             lost,
-            inputs,
-            layout,
-            programs: HashMap::new(),
-            making: HashMap::new(),
+            programs,
             budget: BUDGET_INTEGRATED,
             canvases: HashMap::new(),
             waiting: Vec::new(),
-            staging: Vec::new(),
+            staging: None,
+            staged: 0,
             batch_cost: BATCH_COST,
             mesh: None,
             filter: None,
@@ -1013,16 +1124,14 @@ impl GpuCanvas {
 
     /// Sends the page writes waiting, all from one staging buffer.
     fn flush(&mut self) {
+        let Some(staging) = self.staging.take() else {
+            return;
+        };
+        self.staged = 0;
+        staging.unmap();
         if self.waiting.is_empty() {
             return;
         }
-        let staging = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("sue-canvas-staging"),
-                contents: &self.staging,
-                usage: wgpu::BufferUsages::COPY_SRC,
-            });
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1068,7 +1177,6 @@ impl GpuCanvas {
         }
         self.queue.submit([encoder.finish()]);
         self.waiting.clear();
-        self.staging.clear();
     }
 
     fn bind(&self, canvas: &Canvas) -> wgpu::BindGroup {
@@ -1108,7 +1216,7 @@ impl GpuCanvas {
         }));
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sue-canvas"),
-            layout: &self.inputs,
+            layout: &self.programs.0.inputs,
             entries: &entries,
         })
     }
@@ -1252,75 +1360,58 @@ impl CanvasGpu for GpuCanvas {
         }
         let row = (line as u32).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let offset = self
+        let need = u64::from(row) * u64::from(height);
+        let mut offset = self.staged.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        if self
             .staging
-            .len()
-            .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT as usize);
-        self.staging.resize(offset, 0);
-        for y in 0..height as usize {
-            self.staging
-                .extend_from_slice(&bytes[y * stride..y * stride + line]);
-            self.staging.resize(offset + (y + 1) * row as usize, 0);
+            .as_ref()
+            .is_none_or(|staging| offset + need > staging.size())
+        {
+            // Sent in parts as they fill: the copies start while the next
+            // pages are made, and a picture of a thousand pages never
+            // holds them all in memory twice.
+            self.flush();
+            self.staging = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sue-canvas-staging"),
+                size: need.max(STAGING_BYTES),
+                usage: wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            }));
+            offset = 0;
         }
+        let Some(staging) = self.staging.as_ref() else {
+            return;
+        };
+        {
+            // Straight into the GPU's staging memory, the one copy made.
+            let Ok(mut view) = staging.slice(offset..offset + need).get_mapped_range_mut() else {
+                return;
+            };
+            for y in 0..height as usize {
+                let to = y * row as usize;
+                view.slice(to..to + line)
+                    .copy_from_slice(&bytes[y * stride..y * stride + line]);
+            }
+        }
+        self.staged = offset + need;
         self.waiting.push(Waiting {
             kind,
             page: page.0,
             at,
             size: [width, height],
-            offset: offset as u64,
+            offset,
             row,
         });
     }
 
     fn program(&mut self, key: u64, source: &str) -> Result<(), CanvasGpuError> {
         self.check()?;
-        if self.programs.contains_key(&key) {
-            return Ok(());
-        }
-        if let Some(making) = self.making.remove(&key) {
-            let pipeline = making.recv().map_err(|_| CanvasGpuError::Lost)??;
-            self.programs.insert(key, pipeline);
-            return Ok(());
-        }
-        let pipeline = make_program(&self.device, &self.layout, source)?;
-        self.programs.insert(key, pipeline);
-        Ok(())
+        self.programs.make(&self.device, key, source).map(|_| ())
     }
 
     fn program_ready(&mut self, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
         self.check()?;
-        if self.programs.contains_key(&key) {
-            return Ok(true);
-        }
-        if cfg!(target_arch = "wasm32") {
-            return self.program(key, source).map(|()| true);
-        }
-        if let Some(making) = self.making.get(&key) {
-            return match making.try_recv() {
-                Ok(made) => {
-                    self.making.remove(&key);
-                    self.programs.insert(key, made?);
-                    Ok(true)
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => Ok(false),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.making.remove(&key);
-                    Err(CanvasGpuError::Lost)
-                }
-            };
-        }
-        let (send, receive) = std::sync::mpsc::channel();
-        let (device, layout, text) = (self.device.clone(), self.layout.clone(), source.to_owned());
-        let started = std::thread::Builder::new()
-            .name("sue-canvas-program".to_owned())
-            .spawn(move || {
-                let _ = send.send(make_program(&device, &layout, &text));
-            });
-        if started.is_err() {
-            return self.program(key, source).map(|()| true);
-        }
-        self.making.insert(key, receive);
-        Ok(false)
+        self.programs.ready(&self.device, key, source)
     }
 
     fn budget(&self) -> u64 {
@@ -1393,9 +1484,9 @@ impl CanvasGpu for GpuCanvas {
             .get(&canvas)
             .ok_or(CanvasGpuError::Unknown)?
             .size;
-        if !self.programs.contains_key(&program) {
+        let Some(pipeline) = self.programs.get(program) else {
             return Err(CanvasGpuError::Unknown);
-        }
+        };
         if tiles.iter().any(|tile| {
             let [x0, y0, x1, y1] = tile.rect;
             x0 > x1 || y0 > y1 || x1 > size[0] || y1 > size[1]
@@ -1428,7 +1519,7 @@ impl CanvasGpu for GpuCanvas {
                     })],
                     ..Default::default()
                 });
-                pass.set_pipeline(&self.programs[&program]);
+                pass.set_pipeline(&pipeline);
                 pass.set_bind_group(0, Some(&group), &[]);
                 pass.draw(0..6, 0..tiles.len() as u32);
             }

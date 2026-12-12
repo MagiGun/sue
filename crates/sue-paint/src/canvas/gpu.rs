@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 
 use sue_core::Arena;
+use sue_platform::time::Instant;
 use sue_wm::AppletContext;
 
 use crate::composite::RenderOptions;
@@ -49,6 +50,8 @@ pub(crate) struct GpuShows {
     told: bool,
     /// A tab waits for the GPU program: draw again soon.
     waiting: bool,
+    /// The tabs asked about so far, by their GPU canvas.
+    asked: std::collections::HashSet<u64>,
 }
 
 /// One canvas tab on the graphics card.
@@ -173,8 +176,20 @@ static STATUS_REVISION: AtomicU64 = AtomicU64::new(0);
 /// The measurement of this launch (see [`gpu_probe`]).
 enum Probing {
     NotYet,
-    Running(mpsc::Receiver<Result<Measured, String>>),
-    Done(Result<Measured, String>),
+    Running {
+        answer: mpsc::Receiver<Result<Measured, String>>,
+        /// The measurements made again so far, this one included.
+        retries: u32,
+        /// What the last measurement found, used while this one runs.
+        before: Option<Result<Measured, String>>,
+    },
+    Done {
+        result: Result<Measured, String>,
+        /// When it answered.
+        at: Instant,
+        /// The measurements made again so far.
+        retries: u32,
+    },
 }
 
 static PROBE: Mutex<Probing> = Mutex::new(Probing::NotYet);
@@ -221,17 +236,45 @@ fn set_status(on_gpu: bool, why: Why) {
 
 /// The measurement's answer, starting it when it has not run yet: once
 /// the GPU program is made, on a thread of its own with a GPU canvas of
-/// its own. `None` until it answers.
-fn measured(cx: &mut AppletContext<'_>) -> Option<Result<Measured, String>> {
+/// its own. `None` until it first answers. A discrete card that lost is
+/// measured again a few times ([`gpu_probe::measure_again`]), when a
+/// picture opens (`opened`) or after some minutes, the last answer
+/// standing meanwhile: a card busy at launch then gets the canvas once
+/// it is free, the pictures moving over between strokes.
+fn measured(cx: &mut AppletContext<'_>, opened: bool) -> Option<Result<Measured, String>> {
+    let now = cx.view.now;
     let mut probe = PROBE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match &mut *probe {
-        Probing::Done(result) => return Some(result.clone()),
-        Probing::Running(answer) => {
+    let retries = match &mut *probe {
+        Probing::Done {
+            result,
+            at,
+            retries,
+        } => {
+            let discrete = cx.textures.canvas_gpu_kind() == Some("discrete");
+            let again = result.as_ref().is_ok_and(|measured| {
+                gpu_probe::measure_again(
+                    measured.gpu_wins(),
+                    discrete,
+                    *retries,
+                    now.saturating_duration_since(*at),
+                    opened,
+                )
+            });
+            if !again {
+                return Some(result.clone());
+            }
+            *retries + 1
+        }
+        Probing::Running {
+            answer,
+            retries,
+            before,
+        } => {
             let result = match answer.try_recv() {
                 Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => return None,
+                Err(mpsc::TryRecvError::Empty) => return before.clone(),
                 Err(mpsc::TryRecvError::Disconnected) => Err("the measurement stopped".to_owned()),
             };
             match &result {
@@ -244,26 +287,39 @@ fn measured(cx: &mut AppletContext<'_>) -> Option<Result<Measured, String>> {
                 ),
                 Err(error) => eprintln!("sue: the graphics card could not be measured ({error})"),
             }
-            *probe = Probing::Done(result.clone());
+            *probe = Probing::Done {
+                result: result.clone(),
+                at: now,
+                retries: *retries,
+            };
             return Some(result);
         }
-        Probing::NotYet => {}
-    }
+        Probing::NotYet => 0,
+    };
+    let before = match &*probe {
+        Probing::Done { result, .. } => Some(result.clone()),
+        _ => None,
+    };
+    let done = |result: Result<Measured, String>| Probing::Done {
+        result,
+        at: now,
+        retries,
+    };
     // The program first: the canvas needs it anyway, and the measurement
     // would only wait for it.
     let gpu = cx.textures.canvas_gpu()?;
     match crate::composite::gpu::program_ready(gpu) {
         Ok(true) => {}
-        Ok(false) => return None,
+        Ok(false) => return before,
         Err(error) => {
             let result = Err(error.to_string());
-            *probe = Probing::Done(result.clone());
+            *probe = done(result.clone());
             return Some(result);
         }
     }
     let Some(mut canvas) = cx.textures.canvas_gpu_probe() else {
         let result = Err("no GPU canvas to measure on".to_owned());
-        *probe = Probing::Done(result.clone());
+        *probe = done(result.clone());
         return Some(result);
     };
     let (send, answer) = mpsc::channel();
@@ -274,16 +330,23 @@ fn measured(cx: &mut AppletContext<'_>) -> Option<Result<Measured, String>> {
             let _ = send.send(result);
         });
     *probe = match spawned {
-        Ok(_) => Probing::Running(answer),
-        Err(error) => Probing::Done(Err(error.to_string())),
+        Ok(_) => Probing::Running {
+            answer,
+            retries,
+            before: before.clone(),
+        },
+        Err(error) => done(before.clone().unwrap_or(Err(error.to_string()))),
     };
-    None
+    before
 }
 
 impl GpuShows {
     /// Whether the setting, the device and the measurement let pictures
-    /// composite on the GPU; notes why for Settings.
-    pub(crate) fn wanted(&mut self, cx: &mut AppletContext<'_>) -> bool {
+    /// composite on the GPU, asked for the tab with GPU canvas `key`;
+    /// notes why for Settings.
+    pub(crate) fn wanted(&mut self, cx: &mut AppletContext<'_>, key: Option<u64>) -> bool {
+        // A tab not asked about before: a picture opened.
+        let opened = key.is_some_and(|key| self.asked.insert(key));
         let suits = cx.textures.canvas_gpu_suits();
         let setting = cx.rice().get_str(SETTING).unwrap_or("auto").to_owned();
         let (on_gpu, why) = match (setting.as_str(), suits) {
@@ -294,7 +357,7 @@ impl GpuShows {
             _ if cx.view.profile == sue_rice::HardwareProfile::LegacyLowSpec => {
                 (false, Why::LowSpec)
             }
-            _ => match measured(cx) {
+            _ => match measured(cx, opened) {
                 None => {
                     self.waiting = true;
                     (false, Why::Measuring)
@@ -319,7 +382,9 @@ impl SuePaint {
         within: Option<([u32; 4], u32, std::time::Duration)>,
         cx: &mut AppletContext<'_>,
     ) {
-        let use_gpu = self.gpu.wanted(cx) && !self.proof_on && !self.timelapse_recording(index, cx);
+        let key = self.docs.get(index).map(|doc| doc.gpu_key);
+        let use_gpu =
+            self.gpu.wanted(cx, key) && !self.proof_on && !self.timelapse_recording(index, cx);
         let Some(doc) = self.docs.get_mut(index) else {
             return;
         };

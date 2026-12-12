@@ -123,6 +123,24 @@ impl GpuContext {
         pollster::block_on(Self::with_instance(instance, None, preference))
     }
 
+    /// A headless device on the adapter the desktop window would take
+    /// with `preference`: the same choice ([`Self::with_instance`], every
+    /// backend `WGPU_BACKEND` allows), only with no window to draw into.
+    /// `SUE_GPU` (`auto`, `integrated`, `discrete`) overrides
+    /// `preference`, as for the tests.
+    ///
+    /// # Errors
+    /// [`PlatformError::Gpu`] if no adapter or device is available.
+    pub fn headless_as_window(preference: GpuPreference) -> Result<Self, PlatformError> {
+        let preference = match std::env::var("SUE_GPU").as_deref() {
+            Ok(value) if !value.is_empty() => GpuPreference::from_setting(value),
+            _ => preference,
+        };
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        pollster::block_on(Self::with_instance(instance, None, preference))
+    }
+
     /// The headless device GPU tests run on: [`Self::headless`], or the
     /// kind of GPU `SUE_GPU` names (`integrated` or `discrete`), so the
     /// same tests can be run on every GPU of a machine (with

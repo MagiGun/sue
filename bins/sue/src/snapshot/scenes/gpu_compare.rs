@@ -5,8 +5,11 @@
 //! and on (`<name>-cpu`, `<name>-gpu`). Every picture is also composited
 //! straight through both compositors and compared pixel by pixel, and
 //! the layers only the processor draws are hidden for a second round
-//! (`<name>-gpu-only`), so the graphics card draws the rest. The
-//! findings go to `gpu-report.txt` beside the pictures.
+//! (`<name>-gpu-only`), so the graphics card draws the rest. It runs on
+//! the adapter the desktop window would take (`display.gpu_preference`,
+//! or `SUE_GPU`, with `WGPU_BACKEND` choosing its API), measures it as
+//! auto does at launch, and times each picture's first composite there.
+//! The findings go to `gpu-report.txt` beside the pictures.
 
 use std::fmt::Write as _;
 
@@ -52,13 +55,17 @@ fn composite_both(tour: &mut Tour<'_>, picture: EntityId) -> String {
         return "no GPU canvas".to_owned();
     };
     let mut shown = GpuCompositor::shown(CANVAS);
-    let line = match shown.render(gpu, arena, picture, RenderOptions::default(), None) {
+    let start = std::time::Instant::now();
+    let rendered = shown.render(gpu, arena, picture, RenderOptions::default(), None);
+    gpu.finish();
+    let first = start.elapsed().as_secs_f64() * 1e3;
+    let line = match rendered {
         Ok(_) => match gpu.read(CANVAS, [0, 0, size[0], size[1]]) {
             Ok(gpu_pixels) => {
                 let (most, count) = differences(cpu_pixels, &gpu_pixels);
                 format!(
                     "composited {} x {}: most {most} a channel, {count} of {} pixels differ, \
-                     {} MB on the GPU",
+                     {} MB on the GPU, first composite {first:.1} ms",
                     size[0],
                     size[1],
                     size[0] * size[1],
@@ -72,6 +79,42 @@ fn composite_both(tour: &mut Tour<'_>, picture: EntityId) -> String {
     shown.release(gpu);
     gpu.free_canvas(CANVAS);
     line
+}
+
+/// The measurement auto makes at launch, on the window's GPU: a line
+/// for the report. The program is made first and timed on its own.
+fn probe_line(tour: &mut Tour<'_>) -> String {
+    let Some(gpu) = tour.camera.painter.canvas_gpu() else {
+        return "no GPU canvas to measure".to_owned();
+    };
+    let start = std::time::Instant::now();
+    let made = gpu.program(
+        sue_paint::composite::gpu::PROGRAM_KEY ^ 1,
+        &sue_paint::composite::gpu::program(true),
+    );
+    let program = start.elapsed().as_secs_f64() * 1e3;
+    if let Err(error) = made {
+        return format!("the program failed: {error}");
+    }
+    let Some(mut canvas) = tour.camera.painter.canvas_gpu_probe() else {
+        return "no GPU canvas to measure".to_owned();
+    };
+    match sue_paint::composite::gpu_probe::measure(canvas.as_mut()) {
+        Ok(measured) => format!(
+            "program made in {program:.0} ms; measured as auto does: processor {:.1} ms, GPU {:.1} ms \
+             ({:.1} times as fast, took {} ms): auto composites on the {}",
+            measured.cpu.as_secs_f64() * 1e3,
+            measured.gpu.as_secs_f64() * 1e3,
+            measured.speedup(),
+            measured.took.as_millis(),
+            if measured.gpu_wins() {
+                "GPU"
+            } else {
+                "processor"
+            }
+        ),
+        Err(error) => format!("program made in {program:.0} ms; the measurement failed: {error}"),
+    }
 }
 
 /// Shoots the canvas as it is with compositing on the graphics card off
@@ -166,12 +209,17 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.camera.size = [1920, 1080];
     tour.camera.scale = 1.0;
     let mut report = String::new();
-    let gpu = tour.camera.painter.canvas_gpu_suits();
+    let suits = tour.camera.painter.canvas_gpu_suits();
     let _ = writeln!(
         report,
-        "GPU compositing worth measuring here: {gpu:?}; the integrated GPU, WGPU_BACKEND {}",
+        "The window would draw on {} (display.gpu_preference {:?}, SUE_GPU {}, WGPU_BACKEND {})",
+        tour.runtime.engine.gpu_label().unwrap_or("no GPU"),
+        crate::desktop::gpu_preference(),
+        std::env::var("SUE_GPU").unwrap_or_else(|_| "unset".to_owned()),
         std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "unset".to_owned())
     );
+    let _ = writeln!(report, "GPU compositing worth measuring here: {suits:?}");
+    let _ = writeln!(report, "{}", probe_line(tour));
     let make = |tour: &mut Tour<'_>,
                 make: fn(&mut sue_wm::AppletContext<'_>) -> Option<EntityId>| {
         tour.runtime

@@ -288,9 +288,14 @@ pub struct DesktopHost {
     /// How the main window was asked for: other windows open the same way.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     options: DesktopOptions,
-    /// The display, to open a GPU again after the device was lost.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    /// The display and the GPU asked for, to open a GPU again after the
+    /// device was lost.
     display: winit::event_loop::OwnedDisplayHandle,
+    preference: GpuPreference,
+    /// In the browser, a GPU being opened again after the device was lost:
+    /// filled when it opened (or failed), on the page's own time.
+    #[cfg(target_arch = "wasm32")]
+    renewing: Option<std::rc::Rc<std::cell::RefCell<Option<Opened>>>>,
     /// Joins the window's pointer and touch events with the pens' packets
     /// for the pen's sample stream (see `crate::stylus`).
     pen: crate::stylus::Router,
@@ -391,37 +396,71 @@ impl DesktopHost {
     }
 
     /// `true` when the GPU can draw: after the device was lost (a driver
-    /// reset, an unplugged GPU) a GPU is opened again and the painter and
-    /// every window's surface are made anew on it; egui's textures go up
-    /// again from the painter's copies, the pictures as they are asked
-    /// for. `false` while no GPU opens: nothing is drawn, and it is tried
-    /// again in a second.
+    /// reset, an unplugged GPU, a phone's or browser's GPU process gone) a
+    /// GPU is opened again and the painter and every window's surface are
+    /// made anew on it; egui's textures go up again from the painter's
+    /// copies, the pictures as they are asked for. `false` while no GPU
+    /// opens: nothing is drawn, and it is tried again in a second. The
+    /// browser may not wait, so there it opens on the page's time and is
+    /// taken up by the next frame.
     fn gpu_ready(&mut self) -> bool {
         if !self.painter.is_lost() {
             return true;
         }
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.renew_gpu() {
+            let opened = pollster::block_on(open_gpu(
+                Arc::clone(&self.window),
+                self.display.clone(),
+                self.preference,
+            ));
+            if let Ok((gpu, surface)) = opened
+                && self.adopt_gpu(gpu, surface)
+            {
                 eprintln!("sue: the graphics device was lost; drawing on a new one");
                 return true;
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.renew_in_browser() {
+            web_sys::console::warn_1(
+                &"sue: the graphics device was lost; drawing on a new one".into(),
+            );
+            return true;
         }
         self.repaint_at = Some(Instant::now() + Duration::from_secs(1));
         false
     }
 
-    /// Opens the GPU again and makes the painter and every window's
-    /// surface on it; `false` when it cannot.
-    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
-    fn renew_gpu(&mut self) -> bool {
-        let Ok((gpu, surface)) = pollster::block_on(open_gpu(
+    /// Takes up the GPU opened again in the browser when it is there, or
+    /// starts opening it; `true` once it draws.
+    #[cfg(target_arch = "wasm32")]
+    fn renew_in_browser(&mut self) -> bool {
+        if let Some(slot) = &self.renewing {
+            let Some(opened) = slot.borrow_mut().take() else {
+                return false;
+            };
+            self.renewing = None;
+            return opened.is_ok_and(|(gpu, surface)| self.adopt_gpu(gpu, surface));
+        }
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        self.renewing = Some(std::rc::Rc::clone(&slot));
+        let (window, display, preference) = (
             Arc::clone(&self.window),
             self.display.clone(),
-            self.options.gpu,
-        )) else {
-            return false;
-        };
+            self.preference,
+        );
+        wasm_bindgen_futures::spawn_local(async move {
+            let opened = open_gpu(Arc::clone(&window), display, preference).await;
+            *slot.borrow_mut() = Some(opened);
+            window.request_redraw();
+        });
+        false
+    }
+
+    /// Makes the painter and every window's surface on `gpu`, just opened
+    /// with `surface` for the main window; `false` when it cannot draw.
+    fn adopt_gpu(&mut self, gpu: GpuContext, surface: wgpu::Surface<'static>) -> bool {
         let size = self.window.inner_size();
         let Ok(surface) = WindowSurface::new(surface, &gpu, size.width.max(1), size.height.max(1))
         else {
@@ -429,17 +468,21 @@ impl DesktopHost {
         };
         self.painter.renew(&gpu, surface.format());
         self.surface = Some(surface);
-        self.viewports.borrow_mut().renew_surfaces(&gpu);
-        for tracked in self.windows.iter_mut() {
-            let window = &tracked.native.window;
-            let size = window.inner_size();
-            tracked.native.surface = gpu
-                .instance
-                .create_surface(Arc::clone(window))
-                .ok()
-                .and_then(|surface| {
-                    WindowSurface::new(surface, &gpu, size.width.max(1), size.height.max(1)).ok()
-                });
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        {
+            self.viewports.borrow_mut().renew_surfaces(&gpu);
+            for tracked in self.windows.iter_mut() {
+                let window = &tracked.native.window;
+                let size = window.inner_size();
+                tracked.native.surface = gpu
+                    .instance
+                    .create_surface(Arc::clone(window))
+                    .ok()
+                    .and_then(|surface| {
+                        WindowSurface::new(surface, &gpu, size.width.max(1), size.height.max(1))
+                            .ok()
+                    });
+            }
         }
         self.gpu = gpu;
         true
@@ -605,8 +648,10 @@ impl DesktopHost {
             close_asked: Vec::new(),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             options: options.clone(),
-            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             display: event_loop.owned_display_handle(),
+            preference: options.gpu,
+            #[cfg(target_arch = "wasm32")]
+            renewing: None,
             pen: crate::stylus::Router::default(),
             #[cfg(target_os = "windows")]
             ink: crate::ink_pen::InkHistory::default(),
@@ -1721,8 +1766,12 @@ async fn open_gpu(
 /// are ready.
 #[cfg(target_arch = "wasm32")]
 enum Wake {
-    Ready(Result<(GpuContext, wgpu::Surface<'static>), PlatformError>),
+    Ready(Opened),
 }
+
+/// A GPU opened for a window, with the window's surface on it.
+#[cfg(target_arch = "wasm32")]
+type Opened = Result<(GpuContext, wgpu::Surface<'static>), PlatformError>;
 
 #[cfg(not(target_arch = "wasm32"))]
 type Wake = ();
