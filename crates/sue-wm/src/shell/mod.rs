@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use sue_platform::time::Instant;
 
-use egui::{Align, Id, LayerId, Layout, Order, Rect, Sense, Ui, UiBuilder, vec2};
+use egui::{Align, Layout, Rect, Ui, UiBuilder, vec2};
 use sue_core::{ReversibleTransaction, UndoStack};
 use sue_platform::{AudioSink, FormFactor, FramePacing, SafeAreaInsets, TextureUpload};
 use sue_rice::{HardwareProfile, RiceSchema, RiceValue};
@@ -159,10 +159,6 @@ pub struct Shell {
     scheduler: FrameScheduler,
     /// The studio or tool asked for; `None` is Sue START.
     page: Option<AppletId>,
-    /// The studio or tool drawn, also while it leaves for Sue START.
-    shown: Option<AppletId>,
-    /// Whether the shown page covers Sue START.
-    reveal: bool,
     palette: Option<Palette>,
     window: Option<AppletId>,
     /// Whether the window is open (it goes once this is off).
@@ -233,7 +229,6 @@ impl std::fmt::Debug for Shell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shell")
             .field("page", &self.page)
-            .field("shown", &self.shown)
             .field("window", &self.window)
             .finish_non_exhaustive()
     }
@@ -267,8 +262,6 @@ impl Shell {
         let scheduler = FrameScheduler::new(profile, display_hz);
         Self {
             page: None,
-            shown: None,
-            reveal: false,
             palette: None,
             window: None,
             window_open: false,
@@ -411,14 +404,11 @@ impl Shell {
         self.page.is_none()
     }
 
-    /// How far the page has come in over Sue START, 0 to 1.
+    /// 1 while a studio or tool covers Sue START, else 0 (pages appear at
+    /// once).
     #[must_use]
     pub fn reveal(&self) -> f32 {
-        if self.shown.is_some() && self.reveal {
-            1.0
-        } else {
-            0.0
-        }
+        if self.page.is_some() { 1.0 } else { 0.0 }
     }
 
     /// Marks the shell as running in the desktop window, where applets may
@@ -643,9 +633,7 @@ impl Shell {
             }
         }
         self.dismiss_overlays();
-        self.page = Some(id.clone());
-        self.shown = Some(id);
-        self.reveal = true;
+        self.page = Some(id);
         self.touch();
     }
 
@@ -653,15 +641,7 @@ impl Shell {
     pub fn hub(&mut self) {
         self.dismiss_overlays();
         self.page = None;
-        self.reveal = false;
         self.touch();
-    }
-
-    /// Lets a page that left for Sue START go.
-    fn advance(&mut self) {
-        if self.page.is_none() && !self.reveal {
-            self.shown = None;
-        }
     }
 
     /// Makes sure the fonts draw the languages in use (Sue's and each
@@ -948,7 +928,6 @@ impl Shell {
         if self.palette.as_ref().is_some_and(Palette::is_gone) {
             self.palette = None;
         }
-        self.advance();
 
         let mut window = root.max_rect();
         if self.own_frame {
@@ -972,21 +951,19 @@ impl Shell {
         self.page_rect = layout.page;
         self.sue_button = layout.sue_button;
         self.hub_rows.clear();
-        // Covered whole by the page.
-        let settled = self.shown.is_some() && self.reveal;
-        // Sue START, unless a page covers it whole.
-        if !settled {
+        // Sue START, unless a page covers it.
+        if self.page.is_none() {
             self.hub_ui(root, layout.page, io, &theme);
         }
         // The page, wearing its own theme if it has one, with its menus in
         // the bar after the Sue button.
         let page = self
-            .shown
+            .page
             .clone()
             .map(|id| (id.clone(), self.page_theme(&id, &io.world.rice, &theme)));
         if let Some((id, page_theme)) = &page {
             self.with_theme(&ctx, page_theme, |shell| {
-                shell.page_layer(root, id, layout.page, !settled, io, page_theme, now, dt);
+                shell.page_layer(root, id, layout.page, io, page_theme, now, dt);
             });
         }
         let bar_theme = page.as_ref().map_or(&theme, |(_, theme)| theme).clone();
@@ -995,7 +972,6 @@ impl Shell {
                 root,
                 &layout,
                 page.as_ref().map(|(id, _)| id),
-                !settled,
                 io,
                 &bar_theme,
                 now,
@@ -1056,16 +1032,13 @@ impl Shell {
         }
     }
 
-    /// The studio or tool itself. While it comes in or goes out (`lifted`)
-    /// it paints on a layer above Sue START and a shield takes the clicks;
-    /// its widgets keep the same ids either way.
+    /// The studio or tool itself, over the page's rect.
     #[allow(clippy::too_many_arguments, reason = "one layer of a page")]
     fn page_layer(
         &mut self,
         root: &mut Ui,
         id: &AppletId,
         area: Rect,
-        lifted: bool,
         io: &mut ShellIo<'_>,
         theme: &Theme,
         now: Instant,
@@ -1074,14 +1047,11 @@ impl Shell {
         let view = self.view(now, dt);
         // A child takes its parent's style, not the context's: the page
         // wears its own theme only when handed the style `with_theme` set.
-        let mut builder = UiBuilder::new()
+        let builder = UiBuilder::new()
             .max_rect(area)
             .id_salt(("sue-page", id.as_str()))
             .style(root.ctx().global_style())
             .layout(Layout::top_down(Align::Min));
-        if lifted {
-            builder = builder.layer_id(LayerId::new(Order::Middle, Id::unique("sue-page-lifted")));
-        }
         let mut page_ui = root.new_child(builder);
         page_ui.set_clip_rect(area);
         page_ui.painter().rect_filled(area, 0.0, theme.void);
@@ -1089,18 +1059,7 @@ impl Shell {
         let (applets, mut cx) = split(io, theme, view);
         match applets.get_mut(id) {
             Some(applet) => applet.page_ui(&mut page_ui, &mut cx),
-            None => {
-                self.page = None;
-                self.shown = None;
-            }
-        }
-        if lifted {
-            egui::Area::new(Id::unique("sue-page-shield"))
-                .order(Order::Middle)
-                .fixed_pos(area.min)
-                .show(root.ctx(), |ui| {
-                    ui.allocate_rect(area, Sense::click_and_drag());
-                });
+            None => self.page = None,
         }
     }
 
@@ -1133,13 +1092,6 @@ impl Shell {
         let view = self.view(now, 0.0);
         let (_, mut cx) = split(io, &self.theme, view);
         work(&mut cx)
-    }
-
-    /// Lets a page that left go without drawing (headless scripted runs).
-    /// Returns `false`: nothing moves.
-    pub fn settle(&mut self, _dt: f32) -> bool {
-        self.advance();
-        false
     }
 
     /// Duration of the grace period.

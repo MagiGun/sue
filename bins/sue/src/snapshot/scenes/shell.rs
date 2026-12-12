@@ -39,15 +39,13 @@ pub(super) fn sue_menu_in_paint(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// 12 and 13. Sue START, then into Sue Paint again: the page
-/// covers Sue START with its palettes.
+/// Scene 12. Sue START, then into Sue Paint again: the page covers Sue
+/// START with its palettes at once.
 pub(super) fn entering(tour: &mut Tour<'_>) -> Result<(), String> {
     to_the_hub(tour);
     tour.settle();
     open_paint(tour);
-    for (frames, name) in [(6, "12-entering-a"), (14, "13-entering-b")] {
-        tour.shoot_entering(name, frames)?;
-    }
+    tour.shoot_entering("12-entering", 6)?;
     tour.settle();
     Ok(())
 }

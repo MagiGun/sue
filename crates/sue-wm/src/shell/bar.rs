@@ -16,7 +16,6 @@ impl Shell {
         root: &mut Ui,
         layout: &LayoutSolution,
         page: Option<&AppletId>,
-        moving: bool,
         io: &mut ShellIo<'_>,
         theme: &Theme,
         now: Instant,
@@ -101,10 +100,6 @@ impl Shell {
                     .layout(Layout::left_to_right(Align::Center)),
             );
             bar.set_clip_rect(layout.menus);
-            if moving {
-                bar.set_opacity(self.reveal());
-                bar.disable();
-            }
             let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, id));
             let (applets, mut cx) = split(io, theme, view);
             if let Some(applet) = applets.get_mut(id) {

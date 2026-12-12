@@ -281,8 +281,8 @@ struct Tour<'a> {
     dir: &'a Path,
     /// The pictures written so far.
     written: Vec<PathBuf>,
-    /// The two pictures taken in the middle of entering a studio. They
-    /// are listed after all the others.
+    /// The pictures taken right after entering a studio. They are listed
+    /// after all the others.
     entering: Vec<PathBuf>,
     /// The profile's home folder, where the sample files are.
     home: PathBuf,
