@@ -345,9 +345,12 @@ pub fn render_surface(
     size: [u32; 2],
     frame: ([f32; 3], f32),
 ) -> Buffers {
-    let (w, h) = (size[0] as usize, size[1] as usize);
+    // The canvas's pixels, or fewer when it is drawn smaller; the camera
+    // still sees the canvas whole.
+    let grid = view.grid(size);
+    let (w, h) = (grid[0] as usize, grid[1] as usize);
     let mut buffers = Buffers {
-        size,
+        size: grid,
         depth: vec![f32::INFINITY; w * h],
         normal: vec![[0.0; 3]; w * h],
         light: vec![0.0; w * h],
@@ -394,7 +397,10 @@ pub fn render_surface(
     if surface.colors.len() == surface.positions.len()
         || (surface.uvs.len() == surface.positions.len() && !surface.textures.is_empty())
     {
-        buffers.color = vec![[1.0; 3]; w * h];
+        // Only covered pixels have a color, each one written below, so
+        // the rest is left as the system hands it out (zero, and not
+        // written over the whole canvas).
+        buffers.color = vec![[0.0; 3]; w * h];
     }
     let fine = if view.fast { 1 } else { 2 };
     let (tw, th) = ((x1 - x0) * fine, (y1 - y0) * fine);
@@ -721,7 +727,7 @@ pub fn render_surface(
         && let Some(shadow) = &shadow
     {
         buffers.floor = floor_shadow(&lens, shadow, low, [w, h], &buffers);
-        buffers.region = [0, 0, size[0], size[1]];
+        buffers.region = [0, 0, grid[0], grid[1]];
     }
     buffers
 }
