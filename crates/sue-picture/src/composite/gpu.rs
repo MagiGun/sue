@@ -330,7 +330,7 @@ pub struct GpuCompositor {
     live_pending: Vec<(EntityId, [i64; 4])>,
     /// Canvas rectangles a stroke changed since baked layers were last
     /// baked.
-    bake_dirty: Vec<[i64; 4]>,
+    bake_dirty: Vec<(EntityId, [i64; 4])>,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -493,7 +493,11 @@ fn page_cost(layer: &Layer<'_>, depth: usize, size: [u32; 2]) -> u64 {
         return pages(size[0], size[1], PageKind::Color);
     }
     let own = match &layer.source {
-        Source::Raster { raster, .. } => pages(raster.width(), raster.height(), PageKind::Color),
+        // The squares it has pixels in, where that is known.
+        Source::Raster { raster, .. } => layer.occupancy.as_ref().map_or_else(
+            || pages(raster.width(), raster.height(), PageKind::Color),
+            |occupancy| occupancy.squares() as u64 * u64::from(PAGE * PAGE * 4),
+        ),
         Source::Group(members) => members
             .iter()
             .map(|member| page_cost(member, depth + 1, size))
@@ -736,24 +740,59 @@ const fn edge_code(edge: crate::gradient::Edge) -> u32 {
 fn bake_page(layer: &Layer<'_>, rect: [u32; 4]) -> Option<Vec<u8>> {
     let mut out = vec![0_u8; (PAGE * PAGE * 4) as usize];
     let mut any = false;
+    if let Source::Group(members) = &layer.source {
+        // A folder's members as the CPU compositor's tiles take them:
+        // only those that show in each 64 pixel square, read along rows
+        // where they are plain.
+        for by in (rect[1]..rect[3]).step_by(64) {
+            for bx in (rect[0]..rect[2]).step_by(64) {
+                let picks = rows::picks(members, bx, by);
+                let plain = rows::picks_plain(members, &picks);
+                for y in by..(by + 64).min(rect[3]) {
+                    let sources = if plain {
+                        rows::pick_rows(members, &picks, y)
+                    } else {
+                        Vec::new()
+                    };
+                    for x in bx..(bx + 64).min(rect[2]) {
+                        let color = rows::unblended(layer, x, y, |members| {
+                            if plain {
+                                rows::fold_plain_picked(members, &picks, &sources, x)
+                            } else {
+                                rows::fold_picked(members, &picks, x, y)
+                            }
+                        });
+                        any |= put(&mut out, rect, x, y, color);
+                    }
+                }
+            }
+        }
+        return any.then_some(out);
+    }
     for y in rect[1]..rect[3] {
         for x in rect[0]..rect[2] {
             let color = rows::unblended(layer, x, y, |members| rows::pixel(members, x, y));
-            let alpha = rows::to_byte(color[3]);
-            if alpha == 0 {
-                continue;
-            }
-            any = true;
-            let at = (((y - rect[1]) * PAGE + (x - rect[0])) * 4) as usize;
-            out[at..at + 4].copy_from_slice(&[
-                rows::to_byte(color[0]),
-                rows::to_byte(color[1]),
-                rows::to_byte(color[2]),
-                alpha,
-            ]);
+            any |= put(&mut out, rect, x, y, color);
         }
     }
     any.then_some(out)
+}
+
+/// Writes `color` (straight) at canvas pixel `(x, y)` of the page over
+/// `rect` as bytes; `true` when it shows at all.
+fn put(out: &mut [u8], rect: [u32; 4], x: u32, y: u32, color: [f32; 4]) -> bool {
+    let alpha = rows::to_byte(color[3]);
+    if alpha == 0 {
+        return false;
+    }
+    let at = (((y - rect[1]) * PAGE + (x - rect[0])) * 4) as usize;
+    out[at..at + 4].copy_from_slice(&[
+        rows::to_byte(color[0]),
+        rows::to_byte(color[1]),
+        rows::to_byte(color[2]),
+        alpha,
+    ]);
+    true
 }
 
 /// The program for a canvas over the checkerboard (`shown`) or of
@@ -957,10 +996,11 @@ impl GpuCompositor {
     /// The stroke tiles in canvas rectangles `rects` changed: the next
     /// render reads them again.
     pub fn live_changed(&mut self, rects: &[[u32; 4]]) {
-        if self.live.is_some() {
+        if let Some(live) = &self.live {
+            let layer = live.layer();
             self.live_dirty.extend_from_slice(rects);
             self.bake_dirty
-                .extend(rects.iter().map(|rect| rect.map(i64::from)));
+                .extend(rects.iter().map(|rect| (layer, rect.map(i64::from))));
         }
     }
 
@@ -1059,7 +1099,7 @@ impl GpuCompositor {
                 bounds[2] + offset[0],
                 bounds[3] + offset[1],
             ];
-            self.bake_dirty.push(rect);
+            self.bake_dirty.push((layer, rect));
             if self.live.as_ref().is_some_and(|live| live.layer() == layer) {
                 let clamp = |v: i64| v.clamp(0, i64::from(u32::MAX)) as u32;
                 self.live_dirty.push(rect.map(clamp));
@@ -1442,7 +1482,8 @@ impl GpuCompositor {
     /// Bakes the baked layers of `layers` (see [`bake_reason`]), `depth`
     /// folders deep at place `path`, on a canvas of `size`: the page
     /// squares whose rasters changed, or that a stroke changed (canvas
-    /// rectangles `force`), are baked and sent again.
+    /// rectangles `force`, with the layer each stroke is on), are baked
+    /// and sent again.
     fn bake(
         &mut self,
         gpu: &mut dyn CanvasGpu,
@@ -1450,12 +1491,18 @@ impl GpuCompositor {
         depth: usize,
         path: u64,
         size: [u32; 2],
-        force: &[[i64; 4]],
+        force: &[(EntityId, [i64; 4])],
     ) -> Result<(), GpuRenderError> {
         for (index, layer) in layers.iter_mut().enumerate() {
             let place = member_path(path, index);
             if bakes(self.prefix, layer, depth, index) {
-                self.bake_layer(gpu, layer, baked_slot(layer, place), size, force)?;
+                // Only the strokes on what it holds change it.
+                let own: Vec<[i64; 4]> = force
+                    .iter()
+                    .filter(|(id, _)| live_offset(std::slice::from_ref(layer), *id).is_some())
+                    .map(|(_, rect)| *rect)
+                    .collect();
+                self.bake_layer(gpu, layer, baked_slot(layer, place), size, &own)?;
                 if self.over_budget(gpu) {
                     return Err(GpuRenderError::Unsupported(TOO_LARGE));
                 }
