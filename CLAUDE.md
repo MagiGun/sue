@@ -12,10 +12,10 @@ law. `AGENTS.md` and `CLAUDE.md` are identical copies. Change both or neither.
 
 Architecture: [`HUMANZ.md`](HUMANZ.md) (the backbone in §1, every feature area
 mapped onto it in §8). What people should experience:
-[`HUMANS.md`](HUMANS.md). Parity with the programs the studios model is
-tracked per studio: [`docs/paint-parity.md`](docs/paint-parity.md) for
-Sue Paint, [`docs/writer-parity.md`](docs/writer-parity.md) for Sue
-Writer.
+[`HUMANS.md`](HUMANS.md). Parity with Clip Studio Paint, the program Sue
+models, is tracked in [`docs/paint-parity.md`](docs/paint-parity.md).
+Sue is one workspace with layouts, not separate studios, and follows the
+suckless way: function over decoration, few options, no showy motion.
 
 ## What the backbone is
 
