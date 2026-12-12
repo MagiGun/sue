@@ -20,6 +20,19 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        // A palette: Compact rows and controls.
+        sue_wm::ui::Density::Compact.scope(ui, |ui| {
+            self.history_tab_body(ui, body, cx, theme);
+        });
+    }
+
+    fn history_tab_body(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
         use sue_core::NodeId;
         let history = &*cx.history;
         let cursor = history.cursor();

@@ -3,7 +3,7 @@
 
 use egui::{CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use sue_wm::Theme;
-use sue_wm::ui::Radius;
+use sue_wm::ui::Space;
 
 /// Where the Timeline palette looks, as Clip Studio Paint's: how wide a
 /// frame is, the frame at the left edge (fractional while it pans) and
@@ -127,17 +127,19 @@ pub(super) fn timeline_scrollbars(
     (content, visible): (f32, f32),
     theme: &Theme,
 ) {
-    const THICK: f32 = 9.0;
+    const THICK: f32 = sue_wm::ui::SCROLL_BAR_WIDTH;
+    // The least length of a thumb: an icon button's side.
+    let least = sue_wm::ui::Density::Compact.icon_button();
     let tall = content > visible + 0.5;
     let painter = ui.painter().with_clip_rect(rows);
     let bar = |track: Rect, thumb: Rect, id: &str| {
         let response = ui.interact(track, ui.scope_id().with(id), Sense::drag());
         painter.rect_filled(track, CornerRadius::ZERO, theme.surface(0));
         let lit = response.hovered() || response.dragged();
-        let round = CornerRadius::same(theme.radius(Radius::Sm) as u8);
+        // A square thumb, a step of the spacing scale inside its track.
         painter.rect_filled(
-            thumb.shrink(1.5),
-            round,
+            sue_wm::ui::snap_rect(thumb.shrink(theme.space(Space::P2))),
+            CornerRadius::ZERO,
             if lit { theme.text } else { theme.text_muted() },
         );
         response.drag_delta()
@@ -148,7 +150,8 @@ pub(super) fn timeline_scrollbars(
             pos2(rows.left(), rows.bottom() - THICK),
             pos2(rows.right() - if tall { THICK } else { 0.0 }, rows.bottom()),
         );
-        let size = (track.width() * shown as f32 / length as f32).clamp(24.0, track.width());
+        let size =
+            (track.width() * shown as f32 / length as f32).clamp(least, track.width().max(least));
         let room = (track.width() - size).max(1.0);
         let thumb = Rect::from_min_size(
             pos2(
@@ -168,7 +171,7 @@ pub(super) fn timeline_scrollbars(
             pos2(rows.right() - THICK, rows.top()),
             pos2(rows.right(), rows.bottom() - THICK),
         );
-        let size = (track.height() * visible / content).clamp(24.0, track.height().max(24.0));
+        let size = (track.height() * visible / content).clamp(least, track.height().max(least));
         let room = (track.height() - size).max(1.0);
         let thumb = Rect::from_min_size(
             pos2(track.left(), track.top() + room * view.down / most),

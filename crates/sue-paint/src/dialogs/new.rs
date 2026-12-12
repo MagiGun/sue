@@ -7,11 +7,14 @@ use egui::Ui;
 use sue_core::txn::SetProperty;
 use sue_core::{Color, EntityId, Preset, PresetLibrary, Properties, Value};
 use sue_wm::icons::Icon;
-use sue_wm::ui::{FormGrid, Space, dropdown, form_grid, icon_button, segmented, text_field};
+use sue_wm::ui::{
+    Density, FormGrid, Space, Tab, dropdown, form_grid, icon_button, segmented, tab_strip,
+    text_field,
+};
 use sue_wm::{AppletContext, Theme};
 
 use super::canvas::anchor_ui;
-use super::fill::{Reads, check, number};
+use super::fill::{Reads, bare_check, check, number};
 use super::{Outcome, bare, label, note, tip};
 use crate::anim::setup::{OutputFrame, Overflow, Settings};
 use crate::doc::{self, Edit, NewPicture};
@@ -192,14 +195,12 @@ impl Project {
         Self::Animation,
     ];
 
-    pub(crate) fn icon(self) -> Icon {
+    /// Its name on the New dialog's tab: short, so the six fit a row.
+    fn tab(self) -> String {
         match self {
-            Self::Illustration => Icon::DocIllustration,
-            Self::Webtoon => Icon::DocWebtoon,
-            Self::Comic => Icon::DocComic,
-            Self::Fanzine => Icon::DocPrintBook,
-            Self::ComicAll => Icon::DocComicSettings,
-            Self::Animation => Icon::DocAnimation,
+            Self::Fanzine => tr!("new-kind-fanzine"),
+            Self::ComicAll => tr!("new-kind-comic-all"),
+            _ => self.label(),
         }
     }
 
@@ -362,6 +363,9 @@ pub(crate) struct NewDialog {
     pub template_pick: usize,
     /// Every template, by library key and name, as the dialog shows them.
     pub templates: Vec<(String, String)>,
+    /// More is open: an animated illustration, the template, Record
+    /// timelapse.
+    pub more: bool,
 }
 
 /// A canvas preset someone registered in the New dialog: its size,
@@ -519,6 +523,7 @@ impl NewDialog {
             template: false,
             template_pick: 0,
             templates: Vec::new(),
+            more: false,
         }
     }
 
@@ -769,37 +774,67 @@ fn count_field(
     false
 }
 
-/// The Project row: one button per kind of work, the chosen one held.
+/// The kinds of work, as a row of flat tabs with their names.
 fn project_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
-        for project in Project::ALL {
-            let name = project.label();
-            let response = icon_button(
-                ("sue-paint-new-project", project.key()),
-                project.icon(),
-                &name,
-            )
-            .selected(new.project == project)
-            .show(ui, theme);
-            if response.clicked() {
-                new.choose(project);
-            }
-        }
-        // The kind of work chosen, in words: the icons alone do not say.
-        ui.add_space(theme.space(Space::P4));
-        label(ui, &new.project.label(), theme);
-    });
+    let names: Vec<String> = Project::ALL.iter().map(|project| project.tab()).collect();
+    let tabs: Vec<Tab<'_>> = Project::ALL
+        .iter()
+        .zip(&names)
+        .map(|(project, name)| Tab::new(("sue-paint-new-project", project.key()), name))
+        .collect();
+    let chosen = Project::ALL
+        .iter()
+        .position(|project| *project == new.project)
+        .unwrap_or(0);
+    let label = bare(tr!("project"));
+    let strip = tab_strip("sue-paint-new-project", &tabs, chosen)
+        .label(&label)
+        .show(ui, theme);
+    if let Some(picked) = strip.chosen
+        && let Some(project) = Project::ALL.get(picked)
+    {
+        new.choose(*project);
+    }
 }
 
-/// The New dialog's body, laid out as Clip Studio Paint's: the Project
-/// row, the file name and preset, the Canvas, then the project's own
-/// settings and Record timelapse at the bottom. OK, Cancel and Register
+/// The New dialog's body: the kinds of work as tabs, then one form in
+/// the order File name, Preset, Width, Height, Resolution, Basic
+/// expression color and Paper color, a comic's or an animation's own
+/// settings in a column beside it, and under More the rest (an animated
+/// illustration, the template, Record timelapse). OK, Cancel and Register
 /// preset are in the footer.
 pub(super) fn new_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) -> Outcome {
+    project_row(ui, new, theme);
+    ui.add_space(theme.space(Space::P8));
     let animation = new.project == Project::Animation;
-    form_grid(ui, "sue-paint-new-top", theme, |form| {
-        form.row(&bare(tr!("project")), |ui| project_row(ui, new, theme));
+    if animation || new.project.is_comic() {
+        // A comic's or an animation's own settings stand beside the
+        // canvas, so the dialog fits a small window without scrolling.
+        // The two forms stand a wide gap apart.
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P24);
+        ui.columns(2, |columns| {
+            let [left, right] = columns else {
+                return;
+            };
+            canvas_form(left, new, theme);
+            if animation {
+                timeline_ui(right, new, theme);
+            } else {
+                form_grid(right, "sue-paint-new-comic", theme, |form| {
+                    comic_ui(form, new, theme);
+                });
+            }
+        });
+    } else {
+        canvas_form(ui, new, theme);
+    }
+    Outcome::Open
+}
+
+/// The main form: file name, preset, the canvas (an animation's output
+/// frame), its expression color and paper, and the size it takes.
+fn canvas_form(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
+    form_grid(ui, "sue-paint-new-canvas", theme, |form| {
         let name = bare(tr!("file-name"));
         form.row(&name, |ui| {
             let response = text_field("sue-paint-new-name", &mut new.name)
@@ -808,59 +843,46 @@ pub(super) fn new_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) -> Outcome
             tip(response, &name, "", theme);
         });
         form.row(&bare(tr!("preset")), |ui| preset_row(ui, new, theme));
-    });
-    if animation {
-        ui.columns(2, |columns| {
-            output_frame_ui(&mut columns[0], new, theme);
-            timeline_ui(&mut columns[1], new, theme);
-        });
-    } else if new.project.is_comic() {
-        // A comic's own settings stand beside its canvas, as an
-        // animation's timeline beside its frame: in one column they ran
-        // past the foot of a small window and had to be scrolled to.
-        ui.columns(2, |columns| {
-            form_grid(&mut columns[0], "sue-paint-new-canvas", theme, |form| {
-                canvas_ui(form, new, theme);
-                template_ui(form, new, theme);
-            });
-            form_grid(&mut columns[1], "sue-paint-new-comic", theme, |form| {
-                comic_ui(form, new, theme);
-            });
-        });
-    } else {
-        // One form for the canvas and the project's own settings, so
-        // their controls stand in one column.
-        form_grid(ui, "sue-paint-new-canvas", theme, |form| {
-            canvas_ui(form, new, theme);
-            moving_ui(form, new, theme);
-            template_ui(form, new, theme);
-        });
-    }
-    let [width, height] = new.canvas_size();
-    note(
-        ui,
-        &tr!(
+        canvas_ui(form, new, theme);
+        let [width, height] = new.canvas_size();
+        let size = tr!(
             "x-px-mb-per-layer",
             width = width,
             height = height,
             value = sue_lang::number(f64::from(width) * f64::from(height) * 4.0 / 1_048_576.0, 1)
-        ),
-        theme,
-    );
-    form_grid(ui, "sue-paint-new-timelapse", theme, |form| {
-        form.wide(|ui| {
-            let name = bare(tr!("record-timelapse"));
-            check(
-                ui,
-                "sue-paint-new-timelapse",
-                &mut new.timelapse,
-                &name,
-                "",
-                theme,
-            );
-        });
+        );
+        form.wide(|ui| note(ui, &size, theme));
+        if new.project == Project::Animation {
+            blank_space_ui(form, new, theme);
+        }
+        more_rows(form, new, theme);
     });
-    Outcome::Open
+}
+
+/// More, folded by default: an illustration that moves, the template and
+/// Record timelapse.
+fn more_rows(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
+    form.disclosure(&tr!("new-more"), &mut new.more);
+    if !new.more {
+        return;
+    }
+    if matches!(new.project, Project::Illustration | Project::Webtoon) {
+        moving_ui(form, new, theme);
+    }
+    if new.project != Project::Animation {
+        template_ui(form, new, theme);
+    }
+    form.wide(|ui| {
+        let name = bare(tr!("record-timelapse"));
+        check(
+            ui,
+            "sue-paint-new-timelapse",
+            &mut new.timelapse,
+            &name,
+            "",
+            theme,
+        );
+    });
 }
 
 /// The Preset list (with the animation presets when making an
@@ -885,9 +907,16 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
         .as_ref()
         .and_then(|shown| names.iter().position(|name| name == shown))
         .unwrap_or(0);
+    // The list takes the row but for Delete and the unit beside it.
+    let density = Density::of(ui);
+    let gap = ui.spacing().item_spacing.x;
+    let unit_width = density.number_box();
+    let list_width = (ui.available_width() - density.icon_button() - unit_width - gap * 2.0)
+        .max(density.number_box());
     let name = bare(tr!("preset"));
     let response = dropdown("sue-paint-preset", &mut chosen, &names)
         .label(&name)
+        .width(list_width)
         .show(ui, theme);
     if tip(response, &name, "", theme).changed() {
         if chosen == 0 {
@@ -923,6 +952,7 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
     let name = bare(tr!("unit"));
     let response = dropdown("sue-paint-unit", &mut unit, &units)
         .label(&name)
+        .width(unit_width)
         .show(ui, theme);
     if tip(response, &name, "", theme).changed() {
         new.unit = Unit::ALL[unit];
@@ -932,7 +962,6 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
 /// The Canvas group of a picture or a comic: width and height with the
 /// paper sizes, resolution, expression color, paper color.
 fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
-    form.section(&tr!("canvas"));
     size_rows(form, new, theme);
     let name = bare(tr!("basic-expression-color"));
     form.row(&name, |ui| {
@@ -990,9 +1019,9 @@ fn canvas_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
             );
         });
     }
-    form.wide(|ui| {
-        let name = tr!("paper-color");
-        check(ui, "sue-paint-new-paper", &mut new.paper, &name, "", theme);
+    let name = bare(tr!("paper-color"));
+    form.row(&name, |ui| {
+        bare_check(ui, "sue-paint-new-paper", &mut new.paper, &name, theme);
         ui.add_enabled_ui(new.paper, |ui| {
             let [r, g, b] = new.paper_color;
             let mut rgba = [r, g, b, 255];
@@ -1320,118 +1349,121 @@ pub(crate) fn playback_line(frames: u32, fps: u32) -> String {
     )
 }
 
-/// An animation's left column: the output frame with its preview, the
-/// title-safe area, the overflow frame and the blank space.
-fn output_frame_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
-    form_grid(ui, "sue-paint-new-output", theme, |form| {
-        form.section(&tr!("size-of-output-frame"));
-        size_rows(form, new, theme);
-        form.wide(|ui| preview(ui, new, theme));
-        form.wide(|ui| {
-            let name = tr!("title-safe-area");
-            let help = tr!("title-safe-area-hint");
-            check(
-                ui,
-                "sue-paint-new-title-safe",
-                &mut new.title_safe,
-                &name,
-                &help,
-                theme,
-            );
-        });
-        form.wide(|ui| {
-            let name = tr!("overflow-frame");
-            let help = tr!("overflow-frame-hint");
-            let mut on = new.overflow.is_some();
-            if check(ui, "sue-paint-new-overflow", &mut on, &name, &help, theme) {
-                new.overflow = on.then(|| {
-                    let [width, height] = new.canvas_size();
-                    ([width, height], 4)
-                });
-            }
-        });
-        if let Some((size, anchor)) = &mut new.overflow {
-            let px = tr!("px");
-            for (index, name) in [tr!("overflow-width"), tr!("overflow-height")]
-                .into_iter()
-                .enumerate()
-            {
-                form.row(&name, |ui| {
-                    count_field(
-                        ui,
-                        &format!("sue-paint-new-overflow-{index}"),
-                        &mut size[index],
-                        1..=doc::MAX_SIDE,
-                        &px,
-                        &name,
-                        theme,
-                    );
-                });
-            }
-            form.row(&bare(tr!("reference-point")), |ui| {
-                anchor_ui(ui, "sue-paint-new-overflow-anchor", anchor, theme);
+/// An animation's output frame: its preview, the title-safe area and
+/// the overflow frame.
+fn output_frame_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
+    form.section(&tr!("size-of-output-frame"));
+    form.wide(|ui| preview(ui, new, theme));
+    form.wide(|ui| {
+        let name = tr!("title-safe-area");
+        let help = tr!("title-safe-area-hint");
+        check(
+            ui,
+            "sue-paint-new-title-safe",
+            &mut new.title_safe,
+            &name,
+            &help,
+            theme,
+        );
+    });
+    form.wide(|ui| {
+        let name = tr!("overflow-frame");
+        let help = tr!("overflow-frame-hint");
+        let mut on = new.overflow.is_some();
+        if check(ui, "sue-paint-new-overflow", &mut on, &name, &help, theme) {
+            new.overflow = on.then(|| {
+                let [width, height] = new.canvas_size();
+                ([width, height], 4)
             });
-            // The output frame moved from the reference point, as Clip
-            // Studio Paint's Offset X and Offset Y.
-            let side = i64::from(doc::MAX_SIDE);
-            for (index, name) in [tr!("offset-x"), tr!("offset-y")].into_iter().enumerate() {
-                form.row(&name, |ui| {
-                    let mut typed = f64::from(new.overflow_offset[index]);
-                    let reads = Reads {
-                        range: -(side as f64)..=side as f64,
-                        decimals: 0,
-                        suffix: &px,
-                    };
-                    let salt = format!("sue-paint-new-overflow-offset-{index}");
-                    if number(ui, &salt, &mut typed, &reads, &name, theme) {
-                        new.overflow_offset[index] = typed.round() as i32;
-                    }
-                });
-            }
-            // The output frame fits inside the overflow frame.
-            size[0] = size[0].max(new.width);
-            size[1] = size[1].max(new.height);
-        } else {
-            form.section(&tr!("blank-space"));
-            let px = tr!("px");
-            // Two to a row (top with bottom, left with right): four rows
-            // of their own pushed Record timelapse out of a small
-            // window.
-            let names = [
-                tr!("blank-top"),
-                tr!("blank-bottom"),
-                tr!("blank-left"),
-                tr!("blank-right"),
-            ];
-            for pair in [[0_usize, 1], [2, 3]] {
-                form.row(&names[pair[0]], |ui| {
-                    for index in pair {
-                        if index == pair[1] {
-                            label(ui, &names[index], theme);
-                        }
-                        if count_field(
-                            ui,
-                            &format!("sue-paint-new-blank-{index}"),
-                            &mut new.blank[index],
-                            0..=doc::MAX_SIDE,
-                            &px,
-                            &names[index],
-                            theme,
-                        ) {
-                            new.preset = None;
-                        }
-                    }
-                });
-            }
         }
     });
+    if let Some((size, anchor)) = &mut new.overflow {
+        let px = tr!("px");
+        for (index, name) in [tr!("overflow-width"), tr!("overflow-height")]
+            .into_iter()
+            .enumerate()
+        {
+            form.row(&name, |ui| {
+                count_field(
+                    ui,
+                    &format!("sue-paint-new-overflow-{index}"),
+                    &mut size[index],
+                    1..=doc::MAX_SIDE,
+                    &px,
+                    &name,
+                    theme,
+                );
+            });
+        }
+        form.row(&bare(tr!("reference-point")), |ui| {
+            anchor_ui(ui, "sue-paint-new-overflow-anchor", anchor, theme);
+        });
+        // The output frame moved from the reference point, as Clip
+        // Studio Paint's Offset X and Offset Y.
+        let side = i64::from(doc::MAX_SIDE);
+        for (index, name) in [tr!("offset-x"), tr!("offset-y")].into_iter().enumerate() {
+            form.row(&name, |ui| {
+                let mut typed = f64::from(new.overflow_offset[index]);
+                let reads = Reads {
+                    range: -(side as f64)..=side as f64,
+                    decimals: 0,
+                    suffix: &px,
+                };
+                let salt = format!("sue-paint-new-overflow-offset-{index}");
+                if number(ui, &salt, &mut typed, &reads, &name, theme) {
+                    new.overflow_offset[index] = typed.round() as i32;
+                }
+            });
+        }
+        // The output frame fits inside the overflow frame.
+        size[0] = size[0].max(new.width);
+        size[1] = size[1].max(new.height);
+    }
+}
+
+/// An animation's blank space round the output frame (none while the
+/// overflow frame is on), as rows of the main form.
+fn blank_space_ui(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
+    if new.overflow.is_none() {
+        form.section(&tr!("blank-space"));
+        let px = tr!("px");
+        // Two to a row (top with bottom, left with right): four rows
+        // of their own pushed Record timelapse out of a small
+        // window.
+        let names = [
+            tr!("blank-top"),
+            tr!("blank-bottom"),
+            tr!("blank-left"),
+            tr!("blank-right"),
+        ];
+        for pair in [[0_usize, 1], [2, 3]] {
+            form.row(&names[pair[0]], |ui| {
+                for index in pair {
+                    if index == pair[1] {
+                        label(ui, &names[index], theme);
+                    }
+                    if count_field(
+                        ui,
+                        &format!("sue-paint-new-blank-{index}"),
+                        &mut new.blank[index],
+                        0..=doc::MAX_SIDE,
+                        &px,
+                        &names[index],
+                        theme,
+                    ) {
+                        new.preset = None;
+                    }
+                }
+            });
+        }
+    }
 }
 
 /// A small picture of the canvas: the paper, and in an animation the
 /// output frame inside the blank space or the overflow frame.
 fn preview(ui: &mut Ui, new: &NewDialog, theme: &Theme) {
     let [width, height] = new.canvas_size();
-    let room = theme.space(Space::P48) * 3.0;
+    let room = theme.space(Space::P48) * 2.0;
     let aspect = width.max(1) as f32 / height.max(1) as f32;
     let shape = if aspect >= 1.0 {
         egui::Vec2::new(room, room / aspect)
@@ -1510,6 +1542,15 @@ const TITLE_SAFE: f32 = 0.8;
 /// playback time, scene, shot and division line.
 fn timeline_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
     form_grid(ui, "sue-paint-new-timeline", theme, |form| {
+        timeline_rows(form, new, theme);
+        output_frame_ui(form, new, theme);
+    });
+}
+
+/// The timeline's name, frame rate, playback time, scene, shot and
+/// division line, as rows of `form`.
+fn timeline_rows(form: &mut FormGrid<'_, '_>, new: &mut NewDialog, theme: &Theme) {
+    {
         form.section(&tr!("timeline"));
         let name = tr!("timeline-name");
         form.row(&name, |ui| {
@@ -1532,7 +1573,7 @@ fn timeline_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
                 count_field(ui, salt, value, 1..=9999, "", &name, theme);
             });
         }
-    });
+    }
 }
 
 impl SuePaint {

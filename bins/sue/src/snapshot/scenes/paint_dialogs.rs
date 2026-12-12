@@ -100,7 +100,7 @@ pub(super) fn families(tour: &mut Tour<'_>) -> Result<(), String> {
     click_named(tour, "Animation")?;
     tour.shoot("11p8a-sue-paint-new-animation")?;
     click_named(tour, "Comic")?;
-    click_named(tour, "Show all comic settings")?;
+    click_named(tour, "Full comic")?;
     click(tour, "Monochrome")?;
     tour.shoot("11p8b-sue-paint-new-comic")?;
     for (command, name) in [

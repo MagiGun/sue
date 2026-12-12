@@ -3531,6 +3531,7 @@ fn t50_45_canvas_presets_keep_every_field() {
     let mut driver = open("presets");
     press(&mut driver, Key::N, Modifiers::COMMAND);
     driver.settle(6);
+    driver.click_text("More");
     assert_eq!(ticked(&mut driver, "Record timelapse"), Some(false));
     driver.click_text("Record timelapse");
     driver.click_text("Register preset");
@@ -3543,6 +3544,7 @@ fn t50_45_canvas_presets_keep_every_field() {
     driver.click_text("Cancel");
     press(&mut driver, Key::N, Modifiers::COMMAND);
     driver.settle(6);
+    driver.click_text("More");
     assert_eq!(ticked(&mut driver, "Record timelapse"), Some(false));
     click_widget(&mut driver, "Preset");
     driver.click_text(&name);

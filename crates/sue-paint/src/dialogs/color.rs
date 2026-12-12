@@ -487,7 +487,7 @@ impl SuePaint {
         // the view (not of the endless scrolled content) is what fits.
         let view = ui.clip_rect();
         let room = vec2(
-            view.right() - ui.cursor().left(),
+            (view.right() - ui.cursor().left()).min(ui.available_width()),
             view.bottom() - ui.cursor().top(),
         );
         let buttons = density.control_height() * BUTTON_ROWS + gap;

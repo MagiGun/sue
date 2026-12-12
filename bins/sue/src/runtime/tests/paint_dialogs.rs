@@ -326,7 +326,7 @@ fn new_comic_with_every_setting_in_monochrome() {
         assert!(driver.rect_of(text).is_some(), "{text} is shown");
     }
     assert!(driver.rect_of("Author").is_none(), "a plain comic hides it");
-    click_named(&mut driver, "Show all comic settings");
+    click_named(&mut driver, "Full comic");
     for text in ["Story information", "Author", "First page number"] {
         assert!(driver.rect_of(text).is_some(), "{text} is shown");
     }
@@ -369,6 +369,7 @@ fn new_moving_illustration_gets_a_timeline() {
     // TRV-10: Create moving illustration.
     let mut driver = PaintDriver::new("paint-dialogs-new-moving");
     open_new(&mut driver);
+    driver.click_text("More");
     click_named(&mut driver, "Create animated illustration");
     assert!(driver.rect_of("Frame rate").is_some(), "{:?}", driver.texts);
     driver.click_text("OK");

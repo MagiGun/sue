@@ -1709,6 +1709,7 @@ fn pa_0044_create_moving_illustration_gives_the_picture_a_timeline() {
     let mut paint = PaintDriver::new("tpr-moving");
     paint.step(vec![key(egui::Key::N, egui::Modifiers::COMMAND)]);
     paint.settle(4);
+    paint.click_text("More");
     paint.click_text("Create animated illustration");
     paint.settle(2);
     press(&mut paint, egui::Key::Enter);

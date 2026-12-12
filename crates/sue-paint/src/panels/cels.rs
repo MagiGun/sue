@@ -106,6 +106,19 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        // A palette: Compact rows and controls.
+        sue_wm::ui::Density::Compact.scope(ui, |ui| {
+            self.cels_tab_body(ui, body, cx, theme);
+        });
+    }
+
+    fn cels_tab_body(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
         let cel = self.editing_cel(&cx.world.arena);
         let has = cel.is_some();
         let registered = cel.zip(self.layer()).is_some_and(|(cel, layer)| {

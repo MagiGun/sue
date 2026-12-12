@@ -4,7 +4,7 @@
 use egui::Ui;
 use sue_core::EntityId;
 use sue_wm::Theme;
-use sue_wm::ui::{self, TextRole, Tip};
+use sue_wm::ui::{self, Tip};
 
 use super::Outcome;
 
@@ -36,33 +36,28 @@ pub(super) fn colorize_ui(ui: &mut Ui, dialog: &mut ColorizeDialog, theme: &Them
         .iter()
         .map(|(_, name)| name.as_str())
         .collect();
-    let label = tr!("colorize-line-art");
-    ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(&label)
-                .font(theme.text_font(TextRole::Body))
-                .color(theme.text),
-        );
-        let response = ui::dropdown("sue-paint-colorize-lines", &mut dialog.lines, &names)
-            .label(&label)
-            .show(ui, theme);
-        ui::tooltip(response, &Tip::new(&label), theme);
+    let label = super::bare(tr!("colorize-line-art"));
+    ui::form_grid(ui, "sue-paint-colorize", theme, |form| {
+        form.row(&label, |ui| {
+            let response = ui::dropdown("sue-paint-colorize-lines", &mut dialog.lines, &names)
+                .label(&label)
+                .show(ui, theme);
+            ui::tooltip(response, &Tip::new(&label), theme);
+        });
+        let name = super::bare(tr!("colorize-blur-strength"));
+        form.row(&name, |ui| {
+            let mut blur = f64::from(dialog.blur);
+            let response = ui::slider("sue-paint-colorize-blur", &mut blur, 0.0..=20.0)
+                .name(&name)
+                .decimals(1)
+                .show(ui, theme);
+            if response.changed() {
+                dialog.blur = blur as f32;
+            }
+            ui::tooltip(response, &Tip::new(&name), theme);
+        });
+        form.wide(|ui| super::note(ui, &tr!("colorize-hint-note"), theme));
     });
-    let mut blur = f64::from(dialog.blur);
-    let name = tr!("colorize-blur-strength");
-    let response = ui::slider("sue-paint-colorize-blur", &mut blur, 0.0..=20.0)
-        .label(&name)
-        .decimals(1)
-        .show(ui, theme);
-    if response.changed() {
-        dialog.blur = blur as f32;
-    }
-    ui::tooltip(response, &Tip::new(&name), theme);
-    ui.label(
-        egui::RichText::new(tr!("colorize-hint-note"))
-            .font(theme.text_font(TextRole::Caption))
-            .color(theme.text_muted()),
-    );
     crate::dialogs::button_row(ui, |ui| {
         let cancel = tr!("cancel");
         let response = ui::button("sue-paint-colorize-cancel", &cancel).show(ui, theme);

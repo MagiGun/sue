@@ -42,6 +42,7 @@ mod paint_layers;
 mod paint_modifiers;
 mod paint_palettes;
 mod paint_polish;
+mod paint_redesign_b;
 mod paint_saving;
 mod paint_start;
 mod paint_timeline;
@@ -115,6 +116,18 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
                 sue_paint::sample_picture(cx, 1600, 1200)
             });
         return paint_palettes::scenes(tour, &only);
+    }
+    // `SUE_SNAPSHOT_ONLY=dialogs` runs Sue Paint's dialogs and the
+    // palettes of the redesign's part B alone (`dialogs-1920x1080@100`
+    // one size), on a sample canvas.
+    if let Ok(only) = std::env::var("SUE_SNAPSHOT_ONLY")
+        && only.starts_with("dialogs")
+    {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return paint_redesign_b::sizes(tour, &only);
     }
     // `SUE_SNAPSHOT_ONLY=figures` runs the 3D drawing figures' scenes
     // alone, on a sample canvas.

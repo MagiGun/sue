@@ -10,7 +10,7 @@ use egui::{Rect, Ui, pos2};
 use sue_core::{Arena, EntityId, Value};
 use sue_model::class;
 use sue_wm::Theme;
-use sue_wm::ui::tokens::{Density, Space};
+use sue_wm::ui::tokens::Density;
 
 use crate::doc;
 
@@ -112,17 +112,19 @@ impl crate::studio::SuePaint {
             return 0.0;
         };
         let density = Density::Compact;
-        let gap = theme.space(Space::P4);
+        let gap = density.gap();
+        let edge = density.padding();
         let height = density.control_height();
         let kinds = kind_names();
-        let split = area.left() + area.width() * 0.55;
+        // The words and the kind share the row, each flexible.
+        let split = (area.left() + area.right()) / 2.0;
         let words = Rect::from_min_max(
-            pos2(area.left() + gap, area.top() + gap),
-            pos2(split - gap, area.top() + gap + height),
+            pos2(area.left() + edge, area.top() + gap),
+            pos2(split - gap / 2.0, area.top() + gap + height),
         );
         let kind = Rect::from_min_max(
-            pos2(split, area.top() + gap),
-            pos2(area.right() - gap, area.top() + gap + height),
+            pos2(split + gap / 2.0, area.top() + gap),
+            pos2(area.right() - edge, area.top() + gap + height),
         );
         density.scope(ui, |ui| {
             let hint = tr!("search-layer-hint");

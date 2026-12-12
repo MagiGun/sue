@@ -4,7 +4,9 @@
 use egui::{RichText, Ui};
 use sue_wm::{AppletContext, Theme};
 
-use super::{Outcome, label, ok_cancel};
+use sue_wm::ui::{Space, form_grid, text_field};
+
+use super::{Outcome, bare, note};
 use crate::studio::SuePaint;
 
 /// What the pen and mouse do, for the Keyboard Shortcuts dialog under
@@ -33,28 +35,25 @@ pub(crate) const GESTURES: [(&str, &str); 13] = [
 
 /// Register Workspace: its name.
 pub(super) fn workspace_ui(ui: &mut Ui, name: &mut String, theme: &Theme) -> Outcome {
-    let mut outcome = Outcome::Open;
-    let entered = ui
-        .horizontal(|ui| {
-            label(ui, &tr!("name"), theme);
-            let field = ui.text_edit_singleline(name);
+    let mut entered = false;
+    form_grid(ui, "sue-paint-workspace", theme, |form| {
+        let label = bare(tr!("name"));
+        form.row(&label, |ui| {
+            let field = text_field("sue-paint-workspace-name", name)
+                .label(&label)
+                .show(ui, theme);
             // The name takes the keys from the start, as a person types it.
             if !field.has_focus() && ui.memory(|memory| memory.focused().is_none()) {
                 field.request_focus();
             }
             // Enter in the field is OK (the field gives up the keyboard as
             // it takes the key, so either may be seen this frame).
-            (field.lost_focus() || field.has_focus())
-                && ui.input(|input| input.key_pressed(egui::Key::Enter))
-        })
-        .inner;
-    ui.label(
-        RichText::new(tr!("workspace-keeps"))
-            .size(theme.small_size)
-            .color(theme.muted),
-    );
-    ok_cancel(ui, &mut outcome);
-    if entered { Outcome::Ok } else { outcome }
+            entered = (field.lost_focus() || field.has_focus())
+                && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        });
+        form.wide(|ui| note(ui, &tr!("workspace-keeps"), theme));
+    });
+    if entered { Outcome::Ok } else { Outcome::Open }
 }
 
 /// Keyboard Shortcuts: the keys set now and the pen and mouse gestures.
@@ -83,7 +82,7 @@ pub(super) fn shortcuts_ui(
         .max_height(size.y - 90.0)
         .show(ui, |ui| {
             sue_wm::shortcuts::grid_ui(ui, "sue-paint-keys", &keys, theme);
-            ui.add_space(12.0);
+            ui.add_space(theme.space(Space::P12));
             ui.label(
                 RichText::new(tr!("with-the-pen-and-mouse"))
                     .color(theme.text)
@@ -122,12 +121,18 @@ impl SuePaint {
         let mut outcome = Outcome::Open;
         let mut chosen = None;
         let mut gone = None;
+        let name = bare(tr!("name"));
         egui::ScrollArea::vertical()
-            .max_height(220.0)
+            .max_height(theme.space(Space::P48) * 5.0)
             .show(ui, |ui| {
                 for (index, space) in self.workspaces.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut space.name);
+                        let salt = ("sue-paint-workspace-row", index);
+                        let buttons = ui.available_width() / 3.0;
+                        text_field(salt, &mut space.name)
+                            .label(&name)
+                            .width(ui.available_width() - buttons)
+                            .show(ui, theme);
                         if ui.button(tr!("use")).clicked() {
                             chosen = Some(index);
                         }
@@ -137,10 +142,10 @@ impl SuePaint {
                     });
                 }
                 if self.workspaces.is_empty() {
-                    ui.label(
-                        RichText::new(tr!("no-workspaces-yet-window-workspace-register"))
-                            .size(theme.small_size)
-                            .color(theme.muted),
+                    note(
+                        ui,
+                        &tr!("no-workspaces-yet-window-workspace-register"),
+                        theme,
                     );
                 }
             });
@@ -150,10 +155,12 @@ impl SuePaint {
         if let Some(index) = gone {
             self.workspaces.remove(index);
         }
-        ui.add_space(8.0);
-        if ui.button(tr!("close")).clicked() {
-            outcome = Outcome::Ok;
-        }
+        ui.add_space(theme.space(Space::P16));
+        super::button_row(ui, |ui| {
+            if ui.button(tr!("close")).clicked() {
+                outcome = Outcome::Ok;
+            }
+        });
         outcome
     }
 

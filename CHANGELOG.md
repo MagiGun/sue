@@ -46,6 +46,17 @@ follow [Semantic Versioning](https://semver.org/).
   one column, controls and values in the next, nothing clipped.
 - Canvas tabs and the view bar under the canvas are 28 points high.
 
+- Sue Paint's New dialog: the kinds of work are named tabs, the fields
+  run File name, Preset, Width, Height, Resolution, Basic expression
+  color, Paper color, and an animated illustration, the template and
+  Record timelapse fold under More.
+- Sue Paint's dialogs line their labels up in one column, drop the
+  colons after them and are back to their former widths.
+- Layer palette rows are 40 high with a square thumbnail, the name over
+  "100 % Normal"; a paper layer says "Paper" once.
+- The Timeline, History, Auto Action, Animation Cels and Material
+  palettes use the compact rows; the Timeline's names are in the body
+  size and its scroll bars are square.
 - With no canvas open, the canvas area says the keys: "Ctrl+N new,
   Ctrl+O open, or drop a picture here".
 - The New dialog opens with the last canvas you made (its kind, size,

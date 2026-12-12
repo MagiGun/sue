@@ -1505,6 +1505,12 @@ impl<'a> Sheet<'a> {
     }
 }
 
+/// A form's label as it is shown: without the colon some labels end
+/// with (the column says what is a label).
+fn bare_label(label: &str) -> &str {
+    label.trim_end_matches([':', '\u{FF1A}', ' '])
+}
+
 /// One row of a form: `label` in a column `label_width` wide, then the
 /// control `add` draws, on one line and level with each other. The
 /// response is the label's, for
@@ -1516,6 +1522,7 @@ pub fn form_row<R>(
     theme: &Theme,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
+    let label = bare_label(label);
     let height = Density::of(ui).control_height();
     let font = theme.text_font(TextRole::Body);
     let font_size = font.size;
@@ -1560,6 +1567,7 @@ impl FormGrid<'_, '_> {
     /// A row: `label`, then the control `add` draws. The response is the
     /// label's.
     pub fn row<R>(&mut self, label: &str, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+        let label = bare_label(label);
         let theme = self.theme;
         let font = theme.text_font(TextRole::Body);
         let natural = self
@@ -1628,6 +1636,57 @@ impl FormGrid<'_, '_> {
         }
     }
 
+    /// A heading that folds the rows after it away: a chevron and
+    /// `title`, with a hairline to its right. A click (or Space and
+    /// Enter while it holds the focus) flips `open`; the caller draws the
+    /// rows only while it is open. Returns whether it flipped.
+    pub fn disclosure(&mut self, title: &str, open: &mut bool) -> bool {
+        let theme = self.theme;
+        let ui = &mut *self.ui;
+        let density = Density::of(ui);
+        let font = theme.text_font(TextRole::BodyStrong);
+        let text = ui
+            .painter()
+            .layout_no_wrap(title.to_owned(), font.clone(), theme.text);
+        let icon = density.icon();
+        let gap = theme.space(Space::P4);
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), density.control_height()),
+            Sense::click(),
+        );
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, *open, title));
+        let hot = response.hovered() || response.has_focus();
+        let color = if hot { theme.text } else { theme.text_muted() };
+        let chevron = Rect::from_min_size(
+            pos2(rect.left(), rect.center().y - icon / 2.0),
+            vec2(icon, icon),
+        );
+        crate::icons::paint(
+            ui.painter(),
+            super::snap_rect(chevron),
+            if *open {
+                crate::icons::Icon::ChevronDown
+            } else {
+                crate::icons::Icon::ChevronRight
+            },
+            color,
+        );
+        let left = chevron.right() + gap;
+        let top = super::cap_centered_top(rect.center().y, font.size);
+        let line = left + text.size().x + theme.space(Space::P8);
+        ui.painter().galley(pos2(left, top), text, theme.text);
+        if line < rect.right() {
+            ui.painter()
+                .hline(line..=rect.right(), rect.center().y, theme.hairline());
+        }
+        focus_ring(ui, &response, theme.radius(Radius::Md), theme);
+        let flipped = response.clicked();
+        if flipped {
+            *open = !*open;
+        }
+        flipped
+    }
+
     /// The `Ui` the rows are drawn in, for anything that spans both
     /// columns.
     pub fn ui(&mut self) -> &mut Ui {
@@ -1655,7 +1714,9 @@ pub fn form_grid<R>(
         .unwrap_or(0.0)
         .min(super::FORM_LABEL_MAX_WIDTH)
         .min(room * 0.45);
-    let control_room = theme.space(Space::P48) * 4.0;
+    // A control needs 160 points beside its label: a number box and
+    // its unit, or a short dropdown.
+    let control_room = theme.space(Space::P8) * 20.0;
     let stacked = known.is_some_and(|_| room - label_width - theme.label_gap() < control_room);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = theme.form_row_gap();

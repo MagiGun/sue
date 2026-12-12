@@ -122,9 +122,10 @@ pub(super) fn modifiers_ui(ui: &mut Ui, dialog: &mut ModifiersDialog, theme: &Th
     }
     let scope = dialog.scope();
     let map = &mut dialog.map;
-    // The rows take the room the dialog has, less its foot (Reset, the
-    // note about the file, OK and Cancel), so no gap is left under them.
-    let foot = theme.space(Space::P48) * 2.5;
+    // The rows take the room the dialog has, less its foot (Reset and
+    // the note about the file; OK and Cancel are the host's), so no gap
+    // is left under them.
+    let foot = theme.space(Space::P48) + theme.space(Space::P16);
     let rows_height = (ui.available_height() - foot).max(theme.space(Space::P48) * 3.0);
     egui::ScrollArea::vertical()
         .id_salt("sue-paint-modifiers-rows")

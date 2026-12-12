@@ -11,7 +11,7 @@ use sue_model::BlendMode;
 use sue_wm::ui::{Radius, Space, Tip, dropdown, focus_ring, form_grid, radio, slider, text_field};
 use sue_wm::{AppletContext, Theme};
 
-use super::fill::{Reads, check, number};
+use super::fill::{Reads, bare_check, check, number};
 use super::{Outcome, bare, note, row_height, tip};
 use crate::doc::{self, Edit};
 use crate::studio::SuePaint;
@@ -675,12 +675,11 @@ pub(super) fn canvas_properties_ui(
         if props.paper.is_some() {
             form.row(&tr!("paper-2"), |ui| {
                 let name = tr!("paper-2");
-                check(
+                bare_check(
                     ui,
                     "sue-paint-canvas-paper",
                     &mut props.paper_shown,
                     &name,
-                    "",
                     theme,
                 );
                 let [r, g, b] = props.paper_color;

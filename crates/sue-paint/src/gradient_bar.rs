@@ -415,7 +415,7 @@ pub(crate) fn stop_ui(
 
 /// The room a slider's name takes, so the tracks line up.
 fn label_room(theme: &Theme) -> f32 {
-    theme.space(Space::P48) * 3.0
+    theme.space(Space::P8) * 15.0
 }
 
 /// A slider for `value` with its name before it and in its tooltip.

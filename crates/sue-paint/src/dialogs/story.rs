@@ -96,11 +96,7 @@ fn either(ui: &mut Ui, salt: &str, options: [String; 2], on: &mut bool, theme: &
 
 /// A line of help under a form.
 fn note(ui: &mut Ui, text: &str, theme: &Theme) {
-    ui.label(
-        RichText::new(text)
-            .size(theme.small_size)
-            .color(theme.text_muted()),
-    );
+    super::note(ui, text, theme);
 }
 
 /// Change Page Settings.
@@ -215,7 +211,7 @@ pub(super) fn story_editor_ui(
 ) -> Outcome {
     let mut outcome = Outcome::Open;
     // Room under the pages for OK and Cancel.
-    let footer = theme.space(sue_wm::ui::Space::P48) * 2.0;
+    let footer = theme.space(sue_wm::ui::Space::P8) * 10.0;
     egui::ScrollArea::vertical()
         .max_height(size.y - footer)
         .show(ui, |ui| {

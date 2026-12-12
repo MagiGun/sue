@@ -205,12 +205,12 @@ fn a_new_comic_opens_draws_saves_and_reopens() {
 
 #[test]
 fn a_new_comic_with_all_settings_opens_draws_saves_and_reopens() {
-    new_work_round_trip("p81-bugs-comic-all", "Show all comic settings", |_| {});
+    new_work_round_trip("p81-bugs-comic-all", "Full comic", |_| {});
 }
 
 #[test]
 fn a_new_fanzine_opens_draws_saves_and_reopens() {
-    new_work_round_trip("p81-bugs-fanzine", "Printing of fanzine", |_| {});
+    new_work_round_trip("p81-bugs-fanzine", "Fanzine", |_| {});
 }
 
 #[test]
@@ -221,6 +221,7 @@ fn a_new_illustration_opens_draws_saves_and_reopens() {
 #[test]
 fn a_new_moving_illustration_opens_draws_saves_and_reopens() {
     new_work_round_trip("p81-bugs-moving", "Illustration", |driver| {
+        driver.click_text("More");
         click_named(driver, "Create animated illustration");
     });
 }
@@ -414,24 +415,12 @@ fn new_shows_all_it_holds_in_a_small_window() {
         look(&mut driver, size, Vec::new());
     }
     for (kind, last_rows) in [
-        ("Illustration", vec!["Template", "Record timelapse"]),
-        ("Webtoon", vec!["Template", "Record timelapse"]),
-        (
-            "Comic",
-            vec!["Inner border", "Template", "Record timelapse"],
-        ),
-        (
-            "Printing of fanzine",
-            vec!["Inner border", "Template", "Record timelapse"],
-        ),
-        (
-            "Show all comic settings",
-            vec!["First page number", "Template", "Record timelapse"],
-        ),
-        (
-            "Animation",
-            vec!["Division line", "Left", "Right", "Record timelapse"],
-        ),
+        ("Illustration", vec!["More"]),
+        ("Webtoon", vec!["More"]),
+        ("Comic", vec!["Inner border", "More"]),
+        ("Fanzine", vec!["Inner border", "More"]),
+        ("Full comic", vec!["First page number", "More"]),
+        ("Animation", vec!["Division line", "Left", "Right", "More"]),
     ] {
         let seen = look(&mut driver, size, Vec::new());
         let at = seen

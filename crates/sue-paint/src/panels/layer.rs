@@ -146,6 +146,8 @@ struct Metrics {
     folder: f32,
     button: f32,
     icon: f32,
+    /// The cell of the eye and of the pen or pick box.
+    cell: f32,
     row: f32,
     indent: f32,
     thumb: egui::Vec2,
@@ -153,20 +155,22 @@ struct Metrics {
 
 impl Metrics {
     fn of(theme: &Theme) -> Self {
+        // A row of 40: the eye and the mark in cells of 24, a square
+        // thumbnail of 32 with 4 above and below, a name and a caption.
         let density = Density::Compact;
-        let row = density.row() * 2.0;
         let pad = theme.space(Space::P4);
-        let high = row - pad * 2.0;
+        let thumb = theme.space(Space::P32);
         Self {
             gap: theme.space(Space::P2),
             pad,
             wide: theme.space(Space::P8),
-            folder: density.icon() * 2.0,
+            folder: thumb,
             button: density.icon_button(),
             icon: density.icon(),
-            row,
+            cell: density.icon_button(),
+            row: thumb + pad * 2.0,
             indent: theme.space(Space::P12),
-            thumb: egui::Vec2::new(high * 4.0 / 3.0, high),
+            thumb: egui::Vec2::splat(thumb),
         }
     }
 }
@@ -331,24 +335,25 @@ impl SuePaint {
         let metrics = Metrics::of(theme);
         let step = metrics.button + metrics.gap;
         let mut clicked = None;
-        let (mut x, mut y) = (body.left() + metrics.pad, top);
+        let edge = Density::Compact.padding();
+        let (mut x, mut y) = (body.left() + edge, top);
         let mut buttons = Vec::new();
         let mut targets = Vec::new();
         // How many buttons a line holds; a set that needs more than one
         // line is spread evenly over its lines (six and six, not ten and
         // two), so no line ends with a lone pair.
-        let room = body.width() - metrics.pad * 2.0;
+        let room = body.width() - edge * 2.0;
         let fits = (((room + metrics.gap) / step).floor() as usize).max(1);
         for (row, commands) in [&SWITCHES[..], &ACTIONS[..]].into_iter().enumerate() {
             if row > 0 {
-                x = body.left() + metrics.pad;
+                x = body.left() + edge;
                 y += step;
             }
             let lines = commands.len().div_ceil(fits);
             let per_line = commands.len().div_ceil(lines.max(1));
             for (index, command) in commands.iter().enumerate() {
                 if index > 0 && index % per_line == 0 {
-                    x = body.left() + metrics.pad;
+                    x = body.left() + edge;
                     y += step;
                 }
                 let rect = Rect::from_min_size(pos2(x, y), egui::Vec2::splat(metrics.button));
@@ -372,7 +377,7 @@ impl SuePaint {
         }
         self.layer_palette.drop_targets = targets;
         self.layer_palette.buttons = buttons;
-        (clicked, y + step)
+        (clicked, y + metrics.button + metrics.gap * 2.0)
     }
 
     /// The blend mode and opacity of the current layer, in `area`.
@@ -502,13 +507,14 @@ impl SuePaint {
         }
         let metrics = Metrics::of(theme);
         let control = Density::Compact.control_height();
+        let edge = Density::Compact.padding();
         let top = Rect::from_min_size(
-            body.min + egui::Vec2::splat(metrics.pad),
-            egui::Vec2::new(body.width() - metrics.pad * 2.0, control),
+            body.min + egui::Vec2::splat(edge),
+            egui::Vec2::new(body.width() - edge * 2.0, control),
         );
         self.blend_and_opacity(ui, top, current.as_ref(), cx, theme);
         let (clicked, below) =
-            self.palette_buttons(ui, body, top.bottom() + metrics.pad, cx, theme);
+            self.palette_buttons(ui, body, top.bottom() + metrics.gap * 2.0, cx, theme);
         let anchor = self
             .layer_palette
             .buttons
@@ -607,7 +613,7 @@ impl SuePaint {
             theme,
             |ui| {
                 let density = Density::Compact;
-                let width = theme.space(Space::P48) * 4.0;
+                let width = theme.space(Space::P8) * 20.0;
                 let options = std::iter::once(("none", None)).chain(
                     doc::PALETTE_COLORS
                         .iter()
@@ -953,7 +959,7 @@ impl SuePaint {
                     });
                     sue_wm::ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
                     let mid = full.center().y;
-                    let cell = metrics.icon + metrics.pad;
+                    let cell = metrics.cell;
                     // The palette color: the eye's and the box's cells
                     // tinted (only a label, the picture never shows it).
                     let tint = doc::palette_color(arena, info.id).map(|color| {
@@ -1140,10 +1146,10 @@ impl SuePaint {
                             },
                             theme.text,
                         );
-                        left = picture_rect.right() + metrics.pad;
+                        left = picture_rect.right() + metrics.wide;
                     } else {
                         self.layer_thumbnail(ui, thumb, info.id, info.revision, cx, theme);
-                        left = thumb.right() + metrics.pad;
+                        left = thumb.right() + metrics.wide;
                         // Ctrl+click on the thumbnail: Selection from Layer. It
                         // takes a click only with Ctrl held, so a plain click
                         // picks the row as anywhere else on it.
@@ -1234,7 +1240,7 @@ impl SuePaint {
                         if tooltip(mask_response, &Tip::new(&mask_name), theme).clicked() {
                             events.mask = Some(info.id);
                         }
-                        left = mask_rect.right() + metrics.pad;
+                        left = mask_rect.right() + metrics.wide;
                     }
                     let arena = &cx.world.arena;
                     // The marks at the right end: the lock, the badges of
@@ -1330,37 +1336,34 @@ impl SuePaint {
                         });
                         tooltip(told, &Tip::new(&name), theme);
                     }
-                    // Text: the mode and opacity over the name.
-                    let top_line = match info.kind {
-                        LayerKind::Paper => tr!("paper-2"),
-                        _ => format!(
+                    // Text: the name, and under it the opacity and mode in
+                    // the caption size; a paper layer has its name alone.
+                    let paper = info.kind == LayerKind::Paper;
+                    let width = (right - left).max(0.0);
+                    let text_clip =
+                        Rect::from_min_max(pos2(left, full.top()), pos2(right, full.bottom()));
+                    if !paper {
+                        let caption_line = format!(
                             "{} % {}",
                             sue_lang::number(f64::from(info.style.opacity) * 100.0, 0),
                             sue_lang::translate("model", info.style.blend.label())
-                        ),
-                    };
-                    let width = (right - left).max(0.0);
-                    let caption = theme.text_font(TextRole::Caption);
-                    painter
-                        .with_clip_rect(Rect::from_min_max(
-                            pos2(left, full.top()),
-                            pos2(right, full.bottom()),
-                        ))
-                        .text(
-                            pos2(left, mid - metrics.gap),
-                            Align2::LEFT_BOTTOM,
-                            top_line,
-                            caption,
+                        );
+                        painter.with_clip_rect(text_clip).text(
+                            pos2(left, mid),
+                            Align2::LEFT_TOP,
+                            caption_line,
+                            theme.text_font(TextRole::Caption),
                             muted,
                         );
+                    }
                     let renaming = self
                         .renaming
                         .as_ref()
                         .filter(|(id, _)| *id == info.id)
                         .map(|(_, name)| name.clone());
                     if let Some(mut name) = renaming {
-                        let field = Rect::from_min_size(
-                            pos2(left, mid),
+                        let field = Rect::from_center_size(
+                            pos2(left + width / 2.0, mid),
                             egui::Vec2::new(width, Density::Compact.control_height()),
                         );
                         let edit = sue_wm::ui::text_field(
@@ -1429,18 +1432,22 @@ impl SuePaint {
                             }
                             _ => info.name.clone(),
                         };
-                        painter
-                            .with_clip_rect(Rect::from_min_max(
-                                pos2(left, full.top()),
-                                pos2(right, full.bottom()),
-                            ))
-                            .text(
-                                pos2(left, mid + metrics.gap),
+                        let font = theme.text_font(TextRole::Body);
+                        let (at, align) = if paper {
+                            (
+                                pos2(left, sue_wm::ui::cap_centered_top(mid, font.size)),
                                 Align2::LEFT_TOP,
-                                name,
-                                theme.text_font(TextRole::Body),
-                                if visible { theme.text } else { muted },
-                            );
+                            )
+                        } else {
+                            (pos2(left, mid), Align2::LEFT_BOTTOM)
+                        };
+                        painter.with_clip_rect(text_clip).text(
+                            at,
+                            align,
+                            name,
+                            font,
+                            if visible { theme.text } else { muted },
+                        );
                     }
                     if info.style.clip {
                         // Clipped to the layer below: a line down the left

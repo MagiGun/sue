@@ -256,7 +256,7 @@ impl SuePaint {
         let holder = self.dialog_holder(dialog.target);
         // Wide enough for the longest of its buttons, Restore Default
         // Layout.
-        let middle = theme.space(Space::P48) * 5.0;
+        let middle = theme.space(Space::P8) * 25.0;
         let side = ((width - middle - gap * 2.0) / 2.0).max(middle);
         let height =
             (visible.bottom() - ui.cursor().min.y - Density::of(ui).control_height() * 3.0)
@@ -380,7 +380,7 @@ impl SuePaint {
             if let Some(set) = self.quick_access.set_mut() {
                 sue_wm::ui::text_field("sue-paint-quick-set-name", &mut set.name)
                     .label(&tr!("bar-set-name"))
-                    .width(theme.space(Space::P48) * 5.0)
+                    .width(theme.space(Space::P8) * 25.0)
                     .show(ui, theme);
             }
             if sue_wm::ui::button("sue-paint-quick-new", &tr!("new-set"))
