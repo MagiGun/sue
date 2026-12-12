@@ -286,23 +286,6 @@ pub(crate) struct AnimUi {
     pub key_clipboard: Vec<Vec<crate::anim::motion::CopiedKey>>,
 }
 
-/// The keys that run `command` now, as people read them (`Ctrl+K`), or
-/// nothing.
-pub(crate) fn command_keys(rice: &sue_rice::RiceSchema, command: &str) -> String {
-    let registry = crate::commands::registry();
-    let Some((entry, _)) = registry.find(command) else {
-        return String::new();
-    };
-    let chords = sue_wm::shortcuts::chords_among(
-        rice,
-        crate::studio::KEYS_SECTION,
-        command,
-        &entry.default_chords(),
-        &sue_wm::shortcuts::SparseKeys::read(rice, crate::studio::KEYS_SECTION),
-    );
-    chords.to_string()
-}
-
 impl SuePaint {
     /// The Timeline palette: its header, the bar of buttons, then the
     /// tracks.

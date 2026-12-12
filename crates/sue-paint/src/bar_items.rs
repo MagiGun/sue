@@ -686,6 +686,26 @@ pub(crate) fn quick_from(text: &str) -> Option<QuickAccess> {
 
 /// The key the menus show beside `command`, when a menu has it and shows
 /// one.
+/// The first key Shortcut Settings gives `command` of Sue Paint's
+/// registry (`Ctrl+N`); empty for none.
+pub(crate) fn registry_keys(rice: &sue_rice::RiceSchema, command: &str) -> String {
+    let registry = crate::commands::registry();
+    let Some((found, _)) = registry.find(command) else {
+        return String::new();
+    };
+    let section = registry.keys_section();
+    sue_wm::shortcuts::chords_among(
+        rice,
+        section,
+        command,
+        &found.default_chords(),
+        &sue_wm::shortcuts::SparseKeys::read(rice, section),
+    )
+    .first()
+    .map(|chord| chord.to_string())
+    .unwrap_or_default()
+}
+
 fn shortcut_in<'m>(menus: &'m [sue_wm::Menu], command: &str) -> Option<&'m str> {
     fn find<'m>(items: &'m [sue_wm::MenuItem], command: &str) -> Option<&'m str> {
         items.iter().find_map(|item| match item {
@@ -885,24 +905,17 @@ impl SuePaint {
             },
             _ => return String::new(),
         };
-        if let Some(shown) = shortcut_in(&self.menus, command) {
-            return shown.to_owned();
-        }
-        let registry = crate::commands::registry();
-        let Some((found, _)) = registry.find(command) else {
-            return String::new();
-        };
-        let section = registry.keys_section();
-        sue_wm::shortcuts::chords_among(
-            cx.rice(),
-            section,
-            command,
-            &found.default_chords(),
-            &sue_wm::shortcuts::SparseKeys::read(cx.rice(), section),
-        )
-        .first()
-        .map(|chord| chord.to_string())
-        .unwrap_or_default()
+        self.command_keys(command, cx.rice())
+    }
+
+    /// The key that runs `command` now, as menus show it (`Ctrl+N`), the
+    /// shell's own for the items the shell runs (Open, Save, Undo); empty
+    /// for none. Every button that runs a command (the command bar,
+    /// Navigator, Timeline, Sub Tool palette, the empty canvas's New and
+    /// Open) shows its key in its tooltip from here.
+    pub(crate) fn command_keys(&self, command: &str, rice: &sue_rice::RiceSchema) -> String {
+        shortcut_in(&self.menus, command)
+            .map_or_else(|| registry_keys(rice, command), str::to_owned)
     }
 
     /// Takes a shared command bar or Quick Access file (Import in their

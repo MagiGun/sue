@@ -299,12 +299,15 @@ impl SuePaint {
         let title = tr!("no-canvas-is-open");
         let detail = tr!("pictures-you-make-here-are-saved");
         let (new, open) = (tr!("new-ellipsis"), tr!("open-ellipsis"));
+        let new_keys = self.command_keys("file.new", cx.rice());
+        let open_keys = self.command_keys("file.open", cx.rice());
         let mut run = None;
         sue_wm::ui::empty_state("sue-paint-no-canvas", &title)
             .icon(sue_wm::icons::Icon::Picture)
             .detail(&detail)
             .show_actions(&mut inner, theme, |ui| {
                 if sue_wm::ui::button("sue-paint-empty-new", &new)
+                    .shortcut(&new_keys)
                     .primary()
                     .icon(sue_wm::icons::Icon::FileNew)
                     .show(ui, theme)
@@ -313,6 +316,7 @@ impl SuePaint {
                     run = Some("new");
                 }
                 if sue_wm::ui::button("sue-paint-empty-open", &open)
+                    .shortcut(&open_keys)
                     .icon(sue_wm::icons::Icon::FileOpen)
                     .show(ui, theme)
                     .clicked()

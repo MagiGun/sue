@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Every button that runs a command shows its key in its tip: the
+  Timeline's, the Sub Tool palette's, the Light Table's and New and Open
+  on the empty canvas now too, as Shortcut Settings has them.
 - When something goes wrong, the notice says what happened and what to
   do in plain words: no permission, a full or read-only disk, a file
   another program has open, a file that is gone or damaged. A save that

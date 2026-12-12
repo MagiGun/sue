@@ -2505,7 +2505,12 @@ comes back keeps its entity.
 launcher of its own (removed in 0.0.8, owner note 11). With no canvas
 open it draws its workspace as with one: the menu bar, the dock and, in
 the canvas area, `sue_wm::ui::empty_state` with New and Open (New is the
-New dialog on the desktop, the New canvas page on a touch screen). File,
+New dialog on the desktop, the New canvas page on a touch screen). A
+button that runs a command shows its key in its tooltip
+(`IconButton::shortcut`, `Button::shortcut`), read through
+`SuePaint::command_keys`: what the menus show (the shell's own key for
+Open, Save, Undo), else the registry's chord as Shortcut Settings has
+it. File,
 Back to Sue START is `file.leave`; `file.start_page`, the name shortcuts
 saved for the old Start Page, now does the same and is the palette's
 entry. The Hub's Materials place went with the Hub in 0.0.9; `hub.rs`

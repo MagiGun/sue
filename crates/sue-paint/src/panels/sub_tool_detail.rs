@@ -290,7 +290,7 @@ impl SuePaint {
                 self.tool_palettes.headings = !self.tool_palettes.headings;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.sub_tool_header_buttons(ui, theme);
+                self.sub_tool_header_buttons(ui, cx.rice(), theme);
                 // Save all settings as default (FGV-12): what the sub tool
                 // starts as, and what Reset brings back.
                 if self.toolbox.tool().paints() {
@@ -313,7 +313,12 @@ impl SuePaint {
     /// The buttons that every view of a sub tool's settings ends its
     /// header with, from the trailing edge: Lock, Reset to Initial
     /// Settings and, outside Sub Tool Detail, the wrench that opens it.
-    pub(crate) fn sub_tool_header_buttons(&mut self, ui: &mut Ui, theme: &Theme) {
+    pub(crate) fn sub_tool_header_buttons(
+        &mut self,
+        ui: &mut Ui,
+        rice: &sue_rice::RiceSchema,
+        theme: &Theme,
+    ) {
         let locked = self.toolbox.current().locked;
         let lock = if locked {
             tr!("unlock-sub-tool-settings")
@@ -334,7 +339,9 @@ impl SuePaint {
         }
         let reset = tr!("reset-to-initial-settings");
         let can_reset = !locked && self.can_reset_current();
+        let keys = self.command_keys("sub_tool.reset", rice);
         if sue_wm::ui::icon_button("sue-paint-sub-tool-reset", Icon::Reset, &reset)
+            .shortcut(&keys)
             .enabled(can_reset)
             .quiet()
             .show(ui, theme)

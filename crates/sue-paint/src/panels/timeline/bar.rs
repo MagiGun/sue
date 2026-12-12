@@ -9,7 +9,7 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{self as wm_ui, Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
-use super::{TimeUnit, command_keys};
+use super::TimeUnit;
 use crate::anim;
 use crate::studio::SuePaint;
 
@@ -23,20 +23,14 @@ pub(crate) fn icon(name: &str) -> Icon {
 }
 
 impl SuePaint {
-    /// The name a button shows on hover: the command's label and the keys
-    /// that run it.
-    pub(crate) fn button_name(&self, cx: &AppletContext<'_>, command: &str) -> String {
-        let label = crate::commands::registry()
+    /// The name a button of `command` shows on hover, with the keys of
+    /// [`SuePaint::command_keys`] beside it.
+    pub(crate) fn button_name(command: &str) -> String {
+        crate::commands::registry()
             .label(command)
             .unwrap_or_else(|| command.to_owned())
             .trim_end_matches("...")
-            .to_owned();
-        let keys = command_keys(&cx.world.rice, command);
-        if keys.is_empty() {
-            label
-        } else {
-            format!("{label} ({keys})")
-        }
+            .to_owned()
     }
 
     /// Whether `command` can run now (the registry's own state).
@@ -176,11 +170,13 @@ impl SuePaint {
                 (tr!("specify-cels-list"), self.folder_track_here(cx))
             } else {
                 (
-                    self.button_name(cx, command),
+                    Self::button_name(command),
                     self.command_enabled(cx, command),
                 )
             };
+            let keys = self.command_keys(command, &cx.world.rice);
             let response = wm_ui::icon_button(("timeline-bar", command), icon(icon_name), &name)
+                .shortcut(&keys)
                 .selected(lit)
                 .enabled(enabled)
                 .show_at(ui, rect, theme);
@@ -294,7 +290,7 @@ impl SuePaint {
                 .trim_end_matches("...")
                 .to_owned();
             items.push(
-                MenuItem::action(label, *command).key(super::command_keys(&cx.world.rice, command)),
+                MenuItem::action(label, *command).key(self.command_keys(command, &cx.world.rice)),
             );
         }
         if matches!(items.last(), Some(MenuItem::Separator)) {

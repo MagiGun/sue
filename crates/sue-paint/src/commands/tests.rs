@@ -781,3 +781,36 @@ fn undo_and_redo_name_the_step() {
     );
     assert_eq!(history_label("file.new", &history), None);
 }
+
+/// Every button that runs a command reads its key from one place, the
+/// keys as Shortcut Settings has them: New and Open on the empty canvas
+/// say Ctrl+N and Ctrl+O (Open the shell's own key), and a key given to
+/// a command shows at once.
+#[test]
+fn a_command_buttons_tip_shows_the_key_set_for_it() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let table = shortcut_table();
+    let section = super::KEYS_SECTION;
+    let mut rice = sue_rice::RiceSchema::new();
+    sue_wm::register_rice(&mut rice).expect("the shell's settings register");
+    rice.register_all(&sue_wm::shortcuts::declarations(section, table))
+        .expect("the key settings register");
+    let mut paint = crate::studio::SuePaint::default();
+    let mut bound = sue_wm::shortcuts::Bound::default();
+    bound.refresh(&mut paint.menus, &rice, section, table);
+    assert_eq!(paint.command_keys("file.new", &rice), "Ctrl+N");
+    assert_eq!(paint.command_keys("file.open", &rice), "Ctrl+O");
+    assert_eq!(paint.command_keys("no.such.command", &rice), "");
+    assert_eq!(paint.command_keys("sub_tool.duplicate", &rice), "");
+    let (setting, value) = sue_wm::shortcuts::bind(
+        &rice,
+        section,
+        "sub_tool.duplicate",
+        &"Ctrl+Shift+D".parse().expect("a chord"),
+    );
+    rice.set(&setting, value).expect("the key is kept");
+    assert_eq!(
+        paint.command_keys("sub_tool.duplicate", &rice),
+        "Ctrl+Shift+D"
+    );
+}

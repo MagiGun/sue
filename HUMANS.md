@@ -611,6 +611,10 @@ Once a canvas is open:
   click from what lies under them: only their own buttons can be
   pressed, and a notice fades while a stroke or a drag passes over it
   (a pointer that only rests on it keeps it solid and its time stopped).
+- **Button tips:** every button that runs a command (the command bar,
+  Navigator, Timeline, Sub Tool palette, New and Open on the empty canvas)
+  names itself and the key that runs it when the pointer rests on it, as
+  Shortcut Settings has the key now.
 - **Shortcuts:** Sue Paint uses Clip Studio Paint's default keys: the tool
   letters (`P`, `B`, `E`, `G`, `M`, `W`, `I`, `K`, `H`, `R`, `/` and the
   rest), `,` and `.` for the previous and next sub tool, `[` and `]` for the
