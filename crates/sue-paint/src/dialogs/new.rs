@@ -8,7 +8,8 @@ use sue_core::txn::SetProperty;
 use sue_core::{Color, EntityId, Preset, PresetLibrary, Properties, Value};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{
-    FormGrid, Space, Tab, dropdown, form_grid, icon_button, segmented, tab_strip, text_field,
+    Density, FormGrid, Space, Tab, dropdown, form_grid, icon_button, segmented, tab_strip,
+    text_field,
 };
 use sue_wm::{AppletContext, Theme};
 
@@ -809,6 +810,8 @@ pub(super) fn new_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) -> Outcome
     if animation || new.project.is_comic() {
         // A comic's or an animation's own settings stand beside the
         // canvas, so the dialog fits a small window without scrolling.
+        // The two forms stand a wide gap apart.
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P24);
         ui.columns(2, |columns| {
             let [left, right] = columns else {
                 return;
@@ -904,9 +907,16 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
         .as_ref()
         .and_then(|shown| names.iter().position(|name| name == shown))
         .unwrap_or(0);
+    // The list takes the row but for Delete and the unit beside it.
+    let density = Density::of(ui);
+    let gap = ui.spacing().item_spacing.x;
+    let unit_width = density.number_box();
+    let list_width = (ui.available_width() - density.icon_button() - unit_width - gap * 2.0)
+        .max(density.number_box());
     let name = bare(tr!("preset"));
     let response = dropdown("sue-paint-preset", &mut chosen, &names)
         .label(&name)
+        .width(list_width)
         .show(ui, theme);
     if tip(response, &name, "", theme).changed() {
         if chosen == 0 {
@@ -942,6 +952,7 @@ fn preset_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
     let name = bare(tr!("unit"));
     let response = dropdown("sue-paint-unit", &mut unit, &units)
         .label(&name)
+        .width(unit_width)
         .show(ui, theme);
     if tip(response, &name, "", theme).changed() {
         new.unit = Unit::ALL[unit];

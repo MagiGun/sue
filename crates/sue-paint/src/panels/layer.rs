@@ -335,24 +335,25 @@ impl SuePaint {
         let metrics = Metrics::of(theme);
         let step = metrics.button + metrics.gap;
         let mut clicked = None;
-        let (mut x, mut y) = (body.left() + metrics.pad, top);
+        let edge = Density::Compact.padding();
+        let (mut x, mut y) = (body.left() + edge, top);
         let mut buttons = Vec::new();
         let mut targets = Vec::new();
         // How many buttons a line holds; a set that needs more than one
         // line is spread evenly over its lines (six and six, not ten and
         // two), so no line ends with a lone pair.
-        let room = body.width() - metrics.pad * 2.0;
+        let room = body.width() - edge * 2.0;
         let fits = (((room + metrics.gap) / step).floor() as usize).max(1);
         for (row, commands) in [&SWITCHES[..], &ACTIONS[..]].into_iter().enumerate() {
             if row > 0 {
-                x = body.left() + metrics.pad;
+                x = body.left() + edge;
                 y += step;
             }
             let lines = commands.len().div_ceil(fits);
             let per_line = commands.len().div_ceil(lines.max(1));
             for (index, command) in commands.iter().enumerate() {
                 if index > 0 && index % per_line == 0 {
-                    x = body.left() + metrics.pad;
+                    x = body.left() + edge;
                     y += step;
                 }
                 let rect = Rect::from_min_size(pos2(x, y), egui::Vec2::splat(metrics.button));
@@ -376,7 +377,7 @@ impl SuePaint {
         }
         self.layer_palette.drop_targets = targets;
         self.layer_palette.buttons = buttons;
-        (clicked, y + step)
+        (clicked, y + metrics.button + metrics.gap * 2.0)
     }
 
     /// The blend mode and opacity of the current layer, in `area`.
@@ -506,13 +507,14 @@ impl SuePaint {
         }
         let metrics = Metrics::of(theme);
         let control = Density::Compact.control_height();
+        let edge = Density::Compact.padding();
         let top = Rect::from_min_size(
-            body.min + egui::Vec2::splat(metrics.pad),
-            egui::Vec2::new(body.width() - metrics.pad * 2.0, control),
+            body.min + egui::Vec2::splat(edge),
+            egui::Vec2::new(body.width() - edge * 2.0, control),
         );
         self.blend_and_opacity(ui, top, current.as_ref(), cx, theme);
         let (clicked, below) =
-            self.palette_buttons(ui, body, top.bottom() + metrics.pad, cx, theme);
+            self.palette_buttons(ui, body, top.bottom() + metrics.gap * 2.0, cx, theme);
         let anchor = self
             .layer_palette
             .buttons
@@ -1144,10 +1146,10 @@ impl SuePaint {
                             },
                             theme.text,
                         );
-                        left = picture_rect.right() + metrics.pad;
+                        left = picture_rect.right() + metrics.wide;
                     } else {
                         self.layer_thumbnail(ui, thumb, info.id, info.revision, cx, theme);
-                        left = thumb.right() + metrics.pad;
+                        left = thumb.right() + metrics.wide;
                         // Ctrl+click on the thumbnail: Selection from Layer. It
                         // takes a click only with Ctrl held, so a plain click
                         // picks the row as anywhere else on it.
@@ -1238,7 +1240,7 @@ impl SuePaint {
                         if tooltip(mask_response, &Tip::new(&mask_name), theme).clicked() {
                             events.mask = Some(info.id);
                         }
-                        left = mask_rect.right() + metrics.pad;
+                        left = mask_rect.right() + metrics.wide;
                     }
                     let arena = &cx.world.arena;
                     // The marks at the right end: the lock, the badges of

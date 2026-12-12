@@ -506,7 +506,7 @@ impl SuePaint {
         // The title, in what room the buttons leave.
         let title = ui.painter().layout_no_wrap(
             tr!("page-manager"),
-            theme.font(theme.small_size + 1.0),
+            theme.text_font(sue_wm::ui::TextRole::BodyStrong),
             theme.text,
         );
         let title_at = pos2(
@@ -523,7 +523,7 @@ impl SuePaint {
                 pos2(title_end + pad, header.center().y),
                 egui::Align2::LEFT_CENTER,
                 count,
-                theme.font(theme.small_size),
+                theme.text_font(sue_wm::ui::TextRole::Caption),
                 theme.muted,
             );
         }
@@ -560,7 +560,7 @@ impl SuePaint {
             width: ui.clip_rect().width(),
             height: ui.clip_rect().height(),
             pad: theme.space(Space::P12),
-            label: theme.small_size + theme.space(Space::P8),
+            label: sue_wm::ui::TextRole::Caption.size() + theme.space(Space::P8),
             aspect,
         };
         let slots = if view.docked {
@@ -610,10 +610,11 @@ impl SuePaint {
             // ringed outside the paper, where it shows against the void
             // as well on a white page as on a dark one.
             if chosen || target {
+                let gap = theme.space(sue_wm::ui::Space::P2);
                 ui.painter().rect_stroke(
-                    paper.expand(2.0),
-                    2.0,
-                    egui::Stroke::new(2.0, theme.border_active),
+                    paper.expand(gap),
+                    theme.radius(sue_wm::ui::Radius::Xs),
+                    egui::Stroke::new(gap, theme.border_active),
                     egui::StrokeKind::Outside,
                 );
             } else {
@@ -630,7 +631,7 @@ impl SuePaint {
                 pos2(paper.center().x, paper.bottom() + layout.label / 2.0),
                 egui::Align2::CENTER_CENTER,
                 number,
-                theme.font(theme.small_size),
+                theme.text_font(sue_wm::ui::TextRole::Caption),
                 if chosen || open {
                     theme.text
                 } else {
@@ -893,7 +894,7 @@ impl SuePaint {
             pos2(x + theme.space(Space::P8), bar.center().y),
             egui::Align2::LEFT_CENTER,
             tr!("binding-spread-of", pages = shown, count = pages.len()),
-            theme.font(theme.small_size),
+            theme.text_font(sue_wm::ui::TextRole::Caption),
             theme.text,
         );
         let close = tr!("close");

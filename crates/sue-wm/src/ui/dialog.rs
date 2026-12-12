@@ -1714,7 +1714,9 @@ pub fn form_grid<R>(
         .unwrap_or(0.0)
         .min(super::FORM_LABEL_MAX_WIDTH)
         .min(room * 0.45);
-    let control_room = theme.space(Space::P48) * 4.0;
+    // A control needs 160 points beside its label: a number box and
+    // its unit, or a short dropdown.
+    let control_room = theme.space(Space::P8) * 20.0;
     let stacked = known.is_some_and(|_| room - label_width - theme.label_gap() < control_room);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = theme.form_row_gap();
