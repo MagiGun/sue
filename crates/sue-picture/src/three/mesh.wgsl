@@ -22,7 +22,8 @@
 // 12  shadow map: toward the light, cell size
 // 13  shadow map: bias, side, lowest toward the light, span toward it
 // 14  relief: on (1), its cell size, cells across, cells up
-// 15.. relief axes: across then up, a vec4 each, a pair a part
+// 15  shading in hollows: on (1), how far it reaches
+// 16.. relief axes: across then up, a vec4 each, a pair a part
 
 struct Seen {
     @builtin(position) at: vec4<f32>,
@@ -153,7 +154,7 @@ fn mesh_fragment(seen: Seen) -> SurfaceOut {
     var n = normalize(seen.normal.xyz);
     let amount = seen.normal.w;
     if params[14].x > 0.5 && amount > 0.01 {
-        let axis = 15u + u32(seen.color.w + 0.5) * 2u;
+        let axis = 16u + u32(seen.color.w + 0.5) * 2u;
         if axis + 1u < 64u {
             let slope = relief_slope(seen.detail.x, seen.detail.y);
             n = normalize(n - amount * (slope.x * params[axis].xyz + slope.y * params[axis + 1u].xyz));
@@ -343,18 +344,78 @@ fn reach() -> i32 {
     return i32(ceil((width - 1.0) / 2.0)) + 1;
 }
 
-// The nearest marked pixel along the row, within the lines' reach.
+// How much light reaches pixel `p` for what is round it, as `occlude`
+// works it: 1 in the open, less where the surface round it comes nearer
+// the camera than the pixel itself.
+fn hollow(p: vec2<i32>, depth: f32) -> f32 {
+    let reach = params[15].y;
+    let focal = params[1].z;
+    let canvas = vec2<f32>(p) + params[0].xy;
+    let size = params[1].xy * 2.0;
+    let radius = clamp(reach * focal / depth, 2.0, 48.0);
+    // The pixel's own turn (worked within one turn, so it stays exact on
+    // a large canvas).
+    let tau = 6.2831853;
+    let turn = fract((canvas.x + canvas.y * 3.0) * 0.61 * 0.785 / tau) * tau;
+    let spin = vec2<f32>(cos(turn), sin(turn));
+    var hidden = 0.0;
+    for (var k = 0; k < 8; k++) {
+        for (var ring = 0; ring < 3; ring++) {
+            let step = select(select(1.0, 0.65, ring == 1), 0.3, ring == 0);
+            let angle = (f32(k) + f32(ring) * 0.37) * 0.785;
+            let c = cos(angle);
+            let s = sin(angle);
+            let t = vec2<f32>(c * spin.x - s * spin.y, s * spin.x + c * spin.y);
+            let at = floor(canvas + t * radius * step + 0.5);
+            if at.x < 0.0 || at.y < 0.0 || at.x >= size.x || at.y >= size.y {
+                continue;
+            }
+            let other = depth_at(vec2<i32>(at - params[0].xy));
+            if other <= 0.0 {
+                continue;
+            }
+            let nearer = depth - other;
+            let rises = clamp((nearer - reach * 0.08 * step) / (reach * 0.5), 0.0, 1.0);
+            hidden += rises * (1.0 - min(nearer / (reach * 3.0), 1.0)) / 24.0;
+        }
+    }
+    return 1.0 - 0.9 * min(hidden, 1.0);
+}
+
+// The nearest marked pixel along the row, within the lines' reach, and
+// how much light the hollows let reach the pixel.
 @fragment
 fn edge_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(at.xy);
-    let r = reach();
     var nearest = 4096.0;
-    for (var dx = -r; dx <= r; dx++) {
-        if f32(abs(dx)) < nearest && marked(p + vec2<i32>(dx, 0)) {
-            nearest = f32(abs(dx));
+    if u32(params[6].w + 0.5) > 0u {
+        let r = reach();
+        for (var dx = -r; dx <= r; dx++) {
+            if f32(abs(dx)) < nearest && marked(p + vec2<i32>(dx, 0)) {
+                nearest = f32(abs(dx));
+            }
         }
     }
-    return vec4<f32>(nearest, 0.0, 0.0, 0.0);
+    var open = 1.0;
+    let depth = depth_at(p);
+    if params[15].x > 0.5 && depth > 0.0 {
+        open = hollow(p, depth);
+    }
+    return vec4<f32>(nearest, open, 0.0, 0.0);
+}
+
+// The light the hollows let reach pixel `p`, smoothed as the software
+// smooths it (two 5 by 5 boxes), from nine points as far apart as gives
+// the same spread.
+fn hollows_at(p: vec2<i32>) -> f32 {
+    let size = vec2<i32>(params[0].zw);
+    var sum = 0.0;
+    for (var k = 0; k < 9; k++) {
+        let offset = vec2<f32>(f32(k % 3 - 1), f32(k / 3 - 1)) * 2.45;
+        let q = clamp(vec2<i32>(round(vec2<f32>(p) + offset)), vec2<i32>(0), size - 1);
+        sum += textureLoad(g_edge, q, 0).g;
+    }
+    return sum / 9.0;
 }
 
 // How much line covers pixel `p`: as `lines` grows the marks by
@@ -430,7 +491,10 @@ fn pixel(p: vec2<i32>) -> vec4<f32> {
     let color = params[8].rgb;
     if style != 1u && covered {
         let guide = textureLoad(g_guide, p, 0).r;
-        let lit = surface.w * (1.0 - 0.6 * guide);
+        var lit = surface.w * (1.0 - 0.6 * guide);
+        if params[15].x > 0.5 {
+            lit *= hollows_at(p);
+        }
         var shade = own.rgb * lit;
         shade = shade + (vec3<f32>(1.0) - shade) * fog;
         return vec4<f32>(shade + (color - shade) * ink, 1.0);

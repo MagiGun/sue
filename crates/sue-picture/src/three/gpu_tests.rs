@@ -4,8 +4,9 @@
 //! and shapes, with shadows, the floor shadow, fog and lines. Each test
 //! passes when this machine has no GPU. With `SUE_GPU3D_SHOTS` set to a
 //! folder, each scene is also written there as a picture: the GPU's
-//! preview, the software's quick drawing and its fine drawing side by
-//! side, over white.
+//! preview as it is shown (with the shading in hollows the quick drawing
+//! leaves out), the software's quick drawing and its fine drawing side
+//! by side, over white.
 
 use std::sync::{Mutex, OnceLock};
 
@@ -45,9 +46,9 @@ fn with_gpu<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Option<R> {
 }
 
 /// The GPU's preview of `model` over the whole `size` canvas, straight
-/// RGBA.
-fn gpu_preview(model: &Entity, view: &View3D, size: [u32; 2]) -> Option<Vec<u8>> {
-    let mesh = layer_mesh(
+/// RGBA; without the shading in hollows unless `hollows`.
+fn gpu_preview(model: &Entity, view: &View3D, size: [u32; 2], hollows: bool) -> Option<Vec<u8>> {
+    let mut mesh = layer_mesh(
         sue_core::EntityId::default(),
         model,
         view,
@@ -55,6 +56,9 @@ fn gpu_preview(model: &Entity, view: &View3D, size: [u32; 2]) -> Option<Vec<u8>>
         &Placement::of(model),
     )
     .expect("a mesh");
+    if !hollows {
+        mesh.params[15][0] = 0.0;
+    }
     with_gpu(|canvas| {
         let (key, source) = mesh.program;
         while !canvas
@@ -199,19 +203,36 @@ fn shoot(name: &str, size: [u32; 2], drawings: [&[u8]; 3]) {
     std::fs::write(path, png).expect("written");
 }
 
-/// Compares the GPU's preview of `model` with the software's quick
-/// drawing; `None` without a GPU.
-fn compare(name: &str, model: &Entity, view: &View3D, size: [u32; 2]) -> Option<Difference> {
-    let gpu = gpu_preview(model, view, size)?;
+/// Compares the GPU's preview of `model` (without the shading in
+/// hollows) with the software's quick drawing, and prints how the
+/// preview as it is shown differs from the fine drawing; `None` without
+/// a GPU.
+fn compare(
+    name: &str,
+    model: &Entity,
+    view: &View3D,
+    size: [u32; 2],
+) -> Option<(Difference, Difference)> {
+    let gpu = gpu_preview(model, view, size, false)?;
+    let shown = gpu_preview(model, view, size, true)?;
     let quick = software(model, view, size, true);
     let fine = software(model, view, size, false);
-    shoot(name, size, [&gpu, &quick, &fine]);
+    shoot(name, size, [&shown, &quick, &fine]);
+    let mut release = None;
+    for (what, a) in [("shown", &shown), ("quick", &quick)] {
+        let found = difference(a, &fine, size[0] as usize);
+        println!(
+            "{name:<16} {what} against fine: coverage {:.5}, middle {:.3} px, mean {:.3}, worst {}, over 24 {:.5}, faint {:.3}",
+            found.coverage, found.middle, found.mean, found.worst, found.off, found.faint
+        );
+        release.get_or_insert(found);
+    }
     let found = difference(&gpu, &quick, size[0] as usize);
     println!(
         "{name:<16} coverage {:.5}, middle {:.3} px, mean {:.3}, worst {}, over 24 {:.5}, faint {:.3}",
         found.coverage, found.middle, found.mean, found.worst, found.off, found.faint
     );
-    Some(found)
+    Some((found, release?))
 }
 
 fn body() -> (Entity, View3D) {
@@ -247,11 +268,17 @@ const MIDDLE: f32 = 0.25;
 const MEAN: f32 = 1.0;
 const OFF: f32 = 0.002;
 const FAINT: f32 = 4.0;
+/// The mean difference of a channel inside the silhouette between the
+/// preview as shown and the fine drawing that replaces it.
+const RELEASE: f32 = 2.5;
 
 fn check(name: &str, model: &Entity, view: &View3D, size: [u32; 2]) {
-    let Some(found) = compare(name, model, view, size) else {
+    let Some((found, release)) = compare(name, model, view, size) else {
         return;
     };
+    // What letting go changes: the shading inside, as the fine drawing
+    // has it (the quick drawing is off by 15 to 18 on average there).
+    assert!(release.mean <= RELEASE, "{name}: {release:?}");
     assert!(found.coverage <= COVERAGE, "{name}: {found:?}");
     assert!(found.middle <= MIDDLE, "{name}: {found:?}");
     assert!(found.mean <= MEAN, "{name}: {found:?}");

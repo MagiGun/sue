@@ -13,8 +13,9 @@
 //!    floats; `g_depth`, one full float; `g_color`, bytes);
 //! 3. `guide_vertex` and `guide_fragment`: lines lying on the surface,
 //!    one quad each, the most ink wins (when the job has any);
-//! 4. `edge_fragment`: where lines are, over the whole rectangle, one
-//!    half float a pixel (`g_edge`);
+//! 4. `edge_fragment`: where lines are, and what else the finish reads
+//!    round each pixel, over the whole rectangle, four half floats a
+//!    pixel (`g_edge`);
 //! 5. `finish_fragment`: the layer's straight RGBA.
 //!
 //! The finished rectangle is copied square by square into the color
@@ -86,7 +87,7 @@ const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_OUT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const GUIDE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-const EDGE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+const EDGE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const RELIEF: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
