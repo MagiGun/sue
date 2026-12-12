@@ -39,11 +39,9 @@ exported, imported or converted between the parts of Sue.
 
 ## How the screen works
 
-Sue's window has a **bar along the top** and the **page** under it. A thin
-**status bar** along the bottom is off at first: Settings, Appearance &
-Rice, **Status bar** turns it on. What Sue has to tell you (a file saved,
-something that went wrong) shows as a **notice** at the bottom of the page,
-above the status bar: each wears a sign of what it is (news, done, mind
+Sue's window has a **bar along the top** and the **page** under it. What
+Sue has to tell you (a file saved, something that went wrong) shows as a
+**notice** at the bottom of the page: each wears a sign of what it is (news, done, mind
 this, failed), stays a few seconds (longer while the pointer is over it)
 and has a button that closes it; the notice of a saved file has **Show in
 Folder**. Something that went wrong says what happened and what to do
@@ -53,10 +51,8 @@ unchanged and still open, and offers **Save As...** to keep it elsewhere. New no
 white and grays only, so your own pictures and words are the only color you
 see (you can color it yourself in Settings).
 
-Notices stay few: at most three show at once (one on a phone), and older ones fold behind them, as card edges with a small
-**2 more** button that unfolds them (and **Show fewer** folds them again).
-A folded notice keeps its own time, so old news leaves by itself. A
-notice never covers a dialog: while one is open the notices wait under it
+Notices stay few: at most three show at once (one on a phone), and a
+newer one sends the oldest away. A notice never covers a dialog: while one is open the notices wait under it
 with their clock stopped, and come back when it closes. On Sue START
 the page leaves room at its end, so you can always scroll past them.
 
@@ -89,7 +85,10 @@ pictures, and nothing else. Click a card to open it where it belongs.
   itself is never touched.
 - Work Sue kept for you that was never saved (Sue keeps it a minute after
   you change it, and again when you quit, so a crash loses nothing) shows
-  among the cards too, as **Not saved**. Click it to bring it back.
+  among the cards too, as **Not saved**. Click it to bring it back. Its
+  **x** (or **Discard** in its right-click menu) throws it away at once;
+  the notice that says so has **Undo**, which brings it back until Sue
+  starts again.
 - With nothing on the list, Sue START says so in one line.
 
 **How you make and open files.** Sue START has no New or Open buttons on
@@ -100,7 +99,8 @@ START at all: it opens straight into the workspace, whose empty page
 there opens as a canvas. The workspace's File
 menu has New, Open and Open Recent as always. On Sue START itself,
 `Ctrl+N` still makes a new file (it goes into the workspace and asks for
-the canvas) and `Ctrl+O` still opens one, and the command palette (`Tab`)
+the canvas) and `Ctrl+O` still opens one, and the command palette
+(`Ctrl+Enter`)
 finds everything.
 
 The Sue menu goes back to Sue START from the workspace. In Settings,
@@ -126,22 +126,17 @@ On Sue START the button opens the **Sue menu** with exactly four things:
 In the workspace the Sue menu also has:
 
 - **Sue START**: back to Sue START;
-- what the workspace adds to it;
-- **Interface**: Automatic (what your device is), Desktop, Tablet or Phone,
-  for the whole of Sue at once. On a computer, Tablet and Phone show the
-  same buttons, bars and sheets as on a tablet or phone, in your window;
-  **Phone Shaped** keeps the phone layout to a phone-wide column in the
-  middle. Phones and tablets switch between their two layouts. It works in
-  the browser too, and Sue remembers it.
+- what the workspace adds to it.
 
 Where the workspace keeps a key for itself, the menu shows none beside
 that item. Files and projects are the workspace's own File menu's. The
-language Sue speaks and what Sue opens at launch are chosen in Settings
-(General, and Language); the command palette pins too.
+language Sue speaks, the interface and what Sue opens at launch are
+chosen in Settings (General, Language, and Display).
 
-When you quit with work not saved, Sue asks about each piece in a dialog:
-**Save** (or `Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which
-keeps Sue open.
+When you quit with work not saved, Sue asks in a dialog: **Save** (or
+`Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which keeps Sue
+open. With several pieces not saved it asks once, listing them: **Save
+All**, **Do Not Save** or **Cancel**.
 
 The Sue menu and the menus along the top work from the keyboard too: Up and
 Down walk the items, Home and End jump to the first and the last, Right
@@ -203,12 +198,12 @@ Sue menu, or `Ctrl+O`) and dropping a file anywhere on the window both put
 the file where it belongs: a picture opens in Sue Paint as a new canvas, a
 brush file (`.sut`, `.abr`, `.gbr`, `.gih`) becomes sub tools there, a
 sound file goes on the timeline of the canvas in front, and a `.sue` project replaces what is open.
-A file nothing in Sue opens yet is left alone, and the status bar says so.
+A file nothing in Sue opens yet is left alone, and a notice says so.
 
 Whenever Sue saves or exports a file (a project, a picture from Sue Paint,
-an exported rice), the status bar says the file's name and
-the folder it went to. Click that message to see the file, selected, in your
-system's file manager.
+an exported rice), a notice says the file's name and the folder it went
+to. Its **Show in Folder** shows the file, selected, in your system's file
+manager.
 
 Every file you open and every project or picture you save goes first in
 Sue's one list of recent files: Sue START and Sue Paint's File, Open
@@ -225,7 +220,7 @@ file Sue makes in it lands there (Android lets you choose any folder but
 the top of Download). iPhone and iPad save
 first and then ask where in Files the file goes, each time you save; a
 folder you choose there is written to directly. Wherever Sue names such a
-file (the status bar's "Saved", Sue START's recent projects), it names what
+file (the "Saved" notice, Sue START's recent projects), it names what
 you chose, such as "Picture.png in Download", with its folder where the
 system says it. A phone has no file manager for Sue to show files in, so
 those messages are not clickable there, and Show in Folder is left
@@ -233,9 +228,10 @@ out.
 
 ### The command palette
 
-Press **Tab** (or `/`) for the **command palette**: start typing and it finds
-any action by a few letters, such as "new square" for a new square picture. (In Sue Paint, Tab hides the palettes
-instead, as in other painting apps; the palette is in the Sue menu.)
+Press **Ctrl+Enter** for the **command palette**, anywhere in Sue: start
+typing and it finds any action by a few letters, such as "new square" for a
+new square picture. On Sue START `Tab` and `/` open it too; in the workspace
+Tab hides the palettes and `/` is the Zoom tool, as in Clip Studio Paint.
 
 Nothing in the interface animates: pages, menus and windows appear and go at
 once. When nothing changes, Sue draws nothing at all.
@@ -291,11 +287,10 @@ shrinks into a small one.
 
 Under General, **Open At Launch** is Sue START (Sue opens there when you
 have recent projects, else in the workspace) or the workspace every time.
-**Recent Files on Sue START** says how many Sue START lists (0 hides
-them), and **Autosave Every** how soon after a change Sue keeps unsaved
-work that Sue START can bring back (0 turns it off). Under Display & Graphics, **Performance
-Preference** sets how smooth and how frugal Sue is (Auto picks for your
-machine). **GPU preference** chooses which graphics card draws the window:
+Sue START lists your 12 most recent projects. **Autosave Every** says how
+soon after a change Sue keeps unsaved work that Sue START can bring back
+(0 turns it off). Sue picks how smooth and how frugal to be for your
+machine by itself. Under Display & Graphics, **GPU preference** chooses which graphics card draws the window:
 Auto uses the one your screen is plugged into, Integrated the power-saving
 one and Discrete the fast one. Sue shows which card it is drawing on and
 every card it found; the choice takes effect when Sue starts, so press
@@ -338,7 +333,7 @@ with percentages and how to check and update it.
 bar, the palettes and, where the canvas goes, **New...** and **Open...**.
 Close the last canvas and nothing else moves; the Window menu still opens
 any palette. Your recent pictures and projects are on Sue START, and
-File, **Back to Sue START** goes there (the command palette finds it too).
+File, **Sue START** goes there (the command palette finds it too).
 Materials are in the Material palette.
 
 **Help** in Sue Paint's menu bar links to the basic tips, this guide
@@ -357,7 +352,7 @@ them, and correction, gradient and fill layers as empty layers in their
 places, since Sue cannot redo those effects yet. What Sue cannot show is
 kept with each layer: a layer you leave alone goes back into the file
 exactly as it came, and a layer you change is written as Sue has it. The
-status bar says which layers did not convert exactly. On a canvas opened
+notice says which layers did not convert exactly. On a canvas opened
 from a `.clip`, the first Save asks once: export back to that file, or
 keep working in a Sue project beside it. Sue never writes a file you did
 not choose, and the window title names the file Save writes. File, Export
@@ -412,7 +407,7 @@ which makes room for it; swipe it back out, or tap its arrow, to put it
 away. On it, Esc, Ctrl, Shift, Alt and Space stay down until you tap them
 again, and T1 to T7 run commands you choose in Settings (Sue Paint, Phones
 and Tablets, Studio Mode key T1 and on); its last button opens that
-page. The menu button opens Return to Home, Switch to Simple Mode, App
+page. The menu button opens Sue START, Switch to Simple Mode, App
 Settings and every menu. Settings, Sue Paint, Touch mode switches between
 the two modes too.
 
@@ -625,8 +620,9 @@ Once a canvas is open:
   to click-zoom, Ctrl, Shift and click to pick the layer under the pointer,
   and the usual menu keys (`Ctrl+T`, `Ctrl+U`, `Ctrl+G`, `Ctrl+E`,
   `Shift+Del` to fill and so on). Keys for things Sue Paint cannot do yet say
-  so. `F1` or `Alt+I` lists them all. In Sue Paint the command palette is the
-  Command button in the status bar, since `Tab` belongs to the palettes.
+  so. `F1` or `Alt+I` lists them all. In Sue Paint `Tab` belongs to the
+  palettes, so `Ctrl+Enter` (or the search button on the command bar) opens
+  the command palette.
 - **Tabs** show a dot when a picture changed since it was opened or saved.
 - **Starting and ending, color jitter:** under Tool Property, the start and
   end of a line can be in pixels, a share of the line, or a fade by a
@@ -1158,7 +1154,7 @@ lists every shortcut as you have set it, and **Change Shortcuts** takes you
 to Settings to set them.
 
 Your pictures are part of your project: `Ctrl+S` saves them with everything
-else, and every stroke can be undone with `Ctrl+Z`. File, **Back to Sue START**
+else, and every stroke can be undone with `Ctrl+Z`. File, **Sue START**
 (or the Sue menu's Sue START) leaves Sue Paint; your pictures wait for you there
 the next time you open it.
 
@@ -1278,8 +1274,7 @@ your browser**. It is the same app with the same files and the same tools on
 each.
 
 Everywhere it is laid out the same way: the Sue button at the top left with
-the menus after it, Sue START or the workspace filling the page, and the
-status bar at the bottom.
+the menus after it, and Sue START or the workspace filling the page.
 
 - **On a computer**, you work with the mouse and keyboard.
 - **On a tablet**, the top bar is taller, so its buttons are easy to tap, and
@@ -1302,9 +1297,8 @@ Paint. A pinch never paints and never undoes: if one finger began a line
 before the second came down, that line is taken back, and a tap counts only
 when the fingers stay still and the view does not move.
 
-**Switching layouts.** The Sue menu's **Layout** (or Settings, Display,
-**Interface**) chooses Automatic (the device decides), Desktop, Tablet or
-Phone. Sue Paint's Window, Interface menu does the same, and on a phone the
+**Switching layouts.** Settings, Display, **Interface** chooses Automatic
+(the device decides), Desktop, Tablet or Phone. Sue Paint's Window, Interface menu does the same, and on a phone the
 row at the top of the menus does too. So a phone can use the full desktop
 layout, and a computer can try the touch ones. With a mouse, the wheel
 zooms, `Shift` and the wheel turn the canvas, and the middle button or
@@ -1390,8 +1384,8 @@ checked to make sure it hasn't been tampered with before it is installed.
 ## Interactive ricing (`.suerice`)
 
 "Ricing" is the hobby of customizing exactly how your setup looks and feels.
-In Sue you can change **colors, fonts, text sizes and every keyboard
-shortcut**.
+In Sue you can change **colors, the font, the interface scale and every
+keyboard shortcut**.
 
 All of it lives in a plain text file ending in **`.suerice`**. You can edit it in
 any text editor, but you never have to. Sue reads the file and builds the

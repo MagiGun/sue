@@ -4,8 +4,8 @@ use sue_platform::FormFactor;
 use sue_platform::time::Instant;
 use sue_rice::{RiceValue, SetRiceValue};
 
-use super::{INTERFACE_KEY, PHONE_FRAME_KEY, Shell, ShellIo, layout_name};
-use crate::{AppletRole, FilePick, MenuItem, RiceEdit, ShellRequest, WmConfig, sue_menu};
+use super::{Shell, ShellIo};
+use crate::{AppletRole, FilePick, MenuItem, RiceEdit, ShellRequest, sue_menu};
 
 /// An item of the Sue menu that runs `request`.
 fn sue_item(
@@ -43,40 +43,12 @@ impl Shell {
         }
     }
 
-    /// Sets the layout the whole app uses (`auto`, `desktop`, `tablet` or
-    /// `phone`) as an undoable rice edit; the shell, Sue START and every
-    /// studio and tool take it on the next frame.
-    pub fn set_interface(&mut self, setting: &str, io: &mut ShellIo<'_>) {
-        self.edit_display(INTERFACE_KEY, RiceValue::Text(setting.to_owned()), io);
-    }
-
-    /// Keeps the phone layout on a computer to a phone-wide column, or
-    /// lets it fill the window, as an undoable rice edit.
-    pub fn set_phone_frame(&mut self, on: bool, io: &mut ShellIo<'_>) {
-        self.edit_display(PHONE_FRAME_KEY, RiceValue::Bool(on), io);
-    }
-
-    fn edit_display(&mut self, key: &str, value: RiceValue, io: &mut ShellIo<'_>) {
-        let txn = SetRiceValue::new(key, value);
-        io.typing.flush(io.history);
-        match io.apply_sue(RiceEdit(txn)) {
-            Ok(_) => {
-                // The shell follows at once; the engine reads the rice again
-                // for everything else.
-                if let Ok(config) = WmConfig::from_rice(&io.world.rice) {
-                    self.config = config;
-                }
-            }
-            Err(error) => self.notify(tr!("could-not-change-interface", error = error), true),
-        }
-    }
-
     /// Builds the Sue menu for what is open. On Sue START it holds only
     /// the command palette, Check for Updates, Settings and Quit. In the
     /// workspace it starts with Sue START, then files and projects (in a
     /// tool: a studio has a File menu of its own), Send To for what the
-    /// page works on, every submenu applets add to and the interface, and
-    /// ends as on Sue START. The language and where Sue opens at launch
+    /// page works on and every submenu applets add to, and ends as on Sue
+    /// START. The language, the interface and where Sue opens at launch
     /// are chosen in Settings.
     pub(super) fn build_sue_menu(&mut self, io: &ShellIo<'_>) {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));
@@ -132,8 +104,7 @@ impl Shell {
     }
 
     /// The Sue menu's items for the workspace: Sue START, files and
-    /// projects (in a tool), Send To, the applets' submenus, the
-    /// interface.
+    /// projects (in a tool), Send To and the applets' submenus.
     fn workspace_items(
         &self,
         io: &ShellIo<'_>,
@@ -262,46 +233,6 @@ impl Shell {
                 .filter(|(_, list)| !list.is_empty())
                 .map(|(name, list)| MenuItem::sub(submenu_title(&name), list)),
         );
-        // Interface: the device's own, or the desktop, tablet or phone
-        // layout for the whole app. Phones and tablets switch only between
-        // their two.
-        let interface = self.config.interface.as_str();
-        let chosen = |value: &str| match value {
-            "desktop" | "tablet" | "phone" => interface == value,
-            _ => !matches!(interface, "desktop" | "tablet" | "phone"),
-        };
-        let mut layouts = vec![sue_item(
-            run,
-            tr!("layout-automatic", layout = layout_name(self.form_factor)),
-            ShellRequest::Interface("auto".to_owned()),
-            chosen("auto"),
-        )];
-        let touch = self.form_factor.is_touch();
-        for (value, form) in [
-            ("desktop", FormFactor::Desktop),
-            ("tablet", FormFactor::Tablet),
-            ("phone", FormFactor::Mobile),
-        ] {
-            if touch && form == FormFactor::Desktop {
-                continue;
-            }
-            layouts.push(sue_item(
-                run,
-                layout_name(form),
-                ShellRequest::Interface(value.to_owned()),
-                chosen(value),
-            ));
-        }
-        if !touch && self.form_factor() == FormFactor::Mobile {
-            layouts.push(MenuItem::Separator);
-            layouts.push(sue_item(
-                run,
-                tr!("layout-phone-shaped"),
-                ShellRequest::PhoneFrame(!self.config.phone_frame),
-                self.config.phone_frame,
-            ));
-        }
-        items.push(MenuItem::sub(tr!("interface-menu"), layouts));
     }
 
     /// Opens the Sue menu under the Sue button, built for what is open.

@@ -22,27 +22,16 @@ quit-sue = Salir de Sue
 language-system = Sistema ({ $language })
 language-follow-sue = Seguir a Sue ({ $language })
 could-not-change-language = No se pudo cambiar el idioma: { $error }
-layout-automatic = Automática ({ $layout })
-layout-desktop = Escritorio
-layout-tablet = Tableta
-layout-phone = Teléfono
-layout-phone-shaped = Con forma de teléfono
 
 ## El Hub y la chincheta
 
 sue-hub-every-studio-tool-files = Sue: el Hub, cada estudio y herramienta, archivos, proyectos y Ajustes
-pinned-sue-opens-here-launch-click = Fijado: Sue se abre aquí al iniciar. Haz clic para quitar la chincheta
-pin-sue-opens-here-launch = Fijar: Sue se abre aquí al iniciar
-could-not-pin-it = No se pudo fijar: { $error }
 
 ## La paleta de comandos
 
 type-command-mode-entity-action = Escribe un comando, un modo o una acción
 nothing-matches = Nada coincide
 go-to-the-hub = Ir al Hub
-open = Abrir { $name }
-pin-open-it-at-launch = Fijar { $name }: abrirlo al iniciar
-unpin-open-hub-launch = Quitar la chincheta: abrir el Hub al iniciar
 open-settings = Abrir Ajustes
 undo = Deshacer
 redo = Rehacer
@@ -55,13 +44,6 @@ is-not-available = { $command } no está disponible
 nothing-to-redo = Nada que rehacer
 nothing-to-undo = Nada que deshacer
 undo-failed = No se pudo deshacer: { $error }
-entities = { $count ->
-    [one] { $count } entidad
-   *[other] { $count } entidades
-}
-undo-depth = Deshacer { $depth }
-fps = { $fps } FPS
-idle = En reposo
 
 ## Ventanas, diálogos y controles
 

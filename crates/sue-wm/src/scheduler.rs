@@ -62,15 +62,13 @@ pub struct FrameTicket {
     pub target_hz: u32,
 }
 
-/// Collects damage and animation state, and decides between sleeping and
+/// Collects damage, and decides between sleeping and
 /// rendering at the profile's frame rate.
 #[derive(Clone, Debug)]
 pub struct FrameScheduler {
     profile: HardwareProfile,
     display_hz: u32,
-    frame_cap: u32,
     damage: Option<Damage>,
-    animating: bool,
     frames: u64,
     sleeps: u64,
 }
@@ -82,9 +80,7 @@ impl FrameScheduler {
         Self {
             profile,
             display_hz,
-            frame_cap: 0,
             damage: None,
-            animating: false,
             frames: 0,
             sleeps: 0,
         }
@@ -95,21 +91,10 @@ impl FrameScheduler {
         self.profile = profile;
     }
 
-    /// Caps the animation frame rate below the profile's (`0` removes the cap).
-    pub fn set_frame_cap(&mut self, cap: u32) {
-        self.frame_cap = cap;
-    }
-
-    /// The frame rate animations run at: the profile's target, lowered by
-    /// the user's cap.
+    /// The frame rate animations run at: the profile's target.
     #[must_use]
     pub fn target_hz(&self) -> u32 {
-        let target = self.profile.target_fps(self.display_hz);
-        if self.frame_cap > 0 {
-            target.min(self.frame_cap)
-        } else {
-            target
-        }
+        self.profile.target_fps(self.display_hz)
     }
 
     /// `true` if something asked for a redraw that has not been drawn yet.
@@ -132,15 +117,10 @@ impl FrameScheduler {
         self.damage = Some(Damage::Full);
     }
 
-    /// Declares whether an animation is running.
-    pub fn set_animating(&mut self, animating: bool) {
-        self.animating = animating;
-    }
-
     /// The current demand.
     #[must_use]
     pub fn demand(&self) -> RenderDemand {
-        if self.damage.is_none() && !self.animating {
+        if self.damage.is_none() {
             RenderDemand::Sleep
         } else {
             RenderDemand::ActiveFrame {
@@ -165,12 +145,6 @@ impl FrameScheduler {
                 })
             }
         }
-    }
-
-    /// `true` while an animation keeps frames coming.
-    #[must_use]
-    pub fn animating(&self) -> bool {
-        self.animating
     }
 
     /// Frames rendered so far.
@@ -231,29 +205,24 @@ mod tests {
     }
 
     #[test]
-    fn animations_keep_frames_coming_at_the_profile_rate() {
+    fn damage_asks_for_a_frame_at_the_profile_rate() {
         let mut scheduler = FrameScheduler::new(HardwareProfile::HighRefresh, 240);
-        scheduler.set_animating(true);
-        for _ in 0..3 {
-            assert_eq!(scheduler.begin_frame().unwrap().target_hz, 240);
-        }
+        scheduler.invalidate_all();
+        assert_eq!(scheduler.begin_frame().unwrap().target_hz, 240);
         scheduler.set_profile(HardwareProfile::MobileBatterySaver);
+        scheduler.invalidate_all();
         assert_eq!(
             scheduler.demand(),
             RenderDemand::ActiveFrame { target_hz: 30 }
         );
-        scheduler.set_animating(false);
+        scheduler.begin_frame();
         assert!(scheduler.demand().is_sleep());
     }
 
     #[test]
-    fn a_user_cap_lowers_the_frame_rate() {
+    fn the_profile_sets_the_frame_rate_and_damage_clears() {
         let mut scheduler = FrameScheduler::new(HardwareProfile::HighRefresh, 240);
         assert_eq!(scheduler.target_hz(), 240);
-        scheduler.set_frame_cap(60);
-        assert_eq!(scheduler.target_hz(), 60);
-        scheduler.set_frame_cap(500);
-        assert_eq!(scheduler.target_hz(), 240, "a cap never raises the rate");
         scheduler.invalidate_all();
         assert!(scheduler.has_damage());
         scheduler.begin_frame();

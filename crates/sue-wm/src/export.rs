@@ -15,9 +15,9 @@
 //! The settings are plain values ([`PictureSettings`], [`SoundSettings`]);
 //! the work is done by `sue_io`'s pure functions
 //! ([`sue_io::picture_ops`], [`sue_io::transform_sound`]), so it runs on a
-//! background thread as well as here. JPEG quality and JPEG XL effort
-//! start from the rice keys `io.jpeg_quality` and `io.jxl_effort`, which
-//! a person sets in Settings or in their rice file.
+//! background thread as well as here. JPEG quality starts from the rice
+//! key `io.jpeg_quality`, which a person sets in Settings or in their rice
+//! file; JPEG XL effort starts at 7.
 
 use egui::{Context, Ui};
 use sue_core::{PCMFloat1D, RasterTile2D};
@@ -126,9 +126,6 @@ impl PictureSettings {
         };
         if let Some(quality) = number("io.jpeg_quality", 1, 100) {
             settings.options.jpeg_quality = quality;
-        }
-        if let Some(effort) = number("io.jxl_effort", 1, 9) {
-            settings.options.jxl_effort = effort;
         }
         settings
     }
@@ -801,18 +798,16 @@ mod tests {
     }
 
     #[test]
-    fn quality_and_effort_start_from_the_rice() {
+    fn quality_starts_from_the_rice() {
         let mut rice = RiceSchema::parse(sue_rice::DEFAULT_RICE).unwrap();
         let defaults = PictureSettings::from_rice(&rice);
         assert_eq!(defaults.options.jpeg_quality, 90);
         assert_eq!(defaults.options.jxl_effort, 7);
         rice.set("io.jpeg_quality", sue_rice::RiceValue::Int(55))
             .unwrap();
-        rice.set("io.jxl_effort", sue_rice::RiceValue::Int(3))
-            .unwrap();
         let riced = PictureSettings::from_rice(&rice);
         assert_eq!(riced.options.jpeg_quality, 55);
-        assert_eq!(riced.options.jxl_effort, 3);
+        assert_eq!(riced.options.jxl_effort, 7);
     }
 
     #[test]

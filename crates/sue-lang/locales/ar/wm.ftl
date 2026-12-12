@@ -21,21 +21,10 @@ quit-sue = إنهاء Sue
 language-system = النظام ({ $language })
 language-follow-sue = اتبع Sue ({ $language })
 could-not-change-language = تعذر تغيير اللغة: { $error }
-layout-automatic = تلقائي ({ $layout })
-layout-desktop = سطح المكتب
-layout-tablet = جهاز لوحي
-layout-phone = هاتف
-layout-phone-shaped = شكل هاتف
 sue-hub-every-studio-tool-files = Sue: المركز، وكل استوديو وأداة، والملفات، والمشاريع، والإعدادات
-pinned-sue-opens-here-launch-click = مثبت: يفتح Sue هنا عند بدء التشغيل. انقر لإزالة التثبيت
-pin-sue-opens-here-launch = تثبيت: يفتح Sue هنا عند بدء التشغيل
-could-not-pin-it = تعذر التثبيت: { $error }
 type-command-mode-entity-action = اكتب أمرا أو وضعا أو إجراء
 nothing-matches = لا توجد تطابقات
 go-to-the-hub = الانتقال إلى المركز
-open = فتح { $name }
-pin-open-it-at-launch = تثبيت { $name }: افتحه عند البدء
-unpin-open-hub-launch = إلغاء التثبيت: افتح المركز عند البدء
 open-settings = فتح الإعدادات
 label-work = العمل
 transfer-copy = نسخ
@@ -86,14 +75,6 @@ really-discard = تأكيد التجاهل
 kept-newer-than = تم الاحتفاظ بـ { $value }، أحدث من { $value2 }
 kept-never-saved = تم الاحتفاظ بـ { $value }، لم يتم حفظه من قبل
 that-is-gone = تم حذفه
-entities = { $count ->
-    [zero] لا توجد كائنات
-    [one] كائن واحد
-    [two] كائنان
-    [few] { $count } كائنات
-    [many] { $count } كائنا
-   *[other] { $count } كائن
-}
 curve-pen-pressure = ضغط القلم
 curve-output = المخرج
 color-wheel-show-triangle = إظهار مثلث HLS
@@ -107,10 +88,7 @@ undo = تراجع
 nothing-to-undo = لا يوجد شيء للتراجع عنه
 redo = إعادة
 nothing-to-redo = لا يوجد شيء لإعادته
-undo-depth = تراجع { $depth }
 undo-failed = فشل التراجع: { $error }
-idle = خامل
-fps = { $fps } إطار/ث
 close-esc = إغلاق (Esc)
 none = لا يوجد
 there-no-studio-tool-called = لا يوجد استوديو أو أداة باسم { $id }

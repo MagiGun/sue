@@ -4,9 +4,8 @@
 //! A token is a name for a decision, so a studio writes
 //! `theme.radius(Radius::Md)` where it used to write `4.0`. The values
 //! come from the [`Theme`], which reads them from the rice: the knobs
-//! people already have (`layout.padding`, `layout.control_radius`,
-//! `typography.ui_size` and the colors) move every token derived from
-//! them.
+//! people have (the colors, and `display.ui_scale` for every size) move
+//! every token derived from them.
 
 use egui::epaint::Shadow;
 use egui::{Color32, CornerRadius, FontId, Stroke, Ui, UiBuilder, UiStackInfo};
@@ -294,18 +293,17 @@ impl Layer {
 pub enum TextRole {
     /// The smallest text: badges, axis marks (10).
     Micro,
-    /// Captions and the status bar: `typography.small_size` (11).
+    /// Captions (11).
     Caption,
-    /// Interface text: `typography.ui_size` (13).
+    /// Interface text (13).
     Body,
-    /// Titles of cards, dialogs and sections: `typography.title_size`
-    /// (15).
+    /// Titles of cards, dialogs and sections (15).
     Title,
-    /// Headings: `typography.heading_size` (18).
+    /// Headings (18).
     Heading,
     /// The largest text: a page's name (24).
     Display,
-    /// Monospace text: `typography.mono_size` (12).
+    /// Monospace text (12).
     Mono,
 }
 

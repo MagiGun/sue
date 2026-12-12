@@ -1,5 +1,5 @@
 ## The shell (crates/sue-wm): the top bar, the Sue menu, Sue START, the
-## status bar, the command palette and the shared widgets.
+## notices, the command palette and the shared widgets.
 
 ## The Sue menu
 
@@ -27,34 +27,22 @@ language-system = System ({ $language })
 language-follow-sue = Follow Sue ({ $language })
 could-not-change-language = Could not change the language: { $error }
 # The Sue menu's Interface submenu: which layout the whole app uses.
-interface-menu = Interface
 could-not-change-interface = Could not change the interface: { $error }
-layout-automatic = Automatic ({ $layout })
-layout-desktop = Desktop
-layout-tablet = Tablet
-layout-phone = Phone
-layout-phone-shaped = Phone Shaped
 
-## The Hub and the pin
+## The Sue button
 
 sue-hub-every-studio-tool-files = The Sue menu: the command palette, updates and Settings
-pinned-sue-opens-here-launch-click = Pinned: Sue opens here at launch. Click to take the pin away
-pin-sue-opens-here-launch = Pin: Sue opens here at launch
-could-not-pin-it = Could not pin it: { $error }
 
 ## The command palette
 
 type-command-mode-entity-action = Type a command, mode or entity action
 nothing-matches = Nothing matches
-go-to-the-hub = Go to Sue START
-open = Open { $name }
-pin-open-it-at-launch = Pin { $name }: Open It at Launch
-unpin-open-hub-launch = Unpin: Open Sue START at Launch
+go-to-the-hub = Sue START
 open-settings = Open Settings
 undo = Undo
 redo = Redo
 
-## The status bar and messages
+## Messages
 
 there-no-studio-tool-called = There is no studio or tool called { $id }
 that-is-gone = That is gone
@@ -62,13 +50,6 @@ is-not-available = { $command } is not available
 nothing-to-redo = Nothing to redo
 nothing-to-undo = Nothing to undo
 undo-failed = Undo failed: { $error }
-entities = { $count ->
-    [one] { $count } entity
-   *[other] { $count } entities
-}
-undo-depth = Undo { $depth }
-fps = { $fps } FPS
-idle = Idle
 
 ## Windows, dialogs and widgets
 
@@ -135,6 +116,8 @@ transfer-export = Export
 transfer-copy = Copy
 unsaved-save-it = { $name } has been changed. Do you want to save it?
 do-not-save = Do Not Save
+save-all = Save All
+unsaved-save-them = These have been changed. Do you want to save them?
 save = Save
 cancel = Cancel
 shortcuts-custom = Keys of commands that have no default key
@@ -207,7 +190,7 @@ menu-save-as = Save As...
 menu-export = Export...
 menu-print = Print...
 menu-settings = Settings...
-menu-back-to-hub = Back to Sue START
+menu-back-to-hub = Sue START
 menu-quit = Quit Sue
 menu-undo = Undo
 menu-redo = Redo
@@ -228,9 +211,7 @@ dialog-close = Close
 toast-dismiss = Dismiss
 notices = Notices
 # The button over notices folded behind the newest: it shows them all.
-toast-more = { $count } more
 # The same button once they show: it folds them again.
-toast-fewer = Show fewer
 ## icons/pack.rs: what an icon pack could not read, and why a pack
 ## action failed. { $file } is a file of the pack, as it is named there.
 

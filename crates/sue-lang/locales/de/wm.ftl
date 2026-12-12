@@ -22,25 +22,14 @@ quit-sue = Sue beenden
 language-system = System ({ $language })
 language-follow-sue = Sue folgen ({ $language })
 could-not-change-language = Sprache konnte nicht geändert werden: { $error }
-layout-automatic = Automatisch ({ $layout })
-layout-desktop = Desktop
-layout-tablet = Tablet
-layout-phone = Telefon
-layout-phone-shaped = Telefonformat
 
 ## Hub
 sue-hub-every-studio-tool-files = Sue: Hub, alle Studios und Werkzeuge, Dateien, Projekte und Einstellungen
-pinned-sue-opens-here-launch-click = Angeheftet: Sue öffnet sich hier beim Start. Klicken, um die Anheftung zu lösen
-pin-sue-opens-here-launch = Anheften: Sue öffnet sich hier beim Start
-could-not-pin-it = Konnte nicht angeheftet werden: { $error }
 
 ## Befehlspalette
 type-command-mode-entity-action = Befehl, Modus oder Aktion eingeben
 nothing-matches = Keine Treffer
 go-to-the-hub = Zum Hub
-open = { $name } öffnen
-pin-open-it-at-launch = { $name } anheften und beim Start öffnen
-unpin-open-hub-launch = Anheftung lösen und beim Start den Hub öffnen
 open-settings = Einstellungen öffnen
 undo = Rückgängig
 redo = Wiederholen
@@ -52,13 +41,6 @@ is-not-available = { $command } ist nicht verfügbar
 nothing-to-redo = Nichts zu wiederholen
 nothing-to-undo = Nichts rückgängig zu machen
 undo-failed = Rückgängig fehlgeschlagen: { $error }
-entities = { $count ->
-    [one] { $count } Entität
-   *[other] { $count } Entitäten
-}
-undo-depth = { $depth } Schritte rückgängig
-fps = { $fps } FPS
-idle = Inaktiv
 
 ## Fenster und Widgets
 close-esc = Schließen (Esc)

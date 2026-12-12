@@ -1,12 +1,12 @@
-//! The status bar along the bottom, and the notices (the toast stack)
-//! above it.
+//! The notices (the toast stack) at the bottom of the page.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use egui::{Align2, Rect, Ui, pos2, vec2};
+use egui::Rect;
+use sue_platform::time::Instant;
 
-use super::{Shell, ShellIo, profile_label};
+use super::{Shell, ShellIo};
 use crate::ui::{Toast, ToastEvent};
 use crate::{ShellRequest, Theme};
 
@@ -36,8 +36,25 @@ impl Shell {
         }
     }
 
+    /// Puts up a notice of plain news with an Undo button, which asks for
+    /// `undo` (kept work just thrown away comes back).
+    pub fn notify_undoable(&mut self, text: impl Into<String>, undo: ShellRequest) {
+        let text = text.into();
+        let stay = self.config.message_duration.max(Duration::from_secs(10));
+        let id = self.toasts.push(
+            Toast::info(&text)
+                .action(tr!("undo"))
+                .seconds(stay.as_secs_f32()),
+        );
+        self.undoable.retain(|(shown, _)| *shown != id);
+        self.undoable.push((id, undo));
+        self.message = Some((text, false, Instant::now() + stay));
+        self.message_path = None;
+        self.touch();
+    }
+
     /// The notices, at the bottom of `room` (the page, so they never
-    /// cover the bar or the status bar). A saved file's shows the file
+    /// cover the bar). A saved file's shows the file
     /// in its folder when its button is pressed.
     pub(super) fn notice_ui(
         &mut self,
@@ -70,6 +87,13 @@ impl Shell {
                 }
                 continue;
             }
+            if let Some(at) = self.undoable.iter().position(|(shown, _)| *shown == id) {
+                let (_, undo) = self.undoable.remove(at);
+                if matches!(event, ToastEvent::Action(_)) {
+                    io.requests.push(undo);
+                }
+                continue;
+            }
             let Some(at) = self.revealed.iter().position(|(shown, _)| *shown == id) else {
                 continue;
             };
@@ -85,6 +109,7 @@ impl Shell {
         let toasts = &self.toasts;
         self.revealed.retain(|(id, _)| toasts.get(*id).is_some());
         self.next_steps.retain(|(id, _)| toasts.get(*id).is_some());
+        self.undoable.retain(|(id, _)| toasts.get(*id).is_some());
     }
 
     /// Keeps a notice for every noticed transfer that runs: put up when
@@ -150,22 +175,9 @@ impl Shell {
     pub fn clear_notices(&mut self) {
         self.toasts.clear();
         self.revealed.clear();
+        self.undoable.clear();
         self.working.clear();
         self.touch();
-    }
-
-    /// How many notices were folded behind the newest in the last frame
-    /// (the stack shows a few and says how many more there are).
-    #[must_use]
-    pub fn notices_folded(&self) -> usize {
-        self.toasts.folded()
-    }
-
-    /// Where the button that unfolds the notices ("2 more") or folds them
-    /// again was drawn last, while there is one.
-    #[must_use]
-    pub fn notices_fold_rect(&self) -> Option<Rect> {
-        self.toasts.fold_rect()
     }
 
     /// The band the notices took in the last frame: from the top of the
@@ -193,61 +205,12 @@ impl Shell {
             .and_then(|(id, _)| self.toasts.rects(*id))
     }
 
-    pub(super) fn status_ui(
-        &mut self,
-        root: &mut Ui,
-        rect: Rect,
-        io: &mut ShellIo<'_>,
-        theme: &Theme,
-    ) {
-        let painter = root.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0.0, theme.panel);
-        painter.hline(rect.x_range(), rect.top(), theme.hairline());
-        let font = theme.font(theme.small_size);
-        let place = self
-            .page
-            .as_ref()
-            .and_then(|page| io.applets.manifest(page))
-            .map_or_else(|| tr!("hub"), |manifest| manifest.title());
-        let placed = painter.text(
-            rect.left_center() + vec2(theme.padding, 0.0),
-            Align2::LEFT_CENTER,
-            place,
-            font.clone(),
-            theme.muted,
-        );
-        let items = [
-            tr!("entities", count = io.world.arena.len()),
-            tr!("undo-depth", depth = io.history.depth()),
-            profile_label(self.profile),
-            match io.fps {
-                Some(fps) => tr!("fps", fps = fps),
-                _ => tr!("idle"),
-            },
-        ];
-        let mut x = rect.right() - theme.padding;
-        // From the right; on a narrow screen the ones that would run into
-        // the page's name are left out.
-        for (index, item) in items.iter().enumerate().rev() {
-            let width = painter
-                .layout_no_wrap(item.clone(), font.clone(), theme.muted)
-                .size()
-                .x;
-            if x - width < placed.right() + theme.padding * 2.0 {
-                break;
-            }
-            let shown = painter.text(
-                pos2(x, rect.center().y),
-                Align2::RIGHT_CENTER,
-                item,
-                font.clone(),
-                theme.muted,
-            );
-            x = shown.left() - theme.padding;
-            if index > 0 {
-                painter.vline(x, rect.shrink2(vec2(0.0, 5.0)).y_range(), theme.hairline());
-                x -= theme.padding;
-            }
-        }
+    /// Where the newest notice that offers Undo and its buttons were
+    /// drawn last, while it shows (scripted runs and tests).
+    #[must_use]
+    pub fn undo_notice_rects(&self) -> Option<crate::ui::ToastRects> {
+        self.undoable
+            .last()
+            .and_then(|(id, _)| self.toasts.rects(*id))
     }
 }

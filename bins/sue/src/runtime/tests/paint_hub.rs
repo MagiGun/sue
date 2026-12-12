@@ -1,6 +1,6 @@
 //! Sue Paint without its launcher (owner note 11, D8): with no canvas it
 //! shows its menus, palettes and an empty canvas area with New and Open;
-//! File, Back to Sue START and a phone's back button go to Sue START;
+//! File, Sue START and a phone's back button go to Sue START;
 //! and what the launcher's popups held lives in the Help menu and
 //! Settings.
 
@@ -110,7 +110,7 @@ fn closing_the_last_canvas_leaves_the_palettes_menus_and_new_and_open() {
     assert_eq!(pictures(&paint), 1, "the picture is closed, not deleted");
 }
 
-/// File, Back to Sue START (and the palette's entry, under the name
+/// File, Sue START (and the palette's entry, under the name
 /// shortcuts saved for the launcher's Start Page) go to Sue START; the
 /// launcher's routes are gone.
 #[test]
@@ -131,12 +131,12 @@ fn back_to_the_hub_replaces_the_start_page_and_its_routes_are_gone() {
     paint
         .runtime
         .request(ShellRequest::Palette, &mut NoTextures, paint.now);
-    for letter in ["b", "a", "c", "k", " ", "t", "o"] {
+    for letter in ["s", "u", "e", " ", "s", "t", "a", "r", "t"] {
         paint.step(vec![egui::Event::Text(letter.to_owned())]);
     }
     paint.settle(4);
     assert!(
-        paint.rect_of("Sue Paint: Back to Sue START").is_some(),
+        paint.rect_of("Sue Paint: Sue START").is_some(),
         "{:?}",
         paint.texts
     );
@@ -166,12 +166,15 @@ fn on_a_phone_new_opens_the_new_canvas_page_and_back_opens_the_hub() {
     let size = vec2(430.0, 932.0);
     let start = Instant::now();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-    assert!(
-        runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-            shell.sue_menu_pick(&["Interface", "Phone"], io, now)
-        })
-    );
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            sue_wm::INTERFACE_KEY,
+            sue_rice::RiceValue::Text("phone".to_owned()),
+        )
+        .unwrap();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
     runtime.request(ShellRequest::Open(paint_id()), &mut NoTextures, start);
@@ -224,7 +227,7 @@ fn on_a_phone_new_opens_the_new_canvas_page_and_back_opens_the_hub() {
     assert!(find(&texts, "New canvas").is_some(), "{texts:?}");
     assert!(find(&texts, "Advanced Settings").is_some());
     assert!(!runtime.applets.captures_keys(), "no dialog on a phone");
-    // The phone's back button runs Back to Sue START.
+    // The phone's back button runs Sue START.
     runtime
         .applets
         .get_mut(&paint_id())

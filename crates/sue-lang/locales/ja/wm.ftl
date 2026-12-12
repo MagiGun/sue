@@ -22,27 +22,16 @@ quit-sue = Sue を終了
 language-system = システム ({ $language })
 language-follow-sue = Sue に合わせる ({ $language })
 could-not-change-language = 言語を変更できませんでした: { $error }
-layout-automatic = 自動 ({ $layout })
-layout-desktop = デスクトップ
-layout-tablet = タブレット
-layout-phone = スマートフォン
-layout-phone-shaped = スマートフォンの形
 
 ## ハブとピン
 
 sue-hub-every-studio-tool-files = Sue: ハブ、すべてのスタジオとツール、ファイル、プロジェクト、設定
-pinned-sue-opens-here-launch-click = ピン留め中: 起動時にここが開きます。クリックでピンを外します
-pin-sue-opens-here-launch = ピン留め: 起動時にここを開く
-could-not-pin-it = ピン留めできませんでした: { $error }
 
 ## コマンドパレット
 
 type-command-mode-entity-action = コマンド、モード、操作を入力
 nothing-matches = 一致するものはありません
 go-to-the-hub = ハブへ移動
-open = { $name }を開く
-pin-open-it-at-launch = { $name }をピン留め: 起動時に開く
-unpin-open-hub-launch = ピンを外す: 起動時にハブを開く
 open-settings = 設定を開く
 undo = 取り消し
 redo = やり直し
@@ -55,10 +44,6 @@ is-not-available = { $command } は使用できません
 nothing-to-redo = やり直す操作はありません
 nothing-to-undo = 取り消す操作はありません
 undo-failed = 取り消せませんでした: { $error }
-entities = { $count } 個のエンティティ
-undo-depth = 取り消し { $depth }
-fps = { $fps } FPS
-idle = 待機中
 
 ## ウィンドウ、ダイアログ、コントロール
 

@@ -26,7 +26,7 @@ impl CaretMotion {
     /// A caret that never blinks.
     pub const STILL: Self = Self { blink: None };
 
-    /// The blink of egui's text cursor style (`motion.caret_blink_ms`).
+    /// The blink of egui's text cursor style (`WmConfig::CARET_BLINK`).
     #[must_use]
     pub fn new(cursor: &egui::style::TextCursorStyle) -> Self {
         let blink =

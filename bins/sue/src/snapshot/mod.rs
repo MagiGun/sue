@@ -281,8 +281,8 @@ struct Tour<'a> {
     dir: &'a Path,
     /// The pictures written so far.
     written: Vec<PathBuf>,
-    /// The two pictures taken in the middle of entering a studio. They
-    /// are listed after all the others.
+    /// The pictures taken right after entering a studio. They are listed
+    /// after all the others.
     entering: Vec<PathBuf>,
     /// The profile's home folder, where the sample files are.
     home: PathBuf,
@@ -384,15 +384,6 @@ impl Tour<'_> {
     /// Sets a setting directly, outside the history.
     fn set(&mut self, key: &str, value: sue_rice::RiceValue) {
         let _ = self.runtime.engine.world.rice.set(key, value);
-    }
-
-    /// Opens the Sue menu and picks the entry at `path` in it.
-    fn sue_menu_pick(&mut self, path: &[&str]) {
-        self.runtime.with_shell(
-            &mut self.camera.painter,
-            self.camera.now,
-            |shell, io, now| shell.sue_menu_pick(path, io, now),
-        );
     }
 }
 

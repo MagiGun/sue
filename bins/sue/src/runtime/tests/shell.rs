@@ -69,7 +69,7 @@ fn notices_stack_as_toasts_and_twins_do_not_pile_up() {
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert_eq!(runtime.shell.notices(), 2, "the same words twice are one");
     assert_eq!(runtime.shell.message(), Some(("Two", true)));
-    // Without the status bar (a phone) they show all the same.
+    // A phone holds only the newest.
     runtime
         .engine
         .world
@@ -83,7 +83,7 @@ fn notices_stack_as_toasts_and_twins_do_not_pile_up() {
     frames(&mut runtime, &ctx, phone, start, |_| Vec::new());
     runtime.shell.notify("Three", false);
     frames(&mut runtime, &ctx, phone, start, |_| Vec::new());
-    assert_eq!(runtime.shell.notices(), 3);
+    assert_eq!(runtime.shell.notices(), 1, "a phone holds the newest");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -155,8 +155,22 @@ fn quitting_asks_about_unsaved_work_in_the_dialog_host() {
     assert!(!runtime.wants_exit());
     assert_eq!(unsaved(&runtime).len(), 1);
 
-    // Do Not Save, one Tab from Save (which holds focus first), lets it
-    // go, and Sue quits.
+    // A second picture with a stroke: two pieces of work not saved, and
+    // one question about both.
+    runtime.request(
+        ShellRequest::Create {
+            applet: paint.clone(),
+            key: "Square Post".to_owned(),
+        },
+        &mut NoTextures,
+        start,
+    );
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    frames(&mut runtime, &ctx, size, start, drag);
+    assert_eq!(unsaved(&runtime).len(), 2, "two pictures to save");
+
+    // Do Not Save, one Tab from Save All (which holds focus first), lets
+    // both go at once, and Sue quits.
     ask(&mut runtime);
     frames(&mut runtime, &ctx, size, start, |frame| match frame {
         1 => vec![key(egui::Key::Tab, egui::Modifiers::NONE)],
@@ -285,14 +299,15 @@ fn studios_keep_the_keys_they_reserve() {
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
         Vec::new()
     });
-    // So the Sue menu shows Tab beside Command Palette.
+    // The Sue menu shows Ctrl+Enter beside Command Palette, the key that
+    // works everywhere.
     let palette_key = |runtime: &mut Runtime| {
         runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
         let key = runtime.shell.sue_menu_key(&["Command Palette"]);
         runtime.shell.dismiss_overlays();
         key.expect("Command Palette is in the Sue menu")
     };
-    assert_eq!(palette_key(&mut runtime), "Tab");
+    assert_eq!(palette_key(&mut runtime), "Ctrl+Enter");
     // In Sue Paint, Tab hides the palettes, as in Clip Studio Paint.
     runtime.request(
         ShellRequest::Open(AppletId::new(sue_paint::ID).unwrap()),
@@ -310,9 +325,20 @@ fn studios_keep_the_keys_they_reserve() {
         vec![key(egui::Key::Tab, egui::Modifiers::NONE)],
     );
     assert!(!runtime.shell.palette_open(), "Tab stayed with Sue Paint");
-    // There the menu shows no key Sue Paint keeps for itself (Tab, and /
-    // for the Zoom tool).
-    assert_eq!(palette_key(&mut runtime), "");
+    // Ctrl+Enter opens the palette there too, and the menu still shows it
+    // (not Tab, nor / for the Zoom tool, which Sue Paint keeps).
+    frame_with(
+        &mut runtime,
+        &ctx,
+        start,
+        vec![key(egui::Key::Enter, egui::Modifiers::COMMAND)],
+    );
+    assert!(runtime.shell.palette_open(), "Ctrl+Enter opens the palette");
+    runtime.shell.dismiss_overlays();
+    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
+        Vec::new()
+    });
+    assert_eq!(palette_key(&mut runtime), "Ctrl+Enter");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -345,7 +371,7 @@ fn the_sue_menu_follows_the_context() {
     // Quit's do.
     assert_eq!(
         runtime.shell.sue_menu_key(&["Command Palette"]).as_deref(),
-        Some("Tab")
+        Some("Ctrl+Enter")
     );
     assert_eq!(
         runtime.shell.sue_menu_key(&["Settings"]).as_deref(),
@@ -357,7 +383,7 @@ fn the_sue_menu_follows_the_context() {
     );
     runtime.shell.dismiss_overlays();
 
-    // In the workspace: Sue START, the Interface and the four. Opening
+    // In the workspace: Sue START and the four. Opening
     // and saving are Sue Paint's own File menu's, nothing pins, and there
     // are no studios to send to.
     let paint = AppletId::new(sue_paint::ID).unwrap();
@@ -374,7 +400,14 @@ fn the_sue_menu_follows_the_context() {
     runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
     let inside = runtime.shell.sue_menu_labels(&[]);
     for gone in [
-        "File", "Project", "Language", "Studios", "Tools", "New", "Send To",
+        "File",
+        "Project",
+        "Language",
+        "Interface",
+        "Studios",
+        "Tools",
+        "New",
+        "Send To",
     ] {
         assert!(
             !inside.iter().any(|label| label == gone),
@@ -386,7 +419,7 @@ fn the_sue_menu_follows_the_context() {
         "{inside:?}"
     );
     assert_eq!(inside.first().map(String::as_str), Some("Sue START"));
-    for kept in ["Interface", "Command Palette", "Settings", "Quit Sue"] {
+    for kept in ["Command Palette", "Settings", "Quit Sue"] {
         assert!(
             inside.iter().any(|label| label == kept),
             "{kept} in {inside:?}"
@@ -400,7 +433,7 @@ fn the_sue_menu_follows_the_context() {
 }
 
 #[test]
-fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
+fn the_interface_setting_switches_start_and_sue_paint_and_stays() {
     let (host, root) = temp_host("layout");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
@@ -410,18 +443,21 @@ fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
     assert_eq!(runtime.shell.form_factor(), FormFactor::Desktop);
     let desktop_top = runtime.shell.page_rect().top();
     let pick = |runtime: &mut Runtime, layout: &str| {
-        runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-        let picked = runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-            shell.sue_menu_pick(&["Interface", layout], io, now)
-        });
-        assert!(picked, "{layout}");
+        runtime
+            .engine
+            .world
+            .rice
+            .set(
+                sue_wm::INTERFACE_KEY,
+                sue_rice::RiceValue::Text(layout.to_owned()),
+            )
+            .unwrap();
         frames(runtime, &ctx, size, start, |_| Vec::new());
     };
 
-    // Phone (picked in the workspace, where the Interface is): Sue START
-    // and Sue Paint draw the phone layout, with the phone's taller bar,
-    // in the same window.
-    pick(&mut runtime, "Phone");
+    // Phone: Sue START and Sue Paint draw the phone layout, with the
+    // phone's taller bar, in the same window.
+    pick(&mut runtime, "phone");
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
     runtime.request(ShellRequest::Hub, &mut NoTextures, start);
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
@@ -441,16 +477,16 @@ fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
 
     // Tablet, then back to the desktop the system detects.
-    pick(&mut runtime, "Tablet");
+    pick(&mut runtime, "tablet");
     assert_eq!(runtime.shell.form_factor(), FormFactor::Tablet);
-    pick(&mut runtime, "Phone");
+    pick(&mut runtime, "phone");
     // The rice file keeps it, so it survives a restart.
     let rice = std::fs::read_to_string(runtime.engine.rice_path()).unwrap();
     assert!(rice.contains("interface = \"phone\""), "{rice}");
     let mut again = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
     frames(&mut again, &ctx, size, start, |_| Vec::new());
     assert_eq!(again.shell.form_factor(), FormFactor::Mobile);
-    pick(&mut again, "Automatic (Desktop)");
+    pick(&mut again, "auto");
     assert_eq!(again.shell.form_factor(), FormFactor::Desktop);
     assert_eq!(again.shell.page_rect().top(), desktop_top);
     let _ = std::fs::remove_dir_all(&root);

@@ -1,8 +1,6 @@
 ## Sue: Fenster, Dateien, Projekte und Meldungen
 could-not-save-the-rice = Rice konnte nicht gespeichert werden: { $error }
 quit-sue = Sue beenden?
-your-settings-are-saved-first = Ihre Einstellungen werden zuerst gespeichert.
-quit = Beenden
 cancel = Abbrechen
 settings-error = Einstellungen: { $error }
 unknown-command = Unbekannter Befehl { $other }

@@ -94,7 +94,7 @@ pub use plain::plain_error;
 pub use scheduler::{Damage, FrameScheduler, FrameTicket, RenderDemand};
 pub use shell::view_key;
 pub use shell::{
-    HubRow, INTERFACE_KEY, PHONE_FRAME_KEY, PIN_KEY, Shell, ShellIo, pinned, profile_label,
+    HubRow, INTERFACE_KEY, OPEN_AT_LAUNCH_KEY, Shell, ShellIo, opens_in_workspace, profile_label,
 };
 pub use text::{ArenaText, TYPING_PAUSE, Typing};
 pub use theme::{COLOR_KEYS, STUDIO_THEME_CUSTOM, STUDIO_THEME_SUE, Theme};

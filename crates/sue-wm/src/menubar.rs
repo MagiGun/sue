@@ -557,7 +557,7 @@ pub enum Slot {
     Print,
     /// File, Settings.
     Settings,
-    /// File, Back to Sue START.
+    /// File, Sue START.
     Hub,
     /// File, Quit Sue.
     Quit,
@@ -1179,7 +1179,7 @@ mod tests {
                 "-",
                 "Settings...",
                 "-",
-                "Back to Sue START",
+                "Sue START",
                 "Quit Sue",
             ]
         );

@@ -131,7 +131,6 @@ impl Rig {
             requests: &mut self.requests,
             work: &self.work,
             transfers: &mut self.transfers,
-            fps: None,
         };
         work(&mut self.shell, &mut io)
     }

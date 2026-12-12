@@ -265,7 +265,7 @@ fn install(paint: &mut PaintDriver, folder: &std::path::Path) {
     for _ in 0..30 {
         if paint
             .rect_of(button)
-            .is_some_and(|rect| rect.bottom() < 860.0)
+            .is_some_and(|rect| rect.bottom() < 700.0)
         {
             break;
         }
@@ -376,7 +376,7 @@ fn an_icon_pack_without_its_filled_twins_reads_no_problem() {
     for _ in 0..10 {
         if paint
             .rect_of("Show What Could Not Be Read")
-            .is_some_and(|rect| rect.bottom() < 860.0)
+            .is_some_and(|rect| rect.bottom() < 700.0)
         {
             break;
         }

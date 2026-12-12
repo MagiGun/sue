@@ -6,9 +6,9 @@
 //! Sue START, the applets' own submenus and the interface. The studio or
 //! tool filling the page draws its own menus right after it
 //! ([`SueApplet::bar_ui`](crate::SueApplet::bar_ui)). Under the bar is the
-//! page: Sue START (the recent projects), or the studio or tool itself. A
-//! status bar runs along the bottom; the command palette and the Settings
-//! window float over everything. Nothing here names an applet: the menus
+//! page: Sue START (the recent projects), or the studio or tool itself;
+//! messages show as notices at its bottom. The command palette and the
+//! Settings window float over everything. Nothing here names an applet: the menus
 //! and the palette are read from the registered manifests.
 //!
 //! Nothing here animates: a page, a window or the palette is there or it
@@ -21,17 +21,17 @@ use std::time::Duration;
 
 use sue_platform::time::Instant;
 
-use egui::{Align, Id, LayerId, Layout, Order, Rect, Sense, Ui, UiBuilder, vec2};
+use egui::{Align, Layout, Rect, Ui, UiBuilder, vec2};
 use sue_core::{ReversibleTransaction, UndoStack};
 use sue_platform::{AudioSink, FormFactor, FramePacing, SafeAreaInsets, TextureUpload};
-use sue_rice::{HardwareProfile, RiceSchema, RiceValue, SetRiceValue};
+use sue_rice::{HardwareProfile, RiceSchema, RiceValue};
 
 use crate::palette::Palette;
 use crate::ui::dialog::places as dialog_places;
 use crate::{
     AppletContext, AppletId, AppletRole, Applets, Catalog, FilePick, FrameScheduler, LayoutRequest,
-    MenuBar, MenuItem, RiceEdit, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig,
-    WorkList, World, solve_layout,
+    MenuBar, MenuItem, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig, WorkList,
+    World, solve_layout,
 };
 
 mod bar;
@@ -46,35 +46,18 @@ mod window;
 pub use hub::HubRow;
 pub use window::view_key;
 
-/// The rice key of the pin: the studio or tool Sue opens into at launch,
-/// empty for Sue START (the key keeps the name it had under the Hub).
-pub const PIN_KEY: &str = "launchpad.pinned";
+/// The rice key of where Sue opens at launch: `start` (Sue START when it
+/// has something to show, else the workspace) or `workspace`.
+pub const OPEN_AT_LAUNCH_KEY: &str = "launchpad.open_at_launch";
 
 /// The rice key of the layout the whole app uses: `auto`, `desktop`,
 /// `tablet` or `phone`.
 pub const INTERFACE_KEY: &str = "display.interface";
 
-/// The rice key that keeps the phone layout on a computer to a
-/// phone-wide column.
-pub const PHONE_FRAME_KEY: &str = "display.phone_frame";
-
-/// How wide the phone-shaped column is, in points (a common phone's).
-const PHONE_FRAME_WIDTH: f32 = 412.0;
-
-/// A layout as the Sue menu names it.
-fn layout_name(form_factor: FormFactor) -> String {
-    match form_factor {
-        FormFactor::Desktop => tr!("layout-desktop"),
-        FormFactor::Tablet => tr!("layout-tablet"),
-        FormFactor::Mobile => tr!("layout-phone"),
-    }
-}
-
-/// A hardware profile as people read it, e.g. `Legacy Low Spec`, in the
-/// language in use (as Settings names the choice).
+/// A hardware profile as people read it, e.g. `Legacy Low Spec`.
 #[must_use]
 pub fn profile_label(profile: HardwareProfile) -> String {
-    let english = profile
+    profile
         .rice_name()
         .split('-')
         .map(|word| {
@@ -84,19 +67,14 @@ pub fn profile_label(profile: HardwareProfile) -> String {
             })
         })
         .collect::<Vec<_>>()
-        .join(" ");
-    let key = format!("profile-hardware.{}", profile.rice_name());
-    sue_lang::text_or("rice", &key, &english)
+        .join(" ")
 }
 
-/// The studio or tool pinned in `rice`, if it is installed.
+/// `true` when `rice` asks Sue to open in the workspace at launch, even
+/// when Sue START has something to show.
 #[must_use]
-pub fn pinned(rice: &RiceSchema, applets: &Applets) -> Option<AppletId> {
-    let id = AppletId::new(rice.get_str(PIN_KEY)?.trim()).ok()?;
-    applets
-        .manifest(&id)
-        .is_some_and(|manifest| manifest.role.is_page())
-        .then_some(id)
+pub fn opens_in_workspace(rice: &RiceSchema) -> bool {
+    rice.get_str(OPEN_AT_LAUNCH_KEY).map(str::trim) == Some("workspace")
 }
 
 /// Everything outside the shell that a frame reads and changes.
@@ -127,8 +105,6 @@ pub struct ShellIo<'a> {
     pub work: &'a WorkList,
     /// The files brought in, written out and copied in this run.
     pub transfers: &'a mut crate::Transfers,
-    /// Frames per second of the last second drawn; `None` when idle.
-    pub fps: Option<u32>,
 }
 
 impl ShellIo<'_> {
@@ -183,10 +159,6 @@ pub struct Shell {
     scheduler: FrameScheduler,
     /// The studio or tool asked for; `None` is Sue START.
     page: Option<AppletId>,
-    /// The studio or tool drawn, also while it leaves for Sue START.
-    shown: Option<AppletId>,
-    /// Whether the shown page covers Sue START.
-    reveal: bool,
     palette: Option<Palette>,
     window: Option<AppletId>,
     /// Whether the window is open (it goes once this is off).
@@ -220,6 +192,9 @@ pub struct Shell {
     /// Quitting: the person chose Stop and Quit, so the exports still
     /// running were stopped and are not asked about again.
     quit_stops_work: bool,
+    /// Save All was answered while quitting: what is still not saved is
+    /// asked about one by one.
+    quit_saving_all: bool,
     /// Where the last frame drew the cards of Sue START and their Remove.
     hub_rows: Vec<(HubRow, Rect)>,
     booted: bool,
@@ -236,6 +211,8 @@ pub struct Shell {
     /// The notices of errors still showing whose button asks for a next
     /// step ([`ShellRequest::FailWith`]), each with what it asks for.
     next_steps: Vec<(crate::ui::ToastId, ShellRequest)>,
+    /// The notices that offer Undo, each with what its button asks for.
+    undoable: Vec<(crate::ui::ToastId, ShellRequest)>,
     /// The notices of noticed transfers still running: the transfer and
     /// its notice ([`crate::Transfers::spawn_noticed`]).
     working: Vec<(u64, crate::ui::ToastId)>,
@@ -255,7 +232,6 @@ impl std::fmt::Debug for Shell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shell")
             .field("page", &self.page)
-            .field("shown", &self.shown)
             .field("window", &self.window)
             .finish_non_exhaustive()
     }
@@ -286,12 +262,9 @@ impl Shell {
         display_hz: u32,
         form_factor: FormFactor,
     ) -> Self {
-        let mut scheduler = FrameScheduler::new(profile, display_hz);
-        scheduler.set_frame_cap(config.frame_rate_cap);
+        let scheduler = FrameScheduler::new(profile, display_hz);
         Self {
             page: None,
-            shown: None,
-            reveal: false,
             palette: None,
             window: None,
             window_open: false,
@@ -311,6 +284,7 @@ impl Shell {
             own_frame: false,
             quitting: None,
             quit_stops_work: false,
+            quit_saving_all: false,
             hub_rows: Vec::new(),
             booted: false,
             scripts: (Vec::new(), String::new()),
@@ -318,6 +292,7 @@ impl Shell {
             toasts: crate::ui::Toasts::new("sue-notices"),
             revealed: Vec::new(),
             next_steps: Vec::new(),
+            undoable: Vec::new(),
             working: Vec::new(),
             hidden: Vec::new(),
             views: Vec::new(),
@@ -377,11 +352,13 @@ impl Shell {
     }
 
     /// Starts quitting: each studio's work not saved is asked about first
-    /// (Save, Do Not Save, Cancel), then `app.quit.checked` is requested.
+    /// (one in one question, several in one that lists them), then
+    /// `app.quit.checked` is requested.
     pub fn begin_quit(&mut self) {
         if self.quitting.is_none() {
             self.quitting = Some(Vec::new());
             self.quit_stops_work = false;
+            self.quit_saving_all = false;
         }
         self.touch();
     }
@@ -396,21 +373,6 @@ impl Shell {
     /// own) itself, the system's frame being off.
     pub fn set_own_frame(&mut self, own: bool) {
         self.own_frame = own;
-    }
-
-    /// Where the app draws: the whole window, or a phone-wide column in
-    /// its middle when a computer shows the phone layout phone shaped.
-    #[must_use]
-    pub fn frame(&self, window: Rect) -> Rect {
-        let width = PHONE_FRAME_WIDTH.min(window.width());
-        if self.config.phone_frame
-            && !self.form_factor.is_touch()
-            && self.form_factor() == FormFactor::Mobile
-        {
-            Rect::from_center_size(window.center(), vec2(width, window.height()))
-        } else {
-            window
-        }
     }
 
     /// Where the last frame drew the floating window (Settings), if one is
@@ -446,14 +408,11 @@ impl Shell {
         self.page.is_none()
     }
 
-    /// How far the page has come in over Sue START, 0 to 1.
+    /// 1 while a studio or tool covers Sue START, else 0 (pages appear at
+    /// once).
     #[must_use]
     pub fn reveal(&self) -> f32 {
-        if self.shown.is_some() && self.reveal {
-            1.0
-        } else {
-            0.0
-        }
+        if self.page.is_some() { 1.0 } else { 0.0 }
     }
 
     /// Marks the shell as running in the desktop window, where applets may
@@ -489,7 +448,6 @@ impl Shell {
     pub fn apply_config(&mut self, config: WmConfig, theme: Theme, profile: HardwareProfile) {
         self.profile = profile;
         self.scheduler.set_profile(profile);
-        self.scheduler.set_frame_cap(config.frame_rate_cap);
         self.config = config;
         self.theme = theme;
         self.touch();
@@ -518,7 +476,7 @@ impl Shell {
         self.last_change = Some(Instant::now());
     }
 
-    /// Shows a status message.
+    /// Puts up a notice: plain news, or an error.
     pub fn notify(&mut self, text: impl Into<String>, error: bool) {
         let text = text.into();
         let stay = self.config.message_duration;
@@ -584,13 +542,15 @@ impl Shell {
         self.touch();
     }
 
-    /// The file the status message is about, if it is about one.
+    /// The file the last notice is about, if it is about one (scripted
+    /// runs and tests).
     #[must_use]
     pub fn message_path(&self) -> Option<&std::path::Path> {
         self.message_path.as_deref()
     }
 
-    /// The status message, if any.
+    /// The last notice's text and whether it was an error, if any
+    /// (scripted runs and tests).
     #[must_use]
     pub fn message(&self) -> Option<(&str, bool)> {
         self.message
@@ -698,9 +658,7 @@ impl Shell {
             }
         }
         self.dismiss_overlays();
-        self.page = Some(id.clone());
-        self.shown = Some(id);
-        self.reveal = true;
+        self.page = Some(id);
         self.touch();
     }
 
@@ -708,33 +666,7 @@ impl Shell {
     pub fn hub(&mut self) {
         self.dismiss_overlays();
         self.page = None;
-        self.reveal = false;
         self.touch();
-    }
-
-    /// Lets a page that left for Sue START go.
-    fn advance(&mut self) {
-        if self.page.is_none() && !self.reveal {
-            self.shown = None;
-        }
-    }
-
-    /// Pins `id` (or takes the pin away) as one undoable rice edit, so Sue
-    /// opens straight into it at launch. One pin at a time: pinning one
-    /// moves the pin from any other.
-    pub fn pin(&mut self, id: Option<AppletId>, io: &mut ShellIo<'_>) {
-        let value = id
-            .as_ref()
-            .map_or_else(String::new, |id| id.as_str().to_owned());
-        if io.world.rice.get_str(PIN_KEY).map(str::trim) == Some(value.as_str()) {
-            return;
-        }
-        let txn = SetRiceValue::new(PIN_KEY, RiceValue::Text(value));
-        io.typing.flush(io.history);
-        // The pin itself shows where Sue opens: no notice says it again.
-        if let Err(error) = io.apply_sue(RiceEdit(txn)) {
-            self.notify(tr!("could-not-pin-it", error = error), true);
-        }
     }
 
     /// Makes sure the fonts draw the languages in use (Sue's and each
@@ -797,10 +729,7 @@ impl Shell {
             ShellRequest::Palette => self.open_palette(),
             ShellRequest::Open(id) => self.open(id, io.applets),
             ShellRequest::Hub => self.hub(),
-            ShellRequest::Pin(id) => self.pin(id, io),
             ShellRequest::Language(setting) => self.set_language(&setting, io),
-            ShellRequest::Interface(setting) => self.set_interface(&setting, io),
-            ShellRequest::PhoneFrame(on) => self.set_phone_frame(on, io),
             ShellRequest::SueMenu => self.open_sue_menu(io),
             ShellRequest::OpenIn { entity, applet } => {
                 if io.world.arena.get_by_id(entity).is_err() {
@@ -917,16 +846,11 @@ impl Shell {
         if self.page.is_some() {
             return;
         }
-        let into = pinned(&io.world.rice, io.applets).or_else(|| {
-            if self.start_has_recents(io) {
-                None
-            } else {
-                io.applets
-                    .with_role(AppletRole::Studio)
-                    .next()
-                    .map(|manifest| manifest.id.clone())
-            }
-        });
+        let workspace = opens_in_workspace(&io.world.rice) || !self.start_has_recents(io);
+        let into = workspace
+            .then(|| io.applets.with_role(AppletRole::Studio).next())
+            .flatten()
+            .map(|manifest| manifest.id.clone());
         if let Some(id) = into {
             self.open(id, io.applets);
         }
@@ -1032,7 +956,6 @@ impl Shell {
         if self.palette.as_ref().is_some_and(Palette::is_gone) {
             self.palette = None;
         }
-        self.advance();
 
         let mut window = root.max_rect();
         if self.own_frame {
@@ -1047,21 +970,8 @@ impl Shell {
             }
             window.min.y = bar.bottom();
         }
-        let frame = self.frame(window);
-        if frame != window {
-            // Phone shaped: the window around the column stays empty.
-            let painter = root.painter();
-            painter.rect_filled(window, 0.0, theme.void);
-            painter.rect_filled(window, 0.0, theme.shadow.gamma_multiply(0.5));
-            painter.rect_stroke(
-                frame.expand(0.5),
-                0.0,
-                theme.hairline(),
-                egui::StrokeKind::Outside,
-            );
-        }
         let layout = solve_layout(&LayoutRequest {
-            viewport: frame,
+            viewport: window,
             safe_area: self.safe_area,
             form_factor: self.form_factor(),
             metrics: self.config.metrics,
@@ -1069,21 +979,19 @@ impl Shell {
         self.page_rect = layout.page;
         self.sue_button = layout.sue_button;
         self.hub_rows.clear();
-        // Covered whole by the page.
-        let settled = self.shown.is_some() && self.reveal;
-        // Sue START, unless a page covers it whole.
-        if !settled {
+        // Sue START, unless a page covers it.
+        if self.page.is_none() {
             self.hub_ui(root, layout.page, io, &theme);
         }
         // The page, wearing its own theme if it has one, with its menus in
         // the bar after the Sue button.
         let page = self
-            .shown
+            .page
             .clone()
             .map(|id| (id.clone(), self.page_theme(&id, &io.world.rice, &theme)));
         if let Some((id, page_theme)) = &page {
             self.with_theme(&ctx, page_theme, |shell| {
-                shell.page_layer(root, id, layout.page, !settled, io, page_theme, now, dt);
+                shell.page_layer(root, id, layout.page, io, page_theme, now, dt);
             });
         }
         let bar_theme = page.as_ref().map_or(&theme, |(_, theme)| theme).clone();
@@ -1092,16 +1000,12 @@ impl Shell {
                 root,
                 &layout,
                 page.as_ref().map(|(id, _)| id),
-                !settled,
                 io,
                 &bar_theme,
                 now,
                 dt,
             );
         });
-        if layout.status.height() >= 1.0 {
-            self.status_ui(root, layout.status, io, &theme);
-        }
         self.views_ui(&ctx, layout.page, io, &theme, now, dt);
         let mut room = layout.page;
 
@@ -1120,7 +1024,7 @@ impl Shell {
         }
         self.notice_ui(&ctx, room, io, &theme);
         self.palette_ui(&ctx, io, &theme, now);
-        self.window_ui(&ctx, frame, io, &theme, now, dt);
+        self.window_ui(&ctx, window, io, &theme, now, dt);
         self.quit_ui(&ctx, io, &theme, now);
         if self.own_frame {
             crate::widgets::resize_edges(root, root.max_rect());
@@ -1156,16 +1060,13 @@ impl Shell {
         }
     }
 
-    /// The studio or tool itself. While it comes in or goes out (`lifted`)
-    /// it paints on a layer above Sue START and a shield takes the clicks;
-    /// its widgets keep the same ids either way.
+    /// The studio or tool itself, over the page's rect.
     #[allow(clippy::too_many_arguments, reason = "one layer of a page")]
     fn page_layer(
         &mut self,
         root: &mut Ui,
         id: &AppletId,
         area: Rect,
-        lifted: bool,
         io: &mut ShellIo<'_>,
         theme: &Theme,
         now: Instant,
@@ -1174,14 +1075,11 @@ impl Shell {
         let view = self.view(now, dt);
         // A child takes its parent's style, not the context's: the page
         // wears its own theme only when handed the style `with_theme` set.
-        let mut builder = UiBuilder::new()
+        let builder = UiBuilder::new()
             .max_rect(area)
             .id_salt(("sue-page", id.as_str()))
             .style(root.ctx().global_style())
             .layout(Layout::top_down(Align::Min));
-        if lifted {
-            builder = builder.layer_id(LayerId::new(Order::Middle, Id::unique("sue-page-lifted")));
-        }
         let mut page_ui = root.new_child(builder);
         page_ui.set_clip_rect(area);
         page_ui.painter().rect_filled(area, 0.0, theme.void);
@@ -1189,18 +1087,7 @@ impl Shell {
         let (applets, mut cx) = split(io, theme, view);
         match applets.get_mut(id) {
             Some(applet) => applet.page_ui(&mut page_ui, &mut cx),
-            None => {
-                self.page = None;
-                self.shown = None;
-            }
-        }
-        if lifted {
-            egui::Area::new(Id::unique("sue-page-shield"))
-                .order(Order::Middle)
-                .fixed_pos(area.min)
-                .show(root.ctx(), |ui| {
-                    ui.allocate_rect(area, Sense::click_and_drag());
-                });
+            None => self.page = None,
         }
     }
 
@@ -1233,13 +1120,6 @@ impl Shell {
         let view = self.view(now, 0.0);
         let (_, mut cx) = split(io, &self.theme, view);
         work(&mut cx)
-    }
-
-    /// Lets a page that left go without drawing (headless scripted runs).
-    /// Returns `false`: nothing moves.
-    pub fn settle(&mut self, _dt: f32) -> bool {
-        self.advance();
-        false
     }
 
     /// Duration of the grace period.

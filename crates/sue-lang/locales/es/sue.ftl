@@ -3,8 +3,6 @@
 
 could-not-save-the-rice = No se pudieron guardar los ajustes: { $error }
 quit-sue = ¿Salir de Sue?
-your-settings-are-saved-first = Tus ajustes se guardan antes.
-quit = Salir
 cancel = Cancelar
 settings-error = Ajustes: { $error }
 unknown-command = Comando desconocido { $other }

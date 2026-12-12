@@ -1356,7 +1356,7 @@ mod tests {
             .collect();
         assert!(missing.is_empty(), "no shipped value for {missing:?}");
         let mut changed_rice = every_setting();
-        let path = "general.confirm_on_exit";
+        let path = "updates.check_automatically";
         let shipped = default_of(path).unwrap();
         let other = match shipped {
             RiceValue::Bool(on) => RiceValue::Bool(!on),
@@ -1473,14 +1473,9 @@ mod tests {
         ("sue", "rice-file-matches-what-sue-shows"),
         ("sue", "export-rice"),
         ("sue", "over-mib-limit-io-max-ingest"),
-        ("rice", "profile-hardware"),
-        ("rice", "display-frame_rate_cap"),
         ("rice", "display-ui_scale"),
         ("rice", "display-interface"),
-        ("rice", "display-phone_frame"),
         ("rice", "display-gpu_preference"),
-        ("rice", "motion-settle_grace_ms"),
-        ("rice", "motion-message_seconds"),
         ("rice", "colors-void"),
         ("rice", "colors-panel"),
         ("rice", "colors-pill"),
@@ -1493,19 +1488,8 @@ mod tests {
         ("rice", "colors-selection_text"),
         ("rice", "colors-grid"),
         ("rice", "typography-ui_font"),
-        ("rice", "typography-ui_size"),
-        ("rice", "typography-small_size"),
-        ("rice", "typography-title_size"),
-        ("rice", "typography-heading_size"),
-        ("rice", "typography-mono_size"),
         ("rice", "input-wheel_line_px"),
-        ("rice", "io-jxl_effort"),
-        ("rice", "io-jpeg_lossless_transcode"),
-        ("rice", "io-byte_map_width"),
-        ("rice", "io-max_ingest_mib"),
         ("rice", "io-convert_dir"),
-        ("rice", "audio-buffer_frames"),
-        ("rice", "audio-realtime_priority"),
         ("rice", "packages-require_signatures"),
         ("rice", "sue_paint-materials_dir"),
         ("rice", "sue_paint-touch_mode"),
@@ -1548,14 +1532,14 @@ mod tests {
         ("wm", "hub"),
         ("wm", "sue-hub-every-studio-tool-files"),
         ("wm", "go-to-the-hub"),
-        ("wm", "unpin-open-hub-launch"),
         ("wm", "menu-back-to-hub"),
         ("settings", "sue-opens-hub-straight-into-studio"),
-        ("settings", "the-hub"),
         ("settings", "hub-studios"),
         ("settings", "hub-tools"),
         ("settings", "sue-keeps-work-you-have-not"),
         ("paint", "back-to-the-hub"),
+        // One name for Sue START everywhere (0.0.9).
+        ("paint", "studio-return-home"),
         (
             "paint",
             "pref-sue-keeps-unsaved-work-this-often-and-the-hub-of",
@@ -1873,7 +1857,7 @@ mod tests {
                 .get_keybind("keys.command_palette")
                 .unwrap()
                 .to_string(),
-            "Tab"
+            "Ctrl+Enter or Tab"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

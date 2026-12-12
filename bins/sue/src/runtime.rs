@@ -16,12 +16,10 @@
 //! work changed is told by the arena's revision. Opening another project keeps the unsaved work it
 //! replaces the same way.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Align2, Id, Order, RichText, Sense};
 use sue_core::SueFile;
 use sue_io::{IngestOptions, NativeJxlPipeline, ingest_bytes, meta};
 use sue_platform::time::Instant;
@@ -32,7 +30,7 @@ use sue_platform::{
 use sue_rice::{RiceSchema, SetRiceValues};
 use sue_wm::{
     AppletId, AppletRole, Applets, Autosave, FilePick, Kept, RiceEdit, Shell, ShellIo,
-    ShellRequest, Theme, TransferKind, Transfers, Transport, Typing, WorkList, unix_now, widgets,
+    ShellRequest, Theme, TransferKind, Transfers, Transport, Typing, WorkList, unix_now,
 };
 
 use crate::engine::Engine;
@@ -50,67 +48,30 @@ const PICK_POLL: Duration = Duration::from_millis(200);
 /// How often running transfers report their progress.
 const TRANSFER_POLL: Duration = Duration::from_millis(100);
 
-/// Frame-rate telemetry for the status bar.
-#[derive(Debug, Default)]
-pub struct Telemetry {
-    frames: VecDeque<Instant>,
-}
+/// The largest file Sue opens, in MiB.
+const MAX_INGEST_MIB: u64 = 512;
 
-impl Telemetry {
-    /// Records an animated frame.
-    pub fn record(&mut self, now: Instant) {
-        self.frames.push_back(now);
-        while self.frames.len() > 2
-            && self
-                .frames
-                .front()
-                .is_some_and(|first| now.duration_since(*first) > Duration::from_secs(1))
-        {
-            self.frames.pop_front();
-        }
-    }
-
-    /// Forgets the frame history (the scene went to sleep).
-    pub fn reset(&mut self) {
-        self.frames.clear();
-    }
-
-    /// Frames per second over the last second of animation.
-    #[must_use]
-    pub fn fps(&self) -> u32 {
-        match (self.frames.front(), self.frames.back()) {
-            (Some(first), Some(last)) if self.frames.len() > 1 => {
-                let span = last.duration_since(*first).as_secs_f64().max(f64::EPSILON);
-                ((self.frames.len() - 1) as f64 / span).round() as u32
-            }
-            _ => 0,
-        }
-    }
-}
+/// Columns in the byte map of a file Sue does not know.
+const BYTE_MAP_WIDTH: u32 = 64;
 
 /// Values whose change means the Settings catalog must be rebuilt.
 fn catalog_fingerprint(rice: &RiceSchema) -> String {
-    [
-        "packages.require_signatures",
-        "display.gpu_preference",
-        "profile.hardware",
-        "display.frame_rate_cap",
-    ]
-    .iter()
-    .map(|path| {
-        rice.get(path)
-            .map_or_else(String::new, |value| value.to_string())
-    })
-    // The pages read in Sue's language and name each studio's own.
-    .chain(
-        rice.entries()
-            .iter()
-            .filter(|entry| entry.key() == "language")
-            .map(|entry| entry.parameter().value().to_string()),
-    )
-    .chain(std::iter::once(sue_lang::generation().to_string()))
-    .collect::<Vec<_>>()
-    .join("\u{1F}")
+    ["packages.require_signatures", "display.gpu_preference"]
+        .iter()
+        .map(|path| {
+            rice.get(path)
+                .map_or_else(String::new, |value| value.to_string())
+        })
+        // The pages read in Sue's language and name each studio's own.
+        .chain(
+            rice.entries()
+                .iter()
+                .filter(|entry| entry.key() == "language")
+                .map(|entry| entry.parameter().value().to_string()),
+        )
+        .chain(std::iter::once(sue_lang::generation().to_string()))
+        .collect::<Vec<_>>()
+        .join("\u{1F}")
 }
 
 /// Borrows everything a shell frame touches, field by field.
@@ -139,7 +100,6 @@ macro_rules! shell_io {
             requests: &mut $runtime.engine.requests,
             work: &$runtime.work,
             transfers: &mut $runtime.transfers,
-            fps: ($runtime.telemetry.fps() > 0).then(|| $runtime.telemetry.fps()),
         }
     };
 }
@@ -156,7 +116,6 @@ pub struct Runtime {
     pub typing: Typing,
     /// The audio transport.
     pub transport: Transport,
-    telemetry: Telemetry,
     applied_revision: u64,
     saved_revision: u64,
     catalog_fingerprint: String,
@@ -164,7 +123,6 @@ pub struct Runtime {
     next_feed: Option<Instant>,
     next_tick: Option<Instant>,
     asked_for_audio: bool,
-    confirm_quit: bool,
     quit: bool,
     restart: bool,
     interactive: bool,
@@ -260,7 +218,6 @@ impl Runtime {
             applets,
             typing: Typing::default(),
             transport: Transport::default(),
-            telemetry: Telemetry::default(),
             applied_revision: revision,
             saved_revision: revision,
             catalog_fingerprint: fingerprint,
@@ -268,7 +225,6 @@ impl Runtime {
             next_feed: None,
             next_tick: None,
             asked_for_audio: false,
-            confirm_quit: false,
             quit: false,
             restart: false,
             interactive: false,
@@ -467,9 +423,6 @@ impl Runtime {
             let mut io = shell_io!(self, textures);
             self.shell.ui(ui, &mut io, now);
         }
-        if self.confirm_quit {
-            self.quit_dialog(ui.ctx());
-        }
         self.updates(ui.ctx(), now);
         // Input or a request may have changed what an applet's tick
         // looks after (Space starts a clock, a click asks a monitor for
@@ -489,13 +442,6 @@ impl Runtime {
         }
         self.hub_was_open = hub;
         self.schedule_autosave(now);
-        // Frames drawn one after another (something asked for the next)
-        // count toward the frame rate; a frame drawn after a rest starts over.
-        if ui.ctx().has_requested_repaint() {
-            self.telemetry.record(now);
-        } else {
-            self.telemetry.reset();
-        }
         if !ui.ctx().input(|input| input.pointer.any_down())
             && let Some(Err(error)) = self.persist()
         {
@@ -525,71 +471,6 @@ impl Runtime {
             }
         }
         self.next_update_poll = self.updater.busy().then(|| now + update::POLL);
-    }
-
-    fn quit_dialog(&mut self, ctx: &egui::Context) {
-        let theme = self.shell.theme().clone();
-        let screen = ctx.content_rect();
-        egui::Area::new(Id::unique("sue-quit-scrim"))
-            .order(Order::Middle)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                ui.allocate_rect(screen, Sense::click());
-                ui.painter()
-                    .rect_filled(screen, 0.0, theme.shadow.gamma_multiply(0.5));
-            });
-        let mut answer = None;
-        egui::Area::new(Id::unique("sue-quit"))
-            .order(Order::Foreground)
-            .pivot(Align2::CENTER_CENTER)
-            .fixed_pos(screen.center())
-            .show(ctx, |ui| {
-                widgets::window_frame(&theme).show(ui, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(tr!("quit-sue"))
-                                    .size(theme.heading_size)
-                                    .color(theme.text),
-                            );
-                            ui.label(
-                                RichText::new(tr!("your-settings-are-saved-first"))
-                                    .color(theme.muted),
-                            );
-                            ui.add_space(theme.padding);
-                            ui.horizontal(|ui| {
-                                if widgets::pill_button(ui, &tr!("quit"), true, &theme).clicked() {
-                                    answer = Some(true);
-                                }
-                                if widgets::pill_button(ui, &tr!("cancel"), false, &theme).clicked()
-                                {
-                                    answer = Some(false);
-                                }
-                            });
-                        });
-                });
-            });
-        let (enter, escape) = ctx.input(|input| {
-            (
-                input.key_pressed(egui::Key::Enter),
-                input.key_pressed(egui::Key::Escape),
-            )
-        });
-        if enter {
-            answer = Some(true);
-        }
-        if escape {
-            answer = Some(false);
-        }
-        if let Some(yes) = answer {
-            self.confirm_quit = false;
-            if yes {
-                self.shutdown();
-                self.quit = true;
-            }
-            self.shell.touch();
-        }
     }
 
     /// Re-applies config, profile and theme after any rice change (an edit,
@@ -731,8 +612,8 @@ impl Runtime {
     }
 
     /// Closing: each piece of work not saved is asked about first (the
-    /// shell's Save, Do Not Save, Cancel), then "Quit Sue?" when the rice
-    /// asks for it. Returns `true` to close now.
+    /// shell's Save, Do Not Save, Cancel), then Sue quits. Returns `true`
+    /// to close now.
     pub fn close_requested(&mut self) -> bool {
         if self.quit {
             return true;
@@ -744,20 +625,9 @@ impl Runtime {
         false
     }
 
-    /// Every piece of work not saved has been asked about: "Quit Sue?"
-    /// when the rice asks for it, else quit. Returns `true` when closing.
+    /// Every piece of work not saved has been asked about: quit. Returns
+    /// `true` when closing.
     fn quit_checked(&mut self) -> bool {
-        if self
-            .engine
-            .world
-            .rice
-            .get_bool("general.confirm_on_exit")
-            .unwrap_or(false)
-        {
-            self.confirm_quit = true;
-            self.shell.touch();
-            return false;
-        }
         self.shutdown();
         self.quit = true;
         true
@@ -1107,14 +977,19 @@ impl Runtime {
         self.open_first_page(kept.page.as_ref(), textures, now);
     }
 
-    /// Throws away the work kept as `id`.
+    /// Throws away the work kept as `id`; its notice's Undo brings it
+    /// back until Sue starts again.
     fn discard(&mut self, id: &str) {
         let title = self
             .work
             .autosave(id)
             .map_or_else(String::new, sue_wm::Autosave::title);
-        match self.work.discard(id) {
-            Ok(()) => self.shell.notify(tr!("discarded", title = title), false),
+        match self.work.set_aside(id) {
+            Ok(Some(_)) => self.shell.notify_undoable(
+                tr!("discarded", title = title),
+                ShellRequest::Restore(id.to_owned()),
+            ),
+            Ok(None) => {}
             Err(error) => self
                 .shell
                 .notify(tr!("cannot-discard", title = title, error = error), true),
@@ -1178,6 +1053,12 @@ impl Runtime {
                     }
                     Some(ShellRequest::Recover(id)) => self.recover(&id, textures, now),
                     Some(ShellRequest::Discard(id)) => self.discard(&id),
+                    Some(ShellRequest::Restore(id)) => {
+                        if let Err(error) = self.work.restore(&id) {
+                            self.shell
+                                .notify(tr!("cannot-bring-back", error = error), true);
+                        }
+                    }
                     Some(ShellRequest::Labels(edit)) => {
                         if let Err(error) = self.work.edit_labels(&edit) {
                             self.shell.notify(
@@ -1659,16 +1540,8 @@ impl Runtime {
             return;
         }
         let name = file_name(path);
-        let limit_mib = self
-            .engine
-            .world
-            .rice
-            .get_i64("io.max_ingest_mib")
-            .unwrap_or(512)
-            .max(1);
-        let limit = u64::try_from(limit_mib)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(1024 * 1024);
+        let limit_mib = MAX_INGEST_MIB;
+        let limit = limit_mib * 1024 * 1024;
         let bytes = match sue_platform::fs::metadata(path) {
             Ok(metadata) if metadata.is_dir() => Err(tr!("it-is-a-folder")),
             Ok(metadata) if metadata.len() > limit => Err(tr!(
@@ -1707,20 +1580,13 @@ impl Runtime {
             self.serve_requests(textures, now);
             return;
         }
-        let width = self
-            .engine
-            .world
-            .rice
-            .get_i64("io.byte_map_width")
-            .and_then(|width| u32::try_from(width).ok())
-            .unwrap_or(64);
         let ingested = match ingest_bytes(
             &mut self.engine.world.arena,
             &name,
             bytes,
             &NativeJxlPipeline,
             IngestOptions {
-                byte_map_width: width,
+                byte_map_width: BYTE_MAP_WIDTH,
                 clock: sue_platform::time::since_start,
             },
         ) {
@@ -1878,8 +1744,9 @@ impl Runtime {
         result
     }
 
-    /// Runs `work` with the shell and everything a frame touches (scripted
-    /// runs, snapshots and tests), then serves what it asked for.
+    /// Runs `work` with the shell and everything a frame touches (tests),
+    /// then serves what it asked for.
+    #[cfg(test)]
     pub fn with_shell<R>(
         &mut self,
         textures: &mut dyn TextureUpload,

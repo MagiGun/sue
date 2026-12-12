@@ -8,7 +8,7 @@ use sue_platform::{GpuTier, HardwareCapabilities};
 use crate::RiceError;
 
 /// How much of the machine Sue may use. Chosen automatically from the
-/// hardware, and overridable with `profile.hardware` in rice.
+/// hardware.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HardwareProfile {
     /// Match the display (240 Hz+), full shader stack.

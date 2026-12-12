@@ -2,8 +2,6 @@
 
 could-not-save-the-rice = تعذر حفظ الإعدادات: { $error }
 quit-sue = هل تريد إنهاء Sue؟
-your-settings-are-saved-first = يتم حفظ إعداداتك أولا.
-quit = إنهاء
 cancel = إلغاء
 settings-error = الإعدادات: { $error }
 unknown-command = أمر غير معروف { $other }

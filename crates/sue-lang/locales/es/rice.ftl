@@ -3,8 +3,6 @@
 
 ## [general]
 
-general-confirm_on_exit = Confirmar al salir
-    .description = Preguntar antes de cerrar la ventana
 general-language = Idioma
     .description = El idioma de Sue, que siguen todos los estudios y herramientas salvo los que tengan uno propio (sistema sigue el idioma del sistema)
 
@@ -13,25 +11,8 @@ general-autosave_seconds = Autoguardado cada
 
 ## [launchpad]
 
-launchpad-recent_count = Archivos recientes en el Hub
-    .description = Cuántos archivos y proyectos recientes muestra el Hub (0 oculta la lista)
-launchpad-pinned = Abrir al iniciar
-    .description = El estudio o la herramienta en que Sue se abre directamente (la chincheta de su cuadro en el Hub; vacío abre el Hub)
-
-## [profile]
-
-profile-hardware = Preferencia de rendimiento
-    .description = Ritmo de fotogramas y presupuesto de efectos
-    .auto = Automático
-    .high-refresh = Alta frecuencia
-    .balanced = Equilibrado
-    .legacy-low-spec = Equipo antiguo
-    .mobile-battery-saver = Ahorro de batería
-
 ## [display]
 
-display-frame_rate_cap = Límite de fotogramas
-    .description = Fotogramas por segundo máximos al animar (0 sigue la preferencia de rendimiento)
 display-ui_scale = Escala de la interfaz
     .description = Escala de la interfaz sobre la escala del sistema
 display-interface = Interfaz
@@ -40,24 +21,11 @@ display-interface = Interfaz
     .desktop = Escritorio
     .tablet = Tableta
     .phone = Teléfono
-display-phone_frame = Con forma de teléfono
-    .description = En un ordenador, dibuja la disposición de teléfono en una columna del ancho de un teléfono en el centro de la ventana
 display-gpu_preference = Preferencia de GPU
     .description = La GPU que dibuja la ventana; automático usa la GPU de la pantalla (se aplica tras reiniciar)
     .auto = Automático
     .integrated = Integrada
     .discrete = Dedicada
-
-## [motion]
-
-motion-settle_grace_ms = Margen de reposo (ms)
-    .description = Seguir dibujando este tiempo tras el último cambio (ms)
-motion-caret_blink_ms = Parpadeo del cursor (ms)
-    .description = Intervalo de parpadeo del cursor de texto (0 lo deja fijo)
-motion-message_seconds = Duración de los mensajes
-    .description = Cuánto tiempo quedan los mensajes en la barra de estado (s)
-
-## [layout]
 
 ## [colors]
 
@@ -92,16 +60,6 @@ colors-shadow = Sombra
 
 typography-ui_font = Fuente de la interfaz
     .description = Fuente de la interfaz (incluida)
-typography-ui_size = Tamaño de la interfaz
-    .description = Tamaño del texto de la interfaz (px)
-typography-small_size = Tamaño pequeño
-    .description = Tamaño del texto de leyendas y de la barra de estado (px)
-typography-title_size = Tamaño de los encabezados
-    .description = Tamaño de los encabezados de tarjetas, diálogos y secciones (px)
-typography-heading_size = Tamaño de los títulos
-    .description = Tamaño de los títulos (px)
-typography-mono_size = Tamaño monoespaciado
-    .description = Tamaño del texto monoespaciado (px)
 
 ## [input]
 
@@ -110,16 +68,8 @@ input-wheel_line_px = Línea de rueda (px)
 
 ## [io]
 
-io-jxl_effort = Esfuerzo JPEG XL
-    .description = Esfuerzo de JPEG XL al exportar (más alto da archivos más pequeños y más lentos)
-io-jpeg_lossless_transcode = Transcodificación JPEG sin pérdidas
-    .description = Recomprimir JPEG a JPEG XL bit a bit cuando hay un códec de recompresión instalado
 io-jpeg_quality = Calidad JPEG
     .description = Calidad JPEG al exportar a .jpg
-io-byte_map_width = Ancho del mapa de bytes
-    .description = Columnas del mapa de bytes de los archivos desconocidos
-io-max_ingest_mib = Tamaño máximo (MiB)
-    .description = El archivo más grande que abre Sue (MiB)
 io-convert_dir = Carpeta de conversión
     .description = Carpeta para los archivos exportados y convertidos por lotes (vacío guarda junto al original)
 
@@ -127,12 +77,6 @@ io-convert_dir = Carpeta de conversión
 
 audio-output_device = Dispositivo de salida
     .description = Dispositivo de salida (vacío usa el predeterminado del sistema)
-audio-sample_rate = Frecuencia de muestreo
-    .description = Frecuencia de muestreo (Hz)
-audio-buffer_frames = Tamaño del búfer
-    .description = Tamaño del búfer (muestras por llamada)
-audio-realtime_priority = Prioridad en tiempo real
-    .description = Pedir al sistema que ejecute el hilo de audio en tiempo real
 audio-volume = Volumen
     .description = Volumen de todo lo que reproduce Sue
 
@@ -145,8 +89,6 @@ packages-require_signatures = Exigir firmas
 
 
 ## [sue_paint_colors]
-
-
 
 ## [keys]
 
@@ -168,10 +110,6 @@ keys-redo = Rehacer
     .description = Rehacer
 keys-redo_alt = Rehacer (alternativa)
     .description = Rehacer (alternativa)
-## [layout]
-
-layout-status_bar = Barra de estado
-    .description = Mostrar la fina barra de estado en la parte inferior de la ventana (los mensajes se muestran como aviso sin ella)
 
 ## [updates]
 

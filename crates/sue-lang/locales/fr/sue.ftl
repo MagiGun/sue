@@ -1,8 +1,6 @@
 ## Sue : fenêtre, fichiers, projets et messages
 could-not-save-the-rice = Impossible d'enregistrer le Rice : { $error }
 quit-sue = Quitter Sue ?
-your-settings-are-saved-first = Vos paramètres sont d'abord enregistrés.
-quit = Quitter
 cancel = Annuler
 settings-error = Paramètres : { $error }
 unknown-command = Commande inconnue { $other }

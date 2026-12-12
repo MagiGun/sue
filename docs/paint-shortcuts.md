@@ -120,7 +120,7 @@ default key, and neither does its opposite number in Sue.
 | --- | --- | --- | --- |
 | Next canvas | Ctrl+Tab | Ctrl+Tab | yes |
 | Previous canvas | Ctrl+Shift+Tab | Ctrl+Shift+Tab | yes |
-| Show or Hide All Palettes | Tab | Tab | yes, in Sue Paint the shell's Tab for the command palette steps aside (the Command button stands in) |
+| Show or Hide All Palettes | Tab | Tab | yes, in Sue Paint the shell's Tab for the command palette steps aside (`Ctrl+Enter` opens the command palette there) |
 | Hide Menu Bar | Shift+Tab | Shift+Tab | yes |
 
 ## Help

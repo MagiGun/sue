@@ -5,8 +5,6 @@
 
 could-not-save-the-rice = Could not save the settings: { $error }
 quit-sue = Quit Sue?
-your-settings-are-saved-first = Your settings are saved first.
-quit = Quit
 cancel = Cancel
 settings-error = Settings: { $error }
 unknown-command = Unknown command { $other }
@@ -27,7 +25,7 @@ untitled-sue = Untitled.sue
 sue-project = Sue project
 opened = Opened { $value }
 it-is-a-folder = it is a folder
-over-mib-limit-io-max-ingest = it is { $value }, over the { $limit_mib } MiB limit (raise it in Settings, Files)
+over-mib-limit-io-max-ingest = it is { $value }, over the { $limit_mib } MiB limit
 cannot-open = Cannot open { $name }: { $reason }
 no-studio-tool-opens-yet = No studio or tool opens { $name } yet
 there-no-audio-device-mode = there is no audio device in this mode
@@ -48,6 +46,7 @@ cannot-recover = Cannot recover { $title }: { $error }
 recovered-save-keep = Recovered { $title }; save it to keep it{ $value }
 discarded = Discarded { $title }
 cannot-discard = Cannot discard { $title }: { $error }
+cannot-bring-back = Cannot bring the discarded work back: { $error }
 cannot-remember-the-recent-files = Cannot remember the recent files: { $error }
 opened-2 = Opened { $value }{ $value2 }
 

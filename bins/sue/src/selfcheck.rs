@@ -23,7 +23,7 @@ use sue_platform::{
     EguiPainter, FramePacing, GpuContext, HeadlessHost, NoTextures, PlatformHost, SurfaceDescriptor,
 };
 use sue_rice::{DEFAULT_RICE, RiceSchema, RiceValue, SetRiceValue, SettingsTree};
-use sue_wm::{AppletRole, RiceEdit, ShellRequest, Theme};
+use sue_wm::{AppletRole, RiceEdit, ShellRequest, WmConfig};
 
 use crate::runtime::Runtime;
 use crate::snapshot;
@@ -171,16 +171,16 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let size = engine
         .world
         .rice
-        .get_i64("typography.ui_size")
-        .ok_or("typography.ui_size is missing")?;
-    let edited = (size + 4).min(32);
+        .get_i64("input.wheel_line_px")
+        .ok_or("input.wheel_line_px is missing")?;
+    let edited = (size + 4).min(200);
 
     engine
         .history
         .apply(
             &mut engine.world,
             RiceEdit(SetRiceValue::new(
-                "typography.ui_size",
+                "input.wheel_line_px",
                 RiceValue::Int(edited),
             )),
         )
@@ -192,17 +192,20 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let written = engine.world.rice.to_suerice();
     let reparsed = RiceSchema::parse(&written).map_err(text)?;
     ensure(
-        reparsed.get_i64("typography.ui_size") == Some(edited),
+        reparsed.get_i64("input.wheel_line_px") == Some(edited),
         "the edit was not written back",
     )?;
     ensure(
-        Theme::from_rice(&engine.world.rice).ui_size == edited as f32,
-        "the live theme did not follow the edit",
+        WmConfig::from_rice(&engine.world.rice)
+            .map_err(text)?
+            .wheel_line_px
+            == edited as f32,
+        "the live config did not follow the edit",
     )?;
     engine.history.undo(&mut engine.world).map_err(text)?;
     ensure(
-        engine.world.rice.get_i64("typography.ui_size") == Some(size),
-        "undo did not restore the text size",
+        engine.world.rice.get_i64("input.wheel_line_px") == Some(size),
+        "undo did not restore the wheel step",
     )?;
     ensure(
         RiceSchema::parse(DEFAULT_RICE).map_err(text)?.to_suerice()
@@ -211,7 +214,7 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     )?;
 
     Ok(format!(
-        "{} params, {} widgets in {} sections; text size {size} to {edited} and back via global undo; {}; profile {}",
+        "{} params, {} widgets in {} sections; wheel step {size} to {edited} and back via global undo; {}; profile {}",
         engine.world.rice.len(),
         tree.widget_count(),
         tree.sections.len(),
@@ -701,77 +704,6 @@ fn click_at(
     3 + run_frames(runtime, ctx, clock, Vec::new())
 }
 
-/// The pin in the live rice.
-fn pin_of(runtime: &Runtime) -> String {
-    runtime
-        .engine
-        .world
-        .rice
-        .get_str(sue_wm::PIN_KEY)
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// Pins the workspace (Open At Launch), then walks the pin through the
-/// global undo keys. The pin is set back afterwards whatever happens, so
-/// the self-check never leaves one in the rice.
-fn check_pin(
-    runtime: &mut Runtime,
-    ctx: &egui::Context,
-    clock: &mut Instant,
-    paint: &sue_wm::AppletId,
-) -> Result<(), String> {
-    let before = pin_of(runtime);
-    let mut tex = NoTextures;
-    let outcome = (|| {
-        runtime.request(ShellRequest::Pin(None), &mut tex, *clock);
-        run_frames(runtime, ctx, clock, Vec::new());
-        let unpinned = pin_of(runtime);
-        runtime.request(ShellRequest::Pin(Some(paint.clone())), &mut tex, *clock);
-        run_frames(runtime, ctx, clock, Vec::new());
-        ensure(
-            pin_of(runtime) == paint.as_str(),
-            "the pin did not pin the workspace",
-        )?;
-        ensure(
-            sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets).as_ref() == Some(paint),
-            "the pinned studio is not the one Sue would open into",
-        )?;
-        run_frames(
-            runtime,
-            ctx,
-            clock,
-            vec![key(egui::Key::Z, egui::Modifiers::COMMAND)],
-        );
-        ensure(
-            pin_of(runtime) == unpinned,
-            "Ctrl+Z did not take the pin away",
-        )?;
-        run_frames(
-            runtime,
-            ctx,
-            clock,
-            vec![key(egui::Key::Y, egui::Modifiers::COMMAND)],
-        );
-        ensure(
-            pin_of(runtime) == paint.as_str(),
-            "Ctrl+Y did not pin it again",
-        )
-    })();
-    if pin_of(runtime) != before {
-        runtime
-            .engine
-            .history
-            .apply(
-                &mut runtime.engine.world,
-                RiceEdit(SetRiceValue::new(sue_wm::PIN_KEY, RiceValue::Text(before))),
-            )
-            .map_err(text)?;
-        run_frames(runtime, ctx, clock, Vec::new());
-    }
-    outcome
-}
-
 /// Where Sue START drew `row` in the last frame.
 fn start_row(runtime: &Runtime, row: &sue_wm::HubRow) -> Option<egui::Rect> {
     runtime
@@ -874,28 +806,29 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         studios == 1 && windows == 1,
         "the workspace and Settings are not all installed, or more studios are",
     )?;
-    // Sue opens straight into what is pinned, else on Sue START when it
+    // Sue opens straight into the workspace when Open At Launch says so,
+    // else on Sue START when it
     // has recent projects, else in the workspace (the check runs against
     // this machine's own settings).
-    let pinned_at_boot = sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets);
+    let workspace_at_boot = sue_wm::opens_in_workspace(&runtime.engine.world.rice);
     let recents_at_boot = runtime.work().recent().next().is_some();
     run_frames(runtime, &ctx, &mut clock, Vec::new());
-    let opened = match (&pinned_at_boot, recents_at_boot) {
-        (Some(id), _) => {
+    let opened = match (workspace_at_boot, recents_at_boot) {
+        (true, _) => {
             ensure(
-                runtime.shell.page() == Some(id) && runtime.shell.reveal() > 0.999,
-                "Sue did not open straight into the pinned studio or tool",
+                runtime.shell.page() == Some(&paint) && runtime.shell.reveal() > 0.999,
+                "Sue did not open straight into the workspace",
             )?;
-            format!("booted straight into the pinned {id}")
+            "booted straight into the workspace (Open At Launch)".to_owned()
         }
-        (None, true) => {
+        (false, true) => {
             ensure(
                 runtime.shell.hub_open(),
                 "with recent projects, Sue did not open on Sue START",
             )?;
             "booted on Sue START".to_owned()
         }
-        (None, false) => {
+        (false, false) => {
             ensure(
                 runtime.shell.page() == Some(&paint),
                 "with nothing recent, Sue did not open in the workspace",
@@ -930,9 +863,6 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
     );
 
-    // Open At Launch, through the undo keys.
-    check_pin(runtime, &ctx, &mut clock, &paint)?;
-
     // The workspace is there at once over Sue START, and goes at once.
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
     let opened_in = run_frames(runtime, &ctx, &mut clock, Vec::new());
@@ -954,8 +884,8 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
     run_frames(runtime, &ctx, &mut clock, Vec::new());
 
-    // In the workspace the Sue menu leads back to Sue START and keeps
-    // the interface; no studios, no New. Files and projects are the
+    // In the workspace the Sue menu leads back to Sue START; no studios,
+    // no New, no interface (Settings has it). Files and projects are the
     // workspace's own File menu's.
     click_at(runtime, &ctx, &mut clock, sue.center());
     ensure(
@@ -963,13 +893,13 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the Sue button did not open the Sue menu",
     )?;
     let labels = runtime.shell.sue_menu_labels(&[]);
-    for wanted in ["Sue START", "Interface", "Settings", "Quit Sue"] {
+    for wanted in ["Sue START", "Settings", "Quit Sue"] {
         ensure(
             labels.iter().any(|label| label == wanted),
             &format!("the Sue menu has no {wanted}"),
         )?;
     }
-    for gone in ["Studios", "Tools", "New", "File", "Project"] {
+    for gone in ["Studios", "Tools", "New", "File", "Project", "Interface"] {
         ensure(
             !labels.iter().any(|label| label == gone),
             &format!("the Sue menu over the workspace still has {gone}"),
@@ -998,7 +928,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     // project; its file is gone now, so its card is greyed, opens
     // nothing, and its Remove takes it off the list at once.
     runtime.shell.open_palette();
-    runtime.shell.palette_query("go to sue start");
+    runtime.shell.palette_query("sue start");
     run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(runtime.shell.palette_open(), "the palette did not open")?;
     run_frames(
@@ -1009,7 +939,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     );
     ensure(
         runtime.shell.hub_open(),
-        "the palette's Go to Sue START did not run",
+        "the palette's Sue START did not run",
     )?;
     let card = start_row(runtime, &sue_wm::HubRow::Open(png.clone()))
         .ok_or("Sue START does not list the picture just opened")?;
@@ -1099,7 +1029,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the idle shell keeps drawing",
     )?;
     let mut detail = format!(
-        "{opened} ({}, {}); Sue START's Sue menu holds four items; Open At Launch with Ctrl+Z and Ctrl+Y; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
+        "{opened} ({}, {}); Sue START's Sue menu holds four items; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
         count(studios, "studio", "studios"),
         count(windows, "window", "windows"),
         sue_wm::profile_label(profile)

@@ -39,15 +39,13 @@ pub(super) fn sue_menu_in_paint(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// 12 and 13. Back to Sue START, then into Sue Paint again: the page
-/// covers Sue START with its palettes.
+/// Scene 12. Sue START, then into Sue Paint again: the page covers Sue
+/// START with its palettes at once.
 pub(super) fn entering(tour: &mut Tour<'_>) -> Result<(), String> {
     to_the_hub(tour);
     tour.settle();
     open_paint(tour);
-    for (frames, name) in [(6, "12-entering-a"), (14, "13-entering-b")] {
-        tour.shoot_entering(name, frames)?;
-    }
+    tour.shoot_entering("12-entering", 6)?;
     tour.settle();
     Ok(())
 }
@@ -75,33 +73,25 @@ pub(super) fn languages(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Picks `path` in the Sue menu, opened by a request.
-fn layout(tour: &mut Tour<'_>, path: &[&str]) {
-    tour.request(ShellRequest::SueMenu);
-    tour.sue_menu_pick(path);
+/// Sets the interface as Settings does.
+fn layout(tour: &mut Tour<'_>, value: &str) {
+    tour.set(sue_wm::INTERFACE_KEY, RiceValue::Text(value.to_owned()));
+    tour.settle();
 }
 
-/// 19f to 19k. The Sue menu's Interface (in the workspace) in a computer's window: the phone
-/// layout filling it and phone shaped, the tablet layout, and back.
+/// 19g to 19k. The Interface setting in a computer's window: the phone
+/// layout, the tablet layout, and back.
 pub(super) fn layouts(tour: &mut Tour<'_>) -> Result<(), String> {
-    // The Interface menu is the workspace's: Sue START keeps four items.
-    open_paint(tour);
-    click_the_sue_button(tour);
-    tour.shoot("19f-sue-menu-layout")?;
-    tour.runtime.shell.dismiss_overlays();
-    layout(tour, &["Interface", "Phone"]);
+    layout(tour, "phone");
     to_the_hub(tour);
     tour.shoot("19g-desktop-as-phone-start")?;
     open_paint(tour);
     tour.shoot("19h-desktop-as-phone-sue-paint")?;
-    layout(tour, &["Interface", "Phone Shaped"]);
-    tour.shoot("19i-desktop-phone-shaped-sue-paint")?;
-    layout(tour, &["Interface", "Tablet"]);
+    layout(tour, "tablet");
     tour.shoot("19j-desktop-as-tablet-sue-paint")?;
-    layout(tour, &["Interface", "Automatic (Desktop)"]);
+    layout(tour, "auto");
     to_the_hub(tour);
     tour.shoot("19k-desktop-again-start")?;
-    tour.set(sue_wm::PHONE_FRAME_KEY, RiceValue::Bool(false));
     Ok(())
 }
 

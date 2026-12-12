@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Work Sue kept that was never saved can be thrown away from Sue START:
+  its card has an x and a Discard in its right-click menu, and the
+  notice that says so offers Undo.
 - A posable human body model by kurohe, `human.glb` (CC0), ships with
   Sue's sources; File, Import, 3D Data brings it in as a drawing
   figure.
@@ -34,6 +37,18 @@ follow [Semantic Versioning](https://semver.org/).
 - Undo and Redo say what they take back: the Edit menu and the buttons'
   tips read "Undo G-pen" or "Redo Fill", and plain Undo, grayed, when
   there is nothing to undo.
+- Quitting with several pictures not saved asks once, listing them, with
+  Save All, Do Not Save and Cancel, instead of once per picture.
+- Notices no longer fold: the newest three show (one on a phone), and a
+  newer one sends the oldest away. The "2 more" and "Show fewer" buttons
+  are gone.
+- Settings' **Open At Launch** is a choice between Sue START and the
+  workspace (`launchpad.open_at_launch`) instead of a studio's id.
+- Sue START has one name everywhere: the Sue menu, File, the command
+  palette and the touch menu all say **Sue START** (no more "Back to",
+  "Go to" or "Return to Home").
+- `Ctrl+Enter` opens the command palette everywhere, also in the
+  workspace, where Tab hides the palettes and `/` is the Zoom tool.
 - Sue is one application now, with different layouts to come, instead of
   separate studios. The Hub is gone: Sue opens on **Sue START** ("START"
   in silver), which shows your recent projects and nothing else, newest
@@ -45,8 +60,9 @@ follow [Semantic Versioning](https://semver.org/).
   page offers New and Open. On Sue START, `Ctrl+N` and `Ctrl+O` still make
   and open files.
 - On Sue START the Sue menu holds only Command Palette, Check for Updates,
-  Settings and Quit Sue. In the workspace it starts with Sue START and
-  keeps the Interface; Studios, Tools and New are gone from it.
+  Settings and Quit Sue. In the workspace it starts with Sue START;
+  Studios, Tools, New and the Interface submenu are gone from it (the
+  interface is chosen in Settings, Display).
 - The window's title ends in "Sue" instead of "Sue Paint". Menus, Settings
   and the guides say Sue START where they said the Hub.
 - Sue ships two themes, **Gray** (the default, also for Sue's own colors)
@@ -79,6 +95,20 @@ follow [Semantic Versioning](https://semver.org/).
   Correction always write their full text.
 - Sue Paint's Width, Height and Resolution settings for new canvases:
   the New dialog remembers the last canvas instead.
+- Settings that tuned what Sue now decides itself: Confirm on exit (Sue
+  asks only about unsaved work), Recent Files on Sue START (it lists 12),
+  Phone Shaped, Performance Preference and the frame-rate limit (Sue
+  picks for your machine), the five text sizes (Interface scale stays),
+  the byte map width, the largest file to open (512 MiB), JPEG XL effort
+  and bit-exact JPEG recompression (the export dialog still has effort),
+  the sound sample rate, buffer size and real-time priority (48 kHz, 512
+  frames, real time), and the settle, caret blink and notice times.
+- The thin status bar along the bottom of the window (with its entity
+  count, undo depth and frame rate) and its setting: every message is a
+  notice.
+- The command palette's Pin, Unpin and Open (a studio) entries, and the
+  `launchpad.pinned` setting: Settings' Open At Launch is the one place
+  that says where Sue opens.
 - The Hub's Home, Files and Materials pages, its studio cards and pins,
   Start Something New, Your Work, Good to Know, and its search, Transfers
   and Settings buttons. Materials stay in the workspace's Material

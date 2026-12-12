@@ -247,10 +247,6 @@ pub enum ShellRequest {
     Open(AppletId),
     /// Go back to Sue START (the variant keeps the Hub's name).
     Hub,
-    /// Pin a studio or tool, so Sue opens straight into it at launch, or
-    /// take the pin away (`None`: Sue opens on Sue START, or in the
-    /// workspace when Sue START has nothing to show).
-    Pin(Option<AppletId>),
     /// Ask for a file through the system's open or save dialog.
     PickFile(FilePick),
     /// The file a [`FilePick`] asked for.
@@ -292,12 +288,6 @@ pub enum ShellRequest {
     SueMenu,
     /// Set Sue's language: a language tag, or `system` for the system's.
     Language(String),
-    /// Set the layout the whole app uses (`display.interface`): `auto`,
-    /// `desktop`, `tablet` or `phone`.
-    Interface(String),
-    /// Keep the phone layout on a computer to a phone-wide column, or let
-    /// it fill the window.
-    PhoneFrame(bool),
     /// Hand a file to an applet, as if it had picked it.
     SendFile {
         /// Who gets it.
@@ -329,8 +319,12 @@ pub enum ShellRequest {
     /// Bring back work Sue kept by itself (an autosave, by its id) and open
     /// it in its studio.
     Recover(String),
-    /// Throw away work Sue kept by itself (an autosave, by its id).
+    /// Throw away work Sue kept by itself (an autosave, by its id); its
+    /// notice offers Undo, which sends [`Self::Restore`].
     Discard(String),
+    /// Bring back work Sue kept by itself that was just discarded (an
+    /// autosave, by its id) to Sue START's list.
+    Restore(String),
     /// Change the labels of the work Sue remembers (favorites, Work and
     /// the labels people add).
     Labels(crate::LabelEdit),

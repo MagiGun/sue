@@ -177,7 +177,7 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
         .hub_rows()
         .iter()
         .map(|(row, _)| row.clone())
-        .filter(|row| !matches!(row, HubRow::Remove(_)))
+        .filter(|row| !matches!(row, HubRow::Remove(_) | HubRow::Discard(_)))
         .collect();
     // Newest first: the album was saved after the photo was opened.
     assert_eq!(cards.len(), 3, "{cards:?}");
@@ -212,6 +212,21 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
     frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
     assert!(!runtime.work().recent().any(|file| file.path == album));
     assert!(album.exists(), "the file itself is never touched");
+
+    // The kept work's Discard throws it away at once; its notice's Undo
+    // brings it back.
+    let discard = hub_row(&runtime, &HubRow::Discard(kept.id.clone())).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(discard.center()));
+    assert_eq!(runtime.work().unsaved().count(), 0, "discarded");
+    assert!(hub_row(&runtime, &HubRow::Recover(kept.id.clone())).is_none());
+    assert!(runtime.shell.hub_open(), "discarding opens nothing");
+    let undo = runtime
+        .shell
+        .undo_notice_rects()
+        .and_then(|rects| rects.action)
+        .expect("the notice offers Undo");
+    frames(&mut runtime, &ctx, size, start, click_at(undo.center()));
+    assert_eq!(runtime.work().unsaved().next(), Some(&kept), "back again");
 
     // A click on the kept work's card brings it back in Sue Paint, every
     // picture, and the project it belongs to.
@@ -252,71 +267,54 @@ fn runs_that_do_not_remember_leave_no_trace() {
 }
 
 #[test]
-fn open_at_launch_pins_the_workspace_and_the_pin_undoes() {
-    let (host, root) = temp_host("pin");
+fn open_at_launch_can_open_the_workspace_every_time() {
+    let (host, root) = temp_host("open-at-launch");
     let ctx = egui::Context::default();
     let start = Instant::now();
-    let mut runtime = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
-    frame_with(&mut runtime, &ctx, start, Vec::new());
-    let pinned = |runtime: &Runtime| {
-        runtime
-            .engine
-            .world
-            .rice
-            .get_str(sue_wm::PIN_KEY)
-            .unwrap_or_default()
-            .to_owned()
+    let boot = || {
+        Runtime::new(Engine::boot(&host).unwrap())
+            .unwrap()
+            .remembering(true)
     };
-    assert_eq!(pinned(&runtime), "", "nothing pinned");
-    // Sue's own history is the one in front on Sue START.
-    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
-    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
-        Vec::new()
-    });
+    let mut runtime = boot();
+    frame_with(&mut runtime, &ctx, start, Vec::new());
+    assert!(!sue_wm::opens_in_workspace(&runtime.engine.world.rice));
+    // A project on the list: Sue opens on Sue START.
+    let project = root.join("album.sue");
     runtime.request(
-        ShellRequest::Pin(Some(AppletId::new(sue_paint::ID).unwrap())),
+        ShellRequest::Create {
+            applet: AppletId::new(sue_paint::ID).unwrap(),
+            key: "Square Post".to_owned(),
+        },
         &mut NoTextures,
         start,
     );
-    assert_eq!(pinned(&runtime), sue_paint::ID);
-    // One undo step, like any other change.
-    press(
-        &mut runtime,
-        &ctx,
-        start,
-        egui::Key::Z,
-        egui::Modifiers::COMMAND,
-    );
-    assert_eq!(pinned(&runtime), "");
-    press(
-        &mut runtime,
-        &ctx,
-        start,
-        egui::Key::Y,
-        egui::Modifiers::COMMAND,
-    );
-    assert_eq!(pinned(&runtime), sue_paint::ID);
+    runtime.save_project_to(&project).unwrap();
+    runtime
+        .engine
+        .history
+        .apply(
+            &mut runtime.engine.world,
+            sue_wm::RiceEdit(sue_rice::SetRiceValue::new(
+                sue_wm::OPEN_AT_LAUNCH_KEY,
+                sue_rice::RiceValue::Text("workspace".to_owned()),
+            )),
+        )
+        .unwrap();
+    frame_with(&mut runtime, &ctx, start, Vec::new());
+    runtime.shutdown();
     let rice = std::fs::read_to_string(runtime.engine.rice_path()).unwrap();
-    assert!(rice.contains("pinned = \"sue-paint\""), "{rice}");
-    // Started again, Sue opens straight into the workspace, in place.
-    let mut again = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
+    assert!(rice.contains("open_at_launch = \"workspace\""), "{rice}");
+    // Started again, Sue opens straight into the workspace, in place,
+    // though Sue START has the project to show.
+    let mut again = boot();
     frame_with(&mut again, &ctx, start, Vec::new());
+    assert!(again.work().recent().next().is_some());
     assert_eq!(
         again.shell.page().map(AppletId::as_str),
         Some(sue_paint::ID)
     );
     assert!(again.shell.reveal() > 0.999, "no trip through Sue START");
-    // A pin to a studio that is not registered (Sue Writer, which is no
-    // studio any more) is no pin: Sue opens as if nothing were pinned.
-    again.request(
-        ShellRequest::Pin(Some(AppletId::new("sue-writer").unwrap())),
-        &mut NoTextures,
-        start,
-    );
-    assert_eq!(
-        sue_wm::pinned(&again.engine.world.rice, &again.applets),
-        None
-    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
