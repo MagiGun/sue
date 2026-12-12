@@ -985,6 +985,8 @@ impl SuePaint {
         sue_wm::ui::ScrollView::vertical("sue-paint-auto")
             .on(theme.panel)
             .show(&mut list_ui, theme, |ui| {
+                // Rows touch: one row height apart, as every palette list.
+                ui.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
                 let auto = &mut self.auto;
                 for index in 0..auto.sets.len() {
                     let action = &auto.sets[index];

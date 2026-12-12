@@ -125,7 +125,8 @@ fn style_row(ui: &mut Ui, bits: &mut u8, theme: &Theme, enabled: bool) {
 /// The font: Sue's own, or any installed family from Sue's font list,
 /// in a popover under the box.
 fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
-    let label = tr!("font");
+    // Row labels carry no colon.
+    let label = crate::dialogs::bare(tr!("font"));
     let row = super::grid_row(ui, theme, &label);
     let shown = if sub.font.is_empty() {
         tr!("default-font-inter")

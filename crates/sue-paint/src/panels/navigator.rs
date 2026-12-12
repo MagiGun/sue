@@ -88,7 +88,8 @@ impl SuePaint {
             body.min,
             pos2(body.right(), body.bottom() - controls),
         ));
-        ui.painter().rect_filled(thumb_area, 0.0, theme.void);
+        ui.painter()
+            .rect_filled(thumb_area, egui::CornerRadius::ZERO, theme.void);
         let viewport = self.viewport;
         let mut zoomed = None;
         let mut turned = None;

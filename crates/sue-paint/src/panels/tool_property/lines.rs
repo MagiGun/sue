@@ -6,7 +6,9 @@
 
 use egui::Ui;
 use sue_wm::Theme;
-use sue_wm::ui::{Tip, checkbox, dropdown, heading, segmented, slider, text_field, tooltip};
+use sue_wm::ui::{
+    Density, Tip, checkbox, dropdown, heading, segmented, slider, text_field, tooltip,
+};
 
 use crate::canvas::lines::LineChange;
 use crate::studio::SuePaint;
@@ -49,29 +51,36 @@ impl SuePaint {
         let picked = self.picked_on(layer).unwrap_or_default();
         // Mode and Adjust line thickness when scaling: how the box works.
         let modes = [tr!("scale"), tr!("free-transform")];
-        ui.horizontal(|ui| {
-            super::name_cell(ui, &tr!("mode"), theme);
-            let strip = segmented(
-                "sue-paint-lines-mode",
-                &modes,
-                Some(usize::from(self.line_free)),
-            )
-            .show(ui, theme);
-            if let Some(chosen) = strip.picked {
-                self.line_free = chosen == 1;
-            }
-            tooltip(
-                strip.response,
-                &Tip::new(&tr!("mode")).help(&tr!("lines-mode-hint")),
-                theme,
-            );
-        });
+        // On the palettes' grid: its two segments share the row's
+        // controls, never wider than the palette.
+        let row = sue_wm::ui::property_grid().row(ui, theme, &tr!("mode"));
+        let strip = segmented(
+            "sue-paint-lines-mode",
+            &modes,
+            Some(usize::from(self.line_free)),
+        )
+        .full_width()
+        .show_at(ui, row.field(), theme);
+        if let Some(chosen) = strip.picked {
+            self.line_free = chosen == 1;
+        }
+        tooltip(
+            strip.response,
+            &Tip::new(&tr!("mode")).help(&tr!("lines-mode-hint")),
+            theme,
+        );
+        // As wide as the palette, its long name cut short in a narrow one
+        // rather than widening every row after it past the scroll area.
+        let (place, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), Density::of(ui).row()),
+            egui::Sense::hover(),
+        );
         let thicken = checkbox(
             "sue-paint-lines-thicken",
             &tr!("adjust-line-thickness-when-scaling"),
             self.line_thicken,
         )
-        .show(ui, theme);
+        .show_at(ui, place, theme);
         if thicken.clicked() {
             self.line_thicken = !self.line_thicken;
         }

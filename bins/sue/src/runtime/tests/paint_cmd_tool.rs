@@ -34,7 +34,8 @@ fn every_command_of_the_tool_group_runs_on_a_canvas() {
         .filter(|command| command.group == "tool")
         .map(|command| command.name)
         .collect();
-    assert_eq!(group.len(), 34, "{group:?}");
+    // With Previous Tool and Next Tool (people asked to cycle tools).
+    assert_eq!(group.len(), 36, "{group:?}");
     for name in &group {
         driver.command(name);
         driver.settle(4);

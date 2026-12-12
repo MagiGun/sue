@@ -346,7 +346,8 @@ impl SuePaint {
             .width()
             .min(body.height() - rows - gap)
             .min(WHEEL_MOST)
-            .max(density.row() * 3.0);
+            // Short of room the rows stay whole and the wheel gives way.
+            .max(density.row() * 2.0);
         let area = sue_wm::ui::snap_rect(Rect::from_min_size(
             pos2(body.center().x - side / 2.0, body.top()),
             vec2(side, side),

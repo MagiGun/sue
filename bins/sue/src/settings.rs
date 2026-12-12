@@ -1125,10 +1125,10 @@ impl Settings {
         )));
         self.filter_box(&mut side, theme);
         side.add_space(pad);
-        side.spacing_mut().item_spacing.y = 0.0;
+        side.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
         let chosen = self.filter.trim().is_empty().then_some(self.page);
         ScrollView::vertical("sue-settings-pages").show(&mut side, theme, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
             if let Some(index) = page_list(ui, pages, chosen, false, theme) {
                 self.page = index;
                 self.filter.clear();
@@ -1330,7 +1330,7 @@ impl Settings {
             // A gutter at the right for the scroll bar, which lies over
             // what it scrolls.
             ui.set_max_width(ui.available_width() - theme.space(Space::P16));
-            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
             let mut first = true;
             for page in shown {
                 for group in &page.groups {

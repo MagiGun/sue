@@ -424,17 +424,18 @@ fn a_locked_sub_tool_keeps_its_settings() {
         driver.texts
     );
     assert!(widget(&mut driver, "Unlock the settings of this sub tool").is_some());
-    // A drag along Opacity's slider changes nothing while locked.
+    // A drag along Opacity's slider changes nothing while locked. (Its
+    // track and its number box both go by its name: the track is the
+    // wider.)
     let slider = |driver: &mut PaintDriver| {
         all_widgets(driver, "Opacity")
             .into_iter()
-            .find(|rect| rect.left() < 400.0 && rect.width() > 100.0)
+            .filter(|rect| rect.left() < 400.0)
+            .max_by(|a, b| a.width().total_cmp(&b.width()))
             .expect("Opacity's slider")
     };
-    let row = slider(&mut driver);
-    let from = egui::pos2(row.right() - 4.0, row.center().y);
-    let to = egui::pos2(row.left() + row.width() * 0.5, row.center().y);
-    let value = |driver: &PaintDriver| {
+    // Its value, and a drag along it from its right end to its middle.
+    let value = |driver: &PaintDriver, row: egui::Rect| {
         driver
             .texts
             .iter()
@@ -443,12 +444,21 @@ fn a_locked_sub_tool_keeps_its_settings() {
             .map(|(text, _)| text.clone())
             .next()
     };
-    let before = value(&driver);
-    driver.drag(from, to, egui::PointerButton::Primary);
-    assert_eq!(value(&driver), before, "locked");
+    let drag = |driver: &mut PaintDriver, row: egui::Rect| {
+        let from = egui::pos2(row.right() - 4.0, row.center().y);
+        let to = egui::pos2(row.left() + row.width() * 0.5, row.center().y);
+        driver.drag(from, to, egui::PointerButton::Primary);
+    };
+    let row = slider(&mut driver);
+    let before = value(&driver, row);
+    drag(&mut driver, row);
+    assert_eq!(value(&driver, row), before, "locked");
+    // Unlocked, the line saying so goes and the rows move up.
     click_widget(&mut driver, "Unlock the settings of this sub tool");
-    driver.drag(from, to, egui::PointerButton::Primary);
-    assert_ne!(value(&driver), before, "unlocked, the drag changes it");
+    let row = slider(&mut driver);
+    assert_eq!(value(&driver, row), before);
+    drag(&mut driver, row);
+    assert_ne!(value(&driver, row), before, "unlocked, the drag changes it");
 }
 
 #[test]

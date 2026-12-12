@@ -144,7 +144,7 @@ impl SuePaint {
             let (strip, _) = inner
                 .allocate_exact_size(vec2(inner.available_width(), density.row()), Sense::hover());
             let painter = inner.painter().clone();
-            painter.rect_filled(strip, 0.0, theme.pill);
+            painter.rect_filled(strip, egui::CornerRadius::ZERO, theme.pill);
             painter.hline(
                 strip.x_range(),
                 sue_wm::ui::snap_line(strip.bottom() - sue_wm::ui::hairline_width()),
@@ -159,7 +159,7 @@ impl SuePaint {
                 .iter()
                 .map(|name| {
                     painter
-                        .layout_no_wrap(name.clone(), strong.clone(), Color32::PLACEHOLDER)
+                        .layout_no_wrap(name.clone(), strong.clone(), theme.text)
                         .size()
                         .x
                         + pad * 2.0
@@ -193,7 +193,7 @@ impl SuePaint {
                 } else {
                     Color32::TRANSPARENT
                 };
-                painter.rect_filled(sue_wm::ui::snap_rect(tab), 0.0, fill);
+                painter.rect_filled(sue_wm::ui::snap_rect(tab), egui::CornerRadius::ZERO, fill);
                 let (font, ink) = if chosen {
                     (strong.clone(), theme.text)
                 } else {
@@ -292,13 +292,15 @@ impl SuePaint {
                     }
                     let command = subtool::command_name(sub.tool, &sub.name);
                     let key = subtool::key_text(&keys, &command);
-                    let tip = match &key {
-                        Some(key) => format!("{name} ({key}){steps}"),
-                        None => format!("{name}{steps}"),
+                    // Its name for assistive technology; the tooltip adds
+                    // the keys that step through the list.
+                    let named = match &key {
+                        Some(key) => format!("{name} ({key})"),
+                        None => name.clone(),
                     };
-                    let response = response.on_hover_text(&tip);
+                    let response = response.on_hover_text(format!("{named}{steps}"));
                     response.widget_info(|| {
-                        egui::WidgetInfo::selected(egui::Role::ListItem, true, chosen, &tip)
+                        egui::WidgetInfo::selected(egui::Role::ListItem, true, chosen, &named)
                     });
                     let radius = 0.0;
                     let fill = if chosen {
@@ -332,7 +334,7 @@ impl SuePaint {
                         // Drawn at the display's own pixels, so the
                         // stroke is as sharp at 2.0 scale as at 1.0.
                         let scale = ui.ctx().pixels_per_point();
-                        let points = vec2(SAMPLE_WIDTH, tall - half_pad * 2.0);
+                        let points = vec2(SAMPLE_WIDTH, tall - half_pad - half_pad);
                         let size = [
                             ((points.x * scale).round() as u32).clamp(40, 1800),
                             ((points.y * scale).round() as u32).max(8),
@@ -756,7 +758,8 @@ impl SuePaint {
         let (rect, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), STROKE_PREVIEW), Sense::hover());
         let rect = sue_wm::ui::snap_rect(rect);
-        ui.painter().rect_filled(rect, 0.0, theme.void);
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::ZERO, theme.void);
         let scale = ui.ctx().pixels_per_point();
         let size = [
             ((rect.width() * scale).round() as u32).clamp(40, 1800),

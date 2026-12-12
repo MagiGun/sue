@@ -93,7 +93,7 @@ fn pair_cells(row: &sue_wm::ui::PropertyRow, theme: &Theme) -> [egui::Rect; 2] {
     let gap = theme.space(Space::P8);
     let first = row
         .value
-        .translate(egui::vec2(-(row.value.width() + gap), 0.0));
+        .translate(-egui::Vec2::X * (row.value.width() + gap));
     [first.intersect(row.field()), row.value]
 }
 
@@ -136,6 +136,7 @@ impl SuePaint {
             .arena
             .get_by_id(info.id)
             .is_ok_and(|entity| entity.class() == doc::GRADIENT_LAYER);
+        let three = crate::three::is_3d(&cx.world.arena, info.id);
         sue_wm::ui::ScrollView::vertical("sue-paint-layer-property").show(ui, theme, |ui| {
             Density::Compact.scope(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
@@ -152,6 +153,7 @@ impl SuePaint {
                     &match info.kind {
                         _ if folder => tr!("layer-folder"),
                         _ if gradient => tr!("gradient-layer-kind"),
+                        _ if three => tr!("search-kind-3d"),
                         LayerKind::Raster => tr!("raster-layer"),
                         LayerKind::Paper => tr!("paper-2"),
                         LayerKind::Other => tr!("layer-kind-sue-cannot-edit-yet"),
@@ -838,24 +840,9 @@ impl SuePaint {
             .decimals(0)
             .suffix(&tr!("deg"))
             .show(ui, theme);
-        ui.add_space(theme.space(Space::P8));
-        let mut outcome = crate::dialogs::Outcome::Open;
-        ui.horizontal(|ui| {
-            if sue_wm::ui::button("sue-paint-simple-tone-ok", &tr!("ok"))
-                .primary()
-                .show(ui, theme)
-                .clicked()
-            {
-                outcome = crate::dialogs::Outcome::Ok;
-            }
-            if sue_wm::ui::button("sue-paint-simple-tone-cancel", &tr!("cancel"))
-                .show(ui, theme)
-                .clicked()
-            {
-                outcome = crate::dialogs::Outcome::Cancel;
-            }
-        });
-        outcome
+        // OK and Cancel are the dialog's own, at its right as in every
+        // dialog.
+        crate::dialogs::Outcome::Open
     }
 
     /// OK in Simple Tone Settings: a new layer of tone right above the

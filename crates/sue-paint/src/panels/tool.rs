@@ -9,6 +9,8 @@
 //! (`tools.suetools`, `docs/tool-layout-format.md`), so it comes back
 //! next time and can be exported, shared and imported.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use sue_wm::icons::Icon as WmIcon;
 use sue_wm::ui::{Density, Radius, Space};
@@ -181,22 +183,18 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        ui.painter().rect_filled(strip, 0.0, theme.panel);
+        ui.painter()
+            .rect_filled(strip, egui::CornerRadius::ZERO, theme.panel);
         let count = self.toolbox.slots().len();
         let current = self.toolbox.current_slot();
         let show_colors = cx
             .rice()
             .get_bool(crate::panels::TOOL_COLOR_ICON)
             .unwrap_or(true);
-        // Along a row the dock puts the palette's menu button at its
-        // right end: the buttons stop before it.
-        let room = if crate::dock::Palette::Tools.sideways(strip) {
-            let menu = sue_wm::ui::Density::Compact.icon_button() + Space::P4.pt();
-            Rect::from_min_max(strip.min, pos2(strip.right() - menu, strip.bottom()))
-        } else {
-            strip
-        };
-        let grid = ToolGrid::new(room, count, show_colors);
+        // What the dock gives the palette when it lays it snug.
+        TOOL_CELLS.store(count, Ordering::Relaxed);
+        TOOL_CHIPS.store(show_colors, Ordering::Relaxed);
+        let grid = ToolGrid::new(tool_room(strip), count, show_colors);
         let horizontal = grid.columns > 1;
         let places: Vec<(usize, Rect)> = grid.buttons.clone();
         let dragging = egui::DragAndDrop::payload::<ToolDrag>(ui.ctx()).map(|drag| *drag);
@@ -219,7 +217,7 @@ impl SuePaint {
                 ui,
                 ("sue-paint-tool", *index),
                 *rect,
-                slot_wm_icon(slot),
+                (slot_wm_icon(slot), &slot_tip(slot)),
                 *index == current,
                 theme,
             );
@@ -330,7 +328,7 @@ impl SuePaint {
             ui,
             "sue-paint-tool-more",
             rect,
-            WmIcon::More,
+            (WmIcon::More, &tr!("more-tools")),
             self.toolbox.current_slot() >= first,
             theme,
         )
@@ -368,7 +366,7 @@ impl SuePaint {
                         ui,
                         ("sue-paint-tool-more", index),
                         cell,
-                        slot_wm_icon(slot),
+                        (slot_wm_icon(slot), &tip),
                         index == self.toolbox.current_slot(),
                         theme,
                     )
@@ -638,14 +636,71 @@ impl SuePaint {
     }
 }
 
+/// How many tools the tool palette showed last, and whether its color
+/// chips were on: what [`snug`] lays it out for.
+static TOOL_CELLS: AtomicUsize = AtomicUsize::new(0);
+static TOOL_CHIPS: AtomicBool = AtomicBool::new(true);
+
+/// Where the tool palette laid in `strip` has its buttons: along a row,
+/// after its grip and before its menu button at the right end.
+fn tool_room(strip: Rect) -> Rect {
+    if crate::dock::Palette::Tools.sideways(strip) {
+        let menu = Density::Compact.icon_button() + Space::P4.pt();
+        Rect::from_min_max(
+            pos2(strip.left() + crate::dock::GRIP, strip.top()),
+            pos2(strip.right() - menu, strip.bottom()),
+        )
+    } else {
+        strip
+    }
+}
+
+/// The length along its row (`sideways`) or column the tool palette
+/// needs at `across` thick, for every button and the color chips;
+/// `None` before it was first drawn.
+pub(crate) fn snug(across: f32, sideways: bool) -> Option<f32> {
+    let count = TOOL_CELLS.load(Ordering::Relaxed);
+    let chips = TOOL_CHIPS.load(Ordering::Relaxed);
+    if count == 0 || across <= 0.0 {
+        return None;
+    }
+    let fits = |length: f32| {
+        let strip = if sideways {
+            Rect::from_min_size(Pos2::ZERO, vec2(length, across))
+        } else {
+            Rect::from_min_size(Pos2::ZERO, vec2(across, length))
+        };
+        let grid = ToolGrid::new(tool_room(strip), count, chips);
+        grid.more.is_none() && (grid.chips.is_some() || !chips)
+    };
+    // From one button's length up, a button at a time, then back to the
+    // point it first fits.
+    let side = sue_wm::ui::TOOL_BUTTON;
+    let most = side * (count + 4) as f32 + crate::dock::GRIP + side * 2.0;
+    let mut length = side;
+    while !fits(length) {
+        length += side;
+        if length > most {
+            return None;
+        }
+    }
+    let mut less = length - 1.0;
+    while less > 0.0 && fits(less) {
+        length = less;
+        less -= 1.0;
+    }
+    Some(length)
+}
+
 /// A tool button: [`TOOL_BUTTON`](sue_wm::ui::TOOL_BUTTON) square with a
 /// [`TOOL_ICON`](sue_wm::ui::TOOL_ICON) icon, the chosen one in the
-/// `active` fill.
+/// `active` fill. `name` is what it tells assistive technology (the
+/// tooltip may say more).
 fn tool_button(
     ui: &Ui,
     salt: impl std::hash::Hash + std::fmt::Debug,
     rect: Rect,
-    icon: WmIcon,
+    (icon, name): (WmIcon, &str),
     chosen: bool,
     theme: &Theme,
 ) -> egui::Response {
@@ -676,7 +731,7 @@ fn tool_button(
         ink,
     );
     sue_wm::ui::focus_ring(ui, &response, radius, theme);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, ""));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
     response
 }
 

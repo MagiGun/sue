@@ -73,6 +73,9 @@ pub(super) fn slide(
         f64::from(*range.start())..=f64::from(*range.end()),
     )
     .label(name)
+    // The grid's label column, so "Head width" and the like fit and
+    // the tracks line up with Brush Size.
+    .label_width(ui::PROPERTY_LABEL_WIDTH)
     .suffix(suffix)
     .decimals(decimals)
     .show(ui, theme);

@@ -291,21 +291,47 @@ impl Walk {
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .unwrap_or_else(|| panic!("the {menu} menu"));
         self.press(title.center(), PointerButton::Primary);
-        let mut found: Vec<(f32, String)> = self
-            .paint
-            .texts
-            .iter()
-            .filter(|(_, rect)| {
-                rect.top() > title.bottom()
-                    && rect.left() > title.left() - 12.0
-                    && rect.left() < title.left() + 90.0
-            })
-            .map(|(text, rect)| (rect.top(), text.clone()))
-            .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A menu taller than the window scrolls: the wheel rolls it on
+        // until no new entry shows.
+        let mut entries: Vec<String> = Vec::new();
+        for _ in 0..12 {
+            let mut found: Vec<(f32, String)> = self
+                .paint
+                .texts
+                .iter()
+                .filter(|(_, rect)| {
+                    rect.top() > title.bottom()
+                        && rect.left() > title.left() - 12.0
+                        && rect.left() < title.left() + 90.0
+                })
+                .map(|(text, rect)| (rect.top(), text.clone()))
+                .collect();
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let before = entries.len();
+            for (_, text) in found {
+                if !entries.contains(&text) {
+                    entries.push(text);
+                }
+            }
+            if entries.len() == before {
+                break;
+            }
+            let over = pos2(title.left() + 40.0, 600.0);
+            self.step(vec![
+                Event::PointerMoved(over),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -400.0),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ]);
+            self.settle(12);
+        }
         self.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
         self.settle(4);
-        found.into_iter().map(|(_, text)| text).collect()
+        entries
     }
 
     /// Opens the palette menu of the palette titled `title`.
@@ -601,7 +627,7 @@ fn a01_the_default_workspace() {
 #[test]
 fn a02_the_tool_palette_widens_and_loses_and_gains_tools() {
     let mut walk = Walk::new("ws-a02");
-    let pen = walk.expect("Pen (P)");
+    walk.expect("Pen (P)");
     let column_x = |walk: &Walk| {
         let mut xs: Vec<i32> = walk
             .tools()
@@ -613,8 +639,10 @@ fn a02_the_tool_palette_widens_and_loses_and_gains_tools() {
         xs.len()
     };
     assert_eq!(column_x(&walk), 1, "one column at first");
-    // Its column's edge dragged to the right.
-    let edge = pos2(46.5, pen.center().y + 200.0);
+    // Its column's edge dragged to the right, beside Tool Property's
+    // body (clear of the lines between the next column's palettes).
+    let tool_property = walk.tab("tool_property").expect("Tool Property");
+    let edge = pos2(46.5, tool_property.bottom() + 60.0);
     walk.drag(edge, pos2(140.0, edge.y));
     assert!(column_x(&walk) > 1, "more columns: {:?}", walk.tools());
     // Delete Tool and Add Tool from Default, from its menu.
@@ -1188,8 +1216,9 @@ fn a26_icons_reorder_by_drag() {
     let redo = in_quick(&walk, "Redo").expect("Redo in Quick Access");
     assert!(undo.top() < redo.top());
     walk.held = Modifiers::COMMAND;
-    // Let go on the line above Undo (over its middle it would group).
-    walk.drag(redo.center(), pos2(redo.center().x, undo.top() - 6.0));
+    // Let go at the top of Undo's row, left of its middle (over its
+    // middle it would group): before it.
+    walk.drag(redo.center(), pos2(redo.center().x, undo.top() - 2.0));
     walk.held = Modifiers::NONE;
     if in_quick(&walk, "Undo").is_none() {
         walk.click("Quick Access");

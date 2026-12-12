@@ -452,7 +452,7 @@ impl Dialog {
             Dialog::SimpleTone(_) => Look::new(
                 tr!("simple-tone-settings"),
                 Width::Points(crate::panels::SIMPLE_TONE_SIZE.x),
-                Footer::none(),
+                Footer::ok_cancel(),
             ),
             Dialog::Anim(dialog) => Look::new(
                 dialog.title(),
@@ -822,7 +822,7 @@ pub(crate) fn button_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A label as a form row, a tooltip or a field's name shows it: without
 /// the colon some of the older labels end with.
-fn bare(text: String) -> String {
+pub(crate) fn bare(text: String) -> String {
     let kept = text.trim_end_matches([':', '\u{FF1A}', ' ']);
     if kept.len() == text.len() {
         text

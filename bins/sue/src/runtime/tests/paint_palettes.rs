@@ -488,9 +488,11 @@ fn sue_paint_hides_every_palette_and_shows_them_back_as_they_were() {
     ] {
         assert!(below(&paint, name, top).is_none(), "{name} hidden");
     }
+    let title = paint.rect_of("Window").expect("the Window menu");
     paint.click_text("Window");
+    // Taller than the window, the menu scrolls to its last entries.
     assert!(
-        paint.rect_of("Show All Palettes").is_some(),
+        paint.scroll_menu_to(title, "Show All Palettes").is_some(),
         "{:?}",
         paint.texts
     );
@@ -512,7 +514,7 @@ fn sue_paint_hides_every_palette_and_shows_them_back_as_they_were() {
         assert!(after.iter().any(|text| text == name), "{name} back");
     }
     paint.click_text("Window");
-    assert!(paint.rect_of("Hide All Palettes").is_some());
+    assert!(paint.scroll_menu_to(title, "Hide All Palettes").is_some());
 }
 
 #[test]

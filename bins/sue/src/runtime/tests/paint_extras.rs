@@ -258,6 +258,19 @@ impl Kept {
         self.texts().into_iter().find(|text| text.contains(part))
     }
 
+    /// The value written right of the row label `label` (the
+    /// Information palette's rows).
+    fn value_of(&self, label: &str) -> Option<String> {
+        let texts = &self.driver.texts;
+        let (_, at) = texts.iter().find(|(text, _)| text == label)?;
+        texts
+            .iter()
+            .filter(|(_, rect)| (rect.center().y - at.center().y).abs() < 2.0)
+            .filter(|(_, rect)| rect.left() > at.right())
+            .min_by(|a, b| a.1.left().total_cmp(&b.1.left()))
+            .map(|(text, _)| text.clone())
+    }
+
     /// The middle of the canvas.
     fn canvas(&self) -> Pos2 {
         paint_middle(&self.driver.runtime)
@@ -395,7 +408,7 @@ fn information_shows_memory_length_and_the_unit_chosen() {
     let middle = kept.canvas();
     kept.step(vec![egui::Event::PointerMoved(middle)]);
     kept.settle(10);
-    let pointer = kept.text_with("Pointer").unwrap_or_default();
+    let pointer = kept.value_of("Pointer").unwrap_or_default();
     assert!(pointer.contains("mm"), "{pointer}");
     // A drag on the canvas tells its length while it lasts.
     let press = |pressed, pos| egui::Event::PointerButton {
@@ -412,7 +425,7 @@ fn information_shows_memory_length_and_the_unit_chosen() {
         )]);
     }
     kept.settle(8);
-    let length = kept.text_with("Length").unwrap_or_default();
+    let length = kept.value_of("Length").unwrap_or_default();
     assert!(length.contains("mm"), "{length} {:?}", kept.texts());
     kept.step(vec![press(false, to)]);
     kept.settle(4);
