@@ -49,47 +49,14 @@ display-gpu_preference = 使う GPU
 
 ## [motion]
 
-motion-instant_transitions = 即時の切り替え
-    .description = ページ、メニュー、ウィンドウをアニメーションせず 0 ms で切り替える
-motion-animation_speed = アニメーションの速度
-    .description = すべてのばねアニメーションの速度
-motion-spring_stiffness = ばねの硬さ
-    .description = 各アニメーションのばね定数 k
-motion-spring_damping = ばねの減衰
-    .description = 各アニメーションの減衰係数 c
 motion-settle_grace_ms = 落ち着くまでの猶予 (ms)
     .description = 最後の変化のあと、この時間だけ描画を続ける (ms)
 motion-caret_blink_ms = キャレットの点滅 (ms)
     .description = キャレットの点滅間隔 (0 で点滅しない)
-motion-smooth_caret = なめらかなキャレット
-    .description = テキストのキャレットを跳ばさず新しい位置まで滑らせる
-motion-caret_glide_ms = キャレットの移動時間
-    .description = キャレットが新しい位置まで滑る時間 (ms、短いほど速い)
 motion-message_seconds = メッセージの表示時間
     .description = ステータスバーにメッセージを表示する時間 (秒)
 
 ## [layout]
-
-layout-padding = 余白
-    .description = バー、ピル、コントロールの内側の余白 (px)
-layout-border_width = 枠線の太さ
-    .description = 細い枠線の太さ (px)
-layout-control_radius = コントロールの角丸
-    .description = ボタンと入力欄の角の丸み (px)
-layout-card_radius = カードの角丸
-    .description = カード、リストの行、フローティングパレットの角の丸み (px)
-layout-pill_radius = ピルの角丸
-    .description = ウィンドウ、メニュー、ピル型ボタンの角の丸み (px)
-layout-pill_height = ピルの高さ
-    .description = ピル型ボタンの高さ (px)
-layout-bar_height = バーの高さ
-    .description = Sue ボタンとメニューがある上部バーの高さ (px。タッチ用レイアウトでは高くなります)
-layout-status_bar_height = ステータスバーの高さ
-    .description = ステータスバーの高さ (px)
-layout-settings_sidebar_width = 設定のサイドバーの幅
-    .description = 設定のカテゴリ一覧の幅 (px)
-layout-shadow_blur = 影のぼかし
-    .description = メニューとウィンドウの下の影のぼかし (px)
 
 ## [colors]
 
@@ -185,8 +152,6 @@ sue_paint-dpi = 解像度
 ## [sue_paint_colors]
 
 
-## [sue_writer]
-
 
 ## [keys]
 
@@ -248,9 +213,7 @@ sue_paint-theme = テーマ
     .description = Sue Paint のカラー: グレー、Sue のテーマ（追従）、プリセット、カスタム
     .gray = グレー
     .sue-theme = Sue テーマ
-    .void = ボイド
-    .graphite = グラファイト
-    .paper = ペーパー
+    .dark-gray = Dark Gray
     .custom = カスタム
 sue_paint-pen_pressure = 筆圧検知
     .description = 各ツールの筆圧検知カーブ（ファイル、筆圧検知レベルの調節で描画）
@@ -317,24 +280,6 @@ sue_paint_colors-grid = グリッド
     .description = グリッドと定規
 sue_paint_colors-shadow = シャドウ
     .description = フローティングサーフェス下の影
-
-## [sue_writer]
-
-sue_writer-theme = テーマ
-    .description = Sue Writer のカラー: Sue のテーマ（追従）またはプリセット
-    .sue-theme = Sue テーマ
-    .gray = グレー
-    .void = ボイド
-    .graphite = グラファイト
-    .paper = ペーパー
-sue_writer-smart_quotes = スマートクォート
-    .description = 入力中にストレートクォートをカーリークォートに変換
-sue_writer-dark_paper = ダークペーパー
-    .description = 白い紙の代わりにテーマの暗い色でページを表示
-sue_writer-spell_check = スペルチェック
-    .description = 入力中にスペルミスの単語に下線を表示
-sue_writer-language = 言語
-    .description = 言語: sue は Sue の言語に従い、言語タグで個別に設定
 
 ## [sue_paint_keys]
 
@@ -472,90 +417,3 @@ sue_paint_keys-brush_smaller = ブラシサイズ小
     .description = ブラシサイズを小さく
 sue_paint_keys-brush_bigger = ブラシサイズ大
     .description = ブラシサイズを大きく
-
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = バインダー 新規フォルダー
-    .description = 新規フォルダー
-sue_writer_keys-binder_new_doc = バインダー 新規ドキュメント
-    .description = 新規ドキュメント
-sue_writer_keys-compile_open = コンパイル 開く
-    .description = コンパイル
-sue_writer_keys-compile_pdf = コンパイル PDF
-    .description = PDF
-sue_writer_keys-format_bold = 書式 太字
-    .description = 太字
-sue_writer_keys-format_italic = 書式 斜体
-    .description = 斜体
-sue_writer_keys-format_underline = 書式 下線
-    .description = 下線
-sue_writer_keys-format_strike = 書式 取り消し線
-    .description = 取り消し線
-sue_writer_keys-project_split = プロジェクト 分割
-    .description = 選択位置で分割
-sue_writer_keys-format_superscript = 書式 上付き
-    .description = 上付き
-sue_writer_keys-format_subscript = 書式 下付き
-    .description = 下付き
-sue_writer_keys-format_clear = 書式 クリア
-    .description = 直接書式をクリア
-sue_writer_keys-align_center = 配置 中央揃え
-    .description = 中央揃え
-sue_writer_keys-align_left = 配置 左揃え
-    .description = 左揃え
-sue_writer_keys-align_right = 配置 右揃え
-    .description = 右揃え
-sue_writer_keys-align_justify = 配置 両端揃え
-    .description = 両端揃え
-sue_writer_keys-style_heading1 = スタイル 見出し1
-    .description = 見出し 1
-sue_writer_keys-style_heading2 = スタイル 見出し2
-    .description = 見出し 2
-sue_writer_keys-style_heading3 = スタイル 見出し3
-    .description = 見出し 3
-sue_writer_keys-style_body = スタイル 本文
-    .description = 本文
-sue_writer_keys-insert_footnote = 挿入 脚注
-    .description = 脚注
-sue_writer_keys-insert_page_break = 挿入 改ページ
-    .description = 改ページ
-sue_writer_keys-insert_link = 挿入 リンク
-    .description = リンク
-sue_writer_keys-edit_find = 編集 検索
-    .description = 検索
-sue_writer_keys-edit_replace = 編集 置換
-    .description = 置換
-sue_writer_keys-edit_find_previous = 編集 前を検索
-    .description = 前を検索
-sue_writer_keys-edit_find_next = 編集 次を検索
-    .description = 次を検索
-sue_writer_keys-view_composition = 表示 集中モード
-    .description = 集中モード
-sue_writer_keys-view_document = 表示 ドキュメント
-    .description = テキスト
-sue_writer_keys-view_corkboard = 表示 コルクボード
-    .description = コルクボード
-sue_writer_keys-view_outliner = 表示 アウトライナー
-    .description = アウトライナー
-sue_writer_keys-project_snapshot = プロジェクト スナップショット
-    .description = スナップショットを作成
-sue_writer_keys-list_bullet = リスト 箇条書き
-    .description = 箇条書きリスト
-sue_writer_keys-table_insert = 表を挿入
-    .description = 表を挿入
-sue_writer_keys-custom = カスタム
-    .description = 既定のキーがないコマンドのキー
-sue_writer_keys-review_comment = 校閲 コメント
-    .description = 新規コメント
-sue_writer_keys-insert_endnote = 挿入 文末脚注
-    .description = 文末脚注
-sue_writer_keys-review_track = 校閲 変更の記録
-    .description = 変更を記録
-sue_writer_keys-review_next_misspelling = 校閲 次のスペルミス
-    .description = 次のスペルミス
-sue_writer_keys-format_grow = 書式 フォント拡大
-    .description = フォントを拡大
-sue_writer_keys-format_shrink = 書式 フォント縮小
-    .description = フォントを縮小
-sue_writer_keys-insert_mark_nbsp = 挿入 改行なしスペース
-    .description = 改行なしスペース

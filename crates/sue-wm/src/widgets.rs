@@ -10,7 +10,7 @@ use egui::{
 
 use crate::Theme;
 use crate::ui::{
-    Density, Elevation, Radius, Space, TextRole, focus_ring, focus_visible, motion, nested_radius,
+    Density, Elevation, Radius, Space, TextRole, focus_ring, focus_visible, nested_radius,
     paint_focus_ring,
 };
 
@@ -146,7 +146,11 @@ pub fn title_bar(
         hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
         // The fill comes up quickly under the pointer and darkens while
         // pressed; the glyph turns from muted to the text color with it.
-        let lit = motion::hover_t(&ctx, hit.id, hit.hovered() || hit.has_focus());
+        let lit = if hit.hovered() || hit.has_focus() {
+            1.0
+        } else {
+            0.0
+        };
         let fill = if hit.is_pointer_button_down_on() {
             theme.fill_pressed()
         } else {

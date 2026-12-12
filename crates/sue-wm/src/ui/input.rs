@@ -37,7 +37,7 @@ use egui::{
     Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
-use super::{Density, Elevation, Layer, Radius, Space, TextRole, contrast, focus, motion};
+use super::{Density, Elevation, Layer, Radius, Space, TextRole, contrast, focus};
 use crate::Theme;
 use crate::icons::{self, Icon};
 
@@ -175,10 +175,10 @@ impl Look {
         let focused = enabled && !active && focus::focus_visible(ctx) && response.has_focus();
         Self {
             enabled,
-            hover: motion::hover_t(ctx, response.id.with("sue-hover"), hovered),
+            hover: if hovered { 1.0 } else { 0.0 },
             pressed,
-            active: motion::hover_t(ctx, response.id.with("sue-active"), enabled && active),
-            focus: motion::hover_t(ctx, response.id.with("sue-focus-ring"), focused),
+            active: if enabled && active { 1.0 } else { 0.0 },
+            focus: if focused { 1.0 } else { 0.0 },
             invalid: false,
         }
     }
@@ -564,7 +564,7 @@ impl<'a> TextField<'a> {
         if clearable {
             let square = trailing_square(rect);
             let clear = ui.interact(square, id.with("sue-clear"), Sense::CLICK);
-            let hover = motion::hover_t(ui.ctx(), clear.id, clear.hovered());
+            let hover = if clear.hovered() { 1.0 } else { 0.0 };
             paint_clear(
                 ui.painter(),
                 square.shrink(square.height() * 0.2),
@@ -1701,7 +1701,7 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
                 }
             };
         }
-        let opacity = motion::fade(ui.ctx(), id.with("sue-list-fade"), state.open);
+        let opacity = if state.open { 1.0 } else { 0.0 };
         if state.open {
             let keys = list_keys(ui, &mut state, &options, true, true);
             let outcome = show_list(
@@ -1750,12 +1750,7 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
             density,
             shown,
             look,
-            motion::timed(
-                ui.ctx(),
-                id.with("sue-chevron"),
-                state.open,
-                motion::Pace::Fast,
-            ),
+            if state.open { 1.0 } else { 0.0 },
         );
         let (label, shown) = (self.label, shown.to_owned());
         let open = state.open;
@@ -1802,7 +1797,7 @@ pub fn picker_box(
         ui.memory_mut(|memory| memory.request_focus(id));
     }
     let look = Look::of(ui, &response, enabled, open);
-    let flip = motion::timed(ui.ctx(), id.with("sue-chevron"), open, motion::Pace::Fast);
+    let flip = if open { 1.0 } else { 0.0 };
     paint_dropdown(ui.painter(), rect, theme, density, text, look, flip);
     let (name, shown) = (label.to_owned(), text.to_owned());
     response.widget_info(|| {
@@ -2014,7 +2009,7 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
             };
             ui.memory_mut(|memory| memory.request_focus(id));
         }
-        let opacity = motion::fade(ui.ctx(), id.with("sue-list-fade"), state.open);
+        let opacity = if state.open { 1.0 } else { 0.0 };
         if state.open {
             let outcome = show_list(
                 ui,
@@ -2069,7 +2064,7 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
         };
         ui.painter()
             .set(body, body_shape(theme, rect, Body::Inset, look));
-        let hover = motion::hover_t(ui.ctx(), button.id, button.hovered());
+        let hover = if button.hovered() { 1.0 } else { 0.0 };
         paint_combo_button(
             ui.painter(),
             square,
@@ -2077,12 +2072,7 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
             density,
             look,
             hover,
-            motion::timed(
-                ui.ctx(),
-                id.with("sue-chevron"),
-                state.open,
-                motion::Pace::Fast,
-            ),
+            if state.open { 1.0 } else { 0.0 },
         );
         let name = tr!("field-choices");
         button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));

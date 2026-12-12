@@ -23,7 +23,7 @@ windows = { workspace = true, features = [
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
-    # The module decode (Sue VE): seeking takes a PROPVARIANT, and
+    # The module decode (the video engine): seeking takes a PROPVARIANT, and
     # decoding on the graphics card hands Media Foundation a Direct3D 11
     # device through its DXGI device manager.
     "Win32_System_Variant",

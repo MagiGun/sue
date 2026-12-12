@@ -2,8 +2,8 @@
 //! frame of the shell, timers, engine commands, the system's file dialogs,
 //! and opening and saving files and projects.
 //!
-//! Pacing: frames keep coming while a spring moves (the shell asks
-//! egui for them with `request_repaint`) and for a short riced grace period
+//! Pacing: frames keep coming while something asks egui for them with
+//! `request_repaint` (a stroke, a progress bar) and for a short riced grace period
 //! after any change. Then the window sleeps at 0 FPS, waking only for timed
 //! work: the audio queue while something plays, a status message to clear,
 //! a typing burst to close into one undo step, unsaved work to keep.
@@ -489,7 +489,9 @@ impl Runtime {
         }
         self.hub_was_open = hub;
         self.schedule_autosave(now);
-        if self.shell.is_animating() {
+        // Frames drawn one after another (something asked for the next)
+        // count toward the frame rate; a frame drawn after a rest starts over.
+        if ui.ctx().has_requested_repaint() {
             self.telemetry.record(now);
         } else {
             self.telemetry.reset();
@@ -1083,11 +1085,7 @@ impl Runtime {
         self.typing.flush(&mut self.engine.history);
         self.transport
             .set_playing(false, self.engine.audio.as_deref_mut());
-        if let Err(error) =
-            self.engine
-                .world
-                .load_file_with(&file, &sue_model::registry(), &mut migrate_on_load)
-        {
+        if let Err(error) = self.engine.world.load_file(&file, &sue_model::registry()) {
             self.shell.notify(
                 tr!("cannot-recover", title = kept.title(), error = error),
                 true,
@@ -1606,7 +1604,7 @@ impl Runtime {
             .set_playing(false, self.engine.audio.as_deref_mut());
         self.engine
             .world
-            .load_file_with(&file, &sue_model::registry(), &mut migrate_on_load)
+            .load_file(&file, &sue_model::registry())
             .map_err(|error| error.to_string())?;
         // Old steps name entities that are gone.
         self.engine.forget_histories();
@@ -1903,10 +1901,3 @@ impl Runtime {
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-/// What the studios turn in a document as it is read, before it is the
-/// world's (nothing to undo, nothing unsaved): Sue Paint's masks of
-/// 0.0.75 and the first 0.0.8 builds become the gray masks it paints.
-fn migrate_on_load(arena: &mut sue_core::Arena) {
-    sue_paint::doc::migrate_masks(arena);
-}

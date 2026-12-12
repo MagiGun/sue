@@ -11,7 +11,6 @@
 //! The files are plain text in English, whatever language Sue speaks:
 //! people copy, share and edit them (docs/paint-command-bar-files.md).
 
-use std::collections::HashSet;
 use std::path::Path;
 
 use sue_wm::AppletContext;
@@ -19,7 +18,7 @@ use sue_wm::dock::DockPanel;
 use sue_wm::icons::Icon;
 
 use crate::dock::Palette;
-use crate::extras::{OLD_WORDS, read, write};
+use crate::extras::{read, write};
 use crate::studio::SuePaint;
 use crate::tools::Tool;
 
@@ -576,15 +575,13 @@ pub(crate) fn bar_text(bar: &Bar) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The command bar from the text of `command_bar.txt`, and whether it was
-/// in an old form (0.0.75's `hide` and `add` lines) and is to be written
-/// again.
+/// The command bar from the text of `command_bar.txt`; `None` when it is
+/// not such a file.
 #[must_use]
-pub(crate) fn bar_from(text: &str) -> (Bar, bool) {
+pub(crate) fn bar_from(text: &str) -> Option<Bar> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     if lines.next() != Some(BAR_HEADER) {
-        let (hidden, added, _) = command_bar_from(text);
-        return (bar_of_old(&hidden, &added), true);
+        return None;
     }
     let mut bar = Bar {
         items: Vec::new(),
@@ -602,37 +599,7 @@ pub(crate) fn bar_from(text: &str) -> (Bar, bool) {
         )
         .collect();
     bar.items = items_from(rest);
-    (bar, false)
-}
-
-/// The command bar a 0.0.75 file described: Sue Paint's buttons but the
-/// `hidden` ones, then the `added` commands.
-#[must_use]
-pub(crate) fn bar_of_old(hidden: &HashSet<String>, added: &[String]) -> Bar {
-    let mut items: Vec<Slot> = Bar::default()
-        .items
-        .into_iter()
-        .filter(|slot| {
-            let command = match &slot.item {
-                Item::Command(command) => Some(command),
-                Item::Group(members) => members.first().and_then(|first| match &first.item {
-                    Item::Command(command) => Some(command),
-                    _ => None,
-                }),
-                _ => None,
-            };
-            command.is_none_or(|command| !hidden.contains(command))
-        })
-        .collect();
-    tidy_lines(&mut items);
-    if !added.is_empty() {
-        items.push(Slot::of(Item::Separator));
-        items.extend(added.iter().map(|command| Slot::command(command)));
-    }
-    Bar {
-        items,
-        reorder: Reorder::CtrlDrag,
-    }
+    Some(bar)
 }
 
 /// Takes away lines at either end and lines next to each other.
@@ -717,108 +684,6 @@ pub(crate) fn quick_from(text: &str) -> Option<QuickAccess> {
     Some(quick)
 }
 
-/// The command bar's items as kept in `command_bar.txt` by 0.0.75 to
-/// 0.0.8's first builds: one `hide <command>` line per built-in button
-/// people hid (sorted), then one `add <command>` line per command they
-/// added, in order. Written now only by the tests that make old files.
-#[cfg(test)]
-#[must_use]
-pub(crate) fn command_bar_text(hidden: &HashSet<String>, added: &[String]) -> String {
-    let mut hidden: Vec<&String> = hidden.iter().collect();
-    hidden.sort();
-    let mut text = String::new();
-    for command in hidden {
-        text.push_str(&format!("hide {command}\n"));
-    }
-    for command in added {
-        text.push_str(&format!("add {command}\n"));
-    }
-    text
-}
-
-/// The command bar's items from an old `command_bar.txt`, and whether the
-/// file was in the oldest form (another language's words, or every line
-/// run together, as 0.0.75 wrote it).
-#[must_use]
-pub(crate) fn command_bar_from(text: &str) -> (HashSet<String>, Vec<String>, bool) {
-    let registry = crate::commands::registry();
-    let mut hidden = HashSet::new();
-    let mut added = Vec::new();
-    let mut tidy = true;
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        if let Some(command) = line.strip_prefix("hide ")
-            && registry.has(command)
-        {
-            hidden.insert(command.to_owned());
-        } else if let Some(command) = line.strip_prefix("add ")
-            && registry.has(command)
-        {
-            added.push(command.to_owned());
-        } else {
-            tidy = false;
-        }
-    }
-    if tidy {
-        return (hidden, added, false);
-    }
-    // The old form: look for every command in every language's words.
-    hidden.clear();
-    added.clear();
-    let mut found: Vec<(usize, bool, String)> = Vec::new();
-    let boundary_after = |rest: &str| {
-        rest.is_empty()
-            || rest.starts_with('\n')
-            || OLD_WORDS.iter().any(|words| {
-                [words.3, words.4]
-                    .iter()
-                    .any(|word| !word.starts_with(' ') && rest.starts_with(word))
-            })
-    };
-    let boundary_before = |head: &str| {
-        head.is_empty()
-            || head.ends_with('\n')
-            || OLD_WORDS.iter().any(|words| {
-                [words.3, words.4]
-                    .iter()
-                    .any(|word| word.starts_with(' ') && head.ends_with(word))
-            })
-    };
-    for command in registry
-        .iter()
-        .filter(|command| !command.is_family())
-        .map(|command| command.name)
-    {
-        for words in &OLD_WORDS {
-            for (word, hide) in [(words.3, true), (words.4, false)] {
-                let needle = if word.starts_with(' ') {
-                    format!("{command}{word}")
-                } else {
-                    format!("{word}{command}")
-                };
-                for (at, _) in text.match_indices(&needle) {
-                    let fits = if word.starts_with(' ') {
-                        boundary_before(&text[..at])
-                    } else {
-                        boundary_after(&text[at + needle.len()..])
-                    };
-                    if fits && !found.iter().any(|(_, _, known)| known == command) {
-                        found.push((at, hide, command.to_owned()));
-                    }
-                }
-            }
-        }
-    }
-    found.sort_by_key(|(at, _, _)| *at);
-    for (_, hide, command) in found {
-        if hide {
-            hidden.insert(command);
-        } else {
-            added.push(command);
-        }
-    }
-    (hidden, added, true)
-}
-
 /// The key the menus show beside `command`, when a menu has it and shows
 /// one.
 fn shortcut_in<'m>(menus: &'m [sue_wm::Menu], command: &str) -> Option<&'m str> {
@@ -880,17 +745,11 @@ impl WorkspaceBar {
     /// workspace kept before it held them leaves them as they are.
     pub(crate) fn apply(self, paint: &mut SuePaint) {
         if let Some(lines) = self.bar {
-            let old = lines
-                .iter()
-                .any(|line| line.starts_with("hide ") || line.starts_with("add "));
-            paint.bar = if old {
-                let (hidden, added, _) = command_bar_from(&(lines.join("\n") + "\n"));
-                bar_of_old(&hidden, &added)
-            } else {
-                let mut text = vec![BAR_HEADER.to_owned()];
-                text.extend(lines);
-                bar_from(&text.join("\n")).0
-            };
+            let mut text = vec![BAR_HEADER.to_owned()];
+            text.extend(lines);
+            if let Some(bar) = bar_from(&text.join("\n")) {
+                paint.bar = bar;
+            }
         }
         if let Some(lines) = self.quick {
             let mut text = vec![QUICK_HEADER.to_owned()];
@@ -904,16 +763,10 @@ impl WorkspaceBar {
 
 impl SuePaint {
     /// Reads the command bar from `command_bar.txt` and Quick Access from
-    /// `quick_access.txt` in `folder`. An old command bar file is written
-    /// again in the form of now.
+    /// `quick_access.txt` in `folder`.
     pub(crate) fn load_command_bar(&mut self, folder: Option<&Path>) {
-        if let Some(text) = read(folder, COMMAND_BAR_FILE) {
-            let (bar, old) = bar_from(&text);
+        if let Some(bar) = read(folder, COMMAND_BAR_FILE).and_then(|text| bar_from(&text)) {
             self.bar = bar;
-            if old {
-                // Read once in the old form, kept in the new one.
-                let _ = write(folder, COMMAND_BAR_FILE, &bar_text(&self.bar));
-            }
         }
         if let Some(quick) = read(folder, QUICK_ACCESS_FILE).and_then(|text| quick_from(&text)) {
             self.quick_access = quick;
@@ -1062,9 +915,7 @@ impl SuePaint {
                 match sue_platform::fs::read_to_string(path) {
                     Ok(text) => {
                         let read = if purpose == "bar-import" {
-                            text.trim_start()
-                                .starts_with(BAR_HEADER)
-                                .then(|| self.bar = bar_from(&text).0)
+                            bar_from(&text).map(|bar| self.bar = bar)
                         } else {
                             quick_from(&text).map(|quick| self.quick_access = quick)
                         };
@@ -1531,10 +1382,11 @@ mod tests {
         assert!(text.starts_with("sue-command-bar 1\nreorder drag\ncommand file.new\n"));
         assert!(text.contains("sub-tool pen G-Pen\n"));
         assert!(text.contains("color #1e90ff\n"), "{text}");
-        assert_eq!(bar_from(&text), (bar, false));
+        assert_eq!(bar_from(&text), Some(bar.clone()));
+        assert!(bar_from("hide edit.undo\n").is_none(), "not a bar file");
         // Written in any language, the words stay English.
         let _german = sue_lang::scope("de");
-        assert_eq!(bar_text(&bar_from(&text).0), text);
+        assert_eq!(bar_text(&bar_from(&text).unwrap()), text);
     }
 
     #[test]
@@ -1605,52 +1457,7 @@ mod tests {
     }
 
     #[test]
-    fn the_command_bar_file_of_0_0_75_becomes_the_bar_of_now() {
-        let hidden: HashSet<String> = ["view.fit", "edit.undo"].map(String::from).into();
-        let added = vec!["layer.new".to_owned(), "select.all".to_owned()];
-        let text = command_bar_text(&hidden, &added);
-        assert_eq!(
-            text,
-            "hide edit.undo\nhide view.fit\nadd layer.new\nadd select.all\n"
-        );
-        assert_eq!(
-            command_bar_from(&text),
-            (hidden.clone(), added.clone(), false)
-        );
-        // As 0.0.75 wrote it: every line run together, in English or in
-        // German (whose words come after the command).
-        for old in [
-            "hide edit.undohide view.fitadd layer.newadd select.all",
-            "edit.undo ausblendenview.fit ausblendenlayer.new hinzufügenselect.all hinzufügen",
-            "ocultar edit.undoocultar view.fitañadir layer.newañadir select.all",
-        ] {
-            assert_eq!(
-                command_bar_from(old),
-                (hidden.clone(), added.clone(), true),
-                "{old}"
-            );
-        }
-        assert_eq!(command_bar_from(""), (HashSet::new(), Vec::new(), false));
-        // Read as a bar: the default buttons but the hidden ones, then the
-        // added ones after a line.
-        let (bar, old) = bar_from(&text);
-        assert!(old);
-        let names = commands(&bar.items);
-        assert!(!names.contains(&"edit.undo".to_owned()));
-        assert!(!names.contains(&"view.fit".to_owned()));
-        assert!(names.contains(&"edit.redo".to_owned()));
-        assert_eq!(names[names.len() - 3..], ["|", "layer.new", "select.all"]);
-        // Hiding a whole group leaves no two lines together.
-        let all: HashSet<String> = ["edit.undo", "edit.redo"].map(String::from).into();
-        let names = commands(&bar_of_old(&all, &[]).items);
-        assert!(
-            !names.windows(2).any(|pair| pair == ["|", "|"]),
-            "{names:?}"
-        );
-    }
-
-    #[test]
-    fn a_workspace_kept_before_the_command_bar_was_in_it_leaves_the_bar() {
+    fn a_workspace_without_a_bar_line_leaves_the_bar() {
         let mut paint = SuePaint::default();
         paint.bar.items = vec![Slot::command("view.fit")];
         let old: Vec<String> = ["panels 1111111111", "menus 1"].map(String::from).to_vec();
@@ -1662,14 +1469,6 @@ mod tests {
         paint.bar.items = vec![Slot::command("view.fit")];
         paint.apply_layout(&now);
         assert!(paint.bar.items.is_empty());
-        // A workspace of 0.0.8's first builds: hide and add lines.
-        let first: Vec<String> = ["bar", "bar hide edit.undo", "bar add layer.new"]
-            .map(String::from)
-            .to_vec();
-        paint.apply_layout(&first);
-        let names = commands(&paint.bar.items);
-        assert!(!names.contains(&"edit.undo".to_owned()));
-        assert_eq!(names.last().map(String::as_str), Some("layer.new"));
     }
 
     #[test]

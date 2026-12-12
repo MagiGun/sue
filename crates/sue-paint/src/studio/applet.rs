@@ -127,15 +127,13 @@ impl SueApplet for SuePaint {
                     options: [
                         STUDIO_THEME_GRAY,
                         sue_wm::STUDIO_THEME_SUE,
-                        "void",
-                        "graphite",
-                        "paper",
+                        "dark-gray",
                         sue_wm::STUDIO_THEME_CUSTOM,
                     ]
                     .map(String::from)
                     .to_vec(),
                 },
-                "Sue Paint's colors: its own Gray, Sue's theme (follows it), a preset, or Custom (below)",
+                "Sue Paint's colors: its own Gray, Sue's theme (follows it), Dark Gray, or Custom (below)",
             ),
             RiceDeclaration::new(
                 crate::dialogs::PEN_PRESSURE,

@@ -303,7 +303,7 @@ mod tests {
         items.extend_from_slice(TRIALS);
         let others: Vec<&[Part]> = neighbours.iter().map(|icon| icon.art().line).collect();
         for preset in sue_rice::builtin_presets() {
-            if preset.id != "void" && preset.id != "paper" {
+            if preset.id != "gray" && preset.id != "dark-gray" {
                 continue;
             }
             let theme = base.with_preset(&preset);

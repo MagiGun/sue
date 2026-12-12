@@ -8,8 +8,8 @@
 //! tool itself), a status bar,
 //! a fuzzy command [`Palette`] and the Settings window.
 //!
-//! Every moving part is a [`SpringDamper`] (`F = -kx - cv`) stepped with the
-//! real frame time; [`solve_layout`] places the bars and the page for every
+//! The interface does not animate: pages, menus and windows appear and go
+//! at once. [`solve_layout`] places the bars and the page for every
 //! form factor, and [`FrameScheduler`] keeps the frame cap of the hardware
 //! profile. The [`Theme`] binds the rice palette into egui's style. Text
 //! fields edit the arena in place through [`ArenaText`] and become undo
@@ -51,7 +51,6 @@ mod palette;
 mod scheduler;
 mod shell;
 pub mod shortcuts;
-mod spring;
 pub mod start;
 mod text;
 mod theme;
@@ -75,9 +74,7 @@ pub use color_pick::{
     rgb_of, set_wheel_shape, swatch, wheel_shape,
 };
 pub use commands::{Call, Command, CommandRegistry, Facts, Flags};
-pub use config::{
-    CARET_GLIDE_KEY, Keymap, SMOOTH_CARET_KEY, WmConfig, register_rice, rice_declarations,
-};
+pub use config::{Keymap, WmConfig, register_rice, rice_declarations};
 pub use error::WmError;
 pub use export::{ExportDialog, ExportPage, PictureSettings, SizeMode, SoundSettings};
 pub use job_list::{JobList, JobListRequest, JobOutput, RunSummary, Start};
@@ -97,7 +94,6 @@ pub use shell::view_key;
 pub use shell::{
     HubRow, INTERFACE_KEY, PHONE_FRAME_KEY, PIN_KEY, Shell, ShellIo, pinned, profile_label,
 };
-pub use spring::{SpringDamper, SpringMode, SpringParams};
 pub use text::{ArenaText, TYPING_PAUSE, Typing};
 pub use theme::{COLOR_KEYS, STUDIO_THEME_CUSTOM, STUDIO_THEME_SUE, Theme};
 pub use transfers::{Transfer, TransferKind, TransferState, Transfers};

@@ -873,7 +873,6 @@ mod tests {
     fn run(dialog: &mut ExportDialog, frames: usize, events: Vec<Event>) -> Option<Answer> {
         let ctx = Context::default();
         let theme = Theme::from_rice(&RiceSchema::default());
-        theme.motion.store(&ctx);
         let mut answer = None;
         for frame in 0..frames {
             let input = RawInput {

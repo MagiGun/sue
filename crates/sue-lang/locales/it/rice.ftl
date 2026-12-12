@@ -48,39 +48,15 @@ display-gpu_preference = Preferenza GPU
 
 ## [motion]
 
-motion-instant_transitions = Transizioni istantanee
-    .description = Cambia pagine, menu e finestre in 0 ms senza animazioni
-motion-animation_speed = Velocita animazione
-    .description = Velocita di ogni animazione a molla
-motion-spring_stiffness = Rigidita molla
-    .description = Costante elastica k di ogni animazione
-motion-spring_damping = Smorzamento molla
-    .description = Coefficiente di smorzamento c di ogni animazione
 motion-settle_grace_ms = Tolleranza assestamento (ms)
     .description = Continua a ridisegnare per questo tempo dopo l'ultima modifica (ms)
 motion-caret_blink_ms = Lampeggio cursore (ms)
     .description = Intervallo di lampeggio del cursore di testo (0 mantiene il cursore fisso)
-motion-smooth_caret = Cursore fluido
-    .description = Lascia scorrere il cursore di testo verso la nuova posizione anziche saltare
-motion-caret_glide_ms = Tempo scorrimento cursore
-    .description = Tempo impiegato dal cursore per scorrere verso la nuova posizione (ms; minore e piu veloce)
 motion-message_seconds = Durata messaggi
     .description = Durata di permanenza dei messaggi nella barra di stato (s)
 
 ## [layout]
 
-layout-padding = Spaziatura interna
-    .description = Spazio all'interno di barre, controlli e pulsanti (px)
-layout-border_width = Spessore bordo
-    .description = Spessore del bordo sottile (px)
-layout-control_radius = Raggio controlli
-    .description = Arrotondamento degli angoli di pulsanti e campi (px)
-layout-card_radius = Raggio schede
-    .description = Arrotondamento degli angoli di schede, righe di elenco e palette mobili (px)
-layout-pill_radius = Raggio pillole
-    .description = Arrotondamento degli angoli di finestre, menu e pulsanti a pillola (px)
-layout-pill_height = Altezza pillole
-    .description = Altezza dei pulsanti a pillola (px)
 layout-status_bar = Barra di stato
     .description = Mostra la barra di stato sottile in fondo alla finestra (senza di essa i messaggi appaiono come avvisi)
 
@@ -176,9 +152,7 @@ sue_paint-theme = Tema
     .description = Colori di Sue Paint: Grigio, tema di Sue (lo segue), un preset o Personalizzato
     .gray = Grigio
     .sue-theme = Tema di Sue
-    .void = Vuoto
-    .graphite = Grafite
-    .paper = Carta
+    .dark-gray = Dark Gray
     .custom = Personalizzato
 sue_paint-pen_pressure = Pressione penna
     .description = Curva di pressione della penna per ogni strumento (regolabile da File, Regolazione pressione penna)
@@ -245,24 +219,6 @@ sue_paint_colors-grid = Griglia
     .description = Griglie e righelli
 sue_paint_colors-shadow = Ombra
     .description = Ombra sotto le superfici mobili
-
-## [sue_writer]
-
-sue_writer-theme = Tema
-    .description = Colori di Sue Writer: tema di Sue (lo segue) o un preset
-    .sue-theme = Tema di Sue
-    .gray = Grigio
-    .void = Vuoto
-    .graphite = Grafite
-    .paper = Carta
-sue_writer-smart_quotes = Virgolette tipografiche
-    .description = Trasforma le virgolette dritte in curve durante la digitazione
-sue_writer-dark_paper = Carta scura
-    .description = Mostra la pagina nei colori scuri del tema anziche come carta bianca
-sue_writer-spell_check = Controllo ortografico
-    .description = Sottolinea le parole errate durante la digitazione
-sue_writer-language = Lingua
-    .description = Lingua: sue segue la lingua di Sue, oppure impostane una dedicata
 
 ## [keys]
 
@@ -422,107 +378,8 @@ sue_paint_keys-brush_smaller = Pennello piu piccolo
 sue_paint_keys-brush_bigger = Pennello piu grande
     .description = Pennello piu grande
 
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = Raccoglitore nuova cartella
-    .description = Nuova cartella
-sue_writer_keys-binder_new_doc = Raccoglitore nuovo documento
-    .description = Nuovo documento
-sue_writer_keys-compile_open = Compila apri
-    .description = Compila
-sue_writer_keys-compile_pdf = Compila PDF
-    .description = PDF
-sue_writer_keys-format_bold = Formato grassetto
-    .description = Grassetto
-sue_writer_keys-format_italic = Formato corsivo
-    .description = Corsivo
-sue_writer_keys-format_underline = Formato sottolineato
-    .description = Sottolineato
-sue_writer_keys-format_strike = Formato barrato
-    .description = Barrato
-sue_writer_keys-project_split = Progetto dividi
-    .description = Dividi nella selezione
-sue_writer_keys-format_superscript = Formato apice
-    .description = Apice
-sue_writer_keys-format_subscript = Formato pedice
-    .description = Pedice
-sue_writer_keys-format_clear = Formato cancella
-    .description = Cancella formattazione diretta
-sue_writer_keys-align_center = Allinea centro
-    .description = Centra
-sue_writer_keys-align_left = Allinea sinistra
-    .description = Sinistra
-sue_writer_keys-align_right = Allinea destra
-    .description = Destra
-sue_writer_keys-align_justify = Allinea giustifica
-    .description = Giustifica
-sue_writer_keys-style_heading1 = Stile intestazione 1
-    .description = Intestazione 1
-sue_writer_keys-style_heading2 = Stile intestazione 2
-    .description = Intestazione 2
-sue_writer_keys-style_heading3 = Stile intestazione 3
-    .description = Intestazione 3
-sue_writer_keys-style_body = Stile corpo
-    .description = Testo corpo
-sue_writer_keys-insert_footnote = Inserisci nota a pie di pagina
-    .description = Nota a pie di pagina
-sue_writer_keys-insert_page_break = Inserisci interruzione di pagina
-    .description = Interruzione di pagina
-sue_writer_keys-insert_link = Inserisci collegamento
-    .description = Collegamento
-sue_writer_keys-edit_find = Modifica trova
-    .description = Trova
-sue_writer_keys-edit_replace = Modifica sostituisci
-    .description = Sostituisci
-sue_writer_keys-edit_find_previous = Modifica trova precedente
-    .description = Trova precedente
-sue_writer_keys-edit_find_next = Modifica trova successivo
-    .description = Trova successivo
-sue_writer_keys-view_composition = Vista composizione
-    .description = Modalita composizione
-sue_writer_keys-view_document = Vista documento
-    .description = Testo
-sue_writer_keys-view_corkboard = Vista bacheca
-    .description = Bacheca
-sue_writer_keys-view_outliner = Vista struttura
-    .description = Struttura
-sue_writer_keys-project_snapshot = Progetto istantanea
-    .description = Scatta istantanea
-sue_writer_keys-list_bullet = Elenco puntato
-    .description = Elenco puntato
-sue_writer_keys-table_insert = Inserisci tabella
-    .description = Inserisci tabella
-sue_writer_keys-custom = Personalizzati
-    .description = Tasti dei comandi che non hanno un tasto predefinito
-sue_writer_keys-review_comment = Revisione commento
-    .description = Nuovo commento
-sue_writer_keys-insert_endnote = Inserisci nota di chiusura
-    .description = Nota di chiusura
-sue_writer_keys-review_track = Revisione registra modifiche
-    .description = Registra modifiche
-sue_writer_keys-review_next_misspelling = Revisione prossimo errore
-    .description = Prossimo errore ortografico
-sue_writer_keys-format_grow = Formato ingrandisci carattere
-    .description = Ingrandisci carattere
-sue_writer_keys-format_shrink = Formato rimpicciolisci carattere
-    .description = Rimpicciolisci carattere
-sue_writer_keys-insert_mark_nbsp = Inserisci spazio unificatore
-    .description = Spazio unificatore
-
 ## [layout]
 
-
-layout-bar_height = Altezza barra
-    .description = Altezza della barra superiore con il pulsante Sue e i menu (px; i layout touch la rendono piu alta)
-
-layout-status_bar_height = Altezza barra di stato
-    .description = Altezza della barra di stato (px)
-
-layout-settings_sidebar_width = Larghezza barra laterale Impostazioni
-    .description = Larghezza dell'elenco categorie in Impostazioni (px)
-
-layout-shadow_blur = Sfocatura ombra
-    .description = Sfocatura dell'ombra sotto menu e finestre (px)
 
 colors-grid = Griglia
     .description = Linee della griglia negli editor di curve

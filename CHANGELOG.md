@@ -34,6 +34,9 @@ follow [Semantic Versioning](https://semver.org/).
   keeps the Interface; Studios, Tools and New are gone from it.
 - The window's title ends in "Sue" instead of "Sue Paint". Menus, Settings
   and the guides say Sue START where they said the Hub.
+- Sue ships two themes, **Gray** (the default, also for Sue's own colors)
+  and **Dark Gray** (the old Graphite). Void and Paper are gone; a setting
+  that named them falls back to Sue's theme.
 
 ### Fixed
 
@@ -58,9 +61,24 @@ follow [Semantic Versioning](https://semver.org/).
   Start Something New, Your Work, Good to Know, and its search, Transfers
   and Settings buttons. Materials stay in the workspace's Material
   palette.
-- Sue Writer and Sue VE are disabled for now: they show up nowhere in Sue
-  (no menu, Settings page, command, key or file type) until they are
-  folded into Sue as layouts of their own.
+- Sue Writer and Sue VE are no longer studios: their interfaces, menus,
+  keys, settings, self-checks and snapshot scenes are gone. Their engines
+  stay as crates with no interface (`sue-writer`: templates, manuscripts,
+  compiling to publishing formats; `sue-ve`: timeline, playback, audio,
+  effects, export) for Sue to use later.
+- Reading files of older Sue versions. Settings of an older format are set
+  aside and the defaults used; older color sets, Auto Actions, command
+  bars, workspaces in other languages, layer comps and timelines are not
+  read; a `.clip` always opens from its layers. The settings migrations,
+  the copy for older Sue and the golden test files of 0.0.75 are gone.
+- Interface animation: pages, windows, menus, dialogs, sheets, notices,
+  tabs, the command palette, hovers and switches no longer slide, fade or
+  spring; they appear at once. The text caret jumps instead of gliding.
+  Progress bars and spinners still move.
+- Settings that only changed looks: Instant transitions, Animation speed,
+  Springiness, Bounce, Smooth Caret, Caret Glide Time, and the sizes of
+  padding, borders, corners, buttons, the top bar, the status bar, the
+  Settings list and shadows. The Status bar switch stays.
 
 ## [0.0.83] - 2026-11-18
 

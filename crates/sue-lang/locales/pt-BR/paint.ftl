@@ -473,16 +473,8 @@ new-versions-are-published-as-releases = Novas versões são publicadas como lan
 sue-never-downloads-installs-anything-itself = O Sue nunca baixa nem instala nada por conta própria.
 flip-canvas-and-fit = Inverter Tela e Ajustar
 rotate-canvas-right = Girar Tela para a Direita
-panels = painéis { $bits }
 sue-paint-has-no-data-folder = O Sue Paint não possui pasta de dados
-hide =
-    ocultar { $command }
-
-add-3 =
-    adicionar { $command }
-
 cannot-keep-the-palettes-settings = Não foi possível manter as configurações das paletas: { $error }
-menus = menus { $value }
 record = Gravar
 auto-action = Ação Automática { $value }
 recording-run-commands-menus = Gravando: execute comandos a partir dos menus
@@ -1711,9 +1703,6 @@ pref-automatically-switch-ime-when-typing-text-into-p = Alternar IME automaticam
 pref-interface-color = Cor da interface:
 pref-gray = Cinza
 pref-sue-theme = Tema do Sue
-pref-void = Vazio
-pref-graphite = Grafite
-pref-paper = Papel
 pref-custom = Personalizado
 pref-adjust-density = Ajustar densidade:
 pref-touch-operations = Operações de Toque

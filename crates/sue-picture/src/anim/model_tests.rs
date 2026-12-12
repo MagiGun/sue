@@ -712,8 +712,8 @@ fn audio_clips_play_at_their_volume() {
 }
 
 #[test]
-fn old_onion_settings_load_unchanged() {
-    // As 0.0.75 wrote them (fixture (f) holds these), and the defaults.
+fn onion_settings_read_and_write_the_same() {
+    // As Sue writes them, and the defaults.
     let old = "2,3,1,ff0080,0080ff,1,0.6,0.2";
     let onion = Onion::from_text(old).unwrap();
     assert_eq!(
@@ -758,121 +758,6 @@ fn every_layer_gets_a_track_once_and_new_folders_are_named_folder_n() {
     }
     let rate = Rate::new(10, 1);
     assert_eq!(sequence.rate, rate);
-}
-
-#[test]
-fn the_animation_of_0_0_75_plays_the_same_cels_and_camera_path_with_a_camera_track() {
-    // Fixture (f) of P0-4: an animation folder of three cels, a blank, a
-    // camera folder keyed twice, written by Sue 0.0.75.
-    let bytes = include_bytes!("../../../sue-paint/tests/golden/animation.sue");
-    let mut arena = sue_core::SueFile::from_bytes(bytes)
-        .unwrap()
-        .arena(&sue_model::registry())
-        .unwrap();
-    let picture = arena
-        .iter()
-        .map(|(_, entity)| entity)
-        .find(|entity| sue_model::picture::is_picture(entity))
-        .unwrap()
-        .id();
-    let size = arena
-        .get_by_id(picture)
-        .ok()
-        .and_then(sue_model::picture::size)
-        .unwrap();
-    let length = length(&arena, picture);
-    let camera = crate::doc::layers(&arena, picture)
-        .into_iter()
-        .find(|info| crate::camera::is_camera(&arena, info.id))
-        .unwrap()
-        .id;
-    let played = |arena: &Arena| {
-        let sequence = super::timeline(arena, picture).unwrap();
-        (0..length)
-            .map(|frame| {
-                let view = frame_view(arena, picture, frame, None, None).unwrap();
-                let mut hidden: Vec<EntityId> = view.hidden.into_iter().collect();
-                hidden.sort();
-                let time = crate::camera::time_of(frame, sequence.rate);
-                (
-                    hidden,
-                    view.cameras,
-                    crate::camera::views(arena, picture, Some(time), size),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    // What 0.0.75 played, written down (not read back from this tree):
-    // cels 1, 2, 3 on frames 0, 3, 6, cel 1 again on 8, nothing from 10;
-    // the camera keyed at frame 0 and frame 11, a straight line between.
-    let folder = crate::doc::layers(&arena, picture)
-        .into_iter()
-        .find(|info| is_animation_folder(&arena, info.id))
-        .unwrap()
-        .id;
-    assert_eq!(crate::doc::folder_of(&arena, folder), Some(camera));
-    let names: Vec<String> = (0..length)
-        .map(|frame| {
-            let view = frame_view(&arena, picture, frame, None, None).unwrap();
-            cels(&arena, picture, folder)
-                .into_iter()
-                .filter(|cel| !view.hidden.contains(cel))
-                .map(|cel| arena.get_by_id(cel).unwrap().name().to_owned())
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-        .collect();
-    assert_eq!(
-        names,
-        ["1", "1", "1", "2", "2", "2", "3", "3", "1", "1", "", ""]
-    );
-    let rate = super::timeline(&arena, picture).unwrap().rate;
-    let stands = |frame: u32| {
-        crate::camera::Camera::of(
-            &arena,
-            camera,
-            Some(crate::camera::time_of(frame, rate)),
-            size,
-        )
-    };
-    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    for (frame, center, scale, angle) in [
-        (0, [16.0, 16.0], 1.0, 0.0),
-        (11, [20.0, 12.0], 1.5, 0.25),
-        (
-            4,
-            [16.0 + 16.0 / 11.0, 16.0 - 16.0 / 11.0],
-            1.0 + 2.0 / 11.0,
-            1.0 / 11.0,
-        ),
-    ] {
-        let camera = stands(frame);
-        assert!(
-            close(camera.center[0], center[0])
-                && close(camera.center[1], center[1])
-                && close(camera.scale, scale)
-                && close(camera.angle, angle),
-            "frame {frame}: {camera:?}"
-        );
-    }
-    let before = played(&arena);
-    for (frame, (hidden, cameras, path)) in before.iter().enumerate() {
-        let sequence = super::timeline(&arena, picture).unwrap();
-        let mut old: Vec<EntityId> = view_in(&arena, picture, sequence, frame as u32, None)
-            .hidden
-            .into_iter()
-            .collect();
-        old.sort();
-        assert_eq!(hidden, &old, "frame {frame}: the same cels");
-        assert_eq!(cameras, path, "frame {frame}: the same camera path");
-    }
-    // The camera becomes a track; nothing plays differently.
-    let mut tracks = setup::give_every_layer_a_track(&arena, picture).unwrap();
-    tracks.apply(&mut arena).unwrap();
-    let sequence = super::timeline(&arena, picture).unwrap();
-    let track = setup::track_of_layer(sequence, camera).expect("the camera has a track");
-    assert_eq!(sequence.tracks[track].kind, setup::CAMERA);
-    assert_eq!(played(&arena), before);
 }
 
 /// A sheet of animation frames for a person to look at: a row each, a

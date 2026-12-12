@@ -1457,8 +1457,8 @@ fn curve_of(text: &str) -> Response {
 
 /// The attributes lines of the brush engine add to a vector layer's
 /// geometry (`docs/stored-stroke-format.md`): written only when a line
-/// of the engine is there, so a layer of legacy lines keeps the
-/// attributes Sue 0.0.75 wrote.
+/// of the engine is there, so a layer of legacy lines keeps only the
+/// attributes of the legacy engine.
 #[derive(Default)]
 struct EngineAttributes {
     any: bool,
@@ -2729,40 +2729,31 @@ mod tests {
         );
     }
 
-    /// The vector layer of the picture Sue 0.0.75 wrote for the golden
-    /// tests (`crates/sue-paint/tests/golden/picture.sue`).
-    fn golden_layer() -> (sue_core::Arena, EntityId) {
-        let bytes = include_bytes!("../../sue-paint/tests/golden/picture.sue");
-        let file = sue_core::SueFile::from_bytes(bytes).expect("a 0.0.75 file reads");
-        let arena = file.arena(&sue_model::registry()).expect("its arena reads");
-        let layer = arena
-            .iter()
-            .map(|(_, entity)| entity)
-            .find(|entity| entity.class() == CLASS)
-            .expect("the vector layer")
-            .id();
+    /// A picture with a vector layer of three lines of the legacy engine,
+    /// painted.
+    fn drawn_layer() -> (sue_core::Arena, EntityId) {
+        let mut arena = sue_core::Arena::new();
+        let (mut edit, picture) = crate::doc::create(&crate::doc::NewPicture {
+            width: 120,
+            height: 80,
+            ..crate::doc::NewPicture::default()
+        })
+        .expect("a picture");
+        sue_core::ReversibleTransaction::apply(&mut edit, &mut arena).expect("made");
+        let below = crate::doc::layers(&arena, picture)
+            .last()
+            .map(|info| info.id);
+        let (mut spawn, layer) =
+            crate::doc::add_vector_layer(&arena, picture, below, "Ink".to_owned())
+                .expect("a vector layer");
+        sue_core::ReversibleTransaction::apply(&mut spawn, &mut arena).expect("added");
+        let drawn = vec![
+            line([10.0, 20.0], [110.0, 20.0]),
+            line([10.0, 40.0], [110.0, 60.0]),
+            line([60.0, 5.0], [60.0, 75.0]),
+        ];
+        let _ = relined(&mut arena, layer, "Draw", |_| Some(drawn)).expect("drawn");
         (arena, layer)
-    }
-
-    #[test]
-    fn the_golden_vector_lines_of_0_0_75_paint_again_to_their_pixels() {
-        // The decoration shapes are known from the moment the tools are.
-        let _ = crate::tools::Tool::Decoration.sub_tools();
-        let (arena, layer) = golden_layer();
-        assert_eq!(layer.to_string(), "1de746c6-556a-45f2-9839-f99d81f7ba24");
-        let lines = lines(&geometry(&arena, layer));
-        let counts: Vec<usize> = lines.iter().map(|line| line.samples.len()).collect();
-        assert_eq!(counts, [33, 33, 1, 13, 11]);
-        assert!(
-            lines.iter().all(|line| line.engine.is_none()),
-            "no engine attribute: every line is the legacy engine's"
-        );
-        // Painted again by the frozen legacy engine, the same pixels.
-        let stored = crate::doc::raster(&arena, layer).expect("its pixels");
-        let again = render(&lines, stored.width(), stored.height()).expect("painted again");
-        assert_eq!(again.bytes(), stored.bytes(), "the pixels Sue 0.0.75 saved");
-        // And kept again, the geometry is the one that was read.
-        assert_eq!(to_geometry(&lines), geometry(&arena, layer));
     }
 
     /// The whole arena as the bytes of a `.sue` file.
@@ -2804,19 +2795,15 @@ mod tests {
     }
 
     #[test]
-    fn updating_the_golden_lines_to_the_new_engine_is_one_step_undo_takes_back() {
-        let _ = crate::tools::Tool::Decoration.sub_tools();
-        let (mut arena, layer) = golden_layer();
-        shot(
-            "golden-legacy.png",
-            crate::doc::raster(&arena, layer).unwrap(),
-        );
+    fn updating_lines_to_the_new_engine_is_one_step_undo_takes_back() {
+        let (mut arena, layer) = drawn_layer();
+        shot("legacy.png", crate::doc::raster(&arena, layer).unwrap());
         let before = saved(&arena);
         let mut edit = update_lines(&mut arena, layer, "Update lines").expect("legacy lines");
         let after = saved(&arena);
         assert_ne!(after, before);
         let updated = lines(&geometry(&arena, layer));
-        assert_eq!(updated.len(), 5);
+        assert_eq!(updated.len(), 3);
         assert!(updated.iter().all(|line| {
             line.engine
                 .as_ref()
@@ -2824,16 +2811,9 @@ mod tests {
         }));
         // Every line gained its landing's dwell and its lift.
         let counts: Vec<usize> = updated.iter().map(|line| line.samples.len()).collect();
-        assert_eq!(counts, [37, 37, 5, 17, 15]);
-        // The decoration line keeps its stars by hash, on the layer.
-        let star = updated[1].engine.as_ref().unwrap().brush.as_ref().unwrap();
-        assert!(matches!(
-            &star.preset.tip,
-            TipSource::Images { pictures, .. } if matches!(pictures[..], [PictureRef::Hash(_)])
-        ));
-        assert_eq!(star.pictures.len(), 1);
+        assert_eq!(counts, [25, 25, 25]);
         let pixels = crate::doc::raster(&arena, layer).unwrap().clone();
-        shot("golden-new-engine.png", &pixels);
+        shot("new-engine.png", &pixels);
         assert!(
             pixels
                 .bytes()
@@ -2841,7 +2821,7 @@ mod tests {
                 .chunks(4)
                 .filter(|p| p[3] > 0)
                 .count()
-                > 900,
+                > 300,
             "the lines are painted"
         );
         // Nothing left to update.
@@ -2856,8 +2836,7 @@ mod tests {
 
     #[test]
     fn a_line_of_the_new_engine_saved_and_opened_paints_the_same_bytes() {
-        let _ = crate::tools::Tool::Decoration.sub_tools();
-        let (mut arena, layer) = golden_layer();
+        let (mut arena, layer) = drawn_layer();
         let _ = update_lines(&mut arena, layer, "Update lines").expect("legacy lines");
         let painted = crate::doc::raster(&arena, layer).unwrap().clone();
         let kept = lines(&geometry(&arena, layer));
@@ -2883,7 +2862,7 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_without_new_lines_keeps_the_attributes_0_0_75_wrote() {
+    fn a_layer_without_new_lines_keeps_no_engine_attributes() {
         let kept = to_geometry(&[line([0.0, 0.0], [10.0, 0.0])]);
         for name in ["engine", "seed", "brush", "time", "twist", "brushes"] {
             for domain in [Domain::Point, Domain::Primitive, Domain::Detail] {
@@ -3275,7 +3254,7 @@ mod tests {
 
     #[test]
     fn updating_keeps_lines_that_would_lose_their_flick_or_correction() {
-        let (mut arena, layer) = golden_layer();
+        let (mut arena, layer) = drawn_layer();
         // One line flicked and one post corrected, as people draw them.
         let mut drawn = lines(&geometry(&arena, layer));
         drawn[0].finish.flick = Some([400.0, 0.0]);
@@ -3310,7 +3289,7 @@ mod tests {
 
     #[test]
     fn restyling_a_layer_is_one_step_undo_takes_back() {
-        let (mut arena, layer) = golden_layer();
+        let (mut arena, layer) = drawn_layer();
         let before = saved(&arena);
         let restyle = Restyle {
             main: Some([0.9, 0.1, 0.1]),

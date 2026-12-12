@@ -75,7 +75,7 @@ impl Shell {
         now: Instant,
         dt: f32,
     ) {
-        if self.window_appear.target() <= 0.0 {
+        if !self.window_open {
             return;
         }
         // The host draws a header (a title and the close button in a row
@@ -141,7 +141,6 @@ impl Shell {
         now: Instant,
         dt: f32,
     ) {
-        let appear = self.window_appear.position().clamp(0.0, 1.0);
         // A scrim that closes the window when clicked.
         let scrim = egui::Area::new(Id::unique("sue-window-scrim"))
             .order(Order::Middle)
@@ -149,7 +148,7 @@ impl Shell {
             .show(ctx, |ui| {
                 let response = ui.allocate_rect(screen, Sense::click());
                 ui.painter()
-                    .rect_filled(screen, 0.0, theme.shadow.gamma_multiply(0.45 * appear));
+                    .rect_filled(screen, 0.0, theme.shadow.gamma_multiply(0.45));
                 response.clicked()
             })
             .inner;
@@ -157,8 +156,7 @@ impl Shell {
             self.close_window();
         }
         let size = sheet.size();
-        let rise = size.y * 0.2;
-        let at = sheet.min + vec2(0.0, (1.0 - appear) * rise);
+        let at = sheet.min;
         self.window_rect = sheet;
         let bar_height = 52.0;
         let view = self.view(now, dt);
@@ -166,9 +164,7 @@ impl Shell {
         egui::Area::new(Id::unique("sue-window"))
             .order(Order::Foreground)
             .fixed_pos(at)
-            .interactable(appear > 0.3)
             .show(ctx, |ui| {
-                ui.set_opacity(appear);
                 widgets::window_frame(theme).show(ui, |ui| {
                     ui.set_min_size(size);
                     ui.set_max_size(size);

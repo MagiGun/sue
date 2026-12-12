@@ -16,8 +16,8 @@
 //! A cell is `#rrggbb`, `#rrggbb/name` with the name's `%`, spaces, tabs
 //! and line breaks written as `%25`, `%20`, `%09`, `%0A` and `%0D`, or `-`
 //! for an empty cell. A set's name has its `%`, tabs and line breaks
-//! written so too, and its spaces as they are. Version 1 (Sue 0.0.75)
-//! had no names and no empty cells, so its lines read the same way.
+//! written so too, and its spaces as they are. A file of another
+//! version is not read.
 //!
 //! A set is shared as a GIMP palette (`.gpl`), which GIMP, Krita, Inkscape
 //! and most painting programs read: Sue writes the names and marks each
@@ -278,25 +278,18 @@ fn parse_cell(token: &str) -> Option<Cell> {
     }))
 }
 
-/// Reads the color set file, of either version. Lines it does not
-/// understand, and cells it cannot read, are skipped.
+/// Reads the color set file; nothing when it is not of this version.
+/// Lines it does not understand, and cells it cannot read, are skipped.
 #[must_use]
 pub(crate) fn parse(text: &str) -> Vec<ColorSet> {
-    // Version 1 wrote names as they were (a tab or a line break became a
-    // space); version 2 escapes them.
-    let escaped = text
-        .lines()
-        .next()
-        .is_some_and(|line| line.trim() == HEADER);
+    if text.lines().next().is_none_or(|line| line.trim() != HEADER) {
+        return Vec::new();
+    }
     text.lines()
         .filter(|line| !line.starts_with('#'))
         .filter_map(|line| {
             let (name, cells) = line.split_once('\t')?;
-            let name = if escaped {
-                unescape(name.trim())
-            } else {
-                name.trim().to_owned()
-            };
+            let name = unescape(name.trim());
             let cells = cells.split_whitespace().filter_map(parse_cell).collect();
             Some(ColorSet { name, cells })
         })
@@ -373,9 +366,8 @@ pub(crate) fn import(text: &str) -> Imported {
             .collect();
         if let [Some(r), Some(g), Some(b)] = numbers[..] {
             let rgb = [r, g, b];
-            // The name is what follows the three numbers. Sue 0.0.75 and
-            // many programs write the hex code or "Untitled" there, which
-            // names nothing.
+            // The name is what follows the three numbers. Many programs
+            // write the hex code or "Untitled" there, which names nothing.
             let name = line
                 .split_whitespace()
                 .skip(3)
@@ -854,24 +846,9 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_still_reads() {
-        // As Sue 0.0.75 wrote it: names as they were, every cell a color.
-        let old = "# sue paint color sets 1\nDefault\t#000000 #ffffff\nMy Colors 2\t\n\
-                   Skin Tones\t#ffe0c4 nonsense #fad0b0\n";
-        let sets = parse(old);
-        assert_eq!(
-            sets,
-            vec![
-                ColorSet::of("Default", &[[0, 0, 0], [255, 255, 255]]),
-                ColorSet::of("My Colors 2", &[]),
-                ColorSet::of("Skin Tones", &[[255, 224, 196], [250, 208, 176]]),
-            ]
-        );
-        // A name with a percent sign in an old file is not decoded.
-        assert_eq!(
-            parse("# sue paint color sets 1\n50%20off\t#000000\n")[0].name,
-            "50%20off"
-        );
+    fn a_file_of_another_version_is_not_read() {
+        let old = "# sue paint color sets 1\nDefault\t#000000 #ffffff\n";
+        assert!(parse(old).is_empty());
     }
 
     #[test]
@@ -893,7 +870,7 @@ mod tests {
                 cells: set.cells.clone(),
             }
         );
-        // What Sue 0.0.75 wrote: the hex code as the name.
+        // The hex code as the name names nothing.
         let old = "GIMP Palette\nName: Old\nColumns: 8\n#\n255   0   0\t#ff0000\n";
         assert_eq!(import(old).cells, vec![Some(Swatch::of([255, 0, 0]))]);
         assert_eq!(

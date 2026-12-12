@@ -15,8 +15,8 @@
 creative environment: one application with different layouts, a Blender
 for drawing in the spirit of Clip Studio Paint, writing and editing before
 3D. Its one workspace today is **Sue Paint** for illustration, comics and
-animation; writing (**Sue Writer**) and video editing (**Sue VE**) are built
-but disabled for now, to be folded into Sue as layouts of their own.
+animation. Sue Writer and Sue VE are no longer studios; their writing and
+video engines stay for Sue to use later.
 
 Sue does this without a pile of separate apps or an N×N grid of file converters.
 Every part works on the same data in one shared, generation-indexed
@@ -42,10 +42,7 @@ the workspace when there is nothing recent):
   and sub tools (pens, pencils, brushes, airbrushes, erasers, fill, gradient,
   figures, selections, eyedropper, hand, zoom, move layer) with pen pressure
   and stabilization, a color wheel and sets, canvas tabs with a turnable
-  view, a navigator, and layers with 28 blend modes, clipping and locks. Its
-  page comes in over Sue START and its palettes slide in from the edges.
-- **Sue Writer** and **Sue VE:** disabled for now (`FOLDED_STUDIOS` in
-  `bins/sue/src/applets.rs`); their crates still build and test.
+  view, a navigator, and layers with 28 blend modes, clipping and locks.
 - **The command palette:** `Tab` or `/` for a fuzzy search over every action
   and template.
 - **Settings:** a dialog over the page (the Sue menu or `Ctrl+,`) with a list
@@ -80,20 +77,22 @@ feature Sue may grow into onto the backbone.
 | [`sue-model`](crates/sue-model) | Shared data models every feature can read | `TextMarks`, `Table`, `Animation`, `Sequence`, `Notes`, `NodeGraph`, `Geometry`, `Transform`, `PageLayout`, `picture`, `BlendMode`, `Encoded` |
 | [`sue-platform`](crates/sue-platform) | The only place OS-specific code may live: hosts, the egui window and frame pacing, GPU choice, painting, audio output, clipboard, dialogs | `PlatformHost`, `DesktopHost`, `run_desktop`, `FramePacing`, `EguiPainter`, `TextureUpload`, `AudioOutput`; its small crates `sue-android`, `sue-ios` and `sue-wayland` hold the only audited `unsafe` |
 | [`sue-lang`](crates/sue-lang) | Every string people read, English first, in every language Sue speaks | `tr!` |
-| [`sue-rice`](crates/sue-rice) | `.suerice` parser, Settings descriptors, monochrome presets, migration, hardware profiles | `RiceSchema`, `RiceParameter`, `SetRiceValues`, `ThemePreset`, `migrate`, `HardwareProfile` |
+| [`sue-rice`](crates/sue-rice) | `.suerice` parser, Settings descriptors, monochrome presets, format check, hardware profiles | `RiceSchema`, `RiceParameter`, `SetRiceValues`, `ThemePreset`, `check_format`, `HardwareProfile` |
 | [`sue-io`](crates/sue-io) | Magic-byte sniffer, JPEG XL, PNG, JPEG and audio codecs, every format handler, ingest, tile cache, byte map | `sniff_stream`, `formats`, `ingest_bytes`, `NativeJxlPipeline`, `decode_audio`, `encode_jpeg`, `TileCache` |
 | [`sue-pkg`](crates/sue-pkg) | Content-addressed packages, Ed25519 trust, resolver, atomic generations | `PackageManifest`, `ContentHash`, `TrustStore`, `PackageIndex`, `resolve`, `AtomicUpdater` |
 | [`sue-ai`](crates/sue-ai) | Offline, zero-copy AI substrate | `LocalModelRegistry`, `ComputeBackend`, `ZeroCopyTensorTask`, `OnnxModel` |
-| [`sue-wm`](crates/sue-wm) | The shell: Sue START, the top bar with the Sue button and menus, studios and tools, palette, springs, theme | `SueApplet`, `Launchpad`, `Shell`, `MenuBar`, `DockLayout`, `SpringDamper`, `Typing`, `Transport` |
+| [`sue-wm`](crates/sue-wm) | The shell: Sue START, the top bar with the Sue button and menus, studios and tools, palette, theme | `SueApplet`, `Launchpad`, `Shell`, `MenuBar`, `DockLayout`, `Typing`, `Transport` |
 | [`sue-picture`](crates/sue-picture) | The picture engine every studio uses: layered pictures, compositing, the brush engine, selections, fills, filters, transforms, animation; no interface of its own | `doc`, `Compositor`, `Stroke`, `Selection`, `Filter` |
 | [`sue-paint`](crates/sue-paint) | Sue Paint: the painting studio (canvas, palettes, tools and commands) on the picture engine | `SuePaint` |
 | [`sue-type`](crates/sue-type) | Typography for every studio that sets text: paragraph styles, the rich text editor, page layout and typesetting | `Editor`, `StyleSheet`, `PageSetup` |
-| [`sue-writer`](crates/sue-writer) | Sue Writer: the writing and publishing studio (disabled for now, to be folded into Sue) | `SueWriter` |
+| [`sue-writer`](crates/sue-writer) | The writing engine: templates, manuscript projects and compiling to publishing formats; no interface | `create`, `compile`, `import`, `templates` |
+| [`sue-ve`](crates/sue-ve) | The video engine: timeline and clips, playback, audio and its mix, effects, grades, render cache and export; no interface | `model`, `edit`, `playback`, `mix`, `export` |
 | [`bins/sue`](bins/sue) | The executable: runtime, built-in applets, self-check, snapshots | `Engine`, `Runtime` |
 
 ```text
 bins/sue      ──► every crate below                                        + egui
-sue-writer    ──► sue-picture, sue-type, sue-wm, sue-io, sue-model, sue-rice, sue-lang, sue-platform, sue-core
+sue-writer    ──► sue-picture, sue-type, sue-wm, sue-io, sue-model, sue-lang, sue-platform, sue-core
+sue-ve        ──► sue-picture, sue-type, sue-io, sue-model, sue-lang, sue-platform, sue-core
 sue-paint     ──► sue-picture, sue-type, sue-wm, sue-ai, sue-io, sue-model, sue-rice, sue-lang, sue-platform, sue-core
 sue-picture   ──► sue-type, sue-io, sue-model, sue-lang, sue-platform, sue-core
 sue-type      ──► sue-wm, sue-io, sue-model, sue-lang, sue-platform, sue-core
@@ -181,7 +180,7 @@ menus and dialogs, and Sue START and Sue Paint on a phone and a tablet
 A snapshot run takes options, and two runs can be compared:
 
 ```bash
-cargo run -p sue -- --snapshot target/snapshots-paper --scale 1.5 --preset paper
+cargo run -p sue -- --snapshot target/snapshots-dark --scale 1.5 --preset dark-gray
 ```
 
 ```bash
@@ -190,8 +189,8 @@ cargo run -p sue -- --snapshot-compare target/before target/after --changed "04-
 
 `--scale <n>` draws at `<n>` pixels per point (0.5 to 4), as a display set to
 150 % or 200 % does: every scene keeps its size in points, so the pictures get
-larger. `--preset <id>` applies a theme preset (`void`, `graphite`, `paper`,
-`gray`) before the first scene. `--profile <dir>` puts the temporary profile in
+larger. `--preset <id>` applies a theme preset (`gray` or `dark-gray`) before the
+first scene. `--profile <dir>` puts the temporary profile in
 a folder you name instead of `<dir>/profile`; a few scenes draw a path inside
 the profile, so two runs that are to be compared need the same one (a folder
 that does not exist yet; it is removed again at the end).

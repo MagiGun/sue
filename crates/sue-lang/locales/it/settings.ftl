@@ -17,7 +17,6 @@ open-folder = Apri cartella
 performance = Prestazioni
 graphics-card = Scheda grafica
 restart-sue = Riavvia Sue
-motion = Animazione
 output = Uscita
 status = Stato
 opening-files = Apertura file

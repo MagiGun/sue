@@ -11,11 +11,10 @@
 //! window float over everything. Nothing here names an applet: the menus
 //! and the palette are read from the registered manifests.
 //!
-//! Motion: a page comes in over Sue START and goes back out on a
-//! [`SpringDamper`] stepped with the real, clamped frame time (studios
-//! slide their palettes in with it). While any spring moves the shell calls
-//! `request_repaint`, so frames come at the display rate with no input;
-//! once all settle (plus a short grace period) the loop sleeps at 0 FPS.
+//! Nothing here animates: a page, a window or the palette is there or it
+//! is not. While something asks for frames (a stroke, a progress bar) the
+//! loop runs at the display rate; once nothing does (plus a short grace
+//! period) it sleeps at 0 FPS.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -31,8 +30,8 @@ use crate::palette::Palette;
 use crate::ui::dialog::places as dialog_places;
 use crate::{
     AppletContext, AppletId, AppletRole, Applets, Catalog, FilePick, FrameScheduler, LayoutRequest,
-    MenuBar, MenuItem, RiceEdit, ShellRequest, ShellView, SpringDamper, SpringMode, Theme,
-    Transport, Typing, WmConfig, WorkList, World, solve_layout,
+    MenuBar, MenuItem, RiceEdit, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig,
+    WorkList, World, solve_layout,
 };
 
 mod bar;
@@ -128,7 +127,7 @@ pub struct ShellIo<'a> {
     pub work: &'a WorkList,
     /// The files brought in, written out and copied in this run.
     pub transfers: &'a mut crate::Transfers,
-    /// Frames per second while animating; `None` when idle.
+    /// Frames per second of the last second drawn; `None` when idle.
     pub fps: Option<u32>,
 }
 
@@ -186,11 +185,12 @@ pub struct Shell {
     page: Option<AppletId>,
     /// The studio or tool drawn, also while it leaves for Sue START.
     shown: Option<AppletId>,
-    /// How far the shown page has come in over Sue START, 0 to 1.
-    reveal: SpringDamper,
+    /// Whether the shown page covers Sue START.
+    reveal: bool,
     palette: Option<Palette>,
     window: Option<AppletId>,
-    window_appear: SpringDamper,
+    /// Whether the window is open (it goes once this is off).
+    window_open: bool,
     /// The Sue button's menu: which submenus are open.
     sue_menu: MenuBar,
     /// The Sue menu, built for the context it opened in.
@@ -204,7 +204,6 @@ pub struct Shell {
     message_path: Option<PathBuf>,
     last_frame: Option<Instant>,
     last_change: Option<Instant>,
-    animating: bool,
     page_rect: Rect,
     /// Where the last frame drew the Sue button.
     sue_button: Rect,
@@ -284,17 +283,15 @@ impl Shell {
         display_hz: u32,
         form_factor: FormFactor,
     ) -> Self {
-        let mode = SpringMode::for_profile(profile, config.instant_transitions);
-        let spring = |position| SpringDamper::new(config.spring, mode, position);
         let mut scheduler = FrameScheduler::new(profile, display_hz);
         scheduler.set_frame_cap(config.frame_rate_cap);
         Self {
             page: None,
             shown: None,
-            reveal: spring(0.0),
+            reveal: false,
             palette: None,
             window: None,
-            window_appear: spring(0.0),
+            window_open: false,
             sue_menu: MenuBar::new(),
             sue_items: Vec::new(),
             sue_runs: Vec::new(),
@@ -304,7 +301,6 @@ impl Shell {
             message_path: None,
             last_frame: None,
             last_change: None,
-            animating: true,
             page_rect: Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 720.0)),
             sue_button: Rect::NOTHING,
             window_rect: Rect::NOTHING,
@@ -449,8 +445,8 @@ impl Shell {
     /// How far the page has come in over Sue START, 0 to 1.
     #[must_use]
     pub fn reveal(&self) -> f32 {
-        if self.shown.is_some() {
-            self.reveal.position().clamp(0.0, 1.0)
+        if self.shown.is_some() && self.reveal {
+            1.0
         } else {
             0.0
         }
@@ -480,19 +476,9 @@ impl Shell {
         self.sue_menu.is_open()
     }
 
-    /// `true` while any spring moves.
-    #[must_use]
-    pub fn is_animating(&self) -> bool {
-        self.animating
-    }
-
     /// Insets for notches and system bars.
     pub fn set_safe_area(&mut self, safe_area: SafeAreaInsets) {
         self.safe_area = safe_area;
-    }
-
-    fn spring_mode(&self) -> SpringMode {
-        SpringMode::for_profile(self.profile, self.config.instant_transitions)
     }
 
     /// Follows a rice change.
@@ -502,12 +488,6 @@ impl Shell {
         self.scheduler.set_frame_cap(config.frame_rate_cap);
         self.config = config;
         self.theme = theme;
-        let mode = self.spring_mode();
-        let params = self.config.spring;
-        for spring in [&mut self.reveal, &mut self.window_appear] {
-            spring.set_params(params);
-            spring.set_mode(mode);
-        }
         self.touch();
     }
 
@@ -597,9 +577,6 @@ impl Shell {
     #[must_use]
     pub fn pacing(&self, now: Instant) -> FramePacing {
         let target_hz = self.scheduler.target_hz();
-        if self.animating {
-            return FramePacing::Animate { target_hz };
-        }
         if self
             .last_change
             .is_some_and(|change| now < change + self.config.settle_grace)
@@ -644,13 +621,13 @@ impl Shell {
     pub fn open_window(&mut self, id: AppletId) {
         self.dismiss_overlays();
         self.window = Some(id);
-        self.window_appear.set_target(1.0);
+        self.window_open = true;
         self.touch();
     }
 
     /// Closes the window.
     pub fn close_window(&mut self) {
-        self.window_appear.set_target(0.0);
+        self.window_open = false;
         self.touch();
     }
 
@@ -658,7 +635,7 @@ impl Shell {
     pub fn open_palette(&mut self) {
         self.sue_menu.close();
         if self.palette.is_none() {
-            self.palette = Some(Palette::open(self.config.spring, self.spring_mode()));
+            self.palette = Some(Palette::open());
             self.touch();
         }
     }
@@ -696,32 +673,24 @@ impl Shell {
             }
         }
         self.dismiss_overlays();
-        if self.shown.is_none() {
-            self.reveal.snap_to(0.0);
-        }
         self.page = Some(id.clone());
         self.shown = Some(id);
-        self.reveal.set_target(1.0);
+        self.reveal = true;
         self.touch();
     }
 
-    /// Goes back to Sue START: the page slides away over it.
+    /// Goes back to Sue START.
     pub fn hub(&mut self) {
         self.dismiss_overlays();
         self.page = None;
-        self.reveal.set_target(0.0);
+        self.reveal = false;
         self.touch();
     }
 
-    /// Lets a page that left for Sue START go once it is out of sight.
+    /// Lets a page that left for Sue START go.
     fn advance(&mut self) {
-        if self.page.is_none()
-            && self.shown.is_some()
-            && self.reveal.target() <= 0.0
-            && self.reveal.position() <= 0.002
-        {
+        if self.page.is_none() && !self.reveal {
             self.shown = None;
-            self.reveal.snap_to(0.0);
         }
     }
 
@@ -932,7 +901,6 @@ impl Shell {
         });
         if let Some(id) = into {
             self.open(id, io.applets);
-            self.reveal.snap_to(1.0);
         }
     }
 
@@ -984,7 +952,6 @@ impl Shell {
             raw_dt.clamp(0.0001, 0.05)
         };
         self.last_frame = Some(now);
-        let motion_dt = dt * self.config.animation_speed.max(0.01);
 
         if self.applied_theme.as_ref() != Some(&self.theme) {
             self.theme
@@ -1031,14 +998,7 @@ impl Shell {
         }
         self.global_keys(&ctx, io, now);
 
-        // Springs.
-        let mut moving = false;
-        moving |= self.reveal.step(motion_dt);
-        moving |= self.window_appear.step(motion_dt);
-        if let Some(palette) = self.palette.as_mut() {
-            moving |= palette.step(motion_dt);
-        }
-        if self.window_appear.target() == 0.0 && self.window_appear.is_settled() {
+        if !self.window_open {
             self.window = None;
         }
         if self.palette.as_ref().is_some_and(Palette::is_gone) {
@@ -1081,10 +1041,8 @@ impl Shell {
         self.page_rect = layout.page;
         self.sue_button = layout.sue_button;
         self.hub_rows.clear();
-        // Covered once the page has come all the way in: a swing back
-        // past it (a bouncy spring) does not uncover Sue START again,
-        // which flickered.
-        let settled = self.shown.is_some() && self.reveal.target() >= 1.0 && self.reveal.reached();
+        // Covered whole by the page.
+        let settled = self.shown.is_some() && self.reveal;
         // Sue START, unless a page covers it whole.
         if !settled {
             self.hub_ui(root, layout.page, io, &theme);
@@ -1140,11 +1098,6 @@ impl Shell {
             crate::widgets::resize_edges(root, root.max_rect());
         }
 
-        self.animating = moving;
-        self.scheduler.set_animating(self.animating);
-        if self.animating {
-            ctx.request_repaint();
-        }
         if io.typing.flush_if_paused(io.history, now) {
             self.touch();
         }
@@ -1203,11 +1156,6 @@ impl Shell {
         }
         let mut page_ui = root.new_child(builder);
         page_ui.set_clip_rect(area);
-        if lifted {
-            // A gentle fade over Sue START; studios slide their palettes too.
-            let t = self.reveal();
-            page_ui.set_opacity(t * t * (3.0 - 2.0 * t));
-        }
         page_ui.painter().rect_filled(area, 0.0, theme.void);
         let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, id));
         let (applets, mut cx) = split(io, theme, view);
@@ -1259,14 +1207,11 @@ impl Shell {
         work(&mut cx)
     }
 
-    /// Steps the shell's springs without drawing (headless scripted runs).
-    pub fn settle(&mut self, dt: f32) -> bool {
-        let mut moving = false;
-        for spring in [&mut self.reveal, &mut self.window_appear] {
-            moving |= spring.step(dt);
-        }
+    /// Lets a page that left go without drawing (headless scripted runs).
+    /// Returns `false`: nothing moves.
+    pub fn settle(&mut self, _dt: f32) -> bool {
         self.advance();
-        moving
+        false
     }
 
     /// Duration of the grace period.

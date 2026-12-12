@@ -1,6 +1,6 @@
 [package]
 name = "sue-writer"
-description = "Sue Writer: the writing and publishing studio."
+description = "Sue's writing engine: templates, manuscripts and publishing."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,14 +9,12 @@ repository.workspace = true
 license-file.workspace = true
 
 [dependencies]
-egui.workspace = true
 sue-core.workspace = true
 sue-lang.workspace = true
 sue-io.workspace = true
 sue-model.workspace = true
 sue-picture.workspace = true
 sue-platform.workspace = true
-sue-rice.workspace = true
 sue-type.workspace = true
 sue-wm.workspace = true
 

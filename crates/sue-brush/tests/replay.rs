@@ -748,15 +748,14 @@ fn the_stored_stroke_keeps_what_it_does_not_know_and_refuses_what_it_cannot_read
 }
 
 #[test]
-fn a_stroke_kept_by_format_1_still_reads() {
-    // Written once by this build (the generator below), never again.
-    let bytes = include_bytes!("golden/stroke-v1.bin");
-    let stroke = StoredStroke::from_bytes(bytes).expect("a format 1 stroke reads");
+fn a_stored_stroke_reads_back_as_it_was_written() {
+    let bytes = fixture().to_bytes();
+    let stroke = StoredStroke::from_bytes(&bytes).expect("the stroke reads");
     assert_eq!(stroke, fixture());
     assert_eq!(stroke.to_bytes(), bytes, "and writes back the same");
 }
 
-/// What `golden/stroke-v1.bin` holds.
+/// A stroke with something in every field.
 fn fixture() -> StoredStroke {
     let mut settings = Settings::new(Device::Pen);
     settings.seed = 0x0123_4567_89AB_CDEF;
@@ -784,14 +783,6 @@ fn fixture() -> StoredStroke {
         Sample::new(Kind::Up, [6.0, 2.5], 0.0234375),
     ];
     stroke
-}
-
-#[test]
-#[ignore = "generator: the golden stroke is committed and never written again"]
-fn generate_the_format_1_stroke() {
-    let dir = std::env::temp_dir().join("sue-brush-golden");
-    std::fs::create_dir_all(&dir).expect("a folder");
-    std::fs::write(dir.join("stroke-v1.bin"), fixture().to_bytes()).expect("written");
 }
 
 #[test]

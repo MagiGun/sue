@@ -67,7 +67,7 @@ fn sue_opens_in_the_workspace_with_nothing_recent_and_on_start_with_recents() {
 }
 
 #[test]
-fn pages_slide_in_over_start_and_back_out() {
+fn pages_open_over_start_and_leave_at_once() {
     let (mut runtime, root) = runtime("page-motion");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
@@ -77,8 +77,8 @@ fn pages_slide_in_over_start_and_back_out() {
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(runtime.shell.hub_open());
     let paint = AppletId::new(sue_paint::ID).unwrap();
-    // New, Picture, Square Post: Sue Paint makes it and opens on it,
-    // coming in over Sue START.
+    // New, Picture, Square Post: Sue Paint makes it and opens on it at
+    // once.
     runtime.request(
         ShellRequest::Create {
             applet: paint.clone(),
@@ -88,10 +88,8 @@ fn pages_slide_in_over_start_and_back_out() {
         start,
     );
     assert_eq!(runtime.shell.page(), Some(&paint));
-    assert!(runtime.shell.reveal() < 0.01, "it starts on Sue START");
-    let opening = frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    assert!(opening > 10, "coming in takes a moment ({opening} frames)");
-    assert!(runtime.shell.reveal() > 0.999);
+    assert!(runtime.shell.reveal() > 0.999, "it is in place at once");
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(
         runtime
             .engine
@@ -104,36 +102,7 @@ fn pages_slide_in_over_start_and_back_out() {
 
     runtime.request(ShellRequest::Hub, &mut NoTextures, start);
     assert!(runtime.shell.hub_open(), "leaving starts at once");
-    let closing = frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    assert!(closing > 10, "going out takes a moment ({closing})");
-    assert!(runtime.shell.reveal() < 0.001);
-
-    // With instant transitions the same trip takes a frame or two.
-    runtime
-        .engine
-        .history
-        .apply(
-            &mut runtime.engine.world,
-            RiceEdit(sue_rice::SetRiceValue::new(
-                "motion.instant_transitions",
-                sue_rice::RiceValue::Bool(true),
-            )),
-        )
-        .unwrap();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    runtime.request(ShellRequest::Open(paint), &mut NoTextures, start);
-    for frame in 0..2 {
-        frame_with(
-            &mut runtime,
-            &ctx,
-            start + Duration::from_millis(8 * frame),
-            Vec::new(),
-        );
-    }
-    assert!(
-        runtime.shell.reveal() > 0.999,
-        "instant transitions snap in a frame or two"
-    );
+    assert!(runtime.shell.reveal() < 0.001, "and is over at once");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -337,10 +306,10 @@ fn open_at_launch_pins_the_workspace_and_the_pin_undoes() {
         Some(sue_paint::ID)
     );
     assert!(again.shell.reveal() > 0.999, "no trip through Sue START");
-    // A pin to a studio that is not registered (Sue Writer, waiting to
-    // be folded into Sue) is no pin: Sue opens as if nothing were pinned.
+    // A pin to a studio that is not registered (Sue Writer, which is no
+    // studio any more) is no pin: Sue opens as if nothing were pinned.
     again.request(
-        ShellRequest::Pin(Some(AppletId::new(sue_writer::ID).unwrap())),
+        ShellRequest::Pin(Some(AppletId::new("sue-writer").unwrap())),
         &mut NoTextures,
         start,
     );

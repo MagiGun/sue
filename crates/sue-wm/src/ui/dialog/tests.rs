@@ -54,14 +54,6 @@ impl Bench {
         }
     }
 
-    /// With transitions that take no time.
-    pub fn instant() -> Self {
-        Self::with(
-            vec2(800.0, 600.0),
-            &[("motion.instant_transitions", RiceValue::Bool(true))],
-        )
-    }
-
     /// Runs one frame with `events`, then moves the clock on.
     pub fn frame<R>(
         &mut self,
@@ -535,61 +527,29 @@ fn a_dialog_sits_in_the_middle_and_fits_the_window() {
 }
 
 #[test]
-fn a_dialog_comes_in_and_then_asks_for_no_frames() {
+fn a_dialog_is_in_place_at_once_and_asks_for_no_frames() {
     let mut bench = Bench::new();
-    let first = bench.frame(Vec::new(), |ui, theme| show(ui, plain(theme)));
-    assert!(first.repaint_now, "it moves in");
     let id = plain(&bench.theme).id;
-    let mut along = 0.0;
-    for _ in 0..30 {
-        let (_, now) = entered(&bench.ctx, id, Pace::Slow);
-        assert!(now >= along, "it only comes nearer");
-        along = now;
-        bench.frame(Vec::new(), |ui, theme| show(ui, plain(theme)));
-    }
-    assert_eq!(along, 1.0);
-    let rest = bench.frame(Vec::new(), |ui, theme| show(ui, plain(theme)));
-    assert!(!rest.repaint_now, "nothing moves, nothing is drawn");
+    bench.frame(Vec::new(), |ui, _| entered(ui.ctx(), id));
+    assert!(!entered(&bench.ctx, id).0);
+    // egui sizes a new area in its first frames; after that it asks for
+    // nothing.
+    let frame = (0..3)
+        .map(|_| bench.frame(Vec::new(), |ui, theme| show(ui, plain(theme))))
+        .last()
+        .expect("three frames");
+    assert!(!frame.repaint_now);
 }
 
 #[test]
-fn with_instant_transitions_a_dialog_is_in_place_at_once() {
-    let mut bench = Bench::instant();
-    let id = plain(&bench.theme).id;
-    bench.frame(Vec::new(), |ui, _| entered(ui.ctx(), id, Pace::Slow));
-    let (appeared, along) = entered(&bench.ctx, id, Pace::Slow);
-    assert!(!appeared);
-    assert_eq!(along, 1.0);
-    // egui sizes a new area in its first frames; after that the instant
-    // dialog asks for nothing while the timed one still comes in.
-    for (mut bench, moving) in [(Bench::instant(), false), (Bench::new(), true)] {
-        let frame = (0..3)
-            .map(|_| bench.frame(Vec::new(), |ui, theme| show(ui, plain(theme))))
-            .last()
-            .expect("three frames");
-        assert_eq!(frame.repaint_now, moving);
-    }
-}
-
-#[test]
-fn a_dialog_that_closes_and_opens_again_comes_in_again() {
+fn a_dialog_that_closes_and_opens_again_appears_again() {
     let mut bench = Bench::new();
     let id = plain(&bench.theme).id;
-    let (appeared, _) = bench
-        .frame(Vec::new(), |ui, _| entered(ui.ctx(), id, Pace::Slow))
-        .out;
-    assert!(appeared);
-    let (appeared, _) = bench
-        .frame(Vec::new(), |ui, _| entered(ui.ctx(), id, Pace::Slow))
-        .out;
-    assert!(!appeared);
+    assert!(bench.frame(Vec::new(), |ui, _| entered(ui.ctx(), id).0).out);
+    assert!(!bench.frame(Vec::new(), |ui, _| entered(ui.ctx(), id).0).out);
     // A frame without it: it closed.
     bench.frame(Vec::new(), |_, _| ());
-    let (appeared, along) = bench
-        .frame(Vec::new(), |ui, _| entered(ui.ctx(), id, Pace::Slow))
-        .out;
-    assert!(appeared);
-    assert_eq!(along, 0.0);
+    assert!(bench.frame(Vec::new(), |ui, _| entered(ui.ctx(), id).0).out);
 }
 
 #[test]
@@ -725,19 +685,14 @@ fn a_sheet_dragged_down_far_enough_leaves() {
     // It follows the pointer down.
     let during = drawn[drawn.len() - 2].rect;
     assert!(during.top() > response.rect.top() + height * 0.4);
-    // And slides out once let go, then says so once.
-    let mut dismissed = 0;
-    for _ in 0..60 {
-        if bench.frame(Vec::new(), sheet).out.dismissed {
-            dismissed += 1;
-            break;
-        }
-    }
+    // And goes once let go, saying so once.
+    let dismissed = drawn.iter().filter(|frame| frame.dismissed).count();
     assert_eq!(dismissed, 1);
+    assert!(drawn.last().is_some_and(|frame| frame.dismissed));
 }
 
 #[test]
-fn a_sheet_dragged_a_little_springs_back() {
+fn a_sheet_dragged_a_little_goes_back_at_once() {
     let mut bench = Bench::new();
     let response = risen(&mut bench);
     let drawn = bench.drag(response.grip.center(), vec2(0.0, 30.0), 6, sheet);
@@ -753,19 +708,21 @@ fn escape_or_a_click_beside_it_sends_a_sheet_away() {
     for how in ["escape", "scrim"] {
         let mut bench = Bench::new();
         risen(&mut bench);
-        if how == "escape" {
-            bench.frame(key(Key::Escape), sheet);
+        let gone = if how == "escape" {
+            bench.frame(key(Key::Escape), sheet).out.dismissed
         } else {
-            bench.click(pos2(8.0, 8.0), sheet);
-        }
-        let gone = (0..60).any(|_| bench.frame(Vec::new(), sheet).out.dismissed);
+            bench
+                .click(pos2(8.0, 8.0), sheet)
+                .iter()
+                .any(|frame| frame.dismissed)
+        };
         assert!(gone, "{how}");
     }
 }
 
 #[test]
-fn a_sheet_sent_away_with_instant_transitions_goes_at_once() {
-    let mut bench = Bench::instant();
+fn a_sheet_sent_away_goes_at_once() {
+    let mut bench = Bench::new();
     bench.frames(2, sheet);
     let response = bench.frame(key(Key::Escape), sheet);
     let next = bench.frame(Vec::new(), sheet);
@@ -936,7 +893,7 @@ fn a_dialogs_own_window_moves_by_its_title_bar_and_opens_where_it_was_left() {
 
 #[test]
 fn a_dialog_in_the_window_moves_by_its_header_resizes_and_opens_where_left() {
-    let mut bench = Bench::instant();
+    let mut bench = Bench::new();
     fn sizable(theme: &Theme) -> Dialog<'_> {
         plain(theme).resizable()
     }

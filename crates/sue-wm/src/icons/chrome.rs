@@ -682,7 +682,7 @@ mod tests {
             return;
         };
         std::fs::create_dir_all(&folder).unwrap();
-        for id in ["void", "paper"] {
+        for id in ["gray", "dark-gray"] {
             let theme = theme(id);
             let every: Vec<Icon> = REFERENCE.into_iter().chain(all()).collect();
             sheet(&theme, &every, 1, 12).save(&folder.join(format!("{id}-actual.png")));

@@ -65,10 +65,8 @@ step layer.merge_visible
 
 ## Older files
 
-Sue Paint 0.0.75 wrote `auto_actions.txt` without the first line: each
-action a `[name]` line and its command names under it, one a line. Such a
-file still reads, as one set named Sue Paint Actions, and is written in
-the format above the next time it is kept.
+A file without the first line is not read; Sue Paint starts with its
+own actions instead.
 
 ## What is recorded
 

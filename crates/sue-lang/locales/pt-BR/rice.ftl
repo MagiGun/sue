@@ -48,39 +48,15 @@ display-gpu_preference = Preferencia de GPU
 
 ## [motion]
 
-motion-instant_transitions = Transicoes instantaneas
-    .description = Muda paginas, menus e janelas em 0 ms sem animacoes
-motion-animation_speed = Velocidade da animacao
-    .description = Velocidade de todas as animacoes de mola
-motion-spring_stiffness = Rigidez da mola
-    .description = Constante elastica k de cada animacao
-motion-spring_damping = Amortecimento da mola
-    .description = Coeficiente de amortecimento c de cada animacao
 motion-settle_grace_ms = Tolerancia de estabilizacao (ms)
     .description = Continua desenhando por este tempo apos a ultima mudanca (ms)
 motion-caret_blink_ms = Piscar do cursor (ms)
     .description = Intervalo de intermitencia do cursor de texto (0 mantem solido)
-motion-smooth_caret = Cursor suave
-    .description = Faz o cursor de texto deslizar suavemente ate a nova posicao em vez de pular
-motion-caret_glide_ms = Tempo de deslizamento do cursor
-    .description = Quanto tempo o cursor leva para deslizar ate o novo local (ms; menor e mais rapido)
 motion-message_seconds = Duracao das mensagens
     .description = Quanto tempo as mensagens permanecem na barra de status (s)
 
 ## [layout]
 
-layout-padding = Espacamento interno
-    .description = Espaco dentro de barras, botoes e controles (px)
-layout-border_width = Espessura da borda
-    .description = Espessura das bordas finas (px)
-layout-control_radius = Raio dos controles
-    .description = Arredondamento dos cantos de botoes e campos (px)
-layout-card_radius = Raio dos cartoes
-    .description = Arredondamento dos cantos de cartoes, linhas de lista e paletas flutuantes (px)
-layout-pill_radius = Raio dos botoes em capsula
-    .description = Arredondamento dos cantos de janelas, menus e botoes em capsula (px)
-layout-pill_height = Altura dos botoes em capsula
-    .description = Altura dos botoes em capsula (px)
 layout-status_bar = Barra de status
     .description = Exibe a barra de status fina na parte inferior da janela (sem ela as mensagens surgem como aviso)
 
@@ -176,9 +152,7 @@ sue_paint-theme = Tema
     .description = Cores do Sue Paint: Cinza, tema do Sue (segue), predefinicao ou Personalizado
     .gray = Cinza
     .sue-theme = Tema do Sue
-    .void = Vazio
-    .graphite = Grafite
-    .paper = Papel
+    .dark-gray = Dark Gray
     .custom = Personalizado
 sue_paint-pen_pressure = Pressao da caneta
     .description = Curva de pressao da caneta para cada ferramenta (Arquivo, Ajustar nivel de pressao da caneta)
@@ -245,24 +219,6 @@ sue_paint_colors-grid = Grade
     .description = Grades e reguas
 sue_paint_colors-shadow = Sombra
     .description = Sombra sob superficies flutuantes
-
-## [sue_writer]
-
-sue_writer-theme = Tema
-    .description = Cores do Sue Writer: tema do Sue (segue) ou uma predefinicao
-    .sue-theme = Tema do Sue
-    .gray = Cinza
-    .void = Vazio
-    .graphite = Grafite
-    .paper = Papel
-sue_writer-smart_quotes = Aspas inteligentes
-    .description = Converter aspas retas em curvas ao digitar
-sue_writer-dark_paper = Papel escuro
-    .description = Mostrar a pagina nas cores escuras do tema em vez de papel branco
-sue_writer-spell_check = Verificacao ortografica
-    .description = Sublinhar palavras incorretas ao digitar
-sue_writer-language = Idioma
-    .description = Idioma: sue segue o idioma do Sue, ou defina um dedicado
 
 ## [keys]
 
@@ -422,107 +378,8 @@ sue_paint_keys-brush_smaller = Pincel menor
 sue_paint_keys-brush_bigger = Pincel maior
     .description = Aumentar tamanho do pincel
 
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = Fichario nova pasta
-    .description = Nova pasta
-sue_writer_keys-binder_new_doc = Fichario novo doc
-    .description = Novo documento
-sue_writer_keys-compile_open = Compilar abrir
-    .description = Compilar
-sue_writer_keys-compile_pdf = Compilar PDF
-    .description = PDF
-sue_writer_keys-format_bold = Formatar negrito
-    .description = Negrito
-sue_writer_keys-format_italic = Formatar italico
-    .description = Italico
-sue_writer_keys-format_underline = Formatar sublinhado
-    .description = Sublinhado
-sue_writer_keys-format_strike = Formatar tachado
-    .description = Tachado
-sue_writer_keys-project_split = Projeto dividir
-    .description = Dividir na selecao
-sue_writer_keys-format_superscript = Formatar sobrescrito
-    .description = Sobrescrito
-sue_writer_keys-format_subscript = Formatar subscrito
-    .description = Subscrito
-sue_writer_keys-format_clear = Formatar limpar
-    .description = Limpar formatacao direta
-sue_writer_keys-align_center = Alinhar centro
-    .description = Centralizar
-sue_writer_keys-align_left = Alinhar esquerda
-    .description = Esquerda
-sue_writer_keys-align_right = Alinhar direita
-    .description = Direita
-sue_writer_keys-align_justify = Alinhar justificar
-    .description = Justificar
-sue_writer_keys-style_heading1 = Estilo titulo 1
-    .description = Titulo 1
-sue_writer_keys-style_heading2 = Estilo titulo 2
-    .description = Titulo 2
-sue_writer_keys-style_heading3 = Estilo titulo 3
-    .description = Titulo 3
-sue_writer_keys-style_body = Estilo corpo
-    .description = Texto do corpo
-sue_writer_keys-insert_footnote = Inserir nota de rodape
-    .description = Nota de rodape
-sue_writer_keys-insert_page_break = Inserir quebra de pagina
-    .description = Quebra de pagina
-sue_writer_keys-insert_link = Inserir link
-    .description = Link
-sue_writer_keys-edit_find = Editar localizar
-    .description = Localizar
-sue_writer_keys-edit_replace = Editar substituir
-    .description = Substituir
-sue_writer_keys-edit_find_previous = Editar localizar anterior
-    .description = Localizar anterior
-sue_writer_keys-edit_find_next = Editar localizar proximo
-    .description = Localizar proximo
-sue_writer_keys-view_composition = Exibir composicao
-    .description = Modo de composicao
-sue_writer_keys-view_document = Exibir documento
-    .description = Texto
-sue_writer_keys-view_corkboard = Exibir mural
-    .description = Mural
-sue_writer_keys-view_outliner = Exibir topicos
-    .description = Topicos
-sue_writer_keys-project_snapshot = Projeto captura
-    .description = Criar instantaneo
-sue_writer_keys-list_bullet = Lista de marcadores
-    .description = Lista de marcadores
-sue_writer_keys-table_insert = Inserir tabela
-    .description = Inserir tabela
-sue_writer_keys-custom = Personalizadas
-    .description = Teclas dos comandos que não têm tecla padrão
-sue_writer_keys-review_comment = Revisao comentario
-    .description = Novo comentario
-sue_writer_keys-insert_endnote = Inserir nota de fim
-    .description = Nota de fim
-sue_writer_keys-review_track = Revisao controlar alteracoes
-    .description = Registrar alteracoes
-sue_writer_keys-review_next_misspelling = Revisao proximo erro
-    .description = Proximo erro ortografico
-sue_writer_keys-format_grow = Formatar aumentar fonte
-    .description = Aumentar fonte
-sue_writer_keys-format_shrink = Formatar diminuir fonte
-    .description = Diminuir fonte
-sue_writer_keys-insert_mark_nbsp = Inserir espaco inseparavel
-    .description = Espaco inseparavel
-
 ## [layout]
 
-
-layout-bar_height = Altura da barra
-    .description = Altura da barra superior com o botao Sue e os menus (px; layouts de toque tornam mais alta)
-
-layout-status_bar_height = Altura da barra de status
-    .description = Altura da barra de status (px)
-
-layout-settings_sidebar_width = Larghezza lateral de Configuracoes
-    .description = Largura da lista de categorias em Configuracoes (px)
-
-layout-shadow_blur = Desfoque de sombra
-    .description = Desfoque da sombra sob menus e janelas (px)
 
 colors-grid = Grade
     .description = Linhas de grade em editores de curvas

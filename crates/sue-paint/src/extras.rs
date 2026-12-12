@@ -8,9 +8,6 @@ use std::path::Path;
 
 use sue_wm::AppletContext;
 
-/// The golden ledger's tests read Auto Actions by this path.
-#[cfg(test)]
-pub(crate) use crate::panels::auto_action::AutoAction;
 pub(crate) use crate::panels::auto_action::AutoActions;
 pub(crate) use crate::panels::item_bank::Item;
 use crate::studio::{Panels, SuePaint};
@@ -210,9 +207,7 @@ pub(crate) const PRESETS: [Preset; 2] = [
 //
 // These lines are a file format (docs/paint-workspace-files.md), never
 // interface text: they are written in English whatever the language, and
-// read in English. Sue Paint 0.0.75 and older wrote four of them through
-// the language database, so a file written in another language is read
-// once with the words below and written again in English.
+// read in English.
 
 /// The word before the ten palette switches.
 const PANELS_WORD: &str = "panels";
@@ -222,40 +217,6 @@ const MENUS_WORD: &str = "menus";
 const STYLE_WORD: &str = "style";
 /// The word before how the strip opens its palettes (`tab` or `popup`).
 const STRIP_WORD: &str = "strip";
-/// How the lines `panels`, `menus`, `hide` and `add` read in each
-/// language Sue Paint 0.0.75 wrote them in: (language, panels, menus,
-/// hide, add). A word is written before the value, or, with a leading
-/// space, after it.
-pub(crate) const OLD_WORDS: [(&str, &str, &str, &str, &str); 9] = [
-    ("en", "panels ", "menus ", "hide ", "add "),
-    ("ar", "لوحات ", "قوائم ", "إخفاء ", "إضافة "),
-    ("de", "Panels ", "Menüs ", " ausblenden", " hinzufügen"),
-    ("es", "paneles ", "menús ", "ocultar ", "añadir "),
-    ("fr", "cases ", "menus ", "masquer ", "ajouter "),
-    ("it", "pannelli ", "menu ", "nascondi ", "aggiungi "),
-    ("ja", "パネル ", "メニュー ", "hide ", "add "),
-    ("pt-BR", "painéis ", "menus ", "ocultar ", "adicionar "),
-    ("zh-Hans", "面板 ", "菜单 ", "隐藏 ", "添加 "),
-];
-
-/// The value `word` holds in `line`: after the word, or before it when
-/// the word starts with a space.
-fn after_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
-    if word.starts_with(' ') {
-        line.strip_suffix(word)
-    } else {
-        line.strip_prefix(word)
-    }
-}
-
-/// The value of a `panels` line (`panels`) or a `menus` line, in any
-/// language 0.0.75 wrote it in.
-fn old_value(line: &str, panels: bool) -> Option<&str> {
-    OLD_WORDS
-        .iter()
-        .find_map(|words| after_word(line, if panels { words.1 } else { words.2 }))
-}
-
 /// Panels as a line of flags.
 #[must_use]
 pub(crate) fn panels_line(panels: &Panels) -> String {
@@ -275,10 +236,10 @@ pub(crate) fn panels_line(panels: &Panels) -> String {
     format!("{PANELS_WORD} {bits}")
 }
 
-/// Panels from [`panels_line`] (or from such a line in another language).
+/// Panels from [`panels_line`].
 #[must_use]
 pub(crate) fn panels_from(line: &str) -> Option<Panels> {
-    let bits = old_value(line, true)?;
+    let bits = line.strip_prefix(PANELS_WORD)?.strip_prefix(' ')?;
     if bits.len() != 10 || !bits.chars().all(|c| c == '0' || c == '1') {
         return None;
     }
@@ -297,26 +258,13 @@ pub(crate) fn panels_from(line: &str) -> Option<Panels> {
     })
 }
 
-/// Whether the menu bar shows, from a `menus` line in any language.
+/// Whether the menu bar shows, from a `menus` line.
 fn menus_from(line: &str) -> Option<bool> {
-    match old_value(line, false)? {
+    match line.strip_prefix(MENUS_WORD)?.strip_prefix(' ')? {
         "1" => Some(true),
         "0" => Some(false),
         _ => None,
     }
-}
-
-/// `line` as Sue Paint writes it now: a `panels` or `menus` line in
-/// another language becomes the English one; any other line is kept.
-#[must_use]
-pub(crate) fn canonical_line(line: &str) -> String {
-    if let Some(panels) = panels_from(line) {
-        return panels_line(&panels);
-    }
-    if let Some(shown) = menus_from(line) {
-        return format!("{MENUS_WORD} {}", u8::from(shown));
-    }
-    line.to_owned()
 }
 
 pub(crate) fn read(folder: Option<&Path>, file: &str) -> Option<String> {
@@ -330,26 +278,12 @@ pub(crate) fn write(folder: Option<&Path>, file: &str, text: &str) -> Result<(),
         .map_err(|error| error.to_string())
 }
 
-/// Workspaces from a `workspaces.txt` text, their lines as Sue Paint
-/// writes them now, and whether any line changed (a file written in
-/// another language, to be written again).
-fn workspaces_from(text: &str) -> (Vec<Workspace>, bool) {
-    let mut changed = false;
-    let spaces = sections(text)
+/// Workspaces from a `workspaces.txt` text.
+fn workspaces_from(text: &str) -> Vec<Workspace> {
+    sections(text)
         .into_iter()
-        .map(|(name, lines)| {
-            let lines: Vec<String> = lines
-                .into_iter()
-                .map(|line| {
-                    let tidy = canonical_line(&line);
-                    changed |= tidy != line;
-                    tidy
-                })
-                .collect();
-            Workspace { name, lines }
-        })
-        .collect();
-    (spaces, changed)
+        .map(|(name, lines)| Workspace { name, lines })
+        .collect()
 }
 
 fn workspaces_text(spaces: &[Workspace]) -> String {
@@ -419,32 +353,14 @@ impl SuePaint {
     /// Reads the layout style in use's workspaces, its default workspace
     /// and, when `remember`, its palettes where they were left (else where
     /// people chose as the default, else the style's own arrangement).
-    /// Files written in another language are written again in English.
     fn load_style_files(&mut self, folder: Option<&Path>, remember: bool) {
         let style = self.layout_style;
         let file = |name: &str| crate::layout_style::file_for(style, name);
-        let (spaces, old) = read(folder, &file(WORKSPACES_FILE))
+        self.workspaces = read(folder, &file(WORKSPACES_FILE))
             .map(|text| workspaces_from(&text))
             .unwrap_or_default();
-        self.workspaces = spaces;
-        if old {
-            let _ = write(
-                folder,
-                &file(WORKSPACES_FILE),
-                &workspaces_text(&self.workspaces),
-            );
-        }
-        let (default, old) = read(folder, &file(DEFAULT_FILE))
-            .map(|text| workspaces_from(&text))
-            .unwrap_or_default();
-        self.default_workspace = default.into_iter().next();
-        if old && let Some(space) = &self.default_workspace {
-            let _ = write(
-                folder,
-                &file(DEFAULT_FILE),
-                &workspaces_text(std::slice::from_ref(space)),
-            );
-        }
+        self.default_workspace = read(folder, &file(DEFAULT_FILE))
+            .and_then(|text| workspaces_from(&text).into_iter().next());
         self.current_workspace = None;
         self.hidden_all = None;
         self.refresh_workspace_menu();
@@ -460,8 +376,6 @@ impl SuePaint {
             self.dock = self.style_layout();
             self.panels = Panels::default();
         }
-        // A file in the old form is written again by `keep_layout`, since
-        // its lines differ from these.
         self.layout_kept = read(folder, &file(LAYOUT_FILE))
             .map(|text| text.lines().map(str::to_owned).collect())
             .unwrap_or_else(|| self.workspace_now("").lines);
@@ -861,81 +775,6 @@ mod tests {
         assert!(english.contains(&"menus 0".to_owned()));
         assert!(english.contains(&"style classic".to_owned()));
         assert!(english.contains(&"bar command layer.new".to_owned()));
-    }
-
-    #[test]
-    fn lines_written_in_another_language_are_read_once_and_kept_in_english() {
-        let panels = Panels {
-            timeline: false,
-            ..Panels::default()
-        };
-        for line in [
-            "Panels 1111111110",
-            "cases 1111111110",
-            "لوحات 1111111110",
-            "パネル 1111111110",
-            "panels 1111111110",
-        ] {
-            assert_eq!(panels_from(line), Some(panels), "{line}");
-            assert_eq!(canonical_line(line), "panels 1111111110", "{line}");
-        }
-        for (line, shown) in [("Menüs 0", false), ("menu 1", true), ("菜单 0", false)] {
-            assert_eq!(menus_from(line), Some(shown), "{line}");
-        }
-        assert_eq!(canonical_line("Menüs 0"), "menus 0");
-        // Not a palette line: kept as it is.
-        assert_eq!(canonical_line("Panels 12"), "Panels 12");
-        assert_eq!(
-            canonical_line("column left 46 1:tool"),
-            "column left 46 1:tool"
-        );
-        // A registered workspace written in German.
-        let text = "[Inking]\ncolumn left 46 1:tool\nPanels 1111111110\nMenüs 0\n";
-        let (spaces, old) = workspaces_from(text);
-        assert!(old);
-        assert_eq!(
-            spaces[0].lines,
-            ["column left 46 1:tool", "panels 1111111110", "menus 0"]
-        );
-        let (_, old) = workspaces_from(&workspaces_text(&spaces));
-        assert!(!old, "written again in English, read as it is");
-    }
-
-    #[test]
-    fn the_old_words_are_what_each_language_wrote() {
-        let languages: Vec<String> = sue_lang::languages()
-            .into_iter()
-            .map(|info| info.tag)
-            .collect();
-        for (language, panels, menus, hide, add) in OLD_WORDS {
-            if !languages.iter().any(|known| known == language) {
-                continue;
-            }
-            let _scope = sue_lang::scope(language);
-            // The keys stay while a language still has them; once they are
-            // gone the table alone reads old files.
-            let wrote = |key: &str, name: &str, value: &str| {
-                let text = sue_lang::text_with("paint", key, &[(name, value.into())]);
-                (text != key).then_some(text)
-            };
-            let fits = |text: Option<String>, word: &str, value: &str| {
-                text.is_none_or(|text| {
-                    let expected = if word.starts_with(' ') {
-                        format!("{value}{word}")
-                    } else {
-                        format!("{word}{value}")
-                    };
-                    text.trim() == expected.trim()
-                })
-            };
-            assert!(
-                fits(wrote("panels", "bits", "1"), panels, "1"),
-                "{language}"
-            );
-            assert!(fits(wrote("menus", "value", "1"), menus, "1"), "{language}");
-            assert!(fits(wrote("hide", "command", "x"), hide, "x"), "{language}");
-            assert!(fits(wrote("add-3", "command", "x"), add, "x"), "{language}");
-        }
     }
 
     #[test]

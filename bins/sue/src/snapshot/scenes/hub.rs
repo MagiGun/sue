@@ -80,21 +80,14 @@ fn recents(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// 19b, 19c, 31a and 31f. Sue START with work on it, in the default
-/// theme and in Paper, Gray and Graphite.
+/// 19b and 31f. Sue START with work on it, in the default theme (Gray)
+/// and in Dark Gray.
 pub(super) fn lists(tour: &mut Tour<'_>) -> Result<(), String> {
     recents(tour)?;
     tour.shoot("19b-start-recents")?;
-    for (preset, name) in [
-        ("paper", "19c-start-recents-paper"),
-        ("gray", "31a-start-recents-gray"),
-        ("graphite", "31f-start-recents-graphite"),
-    ] {
-        wear(tour, preset)?;
-        tour.shoot(name)?;
-        unwear(tour)?;
-    }
-    Ok(())
+    wear(tour, "dark-gray")?;
+    tour.shoot("31f-start-recents-dark-gray")?;
+    unwear(tour)
 }
 
 /// Sue START on a touch screen.

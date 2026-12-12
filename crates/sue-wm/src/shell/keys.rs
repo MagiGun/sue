@@ -131,9 +131,7 @@ impl Shell {
         let (palette, escape) = ctx.input_mut(|input| {
             (
                 take(input, &keymap.command_palette) || take(input, &keymap.command_palette_alt),
-                self.window.is_some()
-                    && self.window_appear.target() > 0.0
-                    && input.key_pressed(egui::Key::Escape),
+                self.window.is_some() && self.window_open && input.key_pressed(egui::Key::Escape),
             )
         });
         if palette {

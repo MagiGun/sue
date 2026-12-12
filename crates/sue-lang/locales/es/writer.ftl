@@ -1,9 +1,5 @@
 ## Sue Writer (crates/sue-writer). Borrador en espanol.
 
-## Sue Writer (crates/sue-writer).
-
-applet-name = Sue Writer
-applet-summary = Escribe documentos, novelas, guiones y articulos, y publicalos como PDF, Word, EPUB y mas.
 ## compile.rs
 
 word-document = Documento de Word
@@ -17,99 +13,10 @@ sue-writer-cannot-write-files = Sue Writer no puede escribir archivos { $other }
 sue-writer-cannot-read-files-yet = Sue Writer todavia no puede leer archivos .{ $other }
 ## menus.rs
 
-file = Archivo
-new-project-ellipsis = Nuevo proyecto...
-new-document = Nuevo documento
-new-folder = Nueva carpeta
-import-a-document-ellipsis = Importar un documento...
-export-as = Exportar como
-project-settings-ellipsis = Ajustes del proyecto...
-back-to-the-hub = Volver al Hub
-edit = Editar
-undo = Deshacer
-redo = Rehacer
-find-ellipsis = Buscar...
-replace-ellipsis = Reemplazar...
-view = Ver
-text = Texto
-corkboard = Corcho
-outliner = Esquema
-page-view = Vista de pagina
-draft-view = Vista de borrador
-binder = Clasificador
-inspector = Inspector
-composition-mode = Modo de composicion
-typewriter-scrolling = Desplazamiento de maquina de escribir
-zoom = Zoom
-zoom-in = Acercar
-zoom-out = Alejar
-actual-size = Tamano real
-fit-to-window = Ajustar a la ventana
-insert = Insertar
-page-break = Salto de pagina
-scene-break = Salto de escena
-footnote-ellipsis = Nota al pie...
-endnote-ellipsis = Nota al final...
-link-ellipsis = Enlace...
-picture-ellipsis = Imagen...
-todays-date = Fecha de hoy
-format = Formato
-bold = Negrita
-italic = Cursiva
-underline = Subrayado
-strikethrough = Tachado
-superscript = Superindice
-subscript = Subindice
-small-capitals = Versalitas
-all-capitals = Mayusculas
-font-size = Tamano de fuente
-grow-font = Aumentar fuente
-shrink-font = Reducir fuente
-formatting-mark = Marca de formato
-non-breaking-space = Espacio de no separacion
-non-breaking-hyphen = Guion de no separacion
-soft-hyphen = Guion opcional
-narrow-non-breaking-space = Espacio estrecho de no separacion
-zero-width-space = Espacio de ancho cero
-code = Codigo
-text-color = Color de texto
-automatic = Automatico
-red = Rojo
-blue = Azul
-green = Verde
-gray = Gris
-highlight = Resaltado
-yellow = Amarillo
-pink = Rosa
-none = Ninguno
-align-text = Alinear texto
-left = Izquierda
-center = Centrar
-right = Derecha
-justify = Justificar
-line-spacing = Interlineado
-single = Sencillo
-double = Doble
-lists = Listas
-bulleted-list = Lista con vinetas
-numbered-list = Lista numerada
-increase-indent = Aumentar sangria
-decrease-indent = Disminuir sangria
-clear-direct-formatting = Borrar formato directo
-project = Proyecto
-split-at-selection = Dividir en la seleccion
-merge-with-next = Combinar con el siguiente
 duplicate = Duplicar
 move-to-trash = Mover a la papelera
 empty-trash = Vaciar papelera
 take-snapshot = Tomar instantanea
-status = Estado
-no-status = Sin estado
-label = Etiqueta
-no-label = Sin etiqueta
-writing-statistics-ellipsis = Estadisticas de escritura...
-help = Ayuda
-keyboard-shortcuts = Atajos de teclado
 ## project.rs
 
 character-sketch = Ficha de personaje
@@ -151,7 +58,6 @@ ideas = Ideas
 letter = Carta
 your-name = Tu nombre
 your-address = Tu direccion
-date = Fecha
 dear = Estimado/a,
 kind-regards = Atentamente,
 report = Informe
@@ -170,172 +76,6 @@ split = Dividir
 merge = Combinar
 restore-snapshot = Restaurar instantanea
 before-restoring = Antes de restaurar
-## studio.rs
-
-open-a-project-first = Abre un proyecto primero
-put-picture-text = Colocar la imagen en el texto
-imported = Importado
-could-not-read = No se pudo leer { $path }: { $error }
-import = Importar
-kib = { $name }, { $value } KiB
-could-not-write = No se pudo escribir { $path }: { $error }
-export-as-2 = Exportar como { $name }
-import-a-document = Importar un documento
-raise-or-lower = Subir o bajar
-paragraph-style = Estilo de parrafo
-alignment = Alineacion
-list = Lista
-list-level = Nivel de lista
-indent = Sangria
-select-word-footnote-follows = Selecciona la palabra a la que sigue la nota al pie
-insert-a-picture = Insertar una imagen
-snapshot = Instantanea { $taken }
-took-a-snapshot = Se tomo una instantanea
-not-found = No encontrado
-replace-all = Reemplazar todo
-replaced = Reemplazado { $total }
-heading-1 = Encabezado 1
-heading-2 = Encabezado 2
-heading-3 = Encabezado 3
-body-text = Texto del cuerpo
-find-next = Buscar siguiente
-find-previous = Buscar anterior
-writing = Escritura
-sue-writer-new-project-ellipsis = Sue Writer: Nuevo proyecto...
-sue-writer-import-a-document-ellipsis = Sue Writer: Importar un documento...
-sue-writer-compile-ellipsis = Sue Writer: Compilar...
-sue-writer-export-as-pdf-ellipsis = Sue Writer: Exportar como PDF...
-sue-writer-composition-mode = Sue Writer: Modo de composicion
-sue-writer-writing-statistics = Sue Writer: Estadisticas de escritura
-sue-writer-keyboard-shortcuts = Sue Writer: Atajos de teclado
-picture = Imagen
-could-not-read-the-picture = No se pudo leer la imagen: { $error }
-## ui.rs
-
-menus = Menus
-find = Buscar
-find-and-replace-ctrl-f = Buscar y reemplazar (Ctrl+F)
-undo-ctrl-z = Deshacer (Ctrl+Z)
-redo-ctrl-shift-z = Rehacer (Ctrl+Shift+Z)
-bold-ctrl-b = Negrita (Ctrl+B)
-italic-ctrl-i = Cursiva (Ctrl+I)
-underline-ctrl-u = Subrayado (Ctrl+U)
-alignment-next = Alineacion (siguiente: { $next })
-align-left-ctrl-l = Alinear a la izquierda (Ctrl+L)
-center-ctrl-e = Centrar (Ctrl+E)
-align-right-ctrl-r = Alinear a la derecha (Ctrl+R)
-justify-ctrl-j = Justificar (Ctrl+J)
-bulleted-list-ctrl-shift-l = Lista con vinetas (Ctrl+Shift+L)
-numbered-list-2 = Lista numerada
-decrease-indent-2 = Disminuir sangria
-increase-indent-2 = Aumentar sangria
-search-fonts = Buscar fuentes
-finding-installed-fonts-ellipsis = Buscando fuentes instaladas...
-styles-font = Fuente del estilo
-font = Fuente
-size = Tamano
-folder = + Carpeta
-new-folder-ctrl-shift-n = Nueva carpeta (Ctrl+Shift+N)
-text-2 = + Texto
-new-document-ctrl-n = Nuevo documento (Ctrl+N)
-rename = Renombrar
-open-in-sue-paint = Abrir en Sue Paint
-nothing-write-here-yet = Todavia no hay nada para escribir aqui.
-start-something-new-open-project-sue = Comienza algo nuevo o abre un proyecto desde este proyecto de Sue.
-new-2 = Nuevo
-in-this-project = En este proyecto
-words = { $name }    { $words } palabras
-word-markdown-html-plain-text = Word, Markdown, HTML o texto sin formato
-no-cards-here-yet-new-documents = Todavia no hay tarjetas aqui. Los nuevos documentos y carpetas aparecen como tarjetas.
-synopsis = Sinopsis
-words-3 = Palabras
-what-happens-here-line-two = Que ocurre aqui, en una linea o dos
-word-target = Objetivo de palabras
-keywords = Palabras clave
-comma-separated = separadas por comas
-statistics = Estadisticas
-words-characters-paragraphs = { $words } palabras, { $count } caracteres, { $paragraphs } parrafos
-selected-words = Seleccionado: { $value } palabras
-about-minutes-to-read = Aproximadamente { $value } minutos de lectura
-notes-for-yourself = Notas personales
-snapshots = Instantaneas
-take = Tomar
-keep-copy-document-as-now-ctrl = Guardar una copia de este documento tal como esta ahora (Ctrl+5)
-none-yet-take-one-before-big = Ninguna todavia. Toma una antes de una gran reescritura.
-snapshot-words = { $saved }  ({ $words } palabras)
-restore = Restaurar
-put-version-back-what-there-now = Restaurar esta version (lo que hay ahora se guarda como instantanea)
-outline = Esquema
-of-words = { $selected } de { $doc_words } palabras
-draft-percent = Borrador { $draft } / { $target } ({ $value }%)
-draft-words = Borrador { $draft } palabras
-today = Hoy { $session } / { $goal }
-today-2 = Hoy { $session }
-page-of = Pagina { $value } de { $value2 }
-zoom-in-2 = Acercar
-fit-percent = Ajuste { $value }%
-fit-page-window-show-size = Ajustar la pagina a la ventana o mostrarla a su tamano
-zoom-out-2 = Alejar
-draft = Borrador
-page = Pagina
-previous-shift-f3 = Anterior (Shift+F3)
-next-f3 = Siguiente (F3)
-replace-with = Reemplazar con
-replace = Reemplazar
-match-case = Coincidir mayusculas/minusculas
-whole-words = Palabras completas
-whole-project = Todo el proyecto
-close-esc = Cerrar (Esc)
-words-today-esc-to-leave = { $words } palabras    |    hoy { $session }    |    Esc para salir
-new-project = Nuevo proyecto
-project-settings = Ajustes del proyecto
-link = Enlace
-footnote = Nota al pie
-endnote = Nota al final
-writing-statistics = Estadisticas de escritura
-create = Crear
-cancel = Cancelar
-what = Que
-the-whole-manuscript = Todo el manuscrito
-what-is-open-now = Lo que esta abierto ahora
-titles = Titulos
-folders-become-chapter-titles = Las carpetas se convierten en titulos de capitulo
-folders-and-documents-both = Carpetas y documentos ambos
-no-titles-just-the-text = Sin titulos, solo el texto
-between-documents = Entre documentos
-a-scene-break = Un salto de escena (#)
-a-new-page = Una nueva pagina
-nothing = Nada
-a-title-page-first = Una portada primero
-each-chapter-new-page = Cada capitulo en una pagina nueva
-export-ellipsis = Exportar...
-apply = Aplicar
-web-address = Direccion web
-remove-link = Quitar enlace
-note-printed-end = La nota, impresa al final
-add-footnote = Anadir nota al pie
-add-endnote = Anadir nota al final
-note-printed-foot = La nota, impresa al pie de la pagina
-close = Cerrar
-change-shortcuts-ellipsis = Cambiar atajos...
-settings-keymaps-any-number-keys-each = Ajustes, Atajos: cualquier cantidad de teclas para cada uno
-styles = Estilos
-standard = Estandar
-margins-inches = Margenes (pulgadas)
-body-font = Fuente del cuerpo
-heading-font = Fuente de encabezado
-body-size-pt = Tamano del cuerpo (pt)
-running-head = Encabezado continuo
-manuscript-target-words = Objetivo del manuscrito (palabras)
-words-a-day = Palabras por dia
-still-finding-installed-fonts-ellipsis = Todavia buscando fuentes instaladas...
-this-sitting = Esta sesion
-the-manuscript = El manuscrito
-everything-with-research = Todo, con investigacion
-target = Objetivo
-words-percent-there = { $target } palabras, { $value }% completado
-days-you-write-show-here-once = Los dias en que escribes se muestran aqui al terminar una sesion.
-words-by-day = Palabras por dia
 ## Statuses and labels (projects keep them in English; these are their names)
 
 status-to-do = Por hacer
@@ -370,105 +110,6 @@ template-letter = Carta
 template-letter-about = Una carta en una sola pagina.
 template-report = Informe
 template-report-about = Un informe con titulo, resumen y secciones.
-## Word counts
-
-word-count = { $count ->
-    [one] { $count } palabra
-   *[other] { $count } palabras
-}
-word-count-change = { $change } palabras
-## menus.rs
-
-table = Tabla
-insert-table-ellipsis = Insertar tabla...
-rows-above = Filas arriba
-rows-below = Filas abajo
-columns-before = Columnas antes
-columns-after = Columnas despues
-delete = Eliminar
-rows = Filas
-columns = Columnas
-heading-row = Fila de encabezado
-convert = Convertir
-text-to-table = Texto a tabla
-table-to-text = Tabla a texto
-## studio.rs
-
-click-in-a-table-first = Haz clic en una tabla primero
-## ui.rs
-
-heading-row-repeated-each-page = Fila de encabezado, repetida en cada pagina
-insert-table = Insertar tabla
-## menus.rs
-
-header-and-footer-ellipsis = Encabezado y pie de pagina...
-table-of-contents-ellipsis = Tabla de contenido...
-change-case = Cambiar mayusculas y minusculas
-## ui.rs
-
-regular-expressions = Expresiones regulares
-patterns-such-as-d-chapter-1 = Patrones como \d+ o ^Capitulo; $1 en el reemplazo devuelve lo capturado
-header-and-footer = Encabezado y pie de pagina
-table-of-contents = Tabla de contenido
-heading-levels = Niveles de encabezado
-lists-headings-their-pages-keeps-up = Enumera los encabezados con sus paginas y se actualiza automaticamente.
-middle = Medio
-header = Encabezado
-footer = Pie de pagina
-different-first-page-none-title-page = Primera pagina diferente (ninguna en la portada)
-## menus.rs
-
-review = Revision
-new-comment-ellipsis = Nuevo comentario...
-previous-comment = Comentario anterior
-next-comment = Comentario siguiente
-resolve-comment = Resolver comentario
-delete-comment = Eliminar comentario
-delete-all-comments = Eliminar todos los comentarios
-comments = Comentarios
-## studio.rs
-
-select-words-comment = Selecciona las palabras sobre las que comentar
-reply = Responder
-reopen-comment = Reabrir comentario
-no-comments = Sin comentarios
-put-caret-comments-words-first = Coloca el cursor en las palabras de un comentario primero
-## ui.rs
-
-no-comments-select-some-words-choose = Sin comentarios. Selecciona algunas palabras y elige Revision, Nuevo comentario.
-reopen = Reabrir
-resolve = Resolver
-show-resolved-comments = Mostrar comentarios resueltos
-new-comment = Nuevo comentario
-by = Por { $value }
-your-comment = Tu comentario
-add-comment = Anadir comentario
-## Spelling
-
-check-spelling = Revisar ortografia al escribir
-next-misspelling = Siguiente falta de ortografia
-no-misspellings = No hay faltas de ortografia
-add-to-dictionary = Anadir al diccionario
-added-to-dictionary = Se anadio { $word } al diccionario del proyecto
-## Track changes
-
-track-changes = Control de cambios
-record-changes = Registrar cambios
-stop-recording-changes = Detener registro de cambios
-previous-change = Cambio anterior
-next-change = Cambio siguiente
-accept-change = Aceptar cambio
-reject-change = Rechazar cambio
-accept-all = Aceptar todo
-reject-all = Rechazar todo
-accept-all-changes = Aceptar todos los cambios
-reject-all-changes = Rechazar todos los cambios
-recording-changes = Registrando cambios
-no-longer-recording-changes = Ya no se registran cambios
-no-changes = Sin cambios
-no-changes-here = Sin cambios aqui
-accepted-count = Aceptado { $count }
-rejected-count = Rechazado { $count }
 ## templates (crates/sue-writer/templates)
 
 template-cover-letter = Carta de presentacion
@@ -481,12 +122,6 @@ template-memo = Memorando
 template-memo-about = Una nota breve para un equipo: para, de, fecha y asunto.
 template-meeting-notes = Acta de reunion
 template-meeting-notes-about = Quien asistio, que se debatio y proximos pasos.
-presets = Preajustes
-presets-about = Tipos de obras extensas listas para escribir: novela, relato corto, guion y mas.
-templates-folder = Carpeta de plantillas
-templates-folder-about = Abre la carpeta de tus propias plantillas. Las plantillas de Word, OpenDocument y Sue Writer alli se ofrecen para nuevos documentos.
-save-as-template = Guardar como plantilla
-saved-as-template = Se guardo { $name } como plantilla
 recipient-name = Nombre del destinatario
 recipient-address = Direccion del destinatario
 letter-body = Escribe tu carta aqui.
@@ -530,50 +165,3 @@ meeting-notes = Acta de reunion
 attendees = Asistentes
 agenda = Orden del dia
 action-items = Tareas acordadas
-orientation = Orientacion
-portrait = Vertical
-landscape = Horizontal
-## ui.rs: the quick tools on phones and tablets
-
-quick-clear = Borrar
-quick-link = Enlace
-quick-picture = Imagen
-quick-table = Tabla
-quick-footnote = Nota al pie
-quick-comment = Comentario
-quick-page-break = Salto de pagina
-quick-page-view = Vista de pagina
-quick-draft-view = Vista de borrador
-quick-export-pdf = Guardar como PDF
-export-as-pdf-ellipsis = Exportar como PDF...
-export-as-docx-ellipsis = Exportar como documento de Word...
-export-as-odt-ellipsis = Exportar como texto de OpenDocument...
-export-as-epub-ellipsis = Exportar como libro electrónico EPUB...
-export-as-html-ellipsis = Exportar como página web...
-export-as-rtf-ellipsis = Exportar como texto enriquecido (RTF)...
-export-as-md-ellipsis = Exportar como Markdown...
-export-as-txt-ellipsis = Exportar como texto sin formato...
-line-spacing-single = Interlineado sencillo
-line-spacing-1-15 = Interlineado 1,15
-line-spacing-1-5 = Interlineado 1,5
-line-spacing-double = Interlineado doble
-style-title = Estilo título
-style-subtitle = Estilo subtítulo
-heading-4 = Encabezado 4
-style-quote = Estilo cita
-style-code = Estilo código
-style-break = Estilo cambio de escena
-style-caption = Estilo pie
-style-chapter = Estilo título de capítulo
-style-scene = Estilo encabezado de escena
-style-character = Estilo personaje
-style-parenthetical = Estilo acotación
-style-dialogue = Estilo diálogo
-style-transition = Estilo transición
-insert-rows-above = Insertar filas arriba
-insert-rows-below = Insertar filas abajo
-insert-columns-before = Insertar columnas antes
-insert-columns-after = Insertar columnas después
-delete-rows = Eliminar filas
-delete-columns = Eliminar columnas
-delete-table = Eliminar tabla

@@ -27,7 +27,6 @@ use egui::{
 };
 
 use super::focus::focus_ring;
-use super::motion::{self, Pace};
 use super::tokens::{Density, Radius, Space, TextRole};
 use crate::Theme;
 use crate::icons::{self, Icon, IconStyle};
@@ -90,7 +89,6 @@ pub(super) fn under_pointer(response: &Response) -> bool {
 /// while `selected`), on its way to the hover fill while the pointer is
 /// over it, and the pressed fill while it is held down.
 pub(super) fn state_fill(
-    ui: &Ui,
     response: &Response,
     theme: &Theme,
     rest: Color32,
@@ -104,7 +102,7 @@ pub(super) fn state_fill(
     };
     // The pointer over a button inside it still lights it.
     let over = enabled && !selected && under_pointer(response);
-    let hover = motion::hover_t(ui.ctx(), response.id.with("sue-hover"), over);
+    let hover = if over { 1.0 } else { 0.0 };
     if enabled && response.is_pointer_button_down_on() {
         theme.fill_pressed()
     } else {
@@ -199,7 +197,7 @@ pub(super) fn actions_ui(
             continue;
         }
         let hot = enabled && response.hovered();
-        let lit = motion::hover_t(ui.ctx(), response.id.with("sue-hover"), hot);
+        let lit = if hot { 1.0 } else { 0.0 };
         // On a chosen row the pressed fill is the row's own.
         let fill = if under_selected {
             theme.fill_hover()
@@ -436,7 +434,6 @@ impl<'a> ListRow<'a> {
         if ui.is_rect_visible(rect) {
             let painter = ui.painter().clone();
             let fill = state_fill(
-                ui,
                 &response,
                 theme,
                 Color32::TRANSPARENT,
@@ -456,7 +453,7 @@ impl<'a> ListRow<'a> {
                 (theme.text, theme.text_muted())
             };
             if let Some((at, open)) = chevron {
-                let turn = motion::timed(ui.ctx(), self.id.with("sue-turn"), open, Pace::Fast);
+                let turn = if open { 1.0 } else { 0.0 };
                 paint_chevron(
                     &painter,
                     at,
@@ -1116,11 +1113,10 @@ pub(super) mod harness {
     }
 
     impl Run {
-        /// A context of 800 by 600 points with the shipped motion.
+        /// A context of 800 by 600 points.
         pub fn new() -> Self {
             let theme = Theme::from_rice(&RiceSchema::default());
             let ctx = Context::default();
-            theme.motion.store(&ctx);
             Self {
                 ctx,
                 theme,

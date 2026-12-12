@@ -1,7 +1,7 @@
 //! Offscreen snapshots: boots the real shell headlessly against a fresh,
 //! temporary profile (so the defaults are what you see), drives it through
-//! scripted scenes with real egui frames (springs glide to rest at a fixed
-//! frame time), and paints each scene with the GPU into a PNG.
+//! scripted scenes with real egui frames at a fixed frame time, and
+//! paints each scene with the GPU into a PNG.
 //!
 //! The scenes are one tour: each starts where the one before it left Sue.
 //! They live in `scenes/`, one file per area, and `scenes::run` holds
@@ -19,7 +19,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use egui::{Pos2, Rect, vec2};
-use sue_core::{EntityId, PCMFloat1D, PixelFormat, RasterTile2D, ReversibleTransaction};
+use sue_core::{PCMFloat1D, PixelFormat, RasterTile2D, ReversibleTransaction};
 use sue_io::{JxlPipeline, NativeJxlPipeline, encode_png, encode_png_rgba, encode_wav};
 use sue_platform::time::Instant;
 use sue_platform::{
@@ -287,9 +287,6 @@ struct Tour<'a> {
     /// The profile's home folder, where the sample files are.
     home: PathBuf,
     paint: AppletId,
-    writer: AppletId,
-    /// The sample novel, once Sue Writer's first scene has made it.
-    novel: Option<EntityId>,
     /// The size of the desktop window, in points: what a scene that
     /// shows Sue on a computer is shot at.
     desktop: [u32; 2],
@@ -384,15 +381,6 @@ impl Tour<'_> {
         }
     }
 
-    /// Sends Sue Writer to each of `targets` in turn.
-    fn writer_go(&mut self, targets: &[&str]) {
-        if let Some(applet) = self.runtime.applets.get_mut(&self.writer) {
-            for target in targets {
-                applet.navigate(target);
-            }
-        }
-    }
-
     /// Sets a setting directly, outside the history.
     fn set(&mut self, key: &str, value: sue_rice::RiceValue) {
         let _ = self.runtime.engine.world.rice.set(key, value);
@@ -405,16 +393,6 @@ impl Tour<'_> {
             self.camera.now,
             |shell, io, now| shell.sue_menu_pick(path, io, now),
         );
-    }
-
-    /// Opens the sample novel in Sue Writer.
-    fn open_novel(&mut self) -> Result<(), String> {
-        let entity = self.novel.ok_or("the sample novel was not made")?;
-        self.request(ShellRequest::OpenIn {
-            entity,
-            applet: self.writer.clone(),
-        });
-        Ok(())
     }
 }
 
@@ -432,9 +410,8 @@ pub struct Options {
     /// keep their size in points, so a picture is this many times larger
     /// in pixels. 1.0 is the plain run.
     pub scale: f32,
-    /// The id of a built-in theme preset (`void`, `graphite`, `paper`
-    /// and so on) applied before the first scene. `None` leaves the
-    /// defaults.
+    /// The id of a built-in theme preset (`gray` or `dark-gray`) applied
+    /// before the first scene. `None` leaves the defaults.
     pub preset: Option<String>,
     /// Where the throwaway profile goes. `None` puts it in the output
     /// folder, as `profile`. A few scenes draw paths inside the profile,
@@ -675,8 +652,6 @@ fn tour_with(
         entering: Vec::new(),
         home: paths.home_dir,
         paint: id(sue_paint::ID)?,
-        writer: id(sue_writer::ID)?,
-        novel: None,
         desktop: [width, height],
         keep_notices: false,
     };
@@ -704,12 +679,12 @@ mod tests {
     #[test]
     fn options_are_read_in_any_order() {
         let options =
-            Options::parse(&["--preset", "paper", "--scale", "1.5", "--profile", "p"]).unwrap();
+            Options::parse(&["--preset", "dark-gray", "--scale", "1.5", "--profile", "p"]).unwrap();
         assert_eq!(
             options,
             Options {
                 scale: 1.5,
-                preset: Some("paper".to_owned()),
+                preset: Some("dark-gray".to_owned()),
                 profile: Some(PathBuf::from("p")),
             }
         );

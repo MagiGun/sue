@@ -3706,9 +3706,7 @@ dependencies = [
  "sue-platform",
  "sue-rice",
  "sue-type",
- "sue-ve",
  "sue-wm",
- "sue-writer",
 ]
 
 [[package]]
@@ -3814,7 +3812,6 @@ dependencies = [
  "sue-rice",
  "sue-type",
  "sue-wm",
- "sue-writer",
 ]
 
 [[package]]
@@ -3913,16 +3910,13 @@ dependencies = [
 name = "sue-ve"
 version = "0.0.83"
 dependencies = [
- "egui",
  "sue-core",
  "sue-io",
  "sue-lang",
  "sue-model",
  "sue-picture",
  "sue-platform",
- "sue-rice",
  "sue-type",
- "sue-wm",
 ]
 
 [[package]]
@@ -3968,14 +3962,12 @@ dependencies = [
 name = "sue-writer"
 version = "0.0.83"
 dependencies = [
- "egui",
  "sue-core",
  "sue-io",
  "sue-lang",
  "sue-model",
  "sue-picture",
  "sue-platform",
- "sue-rice",
  "sue-type",
  "sue-wm",
 ]

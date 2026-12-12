@@ -1254,28 +1254,6 @@ impl SubTool {
         }
     }
 
-    /// Sub tool names Sue Paint has changed, the old name first: sub tools
-    /// kept under an old name are found by it, in layouts and by Reset.
-    pub const RENAMED: [(&'static str, &'static str); 6] = [
-        // Names too close to another program's product names (risk R16).
-        ("Real G-Pen", "Grainy G-pen"),
-        ("Milli pen", "Fineliner"),
-        // Liquify became one sub tool with modes.
-        ("Liquify: Push", "Liquify"),
-        ("Liquify: Expand", "Liquify"),
-        ("Liquify: Pinch", "Liquify"),
-        ("Liquify: Twirl", "Liquify"),
-    ];
-
-    /// What sub tool name `name` is called now.
-    #[must_use]
-    pub fn renamed(name: &str) -> &str {
-        Self::RENAMED
-            .iter()
-            .find(|(old, _)| *old == name)
-            .map_or(name, |(_, new)| new)
-    }
-
     /// The built-in sub tool of `tool` that `name` is, or is a numbered
     /// copy of ("G-pen 2"), under its name now: the longest match wins.
     #[must_use]
@@ -1285,12 +1263,7 @@ impl SubTool {
         };
         tool.sub_tools()
             .into_iter()
-            .filter(|original| {
-                matches(&original.name, name)
-                    || Self::RENAMED
-                        .iter()
-                        .any(|(old, new)| *new == original.name && matches(old, name))
-            })
+            .filter(|original| matches(&original.name, name))
             .max_by_key(|original| original.name.len())
     }
 }
@@ -2015,12 +1988,10 @@ impl Toolbox {
             .map(Some)
             .collect();
         let mut find = |tool: Tool, name: &str| {
-            let renamed = SubTool::renamed(name);
             left.iter_mut()
                 .find(|sub| {
-                    sub.as_ref().is_some_and(|sub| {
-                        sub.tool == tool && (sub.name == name || sub.name == renamed)
-                    })
+                    sub.as_ref()
+                        .is_some_and(|sub| sub.tool == tool && sub.name == name)
                 })
                 .and_then(Option::take)
         };
@@ -2593,13 +2564,6 @@ mod tests {
         toolbox.lock_settings(false);
         toolbox.settings_mut().expect("unlocked").tip.size = 77.0;
         assert!(toolbox.reset_sub(Tool::Pen, 0));
-        assert_eq!(toolbox.current().tip.size, 10.0);
-        // A copy kept under an old name resets to the renamed original.
-        toolbox.pick_sub(Tool::Pen, 1);
-        toolbox.current_mut().name = "Real G-Pen 2".to_owned();
-        toolbox.current_mut().tip.size = 50.0;
-        assert!(toolbox.reset_sub(Tool::Pen, 1));
-        assert_eq!(toolbox.current().name, "Real G-Pen 2", "keeping its name");
         assert_eq!(toolbox.current().tip.size, 10.0);
         // A copy is not locked even when its original is.
         toolbox.lock_settings(true);

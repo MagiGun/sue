@@ -2,14 +2,12 @@
 //! them down the side of a settings page.
 //!
 //! - [`TabStrip`]: tabs side by side, each a name with an optional icon
-//!   and close button. A line under the chosen tab glides to the next one
-//!   chosen. When the strip runs out of room, tabs with an icon give up
+//!   and close button. A line marks the chosen tab. When the strip runs out of room, tabs with an icon give up
 //!   their name (the chosen one last), then the names that are left are
 //!   cut short. A tab can be dragged to another place in the strip, and
 //!   out of it to tear it off.
 //! - [`SidebarTabs`]: tabs one under the other, each an icon and a name,
-//!   the chosen one filled and marked by a bar that glides along the
-//!   column.
+//!   the chosen one filled and marked by a bar.
 //!
 //! Both are walked with the arrow keys (Home and End go to the ends), and
 //! a tab chosen by key is shown at once. A tab's identity comes from the
@@ -23,61 +21,10 @@ use egui::{
 
 use super::focus::{Roving, focus_ring};
 use super::list::{blend, ground, one_line, paint_line, salted, scoped, state_fill, under_pointer};
-use super::motion::{self, Motion, Pace};
 use super::tokens::{Density, Elevation, Radius, Space, TextRole};
 use super::tooltip::{Tip, tooltip};
 use crate::Theme;
 use crate::icons::{self, Icon};
-
-/// What a value on its way from one place to another remembers.
-#[derive(Clone, Copy, Debug)]
-struct Glide {
-    from: f32,
-    to: f32,
-    /// When it set out, in the input's seconds.
-    start: f64,
-}
-
-/// A value that follows `target`, eased over the time of `pace` from
-/// wherever it was when the target changed. The first time an `id` is
-/// seen it is at its target already; with transitions off it always is.
-/// It asks for frames only while it moves.
-pub(super) fn glide(ctx: &Context, id: Id, target: f32, pace: Pace) -> f32 {
-    let seconds = f64::from(Motion::of(ctx).seconds(pace));
-    let now = ctx.input(|input| input.time);
-    let at = |glide: &Glide| {
-        let t = if seconds > 0.0 {
-            ((now - glide.start) / seconds).clamp(0.0, 1.0) as f32
-        } else {
-            1.0
-        };
-        (
-            glide.from + (glide.to - glide.from) * motion::ease(t),
-            t < 1.0,
-        )
-    };
-    let (value, moving) = ctx.data_mut(|data| {
-        let glide = data.get_temp_mut_or_insert_with(id, || Glide {
-            from: target,
-            to: target,
-            start: now,
-        });
-        if glide.to != target {
-            // It sets out again from where it is now.
-            let (here, _) = at(glide);
-            *glide = Glide {
-                from: here,
-                to: target,
-                start: now,
-            };
-        }
-        at(glide)
-    });
-    if moving {
-        ctx.request_repaint();
-    }
-    value
-}
 
 /// Walks keyboard focus among `members`, in reading order, while one of
 /// them holds it: the arrow keys of `axis` to the next and the previous
@@ -519,23 +466,13 @@ impl<'a> TabStrip<'a> {
             );
             shown.filter(|_| Some(index) == self.chosen)
         });
-        // The line under the chosen tab, gliding to it. It glides along
+        // The line under the chosen tab. It is placed along
         // the strip, not across the window: a strip that moves (a panel
         // being resized, a page scrolled) takes its line with it.
         if let Some(rect) = chosen_rect {
             let inset = theme.radius(Radius::Sm);
-            let from = glide(
-                ui.ctx(),
-                self.id.with("sue-line-left"),
-                rect.left() + inset - strip.left(),
-                Pace::Base,
-            );
-            let to = glide(
-                ui.ctx(),
-                self.id.with("sue-line-right"),
-                rect.right() - inset - strip.left(),
-                Pace::Base,
-            );
+            let from = rect.left() + inset - strip.left();
+            let to = rect.right() - inset - strip.left();
             let (from, to) = match carried {
                 Some(shown) => (shown.left() + inset, shown.right() - inset),
                 None => (strip.left() + from, strip.left() + to),
@@ -572,16 +509,16 @@ impl<'a> TabStrip<'a> {
         let inset = theme.space(Space::S2);
         let body = rect.shrink2(vec2(0.0, inset));
         let radius = theme.radius(Radius::Sm);
-        let fill = state_fill(ui, response, theme, Color32::TRANSPARENT, false, enabled);
+        let fill = state_fill(response, theme, Color32::TRANSPARENT, false, enabled);
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         if fill != Color32::TRANSPARENT {
             painter.rect_filled(body, radius, fill);
         }
-        let hot = motion::hover_t(
-            ui.ctx(),
-            response.id.with("sue-ink"),
-            selected || under_pointer(response),
-        );
+        let hot = if selected || under_pointer(response) {
+            1.0
+        } else {
+            0.0
+        };
         let ink = if !enabled {
             theme.text_disabled(ground(ui, theme))
         } else {
@@ -721,16 +658,16 @@ fn paint_close(
     at: Rect,
     (shown, enabled): (bool, bool),
 ) {
-    let lit = motion::hover_t(
-        ui.ctx(),
-        button.id.with("sue-hover"),
-        enabled && button.hovered(),
-    );
-    let seen = motion::hover_t(
-        ui.ctx(),
-        button.id.with("sue-shown"),
-        shown || button.has_focus(),
-    );
+    let lit = if enabled && button.hovered() {
+        1.0
+    } else {
+        0.0
+    };
+    let seen = if shown || button.has_focus() {
+        1.0
+    } else {
+        0.0
+    };
     if seen <= 0.0 {
         return;
     }
@@ -864,7 +801,6 @@ impl<'a> SidebarTabs<'a> {
                 continue;
             }
             let fill = state_fill(
-                ui,
                 &tab_response,
                 theme,
                 Color32::TRANSPARENT,
@@ -880,8 +816,11 @@ impl<'a> SidebarTabs<'a> {
             } else if selected {
                 theme.text
             } else {
-                let hot =
-                    motion::hover_t(ui.ctx(), id.with("sue-ink"), under_pointer(&tab_response));
+                let hot = if under_pointer(&tab_response) {
+                    1.0
+                } else {
+                    0.0
+                };
                 blend(theme.text_muted(), theme.text, hot)
             };
             let mut left = rect.left() + pad;
@@ -911,24 +850,12 @@ impl<'a> SidebarTabs<'a> {
                 tab_response.on_hover_text(tab.label);
             }
         }
-        // The bar at the chosen tab's start, gliding to it.
+        // The bar at the chosen tab's start.
         if let Some(rect) = chosen_rect {
             let reach = rect.height() * 0.25;
             // Along the column, so a column that moves takes its bar.
-            let top = column.top()
-                + glide(
-                    ui.ctx(),
-                    self.id.with("sue-bar-top"),
-                    rect.top() + reach - column.top(),
-                    Pace::Base,
-                );
-            let bottom = column.top()
-                + glide(
-                    ui.ctx(),
-                    self.id.with("sue-bar-bottom"),
-                    rect.bottom() - reach - column.top(),
-                    Pace::Base,
-                );
+            let top = column.top() + rect.top() + reach - column.top();
+            let bottom = column.top() + rect.bottom() - reach - column.top();
             let thick = Theme::STRONG_STROKE;
             let left = rect.left() + theme.space(Space::S1);
             let bar = Rect::from_min_max(pos2(left, top), pos2(left + thick, bottom));
@@ -1291,7 +1218,7 @@ mod tests {
         };
         let _ = run.settle(|ui, theme| draw(ui, theme, 0.0));
         // A panel being resized moves the strip a little every frame:
-        // nothing glides, so nothing asks for frames.
+        // nothing asks for frames.
         for x in [30.0, 60.0, 90.0] {
             let (_, again) = run.frame(Vec::new(), |ui, theme| draw(ui, theme, x));
             assert!(!again, "the line moved with the strip at {x}");
@@ -1315,32 +1242,5 @@ mod tests {
         let inside = pos2(edge - 10.0, past.y);
         let seen = run.click(inside, |ui, theme| draw(ui, theme).0);
         assert_eq!(chosen(&seen).len(), 1);
-    }
-
-    #[test]
-    fn the_line_glides_to_its_place_and_then_stands_still() {
-        let mut run = Run::new();
-        let id = Id::unique("glide");
-        let (first, _) = run.frame(Vec::new(), |ui, _| glide(ui.ctx(), id, 10.0, Pace::Base));
-        assert_eq!(first, 10.0, "it starts in place");
-        let (start, again) = run.frame(Vec::new(), |ui, _| glide(ui.ctx(), id, 110.0, Pace::Base));
-        assert_eq!(start, 10.0, "the clock starts with the change");
-        assert!(again);
-        // 0.1 s into 0.16, eased: past the middle.
-        let (moving, again) = run.frame(Vec::new(), |ui, _| glide(ui.ctx(), id, 110.0, Pace::Base));
-        assert!(moving > 60.0 && moving < 110.0, "{moving}");
-        assert!(again);
-        let landed = run.settle(|ui, _| glide(ui.ctx(), id, 110.0, Pace::Base));
-        assert_eq!(landed, 110.0);
-        let (_, again) = run.frame(Vec::new(), |ui, _| glide(ui.ctx(), id, 110.0, Pace::Base));
-        assert!(!again, "a line in place asks for nothing");
-        // With transitions off it jumps.
-        Motion {
-            instant: true,
-            ..run.theme.motion
-        }
-        .store(&run.ctx);
-        let (jumped, _) = run.frame(Vec::new(), |ui, _| glide(ui.ctx(), id, -40.0, Pace::Base));
-        assert_eq!(jumped, -40.0);
     }
 }

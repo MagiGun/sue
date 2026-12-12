@@ -12,9 +12,9 @@ use std::time::Duration;
 use egui::epaint::Shadow;
 use egui::style::{Selection, TextCursorStyle, WidgetVisuals, Widgets};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
-use sue_rice::{HardwareProfile, Rgba, RiceSchema, ThemePreset};
+use sue_rice::{Rgba, RiceSchema, ThemePreset};
 
-use crate::ui::{Motion, Pace, Radius, Space, TextRole};
+use crate::ui::{Radius, Space, TextRole};
 
 /// Colors, geometry and type for the whole shell.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,8 +73,6 @@ pub struct Theme {
     pub heading_size: f32,
     /// Monospace text.
     pub mono_size: f32,
-    /// How transitions move: the motion settings.
-    pub motion: Motion,
 }
 
 fn color(rgba: Rgba) -> Color32 {
@@ -182,27 +180,27 @@ impl Theme {
         let number =
             |path: &str, fallback: f32| rice.get_f64(path).map_or(fallback, |value| value as f32);
         Self {
-            void: paint("colors.void", 0x0a),
-            panel: paint("colors.panel", 0x11),
-            pill: paint("colors.pill", 0x18),
-            hover: paint("colors.hover", 0x26),
-            active: paint("colors.active", 0x33),
-            border: paint("colors.border", 0x2e),
-            border_active: paint("colors.border_active", 0xff),
-            text: paint("colors.text", 0xff),
-            muted: paint("colors.muted", 0x9a),
-            selection: paint("colors.selection", 0x40),
+            void: paint("colors.void", 0x2b),
+            panel: paint("colors.panel", 0x3a),
+            pill: paint("colors.pill", 0x44),
+            hover: paint("colors.hover", 0x50),
+            active: paint("colors.active", 0x5e),
+            border: paint("colors.border", 0x2a),
+            border_active: paint("colors.border_active", 0xd8),
+            text: paint("colors.text", 0xe6),
+            muted: paint("colors.muted", 0xc4),
+            selection: paint("colors.selection", 0x6a),
             selection_text: paint("colors.selection_text", 0xff),
-            grid: paint("colors.grid", 0x26),
-            shadow: paint("colors.shadow", 0x00),
-            padding: number("layout.padding", 8.0),
-            border_width: number("layout.border_width", 1.0),
-            control_radius: number("layout.control_radius", 6.0),
-            card_radius: number("layout.card_radius", 10.0),
-            pill_radius: number("layout.pill_radius", 14.0),
-            pill_height: number("layout.pill_height", 34.0),
-            settings_sidebar_width: number("layout.settings_sidebar_width", 190.0),
-            shadow_blur: number("layout.shadow_blur", 18.0),
+            grid: paint("colors.grid", 0x47),
+            shadow: paint("colors.shadow", 0x14),
+            padding: 8.0,
+            border_width: 1.0,
+            control_radius: 6.0,
+            card_radius: 10.0,
+            pill_radius: 14.0,
+            pill_height: 34.0,
+            settings_sidebar_width: 190.0,
+            shadow_blur: 18.0,
             ui_font: rice
                 .get_str("typography.ui_font")
                 .unwrap_or("Ubuntu Light")
@@ -212,20 +210,10 @@ impl Theme {
             title_size: number("typography.title_size", 15.0),
             heading_size: number("typography.heading_size", 18.0),
             mono_size: number("typography.mono_size", 12.0),
-            motion: Motion::from_rice(rice),
         }
     }
 
-    /// This theme on hardware of `profile`: a profile that forbids spring
-    /// physics makes every transition instant, as
-    /// `motion.instant_transitions` does.
-    #[must_use]
-    pub fn with_profile(mut self, profile: HardwareProfile) -> Self {
-        self.motion = self.motion.for_profile(profile);
-        self
-    }
-
-    /// `true` when the page is light (dark text on it), as in Paper.
+    /// `true` when the page is light (dark text on it) (custom light colors).
     #[must_use]
     pub fn is_light(&self) -> bool {
         let [r, g, b, _] = self.void.to_array();
@@ -352,10 +340,9 @@ impl Theme {
         visuals
     }
 
-    /// Applies the theme to `ctx`: visuals, spacing, text styles and the
-    /// motion settings (egui's own animations take the base pace, or no
-    /// time at all when transitions are instant; [`crate::ui::motion`]
-    /// reads the rest from `ctx`), and makes `ctx` watch whether focus last
+    /// Applies the theme to `ctx`: visuals, spacing and text styles (egui's
+    /// own animations take no time: the interface does not animate), and
+    /// makes `ctx` watch whether focus last
     /// moved by keyboard, for the focus ring. Fonts change only when the
     /// interface font does.
     pub fn apply(
@@ -366,11 +353,10 @@ impl Theme {
     ) {
         let visuals = self.visuals(caret_blink);
         let theme = self.clone();
-        self.motion.store(ctx);
         crate::ui::watch_focus(ctx);
         ctx.all_styles_mut(move |style| {
             style.visuals = visuals.clone();
-            style.animation_time = theme.motion.seconds(Pace::Base);
+            style.animation_time = 0.0;
             style.text_styles = [
                 (TextStyle::Small, theme.text_font(TextRole::Caption)),
                 (TextStyle::Body, theme.text_font(TextRole::Body)),
@@ -541,9 +527,9 @@ mod tests {
         crate::register_rice(&mut rice).unwrap();
         let presets = sue_rice::builtin_presets();
         let sue = Theme::from_rice(&rice);
-        // Sue Paint ships in its own Gray, as Clip Studio Paint does.
+        // Sue Paint ships in Gray, as Sue does.
         assert_eq!(rice.get_str("sue_paint.theme"), Some("gray"));
-        assert_ne!(sue.for_studio(&rice, "sue_paint", &presets), sue);
+        assert_eq!(sue.for_studio(&rice, "sue_paint", &presets), sue);
         // Follow Sue's theme wears Sue's.
         rice.set(
             "sue_paint.theme",
@@ -554,11 +540,11 @@ mod tests {
         // A preset it is set to wears that preset's colors only.
         rice.set(
             "sue_paint.theme",
-            sue_rice::RiceValue::Text("gray".to_owned()),
+            sue_rice::RiceValue::Text("dark-gray".to_owned()),
         )
         .unwrap();
         let paint = sue.for_studio(&rice, "sue_paint", &presets);
-        assert_eq!(paint.panel, Color32::from_gray(0x3a));
+        assert_eq!(paint.panel, Color32::from_gray(0x1c));
         assert_eq!(paint.padding, sue.padding, "only the colors change");
         // A studio with no theme setting wears Sue's.
         assert_eq!(sue.for_studio(&rice, "no_such_studio", &presets), sue);
@@ -603,8 +589,8 @@ mod tests {
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let theme = Theme::from_rice(&rice);
-        assert_eq!(theme.void, Color32::from_gray(0x0a));
-        assert_eq!(theme.selection, Color32::from_gray(0x40));
+        assert_eq!(theme.void, Color32::from_gray(0x2b));
+        assert_eq!(theme.selection, Color32::from_gray(0x6a));
         let visuals = theme.visuals(None);
         for color in [
             visuals.widgets.inactive.bg_fill,
@@ -652,27 +638,27 @@ mod tests {
         assert_eq!(widgets.active.bg_stroke.width, 2.0);
         assert!(widgets.active.bg_stroke.width > widgets.inactive.bg_stroke.width);
         assert_eq!(visuals.selection.stroke.width, 2.0);
-        // The rice still moves them all.
-        rice.set("layout.control_radius", sue_rice::RiceValue::Float(0.0))
-            .unwrap();
-        rice.set("layout.pill_radius", sue_rice::RiceValue::Float(3.0))
-            .unwrap();
-        let sharp = Theme::from_rice(&rice).visuals(None);
+        // A theme with other radii moves them all.
+        let sharp = Theme {
+            control_radius: 0.0,
+            pill_radius: 3.0,
+            ..theme.clone()
+        }
+        .visuals(None);
         assert_eq!(sharp.widgets.inactive.corner_radius, CornerRadius::ZERO);
         assert_eq!(sharp.window_corner_radius, CornerRadius::same(3));
     }
 
     #[test]
-    fn applying_the_theme_binds_the_motion_settings() {
+    fn applying_the_theme_binds_the_style() {
         let ctx = egui::Context::default();
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let theme = Theme::from_rice(&rice);
         theme.apply(&ctx, None, None);
-        // egui's own animations (the toggle switches use them) take the
-        // base pace, not egui's own time.
-        assert_eq!(ctx.global_style().animation_time, 0.16);
-        assert_eq!(Motion::of(&ctx), theme.motion);
+        // egui's own animations (the toggle switches use them) take no
+        // time: a toggle lands in the frame it was clicked.
+        assert_eq!(ctx.global_style().animation_time, 0.0);
         // The spacing and the text styles are what they were before the
         // tokens.
         let style = ctx.global_style();
@@ -695,23 +681,6 @@ mod tests {
             egui::Margin::same(7)
         );
         theme.apply(&ctx, None, Some(&odd));
-        // Faster animations are shorter, and instant ones take no time:
-        // a toggle switch then lands in the frame it was clicked.
-        rice.set("motion.animation_speed", sue_rice::RiceValue::Float(2.0))
-            .unwrap();
-        let fast = Theme::from_rice(&rice);
-        assert_ne!(fast, theme, "a motion setting changes the theme");
-        fast.apply(&ctx, None, Some(&theme));
-        assert_eq!(ctx.global_style().animation_time, 0.08);
-        rice.set(
-            "motion.instant_transitions",
-            sue_rice::RiceValue::Bool(true),
-        )
-        .unwrap();
-        let instant = Theme::from_rice(&rice);
-        instant.apply(&ctx, None, Some(&fast));
-        assert_eq!(ctx.global_style().animation_time, 0.0);
-        assert!(Motion::of(&ctx).instant);
         let id = egui::Id::unique("toggle");
         let mut seen = Vec::new();
         for on in [false, true, true, false] {
@@ -721,21 +690,20 @@ mod tests {
             done.textures_delta.clear();
         }
         assert_eq!(seen, [0.0, 1.0, 1.0, 0.0]);
-        // So does a hardware profile without spring physics.
-        let legacy = theme.clone().with_profile(HardwareProfile::LegacyLowSpec);
-        assert!(legacy.motion.instant);
-        assert!(!theme.with_profile(HardwareProfile::Balanced).motion.instant);
     }
 
     #[test]
-    fn light_presets_make_light_visuals() {
+    fn light_colors_make_light_visuals() {
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let sue = Theme::from_rice(&rice);
         assert!(!sue.is_light() && sue.visuals(None).dark_mode);
-        let presets = sue_rice::builtin_presets();
-        let paper = presets.iter().find(|preset| preset.id == "paper").unwrap();
-        let paper = sue.with_preset(paper);
+        let paper = Theme {
+            void: Color32::from_gray(0xf4),
+            panel: Color32::from_gray(0xfa),
+            text: Color32::from_gray(0x10),
+            ..sue
+        };
         let visuals = paper.visuals(None);
         assert!(paper.is_light() && !visuals.dark_mode);
         // Its own colors still win over egui's light ones.
@@ -743,10 +711,9 @@ mod tests {
         assert_eq!(visuals.window_fill, paper.panel);
     }
 
-    /// Phase 6 polish: Paper's secondary text (a layer's "100 % Normal",
-    /// a caption, a field's unit) read faint, since egui drew dark glyphs
-    /// on light pages from their raw coverage, thin in the light
-    /// interface font. Every preset now draws glyphs at full weight, and
+    /// Phase 6 polish: secondary text (a layer's "100 % Normal", a
+    /// caption, a field's unit) read faint from glyphs drawn at their raw
+    /// coverage, thin in the light interface font. Every preset now draws glyphs at full weight, and
     /// its secondary text reads at 4.5 to 1 or more on every surface.
     #[test]
     fn every_preset_draws_secondary_text_readably() {

@@ -1,7 +1,6 @@
 //! Saving and keeping work (P3-9): a save runs on a job while people go
 //! on working, a failed save leaves the old file whole, every save writes
-//! a preview, unsaved work goes onto a journal, and the work Sue 0.0.75
-//! kept is still offered.
+//! a preview, and unsaved work goes onto a journal.
 
 use super::*;
 use sue_core::file::THUMBNAIL;
@@ -200,7 +199,7 @@ fn a_save_that_fails_at_any_byte_leaves_the_old_file_whole() {
         );
     }
     // Beside the project only the test home's data folder (where the
-    // runtime harness keeps Sue Paint's 0.0.75 layout).
+    // runtime harness keeps Sue Paint's layout).
     let beside: Vec<_> = std::fs::read_dir(&root)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())
@@ -347,65 +346,6 @@ fn unsaved_work_is_kept_as_a_journal_and_recovers_from_a_cut() {
     assert_eq!(layer(&other.engine.world.arena), layer(&after_two));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&other_root);
-}
-
-#[test]
-fn work_kept_by_sue_0_0_75_is_offered_and_recovers() {
-    let (runtime, root) = super::runtime("golden-work");
-    let mut runtime = runtime;
-    // The work folder exactly as 0.0.75 left it (fixture (i) of P0-4).
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../crates/sue-paint/tests/golden/work/autosave");
-    let data = root.join("kept-data");
-    let autosave = data.join("work").join("autosave");
-    std::fs::create_dir_all(&autosave).unwrap();
-    for entry in std::fs::read_dir(&golden).unwrap() {
-        let entry = entry.unwrap();
-        std::fs::copy(entry.path(), autosave.join(entry.file_name())).unwrap();
-    }
-    runtime.engine.paths.data_dir = data;
-    let mut runtime = runtime.remembering(true);
-    let offered: Vec<(String, String)> = runtime
-        .work
-        .unsaved()
-        .map(|kept| (kept.id.clone(), kept.title()))
-        .collect();
-    assert_eq!(
-        offered,
-        [
-            ("1760000500-20276-1".to_owned(), "Illustration".to_owned()),
-            (
-                "1760000400-20276-1".to_owned(),
-                "The Lighthouse Keeper".to_owned()
-            )
-        ]
-    );
-    runtime.recover("1760000500-20276-1", &mut NoTextures, Instant::now());
-    let names: Vec<String> = runtime
-        .engine
-        .world
-        .arena
-        .iter()
-        .map(|(_, entity)| entity.name().to_owned())
-        .collect();
-    for name in ["Illustration", "Paper", "Layer 1"] {
-        assert!(names.contains(&name.to_owned()), "{name} in {names:?}");
-    }
-    assert_eq!(
-        runtime.shell.page().map(AppletId::as_str),
-        Some(sue_paint::ID)
-    );
-    // Kept again by this build, it stays readable as kept work.
-    paint(&mut runtime, 1, 5);
-    runtime.autosave();
-    runtime.wait_jobs();
-    let kept = runtime
-        .work
-        .autosave("1760000500-20276-1")
-        .cloned()
-        .unwrap();
-    assert!(kept.load().is_ok());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

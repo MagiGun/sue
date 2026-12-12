@@ -1,4 +1,4 @@
-//! Hardware profiles: the frame-rate, shader and animation budget.
+//! Hardware profiles: the frame-rate and shader budget.
 
 use std::fmt;
 use std::str::FromStr;
@@ -28,8 +28,6 @@ pub struct FrameBudget {
     pub max_fps: Option<u32>,
     /// Maximum post-processing shader passes per frame.
     pub shader_passes: u8,
-    /// `true` if spring physics may animate; `false` snaps instantly.
-    pub spring_physics: bool,
     /// `true` if blur effects are allowed.
     pub blur: bool,
 }
@@ -82,25 +80,21 @@ impl HardwareProfile {
             Self::HighRefresh => FrameBudget {
                 max_fps: None,
                 shader_passes: 8,
-                spring_physics: true,
                 blur: true,
             },
             Self::Balanced => FrameBudget {
                 max_fps: Some(60),
                 shader_passes: 4,
-                spring_physics: true,
                 blur: true,
             },
             Self::LegacyLowSpec => FrameBudget {
                 max_fps: Some(30),
                 shader_passes: 0,
-                spring_physics: false,
                 blur: false,
             },
             Self::MobileBatterySaver => FrameBudget {
                 max_fps: Some(30),
                 shader_passes: 1,
-                spring_physics: true,
                 blur: false,
             },
         }
@@ -241,6 +235,5 @@ mod tests {
         assert_eq!(HardwareProfile::Balanced.target_fps(144), 60);
         assert_eq!(HardwareProfile::Balanced.target_fps(0), 60);
         assert_eq!(HardwareProfile::MobileBatterySaver.target_fps(120), 30);
-        assert!(!HardwareProfile::LegacyLowSpec.budget().spring_physics);
     }
 }

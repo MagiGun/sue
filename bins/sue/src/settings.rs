@@ -111,9 +111,7 @@ pub fn all_pages(catalog: &Catalog, rice: &RiceSchema) -> Vec<SettingsPage> {
     let mut pages = catalog.pages.clone();
     let mut other: Vec<(String, Vec<SettingsItem>)> = Vec::new();
     for entry in rice.entries() {
-        if claimed(&pages, catalog, entry.path(), entry.section())
-            || crate::applets::folded_section(entry.section())
-        {
+        if claimed(&pages, catalog, entry.path(), entry.section()) {
             continue;
         }
         let item = SettingsItem::Param(entry.path().to_owned());
@@ -1481,17 +1479,8 @@ mod tests {
         ("rice", "display-interface"),
         ("rice", "display-phone_frame"),
         ("rice", "display-gpu_preference"),
-        ("rice", "motion-spring_stiffness"),
-        ("rice", "motion-spring_damping"),
         ("rice", "motion-settle_grace_ms"),
         ("rice", "motion-message_seconds"),
-        ("rice", "layout-border_width"),
-        ("rice", "layout-control_radius"),
-        ("rice", "layout-card_radius"),
-        ("rice", "layout-pill_radius"),
-        ("rice", "layout-pill_height"),
-        ("rice", "layout-bar_height"),
-        ("rice", "layout-settings_sidebar_width"),
         ("rice", "colors-void"),
         ("rice", "colors-panel"),
         ("rice", "colors-pill"),
@@ -1536,7 +1525,6 @@ mod tests {
         ("rice", "sue_paint-space_tool"),
         ("rice", "sue_paint-ctrl_shift"),
         ("rice", "sue_paint-language"),
-        ("rice", "sue_writer-language"),
         ("rice", "sue_paint_colors-void"),
         ("rice", "sue_paint_colors-panel"),
         ("rice", "sue_paint_colors-pill"),
@@ -1687,12 +1675,6 @@ mod tests {
         twice.dedup();
         assert!(twice.is_empty(), "rows shown twice: {twice:?}");
         for entry in rice.entries() {
-            // The settings of a studio waiting to be folded into Sue have
-            // no row anywhere, not even under Advanced.
-            if crate::applets::folded_section(entry.section()) {
-                assert!(!rows.iter().any(|row| row == entry.path()));
-                continue;
-            }
             assert!(
                 rows.iter().any(|row| row == entry.path()),
                 "{} has no row",
@@ -1880,8 +1862,6 @@ mod tests {
             command: "command_palette".to_owned(),
         };
         assert_eq!(keys::others(&on_paint, "window.hide_all", &tab), [palette]);
-        // Sue Writer waits to be folded into Sue: it has no keys here.
-        assert!(engine.catalog.keymap(sue_writer::ID).is_none());
         // Taken from Sue Paint on Sue's row: Tab is the palette's alone.
         let Some(Edit::Set(path, value)) = keys::take_from(&rice, sue, &maps, &hide, &tab) else {
             panic!("an edit");

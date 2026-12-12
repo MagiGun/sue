@@ -23,9 +23,6 @@ lines after it are `key=value`: `at` (seconds since 1970), `project`
 (the project file's path, once it was saved somewhere), `name` and
 `page` (the studio's id). Unknown keys are ignored.
 
-Sue 0.0.75 and older kept only `<id>.sue` and `<id>.txt`. Sue 0.0.8
-reads such work as it is.
-
 ## The journal
 
 Keeping the whole document again after every change would cost the

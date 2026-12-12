@@ -10,22 +10,18 @@
 //!
 //! The file can be looked into without loading it (`SueFile::scan`) and
 //! written without building it in memory (`SueFile::write_to`); both are
-//! held against the whole-file reader and writer, on the 0.0.75 golden
-//! file among others (Rule 4: the old file still loads).
+//! held against the whole-file reader and writer.
 
 use std::io::{self, BufReader, Cursor, Write};
 
 use sue_core::codec::{Reader, Writer, crc32};
-use sue_core::file::{ARENA, CONTAINER_VERSION, Directory, MAGIC, META, THUMBNAIL};
+use sue_core::file::{ARENA, CONTAINER_VERSION, Directory, MAGIC, META};
 use sue_core::txn::{AttachProjection, DespawnEntity, Rename, ReplaceComponent, SetProperty};
 use sue_core::{
     Arena, Bundle, Chunk, ComponentKind, ComponentRegistry, Entity, EntityId, PixelFormat,
     Projection, Properties, RasterTile2D, RelationStore, StringBuffer, SueFile, TimeSpan,
     UndoStack,
 };
-
-/// The file 0.0.75 wrote (P0-4). Read, never rewritten.
-const GOLDEN: &[u8] = include_bytes!("golden/kernel.sue");
 
 fn registry() -> ComponentRegistry {
     ComponentRegistry::new()
@@ -531,7 +527,7 @@ fn the_known_pixel_formats_are_not_taken_for_unknown_ones() {
 #[test]
 fn a_truncated_file_is_an_error_for_both_readers() {
     let later = file_bytes(3, &[7; 200], &[(*b"FUTR", 1, &[5; 40][..])]);
-    for bytes in [GOLDEN.to_vec(), sample().to_bytes(), later] {
+    for bytes in [sample().to_bytes(), later] {
         assert!(SueFile::from_bytes(&bytes).is_ok());
         assert!(SueFile::scan(&mut Cursor::new(&bytes)).is_ok());
         for cut in 0..bytes.len() {
@@ -611,23 +607,9 @@ fn assert_directory_matches(bytes: &[u8]) {
 
 #[test]
 fn scan_returns_the_chunk_directory() {
-    assert_directory_matches(GOLDEN);
     assert_directory_matches(&sample().to_bytes());
     assert_directory_matches(&SueFile::new().to_bytes());
     assert_directory_matches(&file_bytes(9, &[3; 130], &[(*b"FUTR", 2, &[1][..])]));
-
-    // The golden file: the parts 0.0.75 wrote, where it wrote them.
-    let directory = SueFile::scan(&mut Cursor::new(GOLDEN)).unwrap();
-    assert_eq!(directory.version, 1);
-    assert!(directory.extension.is_empty());
-    for tag in [ARENA, META, THUMBNAIL] {
-        assert!(directory.chunk(tag).is_some());
-    }
-    // The first payload starts after the 13 byte header and one frame.
-    assert_eq!(directory.chunks[0].offset, 13 + 16);
-    let last = directory.chunks.last().unwrap();
-    // After the last payload: its checksum, then the 20 byte end mark.
-    assert_eq!(last.offset + last.len + 4 + 20, GOLDEN.len() as u64);
 }
 
 #[test]
@@ -682,8 +664,7 @@ fn a_file_on_disk_is_scanned_through_a_buffered_reader() {
 #[test]
 fn write_to_gives_the_bytes_of_to_bytes() {
     let later = SueFile::from_bytes(&file_bytes(4, &[8; 129], &[(*b"FUTR", 1, &[5; 40][..])]));
-    let golden = SueFile::from_bytes(GOLDEN);
-    for file in [sample(), SueFile::new(), later.unwrap(), golden.unwrap()] {
+    for file in [sample(), SueFile::new(), later.unwrap()] {
         let bytes = file.to_bytes();
         assert_eq!(file.encoded_len(), bytes.len());
         let mut whole = Vec::new();
@@ -715,33 +696,4 @@ fn a_writer_that_fails_stops_the_save_with_its_error() {
         assert_eq!(out.bytes, &bytes[..room]);
         assert!(SueFile::from_bytes(&out.bytes).is_err());
     }
-}
-
-// The old file.
-
-#[test]
-fn the_golden_file_still_loads_and_holds_nothing_unread() {
-    let file = SueFile::from_bytes(GOLDEN).expect("the 0.0.75 file loads");
-    assert_eq!(file.container_version(), 1);
-    assert!(file.header_extension().is_empty());
-    assert_eq!(file.to_bytes(), GOLDEN, "saved again byte for byte");
-    // Its extension component is read as opaque here, which is enough to
-    // see that every entity decodes to its end.
-    let arena = file.arena(&registry()).expect("its arena loads");
-    assert!(!arena.is_empty());
-    for (_, entity) in arena.iter() {
-        assert!(!entity.holds_unread(), "{} has unread bytes", entity.name());
-        assert!(entity.unread_tail().is_empty());
-        for kind in ComponentKind::ALL {
-            assert!(entity.unread_component(kind).is_none());
-        }
-    }
-    // A save puts the rasters into the pixel store (arena version 2); the
-    // copy for older Sue encodes the arena as 0.0.75 did, byte for byte.
-    let mut again = SueFile::from_bytes(GOLDEN).unwrap();
-    again.set_arena(&arena);
-    assert_ne!(again.to_bytes(), GOLDEN);
-    let (older, left_out) = again.copy_for_older_sue(&arena);
-    assert!(left_out.is_empty());
-    assert_eq!(older.to_bytes(), GOLDEN, "the arena encodes as 0.0.75 did");
 }

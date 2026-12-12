@@ -1043,7 +1043,7 @@ mod tests {
     #[test]
     fn every_mark_reads_on_every_page_of_every_theme() {
         let presets = presets();
-        assert!(presets.len() >= 3);
+        assert!(presets.len() >= 2);
         for (id, theme) in &presets {
             for ink in pages(theme) {
                 let marks = PageMarks::resolve(theme, &ink);

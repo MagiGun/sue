@@ -36,7 +36,7 @@ use super::button::{
     Sheet, Table, Visual, chosen_fill, control_id, density_columns, disabled_ink, edge, ink_on,
     interact, line, mix, paint_inner_ring, paint_line, place,
 };
-use super::{Density, Radius, Roving, Space, TextRole, focus, motion, nested_radius};
+use super::{Density, Radius, Roving, Space, TextRole, focus, nested_radius};
 use crate::Theme;
 use crate::icons::{self, Icon};
 
@@ -364,17 +364,7 @@ impl Marked<'_> {
     pub fn show_at(self, ui: &Ui, rect: Rect, theme: &Theme) -> Response {
         let enabled = self.enabled && ui.is_enabled();
         let response = interact(ui, rect, control_id(ui, self.salt), enabled);
-        // A box fills at the fast pace; a knob travels at the base pace.
-        let pace = match self.mark {
-            Mark::Track(_) => motion::Pace::Base,
-            _ => motion::Pace::Fast,
-        };
-        let on = motion::timed(
-            ui.ctx(),
-            response.id.with("sue-on"),
-            self.mark.is_on(),
-            pace,
-        );
+        let on = if self.mark.is_on() { 1.0 } else { 0.0 };
         if ui.is_rect_visible(rect) {
             let visual = Visual::of(ui, &response, enabled);
             self.paint(ui.painter(), rect, theme, Density::of(ui), visual, on);
@@ -684,18 +674,10 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
             picked = Some(index);
         }
         if ui.is_rect_visible(rect) {
-            // The thumb slides to the chosen cell on the spring. It is
-            // kept as an offset from the strip, so that scrolling the
-            // strip moves nothing.
+            // The thumb sits on the chosen cell.
             let thumb = self.chosen.and_then(|index| cells.get(index)).map(|cell| {
-                let left = motion::spring(
-                    ui.ctx(),
-                    id.with("sue-thumb-left"),
-                    cell.left() - rect.left(),
-                );
-                // A bouncy spring never swings it out of the strip.
-                let width = motion::spring(ui.ctx(), id.with("sue-thumb-width"), cell.width())
-                    .clamp(0.0, rect.width());
+                let left = cell.left() - rect.left();
+                let width = cell.width().clamp(0.0, rect.width());
                 let left = left.clamp(0.0, (rect.width() - width).max(0.0));
                 Rect::from_min_size(
                     pos2(rect.left() + left, cell.top()),
@@ -1328,7 +1310,7 @@ mod tests {
 
     #[test]
     fn choices_tell_assistive_technology_what_they_are() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let (_, output) = bench.frame(Density::Regular, Vec::new(), |ui, theme| {
             let _ = checkbox("grid", "Grid", true).show(ui, theme);
             let _ = checkbox("rulers", "Rulers", false).show(ui, theme);
@@ -1380,7 +1362,7 @@ mod tests {
 
     #[test]
     fn choices_take_the_sizes_of_their_density() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         for density in Density::ALL {
             let ((marks, strip, wide, room), _) = bench.frame(density, Vec::new(), |ui, theme| {
                 let room = ui.available_width();
@@ -1445,7 +1427,7 @@ mod tests {
 
     #[test]
     fn a_click_on_the_label_asks_to_change_the_choice() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let (shown, _) = bench.frame(Density::Regular, Vec::new(), column);
         let places: Vec<Rect> = shown.iter().map(|response| response.rect).collect();
         for (index, place) in places.iter().enumerate() {
@@ -1467,7 +1449,7 @@ mod tests {
 
     #[test]
     fn a_chip_goes_by_its_cross_or_by_delete_and_flips_by_its_body() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let show = |ui: &mut Ui, theme: &Theme| {
             chip("tag", "A tag", false)
                 .removable("Remove")
@@ -1521,7 +1503,7 @@ mod tests {
 
     #[test]
     fn the_arrow_keys_walk_a_radio_group_and_skip_what_is_disabled() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let _ = group(&mut bench, vec![key(Key::Tab)], 0);
         assert_eq!(group(&mut bench, Vec::new(), 0).1, [true, false, false]);
         // Down skips the disabled B and lands on C.
@@ -1556,7 +1538,7 @@ mod tests {
 
     #[test]
     fn a_segmented_strip_answers_clicks_and_arrows() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let rect = views(&mut bench, Vec::new(), 0).response.rect;
         // A click on the last cell picks the last answer.
         let clicked = bench.click(
@@ -1601,7 +1583,7 @@ mod tests {
 
     #[test]
     fn the_focus_ring_rounds_the_mark_of_a_choice_in_every_density() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let show = |ui: &mut Ui, theme: &Theme| checkbox("grid", "Grid", true).show(ui, theme);
         for density in Density::ALL {
             let _ = bench.click(pos2(700.0, 500.0), density, show);
@@ -1628,7 +1610,7 @@ mod tests {
 
     #[test]
     fn a_choice_is_named_by_its_salt_not_by_its_place() {
-        let mut bench = Bench::new(true);
+        let mut bench = Bench::new();
         let ids = |bench: &mut Bench, before: usize| {
             bench
                 .frame(Density::Regular, Vec::new(), |ui, theme| {
@@ -1662,18 +1644,13 @@ mod tests {
     }
 
     #[test]
-    fn a_flip_moves_then_rests_and_lands_at_once_when_motion_is_off() {
-        let mut bench = Bench::new(false);
+    fn a_flip_lands_at_once() {
+        let mut bench = Bench::new();
         let settles = |bench: &mut Bench, on: bool| (0..120).any(|_| !moving(&flips(bench, on)));
         assert!(settles(&mut bench, false), "at rest while nothing changes");
-        assert!(moving(&flips(&mut bench, true)), "a flip moves");
-        assert!(settles(&mut bench, true), "and comes to rest");
-        // With instant transitions a flip lands in the frame it happens.
-        let mut instant = Bench::new(true);
-        assert!(settles(&mut instant, false));
         assert!(
-            !moving(&flips(&mut instant, true)),
-            "instant: no frames asked"
+            !moving(&flips(&mut bench, true)),
+            "a flip asks for no frames"
         );
     }
 }

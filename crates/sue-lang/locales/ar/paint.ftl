@@ -473,16 +473,8 @@ new-versions-are-published-as-releases = تُنشر الإصدارات الجد�
 sue-never-downloads-installs-anything-itself = لا تقوم Sue بتنزيل أو تثبيت أي شيء بنفسها على الإطلاق.
 flip-canvas-and-fit = عكس لوحة الرسم وملاءمتها
 rotate-canvas-right = تدوير لوحة الرسم يميناً
-panels = لوحات { $bits }
 sue-paint-has-no-data-folder = Sue Paint لا تملك مجلد بيانات
-hide =
-    إخفاء { $command }
-
-add-3 =
-    إضافة { $command }
-
 cannot-keep-the-palettes-settings = يتعذر حفظ إعدادات اللوحات: { $error }
-menus = قوائم { $value }
 record = تسجيل
 auto-action = إجراء تلقائي { $value }
 recording-run-commands-menus = جارٍ التسجيل: شغّل الأوامر من القوائم
@@ -1712,9 +1704,6 @@ pref-automatically-switch-ime-when-typing-text-into-p = تبديل IME تلقا�
 pref-interface-color = لون الواجهة:
 pref-gray = رمادي
 pref-sue-theme = سمة Sue
-pref-void = فراغ
-pref-graphite = غرافيت
-pref-paper = ورق
 pref-custom = مخصص
 pref-adjust-density = ضبط الكثافة:
 pref-touch-operations = عمليات اللمس

@@ -48,25 +48,14 @@ mod paint_tools;
 mod paint_touch;
 mod paint_vector;
 mod paint_view;
-mod rich_text;
 mod scanner;
 mod settings;
 mod shell;
 mod shell_polish;
-mod sve;
 mod ui_buttons;
 mod ui_dialogs;
 mod ui_export;
 mod ui_inputs;
-mod writer_bars;
-mod writer_compile;
-mod writer_corkboard;
-mod writer_dialogs;
-mod writer_document;
-mod writer_outliner;
-mod writer_panes;
-mod writer_start;
-mod writer_touch;
 
 use sue_rice::RiceValue;
 use sue_wm::ShellRequest;
@@ -124,12 +113,6 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.settle();
         p81_figures::figures(tour)?;
         return p82_figures::figures(tour);
-    }
-    // `SUE_SNAPSHOT_ONLY=sve` runs Sue VE's scenes alone (only while it
-    // is registered: see `applets::FOLDED_STUDIOS`).
-    if crate::applets::FOLDED_STUDIOS && std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("sve")
-    {
-        return sve::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=start` runs Sue START's scenes alone, at 1366 by
     // 768 and 1920 by 1080.
@@ -205,14 +188,7 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     // 12 and 13. Back to the Hub, then into Sue Paint again.
     shell::entering(tour)?;
 
-    // 14 to 19a. Sue Writer on a sample novel, and 50a to 50h, Sue VE
-    // on a sample edit: only while they are registered (see
-    // `applets::FOLDED_STUDIOS`).
-    if crate::applets::FOLDED_STUDIOS {
-        folded_studios(tour)?;
-    }
-
-    // 19b, 19c, 31a and 31f. Sue START with work on it, languages and the
+    // 19b and 31f. Sue START with work on it, languages and the
     // Layout menu.
     hub::lists(tour)?;
     shell::languages(tour)?;
@@ -230,9 +206,6 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.camera.size = size;
         hub::touch(tour, prefix)?;
         paint_touch::touch(tour, prefix)?;
-        if crate::applets::FOLDED_STUDIOS {
-            writer_touch::touch(tour, prefix, interface == "phone")?;
-        }
     }
 
     // 24 to 26. Settings shaped to each screen. The desktop window's
@@ -276,35 +249,6 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     paint_at_rest(tour);
     scanner::scenes(tour)?;
     Ok(())
-}
-
-/// Sue Writer's and Sue VE's scenes, for when they are registered as
-/// studios of their own again.
-fn folded_studios(tour: &mut Tour<'_>) -> Result<(), String> {
-    writer_document::open(tour)?;
-    writer_bars::find_bar(tour)?;
-    writer_bars::font_list(tour)?;
-    writer_bars::text_color(tour)?;
-    writer_corkboard::corkboard(tour)?;
-    writer_outliner::outliner(tour)?;
-    writer_panes::inspector(tour)?;
-    writer_document::composition(tour)?;
-    writer_compile::dialog(tour)?;
-    writer_compile::export_and_tables(tour)?;
-    writer_dialogs::dialogs(tour)?;
-    writer_document::format_menu(tour)?;
-    writer_start::desktop(tour)?;
-    writer_document::comments(tour)?;
-    // 19a1. What the rich text editor marks on the page.
-    rich_text::marks(tour)?;
-    sve::scenes(tour)
-}
-
-/// Shows one view, dialog or menu of Sue Writer over the novel's pages and
-/// writes the picture `name`.
-fn writer_view(tour: &mut Tour<'_>, target: &str, name: &str) -> Result<(), String> {
-    tour.writer_go(&["dialog/close", "view/document", target]);
-    tour.shoot(name)
 }
 
 /// Puts Sue Paint's palettes at rest: the workspace of the layout style

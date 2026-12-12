@@ -447,6 +447,13 @@ fn the_two_finger_swipe_and_rotation_move_the_view_only_while_set_to() {
     paint.command("view.reset_display");
     paint.settle(4);
     let still = line(&mut paint);
+    // The same line: the brush samples the clock, so a line drawn later
+    // may round a few edge pixels one step the other way.
+    let same = |drawn: &[u8]| {
+        drawn.len() == still.len()
+            && drawn.iter().zip(&still).all(|(a, b)| a.abs_diff(*b) <= 1)
+            && drawn.iter().zip(&still).filter(|(a, b)| a != b).count() < 16
+    };
     let gestures = [
         (
             sue_paint::studio_mode::SWIPE_KEY,
@@ -464,14 +471,14 @@ fn the_two_finger_swipe_and_rotation_move_the_view_only_while_set_to() {
     for (setting, on, shift, turn) in gestures {
         set(&mut paint, setting, "none");
         two_fingers(&mut paint, middle, shift, turn);
-        assert_eq!(line(&mut paint), still, "{setting} set to Nothing");
+        assert!(same(&line(&mut paint)), "{setting} set to Nothing");
         set(&mut paint, setting, on);
         two_fingers(&mut paint, middle, shift, turn);
-        assert_ne!(line(&mut paint), still, "{setting} moved the view");
+        assert!(!same(&line(&mut paint)), "{setting} moved the view");
         // Back to where the picture was, for the next gesture.
         paint.command("view.reset_display");
         paint.settle(4);
-        assert_eq!(line(&mut paint), still, "{setting}: the view reset");
+        assert!(same(&line(&mut paint)), "{setting}: the view reset");
     }
 }
 

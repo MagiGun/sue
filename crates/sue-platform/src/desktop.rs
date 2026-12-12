@@ -12,9 +12,8 @@
 //! application draws them inside the main window instead.
 //!
 //! Rendering is event-driven. After every frame the loop asks two
-//! questions: does the application still animate (a spring in motion, which
-//! also calls `request_repaint`), and when does egui want its next frame
-//! (a hover fade, a caret blink)? With neither, it blocks in
+//! questions: does the application still animate (a stroke, a progress
+//! bar), and when does egui want its next frame (a caret blink)? With neither, it blocks in
 //! [`ControlFlow::Wait`] and draws nothing until input arrives.
 //!
 //! In the browser the window is the page's canvas and the loop is the
@@ -2176,7 +2175,7 @@ mod tests {
             plan_step(FramePacing::Sleep, Some(soon), now, None, 60),
             Step::WaitUntil(soon)
         );
-        // egui asks for a frame now (a spring called request_repaint).
+        // egui asks for a frame now (something called request_repaint).
         assert_eq!(
             plan_step(FramePacing::Sleep, Some(now), now, Some(now), 60),
             Step::Redraw

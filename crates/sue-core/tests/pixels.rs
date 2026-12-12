@@ -1,9 +1,8 @@
 //! The pixel store through the file API: `PIXL` version 1 beside an
-//! `ARNA` of version 2, the copy for older Sue (version 1), the blobs kept
+//! `ARNA` of version 2, the blobs kept
 //! for data this build cannot read, and a save that fails part way.
 
 use std::io::{self, Write};
-use std::path::PathBuf;
 
 use sue_core::codec::{Reader, Writer};
 use sue_core::file::{ARENA, PIXELS};
@@ -200,31 +199,8 @@ fn an_empty_layer_costs_a_few_bytes() {
         file.set_arena(&arena);
         file.to_bytes()
     };
-    // 47.4 MB as 0.0.75 stores it; one byte per tile here.
+    // 47.4 MB as flat pixels; one byte per tile here.
     assert!(bytes.len() < 1024, "{} bytes", bytes.len());
-}
-
-#[test]
-fn version_one_and_version_two_load_to_equal_arenas() {
-    let arena = every_state();
-    let mut tiled = SueFile::new();
-    tiled.set_arena(&arena);
-    let (older, left_out) = tiled.copy_for_older_sue(&arena);
-    assert!(left_out.is_empty());
-    let older = SueFile::from_bytes(&older.to_bytes()).unwrap();
-    assert_eq!(older.chunk(ARENA).unwrap().version, 1);
-    assert!(older.chunk(PIXELS).is_none());
-    let tiled = SueFile::from_bytes(&tiled.to_bytes()).unwrap();
-    let (a, b) = (
-        tiled.arena(&registry()).unwrap(),
-        older.arena(&registry()).unwrap(),
-    );
-    same(&a, &b);
-    same(&arena, &b);
-    // The copy is what 0.0.75 wrote: every raster inline, no TILED bit.
-    let mut inline = Writer::new();
-    arena.encode(&mut inline);
-    assert_eq!(older.chunk(ARENA).unwrap().payload, inline.into_bytes());
 }
 
 #[test]
@@ -421,70 +397,6 @@ fn blobs_nothing_known_points_at_survive_beside_unknown_data() {
     assert_eq!(store_len(&opaque), blobs);
 }
 
-#[test]
-fn the_copy_for_older_sue_leaves_out_what_it_cannot_read() {
-    let mut arena = every_state();
-    let mut payload = Writer::new();
-    payload.u32(2);
-    payload.u32(2);
-    payload.u8(PixelFormat::RGBA16_CODE);
-    payload.bytes(&[0; 32]);
-    let mut entity = Writer::new();
-    entity.raw(&[0xCD; 16]);
-    entity.str("Deep layer");
-    entity.str("sue.raster");
-    entity.str(ComponentKind::RasterTile2D.name());
-    entity.len(1);
-    entity.str(ComponentKind::RasterTile2D.name());
-    entity.bytes(payload.as_bytes());
-    entity.len(0);
-    entity.len(0);
-    entity.len(0);
-    let bytes = entity.into_bytes();
-    let deep = Entity::decode(&mut Reader::new(&bytes), &registry()).unwrap();
-    // A 16-bit code is reserved, not read: the raster is kept, not drawn.
-    assert!(raster_of(&deep).is_none());
-    assert!(deep.unread_component(ComponentKind::RasterTile2D).is_some());
-    arena.insert_keep_id(deep).unwrap();
-
-    // The new build keeps it through a save.
-    let file = saved(&arena);
-    let loaded = file.arena(&registry()).unwrap();
-    same(&arena, &loaded);
-
-    let (older, left_out) = file.copy_for_older_sue(&loaded);
-    assert_eq!(left_out, ["Deep layer"]);
-    let older = SueFile::from_bytes(&older.to_bytes()).unwrap();
-    let back = older.arena(&registry()).unwrap();
-    let deep = back
-        .iter()
-        .find(|(_, e)| e.name() == "Deep layer")
-        .unwrap()
-        .1;
-    assert!(!deep.holds_unread());
-    assert_eq!(deep.base_kind(), None);
-}
-
-#[test]
-fn the_golden_file_of_0_0_75_loads_and_saves_into_the_store() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/kernel.sue");
-    let bytes = std::fs::read(path).unwrap();
-    let file = SueFile::from_bytes(&bytes).unwrap();
-    let arena = file.arena(&registry()).unwrap();
-    assert!(arena.iter().any(|(_, entity)| raster_of(entity).is_some()));
-    // Saved by this build: the rasters go into the store, the unknown
-    // chunk of the golden file stays, and it all reads back the same.
-    let mut resaved = file.clone();
-    resaved.set_arena(&arena);
-    let reread = SueFile::from_bytes(&resaved.to_bytes()).unwrap();
-    assert_eq!(reread.chunk(ARENA).unwrap().version, 2);
-    assert!(reread.chunk(*b"GOLD").is_some());
-    same(&arena, &reread.arena(&registry()).unwrap());
-    // And the copy for older Sue is the golden arena again, byte for byte.
-    let (older, _) = reread.copy_for_older_sue(&reread.arena(&registry()).unwrap());
-    assert_eq!(older.chunk(ARENA), file.chunk(ARENA));
-}
-
 /// A writer that fails once `limit` bytes have gone through it.
 struct FailAt<W> {
     inner: W,
@@ -564,30 +476,6 @@ fn a_save_that_fails_at_any_byte_leaves_the_old_file_whole() {
         .unwrap();
     same(&second, &loaded);
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn the_canvas_layout_of_older_builds_keeps_no_blob_alive() {
-    let mut arena = Arena::new();
-    layer(&mut arena, "Kept", line_art(300, 300, 3));
-    let gone = layer(&mut arena, "Deleted", line_art(300, 300, 4));
-    let mut file = SueFile::new();
-    // Written by the builds before the Hub, long before the pixel store.
-    file.set(Chunk {
-        tag: *b"SCNE",
-        version: 1,
-        payload: vec![7, 1],
-    });
-    file.set_arena(&arena);
-    let file = SueFile::from_bytes(&file.to_bytes()).unwrap();
-    let blobs = store_len(&file);
-    let mut smaller = file.arena(&registry()).unwrap();
-    smaller.despawn(smaller.handle_of(gone).unwrap()).unwrap();
-    let mut again = file.clone();
-    again.set_arena(&smaller);
-    assert!(store_len(&again) < blobs, "the deleted layer's blobs go");
-    assert_eq!(again.chunk(*b"SCNE").unwrap().payload, [7, 1]);
-    same(&smaller, &again.arena(&registry()).unwrap());
 }
 
 #[test]

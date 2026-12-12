@@ -523,8 +523,8 @@ pub(crate) struct Typing {
     picture: EntityId,
     /// The words drawn, what they say, and where (picture pixels).
     drawn: Option<(egui::TextureHandle, Lettering, [f32; 4])>,
-    /// The caret's glide and blink.
-    glide: sue_type::caret::CaretGlide,
+    /// The caret's blink.
+    blink: sue_type::caret::CaretBlink,
     /// Where the caret goes next frame (a click on the words).
     place: Option<usize>,
     /// The Text tool's settings and the ink the words last took.
@@ -691,7 +691,7 @@ impl SuePaint {
             before,
             picture,
             drawn: None,
-            glide: sue_type::caret::CaretGlide::default(),
+            blink: sue_type::caret::CaretBlink::default(),
             place: None,
             selected: 0..0,
             reading: String::new(),
@@ -804,14 +804,7 @@ impl SuePaint {
         let Some(view) = self.doc().map(|doc| doc.view) else {
             return;
         };
-        let rice = cx.rice();
-        let motion = sue_type::caret::CaretMotion::new(
-            rice.get_bool(sue_wm::SMOOTH_CARET_KEY).unwrap_or(true),
-            rice.get_i64(sue_wm::CARET_GLIDE_KEY)
-                .unwrap_or(sue_type::caret::GLIDE_MS),
-            cx.view.profile.budget().spring_physics,
-            &ui.visuals().text_cursor,
-        );
+        let motion = sue_type::caret::CaretMotion::new(&ui.visuals().text_cursor);
         let look = self.text_look();
         let Some(typing) = self.typing.as_mut() else {
             return;
@@ -955,19 +948,13 @@ impl SuePaint {
                 3.0,
             ));
         }
-        // The caret glides and blinks as in Sue's editors.
-        let look = typing.glide.frame(
+        // The caret blinks as in Sue's editors.
+        let look = typing.blink.frame(
             sue_type::caret::Frame {
                 target: egui::Rect::from_two_pos(pos2(top[0], top[1]), pos2(bottom[0], bottom[1])),
                 cause: ((caret as u64) << 32) | typing.lettering.content.len() as u64,
-                view: u64::from(view.zoom.to_bits()),
                 shown: true,
-                viewport: egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(size[0] as f32, size[1] as f32),
-                ),
                 now: ctx.input(|input| input.time),
-                dragging: false,
             },
             motion,
         );
@@ -986,9 +973,7 @@ impl SuePaint {
                 painter.line_segment([screen(a), screen(b)], stroke);
             }
         }
-        if look.moving {
-            ctx.request_repaint();
-        } else if let Some(wake) = look.wake {
+        if let Some(wake) = look.wake {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wake));
         }
     }

@@ -23,7 +23,6 @@ use super::list::{
     DISABLED_PICTURE, ListRow, RowAction, actions_ui, blend, heading, one_line, paint_line, salted,
     scoped, state_fill, under_pointer,
 };
-use super::motion;
 use super::progress::paint_skeleton;
 use super::tokens::{Density, Elevation, Radius, Space, TextRole, nested_radius};
 use crate::Theme;
@@ -146,13 +145,13 @@ fn paint_box(ui: &Ui, response: &Response, theme: &Theme, enabled: bool) -> (Col
     let rect = response.rect;
     let painter = ui.painter();
     let over = enabled && under_pointer(response);
-    let lift = motion::hover_t(ui.ctx(), response.id.with("sue-lift"), over);
+    let lift = if over { 1.0 } else { 0.0 };
     if lift > 0.0 {
         let mut shadow = theme.elevation(Elevation::Raised);
         shadow.color = shadow.color.gamma_multiply(lift);
         painter.add(shadow.as_shape(rect, theme.corner(Radius::Lg)));
     }
-    let fill = state_fill(ui, response, theme, theme.surface(2), false, enabled);
+    let fill = state_fill(response, theme, theme.surface(2), false, enabled);
     painter.rect_filled(rect, theme.radius(Radius::Lg), fill);
     (fill, lift)
 }
@@ -597,7 +596,7 @@ impl<'a> ThumbnailCard<'a> {
         let response = ui.interact(hit, self.id.with("sue-tick"), sense);
         response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, ticked, label));
         let wanted = ticked || response.has_focus() || (enabled && under_pointer(card));
-        let shown = motion::hover_t(ui.ctx(), self.id.with("sue-tick-shown"), wanted);
+        let shown = if wanted { 1.0 } else { 0.0 };
         if shown > 0.0 && ui.is_rect_visible(mark) {
             let mut painter = ui.painter().clone();
             painter.multiply_opacity(shown);

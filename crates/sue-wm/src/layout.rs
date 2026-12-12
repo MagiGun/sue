@@ -6,13 +6,20 @@
 use egui::{Rect, pos2};
 use sue_platform::{FormFactor, SafeAreaInsets};
 
-/// Sizes from the rice.
+/// The bar sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutMetrics {
     /// Height of the top bar on a desktop.
     pub bar_height: f32,
-    /// Height of the status bar.
+    /// Height of the status bar (0 when it is off).
     pub status_bar_height: f32,
+}
+
+impl LayoutMetrics {
+    /// The top bar's height on a desktop (touch layouts make it taller).
+    pub const BAR_HEIGHT: f32 = 28.0;
+    /// The status bar's height, when it is on.
+    pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 }
 
 /// One layout question.

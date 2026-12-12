@@ -5,7 +5,7 @@
 //! lists and pictures stay exact, and takes the keyboard, the mouse, the
 //! clipboard (keeping formatting between Sue's own documents) and input
 //! methods. Edits go through [`crate::edit`], so undo covers them. The
-//! caret glides to its new place and blinks at rest ([`crate::caret`]).
+//! caret jumps to its new place and blinks at rest ([`crate::caret`]).
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -20,7 +20,7 @@ use sue_model::{TextMarks, mark_kind as kind};
 use sue_wm::ui::{Density, Elevation, Layer, Radius, Space, Tip, tooltip};
 use sue_wm::{AppletContext, ArenaEdit, ItemState, MenuItem};
 
-use crate::caret::{self, CaretGlide, CaretMotion};
+use crate::caret::{self, CaretBlink, CaretMotion};
 use crate::edit;
 use crate::layout::{
     Block, Ink, Laid, PX_PER_PT, PageMarks, PageSetup, Setting, Source, ViewMode, byte_of_char,
@@ -270,7 +270,7 @@ pub struct Editor {
     scroll_target: Option<Caret>,
     /// How the caret glides and blinks, from the rice and the hardware.
     motion: CaretMotion,
-    glide: CaretGlide,
+    blink: CaretBlink,
     /// The caret in a table cell, while it is in one.
     cell: Option<CellCaret>,
     /// The spelling menu of the word last pressed with the secondary
@@ -338,7 +338,7 @@ impl Editor {
             had_focus: false,
             scroll_target: None,
             motion: CaretMotion::STILL,
-            glide: CaretGlide::default(),
+            blink: CaretBlink::default(),
             cell: None,
             left_cell: None,
             tracking: None,
@@ -1133,14 +1133,7 @@ impl Editor {
             }
         }
         self.prepare(&ctx, cx, docs, view);
-        let rice = cx.rice();
-        self.motion = CaretMotion::new(
-            rice.get_bool(sue_wm::SMOOTH_CARET_KEY).unwrap_or(true),
-            rice.get_i64(sue_wm::CARET_GLIDE_KEY)
-                .unwrap_or(caret::GLIDE_MS),
-            cx.view.profile.budget().spring_physics,
-            &ui.visuals().text_cursor,
-        );
+        self.motion = CaretMotion::new(&ui.visuals().text_cursor);
         if !ctx.input(|input| input.focused) {
             // The window is in the background: a lit caret, no frames.
             self.motion.blink = None;
@@ -1870,7 +1863,7 @@ impl Editor {
                 self.prepare(&ctx, cx, &docs, view);
             }
         }
-        let caret = self.caret_look(ui, view, focused, response.dragged());
+        let caret = self.caret_look(ui, focused);
         self.paint(ui, view, focused, caret);
         self.paint_handles(ui);
         if !view.read_only && self.touch_bar(ui, cx) {
@@ -3437,34 +3430,23 @@ impl Editor {
         }
     }
 
-    /// Where to draw the caret this frame, on screen: gliding to its place
-    /// and blinking at rest ([`crate::caret`]). `None` while the blink has
+    /// Where to draw the caret this frame, on screen: at its place,
+    /// blinking at rest ([`crate::caret`]). `None` while the blink has
     /// it dark, or when it is not drawn (no keyboard, or an input method
     /// composing in its place). Asks for the frames that need it and no
     /// others.
-    fn caret_look(
-        &mut self,
-        ui: &Ui,
-        view: &EditorView<'_>,
-        focused: bool,
-        dragging: bool,
-    ) -> Option<Rect> {
+    fn caret_look(&mut self, ui: &Ui, focused: bool) -> Option<Rect> {
         let target = self.shown_caret();
         let shown = focused && self.preedit.is_none() && target.is_some();
         let offset = self.origin.to_vec2();
         let frame = caret::Frame {
             target: target.unwrap_or(Rect::NOTHING).translate(-offset),
             cause: self.caret_cause(),
-            view: self.view_key(view),
             shown,
-            viewport: self.viewport.translate(-offset),
             now: ui.input(|input| input.time),
-            dragging,
         };
-        let look = self.glide.frame(frame, self.motion);
-        if look.moving {
-            ui.ctx().request_repaint();
-        } else if shown
+        let look = self.blink.frame(frame, self.motion);
+        if shown
             && let Some(wake) = look
                 .wake
                 .and_then(|wake| Duration::try_from_secs_f64(wake).ok())
@@ -3472,17 +3454,11 @@ impl Editor {
             ui.ctx().request_repaint_after(wake);
         }
         let target = target?;
-        // At rest the caret's own bar is drawn, untouched.
-        let bar = if look.moving {
-            look.bar.translate(offset)
-        } else {
-            target
-        };
-        (shown && look.lit).then_some(bar)
+        (shown && look.lit).then_some(target)
     }
 
     /// What puts the caret where it is: its place and its document's
-    /// revision. It glides when this changes.
+    /// revision. The blink starts over when this changes.
     fn caret_cause(&self) -> u64 {
         let revision = self
             .docs
@@ -3491,27 +3467,6 @@ impl Editor {
             .map_or(0, |cached| cached.key.revision);
         let mut hasher = DefaultHasher::new();
         (self.caret.doc, self.caret.offset, revision).hash(&mut hasher);
-        hasher.finish()
-    }
-
-    /// How the documents are shown: which ones, the zoom, the page and
-    /// where it sits. The caret never glides across a change of these.
-    fn view_key(&self, view: &EditorView<'_>) -> u64 {
-        let mode = match view.mode {
-            ViewMode::Page => 0,
-            ViewMode::Draft { width } => width.to_bits(),
-        };
-        let mut hasher = DefaultHasher::new();
-        (
-            &self.docs,
-            mode,
-            view.zoom.to_bits(),
-            self.laid.page.x.to_bits(),
-            self.laid.page.y.to_bits(),
-            self.page_x.to_bits(),
-            self.gap.to_bits(),
-        )
-            .hash(&mut hasher);
         hasher.finish()
     }
 

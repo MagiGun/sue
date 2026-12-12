@@ -42,7 +42,6 @@ use egui::{
 };
 
 use super::focus::focus_ring;
-use super::motion::{self, Motion, Pace};
 use super::progress::ProgressBar;
 use super::tokens::{Density, Elevation, Layer, Radius, Space, TextRole};
 use super::tooltip::{Tip, tooltip};
@@ -158,7 +157,7 @@ pub(super) fn close_button(ui: &Ui, id: Id, rect: Rect, label: &str, theme: &The
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     let radius = theme.radius(Radius::Md);
-    let lit = motion::hover_t(ui.ctx(), id.with("sue-hover"), response.hovered());
+    let lit = if response.hovered() { 1.0 } else { 0.0 };
     let fill = if response.is_pointer_button_down_on() {
         theme.fill_pressed()
     } else {
@@ -542,14 +541,6 @@ impl Toasts {
         } else {
             Density::Regular
         };
-        let seconds = Motion::of(ctx).seconds(Pace::Base);
-        let along = |since: f64| {
-            if seconds <= 0.0 {
-                1.0
-            } else {
-                motion::ease(((now - since) as f32 / seconds).clamp(0.0, 1.0))
-            }
-        };
         // A modal dialog (as the last frame left it): the stack waits
         // under its scrim, with its clock stopped.
         let modal = ctx.memory(|memory| memory.top_modal_layer()).is_some();
@@ -622,13 +613,8 @@ impl Toasts {
             entry.leaving = Some(now);
             events.push(ToastEvent::Expired(entry.id));
         }
-        // What has faded out is gone, and so is what left while it was
-        // folded or before it was ever drawn.
-        self.entries.retain(|entry| {
-            entry
-                .leaving
-                .is_none_or(|since| entry.rects.is_some() && along(since) < 1.0)
-        });
+        // What left is gone at once.
+        self.entries.retain(|entry| entry.leaving.is_none());
         if self.entries.is_empty() {
             self.rest();
             return events;
@@ -682,8 +668,8 @@ impl Toasts {
                         theme.text,
                         (width - taken).max(control),
                     );
-                    let entered = entry.shown.map_or(0.0, along);
-                    let left = entry.leaving.map_or(0.0, along);
+                    let entered = if entry.shown.is_some() { 1.0 } else { 0.0 };
+                    let left = if entry.leaving.is_some() { 1.0 } else { 0.0 };
                     // A bar for work going on, under the words.
                     let bar = entry
                         .toast
@@ -850,7 +836,7 @@ impl Toasts {
                 let through = !modal
                     && pressed
                     && pointer.is_some_and(|at| place.contains(at) && !buttons.contains(at));
-                let clear = motion::hover_t(ctx, id.with("sue-see-through"), through);
+                let clear = if through { 1.0 } else { 0.0 };
                 entry.see_through = clear;
                 let opacity = toast.presence * (1.0 - SEE_THROUGH * clear);
                 child.set_opacity(opacity);
@@ -982,7 +968,7 @@ fn fold_button(
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     let radius = theme.radius(Radius::Full);
-    let lit = motion::hover_t(ui.ctx(), id.with("sue-hover"), response.hovered());
+    let lit = if response.hovered() { 1.0 } else { 0.0 };
     let fill = if response.is_pointer_button_down_on() {
         theme.fill_pressed()
     } else {
@@ -1024,7 +1010,7 @@ fn text_button(
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
     let radius = theme.radius(Radius::Md);
-    let lit = motion::hover_t(ui.ctx(), id.with("sue-hover"), response.hovered());
+    let lit = if response.hovered() { 1.0 } else { 0.0 };
     let fill = if response.is_pointer_button_down_on() {
         theme.fill_pressed()
     } else {

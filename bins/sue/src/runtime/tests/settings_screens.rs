@@ -186,7 +186,6 @@ fn every_control_of_settings_shows_a_focus_ring_and_a_tooltip() {
         ("packages", 15),
         ("advanced", 20),
         (sue_paint::ID, 30),
-        ("sue-writer", 20),
     ] {
         open(&mut paint, page);
         let (walked, found) = walk(&mut paint, page, most);
@@ -384,6 +383,8 @@ fn an_icon_pack_without_its_filled_twins_reads_no_problem() {
         scroll(&mut paint, 200.0);
     }
     paint.click_text("Show What Could Not Be Read");
+    // The details open under it.
+    scroll(&mut paint, 200.0);
     assert!(said(&paint, "no-such-icon.svg"), "{:?}", paint.texts);
     paint.runtime.shell.close_window();
 }

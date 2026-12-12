@@ -193,7 +193,8 @@ fn sue_paint_exports_each_layer_comp_as_its_own_picture() {
         .set(
             "picture.layer_comps",
             format!(
-                "Ink	{ink},1,1,normal
+                "sue.layer_comps 2
+Ink	{ink},1,1,normal
 Paper	{ink},0,1,normal"
             ),
         );

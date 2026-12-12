@@ -17,7 +17,6 @@ open-folder = فتح المجلد
 performance = الأداء
 graphics-card = بطاقة الرسومات
 restart-sue = إعادة تشغيل Sue
-motion = الحركة والتحريك
 output = المخرج
 status = الحالة
 opening-files = فتح الملفات

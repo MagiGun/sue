@@ -1,9 +1,5 @@
 ## Sue Writer (crates/sue-writer). مسودة بالعربية.
 
-## Sue Writer (crates/sue-writer).
-
-applet-name = Sue Writer
-applet-summary = اكتب المستندات والروايات والسيناريوهات والأبحاث، ثم انشرها بصيغ PDF وWord وEPUB والمزيد.
 ## compile.rs
 
 word-document = مستند Word
@@ -17,99 +13,10 @@ sue-writer-cannot-write-files = لا يمكن لـ Sue Writer كتابة ملف�
 sue-writer-cannot-read-files-yet = لا يمكن لـ Sue Writer قراءة ملفات .{ $other } بعد
 ## menus.rs
 
-file = ملف
-new-project-ellipsis = مشروع جديد...
-new-document = مستند جديد
-new-folder = مجلد جديد
-import-a-document-ellipsis = استيراد مستند...
-export-as = تصدير كـ
-project-settings-ellipsis = إعدادات المشروع...
-back-to-the-hub = العودة إلى المركز
-edit = تحرير
-undo = تراجع
-redo = إعادة
-find-ellipsis = بحث...
-replace-ellipsis = استبدال...
-view = عرض
-text = نص
-corkboard = لوحة الملاحظات
-outliner = المخطط التفصيلي
-page-view = عرض الصفحة
-draft-view = عرض المسودة
-binder = الحافظة
-inspector = المفتش
-composition-mode = وضع التركيز في الكتابة
-typewriter-scrolling = تمرير الآلة الكاتبة
-zoom = التكبير/التصغير
-zoom-in = تكبير
-zoom-out = تصغير
-actual-size = الحجم الفعلي
-fit-to-window = ملاءمة للنافذة
-insert = إدراج
-page-break = فاصل صفحات
-scene-break = فاصل مشاهد
-footnote-ellipsis = حاشية سفلية...
-endnote-ellipsis = تعليق ختامي...
-link-ellipsis = رابط...
-picture-ellipsis = صورة...
-todays-date = تاريخ اليوم
-format = تنسيق
-bold = عريض
-italic = مائل
-underline = تسطير
-strikethrough = يتوسطه خط
-superscript = مرتفع
-subscript = منخفض
-small-capitals = أحرف استهلالية صغيرة
-all-capitals = كافة الأحرف كبيرة
-font-size = حجم الخط
-grow-font = تكبير الخط
-shrink-font = تصغير الخط
-formatting-mark = علامة التنسيق
-non-breaking-space = مسافة غير قابلة للكسر
-non-breaking-hyphen = شرطة غير قابلة للكسر
-soft-hyphen = شرطة اختيارية
-narrow-non-breaking-space = مسافة ضيقة غير قابلة للكسر
-zero-width-space = مسافة بدون عرض
-code = شفرة برمجية
-text-color = لون النص
-automatic = تلقائي
-red = أحمر
-blue = أزرق
-green = أخضر
-gray = رمادي
-highlight = تمييز
-yellow = أصفر
-pink = وردي
-none = بلا
-align-text = محاذاة النص
-left = يسار
-center = توسيط
-right = يمين
-justify = ضبط
-line-spacing = تباعد الأسطر
-single = مفرد
-double = مزدوج
-lists = قوائم
-bulleted-list = قائمة نقطية
-numbered-list = قائمة رقمية
-increase-indent = زيادة المسافة البادئة
-decrease-indent = إنقاص المسافة البادئة
-clear-direct-formatting = مسح التنسيق المباشر
-project = مشروع
-split-at-selection = تقسيم عند التحديد
-merge-with-next = دمج مع التالي
 duplicate = تكرار
 move-to-trash = نقل إلى المهملات
 empty-trash = إفراغ المهملات
 take-snapshot = أخذ لقطة فورية
-status = الحالة
-no-status = بلا حالة
-label = التسمية
-no-label = بلا تسمية
-writing-statistics-ellipsis = إحصائيات الكتابة...
-help = تعليمات
-keyboard-shortcuts = اختصارات لوحة المفاتيح
 ## project.rs
 
 character-sketch = مخطط الشخصية
@@ -151,7 +58,6 @@ ideas = أفكار
 letter = رسالة
 your-name = اسمك
 your-address = عنوانك
-date = التاريخ
 dear = عزيزي/عزيزتي ،
 kind-regards = مع خالص التحيات،
 report = تقرير
@@ -170,172 +76,6 @@ split = تقسيم
 merge = دمج
 restore-snapshot = استعادة اللقطة الفورية
 before-restoring = قبل الاستعادة
-## studio.rs
-
-open-a-project-first = افتح مشروعا أولا
-put-picture-text = وضع الصورة في النص
-imported = تم الاستيراد
-could-not-read = تعذرت قراءة { $path }: { $error }
-import = استيراد
-kib = { $name }، { $value } ك.بايت
-could-not-write = تعذرت كتابة { $path }: { $error }
-export-as-2 = تصدير كـ { $name }
-import-a-document = استيراد مستند
-raise-or-lower = رفع أو خفض
-paragraph-style = نمط الفقرة
-alignment = المحاذاة
-list = قائمة
-list-level = مستوى القائمة
-indent = المسافة البادئة
-select-word-footnote-follows = حدد الكلمة التي تتبعها الحاشية السفلية
-insert-a-picture = إدراج صورة
-snapshot = لقطة { $taken }
-took-a-snapshot = تم أخذ لقطة فورية
-not-found = غير موجود
-replace-all = استبدال الكل
-replaced = تم استبدال { $total }
-heading-1 = عنوان 1
-heading-2 = عنوان 2
-heading-3 = عنوان 3
-body-text = نص أساسي
-find-next = بحث عن التالي
-find-previous = بحث عن السابق
-writing = الكتابة
-sue-writer-new-project-ellipsis = Sue Writer: مشروع جديد...
-sue-writer-import-a-document-ellipsis = Sue Writer: استيراد مستند...
-sue-writer-compile-ellipsis = Sue Writer: تجميع...
-sue-writer-export-as-pdf-ellipsis = Sue Writer: تصدير كـ PDF...
-sue-writer-composition-mode = Sue Writer: وضع التركيز في الكتابة
-sue-writer-writing-statistics = Sue Writer: إحصائيات الكتابة
-sue-writer-keyboard-shortcuts = Sue Writer: اختصارات لوحة المفاتيح
-picture = صورة
-could-not-read-the-picture = تعذرت قراءة الصورة: { $error }
-## ui.rs
-
-menus = القوائم
-find = بحث
-find-and-replace-ctrl-f = بحث واستبدال (Ctrl+F)
-undo-ctrl-z = تراجع (Ctrl+Z)
-redo-ctrl-shift-z = إعادة (Ctrl+Shift+Z)
-bold-ctrl-b = عريض (Ctrl+B)
-italic-ctrl-i = مائل (Ctrl+I)
-underline-ctrl-u = تسطير (Ctrl+U)
-alignment-next = المحاذاة (التالي: { $next })
-align-left-ctrl-l = محاذاة لليسار (Ctrl+L)
-center-ctrl-e = توسيط (Ctrl+E)
-align-right-ctrl-r = محاذاة لليمين (Ctrl+R)
-justify-ctrl-j = ضبط (Ctrl+J)
-bulleted-list-ctrl-shift-l = قائمة نقطية (Ctrl+Shift+L)
-numbered-list-2 = قائمة رقمية
-decrease-indent-2 = إنقاص المسافة البادئة
-increase-indent-2 = زيادة المسافة البادئة
-search-fonts = بحث في الخطوط
-finding-installed-fonts-ellipsis = جار البحث عن الخطوط المثبتة...
-styles-font = خط النمط
-font = الخط
-size = الحجم
-folder = + مجلد
-new-folder-ctrl-shift-n = مجلد جديد (Ctrl+Shift+N)
-text-2 = + نص
-new-document-ctrl-n = مستند جديد (Ctrl+N)
-rename = إعادة تسمية
-open-in-sue-paint = فتح في Sue Paint
-nothing-write-here-yet = لا يوجد شيء للكتابة هنا بعد.
-start-something-new-open-project-sue = ابدأ عملا جديدا، أو افتح مشروعا من مشروع Sue هذا.
-new-2 = جديد
-in-this-project = في هذا المشروع
-words = { $name }    { $words } كلمة
-word-markdown-html-plain-text = Word أو Markdown أو HTML أو نص عادي
-no-cards-here-yet-new-documents = لا توجد بطاقات هنا بعد. تظهر المستندات والمجلدات الجديدة كبطاقات.
-synopsis = الملخص
-words-3 = الكلمات
-what-happens-here-line-two = ماذا يحدث هنا، في سطر أو سطرين
-word-target = الهدف من الكلمات
-keywords = الكلمات المفتاحية
-comma-separated = مفصولة بفواصل
-statistics = الإحصائيات
-words-characters-paragraphs = { $words } كلمة، { $count } حرفا، { $paragraphs } فقرة
-selected-words = المحدد: { $value } كلمة
-about-minutes-to-read = حوالي { $value } دقيقة للقراءة
-notes-for-yourself = ملاحظات لنفسك
-snapshots = لقطات فورية
-take = أخذ
-keep-copy-document-as-now-ctrl = الاحتفاظ بنسخة من هذا المستند كما هو الآن (Ctrl+5)
-none-yet-take-one-before-big = لا توجد لقطات بعد. خذ لقطة قبل أي إعادة كتابة كبرى.
-snapshot-words = { $saved }  ({ $words } كلمة)
-restore = استعادة
-put-version-back-what-there-now = استعادة هذه النسخة (يتم الاحتفاظ بما هو موجود كلقطة)
-outline = المخطط
-of-words = { $selected } من { $doc_words } كلمة
-draft-percent = المسودة { $draft } / { $target } ({ $value }%)
-draft-words = المسودة { $draft } كلمة
-today = اليوم { $session } / { $goal }
-today-2 = اليوم { $session }
-page-of = صفحة { $value } من { $value2 }
-zoom-in-2 = تكبير
-fit-percent = ملاءمة { $value }%
-fit-page-window-show-size = ملاءمة الصفحة للنافذة، أو عرضها بحجمها الفعلي
-zoom-out-2 = تصغير
-draft = مسودة
-page = صفحة
-previous-shift-f3 = السابق (Shift+F3)
-next-f3 = التالي (F3)
-replace-with = استبدال بـ
-replace = استبدال
-match-case = مطابقة حالة الأحرف
-whole-words = كلمات كاملة فقط
-whole-project = كامل المشروع
-close-esc = إغلاق (Esc)
-words-today-esc-to-leave = { $words } كلمة    |    اليوم { $session }    |    Esc للمغادرة
-new-project = مشروع جديد
-project-settings = إعدادات المشروع
-link = رابط
-footnote = حاشية سفلية
-endnote = تعليق ختامي
-writing-statistics = إحصائيات الكتابة
-create = إنشاء
-cancel = إلغاء
-what = ماذا
-the-whole-manuscript = المخطوطة كاملة
-what-is-open-now = ما هو مفتوح الآن
-titles = العناوين
-folders-become-chapter-titles = تصبح المجلدات عناوين فصول
-folders-and-documents-both = المجلدات والمستندات معا
-no-titles-just-the-text = بدون عناوين، النص فقط
-between-documents = بين المستندات
-a-scene-break = فاصل مشاهد (#)
-a-new-page = صفحة جديدة
-nothing = لا شيء
-a-title-page-first = صفحة عنوان أولا
-each-chapter-new-page = كل فصل في صفحة جديدة
-export-ellipsis = تصدير...
-apply = تطبيق
-web-address = عنوان الويب
-remove-link = إزالة الرابط
-note-printed-end = الملاحظة، مطبوعة في النهاية
-add-footnote = إضافة حاشية سفلية
-add-endnote = إضافة تعليق ختامي
-note-printed-foot = الملاحظة، مطبوعة في أسفل الصفحة
-close = إغلاق
-change-shortcuts-ellipsis = تغيير الاختصارات...
-settings-keymaps-any-number-keys-each = الإعدادات، تعيين المفاتيح: أي عدد من المفاتيح لكل أمر
-styles = الأنماط
-standard = قياسي
-margins-inches = الهوامش (بوصة)
-body-font = خط النص الأساسي
-heading-font = خط العنوان
-body-size-pt = حجم النص الأساسي (نقطة)
-running-head = الرأس الجاري
-manuscript-target-words = هدف المخطوطة (كلمة)
-words-a-day = كلمة في اليوم
-still-finding-installed-fonts-ellipsis = جار البحث عن الخطوط المثبتة...
-this-sitting = هذه الجلسة
-the-manuscript = المخطوطة
-everything-with-research = كل شيء، مع الأبحاث
-target = الهدف
-words-percent-there = { $target } كلمة، تم إنجاز { $value }%
-days-you-write-show-here-once = تظهر الأيام التي تكتب فيها هنا بمجرد انتهاء الجلسة.
-words-by-day = الكلمات حسب اليوم
 ## Statuses and labels (projects keep them in English; these are their names)
 
 status-to-do = قيد الانتظار
@@ -370,109 +110,6 @@ template-letter = رسالة
 template-letter-about = رسالة في صفحة واحدة.
 template-report = تقرير
 template-report-about = تقرير مع عنوان وملخص وأقسام.
-## Word counts
-
-word-count = { $count ->
-    [zero] ولا كلمة
-    [one] كلمة واحدة
-    [two] كلمتان
-    [few] { $count } كلمات
-    [many] { $count } كلمة
-   *[other] { $count } كلمة
-}
-word-count-change = { $change } كلمة
-## menus.rs
-
-table = جدول
-insert-table-ellipsis = إدراج جدول...
-rows-above = صفوف لأعلى
-rows-below = صفوف لأسفل
-columns-before = أعمدة قبل
-columns-after = أعمدة بعد
-delete = حذف
-rows = صفوف
-columns = أعمدة
-heading-row = صف الرأس
-convert = تحويل
-text-to-table = تحويل النص إلى جدول
-table-to-text = تحويل الجدول إلى نص
-## studio.rs
-
-click-in-a-table-first = انقر داخل جدول أولا
-## ui.rs
-
-heading-row-repeated-each-page = صف الرأس، مكرر في كل صفحة
-insert-table = إدراج جدول
-## menus.rs
-
-header-and-footer-ellipsis = الرأس والتذييل...
-table-of-contents-ellipsis = جدول المحتويات...
-change-case = تغيير حالة الأحرف
-## ui.rs
-
-regular-expressions = تعبيرات نمطية
-patterns-such-as-d-chapter-1 = أنماط مثل \d+ أو ^الفصل؛ $1 في الاستبدال يسترجع المجموعة الملتقطة
-header-and-footer = الرأس والتذييل
-table-of-contents = جدول المحتويات
-heading-levels = مستويات العناوين
-lists-headings-their-pages-keeps-up = يسرد العناوين مع أرقام صفحاتها ويحدثها تلقائيا.
-middle = الوسط
-header = رأس الصفحة
-footer = تذييل الصفحة
-different-first-page-none-title-page = صفحة أولى مختلفة (بدون رأس في صفحة العنوان)
-## menus.rs
-
-review = مراجعة
-new-comment-ellipsis = تعليق جديد...
-previous-comment = التعليق السابق
-next-comment = التعليق التالي
-resolve-comment = حل التعليق
-delete-comment = حذف التعليق
-delete-all-comments = حذف جميع التعليقات
-comments = التعليقات
-## studio.rs
-
-select-words-comment = حدد الكلمات للتعليق عليها
-reply = رد
-reopen-comment = إعادة فتح التعليق
-no-comments = لا توجد تعليقات
-put-caret-comments-words-first = ضع المؤشر في نص التعليق أولا
-## ui.rs
-
-no-comments-select-some-words-choose = لا توجد تعليقات. حدد بعض الكلمات واختر مراجعة، تعليق جديد.
-reopen = إعادة فتح
-resolve = حل
-show-resolved-comments = إظهار التعليقات المحلولة
-new-comment = تعليق جديد
-by = بواسطة { $value }
-your-comment = تعليقك
-add-comment = إضافة تعليق
-## Spelling
-
-check-spelling = التدقيق الإملائي أثناء الكتابة
-next-misspelling = الخطأ الإملائي التالي
-no-misspellings = لا توجد أخطاء إملائية
-add-to-dictionary = إضافة إلى القاموس
-added-to-dictionary = تمت إضافة { $word } إلى قاموس المشروع
-## Track changes
-
-track-changes = تعقب التغييرات
-record-changes = تسجيل التغييرات
-stop-recording-changes = إيقاف تسجيل التغييرات
-previous-change = التغيير السابق
-next-change = التغيير التالي
-accept-change = قبول التغيير
-reject-change = رفض التغيير
-accept-all = قبول الكل
-reject-all = رفض الكل
-accept-all-changes = قبول كافة التغييرات
-reject-all-changes = رفض كافة التغييرات
-recording-changes = جار تسجيل التغييرات
-no-longer-recording-changes = تم إيقاف تسجيل التغييرات
-no-changes = لا توجد تغييرات
-no-changes-here = لا توجد تغييرات هنا
-accepted-count = تم قبول { $count }
-rejected-count = تم رفض { $count }
 ## templates (crates/sue-writer/templates)
 
 template-cover-letter = خطاب تقديم
@@ -485,12 +122,6 @@ template-memo = مذكرة داخلية
 template-memo-about = ملاحظة قصيرة إلى الفريق: إلى، من، التاريخ والموضوع.
 template-meeting-notes = محضر اجتماع
 template-meeting-notes-about = من حضر، ما تمت مناقشته والخطوات التالية.
-presets = قوالب مسبقة
-presets-about = أنواع من الأعمال الطويلة الجاهزة للكتابة: رواية، قصة قصيرة، سيناريو والمزيد.
-templates-folder = مجلد القوالب
-templates-folder-about = افتح مجلد القوالب الخاصة بك. تتوفر قوالب Word وOpenDocument وSue Writer للمستندات الجديدة.
-save-as-template = حفظ كقالب
-saved-as-template = تم حفظ { $name } كقالب
 recipient-name = اسم المستلم
 recipient-address = عنوان المستلم
 letter-body = اكتب رسالتك هنا.
@@ -534,50 +165,3 @@ meeting-notes = محضر اجتماع
 attendees = الحاضرون
 agenda = جدول الأعمال
 action-items = المهام المطلوبة
-orientation = الاتجاه
-portrait = عمودي
-landscape = أفقي
-## ui.rs: the quick tools on phones and tablets
-
-quick-clear = مسح
-quick-link = رابط
-quick-picture = صورة
-quick-table = جدول
-quick-footnote = حاشية سفلية
-quick-comment = تعليق
-quick-page-break = فاصل صفحات
-quick-page-view = عرض الصفحة
-quick-draft-view = عرض المسودة
-quick-export-pdf = حفظ كـ PDF
-export-as-pdf-ellipsis = تصدير كـ PDF...
-export-as-docx-ellipsis = تصدير كـ مستند Word...
-export-as-odt-ellipsis = تصدير كـ نص OpenDocument...
-export-as-epub-ellipsis = تصدير كـ كتاب إلكتروني EPUB...
-export-as-html-ellipsis = تصدير كـ صفحة ويب...
-export-as-rtf-ellipsis = تصدير كـ تنسيق نص منسق (RTF)...
-export-as-md-ellipsis = تصدير كـ Markdown...
-export-as-txt-ellipsis = تصدير كـ نص عادي...
-line-spacing-single = تباعد أسطر مفرد
-line-spacing-1-15 = تباعد الأسطر 1.15
-line-spacing-1-5 = تباعد الأسطر 1.5
-line-spacing-double = تباعد أسطر مزدوج
-style-title = نمط العنوان
-style-subtitle = نمط العنوان الفرعي
-heading-4 = عنوان 4
-style-quote = نمط الاقتباس
-style-code = نمط الشفرة البرمجية
-style-break = نمط فاصل المشاهد
-style-caption = نمط التسمية التوضيحية
-style-chapter = نمط عنوان الفصل
-style-scene = نمط عنوان المشهد
-style-character = نمط الشخصية
-style-parenthetical = نمط الإرشاد الإخراجي
-style-dialogue = نمط الحوار
-style-transition = نمط الانتقال
-insert-rows-above = إدراج صفوف لأعلى
-insert-rows-below = إدراج صفوف لأسفل
-insert-columns-before = إدراج أعمدة قبل
-insert-columns-after = إدراج أعمدة بعد
-delete-rows = حذف الصفوف
-delete-columns = حذف الأعمدة
-delete-table = حذف الجدول

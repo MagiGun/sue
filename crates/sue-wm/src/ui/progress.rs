@@ -6,10 +6,9 @@
 //! - [`Skeleton`]: the shape of what is still loading, where it will be.
 //!
 //! All three are monochrome and say what they say by shape. The ones that
-//! move ask for new frames only while they are on screen, and stand still
-//! when `motion.instant_transitions` is on (or the hardware profile
-//! forbids motion): a still bar, a still ring and a still block say the
-//! same thing without a frame being drawn for them.
+//! move ask for new frames only while they are on screen: their motion
+//! says work is going on, so it stays when the rest of the interface
+//! snaps.
 
 use std::f32::consts::TAU;
 
@@ -19,12 +18,11 @@ use egui::{
 };
 
 use super::list::blend;
-use super::motion::Motion;
 use super::tokens::{Density, Radius, Space, TextRole};
 use crate::Theme;
 
 /// How long the moving part of a bar that knows no fraction takes to
-/// cross it, at `motion.animation_speed` 1, in seconds.
+/// cross it, in seconds.
 const SWEEP_SECONDS: f64 = 1.4;
 
 /// How long a spinner takes to turn once, in seconds.
@@ -34,16 +32,11 @@ const TURN_SECONDS: f64 = 0.9;
 const BREATH_SECONDS: f64 = 1.6;
 
 /// Where a movement that repeats every `seconds` is in its round, from 0
-/// to 1, or `None` when nothing may move. It asks for the next frame.
-fn round(ui: &Ui, seconds: f64) -> Option<f32> {
-    let motion = Motion::of(ui.ctx());
-    if motion.instant {
-        return None;
-    }
-    let period = seconds / f64::from(motion.speed.max(0.01));
+/// to 1. It asks for the next frame.
+fn round(ui: &Ui, seconds: f64) -> f32 {
     let time = ui.input(|input| input.time);
     ui.ctx().request_repaint();
-    Some((time.rem_euclid(period) / period) as f32)
+    (time.rem_euclid(seconds) / seconds) as f32
 }
 
 /// A bar that fills from its start as work gets done.
@@ -139,26 +132,20 @@ impl<'a> ProgressBar<'a> {
                     painter.rect_filled(done, round_corners, theme.text);
                 }
             }
-            None => match round(ui, SWEEP_SECONDS) {
-                Some(at) => {
-                    // A third of the bar that enters at the start and
-                    // leaves at the end.
-                    let part = rect.width() / 3.0;
-                    let left = rect.left() - part + (rect.width() + part) * at;
-                    let moving = Rect::from_min_max(
-                        pos2(left.max(rect.left()), rect.top()),
-                        pos2((left + part).min(rect.right()), rect.bottom()),
-                    );
-                    if moving.width() > 0.0 {
-                        painter.rect_filled(moving, round_corners, theme.text);
-                    }
+            None => {
+                // A third of the bar that enters at the start and leaves
+                // at the end.
+                let at = round(ui, SWEEP_SECONDS);
+                let part = rect.width() / 3.0;
+                let left = rect.left() - part + (rect.width() + part) * at;
+                let moving = Rect::from_min_max(
+                    pos2(left.max(rect.left()), rect.top()),
+                    pos2((left + part).min(rect.right()), rect.bottom()),
+                );
+                if moving.width() > 0.0 {
+                    painter.rect_filled(moving, round_corners, theme.text);
                 }
-                // Standing still, a part of the bar would read as that
-                // much done: the whole bar in the muted color does not.
-                None => {
-                    painter.rect_filled(rect, round_corners, theme.text_muted());
-                }
-            },
+            }
         }
         response
     }
@@ -206,7 +193,7 @@ impl<'a> Spinner<'a> {
             let painter = ui.painter();
             painter.circle_stroke(center, radius, Stroke::new(thick, theme.fill_pressed()));
             // A third of the ring, starting where the round is.
-            let start = round(ui, TURN_SECONDS).unwrap_or(0.0) * TAU - TAU / 4.0;
+            let start = round(ui, TURN_SECONDS) * TAU - TAU / 4.0;
             let steps = ((radius * 1.5).ceil() as usize).clamp(12, 96);
             let points: Vec<Pos2> = (0..=steps)
                 .map(|step| {
@@ -271,16 +258,14 @@ impl Skeleton {
 }
 
 /// The fill of a skeleton now: between the hover and the pressed fill,
-/// breathing; the hover fill when nothing may move.
+/// breathing.
 fn skeleton_fill(ui: &Ui, theme: &Theme) -> Color32 {
-    match round(ui, BREATH_SECONDS) {
-        Some(at) => blend(
-            theme.fill_hover(),
-            theme.fill_pressed(),
-            0.5 - 0.5 * (at * TAU).cos(),
-        ),
-        None => theme.fill_hover(),
-    }
+    let at = round(ui, BREATH_SECONDS);
+    blend(
+        theme.fill_hover(),
+        theme.fill_pressed(),
+        0.5 - 0.5 * (at * TAU).cos(),
+    )
 }
 
 /// Paints a skeleton over `rect`, whose corners have `radius`: for a
@@ -364,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn what_moves_asks_for_frames_and_stands_still_when_motion_is_off() {
+    fn what_moves_asks_for_frames() {
         let theme = theme();
         let moving = |ui: &mut Ui| {
             ProgressBar::indeterminate().show(ui, &theme);
@@ -373,37 +358,19 @@ mod tests {
             Skeleton::text(&theme, TextRole::Body, 120.0).show(ui, &theme);
         };
         let ctx = Context::default();
-        theme.motion.store(&ctx);
         let _ = frame(&ctx, 0.0, moving);
         assert!(frame(&ctx, 0.1, moving), "it moves, so it asks");
-        // The same with motion switched off.
-        let ctx = Context::default();
-        Motion {
-            instant: true,
-            ..theme.motion
-        }
-        .store(&ctx);
-        let _ = frame(&ctx, 0.0, moving);
-        let _ = frame(&ctx, 0.1, moving);
-        assert!(!frame(&ctx, 0.2, moving), "nothing moves, nothing is drawn");
     }
 
     #[test]
-    fn a_round_follows_the_clock_and_the_speed_setting() {
-        let theme = theme();
-        let at = |speed: f32, time: f64| {
+    fn a_round_follows_the_clock() {
+        let at = |time: f64| {
             let ctx = Context::default();
-            Motion {
-                speed,
-                ..theme.motion
-            }
-            .store(&ctx);
-            let mut seen = None;
+            let mut seen = 0.0;
             let _ = frame(&ctx, time, |ui| seen = round(ui, 2.0));
-            seen.unwrap()
+            seen
         };
-        assert!((at(1.0, 0.5) - 0.25).abs() < 1e-4);
-        assert!((at(1.0, 2.5) - 0.25).abs() < 1e-4, "it repeats");
-        assert!((at(2.0, 0.5) - 0.5).abs() < 1e-4, "twice as fast");
+        assert!((at(0.5) - 0.25).abs() < 1e-4);
+        assert!((at(2.5) - 0.25).abs() < 1e-4, "it repeats");
     }
 }

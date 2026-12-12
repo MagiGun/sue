@@ -749,7 +749,7 @@ fn pack_contact_sheet() {
     let pack = Pack::from_files("test", &files);
     let set = pack.set();
     let drawn = pack.drawn();
-    for name in ["void", "paper"] {
+    for name in ["gray", "dark-gray"] {
         let theme = {
             let mut rice = sue_rice::RiceSchema::parse(sue_rice::DEFAULT_RICE).unwrap();
             let preset = sue_rice::builtin_presets()

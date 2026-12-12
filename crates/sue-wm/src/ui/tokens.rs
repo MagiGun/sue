@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn every_preset_reads() {
         let presets = presets();
-        assert_eq!(presets.len(), 4);
+        assert_eq!(presets.len(), 2);
         for (id, theme) in &presets {
             let surfaces: Vec<Color32> = (0..=3).map(|level| theme.surface(level)).collect();
             let fills = [
@@ -963,14 +963,14 @@ mod tests {
     #[test]
     fn surfaces_step_up_and_the_scrim_dims() {
         let theme = default_theme();
-        assert_eq!(theme.surface(0), Color32::from_gray(0x0a));
-        assert_eq!(theme.surface(1), Color32::from_gray(0x11));
-        assert_eq!(theme.surface(2), Color32::from_gray(0x18));
-        assert_eq!(theme.surface(3), Color32::from_gray(0x1f));
+        assert_eq!(theme.surface(0), Color32::from_gray(0x2b));
+        assert_eq!(theme.surface(1), Color32::from_gray(0x3a));
+        assert_eq!(theme.surface(2), Color32::from_gray(0x44));
+        assert_eq!(theme.surface(3), Color32::from_gray(0x4e));
         assert_eq!(theme.surface(9), theme.surface(3));
         assert_eq!(theme.scrim(), theme.shadow.gamma_multiply(0.45));
         assert!(theme.scrim().a() > 0 && theme.scrim().a() < 255);
         // Disabled text starts at 38 percent of the way to the text.
-        assert_eq!(theme.text_disabled(theme.panel), Color32::from_gray(0x6e));
+        assert_eq!(theme.text_disabled(theme.panel), Color32::from_gray(0x83));
     }
 }

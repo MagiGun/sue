@@ -12,8 +12,7 @@
 //! change goes as a record onto `<id>.journal` beside the whole `<id>.sue`
 //! ([`sue_core::journal`], described in `docs/autosave-journal.md`), and
 //! once the journal outgrows the whole file the work is written whole
-//! again and the journal starts over ([`Autosave::write`]). Sue 0.0.75
-//! wrote no journal; its kept work is the `.sue` file alone.
+//! again and the journal starts over ([`Autosave::write`]).
 
 use std::path::{Path, PathBuf};
 use sue_core::SueFile;

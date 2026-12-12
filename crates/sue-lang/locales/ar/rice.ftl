@@ -48,39 +48,15 @@ display-gpu_preference = تفضيل وحدة معالجة الرسوميات
 
 ## [motion]
 
-motion-instant_transitions = انتقالات فورية
-    .description = تبديل الصفحات والقوائم في 0 مللي ثانية دون حركات
-motion-animation_speed = سرعة الحركة
-    .description = سرعة جميع حركات النوابض
-motion-spring_stiffness = صلابة النابض
-    .description = ثابت المرونة k لكل حركة
-motion-spring_damping = تخميد النابض
-    .description = معامل التخميد c لكل حركة
 motion-settle_grace_ms = مهلة الاستقرار (مللي ثانية)
     .description = استمرار الرسم لهذه المدة بعد آخر تغيير (مللي ثانية)
 motion-caret_blink_ms = وميض المؤشر (مللي ثانية)
     .description = الفاصل الزمني لوميض مؤشر النص (0 يبقيه ثابتاً)
-motion-smooth_caret = مؤشر سلس
-    .description = انزلاق مؤشر النص بسلاسة إلى موقعه الجديد بدلاً من القفز
-motion-caret_glide_ms = مدة انزلاق المؤشر
-    .description = المدة المستغرقة لانزلاق المؤشر إلى مكانه الجديد (مللي ثانية؛ الأقل أسرع)
 motion-message_seconds = ثواني بقاء الرسالة
     .description = مدة بقاء الرسائل في شريط الحالة (ث)
 
 ## [layout]
 
-layout-padding = الحشو
-    .description = المسافة داخل الأشرطة والأزرار وعناصر التحكم (بكسل)
-layout-border_width = عرض الحدود
-    .description = سُمك الحدود الرفيعة (بكسل)
-layout-control_radius = نصف قطر التحكم
-    .description = تدوير زوايا الأزرار والحقول (بكسل)
-layout-card_radius = نصف قطر البطاقات
-    .description = تدوير زوايا البطاقات وصفوف القوائم واللوحات العائمة (بكسل)
-layout-pill_radius = نصف قطر الأزرار البيضاوية
-    .description = تدوير زوايا النوافذ والقوائم والأزرار البيضاوية (بكسل)
-layout-pill_height = ارتفاع الزر البيضاوي
-    .description = ارتفاع الأزرار البيضاوية (بكسل)
 layout-status_bar = شريط الحالة
     .description = إظهار شريط الحالة الرفيع أسفل النافذة (بدونه تظهر الرسائل كتنبيهات)
 
@@ -176,9 +152,7 @@ sue_paint-theme = السمة
     .description = ألوان Sue Paint: رمادي، سمة Sue، مسبق الضبط أو مخصص
     .gray = رمادي
     .sue-theme = سمة Sue
-    .void = فراغ
-    .graphite = جرافيت
-    .paper = ورق
+    .dark-gray = Dark Gray
     .custom = مخصص
 sue_paint-pen_pressure = ضغط القلم
     .description = منحنى ضغط القلم لكل أداة (ملف -> ضبط مستوى ضغط القلم)
@@ -245,24 +219,6 @@ sue_paint_colors-grid = شبكة
     .description = الشبكات والمساطر
 sue_paint_colors-shadow = ظل
     .description = الظل أسفل الأسطح العائمة
-
-## [sue_writer]
-
-sue_writer-theme = السمة
-    .description = ألوان Sue Writer: سمة Sue (تتبعها) أو مسبق ضبط
-    .sue-theme = سمة Sue
-    .gray = رمادي
-    .void = فراغ
-    .graphite = جرافيت
-    .paper = ورق
-sue_writer-smart_quotes = علامات اقتباس ذكية
-    .description = تحويل علامات الاقتباس المستقيمة إلى منحنية أثناء الكتابة
-sue_writer-dark_paper = ورق داكن
-    .description = إظهار الصفحة بالألوان الداكنة للسمة بدلاً من الورق الأبيض
-sue_writer-spell_check = التدقيق الإملائي
-    .description = وضع خط تحت الكلمات التي تحتوي على أخطاء إملائية أثناء الكتابة
-sue_writer-language = اللغة
-    .description = اللغة: sue تتبع لغة Sue، أو علامة لغة لتمييز هذا الاستوديو
 
 ## [keys]
 
@@ -422,107 +378,8 @@ sue_paint_keys-brush_smaller = فرشاة أصغر
 sue_paint_keys-brush_bigger = فرشاة أكبر
     .description = تكبير حجم الفرشاة
 
-## [sue_writer_keys]
-
-sue_writer_keys-binder_new_folder = مصنف مجلد جديد
-    .description = مجلد جديد
-sue_writer_keys-binder_new_doc = مصنف مستند جديد
-    .description = مستند جديد
-sue_writer_keys-compile_open = ترجمة فتح
-    .description = ترجمة
-sue_writer_keys-compile_pdf = ترجمة PDF
-    .description = PDF
-sue_writer_keys-format_bold = تنسيق عريض
-    .description = عريض
-sue_writer_keys-format_italic = تنسيق مائل
-    .description = مائل
-sue_writer_keys-format_underline = تنسيق تسطير
-    .description = تسطير
-sue_writer_keys-format_strike = تنسيق شطب
-    .description = يتوسطه خط
-sue_writer_keys-project_split = مشروع تقسيم
-    .description = تقسيم عند التحديد
-sue_writer_keys-format_superscript = تنسيق مرتفع
-    .description = مرتفع
-sue_writer_keys-format_subscript = تنسيق منخفض
-    .description = منخفض
-sue_writer_keys-format_clear = تنسيق مسح
-    .description = مسح التنسيق المباشر
-sue_writer_keys-align_center = محاذاة وسط
-    .description = توسيط
-sue_writer_keys-align_left = محاذاة يسار
-    .description = يسار
-sue_writer_keys-align_right = محاذاة يمين
-    .description = يمين
-sue_writer_keys-align_justify = محاذاة ضبط
-    .description = ضبط
-sue_writer_keys-style_heading1 = نمط عنوان 1
-    .description = عنوان 1
-sue_writer_keys-style_heading2 = نمط عنوان 2
-    .description = عنوان 2
-sue_writer_keys-style_heading3 = نمط عنوان 3
-    .description = عنوان 3
-sue_writer_keys-style_body = نمط متن
-    .description = متن النص
-sue_writer_keys-insert_footnote = إدراج حاشية سفلية
-    .description = حاشية سفلية
-sue_writer_keys-insert_page_break = إدراج فاصل صفحات
-    .description = فاصل صفحات
-sue_writer_keys-insert_link = إدراج رابط
-    .description = رابط
-sue_writer_keys-edit_find = تحرير بحث
-    .description = بحث
-sue_writer_keys-edit_replace = تحرير استبدال
-    .description = استبدال
-sue_writer_keys-edit_find_previous = تحرير بحث عن السابق
-    .description = بحث عن السابق
-sue_writer_keys-edit_find_next = تحرير بحث عن التالي
-    .description = بحث عن التالي
-sue_writer_keys-view_composition = عرض وضع التركيز
-    .description = وضع التركيز
-sue_writer_keys-view_document = عرض مستند
-    .description = نص
-sue_writer_keys-view_corkboard = عرض لوحة ملاحظات
-    .description = لوحة ملاحظات
-sue_writer_keys-view_outliner = عرض مخطط
-    .description = مخطط
-sue_writer_keys-project_snapshot = مشروع لقطة
-    .description = التقاط لقطة
-sue_writer_keys-list_bullet = قائمة نقطية
-    .description = قائمة نقطية
-sue_writer_keys-table_insert = إدراج جدول
-    .description = إدراج جدول
-sue_writer_keys-custom = مخصصة
-    .description = مفاتيح الأوامر التي ليس لها مفتاح افتراضي
-sue_writer_keys-review_comment = مراجعة تعليق
-    .description = تعليق جديد
-sue_writer_keys-insert_endnote = إدراج تعليق ختامي
-    .description = تعليق ختامي
-sue_writer_keys-review_track = مراجعة تتبع التغييرات
-    .description = تسجيل التغييرات
-sue_writer_keys-review_next_misspelling = مراجعة الخطأ الإملائي التالي
-    .description = الخطأ الإملائي التالي
-sue_writer_keys-format_grow = تنسيق تكبير الخط
-    .description = تكبير الخط
-sue_writer_keys-format_shrink = تنسيق تصغير الخط
-    .description = تصغير الخط
-sue_writer_keys-insert_mark_nbsp = إدراج مسافة غير منقسمة
-    .description = مسافة غير منقسمة
-
 ## [layout]
 
-
-layout-bar_height = ارتفاع الشريط
-    .description = ارتفاع الشريط العلوي مع زر Sue والقوائم (بكسل؛ تخطيطات اللمس تجعله أطول)
-
-layout-status_bar_height = ارتفاع شريط الحالة
-    .description = ارتفاع شريط الحالة (بكسل)
-
-layout-settings_sidebar_width = عرض الشريط الجانبي للإعدادات
-    .description = عرض قائمة الفئات في الإعدادات (بكسل)
-
-layout-shadow_blur = ضبابية الظل
-    .description = ضبابية الظل أسفل القوائم والنوافذ (بكسل)
 
 colors-grid = شبكة
     .description = خطوط الشبكة في محررات المنحنيات

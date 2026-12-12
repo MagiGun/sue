@@ -69,6 +69,13 @@ pub enum RiceError {
     InvalidColor(String),
     /// A string that is not a keybind.
     InvalidKeybind(String),
+    /// A file written by an older release, which Sue does not read.
+    OldFormat {
+        /// The format the file declares.
+        found: u32,
+        /// The only format Sue reads.
+        current: u32,
+    },
 }
 
 impl fmt::Display for RiceError {
@@ -99,6 +106,10 @@ impl fmt::Display for RiceError {
             Self::NonFinite(path) => write!(f, "`{path}` must be a finite number"),
             Self::InvalidColor(text) => write!(f, "\"{text}\" is not a hex color"),
             Self::InvalidKeybind(text) => write!(f, "\"{text}\" is not a keybind"),
+            Self::OldFormat { found, current } => write!(
+                f,
+                "settings format {found} is from an older Sue; only format {current} is read"
+            ),
         }
     }
 }

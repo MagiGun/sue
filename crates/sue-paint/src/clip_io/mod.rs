@@ -15,11 +15,6 @@
 //!   not understand included; a changed one is written from Sue's model
 //!   ([`to_clip`]).
 //! - Both say per layer what they did in a [`Report`].
-//!
-//! Files Sue 0.0.75 wrote carry a hidden copy of Sue's own project. It is
-//! no longer written, and it is still read, but only while the file's
-//! layers are what that copy would have written: a file changed in Clip
-//! Studio afterwards opens from its layers, and the report says so.
 
 mod extras;
 mod keep;
@@ -35,10 +30,8 @@ mod kinds_tests;
 mod tests;
 
 use sue_core::ReversibleTransaction;
-use sue_core::txn::{Relate, SpawnEntity};
-use sue_core::{Arena, EntityId, SueFile};
-use sue_io::psd::{Psd, PsdKind, PsdLayer};
-use sue_model::{BlendMode, picture};
+use sue_core::{Arena, EntityId};
+use sue_model::BlendMode;
 use sue_wm::AppletContext;
 
 pub use report::{Line, Outcome, Report};
@@ -129,135 +122,14 @@ pub fn encode(arena: &Arena, picture: EntityId) -> Result<Vec<u8>, String> {
     encode_with_report(arena, picture).map(|(bytes, _)| bytes)
 }
 
-/// The picture a `.clip` from Sue 0.0.75 carries: the edit that brings it
-/// into `arena` with its ids (`None` when it is open already) and the
-/// picture. `None` when `sue` holds no picture.
-#[must_use]
-pub fn embedded(arena: &Arena, sue: &[u8], label: &str) -> Option<(Option<Edit>, EntityId)> {
-    let mut project = SueFile::from_bytes(sue)
-        .ok()?
-        .arena(&sue_model::registry())
-        .ok()?;
-    let picture = project
-        .iter()
-        .find(|(_, entity)| picture::is_picture(entity))
-        .map(|(_, entity)| entity.id())?;
-    if arena.get_by_id(picture).is_ok() {
-        return Some((None, picture));
-    }
-    let relations: Vec<_> = project.relations().iter().collect();
-    let handles: Vec<_> = project.iter().map(|(handle, _)| handle).collect();
-    let mut edit = Edit::new(label);
-    for handle in handles {
-        if let Ok(entity) = project.despawn(handle) {
-            edit = edit.then(SpawnEntity::new(entity));
-        }
-    }
-    for relation in relations {
-        edit = edit.then(Relate::new(relation));
-    }
-    Some((Some(edit), picture))
-}
-
-/// `layer` drawn on a canvas of `width` by `height` (clear pixels keep no
-/// color; folders draw nothing), with its style in words.
-fn drawn(width: u32, height: u32, layer: &PsdLayer) -> (String, Vec<u8>) {
-    let style = format!(
-        "{:?} {} {} {} {} {:?}",
-        layer.kind, layer.name, layer.opacity, layer.visible, layer.clip, layer.blend
-    );
-    let mut canvas = Vec::new();
-    if layer.kind == PsdKind::Pixels {
-        canvas = vec![0_u8; width as usize * height as usize * 4];
-        for y in 0..layer.height {
-            for x in 0..layer.width {
-                let (cx, cy) = (
-                    i64::from(layer.left) + i64::from(x),
-                    i64::from(layer.top) + i64::from(y),
-                );
-                if cx < 0 || cy < 0 || cx >= i64::from(width) || cy >= i64::from(height) {
-                    continue;
-                }
-                let from = (y as usize * layer.width as usize + x as usize) * 4;
-                let pixel = &layer.pixels[from..from + 4];
-                if pixel[3] > 0 {
-                    let to = (cy as usize * width as usize + cx as usize) * 4;
-                    canvas[to..to + 4].copy_from_slice(pixel);
-                }
-            }
-        }
-    }
-    (style, canvas)
-}
-
-/// Whether a `.clip` Sue 0.0.75 wrote still holds what its copy of
-/// Sue's project would write: the same layers in the same order, with
-/// the same names, style and pixels. A file changed in Clip Studio after
-/// Sue wrote it does not.
-fn copy_matches(bytes: &[u8], sue: &[u8]) -> bool {
-    let Ok(clip) = sue_io::clip::decode_clip(bytes) else {
-        return false;
-    };
-    let mut arena = Arena::new();
-    let Some((Some(mut edit), picture)) = embedded(&arena, sue, "") else {
-        return false;
-    };
-    if edit.apply(&mut arena).is_err() {
-        return false;
-    }
-    let Some(written) = crate::psd_io::to_psd(&arena, picture) else {
-        return false;
-    };
-    let Psd { width, height, .. } = clip.psd;
-    // One layer of each at a time: a large canvas of many layers must
-    // not need all of them drawn at once.
-    [written.width, written.height] == [width, height]
-        && written.layers.len() == clip.psd.layers.len()
-        && written
-            .layers
-            .iter()
-            .zip(&clip.psd.layers)
-            .all(|(ours, theirs)| drawn(width, height, ours) == drawn(width, height, theirs))
-}
-
-/// What opening a `.clip` makes.
-pub enum Opened {
-    /// The copy of Sue's project a file of Sue 0.0.75 carries, still in
-    /// step with its layers: the edit that brings it in (`None` when it
-    /// is open already) and the picture.
-    Copy(Option<Edit>, EntityId),
-    /// A new picture made from the file's layers.
-    Layers(Edit, EntityId),
-}
-
 /// Opens `.clip` `bytes` as a picture named `name`, with `label` for the
 /// edit, and says what became of each layer.
 ///
 /// # Errors
 /// When `bytes` is not a `.clip`, or its database or bitmaps are broken.
-pub fn open(
-    arena: &Arena,
-    bytes: &[u8],
-    name: &str,
-    label: &str,
-) -> Result<(Opened, Report), String> {
+pub fn open(bytes: &[u8], name: &str, label: &str) -> Result<(Edit, EntityId, Report), String> {
     let doc = sue_io::clip::read(bytes)?;
-    let mut stale = false;
-    if let Some(sue) = &doc.sue {
-        if copy_matches(bytes, sue)
-            && let Some((edit, picture)) = embedded(arena, sue, label)
-        {
-            let report = Report {
-                own_copy: true,
-                ..Report::default()
-            };
-            return Ok((Opened::Copy(edit, picture), report));
-        }
-        stale = true;
-    }
-    let (edit, picture, mut report) = new_picture(&doc, name, label)?;
-    report.stale_copy = stale;
-    Ok((Opened::Layers(edit, picture), report))
+    new_picture(&doc, name, label)
 }
 
 /// The picture in `.clip` `bytes` on its own, as [`open`] makes it. For
@@ -265,13 +137,7 @@ pub fn open(
 #[must_use]
 pub fn picture_arena(bytes: &[u8]) -> Option<(Arena, EntityId)> {
     let mut arena = Arena::new();
-    let (opened, _) = open(&arena, bytes, "", "").ok()?;
-    let picture = match opened {
-        Opened::Copy(Some(mut edit), picture) | Opened::Layers(mut edit, picture) => {
-            edit.apply(&mut arena).ok()?;
-            picture
-        }
-        Opened::Copy(None, picture) => picture,
-    };
+    let (mut edit, picture, _) = open(bytes, "", "").ok()?;
+    edit.apply(&mut arena).ok()?;
     Some((arena, picture))
 }

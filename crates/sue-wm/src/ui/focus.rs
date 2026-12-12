@@ -12,7 +12,6 @@
 
 use egui::{Context, EventFilter, Id, Key, Modifiers, Painter, Rect, Response, StrokeKind, Ui};
 
-use super::motion;
 use crate::Theme;
 
 /// The gap between a control's edge and its focus ring.
@@ -105,7 +104,7 @@ pub fn paint_focus_ring(painter: &Painter, rect: Rect, radius: f32, opacity: f32
 /// the fast pace. Returns `true` while the control shows focus.
 pub fn focus_ring(ui: &Ui, response: &Response, radius: f32, theme: &Theme) -> bool {
     let shows = focus_visible(ui.ctx()) && response.has_focus();
-    let opacity = motion::hover_t(ui.ctx(), response.id.with("sue-focus-ring"), shows);
+    let opacity = if shows { 1.0 } else { 0.0 };
     paint_focus_ring(ui.painter(), response.rect, radius, opacity, theme);
     shows
 }

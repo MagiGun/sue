@@ -1,7 +1,7 @@
 //! The `.clip` converter's promises, on generated pictures and documents
 //! only: no file made by Clip Studio enters the repository.
 
-use sue_core::{Arena, Bundle, Entity, EntityId, PixelFormat, RasterTile2D, ReversibleTransaction};
+use sue_core::{Arena, Entity, EntityId, PixelFormat, RasterTile2D, ReversibleTransaction};
 use sue_io::clip::{ClipBitmap, ClipDocument, ClipLayer, read, testkit, write};
 use sue_model::{BlendMode, Foreign, class, picture};
 
@@ -182,14 +182,8 @@ fn described(arena: &Arena, picture: EntityId) -> Vec<String> {
 /// Opens `bytes` into a fresh arena.
 fn opened(bytes: &[u8]) -> (Arena, EntityId, Report) {
     let mut arena = Arena::new();
-    let (opened, report) = open(&arena, bytes, "Opened", "Open").unwrap();
-    let picture = match opened {
-        Opened::Layers(edit, picture) => {
-            apply(&mut arena, edit);
-            picture
-        }
-        Opened::Copy(..) => panic!("opened from a copy of Sue's project"),
-    };
+    let (edit, picture, report) = open(bytes, "Opened", "Open").unwrap();
+    apply(&mut arena, edit);
     (arena, picture, report)
 }
 
@@ -231,10 +225,6 @@ fn a_picture_through_a_clip_comes_back_with_the_same_composite_and_layers() {
         PixelFormat::Gray8,
         "a gray mask, as Sue makes and paints them"
     );
-    // Sue Paint turns old masks gray when it shows a picture: an
-    // imported one is gray already, so its fingerprint stays.
-    let mut shown = back.clone();
-    assert_eq!(doc::migrate_masks(&mut shown), 0, "nothing to turn");
     // Written again unchanged, the file is the same.
     assert_eq!(encode(&back, again).unwrap(), bytes);
 }
@@ -340,102 +330,6 @@ fn an_edited_layer_loses_its_kept_data_and_only_it_across_a_save_and_reopen() {
         .shapes
         .retain(|shape| shape.table != "SueDocumentPart");
     assert_eq!(got, want);
-}
-
-/// `picture` as Sue 0.0.75 wrote a `.clip`: its layers through the
-/// Photoshop records and the project hidden inside.
-fn as_0_0_75_wrote_it(arena: &Arena, picture: EntityId) -> Vec<u8> {
-    let bundle = Bundle::copy_from(arena, &[picture], true).unwrap();
-    let mut out = Arena::new();
-    for entity in bundle.entities {
-        out.insert_keep_id(entity).unwrap();
-    }
-    for relation in bundle.relations {
-        let _ = out.relate(relation);
-    }
-    let mut file = sue_core::SueFile::new();
-    file.set_arena(&out);
-    let psd = crate::psd_io::to_psd(arena, picture).unwrap();
-    sue_io::clip::encode_clip(&psd, 72.0, Some(&file.to_bytes())).unwrap()
-}
-
-#[test]
-fn a_hidden_project_opens_only_while_the_layers_match_it() {
-    let mut arena = Arena::new();
-    let picture = a_picture(&mut arena);
-    // Sue 0.0.75 left masks out of the copy it hid (they are not the
-    // picture's children), while the layers it wrote have them laid in:
-    // such a file opens from its layers, which show what it showed.
-    let bytes = as_0_0_75_wrote_it(&arena, picture);
-    let (_, _, report) = opened(&bytes);
-    assert!(report.stale_copy);
-    let moved = doc::layers(&arena, picture)
-        .into_iter()
-        .find(|info| info.name == "Moved")
-        .unwrap()
-        .id;
-    let unmask = doc::delete_mask(&arena, moved).unwrap();
-    apply(&mut arena, unmask);
-    let bytes = as_0_0_75_wrote_it(&arena, picture);
-    // As written: the copy, with its ids.
-    let fresh = Arena::new();
-    let (made, report) = open(&fresh, &bytes, "Picture", "Open").unwrap();
-    assert!(matches!(made, Opened::Copy(Some(_), id) if id == picture));
-    assert!(report.own_copy);
-    // Changed in Clip Studio afterwards: one layer painted over.
-    let mut doc = read(&bytes).unwrap();
-    let layer = doc
-        .root
-        .children
-        .iter_mut()
-        .find(|layer| !layer.is_folder() && !layer.is_paper())
-        .unwrap();
-    let [w, h] = layer.pixels.as_ref().unwrap().size().unwrap();
-    layer.pixels = Some(ClipBitmap::color(
-        w,
-        h,
-        &[1, 2, 3, 255].repeat((w * h) as usize),
-    ));
-    let changed = write(&doc).unwrap();
-    assert!(
-        read(&changed).unwrap().sue.is_some(),
-        "the copy is still in it"
-    );
-    let (back, again, report) = opened(&changed);
-    assert!(report.stale_copy, "the report says why");
-    assert!(report.summary().contains("does not match the layers"));
-    assert_ne!(again, picture, "a new picture from the layers");
-    assert_eq!(
-        doc::layers(&back, again).len(),
-        doc.all_layers().len(),
-        "every layer of the file"
-    );
-    // Renamed in Clip Studio: from the layers as well.
-    let mut doc = read(&bytes).unwrap();
-    doc.root.children[1].name.push_str(" (Clip Studio)");
-    let renamed = write(&doc).unwrap();
-    let (_, _, report) = opened(&renamed);
-    assert!(report.stale_copy);
-}
-
-#[test]
-fn the_clip_sue_0_0_75_wrote_opens_from_its_copy() {
-    let bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../sue-io/tests/golden/picture.clip"),
-    )
-    .unwrap();
-    let (made, report) = open(&Arena::new(), &bytes, "picture", "Open").unwrap();
-    assert!(
-        matches!(made, Opened::Copy(Some(_), _)),
-        "{}",
-        report.summary()
-    );
-    let (arena, picture) = picture_arena(&bytes).unwrap();
-    assert!(doc::layers(&arena, picture).len() > 2);
-    // Opened again while it is open: nothing to bring in, the same canvas.
-    let (again, _) = open(&arena, &bytes, "picture", "Open").unwrap();
-    assert!(matches!(again, Opened::Copy(None, id) if id == picture));
 }
 
 #[test]
@@ -582,26 +476,6 @@ fn a_changed_layer_clip_studio_drew_from_more_than_pixels_is_said_flattened() {
             .summary()
             .contains("written as their pixels: Tone, Words")
     );
-}
-
-#[test]
-fn settings_of_0_0_75_save_a_sue_project_unless_clip_was_chosen() {
-    let old = include_str!("../../../sue-rice/rice/history/v6.suerice");
-    assert!(old.contains("save_format = \"clip\""), "0.0.75's default");
-    let migrated = sue_rice::migrate(old).unwrap().expect("an older format");
-    let schema = sue_rice::RiceSchema::parse(&migrated.text).unwrap();
-    assert_eq!(
-        schema.get_str(SAVE_FORMAT_KEY),
-        Some("sue"),
-        "the old default moves on"
-    );
-    // Someone who had picked Sue projects keeps them; nobody can have
-    // picked .clip in a way that differs from the old default, so the
-    // new default reaches everyone who did not choose.
-    let chosen = old.replace("save_format = \"clip\"", "save_format = \"sue\"");
-    let migrated = sue_rice::migrate(&chosen).unwrap().unwrap();
-    let schema = sue_rice::RiceSchema::parse(&migrated.text).unwrap();
-    assert_eq!(schema.get_str(SAVE_FORMAT_KEY), Some("sue"));
 }
 
 /// Writes `.clip` files for the hands-on check in Clip Studio into the

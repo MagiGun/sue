@@ -336,21 +336,21 @@ fn hard_to_read(painted: &Painted, theme: &sue_wm::Theme) -> Vec<String> {
     texts.chain(icons).collect()
 }
 
-/// Every surface of Sue Paint changes between Void and Paper: none of
-/// them keeps a color of its own (a palette table, a literal, the Gray it
-/// used to ship in) in place of the theme's.
+/// Every surface of Sue Paint changes between Gray and Dark Gray: none
+/// of them keeps a color of its own (a palette table, a literal) in place
+/// of the theme's.
 #[test]
-fn no_surface_of_sue_paint_looks_the_same_in_void_and_paper() {
+fn no_surface_of_sue_paint_looks_the_same_in_gray_and_dark_gray() {
     for (layout, scenes) in LAYOUTS {
         let mut paint = sue_paint(layout);
         for &scene in scenes {
-            let (void, _) = wearing(&mut paint, "void", scene);
-            let (paper, _) = wearing(&mut paint, "paper", scene);
+            let (void, _) = wearing(&mut paint, "gray", scene);
+            let (paper, _) = wearing(&mut paint, "dark-gray", scene);
             showing(&void, layout, scene);
-            let same = same_surfaces(&void, &paper, &["void", "paper", "gray"]);
+            let same = same_surfaces(&void, &paper, &["gray", "dark-gray"]);
             assert!(
                 same.is_empty(),
-                "{layout:?} {scene:?}: {} places are the same in Void and Paper: {same:#?}",
+                "{layout:?} {scene:?}: {} places are the same in Gray and Dark Gray: {same:#?}",
                 same.len()
             );
             assert!(void.fills.len() > 100, "{layout:?} {scene:?}");
@@ -367,9 +367,9 @@ fn no_surface_of_sue_paint_looks_the_same_in_void_and_paper() {
                 sue_rice::RiceValue::Text("gray".to_owned()),
             )
             .unwrap();
-        let (void, _) = wearing(&mut paint, "void", Scene::Canvas);
-        let (paper, _) = wearing(&mut paint, "paper", Scene::Canvas);
-        let same = same_surfaces(&void, &paper, &["void", "paper", "gray"]);
+        let (void, _) = wearing(&mut paint, "gray", Scene::Canvas);
+        let (paper, _) = wearing(&mut paint, "dark-gray", Scene::Canvas);
+        let same = same_surfaces(&void, &paper, &["gray", "dark-gray"]);
         assert!(same.len() > 1000, "{layout:?}: {}", same.len());
     }
 }
@@ -416,51 +416,12 @@ fn sue_paints_text_and_icons_read_in_every_preset() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// Sue Paint ships in its own Gray. A settings file of 0.0.82 that kept
-/// that release's default (Sue's theme) takes Gray when it is read, one of
-/// 0.0.75 (Gray then) stays Gray, and a preset picked on purpose stays.
+/// Sue Paint ships in its own Gray.
 #[test]
-fn sue_paint_ships_gray_and_old_settings_follow_it() {
+fn sue_paint_ships_gray() {
     let shipped = sue_rice::RiceSchema::parse(sue_rice::DEFAULT_RICE).unwrap();
     assert_eq!(
         shipped.get_str("sue_paint.theme"),
         Some(sue_paint::STUDIO_THEME_GRAY)
     );
-    let theme = |text: &str| {
-        let migrated = sue_rice::migrate(text).unwrap().unwrap();
-        let schema = sue_rice::RiceSchema::parse(&migrated.text).unwrap();
-        schema.get_str("sue_paint.theme").map(str::to_owned)
-    };
-    // 0.0.82 (format 7) shipped Sue's theme: untouched, it becomes Gray.
-    let v7 = include_str!("../../../../../crates/sue-rice/rice/history/v7.suerice");
-    assert!(v7.contains(
-        "
-theme = \"sue-theme\"            # {sue-theme|gray"
-    ));
-    assert_eq!(theme(v7).as_deref(), Some("gray"));
-    // Chosen on purpose in 0.0.82, Paper stays Paper.
-    let picked = v7.replacen(
-        "theme = \"sue-theme\"            # {sue-theme|gray",
-        "theme = \"paper\"                # {sue-theme|gray",
-        1,
-    );
-    assert_ne!(picked, v7);
-    assert_eq!(theme(&picked).as_deref(), Some("paper"));
-    // 0.0.75 (format 6) shipped Gray: it stays Gray.
-    let v6 = include_str!("../../../../../crates/sue-rice/rice/history/v6.suerice");
-    assert!(
-        v6.contains(
-            "
-theme = \"gray\""
-        ),
-        "0.0.75 shipped Gray"
-    );
-    assert_eq!(theme(v6).as_deref(), Some("gray"));
-    let picked = v6.replacen(
-        "theme = \"gray\"                 #",
-        "theme = \"paper\"                #",
-        1,
-    );
-    assert_ne!(picked, v6);
-    assert_eq!(theme(&picked).as_deref(), Some("paper"));
 }

@@ -463,14 +463,8 @@ new-versions-are-published-as-releases = Le nuove versioni vengono pubblicate co
 sue-never-downloads-installs-anything-itself = Sue non scarica ne installa mai nulla autonomamente.
 flip-canvas-and-fit = Rifletti tela e adatta
 rotate-canvas-right = Ruota tela a destra
-panels = pannelli { $bits }
 sue-paint-has-no-data-folder = Sue Paint non ha una cartella dati
-hide = 
-    nascondi { $command }
-add-3 = 
-    aggiungi { $command }
 cannot-keep-the-palettes-settings = Impossibile salvare le impostazioni delle tavolozze: { $error }
-menus = menu { $value }
 record = Registra
 auto-action = Azione automatica { $value }
 recording-run-commands-menus = Registrazione: esegui i comandi dai menu
@@ -1677,9 +1671,6 @@ pref-automatically-switch-ime-when-typing-text-into-p = Cambia automaticamente I
 pref-interface-color = Colore interfaccia:
 pref-gray = Grigio
 pref-sue-theme = Tema Sue
-pref-void = Vuoto
-pref-graphite = Grafite
-pref-paper = Carta
 pref-custom = Personalizzato
 pref-adjust-density = Regola densita:
 pref-touch-operations = Operazioni tattili

@@ -9,12 +9,8 @@
 //! they move; a layer deleted since is passed over, and a layer added
 //! since stays as it is.
 //!
-//! Since 0.0.8 the text starts with the line [`VERSION_LINE`] (it holds no
-//! tab, so older Sue passes over it). Comps kept without it were written
-//! when a folder with no mode stored was listed as `normal` although it
-//! lays its layers on Through; [`read`] takes such a folder's `normal` for
-//! `through`, in memory only, so the file and the undo history stay as
-//! they are.
+//! The text starts with the line [`VERSION_LINE`]; comps kept without it
+//! are not read.
 
 use sue_core::txn::{Batch, SetProperty};
 use sue_core::{Arena, EntityId, Value};
@@ -50,9 +46,8 @@ pub struct Comp {
     pub states: Vec<LayerState>,
 }
 
-/// `picture`'s comps, in the order they were made. Comps kept before
-/// [`VERSION_LINE`] existed read a folder with no mode stored as Through
-/// (see the module docs).
+/// `picture`'s comps, in the order they were made; none when they were
+/// kept without [`VERSION_LINE`].
 #[must_use]
 pub fn read(arena: &Arena, picture: EntityId) -> Vec<Comp> {
     let Some(text) = arena
@@ -63,18 +58,10 @@ pub fn read(arena: &Arena, picture: EntityId) -> Vec<Comp> {
     else {
         return Vec::new();
     };
-    let mut comps = decode(text);
     if text.lines().next() != Some(VERSION_LINE) {
-        for state in comps.iter_mut().flat_map(|comp| comp.states.iter_mut()) {
-            let unset = arena
-                .get_by_id(state.layer)
-                .is_ok_and(|entity| entity.property(picture::BLEND).is_none());
-            if state.blend == "normal" && unset && crate::doc::is_folder(arena, state.layer) {
-                "through".clone_into(&mut state.blend);
-            }
-        }
+        return Vec::new();
     }
-    comps
+    decode(text)
 }
 
 /// The comps as text (see the module docs).
@@ -270,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_with_no_mode_is_through_in_new_and_old_comps() {
+    fn a_folder_with_no_mode_is_through_in_comps() {
         let mut arena = Arena::new();
         let (mut made, picture) = doc::create(&NewPicture {
             width: 8,
@@ -296,21 +283,17 @@ mod tests {
         let mut keep = store(picture, std::slice::from_ref(&now), "Keep");
         keep.apply(&mut arena).unwrap();
         assert_eq!(read(&arena, picture), vec![now.clone()]);
-        // Comps of 0.0.75 named such a folder normal: read as Through, so
-        // showing the comp leaves the folder as it is.
+        // Comps kept without the version line are not read.
         let old = encode(std::slice::from_ref(&now))
             .lines()
             .skip(1)
-            .collect::<String>()
-            .replace("through", "normal");
+            .collect::<String>();
         arena
             .get_by_id_mut(picture)
             .unwrap()
             .properties_mut()
             .set(COMPS, old.as_str());
-        let read_back = read(&arena, picture);
-        assert_eq!(state(&read_back[0]), "through");
-        assert!(apply(&arena, picture, &read_back[0], "Show").is_empty());
+        assert!(read(&arena, picture).is_empty());
         // A folder given Normal since keeps it from a new comp.
         let mut normal = SetProperty::new(folder, picture::BLEND, "normal");
         normal.apply(&mut arena).unwrap();

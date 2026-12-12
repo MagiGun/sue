@@ -13,7 +13,6 @@ open-folder = Ordner öffnen
 performance = Leistung
 graphics-card = Grafikkarte
 restart-sue = Sue neu starten
-motion = Bewegung
 output = Ausgabe
 status = Status
 opening-files = Dateien öffnen

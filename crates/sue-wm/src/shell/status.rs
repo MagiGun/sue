@@ -213,7 +213,7 @@ impl Shell {
             tr!("undo-depth", depth = io.history.depth()),
             profile_label(self.profile),
             match io.fps {
-                Some(fps) if self.animating => tr!("fps", fps = fps),
+                Some(fps) => tr!("fps", fps = fps),
                 _ => tr!("idle"),
             },
         ];

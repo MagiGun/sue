@@ -473,14 +473,10 @@ new-versions-are-published-as-releases = 新しいバージョンは Windows、m
 sue-never-downloads-installs-anything-itself = Sue が自動で何かをダウンロードまたはインストールすることはありません。
 flip-canvas-and-fit = キャンバスを反転して全体表示
 rotate-canvas-right = キャンバスを右に回転
-panels = パネル { $bits }
 sue-paint-has-no-data-folder = Sue Paint にデータフォルダーがありません
-hide = hide { $command }
 
-add-3 = add { $command }
 
 cannot-keep-the-palettes-settings = パレット設定を保存できません: { $error }
-menus = メニュー { $value }
 record = 記録
 auto-action = オートアクション { $value }
 recording-run-commands-menus = 記録中: メニューからコマンドを実行してください
@@ -1708,9 +1704,6 @@ pref-automatically-switch-ime-when-typing-text-into-p = パレットに文字を
 pref-interface-color = 配色テーマ:
 pref-gray = グレー
 pref-sue-theme = Sue テーマ
-pref-void = 漆黒
-pref-graphite = グラファイト
-pref-paper = ペーパー
 pref-custom = カスタム
 pref-adjust-density = 濃度の調整:
 pref-touch-operations = タッチ操作

@@ -10,7 +10,7 @@ license-file.workspace = true
 
 # The engine stands below every studio: it has no interface code of its
 # own (no egui, no sue-wm; sue-type, which draws the story's text, brings
-# them along) and never depends on a studio crate, so Sue Writer can show
+# them along) and never depends on a studio crate, so the writing engine can show
 # a picture without Sue Paint. Because of sue-type, sue-wm cannot depend
 # on the engine: the shell reaches pictures through the studios' hooks.
 [dependencies]

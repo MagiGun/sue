@@ -8,10 +8,7 @@ delete them; Sue Paint reads them at start and writes them again as the
 palettes move. None of them is ever part of a picture.
 
 The words in these files are a file format, not interface text: they
-are always written in English, whatever language Sue speaks. Sue Paint
-0.0.75 and older wrote four of them (`panels`, `menus`, `hide`, `add`)
-in the language in use; such a file is read once and written again in
-English.
+are always written in English, whatever language Sue speaks.
 
 ## Layout styles
 
@@ -78,23 +75,15 @@ Sliders), `color` (Color Wheel), `color_slider`, `color_set`,
 | `quick` | The workspace holds Quick Access's sets: the `quick` lines after it replace them |
 | `quick <line>` | A line of `quick_access.txt` after its first, such as `quick [Set 1]` |
 
-A palette the lines lack goes where the layout style has it. A layout
-kept by Sue Paint 0.0.75 or older, where Tool Property, Brush Size,
-Color Slider, Intermediate Color, Approximate Color and Color History
-were tabs inside other palettes, gets them back as tabs of those
-palettes. A workspace kept before it held the command bar (no `bar`
+A palette the lines lack goes where the layout style has it. A workspace kept before it held the command bar (no `bar`
 line, no `quick` line) leaves the command bar and Quick Access as they
 are.
 
 ## The command bar file
 
 `command_bar.txt` and `quick_access.txt` are described in
-[`paint-command-bar-files.md`](paint-command-bar-files.md). Sue Paint
-0.0.75 wrote `command_bar.txt` as one line per item, `hide <command>` for
-each built-in button hidden and `add <command>` for each command added
-(in the language in use, and run together); such a file is read once as
-Sue Paint's buttons but those hidden, then those added after a line,
-and written again in the form of now.
+[`paint-command-bar-files.md`](paint-command-bar-files.md). A file
+without its first line is not read.
 
 ## Example
 
