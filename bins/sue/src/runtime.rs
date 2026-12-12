@@ -633,11 +633,23 @@ impl Runtime {
         if self.quit {
             return true;
         }
+        // A drag still held (the window closed under the pen) ends
+        // first, so what is asked about and saved is the finished work.
+        self.settle_applets();
         if !self.interactive {
             return self.quit_checked();
         }
         self.shell.begin_quit();
         false
+    }
+
+    /// Has every applet end what it changed in place and has not finished
+    /// (a drag still held), as it would be let go.
+    fn settle_applets(&mut self) {
+        let mut textures = sue_platform::NoTextures;
+        let textures = &mut textures;
+        let mut io = shell_io!(self, textures);
+        self.shell.settle(&mut io, Instant::now());
     }
 
     /// Every piece of work not saved has been asked about: quit. Returns
@@ -651,6 +663,7 @@ impl Runtime {
     /// Saves what must survive: the open typing group, the rice, and the
     /// work nobody saved (kept for the Hub to offer next time).
     pub fn shutdown(&mut self) {
+        self.settle_applets();
         self.typing.flush(&mut self.engine.history);
         if let Some(Err(error)) = self.persist() {
             eprintln!("sue: could not save the rice: {error}");
@@ -694,6 +707,12 @@ impl Runtime {
     /// keep runs it waits for the next turn.
     fn autosave(&mut self) {
         if self.autosave_interval().is_none() || self.saving.is_some() || self.keeping.is_some() {
+            return;
+        }
+        // A preview shown in place (a 3D layer dragged) is never kept:
+        // the keep waits for the drag to end.
+        if self.applets.holds_preview() {
+            self.next_autosave = Some(Instant::now() + Duration::from_secs(1));
             return;
         }
         let revision = self.engine.world.arena.revision();

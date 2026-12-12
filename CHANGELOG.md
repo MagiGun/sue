@@ -123,6 +123,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Posing a drawing figure or turning its camera on a big picture keeps
+  up with the pen: while it is dragged the 3D layer is drawn smaller and
+  brought up smoothly (at 4000 by 3000 about four times faster), and
+  drawn finely, exactly as before, when it is let go. Esc takes such a
+  drag back, and a drag ended any other way (a key, quitting) is kept
+  drawn finely, never as its quick preview.
 - The Object tool's Select layer works like a selection tool: Shift adds
   the layers hit to those picked and Alt takes them away, and it no
   longer picks a layer that does not show there (in a hidden folder, at

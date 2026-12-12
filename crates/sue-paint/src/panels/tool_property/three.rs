@@ -429,7 +429,9 @@ impl SuePaint {
         );
         let place_changed = place != place_now;
         let shape_changed = shape.is_some_and(|(was, now)| was != now);
-        if view != now || place_changed || shape_changed || look.is_some() {
+        if !self.three_held_back
+            && (view != now || place_changed || shape_changed || look.is_some())
+        {
             if self
                 .view3d_before
                 .as_ref()
@@ -1009,7 +1011,7 @@ impl SuePaint {
                     .color(theme.text_muted()),
             );
         });
-        if let Some(next) = next {
+        if let Some(next) = next.filter(|_| !self.three_held_back) {
             if self
                 .pose_before
                 .as_ref()

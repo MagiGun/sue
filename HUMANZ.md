@@ -2696,6 +2696,33 @@ is kept as the model's `Encoded` bytes, a skinned glTF becomes a figure
 of `Kind::Imported` whose bones are its joints, and imported files are
 copied to the materials location's `models/`.
 
+**The 3D drag preview (0.0.9).** While a figure's joint, the object, a
+body shape or the camera is dragged (on the canvas or in Tool Property),
+Sue Paint draws the 3D layer quickly into its own pixels, in place, and
+draws it finely only when the drag is let go. The quick drawing
+(`three::Quick`) has no finer picture and no occlusion (`View3D::fast`)
+and, on a canvas longer than `quick::LONGEST` (2000 pixels), is drawn
+`View3D::shrink` times smaller each way: the camera sees the canvas
+whole (`Camera` takes the fractional size, so a small pixel covers
+exactly `shrink` of the canvas's and the canvas's edge may fall inside
+one), the lines are as many times thinner, and `Quick::put` brings it up
+to the layer with a bilinear filter over opacity weighed colors,
+writing only where the last preview drew and where this one draws (the
+first preview of a drag looks for the part of the layer that is not
+clear) and answering the rectangle that changed for the compositor. On
+release the layer, its model and its pixels go back to how they were
+before the drag and the fine render at full size is recorded as one step,
+so the stored pixels are exactly what drawing without a preview gives.
+A drag ends only through `finish_drag_3d` (let go, a command or key,
+Sue Paint left, Sue quitting through `SueApplet::settle`) or
+`cancel_drag_3d` (Esc, a second finger: everything back as it was,
+nothing recorded); while one is held the shell takes no undo, save or
+quit keys (`captures_keys`) and Sue keeps no work by itself
+(`SueApplet::holds_preview` defers the autosave), so a preview is never
+saved, exported or undone into. At 4000 by 3000 a drag frame costs about
+11 to 13 ms instead of about 50 (`crates/sue-picture/tests/
+figure_drag_costs.rs`).
+
 **Figure skinning, whole body moves, faces and model looks (0.0.82).**
 `figure::skin` bends the skin: the joints' moves are blended as dual
 quaternions (a per joint share in `Shaped::dual` keeps the plain blend

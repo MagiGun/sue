@@ -17,7 +17,9 @@ use sue_model::{Geometry, PrimKind};
 
 use crate::doc::Edit;
 
+mod quick;
 mod surface;
+pub use quick::Quick;
 pub use surface::{
     Relief, Surface, Texture, frame_of_points, light_of, render_surface, smooth_normals,
 };
@@ -284,6 +286,10 @@ pub struct View3D {
     /// Draw quickly rather than finely (while something is dragged);
     /// never kept with the layer.
     pub fast: bool,
+    /// Draw this many times smaller each way than the canvas (a drag's
+    /// quick preview, brought up to the canvas by [`Quick::put`]); 1 for
+    /// the layer's own pixels. Never kept with the layer.
+    pub shrink: u32,
 }
 
 impl Default for View3D {
@@ -310,6 +316,7 @@ impl Default for View3D {
             light_height: Self::LIGHT_HEIGHT,
             floor: false,
             fast: false,
+            shrink: 1,
         }
     }
 }
@@ -364,7 +371,16 @@ impl View3D {
                 .and_then(Value::as_bool)
                 .unwrap_or(still.floor),
             fast: false,
+            shrink: 1,
         }
+    }
+
+    /// The pixels a `size` canvas has when drawn [`Self::shrink`] times
+    /// smaller each way: a part of a pixel left over makes a whole one.
+    #[must_use]
+    pub fn grid(&self, size: [u32; 2]) -> [u32; 2] {
+        let shrink = self.shrink.max(1);
+        size.map(|side| side.div_ceil(shrink))
     }
 
     /// How high the light stands unless set, in degrees: the height Sue
@@ -688,6 +704,15 @@ impl Camera {
         let up = cross(right, forward);
         let eye =
             [0, 1, 2].map(|axis| eye[axis] - right[axis] * view.pan[0] + up[axis] * view.pan[1]);
+        // Drawn smaller: the same picture on a canvas a fraction of the
+        // size, so a pixel of it covers exactly `shrink` of the canvas's
+        // each way (the canvas's edge may fall inside a pixel).
+        let size = if view.shrink > 1 {
+            let shrink = view.shrink as f32;
+            [size[0] as f32 / shrink, size[1] as f32 / shrink]
+        } else {
+            [size[0] as f32, size[1] as f32]
+        };
         Self {
             middle,
             scale: 2.0 / extent.max(1e-6),
@@ -695,8 +720,8 @@ impl Camera {
             right,
             up,
             forward,
-            focal: (size[1] as f32 / 2.0) / (fov.to_radians() / 2.0).tan(),
-            size: [size[0] as f32, size[1] as f32],
+            focal: (size[1] / 2.0) / (fov.to_radians() / 2.0).tan(),
+            size,
         }
     }
 
@@ -798,9 +823,10 @@ pub fn render_framed(
     size: [u32; 2],
     frame: Option<([f32; 3], f32)>,
 ) -> Buffers {
-    let (w, h) = (size[0] as usize, size[1] as usize);
+    let grid = view.grid(size);
+    let (w, h) = (grid[0] as usize, grid[1] as usize);
     let mut buffers = Buffers {
-        size,
+        size: grid,
         depth: vec![f32::INFINITY; w * h],
         normal: vec![[0.0; 3]; w * h],
         light: vec![0.0; w * h],
@@ -809,7 +835,7 @@ pub fn render_framed(
         guide: Vec::new(),
         floor: Vec::new(),
         color: Vec::new(),
-        region: [0, 0, size[0], size[1]],
+        region: [0, 0, grid[0], grid[1]],
     };
     let positions = mesh.positions();
     if positions.is_empty() || w == 0 || h == 0 {

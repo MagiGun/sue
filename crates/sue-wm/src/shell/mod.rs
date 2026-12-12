@@ -1105,6 +1105,23 @@ impl Shell {
         tick
     }
 
+    /// Has every applet end what it changed in place and has not finished
+    /// ([`crate::SueApplet::settle`]), before Sue quits.
+    pub fn settle(&mut self, io: &mut ShellIo<'_>, now: Instant) {
+        let view = self.view(now, 0.0);
+        let theme = self.theme.clone();
+        let languages: Vec<String> = io
+            .applets
+            .manifests()
+            .map(|manifest| crate::applet_language(&io.world.rice, &manifest.id))
+            .collect();
+        let (applets, mut cx) = split(io, &theme, view);
+        for ((_, applet), language) in applets.iter_mut().zip(&languages) {
+            let _language = sue_lang::scope(language);
+            applet.settle(&mut cx);
+        }
+    }
+
     /// Runs `work` with an applet context over `io`, as an applet would see
     /// it this frame (scripted runs, snapshots and tests).
     pub fn with_context<R>(

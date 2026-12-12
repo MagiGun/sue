@@ -24,6 +24,7 @@ mod p81_scanner;
 mod p82_figures;
 mod p82_layers;
 mod p83_figures;
+mod p9_figure_drag;
 mod p9_issue13;
 mod paint_3d;
 mod paint_anim;

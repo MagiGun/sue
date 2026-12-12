@@ -532,12 +532,21 @@ impl SueApplet for SuePaint {
         }
     }
 
+    fn holds_preview(&self) -> bool {
+        self.dragging_3d() || self.quick_shown.is_some()
+    }
+
+    fn settle(&mut self, cx: &mut AppletContext<'_>) {
+        Self::settle(self, cx);
+    }
+
     fn captures_keys(&self) -> bool {
         // A dialog, a stroke or words being typed own the keys, so the
         // global undo cannot pull pixels from under a preview, a pen or a
         // caret.
         self.dialog.is_some()
             || self.gesture.is_some()
+            || self.dragging_3d()
             || self.typing.is_some()
             || self.files.dialog_open()
     }

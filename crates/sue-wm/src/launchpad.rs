@@ -198,6 +198,13 @@ impl Applets {
     pub fn captures_keys(&self) -> bool {
         self.list.iter().any(|(_, applet)| applet.captures_keys())
     }
+
+    /// `true` while some applet shows a preview in the document in place
+    /// ([`SueApplet::holds_preview`]).
+    #[must_use]
+    pub fn holds_preview(&self) -> bool {
+        self.list.iter().any(|(_, applet)| applet.holds_preview())
+    }
 }
 
 #[cfg(test)]
