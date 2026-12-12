@@ -338,12 +338,13 @@ impl<'a> Dialog<'a> {
     }
 
     /// The height of everything around the body: the header (when it
-    /// has one, else the top margin), the gap above the footer, the
-    /// footer and the bottom margin.
+    /// has one, its title bar and the margin under it, else the top
+    /// margin), the gap above the footer, the footer and the bottom
+    /// margin, as [`parts`](Self::parts) lays them out.
     fn chrome(&self, density: Density, header: bool) -> f32 {
         let theme = self.theme;
         let top = if header {
-            theme.space(Space::P8) + density.icon_button() + theme.space(Space::P8)
+            title_bar_height(density, theme) + theme.dialog_margin()
         } else {
             theme.dialog_margin()
         };
@@ -353,6 +354,14 @@ impl<'a> Dialog<'a> {
             0.0
         };
         top + footer + theme.dialog_margin()
+    }
+
+    /// How tall the dialog drawn inside the window is around its body:
+    /// its header, margins, footer and outline. A body given the height
+    /// of a sheet less this fills that sheet exactly.
+    #[must_use]
+    pub fn chrome_height(&self, ctx: &Context) -> f32 {
+        self.chrome(touch_or(ctx, Density::Regular), true) + self.theme.hairline().width * 2.0
     }
 
     /// The dialog inside the window: a scrim and a panel in its middle.
@@ -747,11 +756,7 @@ impl<'a> Dialog<'a> {
                 // in Title at the body's margin, the close button square
                 // at the right end.
                 let pad = theme.space(Space::P4);
-                let bar = if density == Density::Touch {
-                    density.icon_button() + pad * 2.0
-                } else {
-                    super::DIALOG_TITLE_HEIGHT
-                };
+                let bar = title_bar_height(density, theme);
                 let (_, whole) = ui.allocate_space(vec2(width, bar));
                 let side = density.icon_button().min(bar);
                 let row = Rect::from_center_size(whole.center(), vec2(whole.width(), side));
@@ -1111,6 +1116,18 @@ fn on_screen(at: Pos2, size: egui::Vec2, parent: Rect, monitor: Option<egui::Vec
 }
 
 /// The touch density on a touch layout, else `other`.
+/// How tall a dialog's title bar is: [`DIALOG_TITLE_HEIGHT`] (36), or
+/// on touch a finger-sized close button with a little room around it.
+///
+/// [`DIALOG_TITLE_HEIGHT`]: super::DIALOG_TITLE_HEIGHT
+fn title_bar_height(density: Density, theme: &Theme) -> f32 {
+    if density == Density::Touch {
+        density.icon_button() + theme.space(Space::P4) * 2.0
+    } else {
+        super::DIALOG_TITLE_HEIGHT
+    }
+}
+
 fn touch_or(ctx: &Context, other: Density) -> Density {
     if crate::widgets::is_touch(ctx) {
         Density::Touch
