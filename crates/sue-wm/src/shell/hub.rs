@@ -4,7 +4,8 @@
 //! list greyed out: it cannot be opened, and its Remove takes it off at
 //! once (only the list forgets it; no file is touched). Work Sue kept by
 //! itself that was never saved shows among them too, so it can be brought
-//! back: a click recovers it. With nothing on
+//! back: a click recovers it, and its Discard throws it away (the notice
+//! that says so offers Undo). With nothing on
 //! the list the page says so in one line, and Sue opens straight into the
 //! workspace instead (see [`Shell::boot`]).
 //!
@@ -43,6 +44,8 @@ pub enum HubRow {
     Remove(PathBuf),
     /// The card of work Sue kept that was never saved: brings it back.
     Recover(String),
+    /// The Discard of work Sue kept: throws it away, with an Undo.
+    Discard(String),
     /// The card's Show in Folder: the file selected in the file manager.
     Reveal(PathBuf),
 }
@@ -75,7 +78,7 @@ struct Recent {
     page: Option<crate::AppletId>,
     icon: Icon,
     gone: bool,
-    /// Work Sue kept, by its id: it is recovered, never removed here.
+    /// Work Sue kept, by its id: it is recovered or discarded.
     kept: Option<String>,
 }
 
@@ -323,6 +326,8 @@ impl Shell {
         let now = crate::unix_now();
         let remove = tr!("start-remove");
         let actions = [RowAction::new(Icon::Close, &remove)];
+        let discard = tr!("start-discard");
+        let kept_actions = [RowAction::new(Icon::Close, &discard)];
         for chunk in recents.chunks(columns) {
             ui.horizontal(|ui| {
                 for item in chunk {
@@ -358,7 +363,11 @@ impl Shell {
                         .thumbnail(thumbnail)
                         .size(size)
                         .enabled(!item.gone)
-                        .actions(if item.kept.is_some() { &[] } else { &actions })
+                        .actions(if item.kept.is_some() {
+                            &kept_actions
+                        } else {
+                            &actions
+                        })
                         .actions_always()
                         .show(ui, theme);
                     let response = out
@@ -376,16 +385,14 @@ impl Shell {
                         Vec2::splat(side),
                     );
                     let (open, remove) = match &item.kept {
-                        Some(id) => (HubRow::Recover(id.clone()), None),
+                        Some(id) => (HubRow::Recover(id.clone()), HubRow::Discard(id.clone())),
                         None => (
                             HubRow::Open(item.path.clone()),
-                            Some(HubRow::Remove(item.path.clone())),
+                            HubRow::Remove(item.path.clone()),
                         ),
                     };
                     self.hub_rows.push((open.clone(), card));
-                    if let Some(remove) = &remove {
-                        self.hub_rows.push((remove.clone(), remove_at));
-                    }
+                    self.hub_rows.push((remove.clone(), remove_at));
                     if !item.gone {
                         self.hub.walk.push(response.clone());
                     }
@@ -402,9 +409,7 @@ impl Shell {
                     if let Some(act) = Self::start_card_menu(ui, &menu_on, item, theme) {
                         acts.push(act);
                     }
-                    if out.action == Some(0)
-                        && let Some(remove) = remove
-                    {
+                    if out.action == Some(0) {
                         acts.push(remove);
                     } else if response.clicked() && !item.gone {
                         acts.push(open);
@@ -415,7 +420,7 @@ impl Shell {
     }
 
     /// A card's right-click menu: Open, Show in Folder, Copy Path and
-    /// Remove from the List; Recover for work Sue kept. Returns what was
+    /// Remove from the List; Recover and Discard for work Sue kept. Returns what was
     /// picked as an act; Copy Path is done here.
     fn start_card_menu(
         ui: &Ui,
@@ -434,6 +439,7 @@ impl Shell {
             }
             "remove" => Some(HubRow::Remove(item.path.clone())),
             "recover" => item.kept.clone().map(HubRow::Recover),
+            "discard" => item.kept.clone().map(HubRow::Discard),
             _ => None,
         }
     }
@@ -443,6 +449,8 @@ impl Shell {
         let mut items = Vec::new();
         if item.kept.is_some() {
             items.push(MenuItem::action(tr!("start-recover"), "recover"));
+            items.push(MenuItem::Separator);
+            items.push(MenuItem::action(tr!("start-discard"), "discard"));
         } else {
             if !item.gone {
                 items.push(MenuItem::action(tr!("start-open"), "open"));
@@ -466,6 +474,7 @@ impl Shell {
             // Off the list at once: no question, and no file is touched.
             HubRow::Remove(path) => io.requests.push(ShellRequest::Forget(path)),
             HubRow::Recover(id) => io.requests.push(ShellRequest::Recover(id)),
+            HubRow::Discard(id) => io.requests.push(ShellRequest::Discard(id)),
             HubRow::Reveal(path) => io.requests.push(ShellRequest::Command(format!(
                 "reveal-file:{}",
                 path.display()
@@ -524,10 +533,10 @@ mod menu_tests {
             commands(&Shell::start_card_items(&recent(true, None))),
             ["copy-path", "remove"]
         );
-        // Work Sue kept is recovered, never removed from here.
+        // Work Sue kept is recovered, or thrown away.
         assert_eq!(
             commands(&Shell::start_card_items(&recent(false, Some("k")))),
-            ["recover"]
+            ["recover", "discard"]
         );
     }
 }

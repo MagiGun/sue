@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Work Sue kept that was never saved can be thrown away from Sue START:
+  its card has an x and a Discard in its right-click menu, and the
+  notice that says so offers Undo.
 - A posable human body model by kurohe, `human.glb` (CC0), ships with
   Sue's sources; File, Import, 3D Data brings it in as a drawing
   figure.

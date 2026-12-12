@@ -177,7 +177,7 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
         .hub_rows()
         .iter()
         .map(|(row, _)| row.clone())
-        .filter(|row| !matches!(row, HubRow::Remove(_)))
+        .filter(|row| !matches!(row, HubRow::Remove(_) | HubRow::Discard(_)))
         .collect();
     // Newest first: the album was saved after the photo was opened.
     assert_eq!(cards.len(), 3, "{cards:?}");
@@ -212,6 +212,21 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
     frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
     assert!(!runtime.work().recent().any(|file| file.path == album));
     assert!(album.exists(), "the file itself is never touched");
+
+    // The kept work's Discard throws it away at once; its notice's Undo
+    // brings it back.
+    let discard = hub_row(&runtime, &HubRow::Discard(kept.id.clone())).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(discard.center()));
+    assert_eq!(runtime.work().unsaved().count(), 0, "discarded");
+    assert!(hub_row(&runtime, &HubRow::Recover(kept.id.clone())).is_none());
+    assert!(runtime.shell.hub_open(), "discarding opens nothing");
+    let undo = runtime
+        .shell
+        .undo_notice_rects()
+        .and_then(|rects| rects.action)
+        .expect("the notice offers Undo");
+    frames(&mut runtime, &ctx, size, start, click_at(undo.center()));
+    assert_eq!(runtime.work().unsaved().next(), Some(&kept), "back again");
 
     // A click on the kept work's card brings it back in Sue Paint, every
     // picture, and the project it belongs to.

@@ -233,6 +233,8 @@ pub struct Shell {
     /// The notices of saved files still showing, each with the file its
     /// button shows, the newest last.
     revealed: Vec<(crate::ui::ToastId, PathBuf)>,
+    /// The notices that offer Undo, each with what its button asks for.
+    undoable: Vec<(crate::ui::ToastId, ShellRequest)>,
     /// The notices of noticed transfers still running: the transfer and
     /// its notice ([`crate::Transfers::spawn_noticed`]).
     working: Vec<(u64, crate::ui::ToastId)>,
@@ -314,6 +316,7 @@ impl Shell {
             hub: hub::HubState::default(),
             toasts: crate::ui::Toasts::new("sue-notices"),
             revealed: Vec::new(),
+            undoable: Vec::new(),
             working: Vec::new(),
             hidden: Vec::new(),
             views: Vec::new(),

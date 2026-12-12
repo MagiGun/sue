@@ -1114,14 +1114,19 @@ impl Runtime {
         self.open_first_page(kept.page.as_ref(), textures, now);
     }
 
-    /// Throws away the work kept as `id`.
+    /// Throws away the work kept as `id`; its notice's Undo brings it
+    /// back until Sue starts again.
     fn discard(&mut self, id: &str) {
         let title = self
             .work
             .autosave(id)
             .map_or_else(String::new, sue_wm::Autosave::title);
-        match self.work.discard(id) {
-            Ok(()) => self.shell.notify(tr!("discarded", title = title), false),
+        match self.work.set_aside(id) {
+            Ok(Some(_)) => self.shell.notify_undoable(
+                tr!("discarded", title = title),
+                ShellRequest::Restore(id.to_owned()),
+            ),
+            Ok(None) => {}
             Err(error) => self
                 .shell
                 .notify(tr!("cannot-discard", title = title, error = error), true),
@@ -1185,6 +1190,14 @@ impl Runtime {
                     }
                     Some(ShellRequest::Recover(id)) => self.recover(&id, textures, now),
                     Some(ShellRequest::Discard(id)) => self.discard(&id),
+                    Some(ShellRequest::Restore(id)) => {
+                        if let Err(error) = self.work.restore(&id) {
+                            self.shell.notify(
+                                tr!("cannot-bring-back", error = error),
+                                true,
+                            );
+                        }
+                    }
                     Some(ShellRequest::Labels(edit)) => {
                         if let Err(error) = self.work.edit_labels(&edit) {
                             self.shell.notify(

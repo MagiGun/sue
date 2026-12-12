@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use egui::{Align2, Rect, Ui, pos2, vec2};
+use sue_platform::time::Instant;
 
 use super::{Shell, ShellIo, profile_label};
 use crate::ui::{Toast, ToastEvent};
@@ -36,6 +37,21 @@ impl Shell {
         }
     }
 
+    /// Puts up a notice of plain news with an Undo button, which asks for
+    /// `undo` (kept work just thrown away comes back).
+    pub fn notify_undoable(&mut self, text: impl Into<String>, undo: ShellRequest) {
+        let text = text.into();
+        let stay = self.config.message_duration.max(Duration::from_secs(10));
+        let id = self
+            .toasts
+            .push(Toast::info(&text).action(tr!("undo")).seconds(stay.as_secs_f32()));
+        self.undoable.retain(|(shown, _)| *shown != id);
+        self.undoable.push((id, undo));
+        self.message = Some((text, false, Instant::now() + stay));
+        self.message_path = None;
+        self.touch();
+    }
+
     /// The notices, at the bottom of `room` (the page, so they never
     /// cover the bar or the status bar). A saved file's shows the file
     /// in its folder when its button is pressed.
@@ -63,6 +79,13 @@ impl Shell {
                 }
                 continue;
             }
+            if let Some(at) = self.undoable.iter().position(|(shown, _)| *shown == id) {
+                let (_, undo) = self.undoable.remove(at);
+                if matches!(event, ToastEvent::Action(_)) {
+                    io.requests.push(undo);
+                }
+                continue;
+            }
             let Some(at) = self.revealed.iter().position(|(shown, _)| *shown == id) else {
                 continue;
             };
@@ -77,6 +100,7 @@ impl Shell {
         // Notices taken away without a word (all at once) leave no file.
         let toasts = &self.toasts;
         self.revealed.retain(|(id, _)| toasts.get(*id).is_some());
+        self.undoable.retain(|(id, _)| toasts.get(*id).is_some());
     }
 
     /// Keeps a notice for every noticed transfer that runs: put up when
@@ -142,6 +166,7 @@ impl Shell {
     pub fn clear_notices(&mut self) {
         self.toasts.clear();
         self.revealed.clear();
+        self.undoable.clear();
         self.working.clear();
         self.touch();
     }
@@ -181,6 +206,15 @@ impl Shell {
     #[must_use]
     pub fn saved_notice_rects(&self) -> Option<crate::ui::ToastRects> {
         self.revealed
+            .last()
+            .and_then(|(id, _)| self.toasts.rects(*id))
+    }
+
+    /// Where the newest notice that offers Undo and its buttons were
+    /// drawn last, while it shows (scripted runs and tests).
+    #[must_use]
+    pub fn undo_notice_rects(&self) -> Option<crate::ui::ToastRects> {
+        self.undoable
             .last()
             .and_then(|(id, _)| self.toasts.rects(*id))
     }

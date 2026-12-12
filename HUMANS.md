@@ -86,7 +86,10 @@ pictures, and nothing else. Click a card to open it where it belongs.
   itself is never touched.
 - Work Sue kept for you that was never saved (Sue keeps it a minute after
   you change it, and again when you quit, so a crash loses nothing) shows
-  among the cards too, as **Not saved**. Click it to bring it back.
+  among the cards too, as **Not saved**. Click it to bring it back. Its
+  **x** (or **Discard** in its right-click menu) throws it away at once;
+  the notice that says so has **Undo**, which brings it back until Sue
+  starts again.
 - With nothing on the list, Sue START says so in one line.
 
 **How you make and open files.** Sue START has no New or Open buttons on

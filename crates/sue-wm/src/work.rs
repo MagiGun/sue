@@ -32,6 +32,9 @@ const COMPACT_BYTES: u64 = 4 << 20;
 const COMPACT_RECORDS: usize = 256;
 /// How many files the list remembers at most.
 const KEEP: usize = 100;
+
+/// The extension a kept work's note takes while it is set aside.
+const ASIDE: &str = "aside";
 /// The first line of `labels.txt`.
 const LABELS_HEADER: &str = "# Sue labels, format 1";
 
@@ -366,6 +369,9 @@ pub struct WorkList {
     autosaves: Vec<Autosave>,
     /// The autosave this run keeps, left out of [`Self::unsaved`].
     own: Option<String>,
+    /// Kept work thrown away in this run that can still come back
+    /// ([`Self::set_aside`], [`Self::restore`]).
+    aside: Vec<Autosave>,
     /// How many ids this run made, so each is new.
     made: u32,
     /// The labels people sort their work into, and what wears them.
@@ -608,6 +614,7 @@ impl WorkList {
     }
 
     fn read(&mut self) {
+        self.purge_aside();
         self.files = self
             .recent_path()
             .and_then(|path| sue_platform::fs::read_to_string(path).ok())
@@ -880,6 +887,82 @@ impl WorkList {
         }
     }
 
+    /// Throws away the kept work with `id` so that it can still come back
+    /// in this run: it leaves the list at once and its note is renamed
+    /// (`.aside`), so no run lists it; [`Self::restore`] brings it back,
+    /// and the next start of Sue deletes its files. Returns what was set
+    /// aside, `None` when there is no such work.
+    ///
+    /// # Errors
+    /// If its note cannot be renamed; the work then stays on the list.
+    pub fn set_aside(&mut self, id: &str) -> std::io::Result<Option<Autosave>> {
+        let Some(index) = self.autosaves.iter().position(|kept| kept.id == id) else {
+            return Ok(None);
+        };
+        let note = self.autosaves[index].file.with_extension("txt");
+        sue_platform::fs::rename(&note, note.with_extension(ASIDE))?;
+        let autosave = self.autosaves.remove(index);
+        self.aside.retain(|kept| kept.id != id);
+        self.aside.push(autosave.clone());
+        self.revision += 1;
+        Ok(Some(autosave))
+    }
+
+    /// Brings back the kept work with `id` that [`Self::set_aside`] threw
+    /// away. Returns `false` when there is none to bring back (another
+    /// start of Sue deleted it meanwhile).
+    ///
+    /// # Errors
+    /// If its note cannot be renamed back.
+    pub fn restore(&mut self, id: &str) -> std::io::Result<bool> {
+        let Some(index) = self.aside.iter().position(|kept| kept.id == id) else {
+            return Ok(false);
+        };
+        let note = self.aside[index].file.with_extension("txt");
+        match sue_platform::fs::rename(note.with_extension(ASIDE), &note) {
+            Ok(()) if sue_platform::fs::is_file(&self.aside[index].file) => {}
+            Ok(()) => {
+                let _ = sue_platform::fs::remove_file(&note);
+                self.aside.remove(index);
+                return Ok(false);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.aside.remove(index);
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        }
+        let autosave = self.aside.remove(index);
+        self.autosaves.push(autosave);
+        self.autosaves
+            .sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
+        self.revision += 1;
+        Ok(true)
+    }
+
+    /// Deletes the files of kept work an earlier run set aside.
+    fn purge_aside(&mut self) {
+        let Some(entries) = self
+            .autosave_dir()
+            .and_then(|dir| sue_platform::list_dir(&dir, true).ok())
+        else {
+            return;
+        };
+        for entry in entries {
+            let note = entry.path;
+            if note.extension().and_then(|ext| ext.to_str()) != Some(ASIDE) {
+                continue;
+            }
+            for file in [
+                note.with_extension("sue"),
+                note.with_extension("journal"),
+                note.clone(),
+            ] {
+                let _ = sue_platform::fs::remove_file(&file);
+            }
+        }
+    }
+
     /// Throws away the kept work with `id`.
     ///
     /// # Errors
@@ -1038,6 +1121,34 @@ mod tests {
         assert_eq!(fourth.unsaved().count(), 1);
         fourth.refresh();
         assert_eq!(fourth.unsaved().count(), 0);
+        let _ = sue_platform::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn kept_work_set_aside_comes_back_until_sue_starts_again() {
+        let root = temp("aside");
+        let mut first = WorkList::open(root.join("work"));
+        first.keep(b"one", None, "Comic", None, 1_000).unwrap();
+        let mut second = WorkList::open(root.join("work"));
+        let kept = second.unsaved().next().cloned().unwrap();
+
+        // Set aside, it leaves every list at once; its files stay.
+        let aside = second.set_aside(&kept.id).unwrap().unwrap();
+        assert_eq!(aside, kept);
+        assert_eq!(second.unsaved().count(), 0);
+        second.refresh();
+        assert_eq!(second.unsaved().count(), 0, "refreshing keeps it aside");
+        assert!(kept.file.exists());
+        // Undone, it is back where it was.
+        assert!(second.restore(&kept.id).unwrap());
+        assert_eq!(second.unsaved().next(), Some(&kept));
+        assert!(!second.restore(&kept.id).unwrap(), "nothing left aside");
+
+        // Set aside again, the next start of Sue deletes its files.
+        second.set_aside(&kept.id).unwrap();
+        assert_eq!(WorkList::open(root.join("work")).unsaved().count(), 0);
+        assert!(!kept.file.exists());
+        assert!(!second.restore(&kept.id).unwrap(), "its files are gone");
         let _ = sue_platform::fs::remove_dir_all(&root);
     }
 

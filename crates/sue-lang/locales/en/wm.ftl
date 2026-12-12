@@ -478,3 +478,4 @@ start-not-saved = Not saved, kept { $ago }
 start-remove = Remove from the list
 start-copy-path = Copy Path
 start-recover = Recover
+start-discard = Discard

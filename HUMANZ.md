@@ -1478,7 +1478,9 @@ title (Sue in the text color, START in the theme's `silver()` token) it
 shows only the recent projects: the `WorkList`'s recent files, newest
 first and at most `launchpad.recent_count`, as `ui::ThumbnailCard`s with
 their thumbnails, plus work Sue kept that was never saved (its card
-recovers it, `ShellRequest::Recover`). A file that is gone stays,
+recovers it, `ShellRequest::Recover`; its x and right-click Discard send
+`ShellRequest::Discard`, whose notice's Undo sends `ShellRequest::Restore`).
+A file that is gone stays,
 greyed (`ThumbnailCard::enabled(false)` with `actions_always`), and opens
 nothing. Every file card has a Remove action that forgets it at once
 (`ShellRequest::Forget`; no question, no file touched). With nothing to
@@ -1625,7 +1627,10 @@ replaces, then starts a new id. Recovering loads the copy as the project,
 with its project file, opens it in its page (`open_first_page`: the page it
 names if it takes something, else the first studio, then tool, that does)
 and adopts its id, so it stays kept until saved. Kept work its project file
-has since caught up with is let go when Sue START opens. Only a runtime that
+has since caught up with is let go when Sue START opens. Discarding kept
+work (`WorkList::set_aside`) takes it off the list and renames its note to
+`<id>.aside`, so no run lists it; `WorkList::restore` renames it back, and
+the next start of Sue (`WorkList::open`) deletes what was set aside. Only a runtime that
 remembers (`Runtime::remembering`, on in the desktop and mobile window)
 touches the data folder; tests choose it, and the self-check never does.
 

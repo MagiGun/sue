@@ -374,7 +374,7 @@ fn sue_opens_on_start_only_with_recent_projects_else_in_the_workspace() {
         .iter()
         .filter_map(|(row, _)| match row {
             HubRow::Open(path) => Some(path.clone()),
-            HubRow::Remove(_) | HubRow::Recover(_) | HubRow::Reveal(_) => None,
+            HubRow::Remove(_) | HubRow::Recover(_) | HubRow::Discard(_) | HubRow::Reveal(_) => None,
         })
         .collect();
     assert_eq!(opens, [here.clone(), gone.clone()], "newest first");

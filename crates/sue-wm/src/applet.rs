@@ -319,8 +319,12 @@ pub enum ShellRequest {
     /// Bring back work Sue kept by itself (an autosave, by its id) and open
     /// it in its studio.
     Recover(String),
-    /// Throw away work Sue kept by itself (an autosave, by its id).
+    /// Throw away work Sue kept by itself (an autosave, by its id); its
+    /// notice offers Undo, which sends [`Self::Restore`].
     Discard(String),
+    /// Bring back work Sue kept by itself that was just discarded (an
+    /// autosave, by its id) to Sue START's list.
+    Restore(String),
     /// Change the labels of the work Sue remembers (favorites, Work and
     /// the labels people add).
     Labels(crate::LabelEdit),

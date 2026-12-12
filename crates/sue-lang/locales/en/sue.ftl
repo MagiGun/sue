@@ -48,6 +48,7 @@ cannot-recover = Cannot recover { $title }: { $error }
 recovered-save-keep = Recovered { $title }; save it to keep it{ $value }
 discarded = Discarded { $title }
 cannot-discard = Cannot discard { $title }: { $error }
+cannot-bring-back = Cannot bring the discarded work back: { $error }
 cannot-remember-the-recent-files = Cannot remember the recent files: { $error }
 opened-2 = Opened { $value }{ $value2 }
 
