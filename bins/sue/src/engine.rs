@@ -233,6 +233,11 @@ impl Engine {
     /// Boots against `host`: loads the live rice file (migrating one from an
     /// older release or with tinted colors, setting aside one that does not
     /// parse), registers every riceable and installs the built-in applets.
+    /// The GPU adapter it was booted with, as the Display page names it.
+    pub(crate) fn gpu_label(&self) -> Option<&str> {
+        self.options.gpu_label.as_deref()
+    }
+
     /// The project starts empty.
     ///
     /// # Errors
