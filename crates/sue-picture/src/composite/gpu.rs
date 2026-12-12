@@ -54,6 +54,7 @@ const FLAT: u32 = 2;
 const CORRECTION: u32 = 3;
 const GROUP_BEGIN: u32 = 4;
 const GROUP_END: u32 = 5;
+const GRADIENT: u32 = 6;
 
 const CLIP: u32 = 1;
 const MASK: u32 = 4;
@@ -140,6 +141,9 @@ enum Slot {
     Table(u64),
     /// A baked layer (see [`bake_reason`]), in the canvas's own squares.
     Baked(u64),
+    /// A gradient's colors along it (see [`ramp_bytes`]), by what they
+    /// are.
+    Ramp(u64),
 }
 
 /// A raster on the GPU: a page for each of its 256 pixel tiles that has
@@ -377,7 +381,6 @@ fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
     }
     let effects = &layer.effects;
     match &layer.source {
-        Source::Gradient(_) => Some("gradient layers"),
         Source::Material { .. } => Some("material layers"),
         Source::Raster { raster, .. } if raster.format() == PixelFormat::RgbaF32 => {
             Some("float pixels")
@@ -556,6 +559,45 @@ fn revisions_in(
         for tx in x0..=x1 {
             revisions[(ty * across + tx) as usize].hash(hasher);
         }
+    }
+}
+
+/// A number for the colors of `look` along it.
+fn ramp_key(look: &crate::gradient::Look) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{:?}", look.map).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The colors of `look` along it as a color page: texel `n` (row by row)
+/// is the straight RGBA8 at place `n / 65535` (`gradient_at` in
+/// `gpu.wgsl` reads it).
+fn ramp_bytes(look: &crate::gradient::Look) -> Vec<u8> {
+    let count = PAGE * PAGE;
+    let mut out = Vec::with_capacity(count as usize * 4);
+    for n in 0..count {
+        let color = look.map.at(n as f32 / (count - 1) as f32);
+        out.extend(color.map(rows::to_byte));
+    }
+    out
+}
+
+/// The number `gpu.wgsl` knows a gradient's shape by.
+const fn shape_code(shape: crate::gradient::Shape) -> u32 {
+    match shape {
+        crate::gradient::Shape::Linear => 0,
+        crate::gradient::Shape::Circle => 1,
+        crate::gradient::Shape::Ellipse => 2,
+    }
+}
+
+/// The number `gpu.wgsl` knows a gradient's edge process by.
+const fn edge_code(edge: crate::gradient::Edge) -> u32 {
+    match edge {
+        crate::gradient::Edge::Extend => 0,
+        crate::gradient::Edge::Repeat => 1,
+        crate::gradient::Edge::Mirror => 2,
+        crate::gradient::Edge::Clip => 3,
     }
 }
 
@@ -1139,6 +1181,7 @@ impl GpuCompositor {
                     }
                 }
                 Source::Correction(Correction::Table(table)) => self.table(gpu, table)?,
+                Source::Gradient(gradient) => self.ramp(gpu, &gradient.look)?,
                 Source::Group(members) => self.sync(gpu, members, depth + 1)?,
                 _ => {}
             }
@@ -1383,6 +1426,43 @@ impl GpuCompositor {
         Ok(())
     }
 
+    /// Puts a gradient's colors along it on the GPU (see [`ramp_bytes`]).
+    fn ramp(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        look: &crate::gradient::Look,
+    ) -> Result<(), GpuRenderError> {
+        let slot = Slot::Ramp(ramp_key(look));
+        if let Some(paged) = self.slots.get_mut(&slot) {
+            paged.seen = self.frame;
+            return Ok(());
+        }
+        let page = gpu.alloc_page(PageKind::Color)?;
+        gpu.write_page(
+            PageKind::Color,
+            page,
+            [0, 0],
+            [PAGE, PAGE],
+            &ramp_bytes(look),
+            (PAGE * 4) as usize,
+        );
+        self.stamp += 1;
+        self.slots.insert(
+            slot,
+            Paged {
+                kind: PageKind::Color,
+                size: [PAGE, PAGE],
+                format: PixelFormat::Rgba8,
+                revisions: Vec::new(),
+                pages: vec![Some(page)],
+                stamps: vec![self.stamp],
+                across: 1,
+                seen: self.frame,
+            },
+        );
+        Ok(())
+    }
+
     /// Puts a correction's tables on the GPU: a gray page whose rows 0,
     /// 1 and 2 are the red, green and blue tables.
     fn table(
@@ -1546,6 +1626,27 @@ impl GpuCompositor {
                     }
                 }
                 Source::Paper(rgb) => Some((FLAT, vec![floats([rgb[0], rgb[1], rgb[2], 1.0])])),
+                Source::Gradient(gradient) => {
+                    let look = &gradient.look;
+                    let page = self
+                        .slots
+                        .get(&Slot::Ramp(ramp_key(look)))
+                        .and_then(|paged| paged.pages[0])
+                        .map_or(NO_PAGE, |page| page.0);
+                    let [from, to] = gradient.line;
+                    Some((
+                        GRADIENT,
+                        vec![
+                            [
+                                page,
+                                shape_code(look.shape),
+                                edge_code(look.edge),
+                                look.aspect.to_bits(),
+                            ],
+                            floats([from[0], from[1], to[0], to[1]]),
+                        ],
+                    ))
+                }
                 Source::Solid(rgba) => Some((FLAT, vec![floats(*rgba)])),
                 Source::Group(members) => {
                     if style.visible

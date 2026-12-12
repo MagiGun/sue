@@ -16,6 +16,7 @@ const FLAT: u32 = 2u;
 const CORRECTION: u32 = 3u;
 const GROUP_BEGIN: u32 = 4u;
 const GROUP_END: u32 = 5u;
+const GRADIENT: u32 = 6u;
 
 const CLIP: u32 = 1u;
 const MASK: u32 = 4u;
@@ -317,6 +318,56 @@ fn effect(c: vec4<f32>, e1: vec4<u32>, e2: vec4<u32>) -> vec4<f32> {
     return out;
 }
 
+// `Edge::fold`: where place `t` falls on the gradient's bar, below 0
+// where nothing is drawn.
+fn fold_edge(edge: u32, t: f32) -> f32 {
+    if ((bitcast<u32>(t) & 0x7f800000u) == 0x7f800000u) {
+        return -1.0;
+    }
+    if (edge == 0u) {
+        return clamp(t, 0.0, 1.0);
+    }
+    if (edge == 1u) {
+        if (t > 0.0 && t - trunc(t) == 0.0) {
+            return 1.0;
+        }
+        return t - floor(t);
+    }
+    if (edge == 2u) {
+        let k = t - 2.0 * floor(t * 0.5);
+        return select(k, 2.0 - k, k > 1.0);
+    }
+    return select(-1.0, t, t >= 0.0 && t <= 1.0);
+}
+
+// `Gradient::at`: the gradient `g` ([ramp page, shape, edge, aspect])
+// along `line` ([from x, from y, to x, to y]) at canvas pixel `pixel`.
+fn gradient_at(g: vec4<u32>, line: vec4<f32>, pixel: vec2<i32>) -> vec4<f32> {
+    let d = line.zw - line.xy;
+    let length_sq = max(d.x * d.x + d.y * d.y, 0.000001);
+    let p = vec2<f32>(pixel) + vec2<f32>(0.5) - line.xy;
+    var t = 0.0;
+    if (g.y == 0u) {
+        t = (p.x * d.x + p.y * d.y) / length_sq;
+    } else if (g.y == 1u) {
+        t = sqrt((p.x * p.x + p.y * p.y) / length_sq);
+    } else {
+        let length = sqrt(length_sq);
+        let along = (p.x * d.x + p.y * d.y) / length;
+        let across = (p.y * d.x - p.x * d.y) / length;
+        let short = length * clamp(bitcast<f32>(g.w), 0.05, 1.0);
+        let a = along / length;
+        let b = across / short;
+        t = sqrt(a * a + b * b);
+    }
+    let folded = fold_edge(g.z, t);
+    if (folded < 0.0 || g.x == NO_PAGE) {
+        return vec4<f32>(0.0);
+    }
+    let n = u32(floor(folded * 65535.0 + 0.5));
+    return color_texel(g.x, vec2<i32>(i32(n & 255u), i32(n >> 8u)));
+}
+
 // The layer stack at canvas pixel `pixel`, straight RGBA; `gpu.rs` ends
 // the program with the `composite` the executor calls, which gives this
 // as it is or over the checkerboard.
@@ -360,6 +411,9 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         } else if (kind == FLAT) {
             source = floats(word(i));
             i = i + 1u;
+        } else if (kind == GRADIENT) {
+            source = gradient_at(word(i), bitcast<vec4<f32>>(word(i + 1u)), pixel);
+            i = i + 2u;
         } else if (kind == CORRECTION) {
             lut = word(i).x;
             i = i + 1u;

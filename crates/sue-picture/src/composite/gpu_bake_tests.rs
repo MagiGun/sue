@@ -282,3 +282,59 @@ fn a_stroke_on_a_bordered_layer_shows_on_the_gpu_as_on_the_cpu() {
         set(arena, history, layer, effects::BORDER_WIDTH, 5.0);
     });
 }
+
+#[test]
+fn every_gradient_shape_and_edge_is_drawn_by_the_program_as_on_the_cpu() {
+    use crate::gradient::{Edge, Shape};
+    let (width, height) = (300, 270);
+    for shape in Shape::ALL {
+        for edge in Edge::ALL {
+            let (mut arena, picture, mut history) = picture(width, height, None);
+            noise(&mut arena, &mut history, picture, 101, |x, _| x % 90 < 70);
+            let mut gradient = doc::Gradient::two(
+                [[120.0, 90.0], [190.0, 150.0]],
+                [[0.9, 0.1, 0.3, 1.0], [0.1, 0.8, 0.6, 0.2]],
+                false,
+            );
+            gradient.look.shape = shape;
+            gradient.look.edge = edge;
+            gradient.look.aspect = 0.4;
+            let (edit, layer) = doc::new_gradient_layer(&arena, picture, None, "G", gradient);
+            history.apply(&mut arena, edit).unwrap();
+            set(&mut arena, &mut history, layer, picture::BLEND, "overlay");
+            set(&mut arena, &mut history, layer, picture::OPACITY, 0.85);
+            let what = format!("{}/{}", shape.id(), edge.id());
+            if compare(
+                &what,
+                BlendMode::Overlay,
+                &arena,
+                picture,
+                [0, 0, width, height],
+            )
+            .is_none()
+            {
+                return;
+            }
+        }
+    }
+    // The program draws it from one page of colors, not baked pages.
+    let (mut arena, picture, mut history) = picture(600, 520, None);
+    let gradient = doc::Gradient::two(
+        [[0.0, 0.0], [600.0, 0.0]],
+        [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
+        false,
+    );
+    let (edit, _) = doc::new_gradient_layer(&arena, picture, None, "Sky", gradient);
+    history.apply(&mut arena, edit).unwrap();
+    let mut own = GpuCompositor::new(7);
+    with_gpu(|canvas, _| {
+        own.render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        assert_eq!(
+            own.memory(),
+            u64::from(sue_platform::PAGE * sue_platform::PAGE * 4)
+        );
+        own.release(canvas);
+        canvas.free_canvas(7);
+    });
+}
