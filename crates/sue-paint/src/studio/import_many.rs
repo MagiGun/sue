@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use egui::Ui;
-use sue_core::txn::SetProperty;
 use sue_core::{EntityId, NodeId};
 use sue_wm::ui::radio;
 use sue_wm::{AppletContext, Theme};
@@ -39,12 +38,12 @@ pub(crate) struct ImportMany {
 /// File names in the order people count them: `img2` before `img10`,
 /// whatever the case of the letters.
 pub(crate) fn natural_order(a: &Path, b: &Path) -> Ordering {
-    let name = |path: &Path| {
+    fn folded_name(path: &Path) -> String {
         path.file_name()
-            .map(|name| name.to_string_lossy().to_lowercase())
-            .unwrap_or_default()
-    };
-    natural(&name(a), &name(b)).then_with(|| a.cmp(b))
+            .map_or_else(String::new, |file| file.to_string_lossy().to_lowercase())
+    }
+    // Equal names (in different folders) fall back to the full paths.
+    natural(&folded_name(a), &folded_name(b)).then_with(|| a.cmp(b))
 }
 
 fn natural(a: &str, b: &str) -> Ordering {
@@ -86,6 +85,24 @@ fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// One picture for Import Pictures as frames: the name it gives its cel
+/// (the file name without extension) and its pixels.
+fn read_cel(path: &Path) -> Result<(String, sue_core::RasterTile2D), String> {
+    let file = path
+        .file_name()
+        .map(|file| file.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let bytes = sue_platform::fs::read(path).map_err(|error| {
+        let why = crate::why(&error);
+        tr!("cannot-read", path = path.display(), error = why)
+    })?;
+    let (_, pixels) = super::files::read_pixels(path, &file, &bytes)?;
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned());
+    Ok((stem.unwrap_or(file), pixels))
+}
+
 /// The dialog's body: how many pictures, and the three ways in.
 pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) -> Outcome {
     crate::dialogs::note(
@@ -93,18 +110,18 @@ pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) 
         &tr!("import-pictures-count", count = many.paths.len()),
         theme,
     );
-    for (index, (how, name)) in [
+    let choices = [
         (ImportAs::Layers, tr!("import-pictures-as-layers")),
         (ImportAs::Frames, tr!("import-pictures-as-frames")),
         (ImportAs::Canvases, tr!("import-pictures-as-canvases")),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let response =
-            radio(("sue-paint-import-many", index), &name, many.how == how).show(ui, theme);
-        if response.clicked() {
-            many.how = how;
+    ];
+    for (slot, (choice, label)) in choices.into_iter().enumerate() {
+        let on = many.how == choice;
+        if radio(("sue-paint-import-many", slot), &label, on)
+            .show(ui, theme)
+            .clicked()
+        {
+            many.how = choice;
         }
     }
     Outcome::Open
@@ -164,60 +181,52 @@ impl SuePaint {
             self.cel_new_layers(cx, before.as_deref(), recorded);
             return;
         }
-        let mut cels = Vec::new();
-        for path in &many.paths {
-            let file = path
-                .file_name()
-                .map_or_else(String::new, |file| file.to_string_lossy().into_owned());
-            let read = sue_platform::fs::read(path)
-                .map_err(|error| {
-                    tr!(
-                        "cannot-read",
-                        path = path.display(),
-                        error = crate::why(&error)
-                    )
-                })
-                .and_then(|bytes| super::files::read_pixels(path, &file, &bytes));
-            match read {
-                Ok((_, rgba)) => {
-                    let name = path
-                        .file_stem()
-                        .map_or_else(|| file.clone(), |stem| stem.to_string_lossy().into_owned());
-                    cels.push((name, rgba));
-                }
-                Err(error) => {
-                    cx.fail(error);
-                    return;
-                }
-            }
-        }
-        // The folder is named after the first file, without its number.
-        let name = cels
+        let loaded: Result<Vec<_>, String> = many.paths.iter().map(|path| read_cel(path)).collect();
+        let cels = match loaded {
+            Ok(cels) => cels,
+            Err(message) => return cx.fail(message),
+        };
+        // Name the folder after the first picture, minus its frame number.
+        let folder = cels
             .first()
-            .map(|(name, _)| {
-                name.trim_end_matches(|c: char| c.is_ascii_digit() || " _-.".contains(c))
-                    .to_owned()
+            .map(|(stem, _)| {
+                let numbering = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '_' | '-' | '.');
+                stem.trim_end_matches(numbering).to_owned()
             })
-            .filter(|name| !name.is_empty())
+            .filter(|base| !base.is_empty())
             .unwrap_or_else(|| tr!("imported"));
         let below = self.doc().and_then(|doc| doc.layer);
-        match anim::import_cels(&cx.world.arena, picture, below, &name, cels, 12.0, &label) {
-            Ok((edit, track)) => {
-                if Self::apply(cx, edit) {
-                    self.panels.timeline = true;
-                    if let Some(doc) = self.doc_mut() {
-                        doc.track = track;
-                    }
-                    if let Some(dir) = many.paths.first().and_then(|path| path.parent()) {
-                        self.last_dir = Some(dir.to_path_buf());
-                    }
-                }
+        let built = anim::import_cels(&cx.world.arena, picture, below, &folder, cels, 12.0, &label);
+        let (edit, row) = match built {
+            Ok(done) => done,
+            Err(error) => {
+                let why = crate::why(&error);
+                return cx.fail(tr!("cannot-import", name = folder, error = why));
             }
-            Err(error) => cx.fail(tr!(
-                "cannot-import",
-                name = name,
-                error = crate::why(&error)
-            )),
+        };
+        if !Self::apply(cx, edit) {
+            return;
+        }
+        self.panels.timeline = true;
+        self.focus_track(row, None);
+        self.last_dir = many
+            .paths
+            .first()
+            .and_then(|first| first.parent())
+            .map(Path::to_path_buf)
+            .or(self.last_dir.take());
+    }
+
+    /// Makes `row` the current timeline track and, when given, `layer`
+    /// the only current layer.
+    fn focus_track(&mut self, row: usize, layer: Option<EntityId>) {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        doc.track = row;
+        if let Some(only) = layer {
+            doc.layer = Some(only);
+            doc.picked.clear();
         }
     }
 
@@ -226,22 +235,23 @@ impl SuePaint {
     pub(crate) fn unkeyed_cels(&self, arena: &sue_core::Arena) -> Option<Vec<EntityId>> {
         let picture = self.picture()?;
         let sequence = anim::timeline(arena, picture)?;
-        let mut out = Vec::new();
-        for track in anim::folders(sequence) {
-            let Some(folder) = anim::track_folder(&sequence.tracks[track]) else {
+        let mut loose = Vec::new();
+        for index in anim::folders(sequence) {
+            let track = &sequence.tracks[index];
+            let Some(folder) = anim::track_folder(track) else {
                 continue;
             };
-            let keyed: Vec<Option<EntityId>> = anim::keys(&sequence.tracks[track], sequence.rate)
+            let shown: std::collections::HashSet<EntityId> = anim::keys(track, sequence.rate)
                 .into_iter()
-                .map(|(_, cel)| cel)
+                .filter_map(|(_, cel)| cel)
                 .collect();
-            out.extend(
+            loose.extend(
                 anim::cels(arena, picture, folder)
                     .into_iter()
-                    .filter(|cel| !keyed.contains(&Some(*cel))),
+                    .filter(|cel| !shown.contains(cel)),
             );
         }
-        Some(out)
+        Some(loose)
     }
 
     /// A layer that just came to be in an animation folder (imported or
@@ -261,53 +271,63 @@ impl SuePaint {
         let (Some(before), Some(picture)) = (before, self.picture()) else {
             return;
         };
-        if cx.history.len() == recorded {
+        let step_added = cx.history.len() != recorded;
+        if !step_added {
             return;
         }
-        let arena = &cx.world.arena;
-        let new: Vec<EntityId> = self
-            .unkeyed_cels(arena)
-            .unwrap_or_default()
+        let Some(sequence) = anim::timeline(&cx.world.arena, picture).cloned() else {
+            return;
+        };
+        let fresh: Vec<EntityId> = self
+            .unkeyed_cels(&cx.world.arena)
             .into_iter()
+            .flatten()
             .filter(|cel| !before.contains(cel))
             .collect();
-        let Some(sequence) = anim::timeline(arena, picture).cloned() else {
-            return;
-        };
-        if new.is_empty() {
+        if fresh.is_empty() {
             return;
         }
-        let was = anim::length(arena, picture);
-        let shown = self.doc().map_or(0, |doc| doc.frame);
-        let mut next: HashMap<usize, u32> = HashMap::new();
-        let mut placed = Vec::new();
-        for cel in new {
-            if let Some(track) = anim::track_for_layer(arena, &sequence, cel) {
-                let frame = next.entry(track).or_insert(shown);
-                placed.push((track, *frame, cel));
-                *frame += 1;
-            }
+        // Each track's new cels go on consecutive frames from the one shown.
+        let start = self.doc().map_or(0, |doc| doc.frame);
+        let mut cursor: HashMap<usize, u32> = HashMap::new();
+        let mut keys: Vec<(usize, u32, EntityId)> = Vec::new();
+        for cel in fresh {
+            let Some(row) = anim::track_for_layer(&cx.world.arena, &sequence, cel) else {
+                continue;
+            };
+            let frame = cursor.entry(row).or_insert(start);
+            keys.push((row, *frame, cel));
+            *frame += 1;
         }
-        let length = placed
+        let old_length = anim::length(&cx.world.arena, picture);
+        let new_length = keys
             .iter()
-            .map(|(_, frame, _)| frame + 1)
-            .fold(was, u32::max);
-        let mut out = sequence.clone();
-        for (track, frame, cel) in placed {
-            out = anim::assign(&out, track, frame, Some(cel), picture, length);
-        }
-        if out == sequence {
+            .map(|&(_, frame, _)| frame + 1)
+            .max()
+            .map_or(old_length, |end| end.max(old_length));
+        let keyed = keys
+            .into_iter()
+            .fold(sequence.clone(), |seq, (row, frame, cel)| {
+                anim::assign(&seq, row, frame, Some(cel), picture, new_length)
+            });
+        if keyed == sequence {
             return;
         }
-        let last = cx.history.cursor();
-        let Some(mark) = cx.history.parent(last) else {
+        // Join the step that brought the layers in, under its own name.
+        let newest = cx.history.cursor();
+        let Some(mark) = cx.history.parent(newest) else {
             return;
         };
-        let label = cx.history.label(last).unwrap_or_default().to_owned();
-        let mut edit = anim::set(picture, out, &label);
-        if length > was {
-            edit = edit.then(SetProperty::new(picture, anim::LENGTH, i64::from(length)));
-        }
+        let label = cx.history.label(newest).unwrap_or_default().to_owned();
+        let edit = if new_length > old_length {
+            anim::set(picture, keyed, &label).then(sue_core::txn::SetProperty::new(
+                picture,
+                anim::LENGTH,
+                i64::from(new_length),
+            ))
+        } else {
+            anim::set(picture, keyed, &label)
+        };
         if Self::apply(cx, edit) {
             fold_since(cx, mark, label);
         }
@@ -321,43 +341,39 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         track: usize,
         frame: u32,
-        layer: EntityId,
+        placed: EntityId,
     ) {
         let Some(picture) = self.picture() else {
             return;
         };
-        let mark: NodeId = cx.history.cursor();
         let label = tr!("place-layer-here");
-        let arena = &cx.world.arena;
-        let Some(sequence) = anim::timeline(arena, picture) else {
+        let mark: NodeId = cx.history.cursor();
+        let Some(sequence) = anim::timeline(&cx.world.arena, picture) else {
             return;
         };
-        if !anim::may_show(arena, sequence, track, layer) {
-            let moved = sequence
-                .tracks
-                .get(track)
-                .and_then(anim::track_folder)
-                .and_then(|folder| anim::drop_layer(arena, picture, layer, folder));
-            let Some(moved) = moved else {
-                cx.fail(tr!("only-cels-of-this-animation-folder"));
-                return;
+        // A layer from elsewhere first moves into the track's folder.
+        if !anim::may_show(&cx.world.arena, sequence, track, placed) {
+            let folder = sequence.tracks.get(track).and_then(anim::track_folder);
+            let Some(moved) = folder
+                .and_then(|folder| anim::drop_layer(&cx.world.arena, picture, placed, folder))
+            else {
+                return cx.fail(tr!("only-cels-of-this-animation-folder"));
             };
             if !Self::apply(cx, moved) {
                 return;
             }
         }
-        let arena = &cx.world.arena;
-        if let Some(sequence) = anim::timeline(arena, picture)
-            && let Some(track) = anim::track_for_layer(arena, sequence, layer)
-        {
-            let length = anim::length(arena, picture).max(frame + 1);
-            let changed = anim::assign(sequence, track, frame, Some(layer), picture, length);
+        let keyed = anim::timeline(&cx.world.arena, picture).and_then(|sequence| {
+            let row = anim::track_for_layer(&cx.world.arena, sequence, placed)?;
+            let length = anim::length(&cx.world.arena, picture).max(frame + 1);
+            Some((
+                row,
+                anim::assign(sequence, row, frame, Some(placed), picture, length),
+            ))
+        });
+        if let Some((row, changed)) = keyed {
             Self::apply(cx, anim::set(picture, changed, &label));
-            if let Some(doc) = self.doc_mut() {
-                doc.track = track;
-                doc.layer = Some(layer);
-                doc.picked.clear();
-            }
+            self.focus_track(row, Some(placed));
         }
         fold_since(cx, mark, label);
         self.go_to_frame(&cx.world.arena, i64::from(frame));
