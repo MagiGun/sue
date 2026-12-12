@@ -129,6 +129,12 @@ pub trait LiveStroke: Send + Sync + std::fmt::Debug {
     /// The layer's straight RGBA (0 to 1) at layer pixel `(x, y)` with the
     /// stroke on it, where `under` is the layer's own pixel there.
     fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4];
+
+    /// The brush worker's view of it, for a compositor on the GPU that
+    /// reads its tiles; `None` for a stroke only [`Self::over`] can show.
+    fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
+        None
+    }
 }
 
 /// Composites the rectangle `[x0, y0, x1, y1]` of `picture` as straight

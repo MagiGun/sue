@@ -63,7 +63,7 @@ fn gpu_render(
     rect: [u32; 4],
 ) -> Option<Result<Vec<u8>, GpuRenderError>> {
     with_gpu(|canvas, compositor| {
-        compositor.render(canvas, arena, picture, rect, RenderOptions::default(), None)?;
+        compositor.render(canvas, arena, picture, RenderOptions::default(), None)?;
         Ok(canvas.read(1, rect)?)
     })
 }
@@ -446,4 +446,224 @@ fn every_mode_has_its_own_number() {
         super::gpu::mode_code(BlendMode::Through),
         super::gpu::mode_code(BlendMode::Normal)
     );
+}
+
+// ---------------------------------------------------------------------
+// A stroke being painted
+// ---------------------------------------------------------------------
+
+fn brush(id: &str, size: f32) -> sue_brush::worker::Brush {
+    use sue_brush::paint::{Behaviours, PaperChoice, Resources};
+    let mut preset = sue_brush::presets::find(id).expect("a built-in brush");
+    preset.set(sue_model::brush::param::SIZE, size);
+    let behaviours = Behaviours::from_preset(&preset);
+    let paper = behaviours
+        .texture
+        .as_ref()
+        .and_then(|texture| match &texture.paper {
+            PaperChoice::Builtin(name) => sue_brush::texture::Paper::builtin(name),
+            PaperChoice::Picture(_) => None,
+        });
+    let resources = Resources {
+        paper: paper.map(std::sync::Arc::new),
+        ..Resources::default()
+    };
+    sue_brush::worker::Brush::new(preset, [0.12, 0.2, 0.55]).with(resources, [0.9, 0.6, 0.1])
+}
+
+/// A wavy stroke across a picture of `size`, pressing in and out, and its
+/// lift as the last sample.
+fn wavy(size: [u32; 2]) -> Vec<sue_brush::input::Sample> {
+    use sue_brush::input::{Kind, Sample};
+    let count = 90;
+    let mut samples: Vec<Sample> = (0..=count)
+        .map(|i| {
+            let t = i as f32 / count as f32;
+            let x = 20.0 + t * (size[0] as f32 - 40.0);
+            let y = size[1] as f32 / 2.0 + 70.0 * (t * 9.0).sin();
+            let kind = if i == 0 { Kind::Down } else { Kind::Move };
+            Sample::new(kind, [x, y], 1.0 + f64::from(t)).pressing(0.6 + 0.35 * (t * 7.0).sin())
+        })
+        .collect();
+    let last = samples[samples.len() - 1];
+    samples.push(Sample::new(Kind::Up, last.pos, last.time + 0.01));
+    samples
+}
+
+/// The picture as the CPU compositor shows it (over the checkerboard),
+/// with `live` on its layer.
+fn cpu_shown(
+    arena: &Arena,
+    picture: EntityId,
+    live: Option<std::sync::Arc<dyn super::LiveStroke>>,
+) -> Vec<u8> {
+    let mut compositor = super::Compositor::new(picture);
+    compositor.set_live(arena, live);
+    compositor.sync(arena);
+    compositor.display().0.to_vec()
+}
+
+/// The GPU's screen image of `picture` with `live`, through `shown`.
+fn gpu_shown(
+    canvas: &mut GpuCanvas,
+    shown: &mut GpuCompositor,
+    arena: &Arena,
+    picture: EntityId,
+    size: [u32; 2],
+) -> Vec<u8> {
+    shown
+        .render(canvas, arena, picture, RenderOptions::default(), None)
+        .expect("the GPU draws it");
+    canvas
+        .read(shown.canvas(), [0, 0, size[0], size[1]])
+        .expect("read")
+}
+
+/// Paints a stroke with brush `id` on a layer in the middle of a stack
+/// (moved, with a mask, a layer clipped to it, a Multiply layer above),
+/// and compares the GPU's screen image with the CPU's while the pen is
+/// down, after the lift, and after an undo and a redo of the stroke.
+fn live_case(id: &str, size: f32, keep_alpha: bool) {
+    use sue_brush::worker::{Canvas, Stroke};
+    let picture_size = [300, 260];
+    let (mut arena, picture, mut history) = picture(
+        picture_size[0],
+        picture_size[1],
+        Some(Color::srgb8(250, 248, 240)),
+    );
+    noise(&mut arena, &mut history, picture, 11, |x, _| x % 90 < 60);
+    let layer = noise(&mut arena, &mut history, picture, 12, |x, y| {
+        (x / 40 + y / 40) % 2 == 0
+    });
+    set(&mut arena, &mut history, layer, picture::X, 21_i64);
+    set(&mut arena, &mut history, layer, picture::Y, -13_i64);
+    let (edit, _) = doc::new_mask(&arena, layer, |x, _| if x < 200 { 1.0 } else { 0.4 }).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let clipped = noise(&mut arena, &mut history, picture, 13, |_, y| y % 50 < 25);
+    set(&mut arena, &mut history, clipped, picture::CLIP, true);
+    set(&mut arena, &mut history, clipped, picture::OPACITY, 0.5);
+    let multiply = noise(&mut arena, &mut history, picture, 14, |x, y| {
+        (x + y) % 70 < 30
+    });
+    set(
+        &mut arena,
+        &mut history,
+        multiply,
+        picture::BLEND,
+        "multiply",
+    );
+    let snapshot = doc::raster(&arena, layer).cloned();
+    let mut settings = sue_brush::input::Settings::new(sue_brush::input::Device::Pen);
+    settings.seed = 0x5EED_0090;
+    let mut stroke = Stroke::on(
+        &brush(id, size),
+        settings,
+        2,
+        Canvas {
+            snapshot,
+            keep_alpha,
+            ..Canvas::default()
+        },
+    );
+    let samples = wavy(picture_size);
+    let (body, up) = samples.split_at(samples.len() - 1);
+    let (first, rest) = body.split_at(body.len() / 2);
+    let mut queue: std::collections::VecDeque<_> = first.iter().copied().collect();
+    stroke.update(&mut queue, None, None).expect("laid");
+    let _ = stroke.take_dirty();
+    let live: std::sync::Arc<dyn super::LiveStroke> =
+        std::sync::Arc::new(super::BrushLive::new(layer, stroke.live()));
+    let all = [0, 0, picture_size[0], picture_size[1]];
+    let checked = with_gpu(|canvas, _| {
+        let mut shown = GpuCompositor::shown(2);
+        let mut compare = |what: &str,
+                           arena: &Arena,
+                           live: Option<std::sync::Arc<dyn super::LiveStroke>>,
+                           shown: &mut GpuCompositor,
+                           changed: &[[u32; 4]]| {
+            shown.set_live(live.clone());
+            shown.live_changed(changed);
+            let gpu = gpu_shown(canvas, shown, arena, picture, picture_size);
+            let cpu = cpu_shown(arena, picture, live);
+            let (most, over) = differences(&cpu, &gpu);
+            println!("{id:<28} {what:<10} most {most}, over 1: {over}");
+            assert!(most <= 1, "{id} {what}: differs by {most}");
+        };
+        compare("pen down", &arena, Some(live.clone()), &mut shown, &[all]);
+        // Painted on for more frames: only the tiles the brush says
+        // changed are read again, as the canvas tells it.
+        queue.extend(rest.iter().copied());
+        stroke.update(&mut queue, None, None).expect("laid");
+        let changed: Vec<[u32; 4]> = stroke
+            .take_dirty()
+            .iter()
+            .map(|key| {
+                let [x, y] = key.origin();
+                let at = |v: i32| v.max(0) as u32;
+                [at(x + 21), at(y - 13), at(x + 21 + 64), at(y - 13 + 64)]
+            })
+            .collect();
+        compare("more", &arena, Some(live.clone()), &mut shown, &changed);
+        // The lift: merged into the layer, the stroke let go.
+        queue.extend(up.iter().copied());
+        stroke.update(&mut queue, None, None).expect("laid");
+        stroke.let_go_of_layer();
+        let before = doc::raster(&arena, layer).cloned().unwrap();
+        stroke
+            .commit(
+                doc::raster_mut(&mut arena, layer).unwrap(),
+                [0, 0],
+                layer,
+                "Stroke",
+            )
+            .expect("merged");
+        stroke.live().end();
+        compare("lift", &arena, None, &mut shown, &[]);
+        // Undone and done again right after.
+        history
+            .apply(
+                &mut arena,
+                doc::Edit::new("Undo")
+                    .then(sue_core::txn::ReplaceComponent::new(layer, before, "Undo")),
+            )
+            .unwrap();
+        compare("undo", &arena, None, &mut shown, &[]);
+        history.undo(&mut arena).unwrap();
+        compare("redo", &arena, None, &mut shown, &[]);
+        shown.release(canvas);
+        canvas.free_canvas(2);
+    });
+    if checked.is_none() {
+        println!("skipped: {id}");
+    }
+}
+
+#[test]
+fn a_pen_stroke_shows_on_the_gpu_as_on_the_cpu() {
+    live_case("sue.pen.g_pen", 8.0, false);
+}
+
+#[test]
+fn a_soft_airbrush_stroke_shows_on_the_gpu_as_on_the_cpu() {
+    live_case("sue.airbrush.soft", 120.0, false);
+}
+
+#[test]
+fn a_mixing_stroke_shows_on_the_gpu_as_on_the_cpu() {
+    live_case("sue.brush.oil_paint", 80.0, false);
+}
+
+#[test]
+fn a_watercolor_stroke_shows_on_the_gpu_as_on_the_cpu() {
+    live_case("sue.brush.round_watercolor", 80.0, false);
+}
+
+#[test]
+fn an_eraser_stroke_shows_on_the_gpu_as_on_the_cpu() {
+    live_case("sue.eraser.hard", 40.0, false);
+}
+
+#[test]
+fn a_stroke_on_locked_transparency_shows_on_the_gpu_as_on_the_cpu() {
+    live_case("sue.pen.g_pen", 30.0, true);
 }

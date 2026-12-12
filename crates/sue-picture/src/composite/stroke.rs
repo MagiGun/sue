@@ -44,6 +44,10 @@ impl LiveStroke for BrushLive {
     fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4] {
         self.view.over(x, y, under)
     }
+
+    fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
+        Some(&self.view)
+    }
 }
 
 /// Has the compositor split its work over the brush worker's pool

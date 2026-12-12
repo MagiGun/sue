@@ -17,8 +17,10 @@
 //! [`GpuCompositor::render`] answer [`GpuRenderError::Unsupported`], and
 //! the caller draws with the CPU.
 
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use sue_core::pixels::TILE_SIZE;
 use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
@@ -26,7 +28,7 @@ use sue_model::{BlendMode, picture};
 use sue_platform::{CanvasGpu, CanvasGpuError, PAGE, Page, PageKind, Tile};
 
 use super::gather::{Correction, Layer, Source, gather_view};
-use super::{FrameView, RenderOptions};
+use super::{FrameView, LiveStroke, RenderOptions};
 
 /// The program, after the executor's prelude.
 pub const PROGRAM: &str = include_str!("gpu.wgsl");
@@ -51,6 +53,9 @@ const CLIP: u32 = 1;
 const MASK: u32 = 4;
 const TINT: u32 = 8;
 const EFFECT: u32 = 16;
+const LIVE: u32 = 32;
+const ERASE: u32 = 64;
+const PIXELS: u32 = 128;
 
 const NO_PAGE: u32 = 0xffff;
 
@@ -137,6 +142,9 @@ struct Paged {
     format: PixelFormat,
     revisions: Vec<u64>,
     pages: Vec<Option<Page>>,
+    /// When each page was last written or given back (see
+    /// [`GpuCompositor::stamp`]).
+    stamps: Vec<u64>,
     across: u32,
     seen: u64,
 }
@@ -144,49 +152,117 @@ struct Paged {
 impl Paged {
     /// The page of tile `(x, y)`, if it is one of the raster's and holds
     /// anything.
-    fn page(&self, x: i64, y: i64) -> u32 {
+    fn page(&self, x: i64, y: i64) -> (u32, u64) {
         let down = self.size[1].div_ceil(PAGE);
         if x < 0 || y < 0 || x >= i64::from(self.across) || y >= i64::from(down) {
-            return NO_PAGE;
+            return (NO_PAGE, 0);
         }
-        self.pages[(y as u32 * self.across + x as u32) as usize].map_or(NO_PAGE, |page| page.0)
+        let index = (y as u32 * self.across + x as u32) as usize;
+        (
+            self.pages[index].map_or(NO_PAGE, |page| page.0),
+            self.stamps[index],
+        )
     }
 
     /// The word that reads this raster, placed at `offset`, over the
     /// canvas tile whose top left is `tile`: the canvas pixel of the top
     /// left of the first of the 2 by 2 pages around the tile, and those
     /// pages. `None` when none of them holds anything.
-    fn word(&self, offset: [i64; 2], tile: [i64; 2]) -> Option<[u32; 4]> {
-        let size = i64::from(PAGE);
-        let k = [
-            (tile[0] - offset[0]).div_euclid(size),
-            (tile[1] - offset[1]).div_euclid(size),
-        ];
-        let pages = [
-            self.page(k[0], k[1]),
-            self.page(k[0] + 1, k[1]),
-            self.page(k[0], k[1] + 1),
-            self.page(k[0] + 1, k[1] + 1),
-        ];
-        if pages.iter().all(|page| *page == NO_PAGE) {
-            return None;
-        }
-        let origin = [offset[0] + k[0] * size, offset[1] + k[1] * size];
-        Some([
-            origin[0] as i32 as u32,
-            origin[1] as i32 as u32,
-            pages[0] | (pages[1] << 16),
-            pages[2] | (pages[3] << 16),
-        ])
+    fn word(&self, offset: [i64; 2], tile: [i64; 2]) -> Option<([u32; 4], u64)> {
+        paged_word(offset, tile, |x, y| self.page(x, y))
     }
 }
+
+/// The word reading pages placed at `offset` over the canvas tile at
+/// `tile` (see [`Paged::word`]), with `page(x, y)` the page of page
+/// square `(x, y)` and its stamp; with the stamps of the four pages
+/// summed up. `None` when none of the four is there.
+fn paged_word(
+    offset: [i64; 2],
+    tile: [i64; 2],
+    page: impl Fn(i64, i64) -> (u32, u64),
+) -> Option<([u32; 4], u64)> {
+    let size = i64::from(PAGE);
+    let k = [
+        (tile[0] - offset[0]).div_euclid(size),
+        (tile[1] - offset[1]).div_euclid(size),
+    ];
+    let pages = [
+        page(k[0], k[1]),
+        page(k[0] + 1, k[1]),
+        page(k[0], k[1] + 1),
+        page(k[0] + 1, k[1] + 1),
+    ];
+    if pages.iter().all(|(page, _)| *page == NO_PAGE) {
+        return None;
+    }
+    let origin = [offset[0] + k[0] * size, offset[1] + k[1] * size];
+    let stamps = pages.iter().fold(0_u64, |sum, (_, stamp)| {
+        sum.wrapping_mul(31).wrapping_add(*stamp)
+    });
+    Some((
+        [
+            origin[0] as i32 as u32,
+            origin[1] as i32 as u32,
+            pages[0].0 | (pages[1].0 << 16),
+            pages[2].0 | (pages[3].0 << 16),
+        ],
+        stamps,
+    ))
+}
+
+/// A stroke being painted, on the GPU: its coverage (or, for a stroke
+/// with paint behaviours, its laid pixels) in pages of the layer's own
+/// 256 pixel squares, each with its stamp.
+#[derive(Default)]
+struct LivePages {
+    coverage: HashMap<[i64; 2], (Page, u64)>,
+    pixels: HashMap<[i64; 2], (Page, u64)>,
+    /// Laid pixels, not coverage and one ink.
+    shows_pixels: bool,
+}
+
+impl LivePages {
+    fn page(map: &HashMap<[i64; 2], (Page, u64)>, x: i64, y: i64) -> (u32, u64) {
+        map.get(&[x, y])
+            .map_or((NO_PAGE, 0), |(page, stamp)| (page.0, *stamp))
+    }
+
+    fn release(&mut self, gpu: &mut dyn CanvasGpu) {
+        for (_, (page, _)) in self.coverage.drain() {
+            gpu.free_page(PageKind::Coverage, page);
+        }
+        for (_, (page, _)) in self.pixels.drain() {
+            gpu.free_page(PageKind::Color, page);
+        }
+    }
+}
+
+/// How many bytes of pages one picture may keep on the GPU; a picture
+/// that needs more is drawn by the CPU.
+pub const MEMORY_BUDGET: u64 = 1 << 30;
 
 /// Compositing a picture on a [`CanvasGpu`] (see the module), into a
 /// canvas of its own.
 pub struct GpuCompositor {
     canvas: u64,
+    /// Over the transparency checkerboard and opaque, as the screen
+    /// shows it, rather than straight RGBA.
+    shown: bool,
     slots: HashMap<Slot, Paged>,
     frame: u64,
+    /// Counts page writes: a tile is drawn again when the stamps of the
+    /// pages it reads change.
+    stamp: u64,
+    /// What each 256 pixel tile of the canvas was last drawn from (a
+    /// hash of its words and the stamps of its pages), row by row.
+    plans: Vec<Option<u64>>,
+    plan_size: [u32; 2],
+    live: Option<Arc<dyn LiveStroke>>,
+    live_pages: LivePages,
+    /// Canvas rectangles whose stroke tiles changed since they were
+    /// last read.
+    live_dirty: Vec<[u32; 4]>,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -227,7 +303,13 @@ fn supported(layers: &[Layer<'_>], depth: usize) -> Result<(), GpuRenderError> {
             _ => None,
         }
         .or_else(|| layer.warp.map(|_| "layers seen through a camera"))
-        .or_else(|| layer.live.as_ref().map(|_| "a stroke being painted"))
+        .or_else(|| {
+            layer
+                .live
+                .as_ref()
+                .filter(|live| live.brush_view().is_none())
+                .map(|_| "this kind of stroke being painted")
+        })
         .or_else(|| {
             (effects.border.is_some()
                 || effects.watercolor.is_some()
@@ -254,6 +336,73 @@ fn supported(layers: &[Layer<'_>], depth: usize) -> Result<(), GpuRenderError> {
         }
     }
     Ok(())
+}
+
+/// The program for a canvas over the checkerboard (`shown`) or of
+/// straight RGBA.
+#[must_use]
+pub fn program(shown: bool) -> String {
+    let end = if shown {
+        "fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
+    let c = stack(pixel, first, count);
+    let under = checker_gray(pixel);
+    return vec4<f32>(c.xyz * c.w + vec3<f32>(under) * (1.0 - c.w), 1.0);
+}
+"
+    } else {
+        "fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
+    return stack(pixel, first, count);
+}
+"
+    };
+    format!("{PROGRAM}\n{end}")
+}
+
+/// Puts `live` on the layer of `layers` it is painted on.
+fn attach_live(layers: &mut [Layer<'_>], live: &Arc<dyn LiveStroke>) {
+    for layer in layers {
+        if let Source::Group(members) = &mut layer.source {
+            attach_live(members, live);
+        } else if matches!(layer.source, Source::Raster { .. }) && layer.id == Some(live.layer()) {
+            layer.live = Some(Arc::clone(live));
+        }
+    }
+}
+
+/// Where the raster layer `id` of `layers` sits, if it is one of them.
+fn live_offset(layers: &[Layer<'_>], id: EntityId) -> Option<[i64; 2]> {
+    layers.iter().find_map(|layer| match &layer.source {
+        Source::Group(members) => live_offset(members, id),
+        Source::Raster { offset, .. } if layer.id == Some(id) => Some(*offset),
+        _ => None,
+    })
+}
+
+/// The page of page square `square` in `map`, taken (and cleared) when
+/// there is none yet; stamped `stamp`.
+fn live_page(
+    gpu: &mut dyn CanvasGpu,
+    map: &mut HashMap<[i64; 2], (Page, u64)>,
+    square: [i64; 2],
+    kind: PageKind,
+    stamp: u64,
+) -> Result<Page, GpuRenderError> {
+    if let Some((page, at)) = map.get_mut(&square) {
+        *at = stamp;
+        return Ok(*page);
+    }
+    let page = gpu.alloc_page(kind)?;
+    let stride = (PAGE * kind.bytes()) as usize;
+    gpu.write_page(
+        kind,
+        page,
+        [0, 0],
+        [PAGE, PAGE],
+        &vec![0; stride * PAGE as usize],
+        stride,
+    );
+    map.insert(square, (page, stamp));
+    Ok(page)
 }
 
 /// A number for what `raster` holds now.
@@ -319,9 +468,74 @@ impl GpuCompositor {
     pub fn new(canvas: u64) -> Self {
         Self {
             canvas,
+            shown: false,
             slots: HashMap::new(),
             frame: 0,
+            stamp: 0,
+            plans: Vec::new(),
+            plan_size: [0, 0],
+            live: None,
+            live_pages: LivePages::default(),
+            live_dirty: Vec::new(),
         }
+    }
+
+    /// [`Self::new`] for the screen: the canvas holds the picture over
+    /// the transparency checkerboard, opaque, as the CPU compositor's
+    /// display does.
+    #[must_use]
+    pub fn shown(canvas: u64) -> Self {
+        Self {
+            shown: true,
+            ..Self::new(canvas)
+        }
+    }
+
+    /// Shows `live` (a stroke being painted) over its layer, or no stroke.
+    pub fn set_live(&mut self, live: Option<Arc<dyn LiveStroke>>) {
+        let same = match (&self.live, &live) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.live = live;
+            self.live_dirty.clear();
+            if let Some(bounds) = self.live.as_ref().and_then(|live| live.bounds()) {
+                let clamp = |v: i64| v.clamp(0, i64::from(u32::MAX)) as u32;
+                self.live_dirty.push(bounds.map(clamp));
+            }
+        }
+    }
+
+    /// The stroke tiles in canvas rectangles `rects` changed: the next
+    /// render reads them again.
+    pub fn live_changed(&mut self, rects: &[[u32; 4]]) {
+        if self.live.is_some() {
+            self.live_dirty.extend_from_slice(rects);
+        }
+    }
+
+    /// Forgets what the canvas holds: the next render draws every tile.
+    pub fn invalidate(&mut self) {
+        self.plans.clear();
+    }
+
+    /// About how many bytes of pages it keeps on the GPU.
+    #[must_use]
+    pub fn memory(&self) -> u64 {
+        let slots: u64 = self
+            .slots
+            .values()
+            .map(|paged| {
+                paged.pages.iter().flatten().count() as u64
+                    * u64::from(PAGE * PAGE * paged.kind.bytes())
+            })
+            .sum();
+        let live = (self.live_pages.coverage.len() as u64 * 2
+            + self.live_pages.pixels.len() as u64 * 4)
+            * u64::from(PAGE * PAGE);
+        slots + live
     }
 
     /// The canvas it draws into.
@@ -330,65 +544,227 @@ impl GpuCompositor {
         self.canvas
     }
 
-    /// Composites `rect` of `picture` (as [`render_view`](super::render_view)
-    /// does, straight RGBA) into its canvas on `gpu`, which is made the
-    /// picture's size; the rest of the canvas stays as it was.
+    /// Composites `picture` (as [`render_view`](super::render_view)
+    /// does, straight RGBA, or over the checkerboard for [`Self::shown`])
+    /// into its canvas on `gpu`, which is made the picture's size. Only
+    /// the 256 pixel tiles whose layers, pages or stroke changed since
+    /// the last render are drawn; their rectangles come back.
     ///
     /// # Errors
     /// [`GpuRenderError::Unsupported`] when the picture uses something
-    /// only the CPU draws, before anything is sent; a GPU failure as it
-    /// comes.
+    /// only the CPU draws, before anything is sent, or needs more than
+    /// [`MEMORY_BUDGET`] (its pages are given back); a GPU failure as it
+    /// comes. After an error the next render draws every tile.
     pub fn render(
         &mut self,
         gpu: &mut dyn CanvasGpu,
         arena: &Arena,
         picture: EntityId,
-        rect: [u32; 4],
         options: RenderOptions,
         view: Option<&FrameView>,
-    ) -> Result<(), GpuRenderError> {
+    ) -> Result<Vec<[u32; 4]>, GpuRenderError> {
+        let result = self.render_inner(gpu, arena, picture, options, view);
+        if result.is_err() {
+            self.plans.clear();
+        }
+        result
+    }
+
+    fn render_inner(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        arena: &Arena,
+        picture: EntityId,
+        options: RenderOptions,
+        view: Option<&FrameView>,
+    ) -> Result<Vec<[u32; 4]>, GpuRenderError> {
         let Some(size) = arena.get_by_id(picture).ok().and_then(picture::size) else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        let layers = gather_view(arena, picture, options, view);
+        let mut layers = gather_view(arena, picture, options, view);
+        if let Some(live) = &self.live {
+            attach_live(&mut layers, live);
+        }
         supported(&layers, 0)?;
-        gpu.program(PROGRAM_KEY, PROGRAM)?;
-        gpu.canvas(self.canvas, size)?;
+        let key = if self.shown {
+            PROGRAM_KEY ^ 1
+        } else {
+            PROGRAM_KEY
+        };
+        gpu.program(key, &program(self.shown))?;
+        if gpu.canvas(self.canvas, size)? || self.plan_size != size {
+            self.plans.clear();
+            self.plan_size = size;
+        }
         self.frame += 1;
         self.sync(gpu, &layers)?;
-        let [x0, y0, x1, y1] = [
-            rect[0].min(size[0]),
-            rect[1].min(size[1]),
-            rect[2].min(size[0]),
-            rect[3].min(size[1]),
-        ];
+        self.sync_live(gpu, &layers)?;
+        if self.memory() > MEMORY_BUDGET {
+            self.release(gpu);
+            return Err(GpuRenderError::Unsupported("pictures this large"));
+        }
+        let (columns, rows) = (size[0].div_ceil(PAGE), size[1].div_ceil(PAGE));
+        let count = (columns * rows) as usize;
+        if self.plans.len() != count {
+            self.plans = vec![None; count];
+        }
         let mut lists = Vec::new();
-        for ty in y0 / PAGE..y1.div_ceil(PAGE) {
-            for tx in x0 / PAGE..x1.div_ceil(PAGE) {
+        let mut plans = Vec::new();
+        for ty in 0..rows {
+            for tx in 0..columns {
                 let tile = [i64::from(tx * PAGE), i64::from(ty * PAGE)];
                 let mut words = Vec::new();
-                self.encode(&layers, tile, &mut words);
+                let stamps = Cell::new(0);
+                self.encode(&layers, tile, &mut words, &stamps);
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                words.hash(&mut hasher);
+                stamps.get().hash(&mut hasher);
+                let plan = hasher.finish();
+                let index = (ty * columns + tx) as usize;
+                if self.plans[index] == Some(plan) {
+                    continue;
+                }
+                plans.push((index, plan));
                 let rect = [
-                    (tx * PAGE).max(x0),
-                    (ty * PAGE).max(y0),
-                    ((tx + 1) * PAGE).min(x1),
-                    ((ty + 1) * PAGE).min(y1),
+                    tx * PAGE,
+                    ty * PAGE,
+                    ((tx + 1) * PAGE).min(size[0]),
+                    ((ty + 1) * PAGE).min(size[1]),
                 ];
                 lists.push((rect, words));
             }
         }
         let tiles: Vec<Tile<'_>> = lists
             .iter()
-            .filter(|(rect, _)| rect[0] < rect[2] && rect[1] < rect[3])
             .map(|(rect, words)| Tile { rect: *rect, words })
             .collect();
-        gpu.run(PROGRAM_KEY, self.canvas, &tiles)?;
+        gpu.run(key, self.canvas, &tiles)?;
+        for (index, plan) in plans {
+            self.plans[index] = Some(plan);
+        }
         self.sweep(gpu);
+        Ok(lists.into_iter().map(|(rect, _)| rect).collect())
+    }
+
+    /// Reads the stroke tiles that changed into its pages.
+    fn sync_live(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        layers: &[Layer<'_>],
+    ) -> Result<(), GpuRenderError> {
+        let found = self.live.clone().and_then(|live| {
+            let offset = live_offset(layers, live.layer())?;
+            Some((live, offset))
+        });
+        let Some((live, offset)) = found else {
+            self.live_pages.release(gpu);
+            self.live_dirty.clear();
+            return Ok(());
+        };
+        let Some(view) = live.brush_view() else {
+            return Ok(());
+        };
+        let pixels = view.shows_pixels();
+        if pixels != self.live_pages.shows_pixels {
+            self.live_pages.release(gpu);
+            self.live_pages.shows_pixels = pixels;
+            if let Some(bounds) = live.bounds() {
+                let clamp = |v: i64| v.clamp(0, i64::from(u32::MAX)) as u32;
+                self.live_dirty.push([
+                    clamp(bounds[0] + offset[0]),
+                    clamp(bounds[1] + offset[1]),
+                    clamp(bounds[2] + offset[0]),
+                    clamp(bounds[3] + offset[1]),
+                ]);
+            }
+        }
+        let tile = i64::from(sue_brush::buffer::TILE);
+        let mut keys = HashSet::new();
+        for [x0, y0, x1, y1] in std::mem::take(&mut self.live_dirty) {
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let (lx0, ly0) = (i64::from(x0) - offset[0], i64::from(y0) - offset[1]);
+            let (lx1, ly1) = (i64::from(x1) - offset[0], i64::from(y1) - offset[1]);
+            for ky in ly0.div_euclid(tile)..=(ly1 - 1).div_euclid(tile) {
+                for kx in lx0.div_euclid(tile)..=(lx1 - 1).div_euclid(tile) {
+                    keys.insert((kx, ky));
+                }
+            }
+        }
+        let area = sue_brush::buffer::AREA;
+        let mut coverage = vec![0_u16; area];
+        let mut rgba = vec![0_u8; area * 4];
+        let side = tile as u32;
+        for (kx, ky) in keys {
+            let (Ok(x), Ok(y)) = (i32::try_from(kx), i32::try_from(ky)) else {
+                continue;
+            };
+            let key = sue_brush::buffer::TileKey { x, y };
+            let square = [
+                (kx * tile).div_euclid(i64::from(PAGE)),
+                (ky * tile).div_euclid(i64::from(PAGE)),
+            ];
+            let at = [
+                (kx * tile).rem_euclid(i64::from(PAGE)) as u32,
+                (ky * tile).rem_euclid(i64::from(PAGE)) as u32,
+            ];
+            let laid = if pixels {
+                let got = view.tile_pixels(key, &mut rgba);
+                coverage.fill(u16::from(got));
+                got
+            } else {
+                view.tile_coverage(key, &mut coverage)
+            };
+            if !laid && !self.live_pages.coverage.contains_key(&square) {
+                continue;
+            }
+            if !laid {
+                coverage.fill(0);
+            }
+            let bytes: Vec<u8> = coverage.iter().flat_map(|c| c.to_le_bytes()).collect();
+            self.stamp += 1;
+            let stamp = self.stamp;
+            let page = live_page(
+                gpu,
+                &mut self.live_pages.coverage,
+                square,
+                PageKind::Coverage,
+                stamp,
+            )?;
+            gpu.write_page(
+                PageKind::Coverage,
+                page,
+                at,
+                [side, side],
+                &bytes,
+                (side * 2) as usize,
+            );
+            if pixels && laid {
+                let page = live_page(
+                    gpu,
+                    &mut self.live_pages.pixels,
+                    square,
+                    PageKind::Color,
+                    stamp,
+                )?;
+                gpu.write_page(
+                    PageKind::Color,
+                    page,
+                    at,
+                    [side, side],
+                    &rgba,
+                    (side * 4) as usize,
+                );
+            }
+        }
         Ok(())
     }
 
-    /// Gives every page back.
+    /// Gives every page back (and forgets what the canvas holds).
     pub fn release(&mut self, gpu: &mut dyn CanvasGpu) {
+        self.plans.clear();
+        self.live_pages.release(gpu);
         for (_, paged) in self.slots.drain() {
             for page in paged.pages.into_iter().flatten() {
                 gpu.free_page(paged.kind, page);
@@ -454,6 +830,7 @@ impl GpuCompositor {
         kind: PageKind,
     ) -> Result<(), GpuRenderError> {
         let frame = self.frame;
+        let stamp = &mut self.stamp;
         let size = [raster.width(), raster.height()];
         let across = size[0].div_ceil(PAGE);
         let count = (across * size[1].div_ceil(PAGE)) as usize;
@@ -463,6 +840,7 @@ impl GpuCompositor {
             format: raster.format(),
             revisions: Vec::new(),
             pages: vec![None; count],
+            stamps: vec![0; count],
             across,
             seen: frame,
         });
@@ -483,6 +861,7 @@ impl GpuCompositor {
                 format: raster.format(),
                 revisions: Vec::new(),
                 pages: vec![None; count],
+                stamps: vec![0; count],
                 across,
                 seen: frame,
             };
@@ -498,6 +877,8 @@ impl GpuCompositor {
                 continue;
             }
             let (tx, ty) = (index as u32 % across, index as u32 / across);
+            *stamp += 1;
+            paged.stamps[index] = *stamp;
             match page_bytes(raster, kind, tx, ty) {
                 Some(bytes) => {
                     let page = match paged.pages[index] {
@@ -555,6 +936,7 @@ impl GpuCompositor {
                 format: PixelFormat::Gray8,
                 revisions: Vec::new(),
                 pages: vec![Some(page)],
+                stamps: vec![0],
                 across: 1,
                 seen: self.frame,
             },
@@ -564,8 +946,17 @@ impl GpuCompositor {
 
     /// The word of `raster` in `slot`, placed at `offset`, over the canvas
     /// tile at `tile`.
-    fn word(&self, slot: Slot, offset: [i64; 2], tile: [i64; 2]) -> Option<[u32; 4]> {
-        self.slots.get(&slot)?.word(offset, tile)
+    /// The stamps of the pages it reads go into `stamps`.
+    fn word(
+        &self,
+        slot: Slot,
+        offset: [i64; 2],
+        tile: [i64; 2],
+        stamps: &Cell<u64>,
+    ) -> Option<[u32; 4]> {
+        let (word, stamp) = self.slots.get(&slot)?.word(offset, tile)?;
+        stamps.set(stamps.get().wrapping_mul(31).wrapping_add(stamp));
+        Some(word)
     }
 
     /// The word of a mask that reads nothing anywhere: no pages.
@@ -574,7 +965,13 @@ impl GpuCompositor {
     /// The words of the layers of `layers` that can show in the canvas
     /// tile at `tile`, bottom first, as `rows::picks` keeps them; `true`
     /// if any of them is not empty there.
-    fn encode(&self, layers: &[Layer<'_>], tile: [i64; 2], out: &mut Vec<[u32; 4]>) -> bool {
+    fn encode(
+        &self,
+        layers: &[Layer<'_>],
+        tile: [i64; 2],
+        out: &mut Vec<[u32; 4]>,
+        stamps: &Cell<u64>,
+    ) -> bool {
         let mut base = true;
         let mut any = false;
         for layer in layers {
@@ -587,25 +984,75 @@ impl GpuCompositor {
                         .get(&Slot::Table(table_key(table)))
                         .and_then(|paged| paged.pages[0])
                         .map_or(NO_PAGE, |page| page.0);
-                    self.record(layer, CORRECTION, Some([page, 0, 0, 0]), tile, out);
+                    let words = [[page, 0, 0, 0]];
+                    self.record(layer, CORRECTION, 0, &words, tile, out, stamps);
                 }
                 continue;
             }
             // What the layer reads here, `None` when it is empty here.
             let mut inner = Vec::new();
-            let source = match &layer.source {
+            let mut flags = 0;
+            let source: Option<(u32, Vec<[u32; 4]>)> = match &layer.source {
                 Source::Raster { raster, offset } => {
                     let slot = layer
                         .id
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
-                    self.word(slot, *offset, tile)
-                        .map(|word| (RASTER, Some(word)))
+                    let own = self.word(slot, *offset, tile, stamps);
+                    match layer.live.as_ref().and_then(|live| live.brush_view()) {
+                        Some(view) => {
+                            let live = &self.live_pages;
+                            let read = |map: &HashMap<[i64; 2], (Page, u64)>| {
+                                paged_word(*offset, tile, |x, y| LivePages::page(map, x, y)).map(
+                                    |(word, stamp)| {
+                                        stamps
+                                            .set(stamps.get().wrapping_mul(31).wrapping_add(stamp));
+                                        word
+                                    },
+                                )
+                            };
+                            let coverage = read(&live.coverage);
+                            let pixels = read(&live.pixels);
+                            if own.is_none() && coverage.is_none() {
+                                None
+                            } else {
+                                flags |= LIVE;
+                                if live.shows_pixels {
+                                    flags |= PIXELS;
+                                }
+                                let ink = match view.ink() {
+                                    sue_brush::raster::kernel::Ink::Paint { color, opacity } => {
+                                        let opacity = clean(opacity);
+                                        floats([
+                                            clean(color[0]) * opacity,
+                                            clean(color[1]) * opacity,
+                                            clean(color[2]) * opacity,
+                                            opacity,
+                                        ])
+                                    }
+                                    sue_brush::raster::kernel::Ink::Erase { opacity } => {
+                                        flags |= ERASE;
+                                        floats([0.0, 0.0, 0.0, clean(opacity)])
+                                    }
+                                };
+                                Some((
+                                    RASTER,
+                                    vec![
+                                        own.unwrap_or(Self::NOTHING),
+                                        coverage.unwrap_or(Self::NOTHING),
+                                        pixels.unwrap_or(Self::NOTHING),
+                                        ink,
+                                    ],
+                                ))
+                            }
+                        }
+                        None => own.map(|word| (RASTER, vec![word])),
+                    }
                 }
-                Source::Paper(rgb) => Some((FLAT, Some(floats([rgb[0], rgb[1], rgb[2], 1.0])))),
-                Source::Solid(rgba) => Some((FLAT, Some(floats(*rgba)))),
+                Source::Paper(rgb) => Some((FLAT, vec![floats([rgb[0], rgb[1], rgb[2], 1.0])])),
+                Source::Solid(rgba) => Some((FLAT, vec![floats(*rgba)])),
                 Source::Group(members) => {
-                    if style.visible && self.encode(members, tile, &mut inner) {
-                        Some((GROUP_END, None))
+                    if style.visible && self.encode(members, tile, &mut inner, stamps) {
+                        Some((GROUP_END, Vec::new()))
                     } else {
                         None
                     }
@@ -620,29 +1067,36 @@ impl GpuCompositor {
             if !shows || !base {
                 continue;
             }
-            let Some((kind, word)) = source else {
+            let Some((kind, words)) = source else {
                 continue;
             };
             if kind == GROUP_END {
                 out.push([GROUP_BEGIN, 0, 0, 0]);
                 out.extend(inner);
             }
-            self.record(layer, kind, word, tile, out);
+            self.record(layer, kind, flags, &words, tile, out, stamps);
         }
         any
     }
 
-    /// One layer's record (see `gpu.wgsl`).
+    /// One layer's record (see `gpu.wgsl`): its first word with `flags`
+    /// added, then its source `words`, then the rest.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the parts of one record, all needed where it is written"
+    )]
     fn record(
         &self,
         layer: &Layer<'_>,
         kind: u32,
-        source: Option<[u32; 4]>,
+        flags: u32,
+        words: &[[u32; 4]],
         tile: [i64; 2],
         out: &mut Vec<[u32; 4]>,
+        stamps: &Cell<u64>,
     ) {
         let style = layer.style;
-        let mut flags = 0;
+        let mut flags = flags;
         if style.clip {
             flags |= CLIP;
         }
@@ -662,19 +1116,19 @@ impl GpuCompositor {
             layer.outer.len() as u32,
             0,
         ]);
-        out.extend(source);
+        out.extend_from_slice(words);
         if let Some(mask) = layer.mask {
             let slot = layer
                 .id
                 .map_or_else(|| Slot::Content(content(mask)), Slot::Mask);
             out.push(
-                self.word(slot, layer.mask_offset, tile)
+                self.word(slot, layer.mask_offset, tile, stamps)
                     .unwrap_or(Self::NOTHING),
             );
         }
         for (mask, at) in &layer.outer {
             out.push(
-                self.word(Slot::Content(content(mask)), *at, tile)
+                self.word(Slot::Content(content(mask)), *at, tile, stamps)
                     .unwrap_or(Self::NOTHING),
             );
         }
@@ -713,6 +1167,16 @@ impl GpuCompositor {
                 effects.threshold.to_bits(),
             ]);
         }
+    }
+}
+
+/// A value held to 0 to 1, 0 when it is not a number (as `paint_row`
+/// cleans its ink).
+fn clean(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 

@@ -6,7 +6,9 @@
 // A tile's words are records, bottom layer first. A record's first word
 // is [kind | mode << 8 | flags << 16, opacity bits, outer masks, 0];
 // after it come, in this order and only when present: the source word
-// (raster pages, a flat color or a correction's table), the mask word,
+// (raster pages, a flat color or a correction's table; for the layer a
+// stroke is painted on, then its coverage pages, its laid pixel pages and
+// its ink, premultiplied), the mask word,
 // one word a Through folder mask, the tint word, and two effect words.
 
 const RASTER: u32 = 1u;
@@ -19,6 +21,9 @@ const CLIP: u32 = 1u;
 const MASK: u32 = 4u;
 const TINT: u32 = 8u;
 const EFFECT: u32 = 16u;
+const LIVE: u32 = 32u;
+const ERASE: u32 = 64u;
+const PIXELS: u32 = 128u;
 
 const NO_PAGE: u32 = 0xffffu;
 const DEPTH: u32 = 8u;
@@ -49,6 +54,53 @@ fn paged_gray(w: vec4<u32>, pixel: vec2<i32>) -> f32 {
         return 0.0;
     }
     return gray_texel(p.x, vec2<i32>(p.yz));
+}
+
+fn paged_coverage(w: vec4<u32>, pixel: vec2<i32>) -> u32 {
+    let p = page_at(w, pixel);
+    if (p.x == NO_PAGE) {
+        return 0u;
+    }
+    return coverage_texel(p.x, vec2<i32>(p.yz));
+}
+
+// `LiveView::over`: the layer's pixel `under` with the stroke on it. A
+// stroke with paint behaviours shows its laid pixels where its marks
+// (in the coverage pages) say; any other lays its ink by its coverage,
+// as `paint_row` does: premultiplied, over or erased, straight again.
+fn live_over(under: vec4<f32>, cw: vec4<u32>, pw: vec4<u32>, ink: vec4<f32>, flags: u32, pixel: vec2<i32>) -> vec4<f32> {
+    let c = paged_coverage(cw, pixel);
+    if ((flags & PIXELS) != 0u) {
+        if (c != 0u) {
+            return paged_color(pw, pixel);
+        }
+        return under;
+    }
+    if (c == 0u) {
+        return under;
+    }
+    let s = f32(c) / 65535.0;
+    var p = vec4<f32>(under.xyz * under.w, under.w);
+    let keep = 1.0 - ink.w * s;
+    if ((flags & ERASE) != 0u) {
+        p = p * keep;
+    } else {
+        p = ink * s + p * keep;
+    }
+    var out = under;
+    if (p.w > 0.0) {
+        let inverse = 1.0 / p.w;
+        out = vec4<f32>(p.xyz * inverse, p.w);
+    } else {
+        out.w = p.w;
+    }
+    return out;
+}
+
+// The gray of the transparency checkerboard at a pixel (`rows::checker`).
+fn checker_gray(pixel: vec2<i32>) -> f32 {
+    let at = vec2<u32>(pixel) / vec2<u32>(8u);
+    return select(0.8, 1.0, (at.x + at.y) % 2u == 0u);
 }
 
 fn floats(w: vec4<u32>) -> vec4<f32> {
@@ -265,7 +317,10 @@ fn effect(c: vec4<f32>, e1: vec4<u32>, e2: vec4<u32>) -> vec4<f32> {
     return out;
 }
 
-fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
+// The layer stack at canvas pixel `pixel`, straight RGBA; `gpu.rs` ends
+// the program with the `composite` the executor calls, which gives this
+// as it is or over the checkerboard.
+fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
     var color = vec4<f32>(0.0);
     var base_alpha = 1.0;
     // The folders composited on their own that are open: what was under
@@ -298,6 +353,10 @@ fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         if (kind == RASTER) {
             source = paged_color(word(i), pixel);
             i = i + 1u;
+            if ((flags & LIVE) != 0u) {
+                source = live_over(source, word(i), word(i + 1u), floats(word(i + 2u)), flags, pixel);
+                i = i + 3u;
+            }
         } else if (kind == FLAT) {
             source = floats(word(i));
             i = i + 1u;

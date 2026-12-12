@@ -252,6 +252,21 @@ impl LiveView {
         }
     }
 
+    /// Writes the laid pixels shown in tile `key` into `out` ([`AREA`]
+    /// straight RGBA8 pixels, row by row) and answers `true`, or leaves
+    /// `out` alone and answers `false` where the view shows no laid
+    /// pixels. One read of a whole tile, for a compositor on the GPU.
+    pub fn tile_pixels(&self, key: TileKey, out: &mut [u8]) -> bool {
+        let shown = self.shown.read().unwrap_or_else(PoisonError::into_inner);
+        match shown.pixels.get(&key) {
+            Some(tile) if out.len() >= AREA * 4 => {
+                out[..AREA * 4].copy_from_slice(tile);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Layer pixel `(x, y)` with the stroke on it: `under` (straight RGBA
     /// from 0 to 1) with the ink laid by the coverage there, through the
     /// same row kernel the merge uses, so what is shown is what the merge

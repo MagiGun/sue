@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use crate::GpuContext;
+use crate::gpu_canvas::{CanvasGpu, GpuCanvas};
 
 /// Hands borrowed pixels to the GPU so egui can draw them, without copying
 /// media buffers between modules: the arena's bytes go straight into a
@@ -46,6 +47,32 @@ pub trait TextureUpload {
     ) -> Option<egui::TextureId> {
         let _ = changed;
         self.texture(key, version, size, channels, pixels, nearest)
+    }
+
+    /// The GPU that composites pictures for the screen, on the device
+    /// this host draws with; `None` without one.
+    fn canvas_gpu(&mut self) -> Option<&mut dyn CanvasGpu> {
+        None
+    }
+
+    /// Whether compositing on the GPU suits the device: `Some(true)` on
+    /// Vulkan, Direct3D 12 and Metal, `Some(false)` on OpenGL and WebGL,
+    /// `None` without a GPU.
+    fn canvas_gpu_suits(&self) -> Option<bool> {
+        None
+    }
+
+    /// Canvas `canvas` of [`Self::canvas_gpu`] as a texture egui draws,
+    /// its smaller levels drawn again where `changed` says (everywhere
+    /// with `None`). `nearest` keeps pixels crisp when magnified.
+    fn canvas_texture(
+        &mut self,
+        canvas: u64,
+        changed: Option<&[[u32; 4]]>,
+        nearest: bool,
+    ) -> Option<egui::TextureId> {
+        let _ = (canvas, changed, nearest);
+        None
     }
 }
 
@@ -464,6 +491,15 @@ fn image_sampler(nearest: bool) -> wgpu::SamplerDescriptor<'static> {
     sampler
 }
 
+/// A canvas of the GPU compositor as egui shows it.
+struct CanvasImage {
+    texture: wgpu::Texture,
+    size: [u32; 2],
+    nearest: bool,
+    mips: Vec<MipStep>,
+    id: egui::TextureId,
+}
+
 /// How long an image stays after the last frame that drew it.
 const IMAGE_KEEP: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -476,6 +512,11 @@ pub struct EguiPainter {
     images: HashMap<u64, NativeImage>,
     mips: MipMaker,
     max_side: u32,
+    /// The GPU compositor's executor, made when first asked for.
+    canvas: Option<GpuCanvas>,
+    canvas_images: HashMap<u64, CanvasImage>,
+    /// Vulkan, Direct3D 12 or Metal.
+    modern: bool,
 }
 
 impl std::fmt::Debug for EguiPainter {
@@ -504,6 +545,12 @@ impl EguiPainter {
                 downlevel.flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)
             }),
             max_side: gpu.device.limits().max_texture_dimension_2d,
+            canvas: None,
+            canvas_images: HashMap::new(),
+            modern: matches!(
+                gpu.adapter.get_info().backend,
+                wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::Metal
+            ),
         }
     }
 
@@ -595,6 +642,15 @@ impl EguiPainter {
     /// over a hundred megabytes a frame.
     fn sweep(&mut self, now: std::time::Instant) {
         let renderer = &mut self.renderer;
+        // A canvas the compositor gave back goes from egui too.
+        let canvas = self.canvas.as_ref();
+        self.canvas_images.retain(|key, image| {
+            let kept = canvas.is_some_and(|canvas| canvas.canvas_texture(*key).is_some());
+            if !kept {
+                renderer.free_texture(&image.id);
+            }
+            kept
+        });
         self.images.retain(|_, image| {
             if std::mem::take(&mut image.used) {
                 image.idle_since = None;
@@ -711,6 +767,61 @@ impl EguiPainter {
 }
 
 impl TextureUpload for EguiPainter {
+    fn canvas_gpu(&mut self) -> Option<&mut dyn CanvasGpu> {
+        let canvas = self.canvas.get_or_insert_with(|| {
+            GpuCanvas::on(&self.device, &self.queue, self.mips.view_formats())
+        });
+        Some(canvas)
+    }
+
+    fn canvas_gpu_suits(&self) -> Option<bool> {
+        Some(self.modern)
+    }
+
+    fn canvas_texture(
+        &mut self,
+        canvas: u64,
+        changed: Option<&[[u32; 4]]>,
+        nearest: bool,
+    ) -> Option<egui::TextureId> {
+        let gpu = self.canvas.as_ref()?;
+        if gpu.is_lost() {
+            return None;
+        }
+        let (texture, size) = gpu.canvas_texture(canvas)?;
+        let same = self.canvas_images.get(&canvas).is_some_and(|image| {
+            image.texture == *texture && image.size == size && image.nearest == nearest
+        });
+        let mut changed = changed;
+        if !same {
+            if let Some(old) = self.canvas_images.remove(&canvas) {
+                self.renderer.free_texture(&old.id);
+            }
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let id = self.renderer.register_native_texture_with_sampler_options(
+                &self.device,
+                &view,
+                image_sampler(nearest),
+            );
+            let mips = self.mips.steps(&self.device, texture);
+            self.canvas_images.insert(
+                canvas,
+                CanvasImage {
+                    texture: texture.clone(),
+                    size,
+                    nearest,
+                    mips,
+                    id,
+                },
+            );
+            changed = None;
+        }
+        let image = self.canvas_images.get(&canvas)?;
+        self.queue
+            .submit(self.mips.encode(&self.device, &image.mips, size, changed));
+        Some(image.id)
+    }
+
     fn texture_changed(
         &mut self,
         key: u64,

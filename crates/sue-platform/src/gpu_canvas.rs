@@ -45,7 +45,9 @@ const BATCH_COST: u64 = 1 << 25;
 /// - `word(index) -> vec4<u32>`: the job's words;
 /// - `color_texel(page, at) -> vec4<f32>`: pixel `at` (0 to 255 each way)
 ///   of a color page, straight RGBA, each byte read as `byte / 255`;
-/// - `gray_texel(page, at) -> f32`: the same of a gray page.
+/// - `gray_texel(page, at) -> f32`: the same of a gray page;
+/// - `coverage_texel(page, at) -> u32`: the same of a coverage page, 0
+///   to 65535.
 pub const PRELUDE: &str = r"
 struct CanvasInfo {
     size: vec2<f32>,
@@ -57,6 +59,7 @@ struct CanvasInfo {
 @group(0) @binding(1) var gray_pages: texture_2d_array<f32>;
 @group(0) @binding(2) var words: texture_2d<u32>;
 @group(0) @binding(3) var<uniform> canvas: CanvasInfo;
+@group(0) @binding(4) var coverage_pages: texture_2d_array<u32>;
 
 fn word(index: u32) -> vec4<u32> {
     let width = canvas.words_width;
@@ -82,6 +85,11 @@ fn color_texel(page: u32, at: vec2<i32>) -> vec4<f32> {
 fn gray_texel(page: u32, at: vec2<i32>) -> f32 {
     let p = page_texel(page, at);
     return textureLoad(gray_pages, p.xy, p.z, 0).r;
+}
+
+fn coverage_texel(page: u32, at: vec2<i32>) -> u32 {
+    let p = page_texel(page, at);
+    return textureLoad(coverage_pages, p.xy, p.z, 0).r;
 }
 
 struct TileOut {
@@ -128,6 +136,8 @@ pub enum PageKind {
     Color,
     /// One byte a pixel.
     Gray,
+    /// Two bytes a pixel, little end first: a brush stroke's coverage.
+    Coverage,
 }
 
 impl PageKind {
@@ -135,6 +145,7 @@ impl PageKind {
         match self {
             Self::Color => wgpu::TextureFormat::Rgba8Unorm,
             Self::Gray => wgpu::TextureFormat::R8Unorm,
+            Self::Coverage => wgpu::TextureFormat::R16Uint,
         }
     }
 
@@ -144,6 +155,7 @@ impl PageKind {
         match self {
             Self::Color => 4,
             Self::Gray => 1,
+            Self::Coverage => 2,
         }
     }
 }
@@ -228,11 +240,11 @@ pub trait CanvasGpu {
     fn program(&mut self, key: u64, source: &str) -> Result<(), CanvasGpuError>;
 
     /// Makes canvas `key` of `size` pixels, or makes it again (cleared)
-    /// at another size.
+    /// at another size; `true` when it was made (what it holds is new).
     ///
     /// # Errors
     /// When the GPU cannot.
-    fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<(), CanvasGpuError>;
+    fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<bool, CanvasGpuError>;
 
     /// Draws `tiles` into canvas `canvas` with program `program`, in as
     /// many short submissions as they need. What the tiles leave out of
@@ -252,6 +264,12 @@ pub trait CanvasGpu {
 
     /// `true` once the device is lost: everything fails from then on.
     fn is_lost(&self) -> bool;
+
+    /// Gives canvas `key` back.
+    fn free_canvas(&mut self, key: u64);
+
+    /// About how many bytes of GPU memory its pages and canvases take.
+    fn memory(&self) -> u64;
 }
 
 /// Pages a layer of the page texture holds at most: 16 by 16.
@@ -363,9 +381,15 @@ struct Waiting {
 
 struct Canvas {
     texture: wgpu::Texture,
+    /// Its full size level, drawn into.
     view: wgpu::TextureView,
     size: [u32; 2],
     info: wgpu::Buffer,
+}
+
+/// Mip levels of a texture of `size`, down to 1 by 1.
+fn levels(size: [u32; 2]) -> u32 {
+    32 - size[0].max(size[1]).max(1).leading_zeros()
 }
 
 /// [`CanvasGpu`] on a wgpu device.
@@ -375,6 +399,8 @@ pub struct GpuCanvas {
     lost: Arc<AtomicBool>,
     color: Pages,
     gray: Pages,
+    coverage: Pages,
+    view_formats: &'static [wgpu::TextureFormat],
     words: wgpu::Texture,
     word_rows: u32,
     max_rows: u32,
@@ -419,7 +445,17 @@ impl GpuCanvas {
     /// callback to know when the device goes.
     #[must_use]
     pub fn new(gpu: &GpuContext) -> Self {
-        let device = gpu.device.clone();
+        Self::on(&gpu.device, &gpu.queue, &[])
+    }
+
+    /// An executor on `device`, whose canvases also allow views in
+    /// `view_formats` (for the painter that shows them).
+    pub(crate) fn on(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        view_formats: &'static [wgpu::TextureFormat],
+    ) -> Self {
+        let device = device.clone();
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
@@ -455,6 +491,11 @@ impl GpuCanvas {
                     },
                     count: None,
                 },
+                texture(
+                    4,
+                    wgpu::TextureSampleType::Uint,
+                    wgpu::TextureViewDimension::D2Array,
+                ),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -465,11 +506,13 @@ impl GpuCanvas {
         Self {
             color: Pages::new(&device, PageKind::Color, &limits),
             gray: Pages::new(&device, PageKind::Gray, &limits),
+            coverage: Pages::new(&device, PageKind::Coverage, &limits),
+            view_formats,
             words: words_texture(&device, 1),
             word_rows: 1,
             max_rows: limits.max_texture_dimension_2d,
             device,
-            queue: gpu.queue.clone(),
+            queue: queue.clone(),
             lost,
             inputs,
             layout,
@@ -493,12 +536,14 @@ impl GpuCanvas {
     fn limit_pages_per_layer(&mut self, count: u32) {
         self.color.per_layer = count.clamp(1, self.color.per_layer);
         self.gray.per_layer = count.clamp(1, self.gray.per_layer);
+        self.coverage.per_layer = count.clamp(1, self.coverage.per_layer);
     }
 
     fn pages_mut(&mut self, kind: PageKind) -> &mut Pages {
         match kind {
             PageKind::Color => &mut self.color,
             PageKind::Gray => &mut self.gray,
+            PageKind::Coverage => &mut self.coverage,
         }
     }
 
@@ -570,6 +615,7 @@ impl GpuCanvas {
             let texture = match write.kind {
                 PageKind::Color => &self.color.texture,
                 PageKind::Gray => &self.gray.texture,
+                PageKind::Coverage => &self.coverage.texture,
             };
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
@@ -614,6 +660,7 @@ impl GpuCanvas {
         };
         let color = array(&self.color.texture);
         let gray = array(&self.gray.texture);
+        let coverage = array(&self.coverage.texture);
         let words = self
             .words
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -636,6 +683,10 @@ impl GpuCanvas {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: canvas.info.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&coverage),
                 },
             ],
         })
@@ -749,6 +800,7 @@ impl CanvasGpu for GpuCanvas {
         match kind {
             PageKind::Color => self.color.used,
             PageKind::Gray => self.gray.used,
+            PageKind::Coverage => self.coverage.used,
         }
     }
 
@@ -768,6 +820,7 @@ impl CanvasGpu for GpuCanvas {
         let pages = match kind {
             PageKind::Color => &self.color,
             PageKind::Gray => &self.gray,
+            PageKind::Coverage => &self.coverage,
         };
         if width == 0 || height == 0 || !pages.taken.get(page.0 as usize).copied().unwrap_or(false)
         {
@@ -846,7 +899,7 @@ impl CanvasGpu for GpuCanvas {
         Ok(())
     }
 
-    fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<(), CanvasGpuError> {
+    fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<bool, CanvasGpuError> {
         self.check()?;
         let limit = self.max_rows.min(u32::from(u16::MAX));
         if size[0] == 0 || size[1] == 0 || size[0] > limit || size[1] > limit {
@@ -857,7 +910,7 @@ impl CanvasGpu for GpuCanvas {
             .get(&key)
             .is_some_and(|canvas| canvas.size == size)
         {
-            return Ok(());
+            return Ok(false);
         }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sue-canvas"),
@@ -866,7 +919,7 @@ impl CanvasGpu for GpuCanvas {
                 height: size[1],
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count: levels(size),
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -874,9 +927,13 @@ impl CanvasGpu for GpuCanvas {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+            view_formats: self.view_formats,
         });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
         let mut info = Vec::with_capacity(16);
         info.extend_from_slice(&(size[0] as f32).to_le_bytes());
         info.extend_from_slice(&(size[1] as f32).to_le_bytes());
@@ -898,7 +955,7 @@ impl CanvasGpu for GpuCanvas {
                 info,
             },
         );
-        Ok(())
+        Ok(true)
     }
 
     fn run(&mut self, program: u64, canvas: u64, tiles: &[Tile<'_>]) -> Result<(), CanvasGpuError> {
@@ -1024,6 +1081,38 @@ impl CanvasGpu for GpuCanvas {
 
     fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    fn free_canvas(&mut self, key: u64) {
+        self.canvases.remove(&key);
+    }
+
+    fn memory(&self) -> u64 {
+        let pages = |pages: &Pages, kind: PageKind| {
+            u64::from(pages.side)
+                * u64::from(pages.side)
+                * u64::from(pages.layers)
+                * u64::from(kind.bytes())
+        };
+        let canvases: u64 = self
+            .canvases
+            .values()
+            .map(|canvas| u64::from(canvas.size[0]) * u64::from(canvas.size[1]) * 4 * 4 / 3)
+            .sum();
+        pages(&self.color, PageKind::Color)
+            + pages(&self.gray, PageKind::Gray)
+            + pages(&self.coverage, PageKind::Coverage)
+            + canvases
+    }
+}
+
+impl GpuCanvas {
+    /// The texture of canvas `key` (all its mip levels; the programs draw
+    /// the first) and its size.
+    pub(crate) fn canvas_texture(&self, key: u64) -> Option<(&wgpu::Texture, [u32; 2])> {
+        self.canvases
+            .get(&key)
+            .map(|canvas| (&canvas.texture, canvas.size))
     }
 }
 
