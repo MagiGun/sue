@@ -24,6 +24,12 @@ follow [Semantic Versioning](https://semver.org/).
   canvas the graphics card shows, the 3D layer is drawn there at full
   size and with the fine drawing's shading, so it keeps up with the pen
   on big pictures and letting go hardly changes it.
+- Dragging a filter's slider shows the preview as it moves: Gaussian
+  Blur, Smooth, Sharpen, Unsharp Mask and the tonal corrections are
+  drawn on the graphics card when it shows the canvas, and every
+  filter is otherwise made beside the interface, the visible part
+  first, so the interface no longer waits for it. OK keeps exactly
+  what it kept before.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.

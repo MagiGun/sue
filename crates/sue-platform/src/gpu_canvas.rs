@@ -30,8 +30,10 @@ use wgpu::util::DeviceExt;
 
 use crate::gpu::GpuContext;
 
+mod filter;
 mod mesh;
 
+pub use filter::{FILTER_PARAMS, FILTER_PRELUDE, FilterJob};
 pub use mesh::{MESH_PARAMS, MESH_PRELUDE, MeshJob};
 
 /// The side of a page, in pixels.
@@ -426,6 +428,41 @@ pub trait CanvasGpu {
     /// Gives back the memory mesh jobs keep from one to the next (a drag
     /// ended).
     fn mesh_done(&mut self) {}
+
+    /// Makes filter program `key` from `source` (after
+    /// [`FILTER_PRELUDE`]) beside the caller, as [`Self::program_ready`]
+    /// does; `true` once it can run.
+    ///
+    /// # Errors
+    /// A program that does not compile, or a GPU that runs no filters.
+    fn filter_ready(&mut self, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
+        let _ = (key, source);
+        Err(CanvasGpuError::Unknown)
+    }
+
+    /// Runs `job` with filter program `key` and copies the result into
+    /// the color pages it names, with no readback.
+    ///
+    /// # Errors
+    /// An unknown program, a malformed job (a layer larger than the GPU
+    /// takes), or a lost device.
+    fn draw_filter(&mut self, key: u64, job: &FilterJob<'_>) -> Result<(), CanvasGpuError> {
+        let _ = (key, job);
+        Err(CanvasGpuError::Unknown)
+    }
+
+    /// Reads the last filter job's whole result back, four bytes a pixel
+    /// (for tests; it waits for the GPU).
+    ///
+    /// # Errors
+    /// No filter job yet, or a lost device.
+    fn read_filter(&mut self) -> Result<Vec<u8>, CanvasGpuError> {
+        Err(CanvasGpuError::Unknown)
+    }
+
+    /// Gives back the memory filter jobs keep from one to the next (a
+    /// filter's dialog closed).
+    fn filter_done(&mut self) {}
 }
 
 /// What one picture's pages may take on a discrete GPU.
@@ -685,6 +722,8 @@ pub struct GpuCanvas {
     batch_cost: u64,
     /// The mesh passes, made when first wanted.
     mesh: Option<mesh::MeshState>,
+    /// The filter passes, made when first wanted.
+    filter: Option<filter::FilterState>,
 }
 
 impl std::fmt::Debug for GpuCanvas {
@@ -815,6 +854,7 @@ impl GpuCanvas {
             staging: Vec::new(),
             batch_cost: BATCH_COST,
             mesh: None,
+            filter: None,
         }
     }
 
@@ -1434,6 +1474,22 @@ impl CanvasGpu for GpuCanvas {
 
     fn mesh_done(&mut self) {
         self.mesh_targets_done();
+    }
+
+    fn filter_ready(&mut self, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
+        self.filter_program_ready(key, source)
+    }
+
+    fn draw_filter(&mut self, key: u64, job: &FilterJob<'_>) -> Result<(), CanvasGpuError> {
+        self.run_filter(key, job)
+    }
+
+    fn read_filter(&mut self) -> Result<Vec<u8>, CanvasGpuError> {
+        self.read_filter_target()
+    }
+
+    fn filter_done(&mut self) {
+        self.filter_targets_done();
     }
 
     fn is_lost(&self) -> bool {

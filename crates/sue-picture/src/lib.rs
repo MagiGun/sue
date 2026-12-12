@@ -44,6 +44,7 @@ pub mod doc;
 pub mod effects;
 pub mod figure;
 pub mod fill;
+pub mod filter_preview;
 pub mod filters;
 pub mod gradient;
 pub mod gradient_map;

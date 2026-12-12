@@ -70,7 +70,7 @@ pub fn layer_mesh(
             // The flat renderer draws no floor shadow and no shading in
             // hollows.
             out.params[7][3] = 0.0;
-            out.params[15][0] = 0.0;
+            out.params[15] = [0.0; 4];
             out.rect = bounds(&out, &view, size, false);
             out
         }
@@ -180,8 +180,9 @@ fn of_surface(
     params[11] = with(map.up, map.min[1]);
     params[12] = with(map.toward, map.cell);
     params[13] = [map.bias, ShadowMap::SIZE as f32, far, near - far];
-    // Shading in hollows, as the fine drawing has it (not the quick).
-    params[15] = [1.0, 0.05, 0.0, 0.0];
+    // Shading in hollows and shadows looked for at four points a pixel,
+    // as the fine drawing has them (not the quick).
+    params[15] = [1.0, 0.05, 1.0, 0.0];
     let relief_table = relief.map(|relief| {
         params[14] = [
             1.0,

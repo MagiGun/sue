@@ -36,8 +36,10 @@ use super::gather::{Correction, Layer, Source, gather_view, prepare};
 use super::rows;
 use super::{FrameView, LiveStroke, RenderOptions};
 
+mod filter;
 mod preview;
 
+pub use filter::LayerFilter;
 pub use preview::LayerMesh;
 
 /// The program, after the executor's prelude.
@@ -342,6 +344,8 @@ pub struct GpuCompositor {
     device: u64,
     /// A layer shown from triangles in place of its pixels.
     preview: preview::Preview,
+    /// A layer shown with a filter's preview on it.
+    filter_preview: filter::FilterPreview,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -1029,6 +1033,7 @@ impl GpuCompositor {
             content: HashMap::new(),
             device: 0,
             preview: preview::Preview::default(),
+            filter_preview: filter::FilterPreview::default(),
         }
     }
 
@@ -1110,7 +1115,7 @@ impl GpuCompositor {
         let live = (self.live_pages.coverage.len() as u64 * 2
             + self.live_pages.pixels.len() as u64 * 4)
             * u64::from(PAGE * PAGE);
-        slots + live + self.preview.bytes()
+        slots + live + self.preview.bytes() + self.filter_preview.bytes()
     }
 
     /// How many pages it has written to the GPU so far (whole or in
@@ -1181,6 +1186,7 @@ impl GpuCompositor {
         if let Some(live) = &self.live {
             attach_live(&mut layers, live);
         }
+        self.wrap_filtered(&mut layers);
         // Strokes set or taken away, in canvas pixels.
         for (layer, bounds) in std::mem::take(&mut self.live_pending) {
             let Some(offset) = live_offset(&layers, layer) else {
@@ -1240,7 +1246,8 @@ impl GpuCompositor {
             .sync(gpu, &layers, 0)
             .and_then(|()| self.bake(gpu, &mut layers, 0, 0, size, &force))
             .and_then(|()| self.sync_live(gpu, &layers))
-            .and_then(|()| self.sync_preview(gpu, size));
+            .and_then(|()| self.sync_preview(gpu, size))
+            .and_then(|()| self.sync_filter(gpu));
         let synced = match synced {
             Ok(()) if self.over_budget(gpu) => Err(GpuRenderError::Unsupported(TOO_LARGE)),
             other => other,
@@ -1422,6 +1429,7 @@ impl GpuCompositor {
     pub fn forget(&mut self) {
         self.slots.clear();
         self.preview.forget();
+        self.filter_preview.forget();
         self.live_pages = LivePages {
             shows_pixels: self.live_pages.shows_pixels,
             ..LivePages::default()
@@ -1441,6 +1449,7 @@ impl GpuCompositor {
         self.plans.clear();
         self.live_pages.release(gpu);
         self.preview.release(gpu);
+        self.filter_preview.release(gpu);
         for (_, paged) in self.slots.drain() {
             for page in paged.pages.into_iter().flatten() {
                 gpu.free_page(paged.kind, page);
@@ -1990,6 +1999,7 @@ impl GpuCompositor {
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
                     let own = self
                         .preview_word(layer.id, *offset, tile, stamps)
+                        .or_else(|| self.filter_word(layer.id, *offset, tile, stamps))
                         .unwrap_or_else(|| self.word(slot, *offset, tile, stamps));
                     match layer.live.as_ref().and_then(|live| live.brush_view()) {
                         Some(view) => {

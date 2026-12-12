@@ -17,7 +17,7 @@ pub(super) enum Correction {
 }
 
 impl Correction {
-    fn of(filter: crate::filters::Filter) -> Self {
+    pub(super) fn of(filter: crate::filters::Filter) -> Self {
         if filter.per_channel() {
             let mut table = Box::new([[0_u8; 256]; 3]);
             for value in 0..=255_u8 {

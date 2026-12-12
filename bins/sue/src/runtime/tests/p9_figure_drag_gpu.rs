@@ -14,9 +14,9 @@ use super::*;
 
 /// A host with a GPU and no screen: the canvas composited on it, every
 /// other image left out (as [`NoTextures`]).
-struct HeadlessGpu {
-    _gpu: GpuContext,
-    canvas: GpuCanvas,
+pub(super) struct HeadlessGpu {
+    pub(super) _gpu: GpuContext,
+    pub(super) canvas: GpuCanvas,
 }
 
 impl TextureUpload for HeadlessGpu {
@@ -51,7 +51,7 @@ impl TextureUpload for HeadlessGpu {
 }
 
 /// The GPU of `paint`.
-fn gpu(paint: &mut PaintDriver) -> &mut dyn CanvasGpu {
+pub(super) fn gpu(paint: &mut PaintDriver) -> &mut dyn CanvasGpu {
     paint
         .textures
         .as_mut()
@@ -136,7 +136,7 @@ fn fine(paint: &PaintDriver, layer: sue_core::EntityId) -> Vec<u8> {
         .to_vec()
 }
 
-fn button(pos: Pos2, pressed: bool) -> egui::Event {
+pub(super) fn button(pos: Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -147,7 +147,7 @@ fn button(pos: Pos2, pressed: bool) -> egui::Event {
 
 /// Presses at `from` and drags by `by` in six frames, still holding;
 /// where the pointer is.
-fn hold(paint: &mut PaintDriver, from: Pos2, by: egui::Vec2) -> Pos2 {
+pub(super) fn hold(paint: &mut PaintDriver, from: Pos2, by: egui::Vec2) -> Pos2 {
     paint.step(vec![egui::Event::PointerMoved(from)]);
     paint.step(vec![button(from, true)]);
     let mut at = from;
