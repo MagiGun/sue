@@ -179,7 +179,7 @@ menu-select-all = Seleccionar todo
 menu-guide = Guía de { $studio }
 menu-keyboard-shortcuts = Atajos de teclado
 menu-check-for-updates = Buscar actualizaciones
-menu-about = Acerca de { $studio }
+menu-about = Acerca de Sue
 menu-note-coming-later = Llegará más adelante
 menu-note-needs-selection = Necesita una selección
 ## ui/dialog.rs, ui/toast.rs

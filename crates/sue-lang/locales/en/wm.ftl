@@ -201,7 +201,7 @@ menu-select-all = Select All
 menu-guide = { $studio } Guide
 menu-keyboard-shortcuts = Keyboard Shortcuts
 menu-check-for-updates = Check for Updates
-menu-about = About { $studio }
+menu-about = About Sue
 menu-note-coming-later = Coming later
 menu-note-needs-selection = Needs a selection
 ## ui/dialog.rs, ui/toast.rs
@@ -482,3 +482,12 @@ error-in-use = Another program has the file open. Close it there and try again.
 error-not-found = The file or its folder is not there any more.
 error-damaged = The file is damaged or is not what its name says.
 error-work-kept = Your work is unchanged and still open.
+## shell/about.rs: the About Sue dialog. The copyright and attribution
+## lines are fixed in code (about.rs) and are not translated.
+about-sue = About Sue
+about-version = Version { $version }
+about-free-software = Sue is free software: you may use, change and share it under the GNU Affero General Public License, version 3 or (at your option) any later version. It comes with no warranty, to the extent the law allows.
+about-license = License
+about-source-code = Source code
+about-close = Close
+about-back = Back

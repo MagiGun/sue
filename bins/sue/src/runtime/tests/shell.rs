@@ -353,7 +353,7 @@ fn the_sue_menu_follows_the_context() {
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
 
     // The Sue button sits in the window's top left corner; a click
-    // opens the Sue menu, which on Sue START holds four things.
+    // opens the Sue menu, which on Sue START holds five things.
     let button = runtime.shell.sue_button();
     assert_eq!(button.min, egui::Pos2::ZERO);
     frames(&mut runtime, &ctx, size, start, click_at(button.center()));
@@ -364,6 +364,7 @@ fn the_sue_menu_follows_the_context() {
             "Command Palette",
             "Check for Updates",
             "Settings",
+            "About Sue",
             "Quit Sue"
         ]
     );

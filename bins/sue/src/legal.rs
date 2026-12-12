@@ -1,5 +1,6 @@
-//! The legal guard: Sue reaches and names nobody else's material site,
-//! store or hardware.
+//! The legal guards: Sue reaches and names nobody else's material site,
+//! store or hardware, and its About Sue dialog keeps showing the author's
+//! attribution, the copyright and the license (see [`about`]).
 //!
 //! Sue 0.0.8 removed the start page's browser of another company's
 //! material site, with its scraper, its strings and the settings page
@@ -163,4 +164,177 @@ fn nothing_reaches_or_names_another_companys_material_site() {
          or hardware (see bins/sue/src/legal.rs):\n{}",
         offenders.join("\n")
     );
+}
+
+/// The About Sue dialog is Sue's Appropriate Legal Notices: the license's
+/// additional term under section 7(b) of the AGPL asks every version of
+/// Sue to show the attribution "Sayn was here" on a screen of the
+/// interface. These tests drive the real dialog through the runtime,
+/// opened from the Sue menu and from Sue Paint's Help menu, and read
+/// what it shows through accessibility, as a screen reader would.
+mod about {
+    use std::time::Duration;
+
+    use egui::{Pos2, Rect, vec2};
+    use sue_platform::NoTextures;
+    use sue_wm::ShellRequest;
+
+    use crate::runtime::tests::{PaintDriver, key};
+
+    /// The exact lines the dialog must show, written out here and not
+    /// read from `sue_wm::about`, so changing them there fails this test.
+    const ATTRIBUTION: &str = "Sayn was here";
+    const COPYRIGHT: &str = "Copyright (C) 2026 Sayn";
+
+    /// One frame with `events`: every node accessibility reads, by its
+    /// name (or, for text, its value), with its rect.
+    fn read(driver: &mut PaintDriver, events: Vec<egui::Event>) -> Vec<(String, Rect)> {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
+            events,
+            time: Some(driver.ctx.input(|input| input.time) + 0.016),
+            ..egui::RawInput::default()
+        };
+        driver.now += Duration::from_millis(16);
+        let runtime = &mut driver.runtime;
+        let now = driver.now;
+        let output = driver
+            .ctx
+            .run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
+        driver.texts = crate::runtime::tests::text_rects(&output);
+        let nodes = output
+            .platform_output
+            .accesskit_update
+            .iter()
+            .flat_map(|update| update.nodes.iter().map(|(_, node)| node))
+            .filter_map(|node| {
+                // A button reads its name; a line of text, its value.
+                let label = node.label().or_else(|| node.value())?;
+                let bounds = node.bounds()?;
+                let rect = Rect::from_min_max(
+                    Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
+                    Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
+                );
+                Some((label.to_owned(), rect))
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        nodes
+    }
+
+    fn settle(driver: &mut PaintDriver, frames: usize) -> Vec<(String, Rect)> {
+        let mut nodes = Vec::new();
+        for _ in 0..frames {
+            nodes = read(driver, Vec::new());
+        }
+        nodes
+    }
+
+    fn named(nodes: &[(String, Rect)], name: &str) -> Option<Rect> {
+        nodes
+            .iter()
+            .find(|(label, _)| label == name)
+            .map(|(_, rect)| *rect)
+    }
+
+    /// Clicks the middle of `rect`; what accessibility reads after.
+    fn click(driver: &mut PaintDriver, rect: Rect) -> Vec<(String, Rect)> {
+        let at = rect.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        read(driver, vec![egui::Event::PointerMoved(at)]);
+        read(driver, vec![press(true)]);
+        read(driver, vec![press(false)]);
+        settle(driver, 4)
+    }
+
+    /// The open dialog shows the notices, offers the license, which shows
+    /// the built-in NOTICE and LICENSE, and offers the source code.
+    fn check_the_dialog(driver: &mut PaintDriver, nodes: &[(String, Rect)]) {
+        assert!(driver.runtime.shell.about_open(), "About Sue is open");
+        for line in [ATTRIBUTION, COPYRIGHT] {
+            assert!(named(nodes, line).is_some(), "{line} in {nodes:?}");
+        }
+        let version = format!("Version {}", sue_core::SUE_VERSION);
+        assert!(named(nodes, &version).is_some(), "{version} in {nodes:?}");
+        // License opens the license page, with the texts built in.
+        let license = named(nodes, "License").expect("a License button");
+        let nodes = click(driver, license);
+        assert!(driver.runtime.shell.about_license_open(), "{nodes:?}");
+        for text in [sue_wm::about::NOTICE, sue_wm::about::LICENSE] {
+            assert!(
+                nodes.iter().any(|(label, _)| label.trim() == text.trim()),
+                "the license page shows {:?}",
+                text.lines().next()
+            );
+        }
+        // Back to the notices, then Source code goes to the browser (a
+        // test run is not interactive, so the link shows as a notice).
+        let back = named(&nodes, "Back").expect("a Back button");
+        let nodes = click(driver, back);
+        assert!(driver.runtime.shell.about_open());
+        assert!(!driver.runtime.shell.about_license_open());
+        let source = named(&nodes, "Source code").expect("a Source code button");
+        click(driver, source);
+        let (message, _) = driver.runtime.shell.message().expect("the link");
+        assert!(
+            message.contains("https://github.com/MagiGun/sue"),
+            "{message}"
+        );
+        // Escape closes it.
+        read(driver, vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+        settle(driver, 4);
+        assert!(!driver.runtime.shell.about_open());
+    }
+
+    #[test]
+    fn about_sue_from_the_sue_menu_shows_the_attribution_and_license() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut driver = PaintDriver::new("legal-about-sue-menu");
+        driver.ctx.enable_accesskit();
+        let now = driver.now;
+        driver
+            .runtime
+            .request(ShellRequest::SueMenu, &mut NoTextures, now);
+        let picked = driver
+            .runtime
+            .with_shell(&mut NoTextures, now, |shell, io, now| {
+                shell.sue_menu_pick(&["About Sue"], io, now)
+            });
+        assert!(picked, "the Sue menu offers About Sue");
+        let nodes = settle(&mut driver, 6);
+        check_the_dialog(&mut driver, &nodes);
+    }
+
+    #[test]
+    fn about_sue_from_the_help_menu_shows_the_attribution_and_license() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut driver = PaintDriver::new("legal-about-help");
+        driver.ctx.enable_accesskit();
+        settle(&mut driver, 2);
+        let help = driver.rect_of("Help").expect("the Help menu");
+        click(&mut driver, help);
+        let about = driver.rect_of("About Sue").expect("Help offers About Sue");
+        let nodes = click(&mut driver, about);
+        check_the_dialog(&mut driver, &nodes);
+    }
+
+    #[test]
+    fn about_sue_is_in_the_command_palette() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut driver = PaintDriver::new("legal-about-palette");
+        driver.runtime.shell.open_palette();
+        driver.runtime.shell.palette_query("About Sue");
+        settle(&mut driver, 2);
+        read(
+            &mut driver,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        settle(&mut driver, 4);
+        assert!(driver.runtime.shell.about_open());
+    }
 }

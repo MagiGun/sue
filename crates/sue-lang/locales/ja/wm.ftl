@@ -170,7 +170,7 @@ menu-select-all = すべてを選択
 menu-guide = { $studio } ガイド
 menu-keyboard-shortcuts = ショートカットキー
 menu-check-for-updates = アップデートを確認
-menu-about = { $studio } について
+menu-about = Sue について
 menu-note-coming-later = 今後対応予定
 menu-note-needs-selection = 選択範囲が必要です
 ## ui/dialog.rs, ui/toast.rs

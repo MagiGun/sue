@@ -174,7 +174,7 @@ menu-select-all = Alles auswählen
 menu-guide = Anleitung zu { $studio }
 menu-keyboard-shortcuts = Tastenkürzel
 menu-check-for-updates = Nach Updates suchen
-menu-about = Über { $studio }
+menu-about = Über Sue
 menu-note-coming-later = Kommt später
 menu-note-needs-selection = Braucht eine Auswahl
 

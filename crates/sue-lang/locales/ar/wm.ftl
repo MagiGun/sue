@@ -173,7 +173,7 @@ menu-select-all = تحديد الكل
 menu-guide = دليل { $studio }
 menu-keyboard-shortcuts = اختصارات لوحة المفاتيح
 menu-check-for-updates = التحقق من وجود تحديثات
-menu-about = حول { $studio }
+menu-about = حول Sue
 menu-note-coming-later = يأتي لاحقًا
 menu-note-needs-selection = يتطلب تحديدًا
 ## ui/dialog.rs, ui/toast.rs

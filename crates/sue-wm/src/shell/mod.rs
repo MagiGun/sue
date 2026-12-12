@@ -34,6 +34,7 @@ use crate::{
     World, solve_layout,
 };
 
+mod about;
 mod bar;
 mod command_palette;
 mod hub;
@@ -194,6 +195,8 @@ pub struct Shell {
     /// Save All was answered while quitting: what is still not saved is
     /// asked about one by one.
     quit_saving_all: bool,
+    /// The About Sue dialog, while it is open, and which page it shows.
+    about: Option<about::AboutPage>,
     /// Where the last frame drew the cards of Sue START and their Remove.
     hub_rows: Vec<(HubRow, Rect)>,
     booted: bool,
@@ -283,6 +286,7 @@ impl Shell {
             quitting: None,
             quit_stops_work: false,
             quit_saving_all: false,
+            about: None,
             hub_rows: Vec::new(),
             booted: false,
             scripts: (Vec::new(), String::new()),
@@ -722,6 +726,7 @@ impl Shell {
             ShellRequest::Hub => self.hub(),
             ShellRequest::Language(setting) => self.set_language(&setting, io),
             ShellRequest::SueMenu => self.open_sue_menu(io),
+            ShellRequest::About => self.open_about(),
             ShellRequest::OpenIn { entity, applet } => {
                 if io.world.arena.get_by_id(entity).is_err() {
                     self.notify(tr!("that-is-gone"), true);
@@ -1016,6 +1021,7 @@ impl Shell {
         self.notice_ui(&ctx, room, io, &theme);
         self.palette_ui(&ctx, io, &theme, now);
         self.window_ui(&ctx, window, io, &theme, now, dt);
+        self.about_ui(&ctx, io, &theme);
         self.quit_ui(&ctx, io, &theme, now);
         if self.own_frame {
             crate::widgets::resize_edges(root, root.max_rect());

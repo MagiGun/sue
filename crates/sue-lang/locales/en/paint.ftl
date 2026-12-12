@@ -797,7 +797,7 @@ info = Information
 help = Help
 sue-paint-guide = Sue Paint Guide
 check-for-updates = Check for Updates
-about-sue-paint = About Sue Paint
+about-sue-paint = About Sue
 
 ## pages.rs
 

@@ -65,14 +65,11 @@ fn every_help_command_runs_on_a_canvas() {
     );
     close(&mut paint);
 
-    // About is a notice.
+    // About opens the shell's About Sue dialog.
     run(&mut paint, "help.about");
-    let (message, error) = paint.runtime.shell.message().expect("a notice");
-    assert!(
-        message.starts_with("Sue Paint: layered painting"),
-        "{message}"
-    );
-    assert!(!error);
+    assert!(paint.runtime.shell.about_open());
+    paint.runtime.shell.close_about();
+    paint.settle(2);
 
     // The links go to the browser, each to its page.
     for (command, link) in [

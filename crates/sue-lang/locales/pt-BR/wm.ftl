@@ -161,7 +161,7 @@ menu-select-all = Selecionar Tudo
 menu-guide = Guia do { $studio }
 menu-keyboard-shortcuts = Atalhos do Teclado
 menu-check-for-updates = Verificar Atualizações
-menu-about = Sobre o { $studio }
+menu-about = Sobre o Sue
 menu-note-coming-later = Disponível em breve
 menu-note-needs-selection = Requer uma seleção
 ## ui/dialog.rs, ui/toast.rs

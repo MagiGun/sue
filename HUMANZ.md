@@ -1543,8 +1543,8 @@ down under the button, built for what is open (`MenuBar::dropdown`):
 | Item | What it does |
 | --- | --- |
 On Sue START it holds exactly Command Palette, Check for Updates,
-Settings and Quit Sue (Quit on a computer only). With a page open it
-starts with more:
+Settings, About Sue and Quit Sue (Quit on a computer only). With a page
+open it starts with more:
 
 | Item | What it does |
 | --- | --- |
@@ -1553,7 +1553,19 @@ starts with more:
 | Project | In a tool only: Open Project, Save Project (`Ctrl+S`), Save Project As |
 | Send To | What the page works on (`focus`), into every other studio or tool whose `accepts` takes it (`ShellRequest::OpenIn`); empty, so hidden, while the workspace is the only page |
 | Any other submenu | `SueAction`s on a menu of an applet's own |
-| Command Palette, Check for Updates, Settings, Quit Sue | As on Sue START, with their shortcuts |
+| Command Palette, Check for Updates, Settings, About Sue, Quit Sue | As on Sue START, with their shortcuts |
+
+**About Sue** (`ShellRequest::About`; the Sue menu, a studio's Help,
+About, and the command palette) is a dialog the shell draws itself
+(`sue-wm/src/shell/about.rs`, on the shared `ui::Dialog`), like the
+quit question: Sue's Appropriate Legal Notices under the AGPL. Its fixed
+lines (the copyright, the attribution "Sayn was here" that the license's
+section 7(b) term asks every version to show, the source address) and
+the repository's `NOTICE` and `LICENSE`, built in with `include_str!`,
+live in `sue-wm/src/about.rs`, never in a language file. Its License
+page shows NOTICE, then LICENSE, as selectable Mono text. A guard in
+`bins/sue/src/legal.rs` drives the dialog from the Sue menu and from
+Help and fails if it stops showing those lines or the license.
 
 The Studios, Tools and New submenus went in 0.0.9: there is one
 workspace, and its File menu makes new files.
