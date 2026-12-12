@@ -2087,7 +2087,7 @@ mod tests {
         assert!(laid.top.is_none(), "an empty top row leaves the room");
         dock.put(Palette::CommandBar, Target::Top);
         assert_eq!(dock.find(Palette::CommandBar), Some((Holder::Top, 0)));
-        assert_eq!(dock.top_height, 38.0);
+        assert_eq!(dock.top_height, sue_wm::ui::COMMAND_BAR_HEIGHT);
         // The tool palette's column widens into several columns of tools.
         dock.set_column_width(Side::Left, 0, 120.0);
         let laid = dock.layout(body(), &all, 0.0);
