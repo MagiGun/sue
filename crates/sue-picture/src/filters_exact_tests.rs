@@ -1,0 +1,394 @@
+//! The faster filters against the plain loops they replaced, byte for
+//! byte: the directional blurs, the distortions, Lens Blur, the box
+//! blurs and the per-pixel filters, alone and with a selection, on
+//! layers large enough to be spread over the cores.
+
+use super::*;
+use crate::select::{Op, Selection};
+
+/// A layer with smooth color, speckles, clear and half clear parts.
+fn layer([w, h]: [u32; 2], seed: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut hash = x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B) ^ seed;
+            hash ^= hash >> 13;
+            hash = hash.wrapping_mul(0x5BD1_E995);
+            hash ^= hash >> 15;
+            let mut rgba = [
+                (x * 255 / w) as u8,
+                (y * 255 / h) as u8,
+                (hash & 0xFF) as u8,
+                255,
+            ];
+            if (x / 23 + y / 17) % 5 == 0 {
+                rgba[3] = 0;
+            } else if x % 31 < 6 {
+                rgba[3] = (hash >> 8) as u8;
+            }
+            out.extend_from_slice(&rgba);
+        }
+    }
+    out
+}
+
+/// The directional blurs as they were: every sample through
+/// `warp::sample`, one pixel after another.
+fn old_along(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    steps: i32,
+    at: impl Fn(f32, f32, f32) -> (f32, f32),
+) {
+    let source = pixels.to_vec();
+    let steps = steps.max(1);
+    for y in 0..height {
+        for x in 0..width {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let mut sum = [0.0_f32; 4];
+            for step in -steps..=steps {
+                let (sx, sy) = at(px, py, step as f32 / steps as f32);
+                let sample = crate::warp::sample(&source, width, height, sx, sy);
+                let alpha = f32::from(sample[3]) / 255.0;
+                for channel in 0..3 {
+                    sum[channel] += f32::from(sample[channel]) * alpha;
+                }
+                sum[3] += alpha;
+            }
+            let count = (steps * 2 + 1) as f32;
+            let index = ((y * width + x) * 4) as usize;
+            if sum[3] > 0.0 {
+                for channel in 0..3 {
+                    pixels[index + channel] =
+                        (sum[channel] / sum[3]).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            pixels[index + 3] = (sum[3] / count * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+fn old_remap(pixels: &mut [u8], width: u32, height: u32, from: impl Fn(f32, f32) -> (f32, f32)) {
+    let source = pixels.to_vec();
+    for y in 0..height {
+        for x in 0..width {
+            let (sx, sy) = from(x as f32 + 0.5, y as f32 + 0.5);
+            let at = ((y * width + x) * 4) as usize;
+            let inside = sx >= 0.0 && sy >= 0.0 && sx <= width as f32 && sy <= height as f32;
+            let value = if inside {
+                crate::warp::sample(&source, width, height, sx, sy)
+            } else {
+                [0; 4]
+            };
+            pixels[at..at + 4].copy_from_slice(&value);
+        }
+    }
+}
+
+fn old_lens_blur(pixels: &mut [u8], width: u32, height: u32, radius: u32) {
+    let (w, h, r) = (width as i64, height as i64, i64::from(radius));
+    let source = pixels.to_vec();
+    let spans: Vec<i64> = (-r..=r)
+        .map(|dy| (((r * r - dy * dy) as f64).sqrt()).floor() as i64)
+        .collect();
+    let stride = (w + 1) as usize;
+    let mut sums = vec![[0_u64; 4]; stride * h as usize];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let at = (y * w as usize + x) * 4;
+            let mut next = sums[y * stride + x];
+            for channel in 0..4 {
+                next[channel] += u64::from(source[at + channel]);
+            }
+            sums[y * stride + x + 1] = next;
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let mut total = [0_u64; 4];
+            let mut count = 0_u64;
+            for (index, dy) in (-r..=r).enumerate() {
+                let row = y + dy;
+                if row < 0 || row >= h {
+                    continue;
+                }
+                let span = spans[index];
+                let (from, to) = ((x - span).max(0), (x + span + 1).min(w));
+                let base = row as usize * stride;
+                let (a, b) = (sums[base + from as usize], sums[base + to as usize]);
+                for channel in 0..4 {
+                    total[channel] += b[channel] - a[channel];
+                }
+                count += (to - from) as u64;
+            }
+            let at = ((y * w + x) * 4) as usize;
+            for channel in 0..4 {
+                pixels[at + channel] = (total[channel] / count.max(1)) as u8;
+            }
+        }
+    }
+}
+
+fn old_box_pass(
+    source: &[[f32; 4]],
+    target: &mut [[f32; 4]],
+    width: usize,
+    height: usize,
+    radius: usize,
+    horizontal: bool,
+) {
+    let (lines, length) = if horizontal {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let index = |line: usize, at: usize| {
+        if horizontal {
+            line * width + at
+        } else {
+            at * width + line
+        }
+    };
+    let span = (radius * 2 + 1) as f32;
+    for line in 0..lines {
+        let mut sum = [0.0_f32; 4];
+        for offset in 0..=radius * 2 {
+            let at = offset.saturating_sub(radius).min(length - 1);
+            for channel in 0..4 {
+                sum[channel] += source[index(line, at)][channel];
+            }
+        }
+        for at in 0..length {
+            target[index(line, at)] = sum.map(|value| value / span);
+            let leaving = at.saturating_sub(radius);
+            let entering = (at + radius + 1).min(length - 1);
+            for channel in 0..4 {
+                sum[channel] +=
+                    source[index(line, entering)][channel] - source[index(line, leaving)][channel];
+            }
+        }
+    }
+}
+
+fn old_blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
+    let (w, h) = (width as usize, height as usize);
+    let mut data: Vec<[f32; 4]> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| {
+            let alpha = f32::from(p[3]) / 255.0;
+            [
+                f32::from(p[0]) * alpha,
+                f32::from(p[1]) * alpha,
+                f32::from(p[2]) * alpha,
+                f32::from(p[3]),
+            ]
+        })
+        .collect();
+    let box_radius = ((radius * radius * 4.0 / 3.0 + 1.0).sqrt() / 2.0)
+        .round()
+        .max(1.0) as usize;
+    let mut scratch = vec![[0.0_f32; 4]; data.len()];
+    for _ in 0..3 {
+        old_box_pass(&data, &mut scratch, w, h, box_radius, true);
+        old_box_pass(&scratch, &mut data, w, h, box_radius, false);
+    }
+    for (pixel, value) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(&data) {
+        let alpha = value[3] / 255.0;
+        let color = |channel: f32| {
+            if alpha > 0.0 {
+                (channel / alpha).round().clamp(0.0, 255.0) as u8
+            } else {
+                0
+            }
+        };
+        *pixel = [
+            color(value[0]),
+            color(value[1]),
+            color(value[2]),
+            value[3].round().clamp(0.0, 255.0) as u8,
+        ];
+    }
+}
+
+/// `apply` as it was for the filters made faster.
+fn old_apply(
+    filter: &Filter,
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    selection: Option<&Selection>,
+    offset: [i64; 2],
+) {
+    let original = selection.map(|_| pixels.to_vec());
+    let (cx, cy, r) = (
+        width as f32 / 2.0,
+        height as f32 / 2.0,
+        width.min(height) as f32 / 2.0,
+    );
+    match *filter {
+        Filter::GaussianBlur { radius } => old_blur(pixels, width, height, radius),
+        Filter::Sharpen { amount } => {
+            let mut soft = pixels.to_vec();
+            old_blur(&mut soft, width, height, 1.0);
+            for (pixel, soft) in pixels.iter_mut().zip(&soft) {
+                let value = f32::from(*pixel) + (f32::from(*pixel) - f32::from(*soft)) * amount;
+                *pixel = value.round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Filter::MotionBlur { angle, distance } => {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let steps = distance.round().max(1.0) as i32;
+            old_along(pixels, width, height, steps, |x, y, t| {
+                (x + cos * t * distance / 2.0, y + sin * t * distance / 2.0)
+            });
+        }
+        Filter::RadialBlur { angle, center } => {
+            let (cx, cy) = (width as f32 * center[0], height as f32 * center[1]);
+            let steps = (angle * 2.0).round().clamp(2.0, 64.0) as i32;
+            old_along(pixels, width, height, steps, |x, y, t| {
+                let (sin, cos) = (angle.to_radians() / 2.0 * t).sin_cos();
+                let (dx, dy) = (x - cx, y - cy);
+                (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+            });
+        }
+        Filter::ZoomBlur { amount, center } => {
+            let (cx, cy) = (width as f32 * center[0], height as f32 * center[1]);
+            old_along(pixels, width, height, 24, |x, y, t| {
+                let scale = 1.0 - amount.clamp(0.0, 1.0) * 0.5 * (t + 1.0) / 2.0;
+                (cx + (x - cx) * scale, cy + (y - cy) * scale)
+            });
+        }
+        Filter::LensBlur { radius } => old_lens_blur(pixels, width, height, radius.clamp(1, 64)),
+        Filter::Twirl { angle } => old_remap(pixels, width, height, |x, y| {
+            let (dx, dy) = (x - cx, y - cy);
+            let d = dx.hypot(dy) / r.max(1.0);
+            if d >= 1.0 {
+                return (x, y);
+            }
+            let (sin, cos) = (angle.to_radians() * (1.0 - d) * (1.0 - d)).sin_cos();
+            (cx + dx * cos - dy * sin, cy + dx * sin + dy * cos)
+        }),
+        Filter::Ripple {
+            amplitude,
+            wavelength,
+        } => {
+            let k = std::f32::consts::TAU / wavelength.max(1.0);
+            old_remap(pixels, width, height, |x, y| {
+                let (dx, dy) = (x - cx, y - cy);
+                let d = dx.hypot(dy).max(1e-4);
+                let push = (d * k).sin() * amplitude;
+                (x + dx / d * push, y + dy / d * push)
+            });
+        }
+        _ => {
+            for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *pixel = filter.point(*pixel, index as u32 % width, index as u32 / width);
+            }
+        }
+    }
+    if let (Some(selection), Some(original)) = (selection, original) {
+        for y in 0..height {
+            for x in 0..width {
+                let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
+                let cover = if px < 0 || py < 0 {
+                    0.0
+                } else {
+                    selection.at(px as u32, py as u32)
+                };
+                if cover >= 1.0 {
+                    continue;
+                }
+                let at = ((y * width + x) * 4) as usize;
+                for channel in at..at + 4 {
+                    let (old, new) = (f32::from(original[channel]), f32::from(pixels[channel]));
+                    pixels[channel] = (old + (new - old) * cover).round() as u8;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_faster_filters_give_the_very_same_bytes() {
+    let size = [333, 251];
+    let mut selection = Selection::new(400, 300);
+    selection.ellipse([40.0, 30.0, 300.0, 220.0], Op::Replace);
+    // A soft part, so the layer is mixed in by every share.
+    selection.dab([280.0, 200.0], 70.0, 0.2, 1.0, true);
+    let filters = [
+        Filter::MotionBlur {
+            angle: 33.0,
+            distance: 17.0,
+        },
+        Filter::RadialBlur {
+            angle: 12.0,
+            center: [0.4, 0.6],
+        },
+        Filter::ZoomBlur {
+            amount: 0.4,
+            center: [0.55, 0.45],
+        },
+        Filter::LensBlur { radius: 5 },
+        Filter::Twirl { angle: 220.0 },
+        Filter::Ripple {
+            amplitude: 9.0,
+            wavelength: 23.0,
+        },
+        Filter::GaussianBlur { radius: 6.0 },
+        Filter::Sharpen { amount: 1.5 },
+        Filter::Noise { amount: 0.4 },
+        Filter::HueSaturation {
+            hue: 30.0,
+            saturation: 0.2,
+            luminosity: 0.1,
+        },
+    ];
+    for (seed, filter) in filters.iter().enumerate() {
+        let before = layer(size, seed as u32);
+        for selection in [None, Some(&selection)] {
+            let mut new = before.clone();
+            filter.apply(&mut new, size[0], size[1], selection, [7, -5]);
+            let mut old = before.clone();
+            old_apply(filter, &mut old, size[0], size[1], selection, [7, -5]);
+            assert!(new == old, "{filter:?}, selection {}", selection.is_some());
+        }
+    }
+}
+
+#[test]
+fn lens_blur_over_many_rows_gives_the_very_same_bytes() {
+    // Large enough that the running sums are made on every core too.
+    let size = [530, 500];
+    let before = layer(size, 3);
+    let mut new = before.clone();
+    lens_blur(&mut new, size[0], size[1], 3);
+    let mut old = before;
+    old_lens_blur(&mut old, size[0], size[1], 3);
+    assert!(new == old);
+}
+
+#[test]
+fn rounding_by_a_whole_number_cut_is_what_round_gives() {
+    let mut value = 0.0_f32;
+    while value < 600.0 {
+        for v in [value, value.next_up(), value.next_down().max(0.0)] {
+            assert_eq!(round(v), v.round(), "{v}");
+        }
+        value += 0.125;
+    }
+    for v in [
+        -3.5_f32,
+        -0.5,
+        1e10,
+        f32::MAX,
+        0.499_999_97,
+        2.5,
+        8_388_607.5,
+    ] {
+        assert_eq!(round(v), v.round(), "{v}");
+    }
+    assert!(round(f32::NAN).is_nan());
+}

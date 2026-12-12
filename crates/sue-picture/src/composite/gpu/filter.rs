@@ -5,14 +5,21 @@
 //! - a tonal correction the composite program does itself is laid on the
 //!   layer alone: the layer and the correction become a folder of their
 //!   own in the layers the program reads;
-//! - a filter that looks round each pixel (the blurs, Sharpen, Unsharp
-//!   Mask) runs `filters.wgsl` over the layer's pages into pages of its
-//!   own, which the composite program reads in place of the layer's.
+//! - the filters that look round each pixel (the blurs, Sharpen, Unsharp
+//!   Mask, Mosaic, Noise, the distortions) run `filters.wgsl` over the
+//!   layer's pages into pages of their own, which the composite program
+//!   reads in place of the layer's; so do the corrections that change
+//!   each channel alone when a selection limits them (as a table).
 //!
-//! What OK keeps is the CPU's [`Filter::apply`], as before.
+//! A selection reaches the filter program as a byte a pixel of the layer
+//! ([`LayerFilter::lend_mask`]), and the program mixes the result with
+//! the layer by it as [`Filter::apply`] does. What OK keeps is the CPU's
+//! [`Filter::apply`], as before.
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use sue_core::EntityId;
 use sue_platform::{CanvasGpu, FilterJob, PAGE, Page, PageKind};
@@ -21,9 +28,26 @@ use super::super::gather::{Correction, Layer, Source};
 use super::{GpuCompositor, GpuRenderError, Slot, mixing, paged_word};
 use crate::filters::Filter;
 
-/// The filter program's text and its number.
-const PROGRAM: &str = include_str!("../../filters.wgsl");
-const PROGRAM_KEY: u64 = 0x5375_655f_6669_6c74;
+/// The filter programs' text: a part they share, then each program's
+/// own after a line starting `//// `.
+const TEXT: &str = include_str!("../../filters.wgsl");
+/// The first program's number; the others follow it.
+const PROGRAM_KEY: u64 = 0x5375_655f_6669_6c80;
+
+/// The filter programs, in the order of the file: blurs, directional
+/// blurs, distortions, sums (Lens Blur, Mosaic), per pixel.
+fn programs() -> &'static [String] {
+    static MADE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let mut parts = TEXT.split("\n//// ");
+        let shared = parts.next().unwrap_or_default();
+        parts.map(|part| format!("{shared}\n// {part}")).collect()
+    })
+}
+
+/// The largest layer side and table the filter program takes on every
+/// GPU (the smallest texture limit Sue asks for).
+const LARGEST: u32 = 8192;
 
 /// A layer and the filter it shows with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +56,51 @@ pub struct LayerFilter {
     pub layer: EntityId,
     /// The filter, as its dialog has it now.
     pub filter: Filter,
+    /// The selection that limits it, lent by [`Self::lend_mask`].
+    pub mask: Option<u64>,
+    /// Only get ready to show it (make the filter program) and show the
+    /// layer as it is meanwhile: [`GpuCompositor::filter_preview_shown`]
+    /// then says whether the GPU is ready to show it.
+    pub warm: bool,
+}
+
+/// The masks lent to the GPU's previews, by number, while their owner
+/// keeps them.
+static MASKS: Mutex<Vec<(u64, Weak<Vec<u8>>)>> = Mutex::new(Vec::new());
+static NEXT_MASK: AtomicU64 = AtomicU64::new(1);
+
+impl LayerFilter {
+    /// The layer shown with `filter`, nothing selected.
+    #[must_use]
+    pub fn new(layer: EntityId, filter: Filter) -> Self {
+        Self {
+            layer,
+            filter,
+            mask: None,
+            warm: false,
+        }
+    }
+
+    /// Lends the GPU's previews `mask` (a byte a pixel of the layer, rows
+    /// from the top: how much of the filter shows there, see
+    /// [`crate::filter_preview::cover`]) for as long as the caller keeps
+    /// it; the number answered goes in [`Self::mask`].
+    pub fn lend_mask(mask: &Arc<Vec<u8>>) -> u64 {
+        let number = NEXT_MASK.fetch_add(1, Ordering::Relaxed);
+        let mut masks = MASKS.lock().unwrap_or_else(PoisonError::into_inner);
+        masks.retain(|(_, kept)| kept.strong_count() > 0);
+        masks.push((number, Arc::downgrade(mask)));
+        number
+    }
+}
+
+/// Mask `number`, while its owner keeps it.
+fn mask_of(number: u64) -> Option<Arc<Vec<u8>>> {
+    let masks = MASKS.lock().unwrap_or_else(PoisonError::into_inner);
+    masks
+        .iter()
+        .find(|(had, _)| *had == number)
+        .and_then(|(_, kept)| kept.upgrade())
 }
 
 /// How the GPU shows a filter.
@@ -39,29 +108,31 @@ pub struct LayerFilter {
 enum Way {
     /// A correction the composite program does.
     Correction,
-    /// A blur's passes: what (0 blur, 1 sharpen, 2 unsharp mask), the
-    /// blur's radius, the amount and the threshold (of 255).
-    Passes([f32; 4]),
+    /// The filter program's passes.
+    Program,
 }
 
-fn way(filter: &Filter) -> Option<Way> {
-    let passes = |what: f32, radius: f32, amount: f32, threshold: f32| {
-        Some(Way::Passes([what, radius, amount, threshold]))
-    };
+fn way(filter: &Filter, masked: bool) -> Option<Way> {
     match *filter {
-        Filter::GaussianBlur { radius } => passes(0.0, radius, 0.0, 0.0),
-        Filter::Smooth => passes(0.0, 0.7, 0.0, 0.0),
-        Filter::Sharpen { amount } => passes(1.0, 1.0, amount, 0.0),
-        Filter::Unsharp {
-            radius,
-            amount,
-            threshold,
-        } => passes(
-            2.0,
-            radius.max(0.5),
-            amount,
-            threshold.clamp(0.0, 1.0) * 255.0,
-        ),
+        Filter::GaussianBlur { .. }
+        | Filter::Smooth
+        | Filter::Sharpen { .. }
+        | Filter::Unsharp { .. }
+        | Filter::MotionBlur { .. }
+        | Filter::RadialBlur { .. }
+        | Filter::ZoomBlur { .. }
+        | Filter::LensBlur { .. }
+        | Filter::Mosaic { .. }
+        | Filter::Noise { .. }
+        | Filter::Wave { .. }
+        | Filter::Twirl { .. }
+        | Filter::ZigZag { .. }
+        | Filter::Pinch { .. }
+        | Filter::Polar { .. }
+        | Filter::Ripple { .. }
+        | Filter::Fisheye { .. }
+        | Filter::CurvedSurface { .. } => Some(Way::Program),
+        _ if masked => filter.per_channel().then_some(Way::Program),
         _ if filter.to_text().is_some()
             && (filter.per_channel() || mixing(filter, super::NO_PAGE).is_some()) =>
         {
@@ -78,6 +149,207 @@ fn box_radius(radius: f32) -> f32 {
         .max(1.0)
 }
 
+/// What the filter program is given for `filter` over a layer of `size`
+/// (see `filters.wgsl`): its parameters, how many passes and its table;
+/// `None` when the GPU does not run it so.
+struct Job {
+    /// Which of [`programs`] runs it.
+    program: usize,
+    params: Vec<[f32; 4]>,
+    passes: u32,
+    weights: Vec<f32>,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm a filter, each as `Filter::apply` sets it up"
+)]
+fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
+    let (w, h) = (width as f32, height as f32);
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let round_radius = width.min(height) as f32 / 2.0;
+    let run = |params: Vec<[f32; 4]>, passes: u32, weights: Vec<f32>| {
+        let program = match params[0][0] as u32 {
+            0..=2 => 0,
+            3 => 1,
+            4 => 2,
+            5 | 6 => 3,
+            _ => 4,
+        };
+        Some(Job {
+            program,
+            params,
+            passes,
+            weights: if weights.is_empty() {
+                vec![0.0]
+            } else {
+                weights
+            },
+        })
+    };
+    let blur = |what: f32, radius: f32, amount: f32, threshold: f32| {
+        run(
+            vec![[what, box_radius(radius), amount, threshold]],
+            6,
+            Vec::new(),
+        )
+    };
+    let distort = |kind: f32, a: [f32; 4], b: [f32; 4], weights: Vec<f32>| {
+        run(vec![[4.0, kind, 0.0, 0.0], a, b], 1, weights)
+    };
+    let job = match *filter {
+        Filter::GaussianBlur { radius } => blur(0.0, radius, 0.0, 0.0),
+        Filter::Smooth => blur(0.0, 0.7, 0.0, 0.0),
+        Filter::Sharpen { amount } => blur(1.0, 1.0, amount, 0.0),
+        Filter::Unsharp {
+            radius,
+            amount,
+            threshold,
+        } => blur(
+            2.0,
+            radius.max(0.5),
+            amount,
+            threshold.clamp(0.0, 1.0) * 255.0,
+        ),
+        Filter::MotionBlur { angle, distance } => {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let steps = distance.round().max(1.0) as i32;
+            let mut weights = Vec::new();
+            for step in -steps..=steps {
+                let t = step as f32 / steps as f32;
+                weights.push(cos * t * distance / 2.0);
+                weights.push(sin * t * distance / 2.0);
+            }
+            run(vec![[3.0, 0.0, steps as f32, 0.0], [0.0; 4]], 1, weights)
+        }
+        Filter::RadialBlur { angle, center } => {
+            let steps = (angle * 2.0).round().clamp(2.0, 64.0) as i32;
+            let mut weights = Vec::new();
+            for step in -steps..=steps {
+                let t = step as f32 / steps as f32;
+                let (sin, cos) = (angle.to_radians() / 2.0 * t).sin_cos();
+                weights.extend([sin, cos]);
+            }
+            run(
+                vec![
+                    [3.0, 1.0, steps as f32, 0.0],
+                    [w * center[0], h * center[1], 0.0, 0.0],
+                ],
+                1,
+                weights,
+            )
+        }
+        Filter::ZoomBlur { amount, center } => {
+            let steps = 24;
+            let weights = (-steps..=steps)
+                .map(|step| {
+                    let t = step as f32 / steps as f32;
+                    1.0 - amount.clamp(0.0, 1.0) * 0.5 * (t + 1.0) / 2.0
+                })
+                .collect();
+            run(
+                vec![
+                    [3.0, 2.0, steps as f32, 0.0],
+                    [w * center[0], h * center[1], 0.0, 0.0],
+                ],
+                1,
+                weights,
+            )
+        }
+        Filter::LensBlur { radius } => {
+            let r = i64::from(radius.clamp(1, 64));
+            let spans = (-r..=r)
+                .map(|dy| ((r * r - dy * dy) as f64).sqrt().floor() as f32)
+                .collect();
+            run(vec![[5.0, r as f32, 0.0, 0.0]], 2, spans)
+        }
+        Filter::Mosaic { size } => {
+            // Sums of whole bytes kept in 32 bits.
+            let size = size.max(1);
+            (size <= 4096).then_some(())?;
+            run(vec![[6.0, size as f32, 0.0, 0.0]], 2, Vec::new())
+        }
+        Filter::Noise { amount } => run(vec![[7.0, amount, 0.0, 0.0]], 1, Vec::new()),
+        Filter::Wave {
+            amplitude,
+            wavelength,
+        } => {
+            let k = std::f32::consts::TAU / wavelength.max(1.0);
+            let weights = (0..width)
+                .chain(0..height)
+                .map(|at| ((at as f32 + 0.5) * k).sin())
+                .collect();
+            distort(0.0, [amplitude, 0.0, 0.0, 0.0], [0.0; 4], weights)
+        }
+        Filter::Twirl { angle } => distort(
+            1.0,
+            [cx, cy, round_radius, 0.0],
+            [angle.to_radians(), 0.0, 0.0, 0.0],
+            Vec::new(),
+        ),
+        Filter::ZigZag { amplitude, folds } => distort(
+            2.0,
+            [cx, cy, round_radius, 0.0],
+            [amplitude, folds, 0.0, 0.0],
+            Vec::new(),
+        ),
+        Filter::Pinch { amount } => distort(
+            3.0,
+            [cx, cy, round_radius, 0.0],
+            [amount, 0.0, 0.0, 0.0],
+            Vec::new(),
+        ),
+        Filter::Polar { inverse } => distort(
+            4.0,
+            [cx, cy, cx.hypot(cy), 0.0],
+            [f32::from(u8::from(inverse)), w, h, 0.0],
+            Vec::new(),
+        ),
+        Filter::Ripple {
+            amplitude,
+            wavelength,
+        } => distort(
+            5.0,
+            [cx, cy, 0.0, 0.0],
+            [
+                amplitude,
+                std::f32::consts::TAU / wavelength.max(1.0),
+                0.0,
+                0.0,
+            ],
+            Vec::new(),
+        ),
+        Filter::Fisheye { amount } => distort(
+            6.0,
+            [cx, cy, round_radius.max(1.0), 0.0],
+            [amount, 0.0, 0.0, 0.0],
+            Vec::new(),
+        ),
+        Filter::CurvedSurface { amount, axis } => distort(
+            7.0,
+            [cx, cy, cx.max(1.0), cy.max(1.0)],
+            [
+                1.0 + amount.clamp(-1.0, 1.0) * 0.8,
+                f32::from(axis),
+                0.0,
+                0.0,
+            ],
+            Vec::new(),
+        ),
+        _ if filter.per_channel() => {
+            let mut weights = Vec::with_capacity(768);
+            for channel in 0..3 {
+                for value in 0..=255_u8 {
+                    weights.push(f32::from(filter.point([value; 4], 0, 0)[channel]));
+                }
+            }
+            run(vec![[8.0, 0.0, 0.0, 0.0]], 1, weights)
+        }
+        _ => None,
+    }?;
+    (width <= LARGEST && height <= LARGEST && job.weights.len() <= LARGEST as usize).then_some(job)
+}
+
 /// The filter shown and the pages it is drawn in.
 #[derive(Default)]
 pub(super) struct FilterPreview {
@@ -87,6 +359,9 @@ pub(super) struct FilterPreview {
     pages: HashMap<[u32; 2], (Page, u64)>,
     /// The last render showed the filter.
     shown: Cell<bool>,
+    /// The last render found the GPU ready to show a filter it was
+    /// asked only to get ready for.
+    warmed: Cell<bool>,
     /// The pages are ready to read this frame.
     ready: bool,
 }
@@ -112,54 +387,69 @@ impl FilterPreview {
 }
 
 impl GpuCompositor {
-    /// Whether the GPU shows `filter`'s preview itself (with no
-    /// selection): tonal corrections the composite program does, the
-    /// blurs, Sharpen and Unsharp Mask.
+    /// Whether the GPU shows `filter`'s preview itself with nothing
+    /// selected (on some layer): tonal corrections the composite program
+    /// does, the blurs, Sharpen, Unsharp Mask, Mosaic, Noise and the
+    /// distortions.
     #[must_use]
     pub fn previews_filter(filter: &Filter) -> bool {
-        way(filter).is_some()
+        way(filter, false).is_some()
+    }
+
+    /// Whether the GPU shows `filter`'s preview itself on a layer of
+    /// `size`, limited to a selection when `masked`.
+    #[must_use]
+    pub fn previews_filter_on(filter: &Filter, size: [u32; 2], masked: bool) -> bool {
+        match way(filter, masked) {
+            Some(Way::Correction) => true,
+            Some(Way::Program) => job(filter, size).is_some(),
+            None => false,
+        }
     }
 
     /// Shows a layer with a filter on it from the next render on, in
     /// place of its own pixels, or with `None` the layer as it is again.
-    /// A filter the GPU does not show ([`Self::previews_filter`]) shows
-    /// nothing.
+    /// A filter the GPU does not show ([`Self::previews_filter_on`])
+    /// shows nothing.
     pub fn set_filter_preview(&mut self, wanted: Option<LayerFilter>) {
-        self.filter_preview.wanted = wanted.filter(|wanted| way(&wanted.filter).is_some());
+        self.filter_preview.wanted =
+            wanted.filter(|wanted| way(&wanted.filter, wanted.mask.is_some()).is_some());
     }
 
-    /// `true` when the last render showed the filter's preview.
+    /// `true` when the last render showed the filter's preview, or, when
+    /// it was asked only to get ready ([`LayerFilter::warm`]), when it is
+    /// ready to show it.
     #[must_use]
     pub fn filter_preview_shown(&self) -> bool {
-        self.filter_preview.shown.get()
+        self.filter_preview.shown.get() || self.filter_preview.warmed.get()
     }
 
     /// For a correction: the layer and the correction made a folder of
     /// their own among `layers`.
     pub(super) fn wrap_filtered(&self, layers: &mut [Layer<'_>]) {
         self.filter_preview.shown.set(false);
+        self.filter_preview.warmed.set(false);
         let Some(wanted) = self.filter_preview.wanted else {
             return;
         };
-        if way(&wanted.filter) != Some(Way::Correction) {
+        if way(&wanted.filter, wanted.mask.is_some()) != Some(Way::Correction) {
             return;
         }
-        if wrap(layers, wanted) {
+        if wanted.warm {
+            self.filter_preview.warmed.set(holds(layers, wanted.layer));
+        } else if wrap(layers, wanted) {
             self.filter_preview.shown.set(true);
         }
     }
 
-    /// For a blur: its passes run over the layer's pages into the
-    /// preview's when the filter or the layer's pages changed.
+    /// For the filter program: its passes run over the layer's pages into
+    /// the preview's when the filter or the layer's pages changed.
     pub(super) fn sync_filter(&mut self, gpu: &mut dyn CanvasGpu) -> Result<(), GpuRenderError> {
         let wanted = self
             .filter_preview
             .wanted
-            .and_then(|wanted| match way(&wanted.filter) {
-                Some(Way::Passes(settings)) => Some((wanted, settings)),
-                _ => None,
-            });
-        let Some((wanted, settings)) = wanted else {
+            .filter(|wanted| way(&wanted.filter, wanted.mask.is_some()) == Some(Way::Program));
+        let Some(wanted) = wanted else {
             if !self.filter_preview.pages.is_empty() || self.filter_preview.drawn.is_some() {
                 self.filter_preview.release(gpu);
                 gpu.filter_done();
@@ -171,6 +461,16 @@ impl GpuCompositor {
             return Ok(());
         };
         let size = paged.size;
+        let Some(job) = job(&wanted.filter, size) else {
+            return Ok(());
+        };
+        let mask = match wanted.mask {
+            Some(number) => match mask_of(number) {
+                Some(mask) if mask.len() == size[0] as usize * size[1] as usize => Some(mask),
+                _ => return Ok(()),
+            },
+            None => None,
+        };
         let across = paged.across;
         let down = size[1].div_ceil(PAGE);
         let mut sources = Vec::new();
@@ -186,7 +486,18 @@ impl GpuCompositor {
             self.filter_preview.ready = true;
             return Ok(());
         }
-        if !gpu.filter_ready(PROGRAM_KEY, PROGRAM)? {
+        if wanted.warm {
+            // Every program made beside the interface, so the filter
+            // shows at once whatever the dialog is set to next.
+            let mut ready = true;
+            for (index, text) in programs().iter().enumerate() {
+                ready &= gpu.filter_ready(PROGRAM_KEY + index as u64, text)?;
+            }
+            self.filter_preview.warmed.set(ready);
+            return Ok(());
+        }
+        let key = PROGRAM_KEY + job.program as u64;
+        if !gpu.filter_ready(key, &programs()[job.program])? {
             return Ok(());
         }
         let mut pages = Vec::new();
@@ -202,16 +513,16 @@ impl GpuCompositor {
                 pages.push((square, page));
             }
         }
-        let [what, radius, amount, threshold] = settings;
         gpu.draw_filter(
-            PROGRAM_KEY,
+            key,
             &FilterJob {
                 size,
                 sources: &sources,
-                params: &[[what, box_radius(radius), amount, threshold]],
-                passes: 6,
-                weights: &[1.0],
+                params: &job.params,
+                passes: job.passes,
+                weights: &job.weights,
                 pages: &pages,
+                mask: wanted.mask.zip(mask.as_deref().map(Vec::as_slice)),
             },
         )?;
         self.filter_preview.drawn = Some((wanted, stamp));
@@ -250,6 +561,15 @@ impl GpuCompositor {
             }),
         )
     }
+}
+
+/// Whether raster layer `layer` is among `layers`.
+fn holds(layers: &[Layer<'_>], layer: EntityId) -> bool {
+    layers.iter().any(|found| match &found.source {
+        Source::Group(members) => holds(members, layer),
+        Source::Raster { .. } => found.id == Some(layer),
+        _ => false,
+    })
 }
 
 /// Makes raster layer `wanted.layer` among `layers` a folder of its own

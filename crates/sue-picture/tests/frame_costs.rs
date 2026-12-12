@@ -1092,10 +1092,7 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
         if gpu_shows && let (Some(gpu_now), Some(on)) = (gpu.as_mut(), on_gpu.as_mut()) {
             for (frame, parts) in frames.iter_mut().enumerate() {
                 let start = Instant::now();
-                on.set_filter_preview(Some(LayerFilter {
-                    layer,
-                    filter: filter_at(frame as f32 + 0.5),
-                }));
+                on.set_filter_preview(Some(LayerFilter::new(layer, filter_at(frame as f32 + 0.5))));
                 parts.gpu_ui += ms(start);
                 let mut tries = 0;
                 loop {

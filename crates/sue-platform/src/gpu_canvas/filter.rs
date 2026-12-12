@@ -6,16 +6,19 @@
 //!
 //! 1. `filter_pass`, as many times as the job says: reads the layer's
 //!    pixels (`source`, gathered from its pages, bytes) and what the pass
-//!    before wrote (`across`, four 16 bit whole numbers a pixel, a
-//!    `texture_2d<u32>`; nothing for the first) and writes four; `params[63].x` is the
-//!    pass's number, from 0;
+//!    before wrote (`across`, four 32 bit whole numbers a pixel, a
+//!    `texture_2d<u32>`, which may hold the bits of floats; nothing for
+//!    the first) and writes four; `params[63].x` is the pass's number,
+//!    from 0;
 //! 2. `filter_finish`: reads the last pass's `across` and `source` and
 //!    writes the layer's straight RGBA, bytes.
 //!
 //! The result is copied square by square into the color pages the job
 //! names, which the composite program reads like any layer's. A table of
 //! floats (`weights`, one row) is there for the program to read, a
-//! blur's kernel say. Nothing in the job names a GPU library.
+//! blur's kernel say, and a byte a pixel of the layer (`mask`, read as 0
+//! to 1) when the job gives one, a selection say; `params[62].x` is then
+//! 1. Nothing in the job names a GPU library.
 
 use std::collections::HashMap;
 
@@ -30,8 +33,9 @@ pub struct FilterJob<'a> {
     /// The layer's pages, by their square (in pages from its corner);
     /// squares not named are clear.
     pub sources: &'a [([u32; 2], Page)],
-    /// The program's parameters, at most [`FILTER_PARAMS`] less one (the
-    /// last holds the pass's number).
+    /// The program's parameters, at most [`FILTER_PARAMS`] less two (the
+    /// last holds the pass's number, the one before it whether there is
+    /// a mask).
     pub params: &'a [[f32; 4]],
     /// How many times `filter_pass` runs, at least 1.
     pub passes: u32,
@@ -39,6 +43,10 @@ pub struct FilterJob<'a> {
     pub weights: &'a [f32],
     /// The squares of the result copied into these color pages.
     pub pages: &'a [([u32; 2], Page)],
+    /// A byte a pixel of the layer (`size`, rows from the top), by a
+    /// number that stays the same while the bytes do, so they are sent
+    /// to the GPU once.
+    pub mask: Option<(u64, &'a [u8])>,
 }
 
 /// How many `vec4<f32>` parameters a filter program may have.
@@ -50,6 +58,7 @@ pub const FILTER_PRELUDE: &str = r"
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var across: texture_2d<u32>;
 @group(0) @binding(3) var weights: texture_2d<f32>;
+@group(0) @binding(4) var mask: texture_2d<f32>;
 
 @vertex
 fn fullscreen_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -60,9 +69,10 @@ fn fullscreen_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) ve
 ";
 
 const SOURCE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const ACROSS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Uint;
+const ACROSS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Uint;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const WEIGHTS: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+const MASK: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 /// The two pipelines of one filter program.
 pub(super) struct Programs {
@@ -88,6 +98,10 @@ pub(super) struct FilterState {
     targets: Option<Targets>,
     /// One pixel of `across`, bound where the first pass reads none.
     dummy: wgpu::Texture,
+    /// One pixel of `mask`, bound when the job has none.
+    no_mask: wgpu::Texture,
+    /// The last job's mask, by its number.
+    mask: Option<(u64, wgpu::Texture)>,
 }
 
 fn texture(
@@ -138,7 +152,7 @@ impl FilterState {
             },
             count: None,
         }];
-        entries.extend((1..=3).map(read));
+        entries.extend((1..=4).map(read));
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sue-filter"),
             entries: &entries,
@@ -155,6 +169,8 @@ impl FilterState {
             making: HashMap::new(),
             targets: None,
             dummy: texture(device, [1, 1], ACROSS, wgpu::TextureUsages::TEXTURE_BINDING),
+            no_mask: texture(device, [1, 1], MASK, wgpu::TextureUsages::TEXTURE_BINDING),
+            mask: None,
         }
     }
 }
@@ -164,6 +180,9 @@ fn make_programs(
     layout: &wgpu::PipelineLayout,
     source: &str,
 ) -> Result<Programs, CanvasGpuError> {
+    // A driver's compiler failing is an internal error, not a validation
+    // one: both are caught, so neither takes the device down.
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let text = format!("{FILTER_PRELUDE}\n{source}");
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -201,7 +220,9 @@ fn make_programs(
         pass: pipeline("filter_pass", ACROSS),
         finish: pipeline("filter_finish", OUT),
     };
-    if let Some(error) = pollster::block_on(scope.pop()) {
+    let invalid = pollster::block_on(scope.pop());
+    let failed = pollster::block_on(internal.pop());
+    if let Some(error) = invalid.or(failed) {
         return Err(CanvasGpuError::Program(error.to_string()));
     }
     Ok(programs)
@@ -278,12 +299,18 @@ impl GpuCanvas {
             || h == 0
             || w > largest
             || h > largest
-            || job.params.len() >= FILTER_PARAMS
+            || job.params.len() > FILTER_PARAMS - 2
             || job.passes == 0
         {
             return Err(CanvasGpuError::Unknown);
         }
         if job.weights.is_empty() || job.weights.len() as u32 > largest {
+            return Err(CanvasGpuError::Unknown);
+        }
+        if job
+            .mask
+            .is_some_and(|(_, bytes)| bytes.len() != w as usize * h as usize)
+        {
             return Err(CanvasGpuError::Unknown);
         }
         let device = self.device.clone();
@@ -311,6 +338,36 @@ impl GpuCanvas {
                 out: texture(&device, job.size, OUT, usage),
             });
         }
+        match job.mask {
+            Some((number, bytes)) => {
+                if state.mask.as_ref().is_none_or(|(had, texture)| {
+                    *had != number || texture.width() != w || texture.height() != h
+                }) {
+                    let made = texture(
+                        &device,
+                        job.size,
+                        MASK,
+                        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    );
+                    queue.write_texture(
+                        made.as_image_copy(),
+                        bytes,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(w),
+                            rows_per_image: Some(h),
+                        },
+                        wgpu::Extent3d {
+                            width: w,
+                            height: h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    state.mask = Some((number, made));
+                }
+            }
+            None => state.mask = None,
+        }
         let Some(targets) = state.targets.as_ref() else {
             return Err(CanvasGpuError::Unknown);
         };
@@ -325,6 +382,7 @@ impl GpuCanvas {
             let mut params = vec![[0.0_f32; 4]; FILTER_PARAMS];
             params[..job.params.len()].copy_from_slice(job.params);
             params[FILTER_PARAMS - 1][0] = pass as f32;
+            params[FILTER_PARAMS - 2][0] = if job.mask.is_some() { 1.0 } else { 0.0 };
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("sue-filter-params"),
                 contents: &as_bytes(params.as_flattened()),
@@ -360,6 +418,12 @@ impl GpuCanvas {
             view(&weights),
             view(&state.dummy),
         );
+        let mask_view = view(
+            state
+                .mask
+                .as_ref()
+                .map_or(&state.no_mask, |(_, texture)| texture),
+        );
         let across_views = [view(&targets.across[0]), view(&targets.across[1])];
         let group = |params: &wgpu::Buffer, across: &wgpu::TextureView| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -381,6 +445,10 @@ impl GpuCanvas {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(&weights_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&mask_view),
                     },
                 ],
             })
@@ -510,6 +578,7 @@ impl GpuCanvas {
     pub(super) fn filter_targets_done(&mut self) {
         if let Some(state) = self.filter.as_mut() {
             state.targets = None;
+            state.mask = None;
         }
     }
 
