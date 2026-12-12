@@ -14,7 +14,7 @@ fn sue_paint_makes_a_picture_draws_with_a_pen_and_undoes() {
     );
     // The studio's panels slide in first.
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), now, |_| Vec::new());
-    assert!(runtime.shell.reveal() > 0.999);
+    assert!(!runtime.shell.hub_open());
     let mut step = |runtime: &mut Runtime, events: Vec<egui::Event>| {
         frame_with(runtime, &ctx, now, events);
         now += Duration::from_millis(8);

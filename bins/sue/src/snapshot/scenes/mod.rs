@@ -121,6 +121,19 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gallery") {
         return widgets_in_every_preset(tour);
     }
+    // `SUE_SNAPSHOT_ONLY=shell` runs Sue START, the menu bar, the command
+    // palette, Settings, notices and the quit question alone, in three
+    // sizes and both presets (`shell-start`, `shell-overlays` a part), on
+    // a sample canvas for the quit question.
+    if let Ok(only) = std::env::var("SUE_SNAPSHOT_ONLY")
+        && only.starts_with("shell")
+    {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        return shell::only(tour, &only);
+    }
     // `SUE_SNAPSHOT_ONLY=start` runs Sue START's scenes alone, at 1366 by
     // 768 and 1920 by 1080.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("start") {

@@ -1,10 +1,25 @@
 //! The command palette (`Tab` or `/`): a centered floating search box that
 //! filters every workspace action, mode and entity operation, fuzzily.
 
-use egui::{Align2, Id, Key, Rect, RichText, Sense, TextEdit, vec2};
+use egui::{Color32, Id, Key, Rect, Sense, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2};
 
-use crate::ui::{Density, Layer, Radius, Space, TextRole, nested_radius};
+use crate::ui::{Layer, Space, TextRole, cap_centered_top, hairline_width, snap, snap_rect};
 use crate::{PaletteEntry, Theme, widgets};
+
+/// Width of the palette.
+pub const WIDTH: f32 = 560.0;
+
+/// Height of the search box.
+const INPUT_HEIGHT: f32 = 36.0;
+
+/// Height of a row.
+const ROW: f32 = 28.0;
+
+/// How many rows show at once; more scroll.
+const SHOWN_ROWS: usize = 10;
+
+/// Space between the palette's edge and its text.
+const INSET: f32 = 12.0;
 
 /// How well `query` matches `label`: every query character must appear in
 /// order. Consecutive runs and word starts score higher. `None` if it does
@@ -100,7 +115,8 @@ impl Palette {
         scored.into_iter().map(|(_, index)| index).collect()
     }
 
-    /// Draws the palette centered near the top of `area`.
+    /// Draws the palette: [`WIDTH`] wide, centered across `area`, its
+    /// search box in the middle of the top third of `area`.
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
@@ -108,11 +124,14 @@ impl Palette {
         entries: &[PaletteEntry],
         theme: &Theme,
     ) -> PaletteOutcome {
-        let width = (area.width() - 2.0 * theme.dialog_margin()).clamp(240.0, 560.0);
-        let top = area.top() + area.height() * 0.14;
+        let width = WIDTH
+            .min(area.width() - 2.0 * theme.dialog_margin())
+            .max(240.0);
+        let top = snap(area.top() + area.height() / 6.0 - INPUT_HEIGHT / 2.0);
         let matches = self.matches(entries);
         self.selected = self.selected.min(matches.len().saturating_sub(1));
         let mut outcome = PaletteOutcome::Open;
+        let mut moved = false;
         if !self.closing {
             let (down, up, enter, escape) = ctx.input_mut(|input| {
                 (
@@ -124,9 +143,11 @@ impl Palette {
             });
             if down && !matches.is_empty() {
                 self.selected = (self.selected + 1) % matches.len();
+                moved = true;
             }
             if up && !matches.is_empty() {
                 self.selected = (self.selected + matches.len() - 1) % matches.len();
+                moved = true;
             }
             if enter && let Some(index) = matches.get(self.selected) {
                 outcome = PaletteOutcome::Run(*index);
@@ -137,98 +158,31 @@ impl Palette {
         }
         egui::Area::new(Id::unique("sue-palette"))
             .order(Layer::Dialog.order())
-            .fixed_pos(egui::pos2(area.center().x - width / 2.0, top))
+            .fixed_pos(egui::pos2(snap(area.center().x - width / 2.0), top))
             .interactable(!self.closing)
             .show(ctx, |ui| {
-                let row_height = Density::of(ui).row();
-                let inset = theme.space(Space::P2);
-                // The chosen row's corners follow the window's, inset.
-                let row_corner =
-                    nested_radius(theme.radius(Radius::Xl), inset).min(theme.radius(Radius::Sm));
-                let text_inset = theme.space(Space::P12);
                 widgets::window_frame(theme).show(ui, |ui| {
                     ui.set_width(width);
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::same(
-                            theme.space(Space::P8).clamp(0.0, 127.0) as i8
-                        ))
-                        .show(ui, |ui| {
-                            let edit = TextEdit::singleline(&mut self.query)
-                                .hint_text(tr!("type-command-mode-entity-action"))
-                                .desired_width(f32::INFINITY)
-                                .frame(egui::Frame::NONE)
-                                .font(theme.text_font(TextRole::Title));
-                            let response = ui.add(edit);
-                            if !self.focused {
-                                response.request_focus();
-                                self.focused = true;
-                            }
-                            if response.changed() {
-                                self.selected = 0;
-                            }
-                        });
-                    ui.add_space(inset);
-                    let hairline = theme.border_width.max(1.0);
-                    let (line, _) = ui.allocate_exact_size(vec2(width, hairline), Sense::hover());
-                    ui.painter().rect_filled(line, 0.0, theme.border);
-                    ui.add_space(inset);
-                    for (row, index) in matches.iter().take(9).enumerate() {
-                        let entry = &entries[*index];
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(width, row_height), Sense::click());
-                        let chosen = row == self.selected;
-                        if response.hovered() {
-                            self.selected = row;
-                        }
-                        let fill = theme.fill_hover();
-                        if chosen {
-                            ui.painter().rect_filled(
-                                rect.shrink2(vec2(theme.space(Space::P4), inset)),
-                                row_corner,
-                                fill,
-                            );
-                        }
-                        ui.painter().text(
-                            rect.left_center() + vec2(text_inset, 0.0),
-                            Align2::LEFT_CENTER,
-                            &entry.label,
-                            theme.text_font(TextRole::Body),
-                            if chosen {
-                                theme.text
-                            } else {
-                                theme.text_muted()
-                            },
-                        );
-                        if !entry.hint.is_empty() {
-                            ui.painter().text(
-                                rect.right_center() - vec2(text_inset, 0.0),
-                                Align2::RIGHT_CENTER,
-                                &entry.hint,
-                                theme.mono(theme.text_size(TextRole::Caption)),
-                                if chosen {
-                                    theme.text_muted_on(fill)
-                                } else {
-                                    theme.text_muted()
-                                },
-                            );
-                        }
-                        if response.clicked() {
-                            outcome = PaletteOutcome::Run(*index);
-                        }
-                    }
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    self.input_ui(ui, width, theme);
+                    let (line, _) =
+                        ui.allocate_exact_size(vec2(width, hairline_width()), Sense::hover());
+                    ui.painter().rect_filled(snap_rect(line), 0.0, theme.border);
                     if matches.is_empty() {
-                        ui.add_space(theme.space(Space::P8));
-                        ui.horizontal(|ui| {
-                            ui.add_space(text_inset);
-                            ui.label(
-                                RichText::new(tr!("nothing-matches"))
-                                    .font(theme.text_font(TextRole::Body))
-                                    .color(theme.text_muted()),
-                            );
-                        });
-                        ui.add_space(theme.space(Space::P8));
+                        let (row, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+                        paint_text(
+                            ui,
+                            row.left() + INSET,
+                            row.center().y,
+                            tr!("nothing-matches"),
+                            TextRole::Body,
+                            theme.text_muted(),
+                        );
+                        return;
                     }
-                    ui.add_space(theme.space(Space::P4));
+                    if let Some(index) = self.rows_ui(ui, width, entries, &matches, moved, theme) {
+                        outcome = PaletteOutcome::Run(index);
+                    }
                 });
             });
         if !matches!(outcome, PaletteOutcome::Open) {
@@ -236,6 +190,140 @@ impl Palette {
         }
         outcome
     }
+
+    /// The search box: a row of [`INPUT_HEIGHT`] with the query in Title
+    /// text.
+    fn input_ui(&mut self, ui: &mut Ui, width: f32, theme: &Theme) {
+        let (row, _) = ui.allocate_exact_size(vec2(width, INPUT_HEIGHT), Sense::hover());
+        let size = TextRole::Title.size();
+        let text = Rect::from_min_max(
+            pos2(row.left() + INSET, cap_centered_top(row.center().y, size)),
+            pos2(row.right() - INSET, row.bottom()),
+        );
+        let mut child = ui.new_child(UiBuilder::new().max_rect(text));
+        let edit = TextEdit::singleline(&mut self.query)
+            .hint_text(tr!("type-command-mode-entity-action"))
+            .desired_width(text.width())
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(theme.text_font(TextRole::Title));
+        let response = child.add(edit);
+        if !self.focused {
+            response.request_focus();
+            self.focused = true;
+        }
+        if response.changed() {
+            self.selected = 0;
+        }
+    }
+
+    /// The matching entries, at most [`SHOWN_ROWS`] at once and the rest
+    /// scrolled to: the group in Caption muted in a column of its own,
+    /// the name in Body, the shortcut at the right in Caption muted.
+    /// Returns the entry clicked.
+    fn rows_ui(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        entries: &[PaletteEntry],
+        matches: &[usize],
+        moved: bool,
+        theme: &Theme,
+    ) -> Option<usize> {
+        let caption = theme.text_font(TextRole::Caption);
+        let groups: Vec<(&str, &str)> = matches
+            .iter()
+            .map(|index| split(&entries[*index].label))
+            .collect();
+        let group_width = groups
+            .iter()
+            .map(|(group, _)| {
+                ui.painter()
+                    .layout_no_wrap((*group).to_owned(), caption.clone(), theme.text_muted())
+                    .size()
+                    .x
+            })
+            .fold(0.0_f32, f32::max)
+            .min(width * 0.3)
+            .ceil();
+        let mut clicked = None;
+        let height = ROW * matches.len().min(SHOWN_ROWS) as f32;
+        egui::ScrollArea::vertical()
+            .id_salt("sue-palette-rows")
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                for (row, index) in matches.iter().enumerate() {
+                    let entry = &entries[*index];
+                    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+                    let rect = snap_rect(rect);
+                    if response.hovered() && ui.input(|input| input.pointer.delta() != Vec2::ZERO) {
+                        self.selected = row;
+                    }
+                    let chosen = row == self.selected;
+                    if chosen {
+                        ui.painter().rect_filled(rect, 0.0, theme.fill_selected());
+                        if moved {
+                            response.scroll_to_me(None);
+                        }
+                    }
+                    let fill = if chosen {
+                        theme.fill_selected()
+                    } else {
+                        theme.surface(1)
+                    };
+                    let soft = theme.text_muted_on(fill);
+                    let (group, name) = groups[row];
+                    let mut x = rect.left() + INSET;
+                    if group_width > 0.0 {
+                        paint_text(ui, x, rect.center().y, group, TextRole::Caption, soft);
+                        x += group_width + Space::P12.pt();
+                    }
+                    let hint = (!entry.hint.is_empty()).then(|| {
+                        ui.painter()
+                            .layout_no_wrap(entry.hint.clone(), caption.clone(), soft)
+                    });
+                    let hint_width = hint.as_ref().map_or(0.0, |hint| hint.size().x + INSET);
+                    let room = rect.right() - INSET - hint_width - x;
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        name.to_owned(),
+                        theme.text_font(TextRole::Body),
+                        theme.text,
+                    );
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
+                    let galley = ui.painter().layout_job(job);
+                    let top = cap_centered_top(rect.center().y, TextRole::Body.size());
+                    ui.painter().galley(pos2(snap(x), top), galley, theme.text);
+                    if let Some(hint) = hint {
+                        let top = cap_centered_top(rect.center().y, TextRole::Caption.size());
+                        let left = snap(rect.right() - INSET - hint.size().x);
+                        ui.painter().galley(pos2(left, top), hint, soft);
+                    }
+                    if response.clicked() {
+                        clicked = Some(*index);
+                    }
+                }
+            });
+        clicked
+    }
+}
+
+/// An entry's label as its group and its name: `Sue Paint: Export` is
+/// the command Export of Sue Paint; a label without a group is Sue's own.
+fn split(label: &str) -> (&str, &str) {
+    label.split_once(": ").unwrap_or(("Sue", label))
+}
+
+/// Paints `text` in `role` with its left end at `left`, its capitals
+/// centered on `y`.
+fn paint_text(ui: &Ui, left: f32, y: f32, text: impl ToString, role: TextRole, color: Color32) {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), role.font(), color);
+    let top = cap_centered_top(y, role.size());
+    ui.painter().galley(pos2(snap(left), top), galley, color);
 }
 
 #[cfg(test)]

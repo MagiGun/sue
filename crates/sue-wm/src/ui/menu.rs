@@ -1127,6 +1127,17 @@ pub fn context_menu(
     }
 }
 
+/// Opens the right-click menu of the control `widget` at `at`, as a
+/// secondary click would: for the Menu key and Shift+F10. The control's
+/// next [`context_menu`] draws it.
+pub fn open_context_menu(ctx: &Context, widget: Id, at: Pos2) {
+    let id = context_id(widget);
+    let mut shown: Shown = ctx.data(|data| data.get_temp(id)).unwrap_or_default();
+    shown.at = at;
+    shown.menu.open();
+    ctx.data_mut(|data| data.insert_temp(id, shown));
+}
+
 /// A floating surface under `anchor` (over it when there is no room
 /// under) holding whatever `add_contents` draws: a picker, a list of
 /// choices, a small form. It shows while `open` is true and sets it to

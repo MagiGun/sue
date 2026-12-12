@@ -317,7 +317,7 @@ fn studios_keep_the_keys_they_reserve() {
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
         Vec::new()
     });
-    assert!(runtime.shell.reveal() > 0.999);
+    assert!(!runtime.shell.hub_open());
     frame_with(
         &mut runtime,
         &ctx,

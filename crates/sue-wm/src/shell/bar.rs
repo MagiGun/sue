@@ -1,10 +1,11 @@
 //! The top bar: the Sue button and the menus of the page (on Sue START,
 //! the Sue button only).
 
-use egui::{Align, Align2, Id, Layout, Rect, Sense, Ui, UiBuilder, Vec2, vec2};
+use egui::{Align, Align2, Id, Layout, Rect, Sense, Ui, UiBuilder, Vec2, pos2};
 use sue_platform::time::Instant;
 
 use super::{Shell, ShellIo, split};
+use crate::ui::{Density, TextRole, hairline_width, snap_line, snap_rect};
 use crate::{AppletId, ItemState, LayoutSolution, Theme};
 
 impl Shell {
@@ -23,7 +24,11 @@ impl Shell {
     ) {
         let painter = root.painter().clone();
         painter.rect_filled(layout.bar, 0.0, theme.panel);
-        painter.hline(layout.bar.x_range(), layout.bar.bottom(), theme.hairline());
+        painter.hline(
+            layout.bar.x_range(),
+            snap_line(layout.bar.bottom() - hairline_width() / 2.0),
+            theme.hairline(),
+        );
 
         // The Sue button: Sue's silhouette ("Sue" without a GPU).
         let button = layout.sue_button;
@@ -31,21 +36,23 @@ impl Shell {
             .interact(button, Id::unique("sue-button"), Sense::click())
             .on_hover_text(tr!("sue-hub-every-studio-tool-files"));
         let open = self.sue_menu.is_open();
-        let face = button.shrink2(vec2(4.0, 3.0));
+        // A square as tall as the bar, flat like the menu titles beside
+        // it, over the bar's hairline.
+        let face = snap_rect(Rect::from_min_max(
+            button.min,
+            pos2(button.right(), button.bottom() - hairline_width()),
+        ));
         if open || response.hovered() {
-            painter.rect_filled(
-                face,
-                theme.control_radius,
-                if open { theme.active } else { theme.hover },
-            );
+            painter.rect_filled(face, 0.0, if open { theme.active } else { theme.hover });
         }
-        let mark = Rect::from_center_size(face.center(), Vec2::splat(face.height() - 4.0));
+        let side = Density::of(root).icon().min(face.height());
+        let mark = snap_rect(Rect::from_center_size(face.center(), Vec2::splat(side)));
         if !crate::brand::mark(&painter, &mut *io.textures, mark, theme.text) {
             painter.text(
                 face.center(),
                 Align2::CENTER_CENTER,
                 "Sue",
-                theme.font(theme.small_size + 0.5),
+                theme.text_font(TextRole::Caption),
                 theme.text,
             );
         }
@@ -82,11 +89,6 @@ impl Shell {
         if let Some(command) = picked {
             self.run_sue_item(&command, io, now);
         }
-        painter.vline(
-            button.right(),
-            layout.bar.shrink2(vec2(0.0, 6.0)).y_range(),
-            theme.hairline(),
-        );
 
         // The page's own menus; Sue START keeps its bar quiet (the Sue
         // button only).

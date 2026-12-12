@@ -451,8 +451,8 @@ impl Runtime {
         }
     }
 
-    /// Ctrl+Alt+= and Ctrl+Alt+- step the interface scale, Ctrl+Alt+0
-    /// goes back to Auto, when nothing in the frame took the keys first.
+    /// Ctrl+Alt+= and Ctrl+Alt+- step the interface scale, when nothing
+    /// in the frame took the keys first.
     /// The change applies at once, as one from Settings does.
     fn scale_keys(&mut self, ctx: &egui::Context) {
         let current = self.engine.config.ui_scale;

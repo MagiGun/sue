@@ -6,7 +6,7 @@ use super::super::Tour;
 use super::to_the_hub;
 
 /// Lets Sue START's pictures finish, so the cards show them.
-fn thumbnails(tour: &mut Tour<'_>) {
+pub(super) fn thumbnails(tour: &mut Tour<'_>) {
     for _ in 0..200 {
         tour.settle();
         if !tour.runtime.shell.hub_working() {
@@ -18,7 +18,7 @@ fn thumbnails(tour: &mut Tour<'_>) {
 }
 
 /// Applies the built-in preset `id`, as one step of the history.
-fn wear(tour: &mut Tour<'_>, id: &str) -> Result<(), String> {
+pub(super) fn wear(tour: &mut Tour<'_>, id: &str) -> Result<(), String> {
     let preset = sue_rice::builtin_presets()
         .into_iter()
         .find(|preset| preset.id == id)
@@ -33,7 +33,7 @@ fn wear(tour: &mut Tour<'_>, id: &str) -> Result<(), String> {
 }
 
 /// Takes the last preset off again.
-fn unwear(tour: &mut Tour<'_>) -> Result<(), String> {
+pub(super) fn unwear(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.runtime
         .engine
         .history

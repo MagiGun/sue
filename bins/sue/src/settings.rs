@@ -61,13 +61,22 @@ fn label_of(entry: &RiceEntry) -> String {
     sue_lang::text_or("rice", &rice_message(entry.path()), &entry.label())
 }
 
-/// The line under `entry` in Settings, in the language in use.
+/// The line under `entry` in Settings, in the language in use. A
+/// description that would only say the setting's name again reads empty
+/// in the language database (`{""}`), and Settings shows none.
 fn description_of(entry: &RiceEntry) -> Option<String> {
-    entry.description().map(|english| {
-        let key = format!("{}.description", rice_message(entry.path()));
-        sue_lang::text_or("rice", &key, english)
-    })
+    entry
+        .description()
+        .map(|english| {
+            let key = format!("{}.description", rice_message(entry.path()));
+            sue_lang::text_or("rice", &key, english)
+        })
+        .filter(|text| !text.trim().is_empty())
 }
+
+/// Width of the column the controls of Settings' rows sit in, at the
+/// right of the page.
+const CONTROL_COLUMN: f32 = 280.0;
 
 /// `true` if choice `value` can be named in the language database (an
 /// attribute: a small letter, then letters, digits, `-` and `_`). Numbers and
@@ -733,8 +742,8 @@ impl Settings {
             RiceParameter::IntRange { .. } | RiceParameter::FloatRange { .. }
         ) && !cx.catalog.choices.contains_key(entry.path());
         let density = Density::of(ui);
-        let beside = width * 0.5 - theme.space(Space::P12) - density.icon_button();
-        let short = slider && beside < density.control_height() * 7.0;
+        let beside = width - CONTROL_COLUMN - theme.space(Space::P16);
+        let short = slider && beside < density.control_height() * 5.0;
         if (self.stacked || short) && !switch {
             // Narrow: the name and what it does, then the control under
             // them across the whole width.
@@ -757,18 +766,17 @@ impl Settings {
         } else {
             self.side_by_side(ui, entry, width, &mut edit, cx);
         }
-        ui.add_space(theme.space(Space::P4));
-        let line = ui.available_rect_before_wrap();
-        ui.painter()
-            .hline(line.x_range(), line.top(), theme.hairline());
         ui.add_space(theme.space(Space::P8));
         if let Some(edit) = edit {
             self.apply(cx, edit);
         }
     }
 
-    /// A row with the name and what it does at the left and the control at
-    /// the right.
+    /// One row: the name (and the line under it, when it says more than
+    /// the name) at the left, its first line on the control's baseline;
+    /// the control right aligned in a column [`CONTROL_COLUMN`] wide; the
+    /// reset button, when the setting differs from how Sue ships it, just
+    /// left of that column.
     fn side_by_side(
         &mut self,
         ui: &mut Ui,
@@ -779,34 +787,71 @@ impl Settings {
     ) {
         let theme = cx.theme.clone();
         let density = Density::of(ui);
-        let gap = theme.space(Space::P12);
-        let label_width = if self.stacked {
-            (width - density.icon_button() * 2.0).max(density.control_height() * 3.0)
-        } else {
-            (width * 0.5).max(theme.space(Space::P48) * 4.0)
-        };
-        // The control takes the rest of the row, less the reset button,
-        // and no more than a comfortable field.
-        self.field = (width - label_width - gap - density.icon_button()).clamp(
-            density.control_height() * 3.0,
-            density.control_height() * 10.0,
+        let line = density.row();
+        let column = CONTROL_COLUMN.min(width * 0.6).floor();
+        let reset_side = density.icon_button();
+        let gap = theme.space(Space::P8);
+        let label_width = (width - column - reset_side - gap * 2.0).max(0.0);
+        self.field = column;
+        let top = ui.cursor().top();
+        let left = ui.cursor().left();
+        let painter = ui.painter().clone();
+        let name = painter.layout(
+            label_of(entry),
+            theme.text_font(TextRole::Body),
+            theme.text,
+            label_width,
         );
-        ui.horizontal(|ui| {
-            ui.set_width(width);
-            ui.vertical(|ui| {
-                ui.set_width(label_width);
-                words(ui, &label_of(entry), TextRole::Body, false, &theme);
-                if let Some(description) = description_of(entry) {
-                    words(ui, &description, TextRole::Caption, true, &theme);
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                *edit = self.control(ui, entry, cx);
-                if let Some(reset) = Self::reset_button(ui, entry, cx) {
-                    *edit = Some(reset);
-                }
-            });
+        let name_top = ui::cap_centered_top(top + line / 2.0, TextRole::Body.size());
+        let mut text_bottom = top + line;
+        let description = description_of(entry).map(|text| {
+            painter.layout(
+                text,
+                theme.text_font(TextRole::Caption),
+                theme.text_muted(),
+                label_width,
+            )
         });
+        let name_height = name.size().y;
+        painter.galley(egui::pos2(left, name_top), name, theme.text);
+        if let Some(description) = description {
+            let at = egui::pos2(left, name_top + name_height);
+            text_bottom = text_bottom.max(at.y + description.size().y + theme.space(Space::P4));
+            painter.galley(at, description, theme.text_muted());
+        }
+        // The control: right aligned in its column, centered on the
+        // first line. The reset button stands just left of the column.
+        let right = left + width;
+        let control_rect = egui::Rect::from_min_max(
+            egui::pos2(right - column, top),
+            egui::pos2(right, top + line),
+        );
+        let mut control = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(control_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        *edit = self.control(&mut control, entry, cx);
+        let reset_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                control_rect.left() - gap - reset_side,
+                top + (line - reset_side) / 2.0,
+            ),
+            egui::Vec2::splat(reset_side),
+        );
+        let mut reset = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(reset_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        if let Some(back) = Self::reset_button(&mut reset, entry, cx) {
+            *edit = Some(back);
+        }
+        let bottom = text_bottom.max(control.min_rect().bottom());
+        ui.allocate_rect(
+            egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom)),
+            Sense::hover(),
+        );
     }
 
     fn item(&mut self, ui: &mut Ui, item: &SettingsItem, needle: &str, cx: &mut AppletContext<'_>) {
@@ -1058,27 +1103,42 @@ impl Settings {
         } else {
             (full.width() * 0.3).clamp(theme.space(Space::P48) * 4.5, theme.space(Space::P48) * 7.5)
         };
+        // The sidebar: the filter, then the pages, one row of the
+        // density's height each, the chosen one filled; a hairline
+        // between it and the page.
         let sidebar = egui::Rect::from_min_size(full.min, vec2(width, full.height()));
         let pane = egui::Rect::from_min_max(egui::pos2(sidebar.right(), full.top()), full.max);
         ui.painter()
             .rect_filled(sidebar, egui::CornerRadius::ZERO, theme.surface(1));
-        ui.painter()
-            .vline(sidebar.right(), full.y_range(), theme.hairline());
+        ui.painter().vline(
+            ui::snap_line(sidebar.right()),
+            full.y_range(),
+            theme.hairline(),
+        );
 
-        let mut side =
-            ui.new_child(egui::UiBuilder::new().max_rect(sidebar.shrink(theme.space(Space::P8))));
-        side.spacing_mut().item_spacing.y = theme.space(Space::P2);
+        let pad = theme.space(Space::P8);
+        let mut side = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+            sidebar.min + vec2(pad, pad),
+            egui::pos2(sidebar.right() - pad, sidebar.bottom()),
+        )));
+        self.filter_box(&mut side, theme);
+        side.add_space(pad);
+        side.spacing_mut().item_spacing.y = 0.0;
         let chosen = self.filter.trim().is_empty().then_some(self.page);
         ScrollView::vertical("sue-settings-pages").show(&mut side, theme, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if let Some(index) = page_list(ui, pages, chosen, false, theme) {
                 self.page = index;
                 self.filter.clear();
             }
         });
 
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(margin)));
-        self.filter_box(&mut right, theme);
-        right.add_space(theme.space(Space::P8));
+        let pad = Density::of(ui).padding();
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
+            pane.min + vec2(pad, pad),
+            egui::pos2(pane.right() - pad, pane.bottom()),
+        )));
+        let _ = margin;
         self.page_ui(&mut right, pages, cx);
     }
 }
@@ -1203,7 +1263,10 @@ impl Settings {
     }
 
     /// The open page's title and its groups of settings, or every page's
-    /// settings that match the filter.
+    /// settings that match the filter. The title row holds the page's
+    /// name in Heading and, at its right, Reset This Page (and on the
+    /// Advanced page Reset All Settings). Each group starts with its
+    /// name in Title; a hairline parts one group from the next.
     fn page_ui(&mut self, ui: &mut Ui, pages: &[SettingsPage], cx: &mut AppletContext<'_>) {
         let theme = cx.theme.clone();
         let needle = self.filter.trim().to_lowercase();
@@ -1214,8 +1277,35 @@ impl Settings {
         } else {
             tr!("results-for", filter = self.filter.trim())
         };
-        words(ui, &title, TextRole::Heading, false, &theme);
+        let density = Density::of(ui);
+        let row = density.row();
+        let width = ui.available_width();
+        let (header, _) = ui.allocate_exact_size(vec2(width, row), Sense::hover());
+        let heading =
+            ui.painter()
+                .layout_no_wrap(title, theme.text_font(TextRole::Heading), theme.text);
+        ui.painter().galley(
+            egui::pos2(
+                header.left(),
+                ui::cap_centered_top(header.center().y, TextRole::Heading.size()),
+            ),
+            heading,
+            theme.text,
+        );
+        // Back to how Sue ships: this page, or (on Advanced) everything,
+        // asked twice.
+        if needle.is_empty()
+            && let Some(page) = pages.get(self.page)
+        {
+            let mut buttons = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(header)
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            self.reset_buttons(&mut buttons, page, cx);
+        }
         if let Some(error) = self.error.clone() {
+            ui.add_space(theme.space(Space::P8));
             ui.horizontal_wrapped(|ui| {
                 let side = theme.text_size(TextRole::Body);
                 let (mark, _) = ui.allocate_exact_size(egui::Vec2::splat(side), Sense::hover());
@@ -1224,15 +1314,10 @@ impl Settings {
             });
         }
         if let Some(notice) = self.notice.clone() {
+            ui.add_space(theme.space(Space::P8));
             words(ui, &notice, TextRole::Body, false, &theme);
         }
-        // Back to how Sue ships: this page, or everything (asked twice).
-        if needle.is_empty()
-            && let Some(page) = pages.get(self.page)
-        {
-            self.reset_buttons(ui, page, cx);
-        }
-        ui.add_space(theme.space(Space::P4));
+        ui.add_space(theme.space(Space::P16));
         let shown: Vec<&SettingsPage> = if needle.is_empty() {
             pages.get(self.page).into_iter().collect()
         } else {
@@ -1242,7 +1327,9 @@ impl Settings {
         ScrollView::vertical(salt).show(ui, &theme, |ui| {
             // A gutter at the right for the scroll bar, which lies over
             // what it scrolls.
-            ui.set_max_width(ui.available_width() - theme.space(Space::P8));
+            ui.set_max_width(ui.available_width() - theme.space(Space::P16));
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let mut first = true;
             for page in shown {
                 for group in &page.groups {
                     if !shows(group, cx.rice()) {
@@ -1256,25 +1343,56 @@ impl Settings {
                     if !visible {
                         continue;
                     }
-                    ui.add_space(theme.space(Space::P8));
+                    if !first {
+                        ui.add_space(theme.space(Space::P8));
+                        let (line, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), ui::hairline_width()),
+                            Sense::hover(),
+                        );
+                        ui.painter().hline(
+                            line.x_range(),
+                            ui::snap_line(line.center().y),
+                            theme.hairline(),
+                        );
+                        ui.add_space(theme.space(Space::P16));
+                    }
+                    first = false;
                     if group.advanced {
                         let key = format!("{}/{}", page.id, group.title);
                         if !self.fold(ui, &key, &group.title, needle.is_empty(), &theme) {
                             continue;
                         }
                     } else {
-                        ui::heading(ui, &group.title.to_uppercase(), &theme);
+                        let (title, _) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), TextRole::Title.line_height()),
+                            Sense::hover(),
+                        );
+                        let galley = ui.painter().layout_no_wrap(
+                            group.title.clone(),
+                            theme.text_font(TextRole::Title),
+                            theme.text,
+                        );
+                        ui.painter().galley(
+                            egui::pos2(
+                                title.left(),
+                                ui::cap_centered_top(title.center().y, TextRole::Title.size()),
+                            ),
+                            galley,
+                            theme.text,
+                        );
                     }
-                    ui.add_space(theme.space(Space::P4));
+                    ui.add_space(theme.space(Space::P8));
                     for item in &group.items {
                         self.item(ui, item, &needle, cx);
                     }
                 }
             }
+            ui.add_space(theme.space(Space::P16));
         });
     }
 
-    /// Reset This Page and Reset All Settings (asked twice).
+    /// Reset This Page, a quiet button, and on the Advanced page Reset
+    /// All Settings (asked twice), drawn right to left into `ui`.
     fn reset_buttons(&mut self, ui: &mut Ui, page: &SettingsPage, cx: &mut AppletContext<'_>) {
         let theme = cx.theme.clone();
         let on_page: Vec<RiceEntry> = page
@@ -1285,22 +1403,21 @@ impl Settings {
             .cloned()
             .collect();
         let page_changes = changed(&on_page, cx.rice());
-        let all_changes = changed(cx.rice().entries(), cx.rice());
         let mut reset = None;
-        ui.add_space(theme.space(Space::P4));
-        ui.horizontal_wrapped(|ui| {
-            let label = tr!("settings-reset-page");
-            let help = tr!("settings-reset-page-hint");
-            if ui::button("sue-settings-reset-page", &label)
-                .ghost()
-                .icon(Icon::Reset)
-                .enabled(!page_changes.is_empty())
-                .hint(&help)
-                .show(ui, &theme)
-                .clicked()
-            {
-                reset = Some(page_changes.clone());
-            }
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
+        let label = tr!("settings-reset-page");
+        let help = tr!("settings-reset-page-hint");
+        if ui::button("sue-settings-reset-page", &label)
+            .ghost()
+            .enabled(!page_changes.is_empty())
+            .hint(&help)
+            .show(ui, &theme)
+            .clicked()
+        {
+            reset = Some(page_changes.clone());
+        }
+        if page.id == ADVANCED_PAGE {
+            let all_changes = changed(cx.rice().entries(), cx.rice());
             let label = if self.confirm_reset {
                 tr!("settings-reset-all-confirm")
             } else {
@@ -1323,7 +1440,9 @@ impl Settings {
                     self.confirm_reset = true;
                 }
             }
-        });
+        } else {
+            self.confirm_reset = false;
+        }
         if let Some(reset) = reset {
             self.reset(cx, reset);
         }
@@ -1527,6 +1646,14 @@ mod tests {
         ("rice", "keys-open_settings"),
         ("rice", "keys-open_file"),
         ("rice", "keys-redo_alt"),
+        // Lines under a setting that said its name again read empty, and
+        // Settings shows none (0.0.9).
+        ("rice", "io-jpeg_quality"),
+        ("rice", "audio-volume"),
+        ("rice", "keys-save"),
+        ("rice", "keys-quit"),
+        ("rice", "keys-undo"),
+        ("rice", "keys-redo"),
         // The Hub became Sue START, and the window title says Sue (0.0.9).
         ("wm", "hub"),
         ("wm", "sue-hub-every-studio-tool-files"),
