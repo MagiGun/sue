@@ -50,7 +50,6 @@ is-not-available = { $command } is not available
 nothing-to-redo = Nothing to redo
 nothing-to-undo = Nothing to undo
 undo-failed = Undo failed: { $error }
-}
 
 ## Windows, dialogs and widgets
 
@@ -460,4 +459,3 @@ start-not-saved = Not saved, kept { $ago }
 start-remove = Remove from the list
 start-copy-path = Copy Path
 start-recover = Recover
-start-discard = Discard

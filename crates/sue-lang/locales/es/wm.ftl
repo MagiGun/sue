@@ -44,7 +44,6 @@ is-not-available = { $command } no está disponible
 nothing-to-redo = Nada que rehacer
 nothing-to-undo = Nada que deshacer
 undo-failed = No se pudo deshacer: { $error }
-}
 
 ## Ventanas, diálogos y controles
 

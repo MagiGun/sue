@@ -63,7 +63,6 @@ really-discard = Conferma eliminazione
 kept-newer-than = Mantenuto { $value }, più recente di { $value2 }
 kept-never-saved = Mantenuto { $value }, mai salvato
 that-is-gone = L'elemento è stato rimosso
-}
 curve-pen-pressure = Pressione penna
 curve-output = Uscita
 color-wheel-show-triangle = Mostra il triangolo HLS

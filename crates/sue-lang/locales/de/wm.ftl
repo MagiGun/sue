@@ -41,7 +41,6 @@ is-not-available = { $command } ist nicht verfügbar
 nothing-to-redo = Nichts zu wiederholen
 nothing-to-undo = Nichts rückgängig zu machen
 undo-failed = Rückgängig fehlgeschlagen: { $error }
-}
 
 ## Fenster und Widgets
 close-esc = Schließen (Esc)

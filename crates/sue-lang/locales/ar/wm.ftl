@@ -75,7 +75,6 @@ really-discard = تأكيد التجاهل
 kept-newer-than = تم الاحتفاظ بـ { $value }، أحدث من { $value2 }
 kept-never-saved = تم الاحتفاظ بـ { $value }، لم يتم حفظه من قبل
 that-is-gone = تم حذفه
-}
 curve-pen-pressure = ضغط القلم
 curve-output = المخرج
 color-wheel-show-triangle = إظهار مثلث HLS

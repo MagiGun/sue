@@ -63,7 +63,6 @@ really-discard = Confirmar Descarte
 kept-newer-than = Mantido { $value }, mais recente que { $value2 }
 kept-never-saved = Mantido { $value }, nunca salvo
 that-is-gone = O item foi removido
-}
 curve-pen-pressure = Pressão da caneta
 curve-output = Saída
 color-wheel-show-triangle = Mostrar o triângulo HLS
