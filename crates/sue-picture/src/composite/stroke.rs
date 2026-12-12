@@ -44,6 +44,10 @@ impl LiveStroke for BrushLive {
     fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4] {
         self.view.over(x, y, under)
     }
+
+    fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
+        Some(&self.view)
+    }
 }
 
 /// Has the compositor split its work over the brush worker's pool
@@ -343,6 +347,9 @@ impl Compositor {
         visible: [u32; 4],
         step: u32,
     ) {
+        if self.parked_with(rects) {
+            return;
+        }
         if self.size == [0, 0] {
             self.sync(arena);
             return;
@@ -542,7 +549,7 @@ impl Compositor {
     /// first) to full detail. Returns `true` while some still wait, so the
     /// caller draws another frame.
     pub fn refine(&mut self, arena: &Arena, visible: [u32; 4], tiles: usize) -> bool {
-        if self.pending.is_empty() {
+        if self.parked || self.pending.is_empty() {
             return false;
         }
         let tile_rect = |(tx, ty): (u32, u32)| {
@@ -591,6 +598,9 @@ impl Compositor {
     /// although its pen moved too little to paint): no recomposite for
     /// that. Any other change is left for [`Self::sync`].
     pub fn accept(&mut self, arena: &Arena, painted: EntityId) {
+        if self.parked {
+            return;
+        }
         let signature = self.signature(arena);
         let mask = crate::doc::mask_of(arena, painted);
         let only = signature.len() == self.seen.len()
@@ -611,6 +621,9 @@ impl Compositor {
     /// Recomposites the rectangle `[x0, y0, x1, y1]` after an edit made in
     /// place, and takes the edit as seen.
     pub fn refresh(&mut self, arena: &Arena, rect: [u32; 4]) {
+        if self.parked_with(&[rect]) {
+            return;
+        }
         if self.size == [0, 0] {
             self.sync(arena);
             return;
@@ -646,6 +659,9 @@ impl Compositor {
     /// the stacks under and over it are kept for the next refresh (see
     /// [`Focus`]).
     pub fn refresh_rects(&mut self, arena: &Arena, rects: &[[u32; 4]], painted: Option<EntityId>) {
+        if self.parked_with(rects) {
+            return;
+        }
         if self.size == [0, 0] {
             self.sync(arena);
             return;

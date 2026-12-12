@@ -31,7 +31,7 @@ pub use preview::{preview, signature, thumbnail};
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;
-pub use view::{FrameView, Skin, flatten_view, render_view};
+pub use view::{FrameView, Skin, flatten_view, render_view, shown_pixel};
 
 use sue_core::{Arena, EntityId, RasterTile2D};
 use sue_model::picture;
@@ -129,6 +129,12 @@ pub trait LiveStroke: Send + Sync + std::fmt::Debug {
     /// The layer's straight RGBA (0 to 1) at layer pixel `(x, y)` with the
     /// stroke on it, where `under` is the layer's own pixel there.
     fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4];
+
+    /// The brush worker's view of it, for a compositor on the GPU that
+    /// reads its tiles; `None` for a stroke only [`Self::over`] can show.
+    fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
+        None
+    }
 }
 
 /// Composites the rectangle `[x0, y0, x1, y1]` of `picture` as straight
@@ -204,6 +210,11 @@ pub struct Compositor {
     /// How many waiting tiles are composited at once whatever time a
     /// frame is given.
     small_change: usize,
+    /// Another compositor (the GPU's) shows the picture for now: nothing
+    /// is composited here until [`Self::unpark`] (see [`Self::park`]).
+    parked: bool,
+    /// The rectangles callers said changed while parked.
+    parked_changes: Vec<[u32; 4]>,
 }
 
 /// What each 64 pixel tile of the picture showed, as a number a tile
@@ -255,7 +266,55 @@ impl Compositor {
             content: version,
             rate: 0.0,
             small_change: tiles::SMALL_CHANGE,
+            parked: false,
+            parked_changes: Vec::new(),
         }
+    }
+
+    /// Hands the screen to another compositor (the GPU's) for now:
+    /// [`Self::sync`], the refreshes and refinements do nothing, a stroke
+    /// set with [`Self::set_live`] is only kept, and the rectangles the
+    /// refreshes are given are kept for [`Self::take_parked_changes`].
+    /// The screen image goes stale; the eyedropper and the like read
+    /// pixels with [`shown_pixel`] instead.
+    pub fn park(&mut self) {
+        self.parked = true;
+        self.focus = None;
+    }
+
+    /// Takes the screen back: the next [`Self::sync`] composites every
+    /// tile again (from the tiles kept where it can).
+    pub fn unpark(&mut self) {
+        if !self.parked {
+            return;
+        }
+        self.parked = false;
+        self.parked_changes.clear();
+        self.seen.clear();
+        self.looks = None;
+        self.focus = None;
+        self.pending.clear();
+        self.rough.clear();
+    }
+
+    /// Whether another compositor shows the picture (see [`Self::park`]).
+    #[must_use]
+    pub fn is_parked(&self) -> bool {
+        self.parked
+    }
+
+    /// The rectangles callers said changed since the last call, while
+    /// parked.
+    pub fn take_parked_changes(&mut self) -> Vec<[u32; 4]> {
+        std::mem::take(&mut self.parked_changes)
+    }
+
+    /// Notes `rects` as changed while parked; `true` when parked.
+    fn parked_with(&mut self, rects: &[[u32; 4]]) -> bool {
+        if self.parked {
+            self.parked_changes.extend_from_slice(rects);
+        }
+        self.parked
     }
 
     /// Whether the screen image could not be made for want of memory
@@ -280,6 +339,9 @@ impl Compositor {
             .or(self.live.as_ref())
             .map(|stroke| stroke.layer());
         self.live = live;
+        if self.parked_with(&rects) {
+            return;
+        }
         if !rects.is_empty() && self.size != [0, 0] {
             self.refresh_rects(arena, &rects, painted);
         }
@@ -381,7 +443,50 @@ impl Compositor {
     /// tiles that show something else, all of them at once. Returns
     /// `true` if the image changed.
     pub fn sync(&mut self, arena: &Arena) -> bool {
+        if self.parked {
+            return self.follow_parked(arena);
+        }
         self.follow(arena, None)
+    }
+
+    /// Parked, keeps the size and the version in step with the arena
+    /// without compositing: the version still changes with what the
+    /// picture shows (the tabs' modified dot follows it), and the screen
+    /// image keeps the picture's size (blank, as nobody shows it).
+    fn follow_parked(&mut self, arena: &Arena) -> bool {
+        let Some(size) = arena
+            .get_by_id(self.picture)
+            .ok()
+            .and_then(sue_model::picture::size)
+        else {
+            return false;
+        };
+        let seen = self.signature(arena);
+        if size == self.size && seen == self.seen && !self.view_changed {
+            return false;
+        }
+        if size != self.size {
+            let len = size[0] as usize * size[1] as usize * 4;
+            let mut display: Vec<u8> = Vec::new();
+            if display.try_reserve_exact(len).is_err() {
+                self.size = [0, 0];
+                self.display = Vec::new();
+                self.starved = true;
+                return false;
+            }
+            display.resize(len, 0);
+            self.display = display;
+            self.size = size;
+            self.occupancy.clear();
+            self.tiles.clear();
+        }
+        self.seen = seen;
+        self.view_changed = false;
+        self.version = next_version();
+        self.content = self.version;
+        self.forgotten = self.version;
+        self.changes.clear();
+        true
     }
 }
 

@@ -872,6 +872,9 @@ impl Compositor {
         step: u32,
         budget: Duration,
     ) -> bool {
+        if self.parked {
+            return false;
+        }
         self.follow(
             arena,
             Some(Frame {

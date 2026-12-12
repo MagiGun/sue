@@ -100,6 +100,10 @@ pub use studio::{
 use sue_core::EntityId;
 use sue_wm::{AppletContext, ArenaEdit};
 
+/// The setting that composites the canvas on the graphics card (`auto`,
+/// `on` or `off`).
+pub const GPU_COMPOSITING: &str = "display.gpu_compositing";
+
 use crate::brush::Tip;
 use crate::doc::NewPicture;
 

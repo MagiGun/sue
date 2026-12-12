@@ -25,6 +25,7 @@ pub(crate) use window::Chrome;
 
 pub(crate) mod engine;
 mod fill;
+pub(crate) mod gpu;
 mod input;
 mod lay;
 pub(crate) mod lines;

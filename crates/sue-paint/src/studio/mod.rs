@@ -122,6 +122,9 @@ pub(crate) struct Doc {
     /// The window of its own this canvas shows in, by the number its
     /// view is named with (`None`: a tab of the canvas column).
     pub window: Option<u64>,
+    /// The number of its canvas on the graphics card (see
+    /// [`crate::canvas::gpu`]).
+    pub gpu_key: u64,
 }
 
 impl Doc {
@@ -144,6 +147,7 @@ impl Doc {
             last_selection: None,
             edges: None,
             window: None,
+            gpu_key: crate::canvas::gpu::next_key(),
         }
     }
 
@@ -562,6 +566,8 @@ pub struct SuePaint {
     /// Each picture's version when last saved or opened, for the tabs'
     /// modified dot.
     pub(crate) clean: HashMap<EntityId, u64>,
+    /// The canvases composited on the graphics card.
+    pub(crate) gpu: crate::canvas::gpu::GpuShows,
     /// Where in the undo history each picture was last saved or opened
     /// (File, Revert goes back there).
     pub(crate) saved_at: HashMap<EntityId, sue_core::NodeId>,
@@ -1208,6 +1214,7 @@ impl Default for SuePaint {
             color_ui: crate::colorsets::ColorUi::default(),
             nav_tab: 0,
             clean: HashMap::new(),
+            gpu: crate::canvas::gpu::GpuShows::default(),
             pending_export: None,
             shown: false,
             clock: (0.0, 1.0 / 60.0),
@@ -1330,7 +1337,7 @@ pub fn canvas_probed() -> Vec<Option<[u8; 4]>> {
 }
 
 /// Reads the points asked for off `compositor`, when any are.
-pub(crate) fn probe_with(compositor: &crate::composite::Compositor) {
+pub(crate) fn probe_with(doc: &Doc, arena: &sue_core::Arena) {
     CANVAS_PROBE.with(|probe| {
         let mut probe = probe.borrow_mut();
         if probe.0.is_empty() {
@@ -1339,7 +1346,7 @@ pub(crate) fn probe_with(compositor: &crate::composite::Compositor) {
         let seen = probe
             .0
             .iter()
-            .map(|[x, y]| compositor.pixel(*x, *y))
+            .map(|[x, y]| doc.screen_pixel(arena, *x, *y))
             .collect();
         probe.1 = seen;
     });

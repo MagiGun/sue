@@ -274,7 +274,25 @@ impl StrokeBuffer {
         let (width, height) = (raster.width() as i32, raster.height() as i32);
         match raster.format() {
             PixelFormat::Rgba8 => {
-                let Some(bytes) = raster.bytes_mut() else {
+                // Only the tiles the stroke covers count as changed (a
+                // save and the compositors go by that), not the layer.
+                let mut cut = None;
+                for key in self.tiles.keys() {
+                    let [tx, ty] = key.origin();
+                    let x0 = (tx - origin[0]).max(0);
+                    let y0 = (ty - origin[1]).max(0);
+                    let x1 = (tx + TILE - origin[0]).min(width);
+                    let y1 = (ty + TILE - origin[1]).min(height);
+                    if x0 < x1 && y0 < y1 {
+                        let rect = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
+                        let _ = raster.bytes_mut_in(rect);
+                        cut.get_or_insert(rect);
+                    }
+                }
+                let Some(rect) = cut else {
+                    return Ok(Vec::new());
+                };
+                let Some(bytes) = raster.bytes_mut_in(rect) else {
                     return Err(MergeError::Format(PixelFormat::Rgba8));
                 };
                 Ok(self.merge_samples(bytes, width, height, origin, ink))

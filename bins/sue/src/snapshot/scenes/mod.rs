@@ -11,6 +11,7 @@
 
 mod fit;
 mod gallery;
+mod gpu_compare;
 mod hub;
 mod icons;
 mod menus;
@@ -80,6 +81,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         open_paint(tour);
         tour.settle();
         return scanner::scenes(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=gpu` compares the canvas composited on the
+    // graphics card with the processor's, on the README's pictures.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gpu") {
+        return gpu_compare::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=bugs` runs the scenes of the bugs reported
     // against 0.0.8 alone (`bugs-comic`, `bugs-subtool` and `bugs-new`

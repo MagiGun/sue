@@ -36,6 +36,11 @@ display-gpu_preference = Graphics card
     .auto = Automatic
     .integrated = Integrated
     .discrete = Discrete
+display-gpu_compositing = GPU compositing
+    .description = Composite pictures on the graphics card; auto does on a discrete or Apple GPU with Vulkan, Direct3D 12 or Metal unless the device is low spec
+    .auto = Auto
+    .on = On
+    .off = Off
 
 ## [colors]
 
