@@ -10,54 +10,33 @@ use egui::{Modifiers, Pos2, Rect};
 use sue_wm::AppletContext;
 
 use super::Press;
-use crate::modifier_keys::{Action, HOLD, HeldTool, Input, Keys, Legacy, ModifierKeys};
+use crate::modifier_keys::{Action, HOLD, HeldTool, Input, Keys, ModifierKeys};
 use crate::select::Op;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{SubTool, Tool};
 
 impl SuePaint {
     /// The modifier keys as set now: the file's rows, read on first use,
-    /// over Sue's own, with the three old settings as Settings has them.
+    /// over Sue's own.
     pub(crate) fn modifier_map(&mut self, cx: &mut AppletContext<'_>) -> &ModifierKeys {
-        let legacy = Legacy::of(cx.rice());
         if self.modifier_keys.is_none() {
             let text = crate::colorsets::folder(cx).and_then(|folder| {
                 sue_platform::fs::read_to_string(folder.join(crate::modifier_keys::FILE)).ok()
             });
             let (map, unread) = text.map_or_else(
-                || (ModifierKeys::new(legacy), 0),
-                |text| ModifierKeys::parse(&text, legacy),
+                || (ModifierKeys::default(), 0),
+                |text| ModifierKeys::parse(&text),
             );
             if unread > 0 {
                 cx.notify(tr!("modifiers-lines-unread", count = unread));
             }
             self.modifier_keys = Some(map);
         }
-        let map = self.modifier_keys.get_or_insert_with(ModifierKeys::default);
-        map.set_legacy(legacy);
-        map
+        self.modifier_keys.get_or_insert_with(ModifierKeys::default)
     }
 
-    /// Keeps `map` as the modifier keys: its rows in the file, the three
-    /// rows the old settings can say in those settings.
-    pub(crate) fn keep_modifier_map(&mut self, mut map: ModifierKeys, cx: &mut AppletContext<'_>) {
-        map.fold_legacy();
-        for (key, value) in crate::modifier_keys::LEGACY_KEYS
-            .into_iter()
-            .zip(map.legacy().values())
-        {
-            if cx.rice().get_str(key) != Some(value)
-                && let Err(error) = cx.edit_rice(sue_rice::SetRiceValue::new(
-                    key,
-                    sue_rice::RiceValue::Text(value.to_owned()),
-                ))
-            {
-                cx.fail(tr!(
-                    "cannot-keep-the-modifier-keys",
-                    error = crate::why(&error)
-                ));
-            }
-        }
+    /// Keeps `map` as the modifier keys: its rows in the file.
+    pub(crate) fn keep_modifier_map(&mut self, map: ModifierKeys, cx: &mut AppletContext<'_>) {
         let written = crate::colorsets::folder(cx)
             .ok_or_else(|| tr!("sue-paint-has-no-data-folder"))
             .and_then(|folder| {

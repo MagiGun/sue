@@ -6,7 +6,7 @@
 //! class keeps the layer and leaves it out of the picture (Rule 3).
 
 use sue_core::txn::SpawnEntity;
-use sue_core::{Arena, Color, ColorSpace, Entity, EntityId, RasterTile2D, Relation, Value};
+use sue_core::{Arena, Color, Entity, EntityId, RasterTile2D, Relation, Value};
 
 use super::Edit;
 use super::layers::landed;
@@ -26,14 +26,8 @@ pub const GRADIENT_FROM_Y: &str = "gradient.from_y";
 pub const GRADIENT_TO_X: &str = "gradient.to_x";
 /// See [`GRADIENT_FROM_X`].
 pub const GRADIENT_TO_Y: &str = "gradient.to_y";
-/// The color where a gradient starts (`Color`, with its alpha).
-pub const GRADIENT_START: &str = "gradient.start";
-/// The color where a gradient ends (`Color`, with its alpha).
-pub const GRADIENT_END: &str = "gradient.end";
-/// Round from the start instead of straight across (`Bool`).
-pub const GRADIENT_RADIAL: &str = "gradient.radial";
 /// A gradient's stops and mixing curve, as a gradient set file writes a
-/// gradient (`String`, `docs/gradient-sets.md`); since 0.0.8.
+/// gradient (`String`, `docs/gradient-sets.md`).
 pub const GRADIENT_STOPS: &str = "gradient.stops";
 /// A gradient's shape, `linear`, `circle` or `ellipse` (`String`).
 pub const GRADIENT_SHAPE: &str = "gradient.shape";
@@ -72,8 +66,7 @@ pub struct Gradient {
 
 impl Gradient {
     /// A gradient of two colors (straight RGBA, 0 to 1) from the start
-    /// of `line` to its end, round from the start when `radial`: what
-    /// gradient layers held before stops.
+    /// of `line` to its end, round from the start when `radial`.
     #[must_use]
     pub fn two(line: [[f32; 2]; 2], colors: [[f32; 4]; 2], radial: bool) -> Self {
         let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -101,35 +94,18 @@ impl Gradient {
         }
     }
 
-    /// The gradient a gradient layer holds. A layer from before stops
-    /// (no [`GRADIENT_STOPS`]) runs from its start color to its end
-    /// color, straight or round.
+    /// The gradient a gradient layer holds.
     #[must_use]
     pub fn of(entity: &Entity) -> Self {
         let number = |key: &str| entity.property(key).and_then(Value::as_f64).unwrap_or(0.0) as f32;
-        let color = |key: &str, or: [f32; 4]| match entity.property(key) {
-            Some(Value::Color(color)) => {
-                let srgb = color.to_space(ColorSpace::Srgb);
-                [srgb.rgb[0], srgb.rgb[1], srgb.rgb[2], srgb.alpha]
-            }
-            _ => or,
-        };
         let line = [
             [number(GRADIENT_FROM_X), number(GRADIENT_FROM_Y)],
             [number(GRADIENT_TO_X), number(GRADIENT_TO_Y)],
         ];
-        let radial = entity
-            .property(GRADIENT_RADIAL)
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let mut gradient = Self::two(
+        let mut gradient = Self {
             line,
-            [
-                color(GRADIENT_START, [0.0, 0.0, 0.0, 1.0]),
-                color(GRADIENT_END, [1.0, 1.0, 1.0, 1.0]),
-            ],
-            radial,
-        );
+            look: crate::gradient::Look::default(),
+        };
         let text = |key: &str| entity.property(key).and_then(Value::as_str);
         let look = &mut gradient.look;
         if let Some(map) =
@@ -149,18 +125,10 @@ impl Gradient {
         gradient
     }
 
-    /// The properties a gradient layer keeps for `self`: the stops,
-    /// shape, edge and aspect, and for a Sue from before stops the first
-    /// and last colors and whether it is round.
+    /// The properties a gradient layer keeps for `self`: its line, stops,
+    /// shape, edge and aspect.
     #[must_use]
     pub fn properties(&self) -> Vec<(&'static str, Value)> {
-        let color = |[r, g, b, a]: [f32; 4]| {
-            Value::Color(Color {
-                rgb: [r, g, b],
-                alpha: a,
-                space: ColorSpace::Srgb,
-            })
-        };
         let [[x0, y0], [x1, y1]] = self.line;
         let look = &self.look;
         vec![
@@ -168,12 +136,6 @@ impl Gradient {
             (GRADIENT_FROM_Y, Value::from(f64::from(y0))),
             (GRADIENT_TO_X, Value::from(f64::from(x1))),
             (GRADIENT_TO_Y, Value::from(f64::from(y1))),
-            (GRADIENT_START, color(look.map.raw_at(0.0))),
-            (GRADIENT_END, color(look.map.raw_at(1.0))),
-            (
-                GRADIENT_RADIAL,
-                Value::from(look.shape != crate::gradient::Shape::Linear),
-            ),
             (GRADIENT_STOPS, Value::from(look.map.to_text())),
             (GRADIENT_SHAPE, Value::from(look.shape.id())),
             (GRADIENT_EDGE, Value::from(look.edge.id())),
@@ -420,12 +382,6 @@ mod tests {
         assert_eq!(row[2], [0, 255, 0, 255], "the middle stop");
         assert_eq!(row[4], [0, 0, 255, 255], "the end");
         assert_ne!(row[5], row[4], "Do not draw leaves what lies past the end");
-        // An older Sue reads its end colors and whether it is round.
-        let entity = arena.get_by_id(layer).unwrap();
-        assert_eq!(
-            entity.property(GRADIENT_RADIAL).and_then(Value::as_bool),
-            Some(false)
-        );
         // Changed: one undo step, undone to what it was, ids and all.
         let before = arena.get_by_id(layer).unwrap().clone();
         let mut round = gradient;
@@ -443,38 +399,6 @@ mod tests {
         assert_eq!(arena.get_by_id(layer).unwrap(), &before);
         history.redo(&mut arena).unwrap();
         assert_eq!(arena.get_by_id(layer).unwrap(), &after);
-    }
-
-    #[test]
-    fn a_gradient_layer_from_before_stops_reads_as_two_colors() {
-        // Written as 0.0.8 before P4 wrote stops: start, end, round.
-        let old = Entity::empty("Old", GRADIENT_LAYER)
-            .with_property(GRADIENT_FROM_X, 0.0)
-            .with_property(GRADIENT_TO_X, 10.0)
-            .with_property(
-                GRADIENT_START,
-                Color {
-                    rgb: [1.0, 0.0, 0.0],
-                    alpha: 1.0,
-                    space: ColorSpace::Srgb,
-                },
-            )
-            .with_property(
-                GRADIENT_END,
-                Color {
-                    rgb: [0.0, 0.0, 1.0],
-                    alpha: 0.0,
-                    space: ColorSpace::Srgb,
-                },
-            )
-            .with_property(GRADIENT_RADIAL, true);
-        let gradient = Gradient::of(&old);
-        assert_eq!(gradient.look.shape, crate::gradient::Shape::Circle);
-        assert_eq!(gradient.look.edge, crate::gradient::Edge::Extend);
-        let stops = gradient.look.map.stops();
-        assert_eq!(stops.len(), 2);
-        assert_eq!((stops[0].rgb, stops[0].alpha), ([255, 0, 0], 255));
-        assert_eq!((stops[1].rgb, stops[1].alpha), ([0, 0, 255], 0));
     }
 
     #[test]

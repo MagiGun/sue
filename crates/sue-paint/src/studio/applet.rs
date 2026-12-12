@@ -217,16 +217,6 @@ impl SueApplet for SuePaint {
             )
             .labeled("Ask before deleting layer folders"),
         ]);
-        for (key, name, choices) in crate::dialogs::MODIFIERS {
-            declarations.push(RiceDeclaration::new(
-                key,
-                RiceParameter::EnumChoice {
-                    value: choices[0].to_owned(),
-                    options: choices.iter().map(|choice| (*choice).to_owned()).collect(),
-                },
-                tr!("what-does-canvas-file-modifier-key", name = name),
-            ));
-        }
         declarations.extend(crate::studio_mode::CUSTOM_DEFAULTS.iter().enumerate().map(
             |(index, command)| {
                 RiceDeclaration::new(

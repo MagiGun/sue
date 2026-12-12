@@ -72,6 +72,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The Alt, Space and Ctrl+Shift click settings of Sue Paint: Modifier
+  Key Settings (and its file) is the one place those keys are set.
+- Gradient layers no longer write the start and end colors and the
+  round switch that only an older Sue read, and gradient maps and Level
+  Correction always write their full text.
 - Sue Paint's Width, Height and Resolution settings for new canvases:
   the New dialog remembers the last canvas instead.
 - The Hub's Home, Files and Materials pages, its studio cards and pins,

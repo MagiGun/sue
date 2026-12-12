@@ -12,10 +12,8 @@
 //! Only the rows a person changed are kept, in the file
 //! `modifier_keys.txt` of Sue Paint's data folder, one row a line; the
 //! format is described in `docs/paint-modifier-keys.md`, so a file can
-//! be shared and installed by hand. Three rows were settings of their
-//! own before (`sue_paint.alt_tool`, `sue_paint.space_tool` and
-//! `sue_paint.ctrl_shift`); they still decide those rows of General
-//! until the file says otherwise, so an old setting keeps working.
+//! be shared and installed by hand. The file is the one place they are
+//! kept: no setting says any of them.
 
 use std::collections::BTreeMap;
 
@@ -340,70 +338,6 @@ const ALT_PICKS: [Tool; 7] = [
     Tool::Gradient,
 ];
 
-/// What the three settings that came before this file say (rule 4: an
-/// old setting still counts).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Legacy {
-    /// `sue_paint.alt_tool`: the tool a held Alt borrows (`None`: Alt is
-    /// the tool's own).
-    pub(crate) alt: Option<Tool>,
-    /// `sue_paint.space_tool` is `hand`.
-    pub(crate) space: bool,
-    /// `sue_paint.ctrl_shift` is `pick_layer`.
-    pub(crate) ctrl_shift: bool,
-}
-
-impl Default for Legacy {
-    fn default() -> Self {
-        Self {
-            alt: Some(Tool::Eyedropper),
-            space: true,
-            ctrl_shift: true,
-        }
-    }
-}
-
-impl Legacy {
-    /// The three settings as the rice holds them.
-    pub(crate) fn of(rice: &sue_rice::RiceSchema) -> Self {
-        let text = |key: &str, default: &'static str| rice.get_str(key).unwrap_or(default);
-        Self {
-            alt: match text("sue_paint.alt_tool", "eyedropper") {
-                "eraser" => Some(Tool::Eraser),
-                "none" => None,
-                _ => Some(Tool::Eyedropper),
-            },
-            space: text("sue_paint.space_tool", "hand") != "none",
-            ctrl_shift: text("sue_paint.ctrl_shift", "pick_layer") != "none",
-        }
-    }
-
-    /// The three settings' values in the rice, in the order of
-    /// [`LEGACY_KEYS`].
-    pub(crate) fn values(self) -> [&'static str; 3] {
-        [
-            match self.alt {
-                Some(Tool::Eraser) => "eraser",
-                Some(_) => "eyedropper",
-                None => "none",
-            },
-            if self.space { "hand" } else { "none" },
-            if self.ctrl_shift {
-                "pick_layer"
-            } else {
-                "none"
-            },
-        ]
-    }
-}
-
-/// The rice keys of [`Legacy`].
-pub(crate) const LEGACY_KEYS: [&str; 3] = [
-    "sue_paint.alt_tool",
-    "sue_paint.space_tool",
-    "sue_paint.ctrl_shift",
-];
-
 /// A row: General's (`None`) or a tool's, its input and its keys.
 pub(crate) type Row = (Option<Tool>, Input, Keys);
 
@@ -411,29 +345,9 @@ pub(crate) type Row = (Option<Tool>, Input, Keys);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ModifierKeys {
     rows: BTreeMap<Row, Action>,
-    legacy: Legacy,
 }
 
 impl ModifierKeys {
-    /// Sue's own rows, with the three old settings as `legacy` says.
-    pub(crate) fn new(legacy: Legacy) -> Self {
-        Self {
-            rows: BTreeMap::new(),
-            legacy,
-        }
-    }
-
-    /// What the three old settings say.
-    pub(crate) fn legacy(&self) -> Legacy {
-        self.legacy
-    }
-
-    /// Follows the three old settings as they are now (Settings may have
-    /// changed them).
-    pub(crate) fn set_legacy(&mut self, legacy: Legacy) {
-        self.legacy = legacy;
-    }
-
     /// What `tool` does with `keys` held on `input`: its own row, else
     /// General's.
     pub(crate) fn action(&self, tool: Tool, input: Input, keys: Keys) -> Action {
@@ -465,90 +379,14 @@ impl ModifierKeys {
         }
     }
 
-    /// Every row of `scope` back to Sue's own (for General, also the
-    /// three old settings).
+    /// Every row of `scope` back to Sue's own.
     pub(crate) fn reset(&mut self, scope: Option<Tool>) {
         self.rows.retain(|(at, _, _), _| *at != scope);
-        if scope.is_none() {
-            self.legacy = Legacy::default();
-        }
     }
 
     /// `true` when a row of `scope` differs from Sue's own.
     pub(crate) fn changed(&self, scope: Option<Tool>) -> bool {
         self.rows.keys().any(|(at, _, _)| *at == scope)
-    }
-
-    /// Moves General's rows that the three old settings can say into
-    /// them, so Settings shows what the canvas does; the rest stay rows.
-    pub(crate) fn fold_legacy(&mut self) {
-        let alt = Keys {
-            alt: true,
-            ..Keys::NONE
-        };
-        let space = Keys {
-            space: true,
-            ..Keys::NONE
-        };
-        let ctrl_shift = Keys {
-            ctrl: true,
-            shift: true,
-            ..Keys::NONE
-        };
-        let take = |rows: &mut BTreeMap<Row, Action>, keys: Keys| {
-            rows.get(&(None, Input::Press, keys))
-                .copied()
-                .map(|action| (keys, action))
-        };
-        if let Some((keys, action)) = take(&mut self.rows, alt) {
-            let said = match action {
-                Action::Borrow {
-                    tool: tool @ (Tool::Eyedropper | Tool::Eraser),
-                    mode: None,
-                } => Some(Some(tool)),
-                Action::Own => Some(None),
-                _ => None,
-            };
-            if let Some(tool) = said {
-                self.legacy.alt = tool;
-                self.rows.remove(&(None, Input::Press, keys));
-            }
-        }
-        for (keys, hand_like, field) in [
-            (
-                space,
-                Action::Borrow {
-                    tool: Tool::Hand,
-                    mode: Some(0),
-                },
-                0,
-            ),
-            (
-                ctrl_shift,
-                Action::Borrow {
-                    tool: Tool::Operation,
-                    mode: Some(1),
-                },
-                1,
-            ),
-        ] {
-            let Some((_, action)) = take(&mut self.rows, keys) else {
-                continue;
-            };
-            let on = if action == hand_like {
-                true
-            } else if action == Action::Own {
-                false
-            } else {
-                continue;
-            };
-            if field == 0 {
-                self.legacy.space = on;
-            } else {
-                self.legacy.ctrl_shift = on;
-            }
-            self.rows.remove(&(None, Input::Press, keys));
-        }
     }
 
     /// Sue's own row: a tool's says "as in General" but where the tool
@@ -592,24 +430,13 @@ impl ModifierKeys {
                     borrow(Tool::Zoom, Some(1))
                 } else if keys.ctrl {
                     borrow(Tool::Zoom, Some(0))
-                } else if self.legacy.space {
+                } else {
                     borrow(Tool::Hand, Some(0))
-                } else {
-                    Action::Own
                 }
             }
-            Input::Press if keys.ctrl && keys.shift => {
-                if self.legacy.ctrl_shift {
-                    borrow(Tool::Operation, Some(1))
-                } else {
-                    Action::Own
-                }
-            }
+            Input::Press if keys.ctrl && keys.shift => borrow(Tool::Operation, Some(1)),
             Input::Press if keys.ctrl && keys.alt => Action::BrushSize,
-            Input::Press if keys.alt => self
-                .legacy
-                .alt
-                .map_or(Action::Own, |tool| borrow(tool, None)),
+            Input::Press if keys.alt => borrow(Tool::Eyedropper, None),
             Input::Press if keys.ctrl => borrow(Tool::Operation, Some(0)),
             Input::Press => Action::Own,
             Input::Wheel if keys.shift => Action::Rotate,
@@ -634,10 +461,10 @@ impl ModifierKeys {
         text
     }
 
-    /// The rows of a file over Sue's own (with `legacy` for the three old
-    /// settings), and how many lines could not be read.
-    pub(crate) fn parse(text: &str, legacy: Legacy) -> (Self, usize) {
-        let mut keys = Self::new(legacy);
+    /// The rows of a file over Sue's own, and how many lines could not be
+    /// read.
+    pub(crate) fn parse(text: &str) -> (Self, usize) {
+        let mut keys = Self::default();
         let mut unread = 0;
         for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
@@ -845,7 +672,7 @@ mod tests {
         assert!(text.contains("fill press alt = own\n"), "{text}");
         assert!(text.contains("general wheel none = scroll\n"), "{text}");
         assert!(text.contains("general right none = nothing\n"), "{text}");
-        let (back, unread) = ModifierKeys::parse(&text, Legacy::default());
+        let (back, unread) = ModifierKeys::parse(&text);
         assert_eq!(unread, 0);
         assert_eq!(back, map);
     }
@@ -863,7 +690,7 @@ mod tests {
                     # a comment\n\
                     \n\
                     pen press shift = borrow eraser\n";
-        let (map, unread) = ModifierKeys::parse(text, Legacy::default());
+        let (map, unread) = ModifierKeys::parse(text);
         assert_eq!(unread, 7, "{map:?}");
         assert_eq!(
             map.action(Tool::Pen, Input::Press, keys(false, true, false, false)),
@@ -875,29 +702,30 @@ mod tests {
     }
 
     #[test]
-    fn the_three_old_settings_still_decide_their_rows() {
-        let legacy = Legacy {
-            alt: Some(Tool::Eraser),
-            space: false,
-            ctrl_shift: false,
-        };
-        let map = ModifierKeys::new(legacy);
+    fn alt_space_and_ctrl_shift_borrow_clip_studios_tools_until_changed() {
+        let map = ModifierKeys::default();
         assert_eq!(
             map.action(Tool::Pen, Input::Press, keys(false, false, true, false)),
             Action::Borrow {
-                tool: Tool::Eraser,
+                tool: Tool::Eyedropper,
                 mode: None
             }
         );
         assert_eq!(
             map.action(Tool::Pen, Input::Press, keys(false, false, false, true)),
-            Action::Own
+            Action::Borrow {
+                tool: Tool::Hand,
+                mode: Some(0)
+            }
         );
         assert_eq!(
             map.action(Tool::Pen, Input::Press, keys(true, true, false, false)),
-            Action::Own
+            Action::Borrow {
+                tool: Tool::Operation,
+                mode: Some(1)
+            }
         );
-        // The rows they can say go back into them.
+        // Changed, they are rows of the file like any other.
         let mut map = ModifierKeys::default();
         map.set(
             None,
@@ -905,31 +733,11 @@ mod tests {
             keys(false, false, true, false),
             Action::Own,
         );
-        map.set(
-            None,
-            Input::Press,
-            keys(false, false, false, true),
-            Action::Own,
-        );
-        map.set(
-            None,
-            Input::Press,
-            keys(true, false, false, false),
-            Action::BrushSize,
-        );
-        map.fold_legacy();
         assert_eq!(
-            map.legacy().values(),
-            ["none", "none", "pick_layer"],
-            "{map:?}"
+            map.action(Tool::Pen, Input::Press, keys(false, false, true, false)),
+            Action::Own
         );
-        assert!(map.changed(None), "Ctrl's row stays a row");
-        assert_eq!(
-            map.to_text().lines().count(),
-            2,
-            "only Ctrl's row is in the file: {}",
-            map.to_text()
-        );
+        assert_eq!(map.to_text().lines().count(), 2, "{}", map.to_text());
     }
 
     #[test]

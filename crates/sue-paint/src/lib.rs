@@ -295,11 +295,6 @@ mod language_tests {
                 .map(|profile| profile.0.to_owned()),
         );
         names.extend(crate::dialogs::SIZES.iter().map(|size| size.0.to_owned()));
-        names.extend(
-            crate::dialogs::MODIFIERS
-                .iter()
-                .map(|modifier| modifier.1.to_owned()),
-        );
         for (what, how) in crate::dialogs::GESTURES {
             names.push(what.to_owned());
             names.push(how.to_owned());

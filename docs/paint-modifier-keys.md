@@ -82,11 +82,8 @@ Without a file Sue Paint does what Clip Studio Paint does:
 The wheel zooms, and turns the view with Shift. A right-click picks the
 color shown, and the middle button scrolls.
 
-Three of these rows were settings of their own before Sue 0.0.8:
-`sue_paint.alt_tool`, `sue_paint.space_tool` and `sue_paint.ctrl_shift`.
-They still decide General's rows for Alt, Space and Ctrl+Shift, and the
-dialog keeps those three rows there (so Settings shows them) rather than
-in the file. A row for them in the file wins over the setting.
+The file is the one place these rows are kept; no setting says any of
+them.
 
 ## A tool key held down
 

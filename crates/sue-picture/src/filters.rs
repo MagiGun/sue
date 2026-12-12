@@ -1041,17 +1041,7 @@ impl Filter {
             Self::Posterize { levels } => format!("posterize:{levels}"),
             Self::Binarize { threshold } => format!("binarize:{threshold}"),
             Self::GradientMap { from, to } => format!("gradient:{},{}", hex(from), hex(to)),
-            // The two-color form keeps the old text, so older Sue reads it.
-            Self::Gradient { map } if map.is_two() => {
-                let stops = map.stops();
-                format!("gradient:{},{}", hex(stops[0].rgb), hex(stops[1].rgb))
-            }
             Self::Gradient { map } => format!("gradient:{}", map.to_text()),
-            // Only RGB changed: the old text, which older Sue reads.
-            Self::ChannelLevels { sets, .. } if sets[1..].iter().all(|set| *set == LEVELS_SAME) => {
-                let [black, white, gamma, out_black, out_white] = sets[0];
-                format!("levels:{black},{white},{gamma},{out_black},{out_white}")
-            }
             Self::ChannelLevels { sets, .. } => {
                 let sets: Vec<String> = sets
                     .iter()
@@ -2442,18 +2432,17 @@ mod tests {
     }
 
     #[test]
-    fn level_correction_has_its_channels_and_old_text_still_reads() {
+    fn level_correction_has_its_channels() {
         let old = Filter::from_text("levels:0.1,0.9,1.2,0,1").unwrap();
         let upgraded = old.upgraded();
         let Filter::ChannelLevels { sets, .. } = upgraded else {
             panic!("{upgraded:?}");
         };
         assert_eq!(sets[0], [0.1, 0.9, 1.2, 0.0, 1.0]);
-        // Only RGB changed: the old text, which older Sue reads.
-        assert_eq!(
-            upgraded.to_text().as_deref(),
-            Some("levels:0.1,0.9,1.2,0,1")
-        );
+        // Only RGB changed: written with every channel, read back.
+        let text = upgraded.to_text().unwrap();
+        assert!(text.contains('|'), "{text}");
+        assert_eq!(Filter::from_text(&text), Some(upgraded));
         // Red alone pulled down: the grown text, read back.
         let mut red = [super::LEVELS_SAME; 4];
         red[1] = [0.0, 1.0, 1.0, 0.0, 0.5];
@@ -2483,7 +2472,9 @@ mod tests {
         let old = Filter::from_text("gradient:102030,f0e0d0")
             .unwrap()
             .upgraded();
-        assert_eq!(old.to_text().as_deref(), Some("gradient:102030,f0e0d0"));
+        // Written with its stops, read back the same.
+        let text = old.to_text().unwrap();
+        assert_eq!(Filter::from_text(&text), Some(old), "{text}");
         let mut map = GradientMap::of(&[
             Stop::new(0.0, [0, 0, 255]),
             Stop::new(0.5, [255, 0, 0]),
