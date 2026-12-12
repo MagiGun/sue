@@ -1646,6 +1646,11 @@ impl SuePaint {
     /// the pen last was. A stroke that has lifted and is still being laid
     /// is waited for here, and lands.
     pub(crate) fn engine_settle(&mut self, cx: &mut AppletContext<'_>) {
+        // Any other gesture is left to end its own way (a 3D drag must
+        // not be dropped with its preview in the layer).
+        if !matches!(self.gesture, Some(Gesture::Engine(_))) {
+            return;
+        }
         let Some(Gesture::Engine(mut stroke)) = self.gesture.take() else {
             return;
         };

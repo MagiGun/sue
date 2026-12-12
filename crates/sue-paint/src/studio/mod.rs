@@ -748,6 +748,13 @@ pub struct SuePaint {
     /// Property or the canvas changed them in place, to record the drag
     /// as one step when it is let go.
     pub(crate) three_draft: Option<crate::studio::three::Draft3d>,
+    /// The 3D layer a drag's quick preview is drawn in now and where on
+    /// it that preview drew, so the next one writes only there and where
+    /// it draws (`None` once the drag ends, or before its first preview).
+    pub(crate) quick_shown: Option<(EntityId, [u32; 4])>,
+    /// A 3D drag was taken back (Esc) while its control in Tool Property
+    /// is still held: the control changes nothing until it is let go.
+    pub(crate) three_held_back: bool,
     /// The object placement and the body shape Tool Property asked for
     /// this frame, shown at once and kept when let go.
     pub(crate) pending_place: Option<(EntityId, crate::three::Placement)>,
@@ -1116,6 +1123,8 @@ impl Default for SuePaint {
             pose_release: false,
             pending_body: None,
             three_draft: None,
+            quick_shown: None,
+            three_held_back: false,
             pending_place: None,
             pending_shape: None,
             pending_look: None,

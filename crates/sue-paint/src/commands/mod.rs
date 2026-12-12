@@ -106,6 +106,10 @@ impl SuePaint {
         }
         // Words being typed are kept before anything else happens.
         self.finish_typing(cx);
+        // So is a drag of a 3D layer on the canvas (a key pressed while
+        // the pen still holds it), drawn finely, never left as its quick
+        // preview.
+        self.finish_canvas_drag_3d(cx);
         // A tool's command (a key, a script or Auto Actions) picks the
         // tool; while its key is held down, only until the key comes up.
         let before = self.tool_state();

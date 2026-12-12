@@ -109,6 +109,8 @@ impl SuePaint {
     pub(super) fn settle(&mut self, cx: &mut AppletContext<'_>) {
         // A stroke of the new brush engine ends where the pen last was.
         self.engine_settle(cx);
+        // A 3D layer being dragged: drawn finely and kept.
+        self.finish_drag_3d(cx);
         // Tone dots or the grid held by Move layer: kept as one step.
         if matches!(self.gesture, Some(Gesture::Nudge { .. }))
             && let Some(gesture) = self.gesture.take()
@@ -203,6 +205,22 @@ impl SuePaint {
             })
         {
             self.engine_settle(cx);
+        }
+        // Esc takes back a drag of a 3D layer under way, before a control
+        // that Esc lets go of could keep it.
+        if self.dragging_3d() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.cancel_drag_3d(cx);
+        }
+        // A frame after the pointer was let go (the frame it is let go
+        // in, a control keeps its own drag): a drag of a 3D layer in Tool
+        // Property whose control went away (a key picked another tool)
+        // ends, and a control held after its drag was taken back is
+        // free again.
+        if ui.input(|input| !input.pointer.any_down() && !input.pointer.any_released()) {
+            if self.view3d_before.is_some() || self.pose_before.is_some() {
+                self.finish_panel_drag_3d(cx);
+            }
+            self.three_held_back = false;
         }
         self.follow_language(cx);
         // The layout style, changed in Settings, the Window menu or by undo.

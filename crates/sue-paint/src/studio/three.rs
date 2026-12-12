@@ -365,39 +365,40 @@ impl SuePaint {
         if let Some(draft) = self.three_draft.as_mut() {
             draft.shown = shown_now(&cx.world.arena, layer, draft.model);
         }
-        // Quickly while it is dragged; finely when it is let go.
-        let quick = crate::three::View3D {
-            fast: true,
-            ..*view
-        };
-        let Some(drawn) = crate::three::buffers_of(&cx.world.arena, layer, &quick, size)
-            .and_then(|buffers| crate::three::draw(&buffers, &quick))
-        else {
-            return;
-        };
-        self.show_drawn(cx, layer, &drawn);
+        self.show_quick(cx, layer, view, size);
     }
 
-    /// Puts `drawn` in 3D layer `layer`'s pixels while it is dragged and
-    /// shows it: only the rows that changed are copied, and only the
-    /// rectangle that changed is composited again (the figure where it
-    /// was and where it is), not the whole picture.
-    fn show_drawn(
+    /// Draws 3D layer `layer` as `view` sees it quickly, into its pixels,
+    /// while something on it is dragged (finely when it is let go): on a
+    /// big canvas smaller, brought up smoothly (`three::Quick`). Only
+    /// where the last preview drew and where this one draws is written,
+    /// and only the rectangle that changed is composited again (the
+    /// figure where it was and where it is), not the whole picture.
+    fn show_quick(
         &mut self,
         cx: &mut AppletContext<'_>,
         layer: EntityId,
-        drawn: &sue_core::RasterTile2D,
+        view: &crate::three::View3D,
+        size: [u32; 2],
     ) {
-        let width = drawn.width() as usize;
-        let Some(changed) = doc::raster_mut(&mut cx.world.arena, layer)
-            .and_then(sue_core::RasterTile2D::bytes_mut)
-            .zip(drawn.bytes())
-            .filter(|(into, from)| into.len() == from.len())
-            .and_then(|(into, from)| copy_changed(into, from, width))
+        let quick = crate::three::Quick::view(view, size);
+        let Some(drawn) = crate::three::buffers_of(&cx.world.arena, layer, &quick, size)
+            .and_then(|buffers| crate::three::Quick::draw(&buffers, &quick, size))
         else {
             return;
         };
-        if let Some(doc) = self.doc_mut() {
+        let shown = self
+            .quick_shown
+            .filter(|(id, _)| *id == layer)
+            .map(|(_, rect)| rect);
+        let Some(into) =
+            doc::raster_mut(&mut cx.world.arena, layer).and_then(sue_core::RasterTile2D::bytes_mut)
+        else {
+            return;
+        };
+        let changed = drawn.put(into, shown);
+        self.quick_shown = Some((layer, drawn.rect()));
+        if let (Some(changed), Some(doc)) = (changed, self.doc_mut()) {
             doc.compositor
                 .refresh_rects(&cx.world.arena, &[changed], Some(layer));
         }
@@ -469,13 +470,7 @@ impl SuePaint {
         else {
             return;
         };
-        let view = crate::three::View3D { fast: true, ..view };
-        let Some(drawn) = crate::three::buffers_of(&cx.world.arena, layer, &view, size)
-            .and_then(|buffers| crate::three::draw(&buffers, &view))
-        else {
-            return;
-        };
-        self.show_drawn(cx, layer, &drawn);
+        self.show_quick(cx, layer, &view, size);
     }
 
     /// Records a figure's pose change as one step: back to `base` and
@@ -489,6 +484,7 @@ impl SuePaint {
         before: &[u8],
         stood: Option<[Option<f32>; 3]>,
     ) {
+        self.quick_shown = None;
         let Some(model) = crate::figure::of_layer(&cx.world.arena, layer) else {
             return;
         };
@@ -513,6 +509,9 @@ impl SuePaint {
             .filter(|(stood, stands)| stood.map(|value| value.unwrap_or(0.0)) != *stands)
             .map(|(_, stands)| stands);
         if now == *base && went.is_none() {
+            // Nothing to keep: the pixels from before the drag, not its
+            // preview.
+            self.put_back_pixels(cx, layer, before);
             return;
         }
         if let Ok(entity) = cx.world.arena.get_by_id_mut(model) {
@@ -557,6 +556,7 @@ impl SuePaint {
         base: crate::three::View3D,
         before: &[u8],
     ) {
+        self.quick_shown = None;
         let Some(draft) = self.three_draft.take().filter(|draft| draft.layer == layer) else {
             self.finish_view3d_plain(cx, layer, base, before);
             return;
@@ -647,6 +647,7 @@ impl SuePaint {
             return;
         };
         if now == base {
+            self.put_back_pixels(cx, layer, before);
             return;
         }
         if let Ok(entity) = cx.world.arena.get_by_id_mut(layer) {
@@ -665,6 +666,196 @@ impl SuePaint {
             crate::three::set_view(&cx.world.arena, layer, &now, &tr!("move-camera"))
         {
             Self::apply(cx, edit);
+        }
+    }
+
+    /// Puts `before`, 3D layer `layer`'s pixels from before a drag, back
+    /// in place of what the drag showed, and shows them.
+    fn put_back_pixels(&mut self, cx: &mut AppletContext<'_>, layer: EntityId, before: &[u8]) {
+        if let Some(into) =
+            doc::raster_mut(&mut cx.world.arena, layer).and_then(sue_core::RasterTile2D::bytes_mut)
+            && into.len() == before.len()
+        {
+            into.copy_from_slice(before);
+        }
+        if let Some(doc) = self.doc_mut() {
+            doc.compositor
+                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+        }
+    }
+
+    /// `true` while a drag of a 3D layer (its figure, object, body shape
+    /// or camera, on the canvas or in Tool Property) shows it in place,
+    /// with its quick preview in the layer's pixels.
+    pub(crate) fn dragging_3d(&self) -> bool {
+        matches!(
+            self.gesture,
+            Some(super::Gesture::Orbit { .. } | super::Gesture::Pose { .. })
+        ) || self.view3d_before.is_some()
+            || self.pose_before.is_some()
+    }
+
+    /// Ends a drag of a 3D layer on the canvas as if it were let go:
+    /// drawn finely and kept as one step.
+    pub(crate) fn finish_canvas_drag_3d(&mut self, cx: &mut AppletContext<'_>) {
+        if !matches!(
+            self.gesture,
+            Some(super::Gesture::Orbit { .. } | super::Gesture::Pose { .. })
+        ) {
+            return;
+        }
+        match self.gesture.take() {
+            Some(super::Gesture::Orbit {
+                layer,
+                base,
+                before,
+                ..
+            }) => self.finish_view3d(cx, layer, base, &before),
+            Some(super::Gesture::Pose {
+                layer,
+                base,
+                before,
+                stood,
+                ..
+            }) => self.finish_pose(cx, layer, &base, &before, Some(stood)),
+            _ => {}
+        }
+    }
+
+    /// Ends every drag of a 3D layer under way as if it were let go (on
+    /// the canvas and in Tool Property): drawn finely and kept.
+    pub(crate) fn finish_drag_3d(&mut self, cx: &mut AppletContext<'_>) {
+        self.finish_canvas_drag_3d(cx);
+        self.finish_panel_drag_3d(cx);
+    }
+
+    /// Ends a drag of a 3D layer in Tool Property as if it were let go:
+    /// drawn finely and kept as one step.
+    pub(crate) fn finish_panel_drag_3d(&mut self, cx: &mut AppletContext<'_>) {
+        if let Some((layer, base, before)) = self.pose_before.take() {
+            self.pending_pose = None;
+            self.pose_release = false;
+            self.finish_pose(cx, layer, &base, &before, None);
+        }
+        if let Some((layer, base, before)) = self.view3d_before.take() {
+            self.pending_view3d = None;
+            self.view3d_release = false;
+            self.finish_view3d(cx, layer, base, &before);
+        }
+    }
+
+    /// Takes back every drag of a 3D layer under way (Esc, a second
+    /// finger): the layer, its model and its pixels exactly as they were
+    /// before it, and nothing recorded.
+    pub(crate) fn cancel_drag_3d(&mut self, cx: &mut AppletContext<'_>) {
+        if !self.dragging_3d() {
+            return;
+        }
+        self.quick_shown = None;
+        // A control of Tool Property still held changes nothing more
+        // until it is let go.
+        self.three_held_back = self.view3d_before.is_some() || self.pose_before.is_some();
+        let gesture = if matches!(
+            self.gesture,
+            Some(super::Gesture::Orbit { .. } | super::Gesture::Pose { .. })
+        ) {
+            self.gesture.take()
+        } else {
+            None
+        };
+        match gesture {
+            Some(super::Gesture::Orbit {
+                layer,
+                base,
+                before,
+                ..
+            }) => self.put_back_view3d(cx, layer, base, &before),
+            Some(super::Gesture::Pose {
+                layer,
+                base,
+                before,
+                stood,
+                ..
+            }) => self.put_back_pose(cx, layer, &base, &before, Some(stood)),
+            _ => {}
+        }
+        if let Some((layer, base, before)) = self.pose_before.take() {
+            self.put_back_pose(cx, layer, &base, &before, None);
+        }
+        if let Some((layer, base, before)) = self.view3d_before.take() {
+            self.put_back_view3d(cx, layer, base, &before);
+        }
+        self.pending_pose = None;
+        self.pose_release = false;
+        self.pending_view3d = None;
+        self.view3d_release = false;
+        self.pending_place = None;
+        self.pending_shape = None;
+        self.pending_look = None;
+    }
+
+    /// A figure's pose back to `base` and, when it was moved, to where it
+    /// `stood`, with its pixels from `before`.
+    fn put_back_pose(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        layer: EntityId,
+        base: &crate::figure::Pose,
+        before: &[u8],
+        stood: Option<[Option<f32>; 3]>,
+    ) {
+        if let Some(model) = crate::figure::of_layer(&cx.world.arena, layer)
+            && let Ok(entity) = cx.world.arena.get_by_id_mut(model)
+            && crate::figure::Pose::of(entity) != *base
+        {
+            entity
+                .properties_mut()
+                .set(crate::figure::POSE, base.to_text());
+        }
+        if let Some(model) = crate::figure::of_layer(&cx.world.arena, layer)
+            && let Ok(entity) = cx.world.arena.get_by_id_mut(model)
+            && let Some(stood) = stood
+        {
+            stand_back(entity, stood);
+        }
+        self.put_back_pixels(cx, layer, before);
+    }
+
+    /// A 3D layer's view, and its model's placement and body shape, back
+    /// as they were before a drag (exactly, from the draft when one was
+    /// kept, else to `base`), with its pixels from then.
+    fn put_back_view3d(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        layer: EntityId,
+        base: crate::three::View3D,
+        before: &[u8],
+    ) {
+        match self.three_draft.take().filter(|draft| draft.layer == layer) {
+            Some(draft) => {
+                restore(&mut cx.world.arena, layer, &draft.layer_props);
+                if let Some(model) = draft.model {
+                    restore(&mut cx.world.arena, model, &draft.model_props);
+                }
+                self.put_back_pixels(cx, layer, &draft.pixels);
+            }
+            None => {
+                let now = cx
+                    .world
+                    .arena
+                    .get_by_id(layer)
+                    .ok()
+                    .map(crate::three::View3D::of);
+                if now != Some(base)
+                    && let Ok(entity) = cx.world.arena.get_by_id_mut(layer)
+                {
+                    let properties = entity.properties_mut();
+                    for (key, value) in base.values() {
+                        properties.set(key, value);
+                    }
+                }
+                self.put_back_pixels(cx, layer, before);
+            }
         }
     }
 
@@ -965,34 +1156,6 @@ fn shown_now(arena: &sue_core::Arena, layer: EntityId, model: Option<EntityId>) 
             .map(|model| snapshot(arena, model, &MODEL_KEYS))
             .unwrap_or_default(),
     )
-}
-
-/// Copies the rows of RGBA pixels `from` that differ from `into` (both
-/// `width` pixels a row) into it, and answers the rectangle
-/// `[x0, y0, x1, y1]` that changed (`None` when nothing did).
-fn copy_changed(into: &mut [u8], from: &[u8], width: usize) -> Option<[u32; 4]> {
-    let stride = width * 4;
-    if stride == 0 {
-        return None;
-    }
-    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-    for (y, (old, new)) in into.chunks_mut(stride).zip(from.chunks(stride)).enumerate() {
-        if old == new {
-            continue;
-        }
-        let first = old.iter().zip(new).position(|(a, b)| a != b).unwrap_or(0);
-        let last = old
-            .iter()
-            .zip(new)
-            .rposition(|(a, b)| a != b)
-            .unwrap_or(stride - 1);
-        x0 = x0.min(first / 4);
-        x1 = x1.max(last / 4 + 1);
-        y0 = y0.min(y);
-        y1 = y + 1;
-        old.copy_from_slice(new);
-    }
-    (y1 > y0).then(|| [x0, y0, x1, y1].map(|value| value as u32))
 }
 
 /// The properties that say how an imported model looks and poses.
