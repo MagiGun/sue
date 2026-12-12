@@ -860,6 +860,8 @@ fn step_00_41_10_fg_18_new_with_template_and_register_material_template() {
     let old = picture(&paint);
     paint.command("file.new");
     paint.settle(6);
+    paint.click_text("More");
+    paint.settle(2);
     let seen = names(&mut paint);
     assert!(
         seen.contains(&"Template to start from".to_owned()),

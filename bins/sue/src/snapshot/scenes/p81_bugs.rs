@@ -70,7 +70,7 @@ fn stroke(tour: &mut Tour<'_>) {
 pub(super) fn comics(tour: &mut Tour<'_>) -> Result<(), String> {
     for (kind, name) in [
         ("Comic", "bugs-comic"),
-        ("Show all comic settings", "bugs-comic-all"),
+        ("Full comic", "bugs-comic-all"),
         ("Webtoon", "bugs-webtoon"),
         ("Animation", "bugs-animation"),
     ] {
@@ -128,9 +128,9 @@ pub(super) fn dialogs(tour: &mut Tour<'_>) -> Result<(), String> {
         ("Illustration", "illustration"),
         ("Webtoon", "webtoon"),
         ("Comic", "comic"),
-        ("Printing of fanzine", "fanzine"),
+        ("Fanzine", "fanzine"),
         ("Animation", "animation"),
-        ("Show all comic settings", "comic-all"),
+        ("Full comic", "comic-all"),
     ] {
         tour.paint_go(&["dialog/close", "dialog/new"]);
         tour.settle();

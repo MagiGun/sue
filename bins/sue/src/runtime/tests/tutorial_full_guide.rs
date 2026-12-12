@@ -2205,16 +2205,22 @@ fn step_00_40_37_new_dialog_kinds_colors_and_comic_settings() {
             "Illustration",
             "Webtoon",
             "Comic",
-            "Show all comic settings",
+            "Full comic",
             "Animation",
             "Basic expression color",
             "Gray",
             "Monochrome",
             "Paper color",
-            "Create animated illustration",
-            "Record timelapse",
+            "More",
         ],
         "New",
+    );
+    paint.click_text("More");
+    let seen = names(&mut paint);
+    shows_all(
+        &seen,
+        &["Create animated illustration", "Record timelapse"],
+        "New, More",
     );
     // 00:41:14 and FGV-46: the comic's bleed and default tone frequency.
     click_named(&mut paint, "Comic");
