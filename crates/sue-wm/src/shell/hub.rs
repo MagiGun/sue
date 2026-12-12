@@ -284,7 +284,10 @@ impl Shell {
         let plan = Self::start_plan(area, window_height);
         let mut acts = Vec::new();
         let mut walk = Vec::new();
-        density.scope(&mut ui, |ui| {
+        // The page scrolls above the key line, clipped there.
+        let mut scrolled = ui.new_child(UiBuilder::new().max_rect(plan.scroll));
+        scrolled.set_clip_rect(plan.scroll.intersect(area));
+        density.scope(&mut scrolled, |ui| {
             ScrollView::vertical("sue-hub-start").show(ui, theme, |ui| {
                 self.start_page(ui, &plan, &recents, &keys, io, theme, &mut acts, &mut walk);
             });

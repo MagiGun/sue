@@ -265,6 +265,32 @@ fn shoot_start(tour: &mut Tour<'_>, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A short line across the middle of the view, so Sue Paint has work
+/// not saved to ask about.
+fn scribble(tour: &mut Tour<'_>) {
+    let [width, height] = tour.camera.size;
+    let middle = egui::pos2(width as f32 / 2.0, height as f32 / 2.0);
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let path: Vec<egui::Pos2> = (0..=20)
+        .map(|step| middle + egui::vec2(step as f32 * 6.0 - 60.0, 0.0))
+        .collect();
+    let input = &mut tour.camera.input;
+    input.push(vec![egui::Event::PointerMoved(path[0])]);
+    input.push(vec![button(path[0], true)]);
+    for at in &path[1..] {
+        input.push(vec![egui::Event::PointerMoved(*at)]);
+    }
+    input.push(vec![button(path[20], false)]);
+    input.push(vec![egui::Event::PointerMoved(
+        path[20] + egui::vec2(0.0, 300.0),
+    )]);
+}
+
 /// Everything over Sue START with twelve on the list, in one size and
 /// preset: the Sue menu, a card's menu, the command palette, every page
 /// of Settings, a notice and the quit question.
@@ -342,6 +368,8 @@ fn shoot_overlays(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
     tour.runtime.shell.clear_notices();
     // The quit question, over Sue Paint's work not saved.
     open_paint(tour);
+    tour.settle();
+    scribble(tour);
     tour.settle();
     tour.runtime.shell.begin_quit();
     tour.shoot(&format!("{prefix}-quit"))?;
