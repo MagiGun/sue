@@ -5,7 +5,9 @@
 //! at 100 percent and 2560 by 1440 at 125 percent, in each built-in
 //! preset. `palettes-<size>` (such as `palettes-1920x1080@100`) shoots
 //! one size. The pictures are named
-//! `palettes-<size>-<preset>-<what>`.
+//! `palettes-<size>-<preset>-<what>`. Last come the Tool palette's
+//! places in the dock (`tool-palette-<place>`), which
+//! `palettes-tool-places` shoots alone at 1920 by 1080.
 
 use sue_core::ReversibleTransaction;
 
@@ -61,7 +63,11 @@ pub(super) fn scenes(tour: &mut Tour<'_>, only: &str) -> Result<(), String> {
     let (size, scale) = (tour.camera.size, tour.camera.scale);
     for &(pixels, at) in SIZES {
         let name = format!("{}x{}@{}", pixels[0], pixels[1], (at * 100.0).round());
-        if only != "palettes" && only != format!("palettes-{name}") {
+        let places_only = only == "palettes-tool-places";
+        if only != "palettes"
+            && only != format!("palettes-{name}")
+            && !(places_only && pixels == [1920, 1080])
+        {
             continue;
         }
         tour.camera.scale = at;
@@ -74,7 +80,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>, only: &str) -> Result<(), String> {
                     .apply(rice)
                     .map_err(|error| error.to_string())?;
             }
-            one_size(tour, &format!("palettes-{name}-{}", preset.id))?;
+            one_size(tour, &format!("palettes-{name}-{}", preset.id), places_only)?;
         }
     }
     tour.camera.size = size;
@@ -82,22 +88,43 @@ pub(super) fn scenes(tour: &mut Tour<'_>, only: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn one_size(tour: &mut Tour<'_>, name: &str) -> Result<(), String> {
+fn one_size(tour: &mut Tour<'_>, name: &str, places_only: bool) -> Result<(), String> {
     super::open_paint(tour);
     tour.settle();
     super::paint_at_rest(tour);
-    for (command, tool) in TOOLS {
+    let (tools, alone) = if places_only {
+        (&[][..], &[][..])
+    } else {
+        (TOOLS, ALONE)
+    };
+    for (command, tool) in tools {
         tour.paint_command(command);
         tour.settle();
         tour.shoot(&format!("{name}-{tool}"))?;
     }
     tour.paint_command("tool.pick.pen");
-    for palette in ALONE {
+    for palette in alone {
         super::paint_at_rest(tour);
         tour.paint_go(&[&format!("dock/float/{palette}")]);
         tour.settle();
         tour.shoot(&format!("{name}-{palette}"))?;
     }
+    // The Tool palette docked each way it can be.
+    for (place, moves) in TOOL_PLACES {
+        super::paint_at_rest(tour);
+        tour.paint_go(moves);
+        tour.settle();
+        tour.shoot(&format!("{name}-tool-palette-{place}"))?;
+    }
     super::paint_at_rest(tour);
     Ok(())
 }
+
+/// The Tool palette's places: a name and the moves that put it there.
+const TOOL_PLACES: &[(&str, &[&str])] = &[
+    ("two-columns", &["dock/put/tool/left-wide"]),
+    ("top-row", &["dock/put/tool/top"]),
+    ("tab-with-sub-tool", &["dock/put/tool/tab/sub_tool"]),
+    ("above-sub-tool", &["dock/put/tool/above/sub_tool"]),
+    ("bottom-row", &["dock/put/tool/bottom"]),
+];

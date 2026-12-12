@@ -599,6 +599,15 @@ Once a canvas is open:
   `Tab` (Window, Hide All Palettes) hides every palette but the command
   bar, and shows them all again exactly as they were (the item then reads
   Show All Palettes); `Shift+Tab` hides the menus.
+- **Moving the Tool palette:** drag it by its grip like any palette:
+  to a side for a column, to the canvas's top or bottom edge for a row,
+  into the top row beside the command bar (each takes its share, and
+  what does not fit waits behind a "more" button), onto Sub Tool's top
+  or bottom quarter to stack above or below it, or onto its middle to
+  become a tab beside it. Its buttons reflow to the shape they get, the
+  colors last. Window, Workspace, Reset puts it back. Alt+, and Alt+.
+  (Previous Tool, Next Tool) step through its tools, wrapping round, as
+  does the mouse wheel over it; Shortcut Settings changes the keys.
 - **Buttons from the palettes:** drag a tool from the Tool palette, a sub
   tool from the Sub Tool palette, or a color from a color set or Color
   History straight onto the command bar or Quick Access, and it becomes

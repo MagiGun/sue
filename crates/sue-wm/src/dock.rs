@@ -66,6 +66,13 @@ pub trait DockPanel: Copy + Eq + std::fmt::Debug + 'static {
         None
     }
 
+    /// Whether it may be a tab in another palette's group, and others
+    /// tabs in its own. A palette of fixed width keeps a group of its own
+    /// unless it says otherwise (a tool strip that reflows to any shape).
+    fn joins(self) -> bool {
+        self.fixed_width().is_none()
+    }
+
     /// The least width it is usable at, when people drag its column's edge.
     fn min_width(self) -> f32 {
         self.fixed_width().map_or(170.0, |width| width.min(170.0))
@@ -1825,7 +1832,7 @@ impl<P: DockPanel> DockLayout<P> {
     /// up for it.
     #[must_use]
     pub fn drop_at(&self, laid: &Laid<P>, at: Pos2, moving: P) -> (Target<P>, Rect) {
-        let fixed = moving.fixed_width().is_some();
+        let fixed = !moving.joins();
         for strip in [laid.strip, laid.left_strip].into_iter().flatten() {
             if strip.contains(at) {
                 return (Target::Icon, strip);
@@ -1856,7 +1863,7 @@ impl<P: DockPanel> DockLayout<P> {
                 continue;
             }
             let anchor = group.active;
-            let joins = !fixed && group.tabs.iter().all(|tab| tab.fixed_width().is_none());
+            let joins = !fixed && group.tabs.iter().all(|tab| tab.joins());
             if joins && let Some(found) = header_drop(group, at) {
                 return found;
             }

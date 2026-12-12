@@ -360,7 +360,7 @@ impl Palette {
 
     /// A palette laid out along a row rather than down a column: the
     /// command bar, or the tool palette in the top or bottom row.
-    fn sideways(self, body: Rect) -> bool {
+    pub(crate) fn sideways(self, body: Rect) -> bool {
         self == Self::CommandBar
             || (self.fixed_width().is_some() && body.width() > body.height() * 1.3)
     }
@@ -434,8 +434,9 @@ impl DockPanel for Palette {
 
     fn min_height(self) -> f32 {
         match self {
-            Self::CommandBar => sue_wm::ui::COMMAND_BAR_HEIGHT,
-            Self::Tools | Self::BrushSize => 120.0,
+            // A row of tools is enough: the rest wait behind "more".
+            Self::CommandBar | Self::Tools => sue_wm::ui::COMMAND_BAR_HEIGHT,
+            Self::BrushSize => 120.0,
             Self::Color => 150.0,
             // Its blend mode, opacity and tools, and three layers: in a
             // crowded column the others give up room before its list.
@@ -474,6 +475,12 @@ impl DockPanel for Palette {
         } else {
             TAB_STRIP
         }
+    }
+
+    /// The tool palette reflows to any shape, so it may share a group
+    /// with Sub Tool or any other palette.
+    fn joins(self) -> bool {
+        self.fixed_width().is_none() || self == Self::Tools
     }
 
     fn anchored(self) -> bool {
@@ -2029,9 +2036,10 @@ mod tests {
         // the color tabs, then Navigator, Layer Property and Layer.
         assert_eq!(laid.groups.len(), 9);
         let bar = laid.top.unwrap();
-        assert_eq!((bar.width(), bar.height()), (1600.0, 38.0));
-        assert_eq!(laid.center.top(), 38.0);
-        assert_eq!(laid.center.left(), 46.0 + 322.0);
+        let high = sue_wm::ui::COMMAND_BAR_HEIGHT;
+        assert_eq!((bar.width(), bar.height()), (1600.0, high));
+        assert_eq!(laid.center.top(), high);
+        assert_eq!(laid.center.left(), sue_wm::ui::TOOL_COLUMN_WIDTH + 322.0);
         assert_eq!(laid.center.right(), 1600.0 - 300.0 - STRIP);
         // Sub Tool, Tool Property and Brush Size are three palettes
         // stacked in one column, over the six color palettes as tabs.
@@ -2056,7 +2064,7 @@ mod tests {
                 .1
         };
         // Its body, under the column bar and its header.
-        assert_eq!(place(Palette::SubTool).top(), 38.0 + COLUMN_BAR + TAB_STRIP);
+        assert_eq!(place(Palette::SubTool).top(), high + COLUMN_BAR + TAB_STRIP);
         assert!(place(Palette::ToolProperty).top() > place(Palette::SubTool).top());
         assert!(place(Palette::BrushGrid).top() > place(Palette::ToolProperty).top());
         assert!((place(Palette::Color).bottom() - 900.0).abs() < 0.5);
@@ -2111,6 +2119,31 @@ mod tests {
         assert_eq!(title_bar(Palette::Tools, tools, None).width(), GRIP);
         let back = Dock::from_lines(&dock.to_lines()).unwrap();
         assert_eq!(back, dock);
+    }
+
+    #[test]
+    fn the_tools_become_a_tab_of_sub_tool_and_come_back_on_reset() {
+        let mut dock = Dock::default();
+        let laid = dock.layout(body(), &all, 0.0);
+        let sub_tool = laid
+            .docked()
+            .find(|(palette, _)| *palette == Palette::SubTool)
+            .unwrap()
+            .1;
+        let (drop, _) = dock.drop_at(&laid, sub_tool.center(), Palette::Tools);
+        assert_eq!(
+            drop,
+            Target::Join {
+                anchor: Palette::SubTool,
+                before: false
+            }
+        );
+        dock.put(Palette::Tools, drop);
+        let (holder, index) = dock.find(Palette::Tools).unwrap();
+        assert_eq!(dock.find(Palette::SubTool), Some((holder, index)));
+        let back = Dock::from_lines(&dock.to_lines()).unwrap();
+        assert_eq!(back, dock, "kept in the layout file");
+        assert_ne!(dock, Dock::default());
     }
 
     #[test]

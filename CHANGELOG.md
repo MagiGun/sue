@@ -19,8 +19,18 @@ follow [Semantic Versioning](https://semver.org/).
 - A posable human body model by kurohe, `human.glb` (CC0), ships with
   Sue's sources; File, Import, 3D Data brings it in as a drawing
   figure.
+- Previous Tool and Next Tool (Alt+, and Alt+.) step through the Tool
+  palette, and so does the mouse wheel over it.
+- The Tool palette can be a tab beside Sub Tool or stacked with it, and
+  sits in the top row beside the command bar; its buttons reflow to any
+  shape. A command bar too long for its row keeps the rest behind a
+  "more" button.
 
 ### Changed
+
+- Sue Paint's palettes line their settings up on one grid: labels in
+  one column, controls and values in the next, nothing clipped.
+- Canvas tabs and the view bar under the canvas are 28 points high.
 
 - With no canvas open, the canvas area says the keys: "Ctrl+N new,
   Ctrl+O open, or drop a picture here".

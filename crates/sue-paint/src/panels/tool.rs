@@ -188,7 +188,15 @@ impl SuePaint {
             .rice()
             .get_bool(crate::panels::TOOL_COLOR_ICON)
             .unwrap_or(true);
-        let grid = ToolGrid::new(strip, count, show_colors);
+        // Along a row the dock puts the palette's menu button at its
+        // right end: the buttons stop before it.
+        let room = if crate::dock::Palette::Tools.sideways(strip) {
+            let menu = sue_wm::ui::Density::Compact.icon_button() + Space::P4.pt();
+            Rect::from_min_max(strip.min, pos2(strip.right() - menu, strip.bottom()))
+        } else {
+            strip
+        };
+        let grid = ToolGrid::new(room, count, show_colors);
         let horizontal = grid.columns > 1;
         let places: Vec<(usize, Rect)> = grid.buttons.clone();
         let dragging = egui::DragAndDrop::payload::<ToolDrag>(ui.ctx()).map(|drag| *drag);
@@ -692,7 +700,10 @@ pub(crate) struct ToolGrid {
 impl ToolGrid {
     pub(crate) fn new(strip: Rect, count: usize, chips: bool) -> Self {
         let side = sue_wm::ui::TOOL_BUTTON;
-        let area = strip.shrink(Space::P4.pt());
+        // A margin of 4 where the room allows, less in a row only a
+        // button high (the top row beside the command bar).
+        let inset = |length: f32| ((length - side) / 2.0).clamp(0.0, Space::P4.pt());
+        let area = strip.shrink2(egui::vec2(inset(strip.width()), inset(strip.height())));
         let columns = ((area.width() / side).floor() as usize).max(1);
         let rows = ((area.height() / side).floor() as usize).max(1);
         let left = area.left() + (area.width() - columns as f32 * side).max(0.0) / 2.0;
@@ -826,6 +837,10 @@ mod tests {
                     .all(|(_, rect)| !rect.intersects(chips.shrink(0.5)))
             );
         }
+        // A row only a button high, as the top row beside the command bar.
+        let thin = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 32.0)), 20, true);
+        assert!(!thin.buttons.is_empty() && thin.more.is_some());
+        assert!(thin.buttons.iter().all(|(_, rect)| rect.bottom() <= 32.0));
         let short = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, vec2(40.0, 300.0)), 20, true);
         assert!(short.more.is_some());
         let chips = short.chips.expect("the chips keep their place");
