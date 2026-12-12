@@ -19,6 +19,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A new look: the interface is set in Inter with real weights, on one
+  type scale and spacing grid, with small radii and no pills, crisp
+  one-pixel lines at every scale, and stronger contrast in Gray and
+  Dark Gray. Checkboxes replace switches, tabs are flat and notices
+  appear at the bottom right. The interface scale is Auto by default,
+  following the monitor; Ctrl+Alt+= and Ctrl+Alt+- change it and
+  Ctrl+Alt+0 returns to Auto. The font and text size settings are gone.
 - Sue is one application now, with different layouts to come, instead of
   separate studios. The Hub is gone: Sue opens on **Sue START** ("START"
   in silver), which shows your recent projects and nothing else, newest

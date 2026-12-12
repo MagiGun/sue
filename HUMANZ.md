@@ -1227,7 +1227,7 @@ host:
 - plays sound through `cpal`'s Web Audio host, on the browser's own audio
   thread; seeds entity ids from the page (`random_seed`); runs background
   work where it is asked for, and the font scan finds nothing, so text
-  uses the bundled Ubuntu Light and Hack;
+  uses the bundled Inter and Hack;
 - counts as a tablet or phone (by the shorter side of the screen) when
   touch is how the page is used (touch points and no fine pointer), else
   as a desktop (`FormFactor::for_browser`); a phone whose user agent no
@@ -1263,6 +1263,41 @@ window for its icon once, and a window still starting up answers too late. The C
 the four checks on Windows, macOS and Linux and builds Android and iOS; the
 Release workflow builds every package on a `v*` tag and publishes them with
 checksums.
+
+### 3.2.1 Design tokens
+
+Every size and color the interface draws comes from the tokens in
+`sue_wm::ui::tokens`; widgets never hardcode their own.
+
+- Type: one family, Inter (`sue_wm::fonts`), and Hack for code.
+  `TextRole`: Caption 12 Regular (line 17), Body 13 Regular (18),
+  BodyStrong 13 Medium (18), Title 15 Medium (21), Heading 20 SemiBold
+  (28), Display 28 SemiBold (36), Mono 12 Hack (17). Nothing is smaller
+  than `MIN_TEXT_SIZE` (12) except the brush size numbers
+  (`BRUSH_SIZE_NUMBER`, 11). Text in a row is centered by its capitals
+  (`cap_centered_top`), so labels and values share a baseline.
+- Space: `Space` P2, P4, P8, P12, P16, P24, P32, P48.
+- Densities (`Density`): control height, icon button and row are 24 in
+  Compact (palettes), 28 in Regular (dialogs, settings) and 44 in Touch;
+  icons 16 (22 on touch); number boxes 64 and 80.
+- Bars: menu bar 28, command bar 32, dock tab strip 26, canvas tab strip
+  28, dialog title bar 36, tool column 40 (buttons 32, icons 20), scroll
+  bars 8.
+- Radii (`Radius`): Xs 2 (checkbox, slider thumb, menu rows), Sm and Md 3
+  (controls), Lg and Xl 5 (cards, menus, dialogs, notices). Bars, panels,
+  tabs and list rows are square. There are no pills.
+- Lines: a hairline is one physical pixel (`hairline_width`); the focus
+  ring is one point of `border_active` inside the control. Rect edges,
+  hairlines and text origins are snapped to physical pixels (`snap`,
+  `snap_rect`), so 125 and 175 percent stay sharp.
+- Elevation: only floating surfaces (menus, popovers, notices) and modal
+  dialogs cast the one shadow; everything else is flat.
+- Colors: two presets, Gray and Dark Gray, tested to keep text on panel
+  at least 9 to 1, muted text 5 to 1, disabled text 3 to 1, hairlines 1.25
+  to 1 against both neighbours and the chosen fill 1.5 to 1 on the panel.
+- Scale (`sue_wm::scale`): Auto by default (under 1200 logical pixels of
+  monitor height 100 percent, under 1800 125, else 150), or 100 to 200;
+  Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 returns to Auto.
 
 ### 3.3 Layout solver
 
@@ -3166,9 +3201,9 @@ and post tables and groups the faces into families with their weights and
 italics. `fonts::resolve` installs a face into egui the first time it is
 drawn (answering with the bundled family until egui has it) and says when
 bold or italic must be faked. `fonts::face_bytes` hands exporters the file.
-The two fonts egui bundles are always there under their own names,
-`Ubuntu Light` and `Hack` (documents that name them `Sue Sans` and `Sue
-Mono`, as older ones do, still find them through `fonts::canonical`).
+The two bundled fonts are always there under their own names: `Inter`
+(the interface font, in Regular, Medium and SemiBold; bold text uses
+SemiBold, never a faked bold) and `Hack`.
 Every font menu is `fonts::list_ui`: each family's name drawn in that
 family. It lays out only the rows on screen, loads just their regular
 faces (`fonts::preview`) and keeps the newest few dozen.

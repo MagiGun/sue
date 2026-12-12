@@ -1336,8 +1336,8 @@ Paint.
 What the browser version leaves out, because a web page cannot do it, or
 because it runs as plain files with no server behind it:
 
-- **Your installed fonts.** Text uses the two fonts Sue carries, Ubuntu
-  Light and Hack.
+- **Your installed fonts.** Text uses the two fonts Sue carries, Inter
+  and Hack.
 - **Typing on phones and tablets.** The on-screen keyboard does not come up,
   so use a computer to write.
 - **Work in the background.** Long jobs make the page wait until they
