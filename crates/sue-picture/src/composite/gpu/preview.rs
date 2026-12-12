@@ -104,6 +104,7 @@ impl GpuCompositor {
         let Some(mesh) = self.preview.mesh.clone() else {
             if !self.preview.pages.is_empty() || self.preview.drawn.is_some() {
                 self.preview.release(gpu);
+                gpu.mesh_done();
             }
             return Ok(());
         };

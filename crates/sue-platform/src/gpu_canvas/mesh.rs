@@ -9,11 +9,12 @@
 //!    it, the nearest surface to the light (the greatest depth wins),
 //!    into the shadow map (when the job asks for one);
 //! 2. `mesh_vertex` and `mesh_fragment`: the model as the camera sees it,
-//!    nearest first, into three surface targets (`g_surface`, `g_light`,
-//!    `g_color`);
+//!    nearest first, into three surface targets (`g_surface`, half
+//!    floats; `g_depth`, one full float; `g_color`, bytes);
 //! 3. `guide_vertex` and `guide_fragment`: lines lying on the surface,
 //!    one quad each, the most ink wins (when the job has any);
-//! 4. `edge_fragment`: where lines are, over the whole rectangle;
+//! 4. `edge_fragment`: where lines are, over the whole rectangle, one
+//!    half float a pixel (`g_edge`);
 //! 5. `finish_fragment`: the layer's straight RGBA.
 //!
 //! The finished rectangle is copied square by square into the color
@@ -61,14 +62,14 @@ pub const MESH_PRELUDE: &str = r"
 @group(0) @binding(1) var shadow_map: texture_2d<f32>;
 @group(0) @binding(2) var relief_map: texture_2d<f32>;
 @group(0) @binding(3) var g_surface: texture_2d<f32>;
-@group(0) @binding(4) var g_light: texture_2d<f32>;
+@group(0) @binding(4) var g_depth: texture_2d<f32>;
 @group(0) @binding(5) var g_color: texture_2d<f32>;
 @group(0) @binding(6) var g_guide: texture_2d<f32>;
 @group(0) @binding(7) var g_edge: texture_2d<f32>;
 
 struct SurfaceOut {
     @location(0) surface: vec4<f32>,
-    @location(1) light: vec4<f32>,
+    @location(1) depth: vec4<f32>,
     @location(2) color: vec4<f32>,
 }
 
@@ -82,10 +83,10 @@ fn fullscreen_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) ve
 
 /// The formats of the passes' targets.
 const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+const DEPTH_OUT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const GUIDE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-const EDGE: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const EDGE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const RELIEF: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
@@ -105,7 +106,7 @@ pub(super) struct Programs {
 struct Targets {
     size: [u32; 2],
     surface: wgpu::Texture,
-    light: wgpu::Texture,
+    depth_out: wgpu::Texture,
     color: wgpu::Texture,
     guide: wgpu::Texture,
     edge: wgpu::Texture,
@@ -192,7 +193,7 @@ impl MeshState {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let dummies = [SHADOW, SURFACE, COLOR, GUIDE, EDGE]
+        let dummies = [SHADOW, SURFACE, COLOR, GUIDE, EDGE, DEPTH_OUT]
             .into_iter()
             .map(|format| {
                 (
@@ -313,7 +314,7 @@ fn make_programs(
             "mesh_vertex",
             &vertices,
             "mesh_fragment",
-            &[plain(SURFACE), plain(LIGHT), plain(COLOR)],
+            &[plain(SURFACE), plain(DEPTH_OUT), plain(COLOR)],
             Some(wgpu::CompareFunction::Less),
         ),
         guide: pipeline(
@@ -479,7 +480,7 @@ impl GpuCanvas {
             state.targets = Some(Targets {
                 size: grown,
                 surface: target(&device, grown, SURFACE),
-                light: target(&device, grown, LIGHT),
+                depth_out: target(&device, grown, DEPTH_OUT),
                 color: target(&device, grown, COLOR),
                 guide: target(&device, grown, GUIDE),
                 edge: target(&device, grown, EDGE),
@@ -575,7 +576,7 @@ impl GpuCanvas {
             .map_or_else(|| dummy(SHADOW), |(_, map, _)| view(map));
         let relief_view = relief.as_ref().map_or_else(|| dummy(SHADOW), view);
         let surface_view = view(&targets.surface);
-        let light_view = view(&targets.light);
+        let depth_view_out = view(&targets.depth_out);
         let color_view = view(&targets.color);
         let guide_view = view(&targets.guide);
         let edge_view = view(&targets.edge);
@@ -609,6 +610,7 @@ impl GpuCanvas {
         let (no_surface, no_color, no_guide, no_edge) =
             (dummy(SURFACE), dummy(COLOR), dummy(GUIDE), dummy(EDGE));
         let no_shadow = dummy(SHADOW);
+        let no_depth = dummy(DEPTH_OUT);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("sue-mesh"),
         });
@@ -622,7 +624,7 @@ impl GpuCanvas {
             let bind = group(
                 &no_shadow,
                 &surface_view,
-                &light_view,
+                &depth_view_out,
                 &color_view,
                 &guide_view,
                 &edge_view,
@@ -653,7 +655,7 @@ impl GpuCanvas {
             let bind = group(
                 &shadow_view,
                 &no_surface,
-                &no_surface,
+                &no_depth,
                 &no_color,
                 &guide_view,
                 &edge_view,
@@ -662,7 +664,7 @@ impl GpuCanvas {
                 label: Some("sue-mesh-surface"),
                 color_attachments: &[
                     attach(&surface_view, empty),
-                    attach(&light_view, empty),
+                    attach(&depth_view_out, empty),
                     attach(&color_view, empty),
                 ],
                 depth_stencil_attachment: depth_attach(&depth_view, 1.0),
@@ -686,7 +688,7 @@ impl GpuCanvas {
             let bind = group(
                 &shadow_view,
                 &surface_view,
-                &light_view,
+                &depth_view_out,
                 &color_view,
                 &no_guide,
                 &edge_view,
@@ -712,7 +714,7 @@ impl GpuCanvas {
             let bind = group(
                 &shadow_view,
                 &surface_view,
-                &light_view,
+                &depth_view_out,
                 &color_view,
                 &guide_view,
                 if finishing { &edge_view } else { &no_edge },
@@ -770,6 +772,15 @@ impl GpuCanvas {
         let _ = PageKind::Color;
         queue.submit([encoder.finish()]);
         self.check()
+    }
+
+    /// Gives back what the mesh passes keep (their targets and shadow
+    /// map) until the next job.
+    pub(super) fn mesh_targets_done(&mut self) {
+        if let Some(state) = self.mesh.as_mut() {
+            state.targets = None;
+            state.shadow = None;
+        }
     }
 
     /// Reads the finished rectangle of the last mesh job back, four

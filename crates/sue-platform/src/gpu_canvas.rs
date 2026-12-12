@@ -422,6 +422,10 @@ pub trait CanvasGpu {
         let _ = size;
         Err(CanvasGpuError::Unknown)
     }
+
+    /// Gives back the memory mesh jobs keep from one to the next (a drag
+    /// ended).
+    fn mesh_done(&mut self) {}
 }
 
 /// What one picture's pages may take on a discrete GPU.
@@ -1428,6 +1432,10 @@ impl CanvasGpu for GpuCanvas {
         self.read_mesh_target(size)
     }
 
+    fn mesh_done(&mut self) {
+        self.mesh_targets_done();
+    }
+
     fn is_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
     }
@@ -1685,7 +1693,7 @@ fn mesh_vertex(@location(0) place: vec4<f32>, @location(1) tint: vec4<f32>) -> S
 
 @fragment
 fn mesh_fragment(seen: Seen) -> SurfaceOut {
-    return SurfaceOut(vec4<f32>(seen.at.z, 0.0, 0.0, 1.0), vec4<f32>(1.0), seen.tint);
+    return SurfaceOut(vec4<f32>(0.0, 0.0, 0.0, 1.0), vec4<f32>(seen.at.z), seen.tint);
 }
 
 @vertex
