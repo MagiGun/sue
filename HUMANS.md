@@ -95,7 +95,9 @@ pictures, and nothing else. Click a card to open it where it belongs.
 **How you make and open files.** Sue START has no New or Open buttons on
 purpose. When there is nothing recent, Sue does not open on an empty Sue
 START at all: it opens straight into the workspace, whose empty page
-("No canvas is open") offers **New** and **Open**. The workspace's File
+("No canvas is open") offers **New** and **Open** and says the keys:
+"Ctrl+N new, Ctrl+O open, or drop a picture here". A picture dropped
+there opens as a canvas. The workspace's File
 menu has New, Open and Open Recent as always. On Sue START itself,
 `Ctrl+N` still makes a new file (it goes into the workspace and asks for
 the canvas) and `Ctrl+O` still opens one, and the command palette (`Tab`)

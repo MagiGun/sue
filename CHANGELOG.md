@@ -19,6 +19,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- With no canvas open, the canvas area says the keys: "Ctrl+N new,
+  Ctrl+O open, or drop a picture here".
 - The New dialog opens with the last canvas you made (its kind, size,
   resolution and the rest), so `Ctrl+N` then `Enter` makes it again.
 - Every button that runs a command shows its key in its tip: the

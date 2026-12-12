@@ -297,10 +297,20 @@ impl SuePaint {
             inner.disable();
         }
         let title = tr!("no-canvas-is-open");
-        let detail = tr!("pictures-you-make-here-are-saved");
         let (new, open) = (tr!("new-ellipsis"), tr!("open-ellipsis"));
         let new_keys = self.command_keys("file.new", cx.rice());
         let open_keys = self.command_keys("file.open", cx.rice());
+        // The keys of the way in, then the drop: a picture dropped
+        // anywhere on Sue opens as a canvas.
+        let detail = if new_keys.is_empty() || open_keys.is_empty() {
+            tr!("or-drop-a-picture-here")
+        } else {
+            tr!(
+                "empty-canvas-keys",
+                new = new_keys.as_str(),
+                open = open_keys.as_str()
+            )
+        };
         let mut run = None;
         sue_wm::ui::empty_state("sue-paint-no-canvas", &title)
             .icon(sue_wm::icons::Icon::Picture)
