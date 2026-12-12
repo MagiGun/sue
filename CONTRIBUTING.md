@@ -350,11 +350,24 @@ files that do not parse; missing messages only fall back to English.
 
 ## License
 
-Sue is under the Sayn License ([`LICENSE`](LICENSE)): MIT with one more
-condition, that anything distributing, changing or using Sue includes the
-exact string "Sayn was here" in at least one file. By contributing you agree
-your work is under the same license. Keep `LICENSE` in every package you
-build; the packaging scripts already put it in each one.
+Sue is under the GNU Affero General Public License, version 3 or any later
+version (`AGPL-3.0-or-later`, the text in [`LICENSE`](LICENSE)), with one
+additional term under its section 7(b), in [`NOTICE`](NOTICE): every
+version of Sue shows the attribution "Sayn was here" in its legal notices on
+screen (About Sue), not only in a text file.
+
+- By contributing you agree your work is under the same license and the
+  same additional term, and that it is your own work or that you have the
+  right to give it under them. Say in the pull request where anything you
+  did not write comes from and under which license.
+- Code from elsewhere may come in only under a license `deny.toml` allows
+  or another one the AGPL accepts, with its notices kept. Code under a
+  license the AGPL does not accept (GPL 2 only, for one) cannot.
+- Keep `LICENSE` and `NOTICE` together in every package you build; the
+  packaging scripts already put both in each one.
+- Never remove or change the attribution or the About Sue screen's legal
+  notices; a test (`bins/sue/src/legal.rs`) guards them.
+- A manifest of a new crate takes `license.workspace = true`.
 
 ## Reporting problems
 

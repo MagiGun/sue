@@ -66,7 +66,7 @@ PublisherUrl: https://github.com/MagiGun
 PublisherSupportUrl: $repository/issues
 PackageName: Sue
 PackageUrl: https://magigun.github.io/sue/
-License: Sayn License
+License: AGPL-3.0-or-later
 LicenseUrl: $repository/blob/main/LICENSE
 ShortDescription: One creative environment for painting, comics, animation, writing and sound.
 Description: Sue, the Singular Unified Environment, is one creative environment for painting, comics, animation, writing and sound. Every tool works on the same project, so a picture, a page and a sound are the same things wherever you use them. No account and no cloud.

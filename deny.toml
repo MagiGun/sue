@@ -4,7 +4,7 @@
 #
 # on every push and pull request (install it with `cargo install cargo-deny`
 # to run it yourself). It fails when a dependency has a known security
-# problem, a license Sue cannot ship under the Sayn License, or comes from
+# problem, a license Sue cannot ship under the GNU AGPL, version 3 or later, or comes from
 # anywhere but crates.io. A new dependency with a license not listed below
 # needs a look at what that license asks before it is added here.
 
@@ -77,7 +77,8 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# Sue's own crates are under the Sayn License and are not published.
+# Sue's own crates are under AGPL-3.0-or-later (LICENSE, with the
+# additional term in NOTICE) and are not published.
 [licenses.private]
 ignore = true
 

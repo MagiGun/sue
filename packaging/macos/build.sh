@@ -40,7 +40,7 @@ if [ -n "${CI:-}" ]; then
   rm -rf target/aarch64-apple-darwin target/x86_64-apple-darwin
 fi
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
-cp LICENSE "$app/Contents/Resources/LICENSE"
+cp LICENSE NOTICE "$app/Contents/Resources/"
 
 # The icon, every size iconutil wants, from the PNG.
 iconset="$work/sue.iconset"
@@ -62,6 +62,6 @@ hdiutil create -volname Sue -srcfolder "$app" -size "${size_mb}m" -ov -format UD
 
 # The command line program, for a terminal: --self-check, --version.
 codesign --force --sign "${SUE_SIGN_IDENTITY:--}" "$cli/sue-cli"
-cp LICENSE README.md "$cli/"
+cp LICENSE NOTICE README.md "$cli/"
 ditto -c -k --keepParent "$cli" "$out/Sue-cli-$version-macos-universal.zip"
 ls -l "$out"

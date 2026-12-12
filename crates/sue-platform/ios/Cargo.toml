@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 # The same Objective-C crates winit uses on iOS, with the parts of
 # Foundation and UIKit the document picker and the keyboard need.

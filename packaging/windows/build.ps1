@@ -74,6 +74,7 @@ Copy-Item "target\$target\release\sue-cli.exe" (Join-Path $work "sue-cli.exe")
 Sign-Files (Join-Path $work "Sue.exe"), (Join-Path $work "sue-cli.exe")
 Copy-Item README.md $work
 Copy-Item LICENSE (Join-Path $work "LICENSE.txt")
+Copy-Item NOTICE (Join-Path $work "NOTICE.txt")
 Copy-Item assets\icons\sue_icon.ico $work
 
 $zip = Join-Path $out "Sue-$version-windows-$Arch-portable.zip"
@@ -87,12 +88,12 @@ if (-not $wix) {
     exit 0
 }
 
-# What the installers show beside the files: the license as RTF, one
-# paragraph for each of LICENSE's (its lines joined, so the text wraps to
+# What the installers show beside the files: the notice and then the
+# license as RTF, one paragraph for each (its lines joined, so the text wraps to
 # the page instead of breaking at every line), and Sue's icon on the
 # pages (a banner on top, a panel on the left of the first and last page,
 # and the setup program's logo).
-$text = (Get-Content LICENSE -Raw) -replace "\\", "\\" -replace "\{", "\{" -replace "\}", "\}"
+$text = ((Get-Content NOTICE -Raw) + "`n`n" + (Get-Content LICENSE -Raw)) -replace "\\", "\\" -replace "\{", "\{" -replace "\}", "\}"
 $paragraphs = @($text.Trim() -split "\r?\n\s*\r?\n" | ForEach-Object { ($_.Trim() -split "\s*\r?\n\s*") -join " " })
 $paragraphs[0] = "{\b " + $paragraphs[0] + "}"
 $rtf = "{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Segoe UI;}}\pard\sa180\f0\fs18 " + ($paragraphs -join "\par`r`n") + "\par}"

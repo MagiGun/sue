@@ -1,0 +1,64 @@
+Sue, the Singular Unified Environment
+Copyright (C) 2026 Sayn
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or (at your
+option) any later version, together with the additional term below.
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public
+License for more details.
+
+A copy of the GNU Affero General Public License, version 3, is in the file
+LICENSE beside this one. If it is missing, see
+<https://www.gnu.org/licenses/>.
+
+The source code of Sue is at <https://github.com/MagiGun/sue>.
+
+
+ADDITIONAL TERM UNDER SECTION 7(b)
+
+As section 7(b) of the GNU Affero General Public License, version 3,
+allows, the copyright holder adds this term to the whole of Sue. It applies
+to every later version of the License you choose as well.
+
+1. The author attribution is the exact text
+
+       Sayn was here
+
+2. Every work that contains Sue or any part of it, changed or not, and
+   every copy of such a work that is conveyed, must preserve the author
+   attribution in the Appropriate Legal Notices the work displays. A work
+   with an interactive user interface must show it, exactly as written
+   above and readable, on a screen of that interface a user can reach,
+   such as an About or a Settings screen, beside its copyright notice.
+
+3. For a work with an interactive user interface, the author attribution
+   kept only in a text file, in the source code or in the documentation
+   does not meet this term. A work with no interactive user interface
+   keeps it in the legal notices conveyed with the work.
+
+4. Nobody may remove, change or hide the author attribution, and this
+   file goes with the file LICENSE in every copy.
+
+Sue's own Appropriate Legal Notices are on the screen About Sue, in the Sue
+menu and in every Help menu.
+
+
+EARLIER RELEASES
+
+Sue 0.0.83 and the releases before it were published under the Sayn
+License, an MIT license with one more condition. Copies of those releases
+stay under that license.
+
+
+OTHER PEOPLE'S WORK
+
+Sue is built on open source libraries, fonts and models, each under its own
+license; deny.toml lists the licenses allowed for libraries, and the
+folders that hold fonts and models carry theirs. This software is based in
+part on the work of the Independent JPEG Group.

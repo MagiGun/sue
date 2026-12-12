@@ -28,6 +28,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **License:** Sue is now under the GNU Affero General Public License,
+  version 3 or later (`LICENSE`), in place of the Sayn License. One
+  additional term (`NOTICE`) keeps the attribution "Sayn was here" in
+  the legal notices every version shows on screen. Releases up to 0.0.83
+  stay under the Sayn License.
 - Sue START is rebuilt: a centered column with the wordmark and the
   count of projects, then whole cards in a grid that fills it. Each card
   shows its picture, its name and, under it, the picture's size and when

@@ -48,6 +48,9 @@
         <File Source="$(var.Source)\LICENSE.txt" />
       </Component>
       <Component>
+        <File Source="$(var.Source)\NOTICE.txt" />
+      </Component>
+      <Component>
         <File Source="$(var.Source)\README.md" />
       </Component>
     </ComponentGroup>
