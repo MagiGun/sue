@@ -690,6 +690,48 @@ impl SueApplet for SuePaint {
                 self.dock.float(palette, egui::pos2(480.0, 160.0));
                 true
             }
+            // A palette docked by the same moves a drop makes:
+            // `dock/put/<key>/<place>`, the place `left`, `left-wide` (a
+            // column two tool buttons wide), `top`, `bottom`,
+            // `above/<key>` or `tab/<key>`.
+            put if put.starts_with("dock/put/") => {
+                use sue_wm::dock::{DockPanel, Side, Target};
+                let mut parts = put["dock/put/".len()..].splitn(3, '/');
+                let (Some(palette), Some(place)) = (
+                    parts.next().and_then(crate::dock::Palette::named),
+                    parts.next(),
+                ) else {
+                    return false;
+                };
+                let anchor = parts.next().and_then(crate::dock::Palette::named);
+                let target = match (place, anchor) {
+                    ("left" | "left-wide", _) => Target::Column {
+                        side: Side::Left,
+                        beside: None,
+                    },
+                    ("top", _) => Target::Top,
+                    ("bottom", _) => Target::Bottom,
+                    ("above", Some(anchor)) => Target::Beside {
+                        anchor,
+                        after: false,
+                    },
+                    ("tab", Some(anchor)) => Target::Join {
+                        anchor,
+                        before: false,
+                    },
+                    _ => return false,
+                };
+                self.dock.put(palette, target);
+                if place == "bottom" {
+                    self.dock.row_folded = [false; 2];
+                }
+                if place == "left-wide" {
+                    let wide = 2.0 * sue_wm::ui::TOOL_BUTTON + sue_wm::ui::Space::P8.pt();
+                    let at = self.dock.left.len().saturating_sub(1);
+                    self.dock.set_column_width(Side::Left, at, wide);
+                }
+                true
+            }
             roll if roll.starts_with("dock/roll/") => {
                 use sue_wm::dock::DockPanel;
                 let Some(palette) = crate::dock::Palette::named(&roll["dock/roll/".len()..]) else {

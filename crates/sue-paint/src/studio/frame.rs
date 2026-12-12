@@ -213,8 +213,8 @@ impl SuePaint {
             .and_then(|text| text.parse().ok())
             .unwrap_or_default();
         let present = cx.view.page.as_ref().map(AppletId::as_str) == Some(ID);
-        // The page is shown or not (the shell does not slide it in).
-        let shown = cx.view.reveal >= 0.5;
+        // The page is shown (reveal 1) or not (0).
+        let shown = cx.view.reveal > 0.0;
         (self.hide, self.cover) = if shown { (0.0, 1.0) } else { (1.0, 0.0) };
         self.ready = present && shown;
         self.present = present;

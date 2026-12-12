@@ -446,7 +446,7 @@ impl SuePaint {
             cx.fail(tr!("this-picture-has-no-size"));
             return;
         };
-        match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), jxl_effort(cx)) {
+        match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), super::JXL_EFFORT) {
             Ok(bytes) => {
                 if self.write_export(cx, path, &bytes, true) {
                     cx.request(ShellRequest::Remember {
@@ -1053,9 +1053,10 @@ impl SuePaint {
                 .get_by_id(picture)
                 .map_or_else(|_| tr!("picture"), |entity| entity.name().to_owned());
             let target = free_path(&dir.join(format!("{stem}-{name}.{extension}")));
-            match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), jxl_effort(cx)).and_then(
-                |bytes| sue_platform::fs::write(&target, bytes).map_err(|error| error.to_string()),
-            ) {
+            match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), super::JXL_EFFORT)
+                .and_then(|bytes| {
+                    sue_platform::fs::write(&target, bytes).map_err(|error| error.to_string())
+                }) {
                 Ok(()) => written += 1,
                 Err(error) => {
                     cx.fail(tr!(
@@ -1210,14 +1211,6 @@ pub(super) fn jpeg_quality(cx: &AppletContext<'_>) -> u8 {
         .get_i64("io.jpeg_quality")
         .and_then(|quality| u8::try_from(quality).ok())
         .unwrap_or(90)
-}
-
-/// The JPEG XL effort Settings has for exports.
-pub(super) fn jxl_effort(cx: &AppletContext<'_>) -> u8 {
-    cx.rice()
-        .get_i64("io.jxl_effort")
-        .and_then(|effort| u8::try_from(effort).ok())
-        .unwrap_or(7)
 }
 
 /// Where exports go without a dialog: `io.convert_dir`, or the home folder.

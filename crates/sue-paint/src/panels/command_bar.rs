@@ -242,24 +242,94 @@ impl SuePaint {
             .iter()
             .map(|slot| self.look_of(slot, cx))
             .collect();
-        let mut at = area.min;
-        let mut rects = Vec::with_capacity(looks.len());
-        for (slot, look) in self.bar.items.iter().zip(&looks) {
-            let size = bar_size(ui, slot, &look.name, side, theme);
-            if at.x + size.x > area.right() && at.x > area.left() {
-                at = pos2(area.left(), at.y + side + gap);
-            }
-            rects.push(Rect::from_min_size(at, size));
-            at.x += size.x + gap;
-        }
+        let sizes: Vec<Vec2> = self
+            .bar
+            .items
+            .iter()
+            .zip(&looks)
+            .map(|(slot, look)| bar_size(ui, slot, &look.name, side, theme))
+            .collect();
+        let rects = bar_flow(area, &sizes, side, gap);
         let (clicked, menu) =
             self.bar_buttons(ui, holder, &rects, &looks, false, &background, theme);
         if let Some((index, caret)) = clicked {
             self.press_button(holder, index, rects[index], caret, cx);
         }
+        // What does not fit waits behind a "more" button at the end.
+        if rects.len() < sizes.len() {
+            let more = rects.last().map_or(area.left(), |rect| rect.right() + gap);
+            let at = Rect::from_min_size(
+                pos2(more, area.top() + (rows_height(&rects, side) - side) / 2.0),
+                Vec2::splat(side),
+            );
+            self.more_buttons(ui, at, rects.len(), &looks, &sizes, cx, theme);
+        }
         self.bar_menu(ui, holder, &menu, cx, theme);
         self.bar_drops(ui, holder, area.expand(gap), &rects, cx, theme);
         self.bar_popovers(ui, holder, cx, theme);
+    }
+
+    /// The "more" button at `at` and, while open, the command bar's
+    /// buttons from `first` on in a list under it.
+    #[allow(clippy::too_many_arguments, reason = "the bar's own looks and sizes")]
+    fn more_buttons(
+        &mut self,
+        ui: &mut Ui,
+        at: Rect,
+        first: usize,
+        looks: &[Look],
+        sizes: &[Vec2],
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let name = tr!("more-buttons");
+        let response =
+            sue_wm::ui::icon_button("sue-paint-bar-more", sue_wm::icons::Icon::More, &name)
+                .show_at(ui, at, theme)
+                .on_hover_text(&name);
+        let open_id = Id::unique("sue-paint-bar-more-open");
+        let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+        if response.clicked() {
+            open = !open;
+        }
+        let mut pressed = None;
+        let items = self.bar.items.clone();
+        sue_wm::ui::popover(
+            ui.ctx(),
+            Id::unique("sue-paint-bar-more-list"),
+            at,
+            &mut open,
+            theme,
+            |ui| {
+                let gap = theme.space(Space::P2);
+                let width: f32 = sizes[first..].iter().map(|size| size.x + gap).sum();
+                let most = width.min(at.height() * 10.0);
+                let flow_width = most.max(at.width());
+                let height = {
+                    let area = Rect::from_min_size(Pos2::ZERO, vec2(flow_width, f32::INFINITY));
+                    rows_height(
+                        &bar_flow(area, &sizes[first..], at.height(), gap),
+                        at.height(),
+                    )
+                };
+                let (area, _) = ui.allocate_exact_size(vec2(flow_width, height), Sense::hover());
+                let rects = bar_flow(area, &sizes[first..], at.height(), gap);
+                for (offset, rect) in rects.iter().enumerate() {
+                    let index = first + offset;
+                    let id = Id::unique(("sue-paint-bar-more-button", index));
+                    let response =
+                        draw_slot(ui, *rect, id, &items[index], &looks[index], false, theme);
+                    if response.clicked() && looks[index].enabled {
+                        pressed = Some((index, *rect));
+                    }
+                }
+            },
+        );
+        if let Some((index, rect)) = pressed {
+            open = false;
+            self.press_button(Holder::CommandBar, index, rect, false, cx);
+        }
+        ui.data_mut(|data| data.insert_temp(open_id, open));
     }
 
     /// Draws the buttons of `holder` at `rects` and hands back the one
@@ -720,6 +790,53 @@ impl SuePaint {
     }
 }
 
+/// Where buttons of `sizes` go in `area`: along a row, onto the next row
+/// when the area is taller than one row, and no more than fit. A single
+/// row keeps room for a "more" button `side` wide at its end when not
+/// every button fits.
+fn bar_flow(area: Rect, sizes: &[Vec2], side: f32, gap: f32) -> Vec<Rect> {
+    let one_row = area.height() < side * 2.0 + gap;
+    let mut rects = Vec::with_capacity(sizes.len());
+    let mut at = area.min;
+    for size in sizes {
+        if at.x + size.x > area.right() && at.x > area.left() {
+            if one_row {
+                break;
+            }
+            at = pos2(area.left(), at.y + side + gap);
+        }
+        rects.push(Rect::from_min_size(at, *size));
+        at.x += size.x + gap;
+    }
+    if one_row && rects.len() < sizes.len() {
+        // Give back buttons until the "more" button fits after them.
+        while rects
+            .last()
+            .is_some_and(|rect| rect.right() + gap + side > area.right())
+        {
+            rects.pop();
+        }
+    }
+    rects
+}
+
+/// How tall the rows of `rects` are, at least one row of `side`.
+fn rows_height(rects: &[Rect], side: f32) -> f32 {
+    let top = rects
+        .iter()
+        .map(|rect| rect.top())
+        .fold(f32::INFINITY, f32::min);
+    let bottom = rects
+        .iter()
+        .map(|rect| rect.bottom())
+        .fold(f32::NEG_INFINITY, f32::max);
+    if rects.is_empty() {
+        side
+    } else {
+        (bottom - top).max(side)
+    }
+}
+
 /// How wide the part at the right of a group's button is that opens its
 /// list: the mark and a little room around it, a third of a square
 /// button.
@@ -839,6 +956,22 @@ pub(crate) fn icon_picker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_too_long_for_its_row_keeps_room_for_more() {
+        let sizes = vec![Vec2::splat(24.0); 30];
+        let row = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 28.0));
+        let rects = super::bar_flow(row, &sizes, 24.0, 2.0);
+        assert!(rects.len() < sizes.len());
+        let last = rects.last().unwrap();
+        assert!(last.right() + 2.0 + 24.0 <= row.right());
+        // In a column the buttons wrap instead.
+        let column = Rect::from_min_size(Pos2::ZERO, vec2(60.0, 900.0));
+        assert_eq!(
+            super::bar_flow(column, &sizes, 24.0, 2.0).len(),
+            sizes.len()
+        );
+    }
 
     #[test]
     fn a_button_let_go_over_the_middle_of_another_joins_its_group() {

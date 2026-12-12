@@ -212,6 +212,20 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     })
     .icon("tool-balloon")
     .with(Flags::PALETTE),
+    // The Tool palette's order, round from the last to the first: the
+    // tool before, the tool after.
+    c("tool.previous", "previous-tool", |paint, _, _| {
+        paint.step_tool(false);
+    })
+    .keys("Alt+,")
+    .icon("chevron-up")
+    .with(Flags::PALETTE),
+    c("tool.next", "next-tool", |paint, _, _| {
+        paint.step_tool(true);
+    })
+    .keys("Alt+.")
+    .icon("chevron-down")
+    .with(Flags::PALETTE),
     // The sub tool list runs top to bottom: the one above, the one below.
     c("tool.previous_sub", "previous-sub-tool", |paint, _, _| {
         paint.toolbox.step_sub(false);

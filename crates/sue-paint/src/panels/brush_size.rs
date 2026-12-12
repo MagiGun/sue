@@ -1,6 +1,6 @@
 //! The brush size palette and the brush size sliders column.
 
-use egui::{Align2, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Id, Rect, Sense, Stroke, Ui, pos2};
 use sue_wm::Theme;
 use sue_wm::ui::{Radius, Space, TextRole};
 
@@ -15,6 +15,9 @@ const SIZES: [f32; 40] = [
     30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0, 120.0, 150.0, 170.0, 200.0, 250.0, 300.0, 400.0,
     500.0, 600.0, 700.0, 800.0, 1000.0, 1200.0, 1500.0, 1700.0, 2000.0,
 ];
+
+/// A cell of the Brush Size grid: a dot over its number.
+const CELL: egui::Vec2 = egui::Vec2::new(32.0, 40.0);
 
 /// A size as Brush Size writes it under its dot.
 fn size_text(size: f32) -> String {
@@ -47,28 +50,25 @@ impl SuePaint {
             return;
         }
         let locked = self.toolbox.current().locked;
-        let step = theme.space(Space::P32) + theme.space(Space::P2);
-        let columns = ((body.width() / step).floor() as usize).clamp(3, 8);
-        let cell = body.width() / columns as f32;
-        let label = theme.space(Space::P4);
+        // Cells of [`CELL`], as many across as fit, the grid centered.
+        let columns = ((body.width() / CELL.x).floor() as usize).max(1);
+        let left = body.left() + ((body.width() - columns as f32 * CELL.x) / 2.0).max(0.0);
         let now = self.toolbox.current().tip.size;
         let mut take = None;
         let painter = ui.painter().with_clip_rect(body);
         for (index, size) in SIZES.iter().enumerate() {
             let (row, column) = (index / columns, index % columns);
-            let rect = Rect::from_min_size(
+            let rect = sue_wm::ui::snap_rect(Rect::from_min_size(
                 pos2(
-                    body.left() + column as f32 * cell,
-                    body.top() + row as f32 * (cell + label),
+                    left + column as f32 * CELL.x,
+                    body.top() + row as f32 * CELL.y,
                 ),
-                vec2(cell, cell + label),
-            )
-            .shrink(theme.space(Space::P2) / 2.0);
+                CELL,
+            ));
             // Whole rows only: a row the palette would cut through is
             // left out rather than shown as half dots (the first row
             // always shows).
-            let row_bottom = body.top() + (row + 1) as f32 * (cell + label);
-            if row > 0 && row_bottom > body.bottom() + 0.5 {
+            if row > 0 && rect.bottom() > body.bottom() + 0.5 {
                 break;
             }
             let response = ui.interact(
@@ -85,7 +85,7 @@ impl SuePaint {
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::ListItem, !locked, chosen, &name)
             });
-            let radius = theme.radius(Radius::Sm);
+            let radius = theme.radius(Radius::Md);
             let fill = if chosen {
                 Some(theme.fill_selected())
             } else if response.hovered() && !locked {
@@ -96,15 +96,16 @@ impl SuePaint {
             if let Some(fill) = fill {
                 painter.rect_filled(rect, radius, fill);
             }
-            let dot = rect
-                .shrink2(egui::Vec2::Y * theme.space(Space::P8))
-                .translate(egui::Vec2::Y * -theme.space(Space::P4));
+            // The dot centered in the cell above its number, which sits
+            // on the cell's bottom.
+            let number = theme.space(Space::P12);
+            let dot = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - number))
+                .shrink(theme.space(Space::P4));
             // Sizes up to 30 grow; larger ones fill the cell.
-            let extent =
-                (size / 30.0).clamp(0.0, 1.0).sqrt() * dot.height().min(dot.width()) * 0.48;
+            let extent = (size / 30.0).clamp(0.0, 1.0).sqrt() * dot.height().min(dot.width()) * 0.5;
             painter.circle_filled(dot.center(), extent.max(0.8), theme.text);
             painter.text(
-                rect.center_bottom() - egui::Vec2::Y * (theme.space(Space::P2) / 2.0),
+                pos2(rect.center().x, rect.bottom() - theme.space(Space::P2)),
                 Align2::CENTER_BOTTOM,
                 size_text(*size),
                 egui::FontId::proportional(sue_wm::ui::BRUSH_SIZE_NUMBER),
@@ -154,12 +155,14 @@ impl SuePaint {
         // a disc as Clip Studio Paint shows it.
         let (low, high) = (0.5_f32.ln(), 1000.0_f32.ln());
         let disc = pos2(lanes[0].center().x, lanes[0].top() + label / 2.0);
-        ui.painter()
-            .circle_filled(disc, disc_radius, theme.surface(3));
-        ui.painter().circle_stroke(
-            disc,
-            disc_radius,
+        let plate =
+            |at: egui::Pos2| Rect::from_center_size(at, egui::Vec2::splat(disc_radius * 2.0));
+        ui.painter().rect(
+            plate(disc),
+            theme.radius(Radius::Md),
+            theme.surface(3),
             Stroke::new(theme.hairline().width, theme.border),
+            egui::StrokeKind::Inside,
         );
         ui.painter().text(
             disc,
@@ -173,7 +176,8 @@ impl SuePaint {
             .map(|t| (low + t * (high - low)).exp());
         // Opacity, its value in a disc as Clip Studio Paint shows it.
         let disc = pos2(lanes[1].center().x, lanes[1].top() + label / 2.0);
-        ui.painter().circle_filled(disc, disc_radius, theme.text);
+        ui.painter()
+            .rect_filled(plate(disc), theme.radius(Radius::Md), theme.text);
         ui.painter().text(
             disc,
             Align2::CENTER_CENTER,

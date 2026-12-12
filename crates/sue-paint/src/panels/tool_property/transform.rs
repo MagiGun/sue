@@ -9,7 +9,7 @@ use sue_wm::Theme;
 use sue_wm::icons::Icon;
 use sue_wm::ui::Space;
 
-use super::{Category, Rows, name_cell, name_width};
+use super::{Category, Rows};
 use crate::studio::SuePaint;
 use crate::transform::{Interpolation, Mode};
 use crate::transform_ui::Pivot;
@@ -37,20 +37,15 @@ fn number_row(
     decimals: usize,
 ) -> bool {
     rows.row(ui, id, Category::Operation, |ui, theme, enabled| {
-        ui.horizontal(|ui| {
-            name_cell(ui, label, name_width(theme), theme);
-            let width = ui.available_width();
-            let field = sue_wm::ui::number_field(("sue-paint-transform-row", id), value)
-                .range(range)
-                .decimals(decimals)
-                .suffix(suffix)
-                .width(width)
-                .label(label)
-                .show(ui, theme);
-            let field = field.on_hover_text(label);
-            enabled && field.changed()
-        })
-        .inner
+        let row = super::grid_row(ui, theme, label);
+        let field = sue_wm::ui::number_field(("sue-paint-transform-row", id), value)
+            .range(range)
+            .decimals(decimals)
+            .suffix(suffix)
+            .label(label)
+            .show_at(ui, row.value, theme);
+        let field = field.on_hover_text(label);
+        enabled && field.changed()
     })
     .unwrap_or(false)
 }

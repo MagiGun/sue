@@ -4,7 +4,7 @@
 use egui::{RichText, Ui};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
-use sue_wm::ui::{Density, Space, TextRole};
+use sue_wm::ui::{Space, TextRole};
 
 use super::{Category, Rows, small_text};
 use crate::brush::{Dynamics, Jitter, TaperMode};
@@ -27,46 +27,44 @@ pub(super) fn dynamic_row(
     dynamics: &mut Dynamics,
     extra: impl FnOnce(&mut Ui, &Theme),
 ) -> bool {
-    let label_width = rows.label_width();
+    let grid = rows.grid();
     rows.row(ui, id, category, |ui, theme, enabled| {
-        ui.horizontal(|ui| {
-            let side = Density::of(ui).icon_button();
-            let room = (ui.available_width() - side - theme.space(Space::P4)).max(side);
-            let mut shown = f64::from(*value);
-            let mut slider = sue_wm::ui::slider(
-                ("sue-paint-tool-slider", id),
-                &mut shown,
-                f64::from(*range.start())..=f64::from(*range.end()),
-            )
-            .label(label)
-            .label_width(label_width)
-            .suffix(suffix)
-            .decimals(usize::from(log))
-            .enabled(enabled)
-            .width(room);
-            if log {
-                slider = slider.logarithmic();
-            }
-            let changed = slider.show(ui, theme).on_hover_text(label).changed();
-            if changed {
-                *value = shown as f32;
-            }
-            let name = tr!("dynamics-what-the-pen-changes", label = label);
-            let button =
-                sue_wm::ui::icon_button(("sue-paint-dynamics", id), Icon::PressureCurve, &name)
-                    .selected(dynamics.any())
-                    .enabled(enabled)
-                    .show(ui, theme);
-            egui::Popup::from_toggle_button_response(&button)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    ui.set_width(theme.space(Space::P48) * 7.5);
-                    dynamics_ui(ui, label, dynamics, theme);
-                    extra(ui, theme);
-                });
-            changed
-        })
-        .inner
+        let mut shown = f64::from(*value);
+        let mut slider = sue_wm::ui::slider(
+            ("sue-paint-tool-slider", id),
+            &mut shown,
+            f64::from(*range.start())..=f64::from(*range.end()),
+        )
+        .suffix(suffix)
+        .decimals(usize::from(log))
+        .enabled(enabled);
+        if log {
+            slider = slider.logarithmic();
+        }
+        let row = grid.row(ui, theme, label);
+        let changed = slider
+            .name(label)
+            .show_at(ui, row.field(), theme)
+            .on_hover_text(label)
+            .changed();
+        if changed {
+            *value = shown as f32;
+        }
+        let name = tr!("dynamics-what-the-pen-changes", label = label);
+        let at = row.icon.unwrap_or(row.value);
+        let button =
+            sue_wm::ui::icon_button(("sue-paint-dynamics", id), Icon::PressureCurve, &name)
+                .selected(dynamics.any())
+                .enabled(enabled)
+                .show_at(ui, at, theme);
+        egui::Popup::from_toggle_button_response(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(theme.space(Space::P48) * 7.5);
+                dynamics_ui(ui, label, dynamics, theme);
+                extra(ui, theme);
+            });
+        changed
     })
     .unwrap_or(false)
 }

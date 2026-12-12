@@ -59,6 +59,9 @@ pub(crate) struct TouchTap {
 /// The applet id.
 pub const ID: &str = "sue-paint";
 
+/// The JPEG XL effort of every export Sue Paint writes.
+pub(crate) const JXL_EFFORT: u8 = 7;
+
 /// The picture files Sue Paint opens as canvases.
 const OPENS: &[&str] = &[
     "clip", "png", "jpg", "jpeg", "jxl", "psd", "psb", "webp", "tif", "tiff", "bmp", "gif", "tga",

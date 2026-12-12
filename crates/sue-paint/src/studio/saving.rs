@@ -356,7 +356,7 @@ impl SuePaint {
             &flat,
             &ext,
             super::files::jpeg_quality(cx),
-            super::files::jxl_effort(cx),
+            super::JXL_EFFORT,
         );
         match bytes {
             Ok(bytes) => {

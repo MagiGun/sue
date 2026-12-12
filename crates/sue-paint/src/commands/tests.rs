@@ -229,6 +229,8 @@ fn every_command_can_be_reached() {
     assert_eq!(
         hidden,
         [
+            // Sue's own Sue START stands for it in the palette.
+            "file.start_page",
             "edit.transform.cancel",
             "edit.material.paste",
             "anim.camera.value_key.",
@@ -394,6 +396,8 @@ fn the_shortcuts_keep_the_keys_and_names_they_had() {
         ("tool.figure", "U", "Figure, Frame Border and Ruler Tools"),
         ("tool.text", "T", "Text and Balloon Tools"),
         ("tool.correct_line", "Y", "Correct Line Tool"),
+        ("tool.previous", "Alt+,", "Previous Tool"),
+        ("tool.next", "Alt+.", "Next Tool"),
         ("tool.previous_sub", ",", "Previous Sub Tool"),
         ("tool.next_sub", ".", "Next Sub Tool"),
         ("color.swap", "X", "Switch Between Main and Sub Color"),
@@ -425,7 +429,6 @@ fn the_palette_offers_what_it_offered() {
     assert_eq!(
         names,
         [
-            "file.start_page",
             "file.new",
             "file.open",
             "file.export.png",
@@ -505,6 +508,8 @@ fn the_palette_offers_what_it_offered() {
             "tool.pick.ruler",
             "tool.pick.text",
             "tool.pick.balloon",
+            "tool.previous",
+            "tool.next",
             "color.settings",
             "color.new_set",
             "color.edit_sets",
@@ -512,15 +517,15 @@ fn the_palette_offers_what_it_offered() {
             "touch.key_bar",
         ]
     );
-    let new = &palette[1];
+    let new = &palette[0];
     assert_eq!(
         (new.label.as_str(), new.hint.as_str()),
         ("New...", "Ctrl+N")
     );
     // Beside the shell's Open File, the studio's Open says what it opens;
     // the File menu keeps the short "Open...".
-    assert_eq!(palette[2].label, "Open Picture...");
-    assert_eq!(palette[3].label, "Export as PNG...");
+    assert_eq!(palette[1].label, "Open Picture...");
+    assert_eq!(palette[2].label, "Export as PNG...");
     let menus = crate::menus::menus();
     assert_eq!(crate::menus::label_of(&menus, "file.open"), Some("Open..."));
 }
