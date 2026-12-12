@@ -425,7 +425,6 @@ fn the_palette_offers_what_it_offered() {
     assert_eq!(
         names,
         [
-            "file.start_page",
             "file.new",
             "file.open",
             "file.export.png",

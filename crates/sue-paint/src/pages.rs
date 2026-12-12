@@ -305,11 +305,7 @@ impl SuePaint {
             .get_i64("io.jpeg_quality")
             .and_then(|value| u8::try_from(value).ok())
             .unwrap_or(90);
-        let effort = cx
-            .rice()
-            .get_i64("io.jxl_effort")
-            .and_then(|value| u8::try_from(value).ok())
-            .unwrap_or(7);
+        let effort = crate::studio::JXL_EFFORT;
         let options = RenderOptions {
             paper: true,
             drafts: false,
