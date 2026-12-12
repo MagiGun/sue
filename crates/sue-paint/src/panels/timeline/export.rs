@@ -542,7 +542,11 @@ impl SuePaint {
                 ];
                 let frame = scaled(frame, size);
                 let bytes = sue_io::encode_as(&frame, &extension, 90, 7).map_err(|error| {
-                    tr!("cannot-export-frame", value = index + 1, error = error)
+                    tr!(
+                        "cannot-export-frame",
+                        value = index + 1,
+                        error = crate::why(&error)
+                    )
                 })?;
                 staged.write(target, &bytes)?;
             }

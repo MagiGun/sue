@@ -442,7 +442,10 @@ impl crate::studio::SuePaint {
                 }
                 Err(error) => {
                     self.brush_work.kept.loaded = true;
-                    cx.fail(tr!("cannot-read-the-kept-brushes", error = error));
+                    cx.fail(tr!(
+                        "cannot-read-the-kept-brushes",
+                        error = crate::why(&error)
+                    ));
                 }
             }
         }
@@ -515,7 +518,7 @@ impl crate::studio::SuePaint {
         match self.brush_work.kept.save(&folder) {
             Ok(()) => true,
             Err(error) => {
-                cx.fail(tr!("cannot-keep-the-brushes", error = error));
+                cx.fail(tr!("cannot-keep-the-brushes", error = crate::why(&error)));
                 false
             }
         }

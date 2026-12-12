@@ -784,7 +784,10 @@ impl SuePaint {
     pub(crate) fn save_bars(&self, cx: &mut AppletContext<'_>) {
         let folder = crate::colorsets::folder(cx);
         if let Err(error) = self.save_command_bar(folder.as_deref()) {
-            cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
         }
     }
 
@@ -925,7 +928,7 @@ impl SuePaint {
                             cx.fail(tr!("not-a-bar-file"));
                         }
                     }
-                    Err(error) => cx.fail(tr!("cannot-read-it", error = error)),
+                    Err(error) => cx.fail(tr!("cannot-read-it", error = crate::why(&error))),
                 }
                 true
             }
@@ -937,7 +940,7 @@ impl SuePaint {
                 };
                 match sue_platform::fs::write(path, text) {
                     Ok(()) => cx.saved(path, tr!("command-bar-file")),
-                    Err(error) => cx.fail(tr!("cannot-write-it", error = error.to_string())),
+                    Err(error) => cx.fail(tr!("cannot-write-it", error = crate::why(&error))),
                 }
                 true
             }

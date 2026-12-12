@@ -52,7 +52,10 @@ impl SuePaint {
                     sue_rice::RiceValue::Text(value.to_owned()),
                 ))
             {
-                cx.fail(tr!("cannot-keep-the-modifier-keys", error = error));
+                cx.fail(tr!(
+                    "cannot-keep-the-modifier-keys",
+                    error = crate::why(&error)
+                ));
             }
         }
         let written = crate::colorsets::folder(cx)
@@ -68,7 +71,10 @@ impl SuePaint {
                     .map_err(|error| error.to_string())
             });
         if let Err(error) = written {
-            cx.fail(tr!("cannot-keep-the-modifier-keys", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-modifier-keys",
+                error = crate::why(&error)
+            ));
         }
         self.modifier_keys = Some(map);
     }

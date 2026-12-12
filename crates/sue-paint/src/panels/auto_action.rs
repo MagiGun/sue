@@ -569,7 +569,10 @@ impl SuePaint {
             crate::extras::AUTO_FILE,
             &self.auto.to_text(),
         ) {
-            cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
         }
     }
 
@@ -817,7 +820,7 @@ impl SuePaint {
                 let text = AutoActions::write_sets(std::slice::from_ref(&set), 0);
                 match sue_platform::fs::write(path, text) {
                     Ok(()) => cx.notify(tr!("auto-set-exported", name = set.name)),
-                    Err(error) => cx.fail(tr!("auto-cannot-write", error = error.to_string())),
+                    Err(error) => cx.fail(tr!("auto-cannot-write", error = crate::why(&error))),
                 }
                 true
             }
@@ -838,7 +841,7 @@ impl SuePaint {
                         }
                     }
                     Ok(_) => cx.fail(tr!("auto-not-a-set-file")),
-                    Err(error) => cx.fail(tr!("auto-cannot-read", error = error.to_string())),
+                    Err(error) => cx.fail(tr!("auto-cannot-read", error = crate::why(&error))),
                 }
                 true
             }

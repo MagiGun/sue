@@ -1498,7 +1498,7 @@ impl SuePaint {
         match cx.apply(ArenaEdit(edit)) {
             Ok(_) => true,
             Err(error) => {
-                cx.fail(tr!("sue-paint", error = error));
+                cx.fail(tr!("sue-paint", error = crate::why(&error)));
                 false
             }
         }

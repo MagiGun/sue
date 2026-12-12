@@ -36,6 +36,13 @@ pub(crate) fn localize(text: &str) -> String {
     sue_lang::translate("paint", text)
 }
 
+/// `error` in words people can act on ("The disk is full. Free some
+/// space, or save somewhere else."), through [`sue_wm::plain_error`];
+/// every "Cannot ..." notice of Sue Paint says its error this way.
+pub(crate) fn why<E: std::fmt::Display + 'static>(error: &E) -> String {
+    sue_wm::plain_error(error)
+}
+
 mod bar_items;
 mod brush_rows;
 mod canvas;

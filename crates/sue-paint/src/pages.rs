@@ -95,7 +95,11 @@ impl SuePaint {
         let text = match sue_platform::fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) => {
-                cx.fail(tr!("cannot-read", path = path.display(), error = error));
+                cx.fail(tr!(
+                    "cannot-read",
+                    path = path.display(),
+                    error = crate::why(&error)
+                ));
                 return;
             }
         };
@@ -280,7 +284,7 @@ impl SuePaint {
                 path,
                 tr!("pages-kib", value = size.div_ceil(1024), count = count),
             ),
-            Err(error) => cx.fail(tr!("cannot-export", error = error)),
+            Err(error) => cx.fail(tr!("cannot-export", error = crate::why(&error))),
         }
     }
 
@@ -322,7 +326,11 @@ impl SuePaint {
             {
                 Ok(()) => written += 1,
                 Err(error) => {
-                    cx.fail(tr!("cannot-export-page", value = index + 1, error = error));
+                    cx.fail(tr!(
+                        "cannot-export-page",
+                        value = index + 1,
+                        error = crate::why(&error)
+                    ));
                     return;
                 }
             }

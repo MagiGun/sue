@@ -19,6 +19,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- When something goes wrong, the notice says what happened and what to
+  do in plain words: no permission, a full or read-only disk, a file
+  another program has open, a file that is gone or damaged. A save that
+  failed says your canvas is unchanged and still open, and has a
+  **Save As...** button.
 - Undo and Redo say what they take back: the Edit menu and the buttons'
   tips read "Undo G-pen" or "Redo Fill", and plain Undo, grayed, when
   there is nothing to undo.

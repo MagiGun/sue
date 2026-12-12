@@ -99,7 +99,7 @@ impl GradientLibrary {
             .and_then(|()| sue_platform::fs::write(path, set.to_text()));
         self.note = written
             .err()
-            .map(|error| tr!("gradient-set-not-written", error = error.to_string()));
+            .map(|error| tr!("gradient-set-not-written", error = crate::why(&error)));
     }
 
     /// Adds `map` as a new gradient named `name` to a set of people's own,

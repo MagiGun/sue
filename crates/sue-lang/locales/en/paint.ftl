@@ -1179,6 +1179,7 @@ save-as = Save As
 cannot-save-as = Cannot save as .{ $extension }: { $error }
 kib = { $value } KiB
 cannot-write = Cannot write { $path }: { $error }
+canvas-still-open = Your canvas is unchanged and still open.
 cannot-save-the-color-sets = Cannot save the color sets: { $error }
 import-picture-as-a-layer = Import Picture as a Layer
 import-pictures-title = Import Pictures

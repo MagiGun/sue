@@ -905,14 +905,7 @@ impl Runtime {
                         .and_then(|bytes| SueFile::from_bytes(&bytes).ok())
                         .unwrap_or_default(),
                 );
-                self.shell.notify(
-                    tr!(
-                        "cannot-save",
-                        value = file_name(&path),
-                        error = tr!("the-save-stopped")
-                    ),
-                    true,
-                );
+                self.save_failed(&path, &tr!("the-save-stopped"));
                 done = true;
             }
         }
@@ -1569,13 +1562,29 @@ impl Runtime {
         result
     }
 
+    /// Says a save to `path` failed with `error`, in plain words, that the
+    /// work is still open, and offers Save As... to keep it elsewhere.
+    fn save_failed(&mut self, path: &Path, error: &str) {
+        let text = format!(
+            "{} {}",
+            tr!(
+                "cannot-save",
+                value = file_name(path),
+                error = sue_wm::plain_error(&error.to_owned())
+            ),
+            sue_lang::text("wm", "error-work-kept"),
+        );
+        self.shell.notify_with(
+            text,
+            sue_lang::text("wm", "menu-save-as"),
+            ShellRequest::Command("file.save_as".to_owned()),
+        );
+    }
+
     /// A save of the arena at `revision` to `path` ended with `result`.
     fn saved(&mut self, path: &Path, revision: u64, result: Result<(), String>) {
         if let Err(error) = result {
-            self.shell.notify(
-                tr!("cannot-save", value = file_name(path), error = error),
-                true,
-            );
+            self.save_failed(path, &error);
             return;
         }
         self.project = Some(path.to_path_buf());

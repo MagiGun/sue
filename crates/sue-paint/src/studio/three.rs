@@ -248,7 +248,11 @@ impl SuePaint {
                     self.hub.materials_changed();
                 }
             }
-            Err(error) => cx.fail(tr!("cannot-import", name = name, error = error)),
+            Err(error) => cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            )),
         }
     }
 

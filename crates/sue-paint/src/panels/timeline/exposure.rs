@@ -164,7 +164,7 @@ impl SuePaint {
         });
         match write_atomic(path, text.as_bytes()) {
             Ok(()) => cx.saved(path, tr!("frames-count", count = length)),
-            Err(error) => cx.fail(tr!("cannot-export", error = error.to_string())),
+            Err(error) => cx.fail(tr!("cannot-export", error = crate::why(&error))),
         }
     }
 

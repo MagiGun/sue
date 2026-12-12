@@ -1597,7 +1597,13 @@ Work a person waits for (an export) is spawned with
 progress bar (`Toast::progress`, moved on in place with
 `Toasts::set_progress`) and a Cancel button that cancels the job;
 closing the notice only hides it. `claim_written` keeps the Saved notice
-of such a file from listing it twice. Sue Paint's exports
+of such a file from listing it twice. An error is said through
+`sue_wm::plain_error`, which reads the `io::Error` (or a text carrying its
+`(os error N)`) as a sentence people act on: no permission, disk full,
+read-only, in use by another program (`sue_platform::fs::in_use`), gone,
+damaged; anything else keeps its words. `AppletContext::fail_with` (the
+request `ShellRequest::FailWith`) gives an error notice a button that asks
+for a next step; a failed save asks for Save As. Sue Paint's exports
 (`sue-paint/src/studio/exports.rs`) run this way on a clone of the arena
 taken when they start, so nothing drawn meanwhile reaches them; a file
 is written whole only after the last frame is made, and the files of a

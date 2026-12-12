@@ -184,7 +184,7 @@ fn duplicate_clip(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     if let Some(picture) = paint.picture() {
         match crate::clip_io::encode(&cx.world.arena, picture) {
             Ok(bytes) => paint.export_bytes(cx, bytes, "clip"),
-            Err(error) => cx.fail(tr!("export-failed", error = error)),
+            Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
         }
     }
 }

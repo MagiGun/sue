@@ -218,6 +218,16 @@ pub enum ShellRequest {
     Notify(String),
     /// An error for the status bar.
     Fail(String),
+    /// An error whose notice offers the next step: a button reading
+    /// `action` ("Save As...") that asks for `then`.
+    FailWith {
+        /// What happened and what to do.
+        text: String,
+        /// The button's words.
+        action: String,
+        /// What the button asks for.
+        then: Box<ShellRequest>,
+    },
     /// Read a file and open it in the studio or tool that takes it.
     OpenFile(PathBuf),
     /// An engine command such as `audio.start`, `file.open` or `rice.reload`.
@@ -767,6 +777,21 @@ impl AppletContext<'_> {
     /// An error for the status bar.
     pub fn fail(&mut self, text: impl Into<String>) {
         self.requests.push(ShellRequest::Fail(text.into()));
+    }
+
+    /// An error whose notice has a button reading `action` that asks the
+    /// shell for `then` (a failed save offers Save As...).
+    pub fn fail_with(
+        &mut self,
+        text: impl Into<String>,
+        action: impl Into<String>,
+        then: ShellRequest,
+    ) {
+        self.requests.push(ShellRequest::FailWith {
+            text: text.into(),
+            action: action.into(),
+            then: Box::new(then),
+        });
     }
 
     /// Tells where a file was written (`note` says what it is), and offers

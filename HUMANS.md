@@ -46,7 +46,10 @@ something that went wrong) shows as a **notice** at the bottom of the page,
 above the status bar: each wears a sign of what it is (news, done, mind
 this, failed), stays a few seconds (longer while the pointer is over it)
 and has a button that closes it; the notice of a saved file has **Show in
-Folder**. New notices stack under the older ones. Out of the box Sue is black,
+Folder**. Something that went wrong says what happened and what to do
+in plain words ("The disk is full. Free some space, or save somewhere
+else."), not the system's code; a save that failed adds that your work is
+unchanged and still open, and offers **Save As...** to keep it elsewhere. New notices stack under the older ones. Out of the box Sue is black,
 white and grays only, so your own pictures and words are the only color you
 see (you can color it yourself in Settings).
 

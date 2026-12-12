@@ -884,7 +884,7 @@ impl SuePaint {
             }
             "export" => {
                 if let Some(bytes) = self.pending_export.take() {
-                    self.write_export(cx, path, &bytes);
+                    self.write_export(cx, path, &bytes, false);
                 }
             }
             "save-as" => self.save_as_to(cx, path),

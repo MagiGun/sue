@@ -441,7 +441,7 @@ impl SuePaint {
         if let Err(error) = written {
             cx.fail(tr!(
                 "cannot-keep-the-selection-launcher",
-                error = error.to_string()
+                error = crate::why(&error)
             ));
         }
     }

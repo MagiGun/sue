@@ -305,7 +305,10 @@ fn layout_style(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>
         sue_rice::RiceValue::Text(style.id.to_owned()),
     )) {
         Ok(_) => paint.follow_layout_style(cx),
-        Err(error) => cx.fail(tr!("cannot-change-the-layout-style", error = error)),
+        Err(error) => cx.fail(tr!(
+            "cannot-change-the-layout-style",
+            error = crate::why(&error)
+        )),
     }
 }
 
@@ -338,7 +341,10 @@ fn interface(_: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
         sue_rice::RiceValue::Text(chosen),
     )) {
         Ok(_) => cx.notify(tr!("the-interface-changes-now")),
-        Err(error) => cx.fail(tr!("cannot-change-the-interface", error = error)),
+        Err(error) => cx.fail(tr!(
+            "cannot-change-the-interface",
+            error = crate::why(&error)
+        )),
     }
 }
 
@@ -1225,6 +1231,47 @@ mod tests {
         assert_eq!(paint.workspace_now("").lines, classic);
         paint.switch_layout_style(crate::layout_style::SUE_PAINT, None, false);
         assert!(!paint.panels.color, "and the other style's as left");
+    }
+
+    /// A save that cannot be written says so in plain words, that the
+    /// canvas is still open, and offers Save As...; an export that cannot
+    /// be written only says what happened.
+    #[test]
+    fn a_failed_save_keeps_the_canvas_and_offers_save_as() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut paint = paint_with(1);
+        // A file stands where the folder should be.
+        let blocker = std::env::temp_dir().join(format!("sue-save-blocker-{}", std::process::id()));
+        std::fs::write(&blocker, b"x").expect("a scratch file");
+        let path = blocker.join("Picture.png");
+        with_context(|cx| {
+            assert!(!paint.write_export(cx, &path, b"png", true));
+            let [sue_wm::ShellRequest::FailWith { text, action, then }] = cx.requests.as_slice()
+            else {
+                panic!("{:?}", cx.requests);
+            };
+            assert!(text.starts_with("Cannot write "), "{text}");
+            assert!(
+                text.ends_with("Your canvas is unchanged and still open."),
+                "{text}"
+            );
+            assert_eq!(action, "Save As...");
+            assert_eq!(
+                **then,
+                sue_wm::ShellRequest::AppletCommand {
+                    applet: sue_wm::AppletId::new(crate::ID).expect("a valid id"),
+                    command: "file.save_as".to_owned(),
+                }
+            );
+            cx.requests.clear();
+            assert!(!paint.write_export(cx, &path, b"png", false));
+            assert!(
+                matches!(cx.requests.as_slice(), [sue_wm::ShellRequest::Fail(_)]),
+                "{:?}",
+                cx.requests
+            );
+        });
+        let _ = std::fs::remove_file(&blocker);
     }
 
     #[test]

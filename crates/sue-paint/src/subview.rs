@@ -194,7 +194,11 @@ impl SuePaint {
         view.shown = None;
         view.list = false;
         if let Err(error) = decode(path) {
-            cx.fail(tr!("cannot-show", path = path.display(), error = error));
+            cx.fail(tr!(
+                "cannot-show",
+                path = path.display(),
+                error = crate::why(&error)
+            ));
         }
     }
 }

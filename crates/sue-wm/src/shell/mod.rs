@@ -233,6 +233,9 @@ pub struct Shell {
     /// The notices of saved files still showing, each with the file its
     /// button shows, the newest last.
     revealed: Vec<(crate::ui::ToastId, PathBuf)>,
+    /// The notices of errors still showing whose button asks for a next
+    /// step ([`ShellRequest::FailWith`]), each with what it asks for.
+    next_steps: Vec<(crate::ui::ToastId, ShellRequest)>,
     /// The notices of noticed transfers still running: the transfer and
     /// its notice ([`crate::Transfers::spawn_noticed`]).
     working: Vec<(u64, crate::ui::ToastId)>,
@@ -314,6 +317,7 @@ impl Shell {
             hub: hub::HubState::default(),
             toasts: crate::ui::Toasts::new("sue-notices"),
             revealed: Vec::new(),
+            next_steps: Vec::new(),
             working: Vec::new(),
             hidden: Vec::new(),
             views: Vec::new(),
@@ -520,6 +524,27 @@ impl Shell {
         let stay = self.config.message_duration;
         self.push_notice(&text, error, stay, None);
         self.message = Some((text, error, Instant::now() + stay));
+        self.message_path = None;
+        self.touch();
+    }
+
+    /// Shows an error whose notice has a button reading `action` that
+    /// asks for `then`: a failed save offers Save As....
+    pub fn notify_with(
+        &mut self,
+        text: impl Into<String>,
+        action: impl Into<String>,
+        then: ShellRequest,
+    ) {
+        let text = text.into();
+        let stay = self.config.message_duration.max(Duration::from_secs(10));
+        let toast = crate::ui::Toast::error(&text)
+            .action(action)
+            .seconds(stay.as_secs_f32());
+        let id = self.toasts.push(toast);
+        self.next_steps.retain(|(shown, _)| *shown != id);
+        self.next_steps.push((id, then));
+        self.message = Some((text, true, Instant::now() + stay));
         self.message_path = None;
         self.touch();
     }
@@ -826,6 +851,9 @@ impl Shell {
                         .done(crate::TransferKind::Export, &name, Some(path.clone()));
                 }
                 self.notify_saved(&path, &note);
+            }
+            ShellRequest::FailWith { text, action, then } => {
+                self.notify_with(text, action, *then);
             }
             ShellRequest::CloseWindow => self.close_window(),
             ShellRequest::OpenView {

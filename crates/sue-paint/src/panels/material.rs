@@ -260,7 +260,10 @@ impl SuePaint {
             if let crate::materials::Source::File(path) = &entry.material.source {
                 match sue_platform::fs::remove_file(path) {
                     Ok(()) => cx.notify(tr!("is-no-longer-a-material", name = entry.material.name)),
-                    Err(error) => cx.fail(tr!("cannot-delete-the-material", error = error)),
+                    Err(error) => cx.fail(tr!(
+                        "cannot-delete-the-material",
+                        error = crate::why(&error)
+                    )),
                 }
             }
         }

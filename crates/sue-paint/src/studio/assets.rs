@@ -71,7 +71,7 @@ impl SuePaint {
                     .file_stem()
                     .map(|stem| stem.to_string_lossy().into_owned());
             }
-            Err(error) => cx.fail(tr!("cannot-keep-the-template", error = error)),
+            Err(error) => cx.fail(tr!("cannot-keep-the-template", error = crate::why(&error))),
         }
     }
 
@@ -115,7 +115,7 @@ impl SuePaint {
                 cx.fail(tr!(
                     "cannot-read-the-template",
                     name = material.name,
-                    error = error
+                    error = crate::why(&error)
                 ));
                 return;
             }
@@ -143,7 +143,7 @@ impl SuePaint {
                 cx.fail(tr!(
                     "cannot-read-the-template",
                     name = material.name,
-                    error = error
+                    error = crate::why(&error)
                 ));
             }
         }
@@ -421,7 +421,13 @@ impl SuePaint {
             self.last_dir = Some(dir.to_path_buf());
         }
         let tile = match sue_platform::fs::read(path)
-            .map_err(|error| tr!("cannot-read", path = path.display(), error = error))
+            .map_err(|error| {
+                tr!(
+                    "cannot-read",
+                    path = path.display(),
+                    error = crate::why(&error)
+                )
+            })
             .and_then(|bytes| decode_file(path, &bytes))
         {
             Ok(tile) => tile,
@@ -483,7 +489,13 @@ impl SuePaint {
             return;
         };
         let tile = match sue_platform::fs::read(&path)
-            .map_err(|error| tr!("cannot-read", path = path.display(), error = error))
+            .map_err(|error| {
+                tr!(
+                    "cannot-read",
+                    path = path.display(),
+                    error = crate::why(&error)
+                )
+            })
             .and_then(|bytes| decode_file(&path, &bytes))
         {
             Ok(tile) => tile,
