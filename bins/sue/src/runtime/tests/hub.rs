@@ -47,7 +47,7 @@ fn sue_opens_in_the_workspace_with_nothing_recent_and_on_start_with_recents() {
         runtime.shell.page().map(AppletId::as_str),
         Some(sue_paint::ID)
     );
-    assert!(runtime.shell.reveal() > 0.999, "already in place");
+    assert!(!runtime.shell.hub_open(), "already in place");
     std::fs::create_dir_all(&root).unwrap();
     let photo = root.join("photo.png");
     png(&photo);
@@ -88,7 +88,7 @@ fn pages_open_over_start_and_leave_at_once() {
         start,
     );
     assert_eq!(runtime.shell.page(), Some(&paint));
-    assert!(runtime.shell.reveal() > 0.999, "it is in place at once");
+    assert!(!runtime.shell.hub_open(), "it is in place at once");
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert!(
         runtime
@@ -101,8 +101,7 @@ fn pages_open_over_start_and_leave_at_once() {
     );
 
     runtime.request(ShellRequest::Hub, &mut NoTextures, start);
-    assert!(runtime.shell.hub_open(), "leaving starts at once");
-    assert!(runtime.shell.reveal() < 0.001, "and is over at once");
+    assert!(runtime.shell.hub_open(), "it leaves at once");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -314,7 +313,7 @@ fn open_at_launch_can_open_the_workspace_every_time() {
         again.shell.page().map(AppletId::as_str),
         Some(sue_paint::ID)
     );
-    assert!(again.shell.reveal() > 0.999, "no trip through Sue START");
+    assert!(!again.shell.hub_open(), "no trip through Sue START");
     let _ = std::fs::remove_dir_all(&root);
 }
 

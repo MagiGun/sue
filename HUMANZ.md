@@ -1296,7 +1296,8 @@ Every size and color the interface draws comes from the tokens in
   to 1 against both neighbours and the chosen fill 1.5 to 1 on the panel.
 - Scale (`sue_wm::scale`): Auto by default (under 1200 logical pixels of
   monitor height 100 percent, under 1800 125, else 150), or 100 to 200;
-  Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 returns to Auto.
+  Ctrl+Alt+= and Ctrl+Alt+- step it (Ctrl+Alt+0 stays Sue Paint's 100
+  percent view; Auto is chosen again in Settings).
 
 ### 3.3 Layout solver
 

@@ -71,14 +71,8 @@ pub fn solve_layout(request: &LayoutRequest) -> LayoutSolution {
         .min(area.height() / 4.0)
         .max(0.0);
     let bar = Rect::from_min_max(area.min, pos2(area.right(), area.top() + bar_height));
-    // The Sue button is as wide as the bar is tall, plus a little room on a
-    // desktop, where the bar is short.
-    let button_width = if request.form_factor == FormFactor::Desktop {
-        bar_height + 12.0
-    } else {
-        bar_height
-    }
-    .min(bar.width());
+    // The Sue button is a square as tall as the bar.
+    let button_width = bar_height.min(bar.width());
     let sue_button = Rect::from_min_max(bar.min, pos2(bar.left() + button_width, bar.bottom()));
     let menus = Rect::from_min_max(pos2(sue_button.right(), bar.top()), bar.max);
     let page = Rect::from_min_max(
@@ -118,9 +112,10 @@ pub fn sheet_rect(form_factor: FormFactor, area: Rect) -> Rect {
                 )
             }
         }
+        // Settings' window: 880 by 620 where the screen has room.
         FormFactor::Desktop => egui::vec2(
-            (width - 48.0).min(980.0).max(width.min(320.0)),
-            (height - 64.0).min(720.0).max(height.min(320.0)),
+            (width - 48.0).min(880.0).max(width.min(320.0)),
+            (height - 64.0).min(620.0).max(height.min(320.0)),
         ),
     };
     Rect::from_center_size(area.center(), size.max(egui::Vec2::ZERO))
@@ -197,7 +192,7 @@ mod tests {
         // A desktop's has a largest size, centered, and shrinks into small
         // windows without spilling out.
         let big = sheet_rect(FormFactor::Desktop, screen(2560.0, 1440.0));
-        assert_eq!(big.size(), vec2(980.0, 720.0));
+        assert_eq!(big.size(), vec2(880.0, 620.0));
         assert_eq!(big.center(), egui::pos2(1280.0, 720.0));
         for (w, h) in [(300.0, 200.0), (500.0, 900.0), (1440.0, 900.0)] {
             let area = screen(w, h);

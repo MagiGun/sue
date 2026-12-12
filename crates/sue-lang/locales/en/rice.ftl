@@ -21,7 +21,7 @@ launchpad-open_at_launch = Open At Launch
 ## [display]
 
 display-ui_scale = Interface scale
-    .description = Makes everything larger or smaller, on top of the system's scale; Auto follows the size of the monitor (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to Auto)
+    .description = Makes everything larger or smaller, on top of the system's scale; Auto follows the size of the monitor (Ctrl+Alt+= and Ctrl+Alt+- step it)
 display-interface = Interface
     .description = Which layout Sue uses: Automatic follows the device (touch layouts on tablets and phones)
     .auto = Automatic
@@ -45,11 +45,11 @@ colors-panel = Bars and panels
 colors-pill = Menus and cards
     .description = Menus, boxes and floating surfaces
 colors-hover = Hovered controls
-    .description = A control under the pointer
+    .description = {""}
 colors-active = Pressed and chosen controls
-    .description = A control being pressed, or the one chosen
+    .description = {""}
 colors-border = Borders
-    .description = Hairline borders
+    .description = {""}
 colors-border_active = Borders of focused controls
     .description = Borders of hovered boxes and focused controls
 colors-text = Text
@@ -57,9 +57,9 @@ colors-text = Text
 colors-muted = Secondary text
     .description = Hints, descriptions and inactive icons
 colors-selection = Selected text
-    .description = Text selection highlight
+    .description = {""}
 colors-selection_text = Text inside a selection
-    .description = The color of selected text
+    .description = {""}
 colors-grid = Grid lines
     .description = Grid lines in curve editors
 colors-shadow = Shadow
@@ -78,7 +78,7 @@ input-wheel_line_px = Mouse wheel step (px)
 ## [io]
 
 io-jpeg_quality = JPEG quality
-    .description = JPEG quality for exports to .jpg
+    .description = {""}
 io-convert_dir = Folder for exported files
     .description = Folder for exported and batch converted files (empty saves next to the source)
     .empty = Next to the source file
@@ -89,7 +89,7 @@ audio-output_device = Output device
     .description = Output device (empty for the system default)
     .empty = The system default
 audio-volume = Volume
-    .description = Volume of everything Sue plays
+    .description = {""}
 
 ## [packages]
 
@@ -115,19 +115,19 @@ sue_paint-touch_mode = On phones and tablets
     .simple = Simple
     .studio = Studio
 sue_paint-custom_key_1 = Studio Mode key T1
-    .description = The command Studio Mode's key T1 runs
+    .description = {""}
 sue_paint-custom_key_2 = Studio Mode key T2
-    .description = The command Studio Mode's key T2 runs
+    .description = {""}
 sue_paint-custom_key_3 = Studio Mode key T3
-    .description = The command Studio Mode's key T3 runs
+    .description = {""}
 sue_paint-custom_key_4 = Studio Mode key T4
-    .description = The command Studio Mode's key T4 runs
+    .description = {""}
 sue_paint-custom_key_5 = Studio Mode key T5
-    .description = The command Studio Mode's key T5 runs
+    .description = {""}
 sue_paint-custom_key_6 = Studio Mode key T6
-    .description = The command Studio Mode's key T6 runs
+    .description = {""}
 sue_paint-custom_key_7 = Studio Mode key T7
-    .description = The command Studio Mode's key T7 runs
+    .description = {""}
 sue_paint-theme = Theme
     .description = Sue Paint's colors: its own Gray, Sue's theme (follows it), Dark Gray, or Custom (below)
     .gray = Gray
@@ -192,11 +192,11 @@ sue_paint_colors-panel = Palettes and menus
 sue_paint_colors-pill = Fields, chips and cards
     .description = Fields, chips and cards on the palettes
 sue_paint_colors-hover = Hovered controls
-    .description = A control under the pointer
+    .description = {""}
 sue_paint_colors-active = Pressed and chosen controls
-    .description = A control being pressed, or the one chosen
+    .description = {""}
 sue_paint_colors-border = Borders
-    .description = Hairline borders
+    .description = {""}
 sue_paint_colors-border_active = Borders of focused controls
     .description = Borders of chosen and focused controls
 sue_paint_colors-text = Text
@@ -204,9 +204,9 @@ sue_paint_colors-text = Text
 sue_paint_colors-muted = Secondary text
     .description = Hints, descriptions and inactive icons
 sue_paint_colors-selection = Selected text
-    .description = Text selection highlight
+    .description = {""}
 sue_paint_colors-selection_text = Text inside a selection
-    .description = The color of selected text
+    .description = {""}
 sue_paint_colors-grid = Grids and rulers
     .description = Grid lines and rulers on the canvas
 sue_paint_colors-shadow = Shadow
@@ -215,23 +215,23 @@ sue_paint_colors-shadow = Shadow
 ## [keys]
 
 keys-command_palette = Command Palette
-    .description = Open the command palette
+    .description = {""}
 keys-command_palette_alt = Command Palette, Second Key
-    .description = Open the command palette (alternative)
+    .description = {""}
 keys-open_settings = Open Settings
-    .description = Open Settings
+    .description = {""}
 keys-open_file = Open a File
-    .description = Open a file
+    .description = {""}
 keys-save = Save
-    .description = Save the project
+    .description = {""}
 keys-quit = Quit
-    .description = Quit Sue
+    .description = {""}
 keys-undo = Undo
-    .description = Undo the last change
+    .description = {""}
 keys-redo = Redo
-    .description = Redo
+    .description = {""}
 keys-redo_alt = Redo, Second Key
-    .description = Redo (alternative)
+    .description = {""}
 
 ## [sue_paint_keys]
 

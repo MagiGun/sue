@@ -80,16 +80,20 @@ pictures, and nothing else. Click a card to open it where it belongs.
 - A project whose file is gone (moved, renamed or deleted) stays on the
   list **greyed out**, with **File not found** under its name. It cannot be
   opened.
-- Every card has an **x** at the end of its name: **Remove from the list**.
-  It goes at once, with no question. Only the list forgets it: the file
-  itself is never touched.
+- Under each name is the picture's size in pixels, when Sue knows it,
+  and when you last opened it ("1600 x 1200, 2 hours ago").
+- A card shows an **x** at the end of its name while the pointer is on
+  it: **Remove from the List**. It goes at once, with no question. Only
+  the list forgets it: the file itself is never touched.
 - Work Sue kept for you that was never saved (Sue keeps it a minute after
   you change it, and again when you quit, so a crash loses nothing) shows
   among the cards too, as **Not saved**. Click it to bring it back. Its
   **x** (or **Discard** in its right-click menu) throws it away at once;
   the notice that says so has **Undo**, which brings it back until Sue
   starts again.
-- With nothing on the list, Sue START says so in one line.
+- With nothing on the list, Sue START says so ("No recent projects").
+- A line at the bottom names the keys: `Ctrl+N` New, `Ctrl+O` Open and
+  `Tab` Command Palette.
 
 **How you make and open files.** Sue START has no New or Open buttons on
 purpose. When there is nothing recent, Sue does not open on an empty Sue
@@ -107,7 +111,9 @@ The Sue menu goes back to Sue START from the workspace. In Settings,
 General, **Open At Launch** can send Sue straight into the workspace
 every time instead; `Ctrl+Z` undoes that like any other change.
 
-The arrow keys walk the cards, and `Enter` opens the one in focus.
+The arrow keys walk the cards (up and down by a row), `Enter` opens the
+one in focus, `Delete` takes it off the list, and the Menu key or
+`Shift+F10` opens its right-click menu.
 
 ### The Sue button and its menu
 
@@ -270,12 +276,14 @@ click beside it closes it. A list of categories runs down the left
 page for each studio, Keyboard Shortcuts, Packages and Advanced), and
 the right side shows only that category. Rows most people never need wait
 under closed titles (the colors, sizes and spacing, animation details); a
-click opens one. Type in "Filter settings..." to search all of them; Clip
+click opens one. Type in "Filter settings..." at the top of the list to
+search all of them; Clip
 Studio Paint's names for an option find Sue Paint's setting too
 ("Brush-type cursor" finds Brush cursor). A setting you changed shows **Reset**
-beside it to go back to how Sue comes; **Reset This Page** and **Reset All
-Settings** (click it twice) do the same for a page or for everything, and
-each reset undoes with `Ctrl+Z`.
+beside it to go back to how Sue comes; **Reset This Page**, at the top
+right of each page, does the same for the page, and **Reset All
+Settings** on the Advanced page (click it twice) for everything; each
+reset undoes with `Ctrl+Z`.
 
 Settings fits the screen it is on. On a phone it fills the screen: held
 upright, the categories are a list, a tap opens one, and **All settings** at

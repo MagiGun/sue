@@ -6,7 +6,7 @@
 //! to under 1800 at 125 percent, a taller one at 150 percent, so a 2560 by
 //! 1440 display at the system's 100 percent is not tiny. It follows the
 //! window to another monitor. Ctrl+Alt+= and Ctrl+Alt+- step through the
-//! choices, Ctrl+Alt+0 goes back to Auto ([`shortcut`]).
+//! choices ([`shortcut`]); Auto is chosen again in Settings.
 
 use egui::{Key, KeyboardShortcut, Modifiers};
 
@@ -123,9 +123,6 @@ pub const SCALE_UP_PLUS: KeyboardShortcut =
 /// The keys that step the scale down.
 pub const SCALE_DOWN: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::ALT), Key::Minus);
-/// The keys that go back to Auto.
-pub const SCALE_AUTO: KeyboardShortcut =
-    KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::ALT), Key::Num0);
 
 /// Takes a scale shortcut pressed this frame, if nothing before took the
 /// keys, and answers the choice it leads to from `current`.
@@ -136,8 +133,6 @@ pub fn shortcut(ctx: &egui::Context, current: UiScale) -> Option<UiScale> {
             Some(current.step(true, height))
         } else if input.consume_shortcut(&SCALE_DOWN) {
             Some(current.step(false, height))
-        } else if input.consume_shortcut(&SCALE_AUTO) {
-            Some(UiScale::Auto)
         } else {
             None
         }
@@ -192,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shortcuts_step_and_return_to_auto() {
+    fn the_shortcuts_step_and_leave_ctrl_alt_0_alone() {
         let ctx = egui::Context::default();
         let press = |key| egui::Event::Key {
             key,
@@ -206,7 +201,6 @@ mod tests {
             (Key::Equals, UiScale::Percent(100)),
             (Key::Minus, UiScale::Percent(150)),
             (Key::Num0, UiScale::Percent(150)),
-            (Key::Num0, UiScale::Auto),
         ] {
             let raw = egui::RawInput {
                 events: vec![press(key)],
@@ -220,7 +214,7 @@ mod tests {
             [
                 Some(UiScale::Percent(125)),
                 Some(UiScale::Percent(125)),
-                Some(UiScale::Auto),
+                // Ctrl+Alt+0 is Sue Paint's 100 percent view.
                 None
             ]
         );

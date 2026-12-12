@@ -408,13 +408,6 @@ impl Shell {
         self.page.is_none()
     }
 
-    /// 1 while a studio or tool covers Sue START, else 0 (pages appear at
-    /// once).
-    #[must_use]
-    pub fn reveal(&self) -> f32 {
-        if self.page.is_some() { 1.0 } else { 0.0 }
-    }
-
     /// Marks the shell as running in the desktop window, where applets may
     /// open native dialogs.
     pub fn set_interactive(&mut self, interactive: bool) {
@@ -595,7 +588,7 @@ impl Shell {
             now,
             dt,
             page: self.page.clone(),
-            reveal: self.reveal(),
+            reveal: if self.page.is_some() { 1.0 } else { 0.0 },
             interactive: self.interactive,
         }
     }

@@ -452,11 +452,24 @@ package-failed = The package could not be installed: { $why }
 # "START" in silver.
 start-title-sue = Sue
 start-title-start = START
-start-empty = No recent projects yet.
-start-empty-keys = No recent projects yet. { $new } makes a new one, { $open } opens a file.
+start-no-recent = No recent projects
+# The count at the right of the page's name.
+start-count = { $count ->
+    [one] { $count } project
+   *[other] { $count } projects
+}
+# The line of keys under the cards: a key, then what it does.
+start-key-new = New
+start-key-open = Open
+start-key-palette = Command Palette
+# A card's second line: the picture's size in pixels, then when it was
+# last opened.
+start-size-ago = { $width } x { $height }, { $ago }
+start-menu-show-in-folder = Show in Folder
+start-discard-menu = Discard
 start-missing = File not found
 start-not-saved = Not saved, kept { $ago }
-start-remove = Remove from the list
+start-remove = Remove from the List
 start-copy-path = Copy Path
 start-recover = Recover
 

@@ -22,6 +22,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Sue START is rebuilt: a centered column with the wordmark and the
+  count of projects, then whole cards in a grid that fills it. Each card
+  shows its picture, its name and, under it, the picture's size and when
+  it was last opened. The x shows while the pointer is on a card. A line
+  at the bottom names the keys for New, Open and the command palette.
+  The arrow keys move through the grid, Delete removes a card and the
+  Menu key or Shift+F10 opens its menu.
+- The menu bar, the command palette and Settings follow the new look:
+  flat menu titles, a palette that shows each command's group and key,
+  and a Settings window of 880 by 620 with the reset of a page at its
+  top right; Reset All Settings is on the Advanced page now. Lines under
+  a setting that only said its name again are gone.
+- Ctrl+Alt+0 no longer sets the interface scale back to Auto, so it stays
+  Sue Paint's 100 percent view; choose Auto in Settings.
+
 - With no canvas open, the canvas area says the keys: "Ctrl+N new,
   Ctrl+O open, or drop a picture here".
 - The New dialog opens with the last canvas you made (its kind, size,

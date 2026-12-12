@@ -78,7 +78,7 @@ pub use list::{
     EmptyState, Leading, ListRow, RowAction, RowOutput, TreeOutput, TreeRow, divider, empty_state,
     heading, list_row, tree_row,
 };
-pub use menu::{MenuEvent, MenuRequest, MenuState, context_menu, popover};
+pub use menu::{MenuEvent, MenuRequest, MenuState, context_menu, open_context_menu, popover};
 pub use progress::{
     ProgressBar, Skeleton, Spinner, paint_skeleton, progress_bar, skeleton, spinner,
 };

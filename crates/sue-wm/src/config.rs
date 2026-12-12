@@ -48,7 +48,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         declare(
             crate::scale::UI_SCALE_KEY,
             choice("auto", &crate::scale::UI_SCALE_CHOICES),
-            "Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to auto)",
+            "Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it)",
         )
         .labeled("Interface Scale"),
         declare(

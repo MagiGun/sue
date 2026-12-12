@@ -18,13 +18,16 @@ use egui::{
     StrokeKind, TextureId, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
-use super::focus::focus_ring;
+use super::focus::{focus_ring, focus_visible};
 use super::list::{
-    DISABLED_PICTURE, ListRow, RowAction, actions_ui, blend, heading, one_line, paint_line, salted,
-    scoped, state_fill, under_pointer,
+    DISABLED_PICTURE, RowAction, actions_ui, blend, heading, one_line, paint_line, salted, scoped,
+    state_fill, under_pointer,
 };
 use super::progress::paint_skeleton;
-use super::tokens::{Density, Elevation, Radius, Space, TextRole, nested_radius};
+use super::tokens::{
+    Density, Elevation, Radius, Space, TextRole, hairline_width, nested_radius, snap_line,
+    snap_rect,
+};
 use crate::Theme;
 use crate::icons::{self, Icon};
 
@@ -336,7 +339,23 @@ pub struct ThumbnailOutput {
     pub action: Option<usize>,
 }
 
-/// A file, a page or a preset as its picture over its name.
+/// Height of a thumbnail card's footer with a name and a line under it:
+/// 12, the name's line (18), 2, the line under it (17), 12, on the grid.
+const FOOTER_TWO_LINES: f32 = 60.0;
+
+/// Height of a thumbnail card's footer with a name only.
+const FOOTER_ONE_LINE: f32 = 44.0;
+
+/// Side of the icon that stands for a picture that will not come.
+const PLACEHOLDER_ICON: f32 = 32.0;
+
+/// A file, a page or a preset as its picture over its name: one
+/// rectangle (radius 5, a hairline round it, the panel's fill), the
+/// picture 4:3 on the page's fill with a hairline under it, and a footer
+/// with the name in BodyStrong and a muted line under it. Under the
+/// pointer its outline takes the strong color; with keyboard focus (or
+/// chosen) it is two points of it. Its actions show only while it is
+/// under the pointer or holds focus.
 #[derive(Clone, Copy, Debug)]
 #[must_use = "a card draws nothing until it is shown"]
 pub struct ThumbnailCard<'a> {
@@ -429,6 +448,26 @@ impl<'a> ThumbnailCard<'a> {
         vec2(density.row() * 6.0, density.row() * 6.0)
     }
 
+    /// Height of the footer under the picture: 12 of padding above and
+    /// below the name (and the line under it, 2 below the name).
+    #[must_use]
+    pub fn footer_height(two_lines: bool) -> f32 {
+        if two_lines {
+            FOOTER_TWO_LINES
+        } else {
+            FOOTER_ONE_LINE
+        }
+    }
+
+    /// The size of a card `width` wide: a 4:3 picture over the footer.
+    #[must_use]
+    pub fn size_for(width: f32, two_lines: bool) -> Vec2 {
+        vec2(
+            width,
+            (width * 0.75).round() + Self::footer_height(two_lines),
+        )
+    }
+
     /// Draws the card.
     pub fn show(mut self, ui: &mut Ui, theme: &Theme) -> ThumbnailOutput {
         self.id = scoped(ui, self.id);
@@ -436,6 +475,7 @@ impl<'a> ThumbnailCard<'a> {
         let enabled = self.enabled && ui.is_enabled();
         let size = self.size.unwrap_or(Self::default_size(density));
         let (_, rect) = ui.allocate_space(size);
+        let rect = snap_rect(rect);
         let sense = if enabled {
             Sense::click()
         } else {
@@ -445,73 +485,83 @@ impl<'a> ThumbnailCard<'a> {
         let (title, selected) = (self.title, self.selected);
         response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, title));
 
-        let pad = theme.space(Space::P8);
-        let gap = theme.space(Space::P4);
-        let footer = ListRow::height(theme, density, self.detail.is_some()).min(rect.height());
+        let pad = theme.space(Space::P12);
+        let footer = Self::footer_height(self.detail.is_some()).min(rect.height());
         let footer_rect = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer), rect.max);
         let picture = Rect::from_min_max(rect.min, pos2(rect.right(), footer_rect.top()));
         let visible = ui.is_rect_visible(rect);
-        let mut lit = (theme.surface(2), 0.0);
+        let fill = theme.surface(1);
+        let focused = focus_visible(ui.ctx()) && response.has_focus();
+        let over = under_pointer(&response);
         if visible {
-            lit = paint_box(ui, &response, theme, enabled);
+            ui.painter()
+                .rect_filled(rect, theme.radius(Radius::Lg), fill);
             self.paint_picture(ui, picture, theme, enabled);
-            paint_outline(ui, rect, theme, lit, self.selected);
         }
-        let fill = lit.0;
         // The tick box and the actions come after the card, so a click
-        // on one of them is theirs.
+        // on one of them is theirs. The actions show only while the card
+        // is under the pointer or holds focus.
         let ticked = self.tick_ui(ui, &response, theme, picture, enabled);
-        let (action, right) = actions_ui(
-            ui,
-            theme,
-            self.id,
-            self.actions,
-            (
-                rect.right() - gap,
-                footer_rect.center().y,
-                density.min_hit().min(footer),
-            ),
-            (fill, false),
-            enabled || (self.actions_always && ui.is_enabled()),
-        );
+        let side = if density == Density::Touch {
+            density.min_hit().min(footer)
+        } else {
+            Density::Compact.icon_button()
+        };
+        let inset = theme.space(Space::P8);
+        let reserved = if self.actions.is_empty() {
+            0.0
+        } else {
+            side * self.actions.len() as f32 + theme.space(Space::P4) + inset - pad
+        };
+        let action = if !self.actions.is_empty() && (over || focused) {
+            actions_ui(
+                ui,
+                theme,
+                self.id,
+                self.actions,
+                (rect.right() - inset, footer_rect.center().y, side),
+                (fill, false),
+                enabled || (self.actions_always && ui.is_enabled()),
+            )
+            .0
+        } else {
+            None
+        };
         if visible {
             let painter = ui.painter();
             let (ink, soft) = if enabled {
                 (theme.text, theme.text_muted_on(fill))
             } else {
-                let faint = theme.text_disabled(fill);
-                (faint, faint)
+                (theme.text_muted(), theme.text_muted())
             };
             let left = rect.left() + pad;
-            let room = right
-                - if self.actions.is_empty() {
-                    pad - gap
-                } else {
-                    gap
-                }
-                - left;
-            let middle = footer_rect.center().y;
+            let room = rect.right() - pad - reserved - left;
             let name = one_line(
                 painter,
                 self.title,
-                theme.text_font(TextRole::Body),
+                theme.text_font(TextRole::BodyStrong),
                 ink,
                 room,
             );
-            match self.detail {
-                None => paint_line(painter, left, middle, name),
-                Some(detail) => {
-                    let font = theme.text_font(TextRole::Caption);
-                    let detail = one_line(painter, detail, font, soft, room);
-                    let between = theme.space(Space::P2);
-                    let block = name.size().y + between + detail.size().y;
-                    let top = middle - block / 2.0;
-                    let second = top + name.size().y + between + detail.size().y / 2.0;
-                    paint_line(painter, left, top + name.size().y / 2.0, name);
-                    paint_line(painter, left, second, detail);
-                }
+            let first = footer_rect.top() + pad + TextRole::BodyStrong.line_height() / 2.0;
+            paint_line(painter, left, first, name);
+            if let Some(detail) = self.detail {
+                let font = theme.text_font(TextRole::Caption);
+                let detail = one_line(painter, detail, font, soft, room);
+                let second = footer_rect.bottom() - pad - TextRole::Caption.line_height() / 2.0;
+                paint_line(painter, left, second, detail);
             }
-            focus_ring(ui, &response, theme.radius(Radius::Lg), theme);
+            // The outline goes over the picture: a hairline at rest, the
+            // strong color under the pointer, two points of it for focus
+            // and for the chosen card.
+            let stroke = if self.selected || focused {
+                Stroke::new(Theme::STRONG_STROKE, theme.border_active)
+            } else if enabled && over {
+                Stroke::new(hairline_width(), theme.border_active)
+            } else {
+                theme.hairline()
+            };
+            painter.rect_stroke(rect, theme.radius(Radius::Lg), stroke, StrokeKind::Inside);
         }
         ThumbnailOutput {
             response,
@@ -520,14 +570,9 @@ impl<'a> ThumbnailCard<'a> {
         }
     }
 
-    /// The picture's ground and what stands on it.
+    /// The picture's ground, what stands on it and the hairline under it.
     fn paint_picture(&self, ui: &Ui, picture: Rect, theme: &Theme, enabled: bool) {
-        let edge = theme.border_width.max(1.0);
-        let inner = Rect::from_min_max(
-            picture.min + Vec2::splat(edge),
-            pos2(picture.right() - edge, picture.bottom()),
-        );
-        let top = nested_radius(theme.radius(Radius::Lg), edge);
+        let top = nested_radius(theme.radius(Radius::Lg), hairline_width());
         let corners = CornerRadiusF32 {
             nw: top,
             ne: top,
@@ -537,16 +582,21 @@ impl<'a> ThumbnailCard<'a> {
         let painter = ui.painter();
         if matches!(self.thumbnail, Thumbnail::Loading) {
             // The skeleton is the ground.
-            paint_skeleton(ui, inner, corners, theme);
-            return;
+            paint_skeleton(ui, picture, corners, theme);
+        } else {
+            painter.rect_filled(picture, corners, theme.surface(0));
         }
-        painter.rect_filled(inner, corners, theme.surface(0));
-        let room = inner.shrink(theme.space(Space::P4));
+        let room = picture.shrink(theme.space(Space::P12));
         match self.thumbnail {
             Thumbnail::Picture(texture, [width, height]) if width > 0 && height > 0 => {
+                // Fitted whole, never stretched, and never larger than one
+                // point for each of its pixels.
                 let (width, height) = (width as f32, height as f32);
-                let scale = (room.width() / width).min(room.height() / height);
-                let shown = Rect::from_center_size(room.center(), vec2(width, height) * scale);
+                let scale = (room.width() / width).min(room.height() / height).min(1.0);
+                let shown = snap_rect(Rect::from_center_size(
+                    room.center(),
+                    vec2(width, height) * scale,
+                ));
                 let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
                 let tint = if enabled {
                     Color32::WHITE
@@ -556,18 +606,25 @@ impl<'a> ThumbnailCard<'a> {
                 painter.image(texture, shown, whole, tint);
             }
             Thumbnail::Placeholder(icon) => {
-                let side = (room.width().min(room.height()) * 0.4)
-                    .clamp(0.0, Density::of(ui).icon() * 3.0);
-                let at = Rect::from_center_size(room.center(), Vec2::splat(side));
+                let side = PLACEHOLDER_ICON
+                    .min(room.width())
+                    .min(room.height())
+                    .max(0.0);
+                let at = snap_rect(Rect::from_center_size(room.center(), Vec2::splat(side)));
                 let ink = if enabled {
                     theme.text_muted()
                 } else {
-                    theme.text_disabled(theme.surface(0))
+                    theme.text_muted().gamma_multiply(0.5)
                 };
                 icons::paint(painter, at, icon, ink);
             }
             Thumbnail::Picture(..) | Thumbnail::Loading => {}
         }
+        painter.hline(
+            picture.x_range(),
+            snap_line(picture.bottom() - hairline_width() / 2.0),
+            theme.hairline(),
+        );
     }
 
     /// The tick box: drawn and asked. Returns `true` when it was clicked.
@@ -689,8 +746,12 @@ mod tests {
         let seen = run.click(corner, draw);
         assert!(seen.iter().any(|output| output.ticked));
         assert!(seen.iter().all(|output| !output.response.clicked()));
-        // The action at the end of the footer.
-        let footer = rect.right_bottom() - vec2(theme.space(Space::P4) + 6.0, 12.0);
+        // The action at the end of the footer, shown under the pointer.
+        let footer = rect.right_bottom()
+            - vec2(
+                theme.space(Space::P8) + Density::Compact.icon_button() / 2.0,
+                ThumbnailCard::footer_height(true) / 2.0,
+            );
         let seen = run.click(footer, draw);
         assert_eq!(
             seen.iter()

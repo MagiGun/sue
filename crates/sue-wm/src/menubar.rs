@@ -29,7 +29,7 @@ use egui::{Id, Rect, Sense, Ui, pos2, vec2};
 
 use crate::Theme;
 use crate::ui::menu::{MenuEvent, MenuRequest, MenuState};
-use crate::ui::{Density, Radius, TextRole};
+use crate::ui::{Density, Space, TextRole, cap_centered_top, hairline_width, snap, snap_rect};
 
 /// One entry of a menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,8 +320,10 @@ impl MenuBar {
         }
         let painter = ui.painter().with_clip_rect(rect);
         let font = theme.text_font(TextRole::Body);
-        let radius = theme.radius(Radius::Md);
-        let mut x = rect.left() + 4.0;
+        let pad = Space::P8.pt();
+        // The titles fill the bar's height, flat, over its hairline.
+        let (top, bottom) = (rect.top(), snap(rect.bottom() - hairline_width()));
+        let mut x = rect.left();
         let mut titles = Vec::with_capacity(menus.len());
         // Only a pointer that moves takes the bar from menu to menu: one
         // resting on a title leaves the keyboard free to go elsewhere.
@@ -329,10 +331,10 @@ impl MenuBar {
         let mut hovered = Vec::with_capacity(menus.len());
         for (index, menu) in menus.iter().enumerate() {
             let galley = painter.layout_no_wrap(menu.title.clone(), font.clone(), theme.text);
-            let title = Rect::from_min_size(
-                pos2(x, rect.top() + 2.0),
-                vec2(galley.size().x + 18.0, rect.height() - 4.0),
-            );
+            let title = snap_rect(Rect::from_min_max(
+                pos2(x, top),
+                pos2(x + galley.size().x + pad * 2.0, bottom),
+            ));
             x = title.right();
             let response = ui.interact(title, base.with(("title", index)), Sense::click());
             response.widget_info(|| {
@@ -387,7 +389,7 @@ impl MenuBar {
             if shown || hovered[index] {
                 painter.rect_filled(
                     title,
-                    radius,
+                    0.0,
                     if shown {
                         theme.fill_selected()
                     } else {
@@ -395,7 +397,11 @@ impl MenuBar {
                     },
                 );
             }
-            painter.galley(title.center() - galley.size() / 2.0, galley, theme.text);
+            let at = pos2(
+                title.left() + pad,
+                cap_centered_top(title.center().y, TextRole::Body.size()),
+            );
+            painter.galley(at, galley, theme.text);
         }
         picked
     }

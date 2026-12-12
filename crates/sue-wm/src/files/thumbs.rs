@@ -24,6 +24,9 @@ pub struct Thumb {
     pub size: [u32; 2],
     /// The pixels, four bytes each.
     pub pixels: Vec<u8>,
+    /// The size in pixels of the picture it was made from, when that was
+    /// read on the way (a `.sue` file's preview does not tell it).
+    pub source: Option<[u32; 2]>,
 }
 
 /// The work a studio does to make a [`Thumb`] of a file: given the file,
@@ -202,7 +205,11 @@ pub fn preview_from<R: std::io::Read + std::io::Seek>(input: &mut R, side: u32) 
         "preview.jxl"
     };
     let tile = sue_io::picture_ops::read_picture(Path::new(name), &chunk.payload).ok()?;
-    Some(shrink(&tile, side))
+    // The preview is smaller than the picture it shows.
+    Some(Thumb {
+        source: None,
+        ..shrink(&tile, side)
+    })
 }
 
 /// `tile` (RGBA8) box-filtered down to at most `side` on its long edge,
@@ -251,6 +258,7 @@ pub fn shrink(tile: &RasterTile2D, side: u32) -> Thumb {
     Thumb {
         size: [w, h],
         pixels,
+        source: Some([width, height]),
     }
 }
 
@@ -325,6 +333,7 @@ mod tests {
             Some(Thumb {
                 size: [side.min(8), 1],
                 pixels: vec![9; side.min(8) as usize * 4],
+                source: None,
             })
         });
         let mut thumbs = Thumbs::new(Some(maker));
@@ -424,6 +433,7 @@ mod tests {
             Some(Thumb {
                 size: [1, 1],
                 pixels: vec![shade; 4],
+                source: None,
             })
         })
     }

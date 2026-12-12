@@ -816,7 +816,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     let opened = match (workspace_at_boot, recents_at_boot) {
         (true, _) => {
             ensure(
-                runtime.shell.page() == Some(&paint) && runtime.shell.reveal() > 0.999,
+                runtime.shell.page() == Some(&paint),
                 "Sue did not open straight into the workspace",
             )?;
             "booted straight into the workspace (Open At Launch)".to_owned()
@@ -867,7 +867,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
     let opened_in = run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(
-        runtime.shell.page() == Some(&paint) && runtime.shell.reveal() > 0.999,
+        runtime.shell.page() == Some(&paint),
         "the workspace did not open",
     )?;
     ensure(
@@ -877,7 +877,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     runtime.request(ShellRequest::Hub, &mut tex, clock);
     run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(
-        runtime.shell.hub_open() && runtime.shell.reveal() == 0.0,
+        runtime.shell.hub_open(),
         "the workspace did not go back to Sue START",
     )?;
     let profile = runtime.engine.profile;
