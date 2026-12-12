@@ -738,14 +738,19 @@ fn content_pages(known: &mut Content, raster: &RasterTile2D) -> u64 {
         };
     }
     let same = TILE_SIZE == PAGE && revisions.len() == count;
-    for (index, (seen, any)) in known.revisions.iter_mut().zip(&mut known.any).enumerate() {
-        let now = revisions.get(index).copied().filter(|_| same);
-        if now.is_some_and(|now| now == *seen) {
-            continue;
-        }
-        let (tx, ty) = (index as u32 % across, index as u32 / across);
-        *any = square_has_pixels(raster, tx, ty);
-        *seen = now.unwrap_or(u64::MAX);
+    let now = |index: usize| revisions.get(index).copied().filter(|_| same);
+    let changed: Vec<usize> = (0..count)
+        .filter(|index| now(*index).is_none_or(|now| now != known.revisions[*index]))
+        .collect();
+    // A picture opened looks at every square, gigabytes for a hundred
+    // layers: on every core.
+    let found = super::tiles::each_index(changed.len(), |n| {
+        let index = changed[n];
+        square_has_pixels(raster, index as u32 % across, index as u32 / across)
+    });
+    for (index, any) in changed.into_iter().zip(found) {
+        known.any[index] = any;
+        known.revisions[index] = now(index).unwrap_or(u64::MAX);
     }
     known.any.iter().filter(|any| **any).count() as u64
 }
@@ -1945,6 +1950,55 @@ impl GpuCompositor {
             let (tx, ty) = (index as u32 % across, index as u32 / across);
             *stamp += 1;
             paged.stamps[index] = *stamp;
+            // A whole square of 8-bit pixels goes up straight from the
+            // raster, without a copy of its own; whether it holds anything
+            // is known from the look at the picture's size this frame.
+            let whole = (tx + 1) * PAGE <= size[0] && (ty + 1) * PAGE <= size[1];
+            let plain = matches!(
+                (raster.format(), kind),
+                (PixelFormat::Rgba8, PageKind::Color) | (PixelFormat::Gray8, PageKind::Gray)
+            );
+            if whole
+                && plain
+                && let Some(bytes) = raster.bytes()
+            {
+                let known = match slot {
+                    Slot::Pixels(id) => self
+                        .content
+                        .get(&id)
+                        .filter(|found| found.any.len() == count && same)
+                        .map(|found| found.any[index]),
+                    _ => None,
+                };
+                let per = kind.bytes() as usize;
+                let stride = size[0] as usize * per;
+                let start = (ty * PAGE) as usize * stride + (tx * PAGE) as usize * per;
+                let any = known.unwrap_or_else(|| {
+                    (0..PAGE as usize).any(|y| {
+                        let row =
+                            &bytes[start + y * stride..start + y * stride + PAGE as usize * per];
+                        match kind {
+                            PageKind::Color => row.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
+                            _ => row.iter().any(|value| *value != 0),
+                        }
+                    })
+                });
+                if any {
+                    let page = match paged.pages[index] {
+                        Some(page) => page,
+                        None => {
+                            let page = gpu.alloc_page(kind)?;
+                            paged.pages[index] = Some(page);
+                            page
+                        }
+                    };
+                    self.sent += 1;
+                    gpu.write_page(kind, page, [0, 0], [PAGE, PAGE], &bytes[start..], stride);
+                } else if let Some(page) = paged.pages[index].take() {
+                    gpu.free_page(kind, page);
+                }
+                continue;
+            }
             match page_bytes(raster, kind, tx, ty) {
                 Some(bytes) => {
                     let page = match paged.pages[index] {

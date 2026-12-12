@@ -64,7 +64,9 @@ fn scene() -> Scene {
     set(&mut arena, history, clipped, picture::OPACITY, 0.7);
     moved.push(clipped);
     // An isolated folder of two layers, one Screen, one masked.
-    let screen = noise(&mut arena, history, picture, 24, |x, y| (x / 64 + y / 64) % 2 == 0);
+    let screen = noise(&mut arena, history, picture, 24, |x, y| {
+        (x / 64 + y / 64) % 2 == 0
+    });
     set(&mut arena, history, screen, picture::BLEND, "screen");
     let (edit, folder) = doc::new_folder(&arena, picture, Some(screen), true);
     apply(&mut arena, history, edit);
@@ -94,8 +96,12 @@ fn scene() -> Scene {
     );
     apply(&mut arena, history, edit);
     set(&mut arena, history, fill, picture::BLEND, "multiply");
-    let (edit, _) = doc::new_mask(&arena, fill, |x, y| if (x + y) % 160 < 80 { 1.0 } else { 0.0 })
-        .unwrap();
+    let (edit, _) = doc::new_mask(
+        &arena,
+        fill,
+        |x, y| if (x + y) % 160 < 80 { 1.0 } else { 0.0 },
+    )
+    .unwrap();
     apply(&mut arena, history, edit);
     let (edit, invert) = doc::new_correction(&arena, picture, Some(fill), "Invert", "invert");
     apply(&mut arena, history, edit);
@@ -227,14 +233,7 @@ fn layers_seen_through_a_camera_match_the_cpu() {
         1,
         [0, 0, scene.size[0], scene.size[1]],
     );
-    compare_view(
-        "part",
-        &scene,
-        &view,
-        &mut compositor,
-        1,
-        [13, 7, 671, 509],
-    );
+    compare_view("part", &scene, &view, &mut compositor, 1, [13, 7, 671, 509]);
     with_gpu(|canvas, _| compositor.release(canvas));
 }
 

@@ -1380,6 +1380,22 @@ fn frame_costs() {
         gpu.as_ref()
             .map_or("no GPU".to_owned(), |gpu| gpu.context.adapter_label())
     );
+    // The program made the first time in this process, before anything
+    // else asks for it (what a launch pays once).
+    if let Some(gpu) = gpu.as_mut()
+        && let Some(canvas) = gpu.painter.canvas_gpu()
+    {
+        use sue_picture::composite::gpu::{PROGRAM_KEY, program};
+        let start = Instant::now();
+        let made = canvas.program(PROGRAM_KEY ^ 1, &program(true));
+        println!(
+            "program made in {:.0} ms, the first time in this process{}",
+            ms(start),
+            made.err()
+                .map(|error| format!(" (failed: {error})"))
+                .unwrap_or_default()
+        );
+    }
     let size = [4000, 3000];
     for &(count, dressed) in &counts {
         let start = Instant::now();
