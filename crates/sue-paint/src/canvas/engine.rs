@@ -1678,15 +1678,10 @@ impl SuePaint {
         }
         let pen = stroke.last.pos;
         if let Some(shaping) = stroke.shaping.as_mut() {
-            // A shape already made follows the pen: a line's far end, or
-            // the shape turned and sized around its middle (always from
-            // the shape as it was made, the pen's way since carried over
-            // it).
-            if (pen[0] - shaping.at[0]).hypot(pen[1] - shaping.at[1]) < 0.5 {
+            // A figure is already there: the pen reshapes it.
+            let Some(moved) = shaping.follow(pen) else {
                 return;
-            }
-            let moved = crate::smart::dragged(&shaping.path, shaping.pivot, shaping.reference, pen);
-            shaping.at = pen;
+            };
             let samples = shape_samples(stroke, &moved);
             let Some(Gesture::Engine(mut stroke)) = self.gesture.take() else {
                 return;
@@ -1706,19 +1701,22 @@ impl SuePaint {
             .get_f64(SMART_HOLD_SECONDS)
             .unwrap_or(crate::smart::HOLD_SECONDS)
             .clamp(0.1, 5.0);
-        match stroke.rest {
-            Some((since, at)) if at.distance(pointer) <= crate::smart::HOLD_REACH => {
-                let waited = now - since;
-                if waited < hold {
-                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(hold - waited));
-                    return;
-                }
-            }
-            _ => {
+        // A pen that left the resting spot starts a new rest; one still
+        // resting wakes the frame again when the hold is due.
+        let resting_since = stroke
+            .rest
+            .filter(|(_, spot)| spot.distance(pointer) <= crate::smart::HOLD_REACH)
+            .map(|(since, _)| since);
+        let remaining = match resting_since {
+            Some(since) => hold - (now - since),
+            None => {
                 stroke.rest = Some((now, pointer));
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(hold));
-                return;
+                hold
             }
+        };
+        if resting_since.is_none() || remaining > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+            return;
         }
         // Rested long enough: the shape, if the stroke makes one.
         let points: Vec<[f32; 2]> = stroke.raw.iter().map(|sample| sample.pos).collect();
@@ -1728,15 +1726,6 @@ impl SuePaint {
             stroke.rest = Some((now, pointer));
             return;
         };
-        let reference = path
-            .iter()
-            .copied()
-            .min_by(|a, b| {
-                let from = |p: &[f32; 2]| (p[0] - pen[0]).hypot(p[1] - pen[1]);
-                from(a).total_cmp(&from(b))
-            })
-            .unwrap_or(pen);
-        let pivot = crate::smart::pivot(&path);
         // A shape ends where it is drawn to: it does not flick.
         stroke.brush.preset.input.flick = false;
         if let Some(keep) = stroke.keep.as_mut() {
@@ -1747,12 +1736,7 @@ impl SuePaint {
             return;
         };
         self.engine_redraw(&mut stroke, samples, cx);
-        stroke.shaping = Some(Shaping {
-            pivot,
-            reference,
-            at: pen,
-            path,
-        });
+        stroke.shaping = Some(Shaping::new(path, pen));
         self.gesture = Some(Gesture::Engine(stroke));
     }
 }
