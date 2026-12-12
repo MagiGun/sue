@@ -347,8 +347,22 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
         }
         _ => None,
     }?;
+    // The directional blurs read four pixels a step: past a few billion
+    // reads a preview keeps an integrated GPU busy for a second or more
+    // (Motion Blur 30 at 4000 by 3000, 244 reads a pixel, took 0.5 s on
+    // one; Motion Blur 200, 2.8 s, had the system reset it). The worker makes
+    // those instead.
+    if job.program == 1 {
+        let steps = u64::from(job.params[0][2] as u32) * 2 + 1;
+        if steps * 4 * u64::from(width) * u64::from(height) > ALONG_READS {
+            return None;
+        }
+    }
     (width <= LARGEST && height <= LARGEST && job.weights.len() <= LARGEST as usize).then_some(job)
 }
+
+/// The most pixel reads a directional blur's preview may take on the GPU.
+const ALONG_READS: u64 = 250 * 4000 * 3000;
 
 /// The filter shown and the pages it is drawn in.
 #[derive(Default)]

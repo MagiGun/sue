@@ -438,3 +438,41 @@ fn filters_previewed_on_the_gpu_keep_to_the_selection() {
     ]);
     check_layer(drawing, Some(&selection), &filters);
 }
+
+/// A directional blur too long for the GPU to make in a moment is left
+/// to the worker; a large layer's blurs and distortions stay on the GPU.
+#[test]
+fn long_directional_blurs_over_large_layers_stay_on_the_cpu() {
+    let long = Filter::MotionBlur {
+        angle: 10.0,
+        distance: 200.0,
+    };
+    assert!(GpuCompositor::previews_filter_on(&long, [700, 500], false));
+    assert!(!GpuCompositor::previews_filter_on(
+        &long,
+        [4000, 3000],
+        false
+    ));
+    for filter in [
+        Filter::MotionBlur {
+            angle: 10.0,
+            distance: 30.0,
+        },
+        Filter::GaussianBlur { radius: 100.0 },
+        Filter::Twirl { angle: 90.0 },
+        Filter::LensBlur { radius: 64 },
+    ] {
+        assert!(
+            GpuCompositor::previews_filter_on(&filter, [4000, 3000], true),
+            "{filter:?}"
+        );
+    }
+    assert!(!GpuCompositor::previews_filter_on(
+        &Filter::Wave {
+            amplitude: 5.0,
+            wavelength: 40.0
+        },
+        [8000, 3000],
+        false
+    ));
+}

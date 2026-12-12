@@ -30,6 +30,10 @@ follow [Semantic Versioning](https://semver.org/).
   filter is otherwise made beside the interface, the visible part
   first, so the interface no longer waits for it. OK keeps exactly
   what it kept before.
+- Motion, Radial and Zoom Blur, Lens Blur, Mosaic, Add Noise and the
+  distortions (Wave, Ripple, Twirl, Zigzag, Pinch, Fisheye, Polar
+  Coordinates, Curved Surface) preview on the graphics card too, and
+  so does every filter it draws while something is selected.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.
@@ -48,6 +52,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Motion, Radial and Zoom Blur, Lens Blur, the distortions, the blurs,
+  Crystallize and the other filters that work pixel by pixel use every
+  core: Motion Blur over a 4000 by 3000 layer takes about 2 seconds
+  instead of 15, Lens Blur well under a second instead of 9. What they
+  give is exactly the same.
+- A filter's dialog shows its preview from the start while the
+  graphics card gets ready to draw it, instead of nothing for up to
+  two seconds.
 - **License:** Sue is now under the GNU Affero General Public License,
   version 3 or later (`LICENSE`), in place of the Sayn License. One
   additional term (`NOTICE`) keeps the attribution "Sayn was here" in
@@ -140,6 +152,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sharpen and Unsharp Mask previews drawn on the graphics card no
+  longer show stray pixels beside clear parts of the layer.
 - Posing a drawing figure or turning its camera on a big picture keeps
   up with the pen: while it is dragged the 3D layer is drawn smaller and
   brought up smoothly (at 4000 by 3000 about four times faster), and

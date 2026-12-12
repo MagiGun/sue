@@ -2863,6 +2863,63 @@ on a headless GPU. At 4000 by 3000 a slider frame took the interface
 with the GPU drawing it, or about 48 ms (writing in and compositing
 what changed) with the worker beside it.
 
+**Filter previews on the GPU, more of them and with a selection
+(0.0.9).** This updates the paragraph above.
+`GpuCompositor::previews_filter_on` says what the GPU draws for a
+layer of a size,
+with or without a selection: the tonal corrections as before and,
+through the filter programs, Gaussian Blur, Smooth, Sharpen, Unsharp
+Mask, Motion, Radial and Zoom Blur, Lens Blur, Mosaic, Add Noise and
+the distortions (Wave, Ripple, Twirl, Zigzag, Pinch, Fisheye, Polar
+Coordinates, Curved Surface; a directional blur only up to 250 reads
+of four pixels a pixel of the layer, since Motion Blur 200 at 4000 by
+3000 kept an integrated GPU busy 2.8 s and had the system reset it);
+with a selection also the corrections
+that change each channel alone, as a table of 256 values a channel
+(the other corrections stay on the worker then). `filters.wgsl` is a
+shared part and five programs (blurs, directional blurs, distortions,
+sums, per pixel), small enough for every GPU's compiler. They work in
+bytes as `filters.rs` does, sample between pixels as `warp::sample`
+does and are handed what is the same for every pixel (a step's offset
+or turn, Wave's sines) in `weights`; their own sines turn the angle
+back into one round first. The blurs keep floats between their passes
+(`across` holds four 32 bit numbers a pixel, so a dialog keeps 40
+bytes a pixel of the layer on the GPU, about 480 MB at 4000 by 3000);
+the 16 bit fractions they kept before made colors far off where the
+blur's alpha was a hair above nothing, beside clear pixels. Lens Blur
+and Mosaic add whole bytes in 32 bit sums and give the very same bytes
+as the CPU. A selection reaches the program as a byte a pixel of the
+layer (`filter_preview::cover`, lent by `LayerFilter::lend_mask` under
+a number the layer filter carries, so it stays `Copy`) and the finish
+mixes by it as `apply` does. The dialog first asks the GPU only to get
+ready (`LayerFilter::warm`): the worker's preview shows until
+`filter_preview_shown` says every program is made, then the dialog
+takes its pixels back and the GPU draws; the 120 frame wait is gone. A
+program that fails to compile is an error the canvas catches (internal
+errors too), not a lost device. `gpu_filter_tests` compare what shows
+(a color's difference times the larger alpha) on the picture and on
+the preview's own pixels: blurs within 1, Sharpen within 2 (3 at amount
+3), Unsharp Mask's threshold tipping in a few pixels in 100000 (by the
+threshold times the amount), the directional blurs and distortions
+within 1, Lens Blur, Mosaic, Add Noise and the tables exact, with and
+without a selection; `p9_filter_preview` drags Motion Blur and Mosaic
+too, and two filters with a selection, on a headless GPU. On the CPU
+`Filter::apply` runs the directional blurs, distortions, Lens Blur, the
+box blurs, the per-pixel filters, Crystallize, Remove JPEG Noise and
+Chromatic Aberration row by row on every core (`by_rows`; the box
+blur's columns in bands), each row worked as before so the bytes are
+the same (`filters_exact_tests` keeps the old loops to compare);
+`filter_costs` times them: at 4000 by 3000 Motion Blur 30 went from
+15.4 to 2.1 s, Motion Blur 200 from 109 to 14 s, Radial Blur 20 from 36
+to 3 s, Zoom Blur from 20 to 1.8 s, Lens Blur 64 from 9.5 to 0.4 s, the
+distortions from about 600 to 50 ms and Add Noise from 240 to 15 ms (8
+worker threads). On the GPU a frame of these previews costs the
+interface about 1.3 to 3 ms (`frame_costs`, `filter`); the GPU's own
+part is 14 ms for Motion Blur 30 and 87 ms for Motion Blur 200 on an
+RTX 5070, and on the integrated AMD 500 ms for Motion Blur 30, 390 ms
+for Zoom Blur, 240 ms for Lens Blur 20, 107 ms for Mosaic and 47 to 70
+ms for Add Noise, Twirl and Wave (Gaussian Blur 50: 770 ms).
+
 **Figure skinning, whole body moves, faces and model looks (0.0.82).**
 `figure::skin` bends the skin: the joints' moves are blended as dual
 quaternions (a per joint share in `Shaped::dual` keeps the plain blend

@@ -171,6 +171,13 @@ fn drag_and_end(
     let at = drag_slider(paint, from, 90.0);
     match gpu_key {
         Some(key) => {
+            // The CPU's preview shows until the GPU's filter programs are
+            // made beside the interface (longer on a busy machine).
+            let started = std::time::Instant::now();
+            while pixels(paint, layer) != before && started.elapsed().as_secs() < 60 {
+                paint.step(Vec::new());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             assert!(
                 pixels(paint, layer) == before,
                 "{command}: the layer's pixels are not touched while the GPU shows the preview"
