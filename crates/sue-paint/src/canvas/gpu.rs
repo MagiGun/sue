@@ -92,10 +92,15 @@ impl SuePaint {
         // follows it).
         doc.compositor.sync(arena);
         let key = doc.gpu_key;
-        if use_gpu && !self.gpu.shows.get(&key).is_some_and(|show| show.failed) {
+        // A picture moves to the GPU between strokes and drags, never in
+        // the middle of one (its first composite there sends every page).
+        let shown = self.gpu.shows.get(&key).is_some_and(|show| show.shown);
+        let busy = doc.compositor.live().is_some() || within.is_some();
+        let failed = self.gpu.shows.get(&key).is_some_and(|show| show.failed);
+        if use_gpu && !failed && (shown || !busy) {
             if let Some(gpu) = cx.textures.canvas_gpu() {
                 let show = self.gpu.shows.entry(key).or_insert_with(|| Show {
-                    compositor: GpuCompositor::shown(key),
+                    compositor: GpuCompositor::shown(key).without_waiting(),
                     shown: false,
                     failed: false,
                     mips: None,

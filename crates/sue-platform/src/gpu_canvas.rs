@@ -239,6 +239,22 @@ pub trait CanvasGpu {
     /// [`CanvasGpuError::Program`] when it does not compile.
     fn program(&mut self, key: u64, source: &str) -> Result<(), CanvasGpuError>;
 
+    /// Whether program `key` is made, starting to make it from `source`
+    /// beside the caller when it is not (making a program can take a
+    /// second, which a frame must not wait for). `false` until it is.
+    ///
+    /// # Errors
+    /// As [`Self::program`], once making it failed.
+    fn program_ready(&mut self, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
+        self.program(key, source).map(|()| true)
+    }
+
+    /// How many bytes of pages one picture may keep on this GPU; a
+    /// picture that needs more is left to the CPU.
+    fn budget(&self) -> u64 {
+        BUDGET_INTEGRATED
+    }
+
     /// Makes canvas `key` of `size` pixels, or makes it again (cleared)
     /// at another size; `true` when it was made (what it holds is new).
     ///
@@ -270,6 +286,60 @@ pub trait CanvasGpu {
 
     /// About how many bytes of GPU memory its pages and canvases take.
     fn memory(&self) -> u64;
+}
+
+/// What one picture's pages may take on a discrete GPU.
+pub const BUDGET_DISCRETE: u64 = 2 << 30;
+/// What one picture's pages may take on an integrated GPU, which shares
+/// the computer's memory.
+pub const BUDGET_INTEGRATED: u64 = 512 << 20;
+/// What one picture's pages may take on a phone or tablet.
+pub const BUDGET_MOBILE: u64 = 256 << 20;
+
+/// A program being made beside the interface.
+type Making = std::sync::mpsc::Receiver<Result<wgpu::RenderPipeline, CanvasGpuError>>;
+
+/// Makes the render pipeline of a composite program from `source`.
+fn make_program(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    source: &str,
+) -> Result<wgpu::RenderPipeline, CanvasGpuError> {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let text = format!("{PRELUDE}\n{source}");
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("sue-canvas"),
+        source: wgpu::ShaderSource::Wgsl(text.into()),
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sue-canvas"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("tile_vertex"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("tile_fragment"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        return Err(CanvasGpuError::Program(error.to_string()));
+    }
+    Ok(pipeline)
 }
 
 /// Pages a layer of the page texture holds at most: 16 by 16.
@@ -407,6 +477,8 @@ pub struct GpuCanvas {
     inputs: wgpu::BindGroupLayout,
     layout: wgpu::PipelineLayout,
     programs: HashMap<u64, wgpu::RenderPipeline>,
+    making: HashMap<u64, Making>,
+    budget: u64,
     canvases: HashMap<u64, Canvas>,
     waiting: Vec<Waiting>,
     staging: Vec<u8>,
@@ -517,11 +589,19 @@ impl GpuCanvas {
             inputs,
             layout,
             programs: HashMap::new(),
+            making: HashMap::new(),
+            budget: BUDGET_INTEGRATED,
             canvases: HashMap::new(),
             waiting: Vec::new(),
             staging: Vec::new(),
             batch_cost: BATCH_COST,
         }
+    }
+
+    /// Sets how many bytes of pages one picture may keep (see
+    /// [`CanvasGpu::budget`]).
+    pub fn set_budget(&mut self, bytes: u64) {
+        self.budget = bytes;
     }
 
     /// Sets how much work one submission may hold (pixels times words),
@@ -857,46 +937,54 @@ impl CanvasGpu for GpuCanvas {
         if self.programs.contains_key(&key) {
             return Ok(());
         }
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let text = format!("{PRELUDE}\n{source}");
-        let shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("sue-canvas"),
-                source: wgpu::ShaderSource::Wgsl(text.into()),
-            });
-        let pipeline = self
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("sue-canvas"),
-                layout: Some(&self.layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("tile_vertex"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("tile_fragment"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8Unorm,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-        if let Some(error) = pollster::block_on(scope.pop()) {
-            return Err(CanvasGpuError::Program(error.to_string()));
+        if let Some(making) = self.making.remove(&key) {
+            let pipeline = making.recv().map_err(|_| CanvasGpuError::Lost)??;
+            self.programs.insert(key, pipeline);
+            return Ok(());
         }
+        let pipeline = make_program(&self.device, &self.layout, source)?;
         self.programs.insert(key, pipeline);
         Ok(())
+    }
+
+    fn program_ready(&mut self, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
+        self.check()?;
+        if self.programs.contains_key(&key) {
+            return Ok(true);
+        }
+        if cfg!(target_arch = "wasm32") {
+            return self.program(key, source).map(|()| true);
+        }
+        if let Some(making) = self.making.get(&key) {
+            return match making.try_recv() {
+                Ok(made) => {
+                    self.making.remove(&key);
+                    self.programs.insert(key, made?);
+                    Ok(true)
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => Ok(false),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.making.remove(&key);
+                    Err(CanvasGpuError::Lost)
+                }
+            };
+        }
+        let (send, receive) = std::sync::mpsc::channel();
+        let (device, layout, text) = (self.device.clone(), self.layout.clone(), source.to_owned());
+        let started = std::thread::Builder::new()
+            .name("sue-canvas-program".to_owned())
+            .spawn(move || {
+                let _ = send.send(make_program(&device, &layout, &text));
+            });
+        if started.is_err() {
+            return self.program(key, source).map(|()| true);
+        }
+        self.making.insert(key, receive);
+        Ok(false)
+    }
+
+    fn budget(&self) -> u64 {
+        self.budget
     }
 
     fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<bool, CanvasGpuError> {
@@ -1235,6 +1323,32 @@ fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         canvas.free_page(PageKind::Color, pages[3]);
         assert_eq!(canvas.pages_used(PageKind::Color), 6);
         assert_eq!(canvas.alloc_page(PageKind::Color), Ok(pages[3]));
+    }
+
+    #[test]
+    fn a_program_is_made_beside_the_caller_and_then_ready() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let mut canvas = GpuCanvas::new(&gpu);
+        let mut tries = 0;
+        while !canvas.program_ready(5, SHOW_PAGE).expect("made") {
+            tries += 1;
+            assert!(tries < 3000, "the program was never made");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(canvas.program_ready(5, SHOW_PAGE).expect("made"));
+        // Asked for at once while it is being made, it is waited for.
+        assert!(!canvas.program_ready(6, SHOW_PAGE).expect("started") || tries == 0);
+        canvas.program(6, SHOW_PAGE).expect("made");
+        assert!(canvas.program_ready(6, SHOW_PAGE).expect("made"));
+        // A program that does not compile says so once it is done.
+        let mut broken = canvas.program_ready(7, "fn composite(");
+        while broken == Ok(false) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            broken = canvas.program_ready(7, "fn composite(");
+        }
+        assert!(matches!(broken, Err(CanvasGpuError::Program(_))));
     }
 
     #[test]

@@ -1336,12 +1336,18 @@ pub enum RenderDemand { Sleep, ActiveFrame { target_hz: u32 } }
 flag. With no damage and no running animation it reports `Sleep`. The frame-rate
 target comes from the active `HardwareProfile`:
 
-| `HardwareProfile` | Frame cap | Shader passes | Blur | Graphics path |
-| --- | --- | --- | --- | --- |
-| `HighRefresh` | display rate (240 Hz+) | 8 | yes | Vulkan / DX12 / Metal, multi-pass |
-| `Balanced` | 60 | 4 | yes | Vulkan / DX12 / Metal |
-| `LegacyLowSpec` | 30 | 0 | no | OpenGL / GLES |
-| `MobileBatterySaver` | 30 | 1 | no | GLES / Vulkan / Metal |
+| `HardwareProfile` | Frame cap | Shader passes | Blur | Graphics path | Canvas composited on (auto) |
+| --- | --- | --- | --- | --- | --- |
+| `HighRefresh` | display rate (240 Hz+) | 8 | yes | Vulkan / DX12 / Metal, multi-pass | GPU if discrete or Apple |
+| `Balanced` | 60 | 4 | yes | Vulkan / DX12 / Metal | GPU if discrete or Apple |
+| `LegacyLowSpec` | 30 | 0 | no | OpenGL / GLES | CPU |
+| `MobileBatterySaver` | 30 | 1 | no | GLES / Vulkan / Metal | GPU on Metal, CPU otherwise |
+
+The last column is `display.gpu_compositing` left at `auto`: the GPU
+with Vulkan or Direct3D 12 on a discrete GPU, and with Metal, unless the
+profile is `LegacyLowSpec`; the CPU on OpenGL, WebGL2, the integrated
+GPUs of PC processors (measured slower than the cores at many layers)
+and without a GPU (see "The canvas on the GPU"). `on` uses any GPU.
 
 `HardwareProfile::recommend` picks a profile from `HardwareCapabilities`:
 low-power mode becomes `MobileBatterySaver`; a software or legacy GPU, or at most
@@ -2267,6 +2273,40 @@ by, so it keeps one image a change. The test
 `random_layer_operations_keep_the_image_exact` compares the screen image
 with every layer composited at every pixel after a few hundred seeded
 operations with undo and redo; `layer_operations_speed` times it.
+
+**The canvas on the GPU (0.0.9).** `composite::gpu::GpuCompositor` draws
+the same screen image on the GPU, through `sue_platform::CanvasGpu`
+(`GpuCanvas`: layer tiles in 256 pixel pages of texture arrays, color,
+mask and 16 bit coverage pages, one WGSL program, canvases with their
+smaller levels). Each layer's tiles go up by their revision only; the
+canvas is drawn again only in the 256 pixel tiles whose words or pages
+changed. Every blend mode, clipping, masks, Through folders, onion skin
+tints and the corrections that work on each channel run in the shader,
+at most 1 a channel from the CPU reference (`gpu_tests`). A stroke being
+painted shows as `LiveView::over` shows it: its coverage tiles go up as
+coverage pages and the shader lays the ink as `paint_row` does (paint
+or erase); brushes that mix color send their laid RGBA tiles. Gradient
+and material layers, corrections that mix channels, float pixels, camera
+folders, the border, watercolor, extract and tone effects, folders
+nested deeper than the shader's stack, and pictures whose pages pass
+the GPU's budget (`BUDGET_DISCRETE` 2 GiB, `BUDGET_INTEGRATED` 512 MiB,
+`BUDGET_MOBILE` 256 MiB; the same layers are not sent again) stay on the
+CPU (`cpu_only_layers` names them). The program is made on a thread of
+its own (`program_ready`), the CPU showing the picture meanwhile, and a
+picture moves to the GPU only between strokes and drags.
+Sue Paint chooses per picture and per frame (`canvas::gpu`): with
+`display.gpu_compositing` allowing it, no color proof and no timelapse
+being recorded, the GPU draws the canvas, the navigator and the tiled
+tabs, and the CPU compositor is parked (`Compositor::park`): it only
+keeps its size and version in step, so a pen going down after a layer
+change never waits for it. Taking the screen back composites the whole
+picture at once before the frame is drawn. The eyedropper, the Info
+palette and the canvas probe read one pixel composited on the CPU
+(`shown_pixel`); thumbnails, exports and saving use the CPU reference
+as before. A GPU error or a lost device sends that picture back to the
+CPU and says so once in the log. `SUE_SNAPSHOT_ONLY=gpu` shoots the
+README pictures both ways and compares them; `frame_costs` has the GPU
+columns.
 
 **Dropping rows in the Layer palette (0.0.82).** A dragged row lands by
 where in the row under the pointer it is let go (`anim::DropPlace`,

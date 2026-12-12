@@ -238,9 +238,28 @@ impl LivePages {
     }
 }
 
-/// How many bytes of pages one picture may keep on the GPU; a picture
-/// that needs more is drawn by the CPU.
-pub const MEMORY_BUDGET: u64 = 1 << 30;
+/// The reason a picture whose pages pass the GPU's budget gives.
+const TOO_LARGE: &str = "pictures this large";
+
+/// A number for the layers `layers` shows and the size of each raster:
+/// a picture found too large is tried again only once it changes.
+fn layout_key(layers: &[Layer<'_>], hasher: &mut impl Hasher) {
+    for layer in layers {
+        if !layer.style.visible {
+            continue;
+        }
+        layer.id.hash(hasher);
+        match &layer.source {
+            Source::Raster { raster, .. } => [raster.width(), raster.height()].hash(hasher),
+            Source::Group(members) => layout_key(members, hasher),
+            _ => {}
+        }
+        layer
+            .mask
+            .map(|mask| [mask.width(), mask.height()])
+            .hash(hasher);
+    }
+}
 
 /// Compositing a picture on a [`CanvasGpu`] (see the module), into a
 /// canvas of its own.
@@ -266,6 +285,13 @@ pub struct GpuCompositor {
     /// Changes whenever a render draws anything, from the count the CPU
     /// compositor's versions come from.
     version: u64,
+    /// The layers (see [`layout_key`]) last found to need more than the
+    /// GPU's budget.
+    refused: Option<u64>,
+    /// Makes its program without waiting (see [`Self::without_waiting`]).
+    hasty: bool,
+    /// The budget of the GPU it last drew on.
+    budget: u64,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -504,7 +530,19 @@ impl GpuCompositor {
             live_pages: LivePages::default(),
             live_dirty: Vec::new(),
             version: super::next_version(),
+            refused: None,
+            hasty: false,
+            budget: u64::MAX,
         }
+    }
+
+    /// Never waits for its program to be made: until it is, a render
+    /// answers [`GpuRenderError::Unsupported`] (the interface shows the
+    /// CPU's picture meanwhile).
+    #[must_use]
+    pub fn without_waiting(mut self) -> Self {
+        self.hasty = true;
+        self
     }
 
     /// A number that changes whenever a render draws anything (from the
@@ -588,7 +626,8 @@ impl GpuCompositor {
     /// # Errors
     /// [`GpuRenderError::Unsupported`] when the picture uses something
     /// only the CPU draws, before anything is sent, or needs more than
-    /// [`MEMORY_BUDGET`] (its pages are given back); a GPU failure as it
+    /// the GPU's budget ([`CanvasGpu::budget`]; its pages are given back,
+    /// and the same layers are not tried again); a GPU failure as it
     /// comes. After an error the next render draws every tile.
     pub fn render(
         &mut self,
@@ -621,23 +660,47 @@ impl GpuCompositor {
             attach_live(&mut layers, live);
         }
         supported(&layers, 0)?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        layout_key(&layers, &mut hasher);
+        let layout = hasher.finish();
+        if self.refused == Some(layout) {
+            return Err(GpuRenderError::Unsupported(TOO_LARGE));
+        }
         let key = if self.shown {
             PROGRAM_KEY ^ 1
         } else {
             PROGRAM_KEY
         };
-        gpu.program(key, &program(self.shown))?;
+        if self.hasty {
+            if !gpu.program_ready(key, &program(self.shown))? {
+                return Err(GpuRenderError::Unsupported(
+                    "pictures while its program is being made",
+                ));
+            }
+        } else {
+            gpu.program(key, &program(self.shown))?;
+        }
+        self.budget = gpu.budget();
         if gpu.canvas(self.canvas, size)? || self.plan_size != size {
             self.plans.clear();
             self.plan_size = size;
         }
         self.frame += 1;
-        self.sync(gpu, &layers)?;
-        self.sync_live(gpu, &layers)?;
-        if self.memory() > MEMORY_BUDGET {
-            self.release(gpu);
-            return Err(GpuRenderError::Unsupported("pictures this large"));
+        let synced = self
+            .sync(gpu, &layers)
+            .and_then(|()| self.sync_live(gpu, &layers));
+        let synced = match synced {
+            Ok(()) if self.memory() > self.budget => Err(GpuRenderError::Unsupported(TOO_LARGE)),
+            other => other,
+        };
+        if let Err(error) = synced {
+            if error == GpuRenderError::Unsupported(TOO_LARGE) {
+                self.refused = Some(layout);
+                self.release(gpu);
+            }
+            return Err(error);
         }
+        self.refused = None;
         let (columns, rows) = (size[0].div_ceil(PAGE), size[1].div_ceil(PAGE));
         let count = (columns * rows) as usize;
         if self.plans.len() != count {
@@ -840,6 +903,10 @@ impl GpuCompositor {
                         .id
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
                     self.raster(gpu, slot, raster, PageKind::Color)?;
+                    // Past the budget, stop sending what will not be used.
+                    if self.memory() > self.budget {
+                        return Err(GpuRenderError::Unsupported(TOO_LARGE));
+                    }
                 }
                 Source::Correction(Correction::Table(table)) => self.table(gpu, table)?,
                 Source::Group(members) => self.sync(gpu, members)?,
@@ -1050,8 +1117,11 @@ impl GpuCompositor {
                             };
                             let coverage = read(&live.coverage);
                             let pixels = read(&live.pixels);
-                            if own.is_none() && coverage.is_none() {
-                                None
+                            if coverage.is_none() {
+                                // Where the stroke laid nothing the layer
+                                // reads as it is, so a stroke starting or
+                                // ending draws only the tiles it touches.
+                                own.map(|word| (RASTER, vec![word]))
                             } else {
                                 flags |= LIVE;
                                 if live.shows_pixels {

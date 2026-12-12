@@ -23,7 +23,13 @@
 //! - upload: handing the changed pixels to the GPU (queued, CPU side);
 //! - gpu: waiting until the GPU has copied them and rebuilt the smaller
 //!   levels (in Sue nobody waits; it shows how busy the GPU is);
-//! - other: whatever else the case does (a 3D render, a filter).
+//! - other: whatever else the case does (a 3D render, a filter);
+//! - gpu ui, gpu wait: the same frame through the GPU compositor
+//!   instead (Settings, `display.gpu_compositing`), which Sue Paint does
+//!   in place of compositing and uploading: what its render costs the
+//!   interface thread, smaller levels included, and the wait until the
+//!   GPU is done. The `gpu mem` lines give what its pages and canvas
+//!   take on the GPU.
 //!
 //! The pictures: white paper and `n` raster layers, each painted over a
 //! quarter of the picture in its own place. From 20 layers on, some are
@@ -44,7 +50,8 @@ use sue_core::txn::SetProperty;
 use sue_core::{Arena, Color, EntityId, JobPool, ReversibleTransaction};
 use sue_model::brush::param;
 use sue_model::picture;
-use sue_picture::composite::{BrushLive, Compositor, LiveStroke, share_pool};
+use sue_picture::composite::gpu::GpuCompositor;
+use sue_picture::composite::{BrushLive, Compositor, LiveStroke, RenderOptions, share_pool};
 use sue_picture::doc::{self, NewPicture};
 use sue_platform::{EguiPainter, GpuContext, GpuPreference, TextureUpload, wgpu};
 
@@ -65,6 +72,8 @@ struct Parts {
     upload: f64,
     gpu: f64,
     other: f64,
+    gpu_ui: f64,
+    gpu_wait: f64,
 }
 
 impl Parts {
@@ -93,7 +102,7 @@ fn worst(values: &[f64]) -> f64 {
 
 fn header() {
     println!(
-        "{:<44} {:>6} {:>8} {:>8} | {:>7} {:>9} {:>7} {:>7} {:>7} | {:>8}",
+        "{:<44} {:>6} {:>8} {:>8} | {:>7} {:>9} {:>7} {:>7} {:>7} | {:>8} | {:>7} {:>8} {:>9}",
         "case",
         "frames",
         "ui med",
@@ -103,7 +112,10 @@ fn header() {
         "upload",
         "gpu",
         "other",
-        "all worst"
+        "all worst",
+        "gpu ui",
+        "gpu wait",
+        "gpu worst"
     );
 }
 
@@ -120,8 +132,9 @@ fn report(name: &str, frames: &[Parts]) {
         median(&mut values)
     };
     let ui_worst = worst(&ui);
+    let on_gpu: Vec<f64> = frames.iter().map(|p| p.gpu_ui + p.gpu_wait).collect();
     println!(
-        "{:<44} {:>6} {:>8.2} {:>8.2} | {:>7.2} {:>9.2} {:>7.2} {:>7.2} {:>7.2} | {:>8.2}",
+        "{:<44} {:>6} {:>8.2} {:>8.2} | {:>7.2} {:>9.2} {:>7.2} {:>7.2} {:>7.2} | {:>8.2} | {:>7.2} {:>8.2} {:>9.2}",
         name,
         frames.len(),
         median(&mut ui),
@@ -132,7 +145,96 @@ fn report(name: &str, frames: &[Parts]) {
         part(|p| p.gpu),
         part(|p| p.other),
         worst(&all),
+        part(|p| p.gpu_ui),
+        part(|p| p.gpu_wait),
+        worst(&on_gpu),
     );
+}
+
+/// The GPU canvas the GPU compositor draws into.
+const CANVAS: u64 = 77;
+
+/// A GPU compositor for `scene` on the benchmark's GPU, its first
+/// composite done, and what that took (render and wait).
+fn gpu_path(scene: &Scene, gpu: &mut Option<Gpu>) -> (Option<GpuCompositor>, f64) {
+    let Some(gpu) = gpu.as_mut() else {
+        return (None, 0.0);
+    };
+    let mut compositor = GpuCompositor::shown(CANVAS);
+    let mut parts = Parts::default();
+    if !gpu_frame(gpu, &mut compositor, scene, &mut parts) {
+        if let Some(canvas) = gpu.painter.canvas_gpu() {
+            compositor.release(canvas);
+            canvas.free_canvas(CANVAS);
+        }
+        return (None, 0.0);
+    }
+    (Some(compositor), parts.gpu_ui + parts.gpu_wait)
+}
+
+/// One frame of the GPU compositor as Sue Paint's canvas does it: render
+/// what changed, refill the smaller levels there, then wait for the GPU.
+/// `false` when the picture is left to the CPU (said once).
+fn gpu_frame(
+    gpu: &mut Gpu,
+    compositor: &mut GpuCompositor,
+    scene: &Scene,
+    parts: &mut Parts,
+) -> bool {
+    let start = Instant::now();
+    let Some(canvas) = gpu.painter.canvas_gpu() else {
+        return false;
+    };
+    let drawn = match compositor.render(
+        canvas,
+        &scene.arena,
+        scene.picture,
+        RenderOptions::default(),
+        None,
+    ) {
+        Ok(drawn) => drawn,
+        Err(error) => {
+            println!("{:<44} on the GPU: {error}", "");
+            return false;
+        }
+    };
+    if std::env::var("SUE_FRAMES_TRACE").is_ok() {
+        eprintln!("drawn {}", drawn.len());
+    }
+    let _ = gpu.painter.canvas_texture(CANVAS, Some(&drawn), false);
+    parts.gpu_ui += ms(start);
+    let start = Instant::now();
+    gpu.finish();
+    parts.gpu_wait += ms(start);
+    true
+}
+
+/// [`gpu_frame`] when there is a GPU and a GPU compositor.
+fn gpu_step(
+    gpu: &mut Option<Gpu>,
+    compositor: &mut Option<GpuCompositor>,
+    scene: &Scene,
+    parts: &mut Parts,
+) {
+    if let (Some(gpu), Some(compositor)) = (gpu.as_mut(), compositor.as_mut()) {
+        gpu_frame(gpu, compositor, scene, parts);
+    }
+}
+
+/// Gives the GPU compositor's pages and canvas back, after a line saying
+/// how much GPU memory they took.
+fn gpu_done(gpu: &mut Option<Gpu>, compositor: Option<GpuCompositor>, size: [u32; 2]) -> u64 {
+    let (Some(gpu), Some(mut compositor)) = (gpu.as_mut(), compositor) else {
+        return 0;
+    };
+    // The canvas with its smaller levels, a third more.
+    let canvas = u64::from(size[0]) * u64::from(size[1]) * 4 * 4 / 3;
+    let used = compositor.memory() + canvas;
+    if let Some(gpu_canvas) = gpu.painter.canvas_gpu() {
+        compositor.release(gpu_canvas);
+        gpu_canvas.free_canvas(CANVAS);
+    }
+    used
 }
 
 /// The GPU the uploads go to, and egui's texture keeper on it.
@@ -378,6 +480,7 @@ fn stroke_case(
     gpu: &mut Option<Gpu>,
 ) {
     let (mut compositor, _) = compositor(scene, gpu);
+    let (mut on_gpu, _) = gpu_path(scene, gpu);
     let layer = scene.painted;
     let snapshot = doc::raster(&scene.arena, layer).cloned();
     let mut settings = Settings::new(Device::Pen);
@@ -394,7 +497,10 @@ fn stroke_case(
     );
     stroke.share(Arc::clone(pool));
     let live: Arc<dyn LiveStroke> = Arc::new(BrushLive::new(layer, stroke.live()));
-    compositor.set_live(&scene.arena, Some(live));
+    compositor.set_live(&scene.arena, Some(Arc::clone(&live)));
+    if let Some(on_gpu) = &mut on_gpu {
+        on_gpu.set_live(Some(live));
+    }
     let samples = long_stroke(scene.size);
     let (body, up) = samples.split_at(samples.len() - 1);
     let visible = [0, 0, scene.size[0], scene.size[1]];
@@ -429,6 +535,12 @@ fn stroke_case(
         }
         parts.composite = ms(start);
         upload(gpu, &compositor, &mut parts);
+        let start = Instant::now();
+        if let Some(on_gpu) = &mut on_gpu {
+            on_gpu.live_changed(&rects);
+        }
+        parts.gpu_ui += ms(start);
+        gpu_step(gpu, &mut on_gpu, scene, &mut parts);
         frames.push(parts);
     }
     report(&format!("{name} (pen down)"), &frames);
@@ -465,7 +577,73 @@ fn stroke_case(
     compositor.refresh_view(&scene.arena, &rects, Some(layer), visible, 1);
     parts.composite = ms(start);
     upload(gpu, &compositor, &mut parts);
+    if let Some(on_gpu) = &mut on_gpu {
+        on_gpu.set_live(None);
+    }
+    gpu_step(gpu, &mut on_gpu, scene, &mut parts);
     report(&format!("{name} (lift and merge)"), &[parts]);
+    let used = gpu_done(gpu, on_gpu, scene.size);
+    println!("{:<44} gpu mem {} MB", "", used >> 20);
+}
+
+/// A pen going down right after a change of a layer: on the CPU the
+/// compositor first composites the change over the whole picture (Sue
+/// Paint brings the screen exact before a stroke shows), on the GPU the
+/// change and the first frame of the stroke are one render.
+fn pen_down_case(name: &str, scene: &mut Scene, pool: &Arc<JobPool>, gpu: &mut Option<Gpu>) {
+    let (mut compositor, _) = compositor(scene, gpu);
+    let (mut on_gpu, _) = gpu_path(scene, gpu);
+    let layer = scene.painted;
+    apply(
+        &mut scene.arena,
+        SetProperty::new(layer, picture::OPACITY, 0.75),
+    );
+    let mut settings = Settings::new(Device::Pen);
+    settings.seed = 0x5EED_0082;
+    let mut stroke = Stroke::on(
+        &brush("sue.pen.g_pen", 8.0),
+        settings,
+        pool.threads().clamp(1, 8),
+        Canvas {
+            snapshot: doc::raster(&scene.arena, layer).cloned(),
+            ..Canvas::default()
+        },
+    );
+    stroke.share(Arc::clone(pool));
+    let live: Arc<dyn LiveStroke> = Arc::new(BrushLive::new(layer, stroke.live()));
+    let mut queue: VecDeque<Sample> = long_stroke(scene.size).into_iter().take(FRAME).collect();
+    let mut parts = Parts::default();
+    let start = Instant::now();
+    stroke.update(&mut queue, None, Some(pool)).expect("laid");
+    let dirty = stroke.take_dirty();
+    parts.brush = ms(start);
+    let rects: Vec<[u32; 4]> = dirty
+        .iter()
+        .map(|key| {
+            let [x, y] = key.origin();
+            let at = |v: i32| v.max(0) as u32;
+            [at(x), at(y), at(x + TILE), at(y + TILE)]
+        })
+        .collect();
+    let visible = [0, 0, scene.size[0], scene.size[1]];
+    let start = Instant::now();
+    compositor.sync(&scene.arena);
+    compositor.set_live(&scene.arena, Some(Arc::clone(&live)));
+    compositor.refresh_view(&scene.arena, &rects, Some(layer), visible, 1);
+    parts.composite = ms(start);
+    upload(gpu, &compositor, &mut parts);
+    if let Some(on_gpu) = &mut on_gpu {
+        on_gpu.set_live(Some(live));
+        on_gpu.live_changed(&rects);
+    }
+    gpu_step(gpu, &mut on_gpu, scene, &mut parts);
+    report(name, &[parts]);
+    stroke.live().end();
+    apply(
+        &mut scene.arena,
+        SetProperty::new(layer, picture::OPACITY, 1.0),
+    );
+    gpu_done(gpu, on_gpu, scene.size);
 }
 
 // ---------------------------------------------------------------------
@@ -485,6 +663,7 @@ fn layer_case(
     mut change: impl FnMut(&mut Arena, usize),
 ) {
     let (mut compositor, _) = compositor(scene, gpu);
+    let (mut on_gpu, _) = gpu_path(scene, gpu);
     let mut exact = Vec::new();
     for frame in 0..frames {
         let mut parts = Parts::default();
@@ -493,8 +672,10 @@ fn layer_case(
         compositor.sync(&scene.arena);
         parts.composite = ms(start);
         upload(gpu, &compositor, &mut parts);
+        gpu_step(gpu, &mut on_gpu, scene, &mut parts);
         exact.push(parts);
     }
+    gpu_done(gpu, on_gpu, scene.size);
     report(&format!("{name}, exact each frame"), &exact);
     let visible = [0, 0, scene.size[0], scene.size[1]];
     let budget = std::time::Duration::from_millis(8);
@@ -532,6 +713,7 @@ fn layer_case(
 /// the compositor and the upload do then, each frame.
 fn view_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
     let (mut compositor, _) = compositor(scene, gpu);
+    let (mut on_gpu, _) = gpu_path(scene, gpu);
     let mut frames = Vec::new();
     let mut changed = 0;
     for _ in 0..60 {
@@ -542,8 +724,10 @@ fn view_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
         }
         parts.composite = ms(start);
         upload(gpu, &compositor, &mut parts);
+        gpu_step(gpu, &mut on_gpu, scene, &mut parts);
         frames.push(parts);
     }
+    gpu_done(gpu, on_gpu, scene.size);
     report(name, &frames);
     println!("{:<44} recomposited in {changed} of 60 frames", "");
 }
@@ -800,8 +984,12 @@ fn frame_costs() {
         let mut picture = scene(size, count);
         let made = ms(start);
         let (_, first) = compositor(&picture, &mut gpu);
+        let (on_gpu, gpu_first) = gpu_path(&picture, &mut gpu);
+        let gpu_memory = gpu_done(&mut gpu, on_gpu, picture.size);
         println!(
-            "\n== 4000x3000, {count} layers (made in {made:.0} ms; first full composite {first:.1} ms)"
+            "\n== 4000x3000, {count} layers (made in {made:.0} ms; first full composite {first:.1} ms; \
+             on the GPU {gpu_first:.1} ms, {} MB)",
+            gpu_memory >> 20
         );
         header();
         if wanted("stroke") {
@@ -819,6 +1007,14 @@ fn frame_costs() {
                     &mut gpu,
                 );
             }
+        }
+        if wanted("pen-down") {
+            pen_down_case(
+                "pen down right after a layer change",
+                &mut picture,
+                &pool,
+                &mut gpu,
+            );
         }
         if wanted("layer") {
             let target = picture.painted;

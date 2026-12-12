@@ -56,6 +56,18 @@ fn with_gpu<R>(work: impl FnOnce(&mut GpuCanvas, &mut GpuCompositor) -> R) -> Op
     }
 }
 
+/// Runs `work` on a canvas of its own on the test GPU (for what changes
+/// the canvas's settings).
+fn with_own_canvas<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Option<R> {
+    with_gpu(|_, _| ())?;
+    let gpu = GPU.get()?;
+    let gpu = gpu
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut canvas = GpuCanvas::new(&gpu.as_ref()?._gpu);
+    Some(work(&mut canvas))
+}
+
 /// `rect` of `picture` composited on the GPU, straight RGBA8.
 fn gpu_render(
     arena: &Arena,
@@ -737,4 +749,39 @@ fn shown_pixel_is_the_cpu_screen_pixel() {
         super::shown_pixel(&arena, picture, 200, 0, RenderOptions::default(), None),
         None
     );
+}
+
+#[test]
+fn a_picture_past_the_budget_is_left_to_the_cpu_and_not_sent_again() {
+    let (mut arena, picture, mut history) = picture(600, 300, None);
+    noise(&mut arena, &mut history, picture, 41, |_, _| true);
+    let layer = noise(&mut arena, &mut history, picture, 42, |_, _| true);
+    with_own_canvas(|canvas| {
+        // Room for one layer's six pages and a little more.
+        canvas.set_budget(u64::from(PAGE * PAGE * 4) * 8);
+        let mut compositor = GpuCompositor::shown(3);
+        let first = compositor.render(canvas, &arena, picture, RenderOptions::default(), None);
+        assert_eq!(
+            first,
+            Err(GpuRenderError::Unsupported("pictures this large"))
+        );
+        assert_eq!(compositor.memory(), 0, "its pages are given back");
+        assert_eq!(canvas.pages_used(sue_platform::PageKind::Color), 0);
+        // The same layers are not sent again.
+        let again = compositor.render(canvas, &arena, picture, RenderOptions::default(), None);
+        assert_eq!(
+            again,
+            Err(GpuRenderError::Unsupported("pictures this large"))
+        );
+        assert_eq!(canvas.pages_used(sue_platform::PageKind::Color), 0);
+        // One layer hidden, the rest fits and is drawn.
+        set(&mut arena, &mut history, layer, picture::VISIBLE, false);
+        compositor
+            .render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("it fits now");
+        let gpu = canvas.read(3, [0, 0, 600, 300]).expect("read");
+        let (most, _) = differences(&gpu, &cpu_shown(&arena, picture, None));
+        assert!(most <= 1, "differs by {most}");
+        compositor.release(canvas);
+    });
 }

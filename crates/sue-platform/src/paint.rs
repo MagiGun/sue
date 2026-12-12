@@ -55,9 +55,9 @@ pub trait TextureUpload {
         None
     }
 
-    /// Whether compositing on the GPU suits the device: `Some(true)` on
-    /// Vulkan, Direct3D 12 and Metal, `Some(false)` on OpenGL and WebGL,
-    /// `None` without a GPU.
+    /// Whether compositing on the GPU suits the device: `Some(true)` where
+    /// it beats the CPU ([`canvas_suits`]), `Some(false)` where it does
+    /// not (OpenGL, WebGL, small integrated GPUs), `None` without a GPU.
     fn canvas_gpu_suits(&self) -> Option<bool> {
         None
     }
@@ -73,6 +73,38 @@ pub trait TextureUpload {
     ) -> Option<egui::TextureId> {
         let _ = (canvas, changed, nearest);
         None
+    }
+}
+
+/// Whether compositing pictures on the GPU described by `info` beats the
+/// CPU: Vulkan, Direct3D 12 or Metal, on a discrete GPU or Apple's own.
+/// The small integrated GPUs of PC processors composite a picture of
+/// many layers slower than the processor's cores do (measured: a 20
+/// layer 4000 by 3000 picture, 170 ms against 70 ms), so painting would
+/// get worse there; `display.gpu_compositing` set to on still uses them.
+#[must_use]
+pub fn canvas_suits(info: &wgpu::AdapterInfo) -> bool {
+    match info.backend {
+        wgpu::Backend::Metal => true,
+        wgpu::Backend::Vulkan | wgpu::Backend::Dx12 => {
+            info.device_type == wgpu::DeviceType::DiscreteGpu
+        }
+        _ => false,
+    }
+}
+
+/// How many bytes of pages one picture may keep on the GPU `info`
+/// describes: [`crate::gpu_canvas::BUDGET_DISCRETE`] on a discrete one,
+/// [`crate::gpu_canvas::BUDGET_MOBILE`] on a phone or tablet and
+/// [`crate::gpu_canvas::BUDGET_INTEGRATED`] otherwise.
+#[must_use]
+pub fn canvas_budget(info: &wgpu::AdapterInfo) -> u64 {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        crate::gpu_canvas::BUDGET_MOBILE
+    } else if info.device_type == wgpu::DeviceType::DiscreteGpu {
+        crate::gpu_canvas::BUDGET_DISCRETE
+    } else {
+        crate::gpu_canvas::BUDGET_INTEGRATED
     }
 }
 
@@ -515,8 +547,11 @@ pub struct EguiPainter {
     /// The GPU compositor's executor, made when first asked for.
     canvas: Option<GpuCanvas>,
     canvas_images: HashMap<u64, CanvasImage>,
-    /// Vulkan, Direct3D 12 or Metal.
-    modern: bool,
+    /// Compositing pictures on this GPU is the better way (see
+    /// [`canvas_suits`]).
+    suits: bool,
+    /// How many bytes of pages one picture may keep on it.
+    budget: u64,
 }
 
 impl std::fmt::Debug for EguiPainter {
@@ -547,10 +582,8 @@ impl EguiPainter {
             max_side: gpu.device.limits().max_texture_dimension_2d,
             canvas: None,
             canvas_images: HashMap::new(),
-            modern: matches!(
-                gpu.adapter.get_info().backend,
-                wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::Metal
-            ),
+            suits: canvas_suits(&gpu.adapter.get_info()),
+            budget: canvas_budget(&gpu.adapter.get_info()),
         }
     }
 
@@ -768,14 +801,17 @@ impl EguiPainter {
 
 impl TextureUpload for EguiPainter {
     fn canvas_gpu(&mut self) -> Option<&mut dyn CanvasGpu> {
+        let budget = self.budget;
         let canvas = self.canvas.get_or_insert_with(|| {
-            GpuCanvas::on(&self.device, &self.queue, self.mips.view_formats())
+            let mut canvas = GpuCanvas::on(&self.device, &self.queue, self.mips.view_formats());
+            canvas.set_budget(budget);
+            canvas
         });
         Some(canvas)
     }
 
     fn canvas_gpu_suits(&self) -> Option<bool> {
-        Some(self.modern)
+        Some(self.suits)
     }
 
     fn canvas_texture(
