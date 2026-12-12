@@ -330,7 +330,7 @@ fn tip_list(
                 };
             }
             if let Some(query) = work.tip_search.as_mut() {
-                ui.add_space(theme.space(Space::S1));
+                ui.add_space(theme.space(Space::P2));
                 let label = tr!("search-brush-tips");
                 let _ = sue_wm::ui::input::text_field("sue-paint-tip-search", query)
                     .label(&label)

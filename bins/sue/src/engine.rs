@@ -432,10 +432,7 @@ impl Engine {
                 tr!("appearance"),
                 vec![
                     group(tr!("theme"), vec![SettingsItem::Presets]),
-                    group(
-                        tr!("text-and-size"),
-                        params(&["typography.ui_font", "display.ui_scale"]),
-                    ),
+                    group(tr!("text-and-size"), params(&["display.ui_scale"])),
                     group(tr!("icons"), vec![SettingsItem::Icons]),
                     group(tr!("colors"), vec![section("colors")]).advanced(),
                 ],

@@ -80,11 +80,11 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let body = body.shrink(theme.space(Space::S3));
+        let body = body.shrink(theme.space(Space::P8));
         let editing = self.set_tab != 1;
         let density = Density::of(ui);
         let line = density.control_height();
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let mut grid = body;
         if editing {
             self.color_sets.load(colorsets::folder(cx).as_deref());
@@ -110,7 +110,7 @@ impl SuePaint {
     fn color_set_bar(&mut self, ui: &mut Ui, row: Rect, cx: &mut AppletContext<'_>, theme: &Theme) {
         let density = Density::of(ui);
         let button = density.icon_button().min(row.height());
-        let gap = theme.space(Space::S1);
+        let gap = theme.space(Space::P2);
         let icons_at = |index: f32| {
             Rect::from_min_size(
                 pos2(
@@ -480,7 +480,7 @@ impl SuePaint {
     fn color_set_footer(&mut self, ui: &mut Ui, row: Rect, theme: &Theme) -> Option<Act> {
         let density = Density::of(ui);
         let side = density.icon().min(row.height());
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let mut act = None;
         let radius = theme.radius(Radius::Xs);
         for (index, (rgb, sub)) in [(self.main, false), (self.sub, true)]

@@ -215,7 +215,7 @@ pub(super) fn story_editor_ui(
 ) -> Outcome {
     let mut outcome = Outcome::Open;
     // Room under the pages for OK and Cancel.
-    let footer = theme.space(sue_wm::ui::Space::S9) * 2.0;
+    let footer = theme.space(sue_wm::ui::Space::P48) * 2.0;
     egui::ScrollArea::vertical()
         .max_height(size.y - footer)
         .show(ui, |ui| {
@@ -223,7 +223,7 @@ pub(super) fn story_editor_ui(
             for (number, _, _, words) in texts.iter_mut() {
                 if *number != last_page {
                     last_page = *number;
-                    ui.add_space(theme.space(sue_wm::ui::Space::S2));
+                    ui.add_space(theme.space(sue_wm::ui::Space::P4));
                     ui.label(
                         RichText::new(tr!("page", number = number))
                             .color(theme.text)

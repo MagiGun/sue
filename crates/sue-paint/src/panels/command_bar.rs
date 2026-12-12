@@ -47,7 +47,7 @@ pub(crate) struct Look {
 /// icon.
 fn bar_size(ui: &Ui, slot: &Slot, name: &str, side: f32, theme: &Theme) -> Vec2 {
     match face(slot).item {
-        Item::Separator => vec2(theme.space(Space::S4), side),
+        Item::Separator => vec2(theme.space(Space::P8), side),
         Item::Color(_) => Vec2::splat(side),
         _ if slot.shown_icon().is_some() => Vec2::splat(side),
         _ => {
@@ -56,7 +56,7 @@ fn bar_size(ui: &Ui, slot: &Slot, name: &str, side: f32, theme: &Theme) -> Vec2 
                 theme.text_font(TextRole::Caption),
                 theme.text,
             );
-            vec2(galley.size().x + theme.space(Space::S5), side)
+            vec2(galley.size().x + theme.space(Space::P12), side)
         }
     }
 }
@@ -105,7 +105,7 @@ pub(crate) fn draw_slot(
     } else {
         theme.text_disabled(surface)
     };
-    let pad = theme.space(Space::S2);
+    let pad = theme.space(Space::P4);
     let density = Density::of(ui);
     let icon_side = density.icon().min(rect.height() - pad * 2.0);
     // Where the icon or swatch goes: the middle, or the left of a row.
@@ -122,7 +122,7 @@ pub(crate) fn draw_slot(
             if named {
                 painter.hline(rect.x_range(), rect.center().y, theme.hairline());
             } else {
-                let inset = theme.space(Space::S3);
+                let inset = theme.space(Space::P8);
                 painter.vline(
                     rect.center().x,
                     (rect.top() + inset)..=(rect.bottom() - inset),
@@ -131,7 +131,7 @@ pub(crate) fn draw_slot(
             }
         }
         Item::Color(rgb) => {
-            let swatch = mark.shrink(theme.space(Space::S1));
+            let swatch = mark.shrink(theme.space(Space::P2));
             painter.rect_filled(
                 swatch,
                 theme.radius(Radius::Xs),
@@ -167,16 +167,16 @@ pub(crate) fn draw_slot(
     }
     // A group and a popup say they open more with a small mark.
     if matches!(slot.item, Item::Group(_) | Item::Popup(_)) {
-        let side = theme.space(Space::S3);
+        let side = theme.space(Space::P8);
         let at = Rect::from_min_size(
-            rect.right_bottom() - Vec2::splat(side + theme.space(Space::S1)),
+            rect.right_bottom() - Vec2::splat(side + theme.space(Space::P2)),
             Vec2::splat(side),
         );
         icons::paint(painter, at, Icon::CaretDown, theme.text_muted());
     }
     if named && slot.item != Item::Separator {
         painter.text(
-            pos2(mark.right() + theme.space(Space::S3), rect.center().y),
+            pos2(mark.right() + theme.space(Space::P8), rect.center().y),
             egui::Align2::LEFT_CENTER,
             &look.name,
             theme.text_font(TextRole::Body),
@@ -227,12 +227,12 @@ impl SuePaint {
         let density = Density::of(ui);
         let side = density
             .icon_button()
-            .min(strip.height() - theme.space(Space::S2));
-        let gap = theme.space(Space::S1);
+            .min(strip.height() - theme.space(Space::P4));
+        let gap = theme.space(Space::P2);
         // The palette's menu button sits at the right end, drawn by the
         // dock: the buttons stop before it.
         let area = Rect::from_min_max(
-            strip.min + Vec2::splat(theme.space(Space::S1)),
+            strip.min + Vec2::splat(theme.space(Space::P2)),
             pos2(strip.right() - side - gap, strip.bottom()),
         );
         let background = ui.interact(strip, Id::unique("sue-paint-bar-ground"), Sense::click());
@@ -667,7 +667,7 @@ impl SuePaint {
                 let mut picked = None;
                 sue_wm::ui::popover(&ctx, id, rect, &mut open, theme, |ui| {
                     let density = Density::of(ui);
-                    let width = theme.space(Space::S9) * 5.0;
+                    let width = theme.space(Space::P48) * 5.0;
                     for (member, (slot, look)) in members.iter().zip(&looks).enumerate() {
                         let (row, _) =
                             ui.allocate_exact_size(vec2(width, density.row()), Sense::hover());
@@ -725,9 +725,9 @@ impl SuePaint {
 /// button.
 fn caret_zone(rect: Rect, named: bool, theme: &Theme) -> f32 {
     if named {
-        theme.space(Space::S7)
+        theme.space(Space::P24)
     } else {
-        rect.width() / 3.0 + theme.space(Space::S1)
+        rect.width() / 3.0 + theme.space(Space::P2)
     }
 }
 
@@ -762,7 +762,7 @@ pub(crate) fn drop_onto(rects: &[Rect], pointer: Pos2) -> Option<usize> {
 /// The line drawn where a dropped button would go: upright before the
 /// button at `at` (or after the last).
 fn drop_mark(rects: &[Rect], at: usize, area: Rect, theme: &Theme) -> [Pos2; 2] {
-    let half = theme.space(Space::S1);
+    let half = theme.space(Space::P2);
     let rect = match (rects.get(at), rects.last()) {
         (Some(rect), _) => Rect::from_min_max(rect.left_top() - Vec2::X * half, rect.left_bottom()),
         (None, Some(last)) => {
@@ -793,7 +793,7 @@ pub(crate) fn icon_picker(
         .hint(&tr!("search-icons"))
         .width(width)
         .show(ui, theme);
-    ui.add_space(theme.space(Space::S2));
+    ui.add_space(theme.space(Space::P4));
     let words = query.trim().to_lowercase();
     let icons: Vec<Icon> = Icon::ALL
         .iter()
@@ -825,7 +825,7 @@ pub(crate) fn icon_picker(
                 }
             }
         });
-    ui.add_space(theme.space(Space::S2));
+    ui.add_space(theme.space(Space::P4));
     if sue_wm::ui::button("sue-paint-icon-own", &tr!("use-its-own-icon"))
         .enabled(current.is_some())
         .show(ui, theme)

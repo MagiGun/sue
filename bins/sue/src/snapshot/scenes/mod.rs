@@ -57,6 +57,7 @@ mod ui_dialogs;
 mod ui_export;
 mod ui_inputs;
 
+use sue_core::ReversibleTransaction;
 use sue_rice::RiceValue;
 use sue_wm::ShellRequest;
 
@@ -113,6 +114,12 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.settle();
         p81_figures::figures(tour)?;
         return p82_figures::figures(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=gallery` runs the pictures of the shared widgets
+    // alone: their review sheets and dialogs in each built-in preset
+    // (named `<scene>-<preset>`), then the gallery page.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gallery") {
+        return widgets_in_every_preset(tour);
     }
     // `SUE_SNAPSHOT_ONLY=start` runs Sue START's scenes alone, at 1366 by
     // 768 and 1920 by 1080.
@@ -249,6 +256,38 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     paint_at_rest(tour);
     scanner::scenes(tour)?;
     Ok(())
+}
+
+/// The review sheets, dialogs, menus and tooltips of the shared widgets
+/// in each built-in preset, then the gallery page (which shows every
+/// preset itself).
+fn widgets_in_every_preset(tour: &mut Tour<'_>) -> Result<(), String> {
+    for preset in sue_rice::builtin_presets() {
+        {
+            let rice = &mut tour.runtime.engine.world.rice;
+            preset
+                .transaction(rice)
+                .apply(rice)
+                .map_err(|error| error.to_string())?;
+        }
+        tour.settle();
+        let from = tour.written.len();
+        ui_buttons::sheets(tour)?;
+        ui_inputs::sheets(tour)?;
+        ui_dialogs::gallery(tour)?;
+        menus::scenes(tour)?;
+        for path in &mut tour.written[from..] {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let named = path.with_file_name(format!("{stem}-{}.png", preset.id));
+            std::fs::rename(&*path, &named).map_err(|error| error.to_string())?;
+            *path = named;
+        }
+    }
+    gallery::scenes(tour)
 }
 
 /// Puts Sue Paint's palettes at rest: the workspace of the layout style

@@ -220,7 +220,7 @@ pub(super) fn exclude_row(
         ("locked", Icon::Lock, tr!("exclude-locked-layers"), locked),
     ];
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme.space(Space::S1);
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
         super::name_cell(ui, &tr!("exclude"), super::name_width(theme), theme);
         for (salt, icon, name, on) in toggles {
             if salt == "editing" && !offers_editing {
@@ -392,7 +392,7 @@ fn set_row(
     }
     ui.horizontal(|ui| {
         let side = Density::of(ui).icon_button();
-        let room = (ui.available_width() - side - theme.space(Space::S2)).max(side);
+        let room = (ui.available_width() - side - theme.space(Space::P4)).max(side);
         let mut chosen = 0;
         let label = tr!("gradient-set");
         let response = ui::input::dropdown("sue-paint-tool-gradient-set", &mut chosen, &names)

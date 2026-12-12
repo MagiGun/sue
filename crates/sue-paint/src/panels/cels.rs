@@ -111,8 +111,8 @@ impl SuePaint {
         let registered = cel.zip(self.layer()).is_some_and(|(cel, layer)| {
             crate::anim::light_table(&cx.world.arena, cel).contains(&layer)
         });
-        let gap = theme.space(Space::S1);
-        let edge = theme.space(Space::S3);
+        let gap = theme.space(Space::P2);
+        let edge = theme.space(Space::P8);
         // Nine buttons on the second row: they shrink to fit a narrow
         // palette rather than run off its edge.
         let columns = 9.0;
@@ -311,7 +311,7 @@ impl SuePaint {
         // The foot holds the picked entry's settings: as tall as they
         // were drawn last time (their rows' real heights), at least the
         // two controls and their gaps, so nothing is cut at the bottom.
-        let pad = theme.space(Space::S2);
+        let pad = theme.space(Space::P4);
         let foot_height = if picked.is_some() {
             (Density::of(ui).control_height() * 2.0 + pad * 3.0)
                 .max(self.anim_ui.cels.foot + pad * 2.0)
@@ -356,7 +356,7 @@ impl SuePaint {
                     from: picture,
                     general: true,
                 };
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
                 let top = ui.cursor().top();
                 self.caption(ui, &tr!("general-light-table"), theme);
                 for layer in anim::general_light_table(&cx.world.arena, picture) {
@@ -365,7 +365,7 @@ impl SuePaint {
                         did = Some((table, layer, done));
                     }
                 }
-                ui.add_space(theme.space(Space::S2));
+                ui.add_space(theme.space(Space::P4));
                 let register = tr!("register-layer-general-light-table");
                 ui.horizontal(|ui| {
                     ui.add_space(edge);
@@ -378,7 +378,7 @@ impl SuePaint {
                     }
                 });
                 self.drop_zone(ui, table, top, dragging, theme);
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
             }
         });
         if let Some((table, layer)) = picked {
@@ -432,7 +432,7 @@ impl SuePaint {
 
     /// A line of muted help in the list.
     fn caption(&self, ui: &mut Ui, text: &str, theme: &Theme) {
-        let edge = theme.space(Space::S3).round() as i8;
+        let edge = theme.space(Space::P8).round() as i8;
         egui::Frame::NONE
             .inner_margin(egui::Margin {
                 left: edge,
@@ -449,7 +449,7 @@ impl SuePaint {
                     .wrap(),
                 );
             });
-        ui.add_space(theme.space(Space::S1));
+        ui.add_space(theme.space(Space::P2));
     }
 
     /// Records where `table` was drawn (from `top` to the cursor) for a
@@ -470,7 +470,7 @@ impl SuePaint {
             .is_some_and(|at| rect.contains(at));
         if dragging && over {
             ui.painter().rect_stroke(
-                rect.shrink(theme.space(Space::S1)),
+                rect.shrink(theme.space(Space::P2)),
                 theme.corner(wm_ui::Radius::Sm),
                 theme.focus_stroke(),
                 egui::StrokeKind::Inside,
@@ -481,7 +481,7 @@ impl SuePaint {
                 tr!("drop-to-register-cel")
             };
             ui.painter().text(
-                rect.right_bottom() - vec2(theme.space(Space::S3), theme.space(Space::S2)),
+                rect.right_bottom() - vec2(theme.space(Space::P8), theme.space(Space::P4)),
                 Align2::RIGHT_BOTTOM,
                 name,
                 theme.text_font(TextRole::Caption),
@@ -509,14 +509,14 @@ impl SuePaint {
     ) {
         let density = Density::of(ui);
         let side = density.row();
-        let edge = theme.space(Space::S3);
-        let height = side + theme.space(Space::S2);
+        let edge = theme.space(Space::P8);
+        let height = side + theme.space(Space::P4);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         ui.painter()
             .rect_filled(rect, CornerRadius::ZERO, theme.fill_selected());
         ui.painter().rect_filled(
-            Rect::from_min_size(rect.min, vec2(theme.space(Space::S1), rect.height())),
+            Rect::from_min_size(rect.min, vec2(theme.space(Space::P2), rect.height())),
             CornerRadius::ZERO,
             theme.border_active,
         );
@@ -554,12 +554,12 @@ impl SuePaint {
     ) -> Did {
         let density = Density::of(ui);
         let side = density.row();
-        let edge = theme.space(Space::S3);
+        let edge = theme.space(Space::P8);
         let entry = anim::entry(&cx.world.arena, table.from, table.kind(), layer);
         let opacity = self.anim_ui.cels.opacity(table, layer, entry.opacity);
         let picked = self.anim_ui.cels.picked == Some((table, layer));
         let name = self.entity_name(cx, layer);
-        let height = side + theme.space(Space::S2);
+        let height = side + theme.space(Space::P4);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
         // The cel being drawn above has the selected fill; the entry
@@ -619,7 +619,7 @@ impl SuePaint {
         let text_left = thumb.right() + edge;
         let text_clip = Rect::from_min_max(
             pos2(text_left, rect.top()),
-            pos2(off_rect.left() - theme.space(Space::S1), rect.bottom()),
+            pos2(off_rect.left() - theme.space(Space::P2), rect.bottom()),
         );
         let painter = ui
             .painter()
@@ -713,7 +713,7 @@ impl SuePaint {
             .iter()
             .position(|mode| *mode == entry.mode)
             .unwrap_or(0);
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new(&mode_label)

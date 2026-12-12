@@ -87,18 +87,19 @@ fn the_newest_notice_is_lowest_and_all_stay_in_their_room() {
     run(&mut bench, &mut toasts, 40);
     let first = toasts.rects(first).expect("drawn").toast;
     let second = toasts.rects(second).expect("drawn").toast;
-    let margin = bench.theme.space(Space::S6);
+    let margin = bench.theme.space(Space::P16);
     let within = room(&bench);
     assert!((second.bottom() - (within.bottom() - margin)).abs() < 1.0);
     assert!(first.bottom() < second.top(), "the older one is above");
-    let gap = bench.theme.space(Space::S4);
+    let gap = bench.theme.space(Space::P8);
     assert!((second.top() - first.bottom() - gap).abs() < 1.0);
     for rect in [first, second] {
         assert!(
             rect.bottom() <= within.bottom(),
             "the strip under the room stays clear"
         );
-        assert!((rect.center().x - within.center().x).abs() < 1.0);
+        // At the bottom right.
+        assert!((rect.right() - (within.right() - margin)).abs() < 1.0);
         assert!(rect.width() <= MAX_WIDTH);
     }
 }

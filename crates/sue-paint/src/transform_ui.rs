@@ -1454,15 +1454,15 @@ impl SuePaint {
         } = self;
         let session = transform.as_mut()?;
         let mut action = None;
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         // Wide enough for "-2000.0 %", no wider.
-        let field_width = theme.space(Space::S9) + theme.space(Space::S7);
+        let field_width = theme.space(Space::P48) + theme.space(Space::P24);
         let frame = egui::Frame::new()
             .fill(theme.surface(2))
             .stroke(theme.hairline())
             .corner_radius(theme.corner(Radius::Lg))
             .shadow(theme.elevation(Elevation::Raised))
-            .inner_margin(egui::Margin::same(theme.space(Space::S2).round() as i8));
+            .inner_margin(egui::Margin::same(theme.space(Space::P4).round() as i8));
         let shown = egui::Area::new(Id::unique("sue-paint-transform-bar"))
             .fade_in(false)
             .order(egui::Order::Foreground)
@@ -1471,7 +1471,7 @@ impl SuePaint {
             .constrain_to(viewport)
             .show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_max_width(viewport.width() - theme.space(Space::S8));
+                    ui.set_max_width(viewport.width() - theme.space(Space::P32));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(gap);
                         if let Some(mesh) = &session.mesh {

@@ -955,7 +955,7 @@ impl SuePaint {
                 theme.text,
                 theme,
             );
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
             match scan
                 .center
                 .as_ref()
@@ -972,7 +972,7 @@ impl SuePaint {
                     theme,
                 ),
             }
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
             words(
                 ui,
                 &tr!("hand-scanner-privacy"),
@@ -992,7 +992,7 @@ impl SuePaint {
         Self::hand_scanner_model(cx, scan, ui.ctx());
         // Side by side: what the camera sees, and the figure as it is
         // posed (the dialog stands over the canvas).
-        let gap = theme.space(Space::S3);
+        let gap = theme.space(Space::P8);
         let side = ((ui.available_width() - gap) / 2.0).floor();
         // Each as wide as half the dialog, and as tall as a camera's
         // picture is to its width.
@@ -1017,7 +1017,7 @@ impl SuePaint {
         {
             // Over the (last) picture, on a scrim so it reads.
             painter.rect_filled(area, corner, theme.scrim());
-            let inner = area.shrink(theme.space(Space::S5));
+            let inner = area.shrink(theme.space(Space::P12));
             let galley = painter.layout(
                 why,
                 theme.text_font(TextRole::Body),
@@ -1038,7 +1038,7 @@ impl SuePaint {
                 theme.text_muted(),
             );
         }
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         words(
             ui,
             &scan.status(),
@@ -1046,7 +1046,7 @@ impl SuePaint {
             theme.text_muted(),
             theme,
         );
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
 
         // The camera, and holding its picture still.
         ui.horizontal(|ui| {
@@ -1099,7 +1099,7 @@ impl SuePaint {
                 }
             }
         });
-        ui.add_space(theme.space(Space::S1));
+        ui.add_space(theme.space(Space::P2));
         // Which hand of a figure, or whether a hand turns as a whole;
         // and which hand the camera shows, when it guesses wrong.
         ui.horizontal(|ui| {
@@ -1132,7 +1132,7 @@ impl SuePaint {
                     Self::show_scanned(cx, scan, before);
                 }
             }
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
             let label = tr!("hand-scanner-seen");
             words(ui, &label, TextRole::Body, theme.text, theme);
             let options = [
@@ -1152,7 +1152,7 @@ impl SuePaint {
                 scan.seen = seen;
             }
         });
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         words(
             ui,
             &tr!("hand-scanner-palm-hint"),

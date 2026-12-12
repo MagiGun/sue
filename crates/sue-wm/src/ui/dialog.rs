@@ -343,12 +343,12 @@ impl<'a> Dialog<'a> {
     fn chrome(&self, density: Density, header: bool) -> f32 {
         let theme = self.theme;
         let top = if header {
-            theme.space(Space::S4) + density.icon_button() + theme.space(Space::S4)
+            theme.space(Space::P8) + density.icon_button() + theme.space(Space::P8)
         } else {
             theme.dialog_margin()
         };
         let footer = if self.has_footer() {
-            theme.space(Space::S6) + density.control_height()
+            theme.space(Space::P16) + density.control_height()
         } else {
             0.0
         };
@@ -388,7 +388,7 @@ impl<'a> Dialog<'a> {
         }
         let placed: Option<Rect> = ctx.data(|data| data.get_temp(kept));
         let moved: Option<Pos2> = ctx.data(|data| data.get_temp(moved_key));
-        let margin = theme.space(Space::S6);
+        let margin = theme.space(Space::P16);
         let density = touch_or(ctx, Density::Regular);
         let chrome = self.chrome(density, true);
         let room = (screen.height() - margin * 2.0 - chrome).max(0.0);
@@ -405,7 +405,7 @@ impl<'a> Dialog<'a> {
                 area.fixed_pos(keep_in(at, size, screen, chrome.min(size.y)))
             }
             (None, Some(last)) if settled => {
-                let room = theme.space(Space::S6);
+                let room = theme.space(Space::P16);
                 let top = last
                     .top()
                     .min(screen.bottom() - room - last.height())
@@ -494,8 +494,8 @@ impl<'a> Dialog<'a> {
         if parts.dragged != egui::Vec2::ZERO || resize != egui::Vec2::ZERO {
             let at = keep_in(rect.min + parts.dragged, rect.size(), screen, chrome);
             let min = vec2(
-                (self.width * 0.6).min(theme.space(Space::S9) * 6.0),
-                theme.space(Space::S9) * 2.0,
+                (self.width * 0.6).min(theme.space(Space::P48) * 6.0),
+                theme.space(Space::P48) * 2.0,
             );
             let size = (resize != egui::Vec2::ZERO)
                 .then(|| {
@@ -554,7 +554,7 @@ impl<'a> Dialog<'a> {
         // that.
         let monitor = ctx.input(|input| input.viewport().monitor_size);
         let tallest = monitor.map_or(f32::INFINITY, |screen| {
-            (screen.y * 0.85 - chrome).max(theme.space(Space::S9) * 2.0)
+            (screen.y * 0.85 - chrome).max(theme.space(Space::P48) * 2.0)
         });
         let parent = ctx
             .input(|input| input.viewport().outer_rect)
@@ -569,14 +569,14 @@ impl<'a> Dialog<'a> {
             // Opening: where it was last put (kept on the screens around
             // the window that shows it), else centered on that window.
             let size = user_size
-                .unwrap_or_else(|| fitted(self.height.unwrap_or(theme.space(Space::S9) * 3.0)));
+                .unwrap_or_else(|| fitted(self.height.unwrap_or(theme.space(Space::P48) * 3.0)));
             let at = kept.map_or_else(
                 || parent.center() - size / 2.0,
                 |kept| on_screen(kept.at, size, parent, monitor),
             );
             Placed {
                 at,
-                body_height: self.height.unwrap_or(theme.space(Space::S9) * 3.0),
+                body_height: self.height.unwrap_or(theme.space(Space::P48) * 3.0),
                 asked: size,
                 asked_at: 0,
                 user_sized: user_size.is_some(),
@@ -614,8 +614,8 @@ impl<'a> Dialog<'a> {
         }
         if self.resizable {
             builder = builder.with_min_inner_size(vec2(
-                (self.width * 0.6).min(theme.space(Space::S9) * 6.0),
-                chrome + theme.space(Space::S9) * 2.0,
+                (self.width * 0.6).min(theme.space(Space::P48) * 6.0),
+                chrome + theme.space(Space::P48) * 2.0,
             ));
         }
         let appeared = known.is_none();
@@ -741,14 +741,23 @@ impl<'a> Dialog<'a> {
             let width = ui.available_width();
             let mut answer = None;
             let mut dragged = egui::Vec2::ZERO;
-            ui.spacing_mut().item_spacing = vec2(theme.space(Space::S4), 0.0);
+            ui.spacing_mut().item_spacing = vec2(theme.space(Space::P8), 0.0);
             if header {
-                let pad = theme.space(Space::S4);
-                let (_, whole) = ui.allocate_space(vec2(width, pad + density.icon_button() + pad));
-                let row = whole.shrink2(vec2(0.0, pad));
+                // The title bar: DIALOG_TITLE_HEIGHT (36) high, the title
+                // in Title at the body's margin, the close button square
+                // at the right end.
+                let pad = theme.space(Space::P4);
+                let bar = if density == Density::Touch {
+                    density.icon_button() + pad * 2.0
+                } else {
+                    super::DIALOG_TITLE_HEIGHT
+                };
+                let (_, whole) = ui.allocate_space(vec2(width, bar));
+                let side = density.icon_button().min(bar);
+                let row = Rect::from_center_size(whole.center(), vec2(whole.width(), side));
                 let close = Rect::from_min_size(
-                    pos2(row.right() - pad - row.height(), row.top()),
-                    vec2(row.height(), row.height()),
+                    pos2(row.right() - pad - side, row.top()),
+                    vec2(side, side),
                 );
                 let room = if self.close_button {
                     close.left() - pad
@@ -771,7 +780,10 @@ impl<'a> Dialog<'a> {
                 }
                 let title = one_line(ui, self.title, TextRole::Title, theme.text, room, theme);
                 ui.painter().galley(
-                    pos2(row.left() + margin, row.center().y - title.size().y / 2.0),
+                    pos2(
+                        super::snap(row.left() + margin),
+                        super::cap_centered_top(row.center().y, TextRole::Title.size()),
+                    ),
                     title,
                     theme.text,
                 );
@@ -781,6 +793,14 @@ impl<'a> Dialog<'a> {
                 {
                     answer = Some(Answer::Cancel);
                 }
+                // A hairline parts the title bar from the body, whose
+                // padding is the dialog margin (16) on every side.
+                ui.painter().hline(
+                    whole.x_range(),
+                    super::snap(whole.bottom()) - super::hairline_width() / 2.0,
+                    theme.hairline(),
+                );
+                ui.add_space(margin);
             } else {
                 ui.add_space(margin);
             }
@@ -808,7 +828,7 @@ impl<'a> Dialog<'a> {
                     let shown = scroll.show(ui, |ui| {
                         ui.spacing_mut().scroll = scroll_style;
                         ui.spacing_mut().item_spacing =
-                            vec2(theme.space(Space::S4), theme.form_row_gap());
+                            vec2(theme.space(Space::P8), theme.form_row_gap());
                         body(ui)
                     });
                     ui.spacing_mut().scroll = scroll_style;
@@ -817,7 +837,7 @@ impl<'a> Dialog<'a> {
                     body_shown = seen.height();
                     let hidden_above = shown.state.clamped_offset().y;
                     let hidden_below = shown.content_size.y - seen.height() - hidden_above;
-                    let fade = theme.space(Space::S7).min(seen.height() / 3.0);
+                    let fade = theme.space(Space::P24).min(seen.height() / 3.0);
                     if hidden_above > 1.0 {
                         cut_fade(ui, seen, fade, true, theme.scrim());
                     }
@@ -829,7 +849,7 @@ impl<'a> Dialog<'a> {
                 .inner;
             let mut buttons = Vec::new();
             if self.has_footer() {
-                ui.add_space(theme.space(Space::S6));
+                ui.add_space(theme.space(Space::P16));
                 let footer = Frame::new()
                     .inner_margin(Margin::symmetric(margin.round().clamp(0.0, 127.0) as i8, 0))
                     .show(ui, |ui| self.footer(ui, density))
@@ -854,8 +874,8 @@ impl<'a> Dialog<'a> {
     fn footer(&self, ui: &mut Ui, density: Density) -> (Option<Answer>, Vec<(Answer, Rect)>) {
         let theme = self.theme;
         let height = density.control_height();
-        let gap = theme.space(Space::S4);
-        let font = theme.text_font(TextRole::Body);
+        let gap = theme.space(Space::P8);
+        let font = theme.text_font(TextRole::BodyStrong);
         let labels: Vec<(Answer, &str, f32)> = Answer::ORDER
             .into_iter()
             .filter_map(|answer| {
@@ -863,8 +883,9 @@ impl<'a> Dialog<'a> {
                 let text = ui
                     .painter()
                     .layout_no_wrap(label.to_owned(), font.clone(), theme.text);
-                let width = (text.size().x + theme.space(Space::S6) * 2.0)
-                    .max(theme.space(Space::S9) * 2.0);
+                let width = (text.size().x + super::BUTTON_PADDING * 2.0)
+                    .max(super::BUTTON_MIN_WIDTH)
+                    .ceil();
                 Some((answer, label, width))
             })
             .collect();
@@ -1036,7 +1057,7 @@ fn resize_corner(ui: &mut Ui, id: Id, rect: Rect, theme: &Theme) -> egui::Vec2 {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
     }
     // Two short diagonal lines, as a window's size grip.
-    let inset = theme.space(Space::S2).max(1.0);
+    let inset = theme.space(Space::P4).max(1.0);
     let tip = rect.max - egui::Vec2::splat(inset + theme.corner(Radius::Xl).se as f32 / 3.0);
     let stroke = Stroke::new(theme.border_width.max(1.0), theme.text_muted());
     for reach in [side / 2.0, side / 4.0] {
@@ -1215,7 +1236,7 @@ fn action_button(
         label,
         TextRole::Body,
         text,
-        rect.width() - theme.space(Space::S4) * 2.0,
+        rect.width() - theme.space(Space::P8) * 2.0,
         theme,
     );
     painter.galley(rect.center() - galley.size() / 2.0, galley, text);
@@ -1236,10 +1257,10 @@ pub fn confirm(ctx: &Context, dialog: Dialog<'_>, tone: Tone, message: &str) -> 
     dialog
         .show(ctx, |ui| {
             ui.horizontal_top(|ui| {
-                let side = theme.space(Space::S8);
+                let side = theme.space(Space::P32);
                 let (mark, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
                 tone.paint(ui.painter(), mark, theme);
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 ui.vertical(|ui| {
                     // The first line sits level with the middle of the
                     // glyph.
@@ -1360,7 +1381,7 @@ impl<'a> Sheet<'a> {
             })
             .shadow(theme.elevation(Elevation::Modal));
         let margin = theme.dialog_margin();
-        let grip_height = theme.space(Space::S7);
+        let grip_height = theme.space(Space::P24);
         let title_height = if self.title.is_empty() {
             0.0
         } else {
@@ -1386,18 +1407,18 @@ impl<'a> Sheet<'a> {
                             // as wide as a phone ends at its edges.
                             let width = width - frame.stroke.width * 2.0;
                             ui.set_width(width);
-                            ui.spacing_mut().item_spacing = vec2(theme.space(Space::S4), 0.0);
+                            ui.spacing_mut().item_spacing = vec2(theme.space(Space::P8), 0.0);
                             let (_, top) =
                                 ui.allocate_space(vec2(width, grip_height + title_height));
                             let grip =
                                 ui.interact(top, self.id.with("sue-sheet-grip"), Sense::DRAG);
                             let bar = Rect::from_center_size(
                                 pos2(top.center().x, top.top() + grip_height / 2.0),
-                                vec2(theme.space(Space::S9), theme.space(Space::S2)),
+                                vec2(theme.space(Space::P48), theme.space(Space::P4)),
                             );
                             ui.painter().rect_filled(
                                 bar,
-                                theme.radius(Radius::Full),
+                                theme.radius(Radius::Md),
                                 theme.border_strong_on(theme.surface(1)),
                             );
                             if !self.title.is_empty() {
@@ -1434,7 +1455,7 @@ impl<'a> Sheet<'a> {
                                         .auto_shrink([false, true])
                                         .show(ui, |ui| {
                                             ui.spacing_mut().item_spacing =
-                                                vec2(theme.space(Space::S4), theme.form_row_gap());
+                                                vec2(theme.space(Space::P8), theme.form_row_gap());
                                             body(ui)
                                         })
                                         .inner
@@ -1497,21 +1518,25 @@ pub fn form_row<R>(
 ) -> InnerResponse<R> {
     let height = Density::of(ui).control_height();
     let font = theme.text_font(TextRole::Body);
+    let font_size = font.size;
     let color = theme.text_muted();
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme.space(Space::S4);
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
         let text = ui
             .painter()
             .layout(label.to_owned(), font, color, label_width);
         let (rect, response) =
             ui.allocate_exact_size(vec2(label_width, height.max(text.size().y)), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, label));
-        ui.painter().galley(
-            pos2(rect.left(), rect.center().y - text.size().y / 2.0),
-            text,
-            color,
-        );
-        ui.add_space(theme.label_gap() - theme.space(Space::S4));
+        // One line of label shares the control's middle by its capitals;
+        // a label that wraps stands centered as a block.
+        let top = if text.rows.len() <= 1 {
+            super::cap_centered_top(rect.center().y, font_size)
+        } else {
+            rect.center().y - text.size().y / 2.0
+        };
+        ui.painter().galley(pos2(rect.left(), top), text, color);
+        ui.add_space(theme.label_gap() - theme.space(Space::P8));
         ui.set_min_height(height);
         InnerResponse::new(add(ui), response)
     })
@@ -1550,7 +1575,7 @@ impl FormGrid<'_, '_> {
         let height = Density::of(self.ui).control_height();
         self.ui
             .vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = theme.space(Space::S2);
+                ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
                 let response = ui.add(
                     egui::Label::new(
                         egui::RichText::new(label)
@@ -1585,17 +1610,17 @@ impl FormGrid<'_, '_> {
         let theme = self.theme;
         let ui = &mut *self.ui;
         if ui.min_rect().height() > 0.0 {
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
         }
         let text = ui.painter().layout_no_wrap(
             title.to_owned(),
-            theme.text_font(TextRole::Body),
+            theme.text_font(TextRole::BodyStrong),
             theme.text,
         );
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), text.size().y), Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, title));
-        let line = rect.left() + text.size().x + theme.space(Space::S4);
+        let line = rect.left() + text.size().x + theme.space(Space::P8);
         ui.painter().galley(rect.min, text, theme.text);
         if line < rect.right() {
             ui.painter()
@@ -1623,10 +1648,14 @@ pub fn form_grid<R>(
     let memory = ui.scope_id().with(("sue-form", Id::unique(salt)));
     let known: Option<f32> = ui.data(|data| data.get_temp(memory));
     let room = ui.available_width();
-    // A label column is at most 45 percent of the form: longer labels
-    // wrap.
-    let label_width = known.unwrap_or(0.0).min(room * 0.45);
-    let control_room = theme.space(Space::S9) * 4.0;
+    // A label column is as wide as the longest label, at most
+    // FORM_LABEL_MAX_WIDTH (160) and 45 percent of the form: longer
+    // labels wrap.
+    let label_width = known
+        .unwrap_or(0.0)
+        .min(super::FORM_LABEL_MAX_WIDTH)
+        .min(room * 0.45);
+    let control_room = theme.space(Space::P48) * 4.0;
     let stacked = known.is_some_and(|_| room - label_width - theme.label_gap() < control_room);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = theme.form_row_gap();

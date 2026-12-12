@@ -239,7 +239,7 @@ impl SuePaint {
         };
         let view = doc.view;
         let painter = ui.painter().with_clip_rect(viewport);
-        let thick = Density::Compact.icon() + theme.space(Space::S1);
+        let thick = Density::Compact.icon() + theme.space(Space::P2);
         let top = Rect::from_min_max(viewport.min, pos2(viewport.right(), viewport.top() + thick));
         let left = Rect::from_min_max(
             viewport.min,
@@ -248,7 +248,7 @@ impl SuePaint {
         painter.rect_filled(top, CornerRadius::ZERO, theme.panel);
         painter.rect_filled(left, CornerRadius::ZERO, theme.panel);
         let tick = Stroke::new(theme.border_width, theme.text_muted());
-        let inset = theme.space(Space::S1);
+        let inset = theme.space(Space::P2);
         // A step of 1, 2 or 5 times a power of ten, about 60 points apart.
         let points_per_pixel = view.zoom.max(1e-3);
         let raw = 60.0 / points_per_pixel;
@@ -420,7 +420,7 @@ pub(super) fn scrollbar(
     // Panning right moves the picture right, so the thumb goes left.
     let t = ((reach - pan) / (2.0 * reach).max(1.0)).clamp(0.0, 1.0);
     let at = start(bar) + t * (length - thumb);
-    let inset = theme.space(Space::S1);
+    let inset = theme.space(Space::P2);
     let thumb_rect = if horizontal {
         Rect::from_min_max(
             pos2(at, bar.top() + inset),
@@ -444,14 +444,14 @@ pub(super) fn scrollbar(
     let lit = response.dragged() || response.hovered() || response.has_focus();
     painter.rect_filled(
         thumb_rect,
-        theme.corner(Radius::Full),
+        theme.corner(Radius::Md),
         if lit {
             theme.text_muted()
         } else {
             theme.border_strong()
         },
     );
-    sue_wm::ui::focus_ring(ui, &response, theme.radius(Radius::Full), theme);
+    sue_wm::ui::focus_ring(ui, &response, theme.radius(Radius::Md), theme);
     // With the keyboard: the arrows along the bar move a tenth of a view.
     let mut stepped = None;
     if response.has_focus() {

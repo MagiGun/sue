@@ -4,7 +4,7 @@
 //!   (`---[]---`), an optional label before it and a number field after
 //!   it that types the same value.
 //! - [`tall_slider`]: a vertical track whose top is the most, lit from the
-//!   bottom up to a round knob, as the quick sliders beside a canvas
+//!   bottom up to a flat thumb on its side, as the quick sliders beside a canvas
 //!   stand. Its opacity form fades from solid at the top to clear at the
 //!   bottom over a checkerboard.
 //! - [`range`]: one track with two handles, for a lowest and a highest
@@ -38,9 +38,9 @@ use super::input::{
 use super::{Density, Radius, Space, TextRole, focus};
 use crate::Theme;
 
-/// How much a pressed handle grows, and a hovered one.
+/// Room kept at the ends of a track, as a share of the thumb, so the
+/// thumb stays inside.
 const GROW_PRESSED: f32 = 0.25;
-const GROW_HOVER: f32 = 0.15;
 
 /// A step of the keys, as a share of the track, when no step is given.
 const KEY_SHARE: f64 = 0.01;
@@ -223,35 +223,32 @@ fn held_share(ui: &Ui, response: &Response, track: Rect, upright: bool, now: f64
 
 // ----- How sliders are painted ----------------------------------------------------
 
-/// The thickness of a horizontal track at `density`.
+/// The thickness of a horizontal track at `density`:
+/// [`SLIDER_TRACK`](super::SLIDER_TRACK) (4), 6 on touch.
 fn rail(density: Density) -> f32 {
     match density {
-        Density::Compact | Density::Regular => 4.0,
+        Density::Compact | Density::Regular => super::SLIDER_TRACK,
         Density::Touch => 6.0,
     }
 }
 
-/// The size of the upright handle at `density`.
+/// The size of the upright thumb at `density`:
+/// [`SLIDER_THUMB`](super::SLIDER_THUMB) (12 by 16), larger on touch.
 fn handle(density: Density) -> Vec2 {
     match density {
-        Density::Compact => vec2(6.0, 14.0),
-        Density::Regular => vec2(6.0, 18.0),
-        Density::Touch => vec2(10.0, 28.0),
+        Density::Compact | Density::Regular => Vec2::from(super::SLIDER_THUMB),
+        Density::Touch => vec2(16.0, 28.0),
     }
 }
 
-/// The colors of a track: the part beyond the value, the part up to it.
+/// The colors of a track: the part beyond the value (`hover`), the part
+/// up to it (`text`).
 fn track_colors(theme: &Theme, look: Look) -> (Color32, Color32) {
     if !look.enabled {
         let ink = disabled_ink(theme);
         return (mix(theme.border, ink, 0.4), ink);
     }
-    let lit = mix(
-        mix(theme.text, theme.text_muted(), 0.25),
-        theme.text,
-        look.hover,
-    );
-    (theme.border_strong(), lit)
+    (theme.fill_hover(), theme.text)
 }
 
 /// The fill of a handle or a knob.
@@ -263,21 +260,16 @@ fn grip_fill(theme: &Theme, look: Look) -> Color32 {
     }
 }
 
-/// How much larger a handle draws than at rest.
-fn grow(look: Look) -> f32 {
-    if !look.enabled {
-        1.0
-    } else if look.pressed {
-        1.0 + GROW_PRESSED
-    } else {
-        1.0 + GROW_HOVER * look.hover
-    }
+/// How much larger a handle draws than at rest: never, nothing moves.
+fn grow(_look: Look) -> f32 {
+    1.0
 }
 
 /// Paints a horizontal track over `track`, lit from the left up to `t`
 /// (or from `from` to `t`, for a range).
 fn paint_rail(painter: &Painter, track: Rect, from: f32, t: f32, theme: &Theme, look: Look) {
-    let radius = theme.radius(Radius::Xs).min(track.height() / 2.0);
+    let track = super::snap_rect(track);
+    let radius = 0.0;
     let (rest, lit) = track_colors(theme, look);
     painter.rect_filled(track, radius, rest);
     let x = |share: f32| track.left() + share.clamp(0.0, 1.0) * track.width();
@@ -320,34 +312,38 @@ fn paint_gradient_rail(
     painter.rect_stroke(band, 0.0, theme.hairline(), StrokeKind::Outside);
 }
 
-/// Paints the upright handle centered on `center`, with a ring of the
-/// panel color that sets it off a lit track, and its focus ring.
+/// Paints the upright thumb centered on `center`: a rectangle with
+/// [`Radius::Xs`] corners in `text` with a one-pixel `border` outline,
+/// and its focus ring.
 fn paint_handle(painter: &Painter, center: Pos2, density: Density, theme: &Theme, look: Look) {
-    let size = handle(density) * grow(look);
-    let rect = Rect::from_center_size(center, size);
-    let radius = theme.radius(Radius::Xs).min(size.x / 2.0);
+    paint_thumb(painter, center, handle(density), theme, look);
+}
+
+/// Paints a thumb of `size` centered on `center`.
+fn paint_thumb(painter: &Painter, center: Pos2, size: Vec2, theme: &Theme, look: Look) {
+    let size = size * grow(look);
+    let rect = super::snap_rect(Rect::from_center_size(center, size));
+    let radius = theme.radius(Radius::Xs);
+    let edge = if look.focus > 0.0 {
+        theme.focus_stroke()
+    } else {
+        Stroke::new(super::hairline_width(), theme.border)
+    };
     painter.rect(
         rect,
         radius,
         grip_fill(theme, look),
-        Stroke::new(1.5, theme.surface(1)),
+        edge,
         StrokeKind::Outside,
     );
-    focus::paint_focus_ring(painter, rect.expand(1.5), radius + 1.5, look.focus, theme);
 }
 
-/// Paints a round knob on `center`, `radius` across, as the tall slider
-/// has.
-fn paint_knob(painter: &Painter, center: Pos2, radius: f32, theme: &Theme, look: Look) {
-    let radius = radius * grow(look);
-    painter.circle(
-        center,
-        radius,
-        grip_fill(theme, look),
-        Stroke::new(1.5, theme.surface(1)),
-    );
-    let ring = Rect::from_center_size(center, Vec2::splat(radius * 2.0 + 3.0));
-    focus::paint_focus_ring(painter, ring, ring.width() / 2.0, look.focus, theme);
+/// Paints the thumb of a tall slider on `center`: the slider's thumb
+/// on its side, `half` across from the middle.
+fn paint_knob(painter: &Painter, center: Pos2, half: f32, theme: &Theme, look: Look) {
+    let thumb = Vec2::from(super::SLIDER_THUMB);
+    let size = vec2((half * 2.0).max(thumb.y), thumb.x);
+    paint_thumb(painter, center, size, theme, look);
 }
 
 /// Where the track of a slider lies in `room`: centered on its height,
@@ -503,7 +499,7 @@ impl<'a> Slider<'a> {
     fn label_room(&self, theme: &Theme) -> f32 {
         if self.show_label {
             self.label_width
-                .unwrap_or_else(|| theme.space(Space::S9) * 2.0)
+                .unwrap_or_else(|| theme.space(Space::P32) + theme.space(Space::P24))
         } else {
             0.0
         }
@@ -529,10 +525,10 @@ impl<'a> Slider<'a> {
         let id = control_id(ui, self.salt);
         let enabled = self.enabled && ui.is_enabled();
         let scale = Scale::new(&self.range, self.log);
-        let gap = theme.space(Space::S3);
+        let gap = theme.space(Space::P8);
         let label_room = self.label_room(theme);
         let field_room = if self.field {
-            (density.control_height() * 2.4).round()
+            density.number_box()
         } else {
             0.0
         };
@@ -816,7 +812,7 @@ fn paint_tall(painter: &Painter, geometry: &TallGeometry, t: f32, theme: &Theme,
             StrokeKind::Outside,
         );
     } else {
-        let radius = theme.radius(Radius::Xs).min(track.width() / 2.0);
+        let radius = 0.0;
         let (rest, lit) = track_colors(theme, look);
         painter.rect_filled(track, radius, rest);
         painter.rect_filled(
@@ -985,7 +981,7 @@ impl<'a> RangeSlider<'a> {
         let id = control_id(ui, self.salt);
         let enabled = self.enabled && ui.is_enabled();
         let scale = Scale::new(&self.bounds, self.log);
-        let gap = theme.space(Space::S3);
+        let gap = theme.space(Space::P8);
         let field_room = if self.fields {
             (density.control_height() * 2.4).round()
         } else {
@@ -1391,7 +1387,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
     let density = Density::Regular;
     let split = rect.top() + rect.height() * 0.62;
     let upper = Rect::from_min_max(rect.min, pos2(rect.right(), split));
-    let lower = Rect::from_min_max(pos2(rect.left(), split - theme.space(Space::S6)), rect.max);
+    let lower = Rect::from_min_max(pos2(rect.left(), split - theme.space(Space::P16)), rect.max);
     let columns: Vec<&str> = STATES.iter().map(|(name, _)| *name).collect();
     let rows = ["Slider", "Slider, label and field", "Range", "Wedge"];
     let table = Table::new(
@@ -1401,9 +1397,9 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
         "Sliders",
         &columns,
         rows.len(),
-        density.control_height() + theme.space(Space::S7),
+        density.control_height() + theme.space(Space::P24),
     );
-    let width = (table.cell(0, 0).width() - theme.space(Space::S6)).min(230.0);
+    let width = (table.cell(0, 0).width() - theme.space(Space::P16)).min(230.0);
     for (row, name) in rows.iter().enumerate() {
         table.name(painter, theme, row, name);
         for (column, (_, look)) in STATES.iter().enumerate() {
@@ -1461,7 +1457,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
     );
     for (column, (_, look)) in STATES.iter().enumerate() {
         let cell = tall.cell(0, column);
-        let height = (cell.height() - theme.space(Space::S6)).max(40.0);
+        let height = (cell.height() - theme.space(Space::P16)).max(40.0);
         for (index, fading) in [false, true].into_iter().enumerate() {
             let lane = Rect::from_min_size(
                 pos2(
@@ -1491,8 +1487,8 @@ fn paint_slider_sample(
     density: Density,
     look: Look,
 ) {
-    let gap = theme.space(Space::S3);
-    let label = theme.space(Space::S9) * 1.5;
+    let gap = theme.space(Space::P8);
+    let label = theme.space(Space::P48) * 1.5;
     let field = (density.control_height() * 2.4).round();
     paint_label(
         painter,
@@ -1595,8 +1591,8 @@ fn densities_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
         let room = Rect::from_min_max(
             cell.min,
             pos2(
-                cell.right() - theme.space(Space::S7),
-                rect.bottom() - theme.space(Space::S9),
+                cell.right() - theme.space(Space::P24),
+                rect.bottom() - theme.space(Space::P48),
             ),
         );
         let mut ui = Ui::new(
@@ -1604,7 +1600,7 @@ fn densities_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             Id::unique(("sue-sliders-sheet", column)),
             UiBuilder::new().max_rect(room).layer_id(painter.layer_id()),
         );
-        ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::S5));
+        ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::P12));
         density.scope(&mut ui, |ui| live_column(ui, theme));
     }
 }

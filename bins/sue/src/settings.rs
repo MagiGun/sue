@@ -582,7 +582,7 @@ impl Settings {
                 density.control_height(),
             ))
             .1;
-        let gap = theme.space(Space::S3);
+        let gap = theme.space(Space::P8);
         let field_width = (density.control_height() * 2.4).round();
         let field_rect =
             egui::Rect::from_min_max(egui::pos2(room.right() - field_width, room.top()), room.max);
@@ -637,7 +637,7 @@ impl Settings {
             .map(|(_, index)| *index);
         let mut edit = None;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = theme.space(Space::S2);
+            ui.spacing_mut().item_spacing.x = theme.space(Space::P4);
             for (index, chord) in value.chords().iter().enumerate() {
                 let on = recording == Some(Some(index));
                 let text = if on {
@@ -733,7 +733,7 @@ impl Settings {
             RiceParameter::IntRange { .. } | RiceParameter::FloatRange { .. }
         ) && !cx.catalog.choices.contains_key(entry.path());
         let density = Density::of(ui);
-        let beside = width * 0.5 - theme.space(Space::S5) - density.icon_button();
+        let beside = width * 0.5 - theme.space(Space::P12) - density.icon_button();
         let short = slider && beside < density.control_height() * 7.0;
         if (self.stacked || short) && !switch {
             // Narrow: the name and what it does, then the control under
@@ -743,11 +743,11 @@ impl Settings {
             if let Some(description) = description_of(entry) {
                 words(ui, &description, TextRole::Caption, true, &theme);
             }
-            ui.add_space(theme.space(Space::S2));
+            ui.add_space(theme.space(Space::P4));
             ui.horizontal_wrapped(|ui| {
                 ui.set_max_width(width);
                 // Room for the reset button beside the control.
-                self.field = (width - Density::of(ui).icon_button() - theme.space(Space::S3))
+                self.field = (width - Density::of(ui).icon_button() - theme.space(Space::P8))
                     .max(Density::of(ui).control_height() * 3.0);
                 edit = self.control(ui, entry, cx);
                 if let Some(reset) = Self::reset_button(ui, entry, cx) {
@@ -757,11 +757,11 @@ impl Settings {
         } else {
             self.side_by_side(ui, entry, width, &mut edit, cx);
         }
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         let line = ui.available_rect_before_wrap();
         ui.painter()
             .hline(line.x_range(), line.top(), theme.hairline());
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         if let Some(edit) = edit {
             self.apply(cx, edit);
         }
@@ -779,11 +779,11 @@ impl Settings {
     ) {
         let theme = cx.theme.clone();
         let density = Density::of(ui);
-        let gap = theme.space(Space::S5);
+        let gap = theme.space(Space::P12);
         let label_width = if self.stacked {
             (width - density.icon_button() * 2.0).max(density.control_height() * 3.0)
         } else {
-            (width * 0.5).max(theme.space(Space::S9) * 4.0)
+            (width * 0.5).max(theme.space(Space::P48) * 4.0)
         };
         // The control takes the rest of the row, less the reset button,
         // and no more than a comfortable field.
@@ -828,12 +828,12 @@ impl Settings {
                         words(ui, &label, TextRole::Body, true, &theme);
                         words(ui, &value, TextRole::Body, false, &theme);
                     });
-                    ui.add_space(theme.space(Space::S3));
+                    ui.add_space(theme.space(Space::P8));
                 }
             }
             SettingsItem::Note(text) if needle.is_empty() => {
                 words(ui, text, TextRole::Body, true, &theme);
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
             }
             SettingsItem::Table(id) if needle.is_empty() => {
                 if let Some(table) = cx.catalog.tables.get(id).cloned() {
@@ -842,7 +842,7 @@ impl Settings {
                     } else {
                         egui::Grid::new(("sue-table", id.as_str()))
                             .striped(false)
-                            .spacing([theme.space(Space::S6), theme.space(Space::S2)])
+                            .spacing([theme.space(Space::P16), theme.space(Space::P4)])
                             .show(ui, |ui| {
                                 for column in &table.columns {
                                     ui::heading(ui, column, &theme);
@@ -856,7 +856,7 @@ impl Settings {
                                 }
                             });
                     }
-                    ui.add_space(theme.space(Space::S3));
+                    ui.add_space(theme.space(Space::P8));
                 }
             }
             SettingsItem::Actions(buttons) if needle.is_empty() => {
@@ -888,7 +888,7 @@ impl Settings {
                         }
                     }
                 });
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
             }
             SettingsItem::Keys(id) => self.keys_ui(ui, id, needle, cx),
             SettingsItem::Icons if needle.is_empty() => self.icons_ui(ui, cx),
@@ -914,7 +914,7 @@ impl Settings {
                         }
                     }
                 });
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
             }
             _ => {}
         }
@@ -1025,12 +1025,12 @@ impl Settings {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let margin = theme.space(Space::S5);
+        let margin = theme.space(Space::P12);
         // An upright phone, or any sheet too narrow for two panes, lists
         // the pages and opens one at a time; wider sheets (a phone on its
         // side too) keep the list at the left, sized to the sheet.
         let upright = full.height() >= full.width();
-        let narrow = full.width() < theme.space(Space::S9) * 14.0;
+        let narrow = full.width() < theme.space(Space::P48) * 14.0;
         if (form == FormFactor::Mobile && upright) || narrow {
             self.stacked = true;
             let mut body = ui.new_child(egui::UiBuilder::new().max_rect(full.shrink(margin)));
@@ -1042,7 +1042,7 @@ impl Settings {
                 self.page_ui(&mut body, pages, cx);
             } else {
                 self.filter_box(&mut body, theme);
-                body.add_space(theme.space(Space::S4));
+                body.add_space(theme.space(Space::P8));
                 ScrollView::vertical("sue-settings-list").show(&mut body, theme, |ui| {
                     if let Some(index) = page_list(ui, pages, None, true, theme) {
                         self.page = index;
@@ -1056,7 +1056,7 @@ impl Settings {
         let width = if form == FormFactor::Desktop {
             theme.settings_sidebar_width
         } else {
-            (full.width() * 0.3).clamp(theme.space(Space::S9) * 4.5, theme.space(Space::S9) * 7.5)
+            (full.width() * 0.3).clamp(theme.space(Space::P48) * 4.5, theme.space(Space::P48) * 7.5)
         };
         let sidebar = egui::Rect::from_min_size(full.min, vec2(width, full.height()));
         let pane = egui::Rect::from_min_max(egui::pos2(sidebar.right(), full.top()), full.max);
@@ -1066,8 +1066,8 @@ impl Settings {
             .vline(sidebar.right(), full.y_range(), theme.hairline());
 
         let mut side =
-            ui.new_child(egui::UiBuilder::new().max_rect(sidebar.shrink(theme.space(Space::S4))));
-        side.spacing_mut().item_spacing.y = theme.space(Space::S1);
+            ui.new_child(egui::UiBuilder::new().max_rect(sidebar.shrink(theme.space(Space::P8))));
+        side.spacing_mut().item_spacing.y = theme.space(Space::P2);
         let chosen = self.filter.trim().is_empty().then_some(self.page);
         ScrollView::vertical("sue-settings-pages").show(&mut side, theme, |ui| {
             if let Some(index) = page_list(ui, pages, chosen, false, theme) {
@@ -1078,7 +1078,7 @@ impl Settings {
 
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(pane.shrink(margin)));
         self.filter_box(&mut right, theme);
-        right.add_space(theme.space(Space::S4));
+        right.add_space(theme.space(Space::P8));
         self.page_ui(&mut right, pages, cx);
     }
 }
@@ -1103,7 +1103,7 @@ fn page_list(
             let side = Density::of(ui).icon();
             let mark = egui::Rect::from_center_size(
                 egui::pos2(
-                    rect.right() - theme.space(Space::S4) - side / 2.0,
+                    rect.right() - theme.space(Space::P8) - side / 2.0,
                     rect.center().y,
                 ),
                 egui::Vec2::splat(side),
@@ -1232,7 +1232,7 @@ impl Settings {
         {
             self.reset_buttons(ui, page, cx);
         }
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         let shown: Vec<&SettingsPage> = if needle.is_empty() {
             pages.get(self.page).into_iter().collect()
         } else {
@@ -1242,7 +1242,7 @@ impl Settings {
         ScrollView::vertical(salt).show(ui, &theme, |ui| {
             // A gutter at the right for the scroll bar, which lies over
             // what it scrolls.
-            ui.set_max_width(ui.available_width() - theme.space(Space::S4));
+            ui.set_max_width(ui.available_width() - theme.space(Space::P8));
             for page in shown {
                 for group in &page.groups {
                     if !shows(group, cx.rice()) {
@@ -1256,7 +1256,7 @@ impl Settings {
                     if !visible {
                         continue;
                     }
-                    ui.add_space(theme.space(Space::S4));
+                    ui.add_space(theme.space(Space::P8));
                     if group.advanced {
                         let key = format!("{}/{}", page.id, group.title);
                         if !self.fold(ui, &key, &group.title, needle.is_empty(), &theme) {
@@ -1265,7 +1265,7 @@ impl Settings {
                     } else {
                         ui::heading(ui, &group.title.to_uppercase(), &theme);
                     }
-                    ui.add_space(theme.space(Space::S2));
+                    ui.add_space(theme.space(Space::P4));
                     for item in &group.items {
                         self.item(ui, item, &needle, cx);
                     }
@@ -1287,7 +1287,7 @@ impl Settings {
         let page_changes = changed(&on_page, cx.rice());
         let all_changes = changed(cx.rice().entries(), cx.rice());
         let mut reset = None;
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         ui.horizontal_wrapped(|ui| {
             let label = tr!("settings-reset-page");
             let help = tr!("settings-reset-page-hint");
@@ -1487,7 +1487,6 @@ mod tests {
         ("rice", "colors-selection"),
         ("rice", "colors-selection_text"),
         ("rice", "colors-grid"),
-        ("rice", "typography-ui_font"),
         ("rice", "input-wheel_line_px"),
         ("rice", "io-convert_dir"),
         ("rice", "packages-require_signatures"),

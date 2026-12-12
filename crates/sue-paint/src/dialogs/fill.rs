@@ -94,7 +94,7 @@ fn color_chip(
             egui::StrokeKind::Inside,
         );
     }
-    let chip = rect.shrink(theme.space(Space::S3));
+    let chip = rect.shrink(theme.space(Space::P8));
     let small = theme.radius(Radius::Xs);
     match color {
         // The drawing color itself: what will be laid down, not a

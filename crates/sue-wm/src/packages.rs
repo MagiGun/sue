@@ -108,7 +108,7 @@ pub fn package_card(
         if !package.summary.is_empty() {
             words(ui, &package.summary, TextRole::Body, theme.text, theme);
         }
-        ui.add_space(theme.space(Space::S1));
+        ui.add_space(theme.space(Space::P2));
         let mut facts = vec![
             tr!("package-size", size = human_bytes(package.size())),
             tr!("package-version", version = package.version.to_string()),
@@ -141,7 +141,7 @@ pub fn package_card(
                 theme,
             );
         }
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         match &state {
             PackageState::Installing { done, total, speed } => {
                 let said = tr!("package-installing-name", name = package.name.as_str());
@@ -151,7 +151,7 @@ pub fn package_card(
                     ui::ProgressBar::indeterminate()
                 };
                 bar.label(&said).show(ui, theme);
-                ui.add_space(theme.space(Space::S1));
+                ui.add_space(theme.space(Space::P2));
                 ui.horizontal(|ui| {
                     let cancel = tr!("package-cancel");
                     let response = ui::button(("sue-package-cancel", id), &cancel).show(ui, theme);
@@ -184,7 +184,7 @@ pub fn package_card(
             PackageState::Available | PackageState::Failed(_) => {
                 if let PackageState::Failed(error) = &state {
                     words(ui, &failure(error), TextRole::Body, theme.danger(), theme);
-                    ui.add_space(theme.space(Space::S1));
+                    ui.add_space(theme.space(Space::P2));
                 }
                 let label = if matches!(state, PackageState::Failed(_)) {
                     tr!("package-try-again")

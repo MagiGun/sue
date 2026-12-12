@@ -92,10 +92,10 @@ impl Settings {
             );
         };
         words(ui, &tr!("packages-note"), theme.text_muted());
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         for package in center.packages() {
             sue_wm::packages::package_card(ui, &theme, &center, &package, true);
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
         }
         ui.horizontal(|ui| {
             let help = tr!("packages-install-file-hint");
@@ -115,7 +115,7 @@ impl Settings {
             }
         });
         if let Some((message, failed)) = &self.packages.message {
-            ui.add_space(theme.space(Space::S2));
+            ui.add_space(theme.space(Space::P4));
             let color = if *failed { theme.danger() } else { theme.text };
             words(ui, message, color);
         }
@@ -127,6 +127,6 @@ impl Settings {
             ),
             theme.text_muted(),
         );
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
     }
 }

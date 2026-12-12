@@ -86,7 +86,7 @@ impl Shell {
         } else {
             Density::Touch
         };
-        let chrome = theme.space(Space::S4) * 2.0
+        let chrome = theme.space(Space::P8) * 2.0
             + density.icon_button()
             + theme.dialog_margin()
             + theme.hairline().width * 2.0;
@@ -415,7 +415,7 @@ impl Shell {
             Density::Touch
         };
         let strip = density.tab_strip();
-        let step = theme.space(Space::S6);
+        let step = theme.space(Space::P16);
         let mut closed = Vec::new();
         for index in 0..self.views.len() {
             let open = self.views[index].clone();
@@ -475,12 +475,12 @@ impl Shell {
                 let button = density.icon_button().min(strip);
                 let close = Rect::from_min_size(
                     pos2(
-                        header.right() - button - theme.space(Space::S1),
+                        header.right() - button - theme.space(Space::P2),
                         header.center().y - button / 2.0,
                     ),
                     Vec2::splat(button),
                 );
-                let inset = theme.space(Space::S4);
+                let inset = theme.space(Space::P8);
                 let room = (close.left() - header.left() - 2.0 * inset).max(0.0);
                 let galley = painter.layout(
                     open.title.clone(),

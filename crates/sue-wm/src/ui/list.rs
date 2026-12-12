@@ -51,8 +51,13 @@ pub(super) fn one_line(
 
 /// Paints `galley` with its left end at `left` and its middle on `y`.
 pub(super) fn paint_line(painter: &Painter, left: f32, y: f32, galley: Arc<Galley>) {
-    let top = y - galley.size().y / 2.0;
-    painter.galley(pos2(left, top), galley, Color32::PLACEHOLDER);
+    let size = galley
+        .job
+        .sections
+        .first()
+        .map_or(galley.size().y, |section| section.format.font_id.size);
+    let top = super::cap_centered_top(y, size);
+    painter.galley(pos2(super::snap(left), top), galley, Color32::PLACEHOLDER);
 }
 
 /// The color `t` of the way from `from` to `to`.
@@ -355,7 +360,7 @@ impl<'a> ListRow<'a> {
     #[must_use]
     pub fn height(theme: &Theme, density: Density, two_lines: bool) -> f32 {
         if two_lines {
-            density.row() + theme.text_size(TextRole::Caption) + theme.space(Space::S2)
+            density.row() + theme.text_size(TextRole::Caption) + theme.space(Space::P4)
         } else {
             density.row()
         }
@@ -389,8 +394,8 @@ impl<'a> ListRow<'a> {
         let (title, selected) = (self.title, self.selected);
         response.widget_info(|| WidgetInfo::selected(role, enabled, selected, title));
 
-        let pad = theme.space(Space::S4);
-        let gap = theme.space(Space::S2);
+        let pad = theme.space(Space::P8);
+        let gap = theme.space(Space::P4);
         let side = density.icon();
         let middle = rect.center().y;
         let mut left = rect.left() + pad;
@@ -399,7 +404,7 @@ impl<'a> ListRow<'a> {
         // on it is the chevron's and not the row's.
         let mut chevron = None;
         if let Some(twig) = twig {
-            left += twig.depth as f32 * theme.space(Space::S6);
+            left += twig.depth as f32 * theme.space(Space::P16);
             if let Some(open) = twig.expanded {
                 let at = Rect::from_center_size(pos2(left + side / 2.0, middle), Vec2::splat(side));
                 if enabled {
@@ -412,7 +417,9 @@ impl<'a> ListRow<'a> {
             }
             left += side + gap;
         }
-        let radius = theme.radius(Radius::Lg).min(height * 0.3);
+        // Rows are square and full width: the chosen one in `active`,
+        // the one under the pointer in `hover`.
+        let radius = 0.0;
         // What the row's text and icons lie on, for the disabled ink.
         let under = if self.selected {
             theme.fill_selected()
@@ -441,7 +448,10 @@ impl<'a> ListRow<'a> {
                 enabled,
             );
             if fill != Color32::TRANSPARENT {
-                painter.set(under_actions, egui::Shape::rect_filled(rect, radius, fill));
+                painter.set(
+                    under_actions,
+                    egui::Shape::rect_filled(super::snap_rect(rect), radius, fill),
+                );
             }
             let lit = self.selected || (enabled && response.is_pointer_button_down_on());
             let (ink, soft) = if !enabled {
@@ -494,7 +504,7 @@ impl<'a> ListRow<'a> {
                     gap
                 };
             if let Some(color) = self.mark {
-                let side = theme.space(Space::S3);
+                let side = theme.space(Space::P8);
                 let color = if enabled {
                     color
                 } else {
@@ -513,19 +523,19 @@ impl<'a> ListRow<'a> {
                 right -= pad;
             }
             let room = right - left;
-            let title = one_line(
-                &painter,
-                self.title,
-                theme.text_font(TextRole::Body),
-                ink,
-                room,
-            );
+            // The chosen row's name in BodyStrong.
+            let role = if self.selected {
+                TextRole::BodyStrong
+            } else {
+                TextRole::Body
+            };
+            let title = one_line(&painter, self.title, theme.text_font(role), ink, room);
             match self.detail {
                 None => paint_line(&painter, left, middle, title),
                 Some(detail) => {
                     let font = theme.text_font(TextRole::Caption);
                     let detail = one_line(&painter, detail, font, soft, room);
-                    let between = theme.space(Space::S1);
+                    let between = theme.space(Space::P2);
                     let block = title.size().y + between + detail.size().y;
                     let top = middle - block / 2.0;
                     let second = top + title.size().y + between + detail.size().y / 2.0;
@@ -722,7 +732,7 @@ impl<'a> EmptyState<'a> {
         // What it measured last frame: the block is centered with it.
         let known: Option<Vec2> = ui.data(|data| data.get_temp(self.id));
         let size = known.unwrap_or(Vec2::ZERO);
-        let widest = (theme.space(Space::S9) * 9.0).min(room.width());
+        let widest = (theme.space(Space::P48) * 9.0).min(room.width());
         let top = room.top() + ((room.height() - size.y) / 2.0).max(0.0);
         let column = Rect::from_min_max(
             pos2(room.center().x - widest / 2.0, top),
@@ -741,12 +751,12 @@ impl<'a> EmptyState<'a> {
         let mut row_width = 0.0;
         {
             let ui = &mut child;
-            ui.spacing_mut().item_spacing = vec2(theme.space(Space::S4), 0.0);
+            ui.spacing_mut().item_spacing = vec2(theme.space(Space::P8), 0.0);
             if let Some(icon) = self.icon {
                 let side = density.icon() * 2.5;
                 let (_, at) = ui.allocate_space(Vec2::splat(side));
                 icons::paint(ui.painter(), at, icon, theme.text_muted());
-                ui.add_space(theme.space(Space::S5));
+                ui.add_space(theme.space(Space::P12));
             }
             let title = RichText::new(self.title)
                 .font(theme.text_font(TextRole::Title))
@@ -754,14 +764,14 @@ impl<'a> EmptyState<'a> {
             let said = ui.add(Label::new(title).wrap());
             said.widget_info(|| WidgetInfo::labeled(Role::Heading, true, self.title));
             if let Some(detail) = self.detail {
-                ui.add_space(theme.space(Space::S2));
+                ui.add_space(theme.space(Space::P4));
                 let detail = RichText::new(detail)
                     .font(theme.text_font(TextRole::Body))
                     .color(theme.text_muted());
                 ui.add(Label::new(detail).wrap());
             }
             if let Some(actions) = actions {
-                ui.add_space(theme.space(Space::S6));
+                ui.add_space(theme.space(Space::P16));
                 // A row is as wide as what it holds only once that is
                 // known: it is centered with last frame's width.
                 let width = size.x.min(column.width());
@@ -894,7 +904,7 @@ mod tests {
     }
 
     fn theme_gap(theme: &Theme) -> f32 {
-        theme.space(Space::S2)
+        theme.space(Space::P4)
     }
 
     #[test]
@@ -990,7 +1000,7 @@ mod tests {
         let output = run.frame(Vec::new(), |ui, theme| draw(ui, theme, false)).0;
         let rect = output.response.rect;
         let theme = run.theme.clone();
-        let chevron = rect.left() + theme.space(Space::S4) + theme.space(Space::S6);
+        let chevron = rect.left() + theme.space(Space::P8) + theme.space(Space::P16);
         let side = Density::Regular.icon();
         let seen = run.click(pos2(chevron + side / 2.0, rect.center().y), |ui, theme| {
             draw(ui, theme, false)
@@ -1025,7 +1035,7 @@ mod tests {
         let draw = |ui: &mut Ui, theme: &Theme| TreeRow::new("leaf", "Leaf").show(ui, theme);
         let rect = run.frame(Vec::new(), draw).0.response.rect;
         let theme = run.theme.clone();
-        let x = rect.left() + theme.space(Space::S4) + Density::Regular.icon() / 2.0;
+        let x = rect.left() + theme.space(Space::P8) + Density::Regular.icon() / 2.0;
         let seen = run.click(pos2(x, rect.center().y), draw);
         assert!(seen.iter().all(|output| !output.toggled));
         assert!(seen.iter().any(|output| output.response.clicked()));

@@ -135,7 +135,7 @@ impl SuePaint {
                 let inner = [x + (w - sw) / 2.0, y + (h - sh) / 2.0, sw, sh];
                 marks::guide(&painter, corners(inner), true, theme);
             }
-            let under = screen([x, y + h]) + Vec2::new(0.0, theme.space(sue_wm::ui::Space::S1));
+            let under = screen([x, y + h]) + Vec2::new(0.0, theme.space(sue_wm::ui::Space::P2));
             marks::tag(&painter, under, &tr!("output-frame-label"), theme);
         }
         // Webtoon Display Settings: where each screen of the reader's
@@ -158,7 +158,7 @@ impl SuePaint {
                     false,
                     theme,
                 );
-                let at = screen([0.0, y]) + Vec2::new(0.0, theme.space(sue_wm::ui::Space::S1));
+                let at = screen([0.0, y]) + Vec2::new(0.0, theme.space(sue_wm::ui::Space::P2));
                 marks::tag(
                     &painter,
                     at,
@@ -1089,7 +1089,7 @@ fn camera_marks(
             .unwrap_or(quad[3]);
         marks::tag(
             painter,
-            corner + egui::Vec2::splat(theme.space(sue_wm::ui::Space::S1)),
+            corner + egui::Vec2::splat(theme.space(sue_wm::ui::Space::P2)),
             view.name,
             theme,
         );

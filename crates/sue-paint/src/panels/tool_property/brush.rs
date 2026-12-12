@@ -31,7 +31,7 @@ pub(super) fn dynamic_row(
     rows.row(ui, id, category, |ui, theme, enabled| {
         ui.horizontal(|ui| {
             let side = Density::of(ui).icon_button();
-            let room = (ui.available_width() - side - theme.space(Space::S2)).max(side);
+            let room = (ui.available_width() - side - theme.space(Space::P4)).max(side);
             let mut shown = f64::from(*value);
             let mut slider = sue_wm::ui::slider(
                 ("sue-paint-tool-slider", id),
@@ -60,7 +60,7 @@ pub(super) fn dynamic_row(
             egui::Popup::from_toggle_button_response(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
-                    ui.set_width(theme.space(Space::S9) * 7.5);
+                    ui.set_width(theme.space(Space::P48) * 7.5);
                     dynamics_ui(ui, label, dynamics, theme);
                     extra(ui, theme);
                 });
@@ -321,8 +321,8 @@ fn dynamics_ui(ui: &mut Ui, label: &str, dynamics: &mut Dynamics, theme: &Theme)
         &mut dynamics.random,
         &mut dynamics.random_min,
     );
-    ui.add_space(theme.space(Space::S2));
-    let graph = theme.space(Space::S9) * 2.3;
+    ui.add_space(theme.space(Space::P4));
+    let graph = theme.space(Space::P48) * 2.3;
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.label(small(&tr!("pen-pressure-settings")));

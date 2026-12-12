@@ -49,13 +49,13 @@ impl SuePaint {
         let viewport = self.viewport;
         let center = viewport.center();
         let density = density(ui);
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let side = density.icon_button().min(strip.height());
         let height = density.control_height().min(strip.height());
         let field = side * 2.5;
         let reach = side * 2.5;
         let mut inner = crate::panels::child(ui, strip, "status-strip");
-        let mut x = strip.left() + theme.space(Space::S4);
+        let mut x = strip.left() + theme.space(Space::P8);
         let mut next = |width: f32, tall: f32| {
             let rect = Rect::from_min_size(
                 pos2(x, strip.center().y - tall / 2.0),
@@ -128,7 +128,7 @@ impl SuePaint {
         // At the end: the canvas into a window of its own, or back.
         let float = Rect::from_center_size(
             pos2(
-                strip.right() - theme.space(Space::S2) - side / 2.0,
+                strip.right() - theme.space(Space::P4) - side / 2.0,
                 strip.center().y,
             ),
             Vec2::splat(side),

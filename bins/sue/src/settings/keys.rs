@@ -409,7 +409,7 @@ impl Settings {
                 ui.horizontal_wrapped(|ui| {
                     let (_, mark) = ui.allocate_space(egui::Vec2::splat(
                         theme.text_size(sue_wm::ui::TextRole::Caption)
-                            + theme.space(sue_wm::ui::Space::S1),
+                            + theme.space(sue_wm::ui::Space::P2),
                     ));
                     sue_wm::icons::paint(
                         ui.painter(),

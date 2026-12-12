@@ -84,10 +84,10 @@ impl SuePaint {
         let Some(session) = transform.as_mut() else {
             return;
         };
-        ui.spacing_mut().item_spacing.y = theme.space(Space::S3);
+        ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
         // The buttons: Reset, the two flips, Cancel and OK.
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = theme.space(Space::S1);
+            ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
             let mut buttons = vec![(Icon::Reset, tr!("reset"), 0)];
             if session.mesh.is_none() {
                 buttons.push((Icon::FlipHorizontal, tr!("flip-horizontal"), 1));

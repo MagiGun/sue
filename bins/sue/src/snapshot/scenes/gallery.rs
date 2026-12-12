@@ -17,16 +17,21 @@ use sue_io::encode_png_rgba;
 use super::super::{Camera2, Tour, pixel_size};
 use crate::gallery::{self, Demo};
 
-/// The size of the page, in points.
-const SIZE: [u32; 2] = [1440, 900];
+/// The size of the page, in points, at 100 percent: a 1920 by 1080
+/// display.
+const SIZE: [u32; 2] = [1920, 1080];
+
+/// The size of the page, in points, at 125 percent: a 2560 by 1440
+/// display.
+const SIZE_125: [u32; 2] = [2048, 1152];
 
 /// Frames drawn after the Tab, so that the focus ring has faded in.
 const SETTLE: usize = 60;
 
-/// Scenes 30: the gallery in each built-in preset at the scale of the run
-/// (`30-gallery-preset-<id>`), at 1.5 and 2.0 pixels per point
-/// (`30-gallery-scale-150`, `-200`) and in each density
-/// (`30-gallery-density-<density>`), the last five in the theme of the
+/// Scenes 30: the gallery in each built-in preset on a 1920 by 1080
+/// display at 100 percent (`30-gallery-preset-<id>`) and on a 2560 by
+/// 1440 display at 125 percent (`30-gallery-preset-<id>-125`), and in
+/// each density (`30-gallery-density-<density>`) in the theme of the
 /// run.
 pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.settle();
@@ -39,27 +44,26 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.camera.size = SIZE;
 
     let mut applied = run.clone();
-    let mut pictures: Vec<(String, Theme, Density, Option<f32>)> = Vec::new();
+    let mut pictures: Vec<(String, Theme, Density, f32)> = Vec::new();
     for preset in sue_rice::builtin_presets() {
+        let theme = run.with_preset(&preset);
         let name = format!("30-gallery-preset-{}", preset.id);
-        pictures.push((name, run.with_preset(&preset), Density::Regular, None));
-    }
-    for (scale, label) in [(1.5, "150"), (2.0, "200")] {
-        let name = format!("30-gallery-scale-{label}");
-        pictures.push((name, run.clone(), Density::Regular, Some(scale)));
+        pictures.push((name.clone(), theme.clone(), Density::Regular, 1.0));
+        pictures.push((format!("{name}-125"), theme, Density::Regular, 1.25));
     }
     for density in Density::ALL {
         let name = format!(
             "30-gallery-density-{}",
             format!("{density:?}").to_lowercase()
         );
-        pictures.push((name, run.clone(), density, None));
+        pictures.push((name, run.clone(), density, 1.0));
     }
     let mut result = Ok(());
     for (name, theme, density, scale) in pictures {
         theme.apply(&ctx, caret, Some(&applied));
         applied = theme.clone();
-        tour.camera.scale = scale.unwrap_or(before.1);
+        tour.camera.scale = scale;
+        tour.camera.size = if scale > 1.0 { SIZE_125 } else { SIZE };
         let path = tour.dir.join(format!("{name}.png"));
         result = shoot(&mut tour.camera, &path, &theme, density);
         if result.is_err() {

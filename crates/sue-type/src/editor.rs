@@ -2297,7 +2297,7 @@ impl Editor {
             return false;
         }
         let theme = cx.theme;
-        let pad = theme.space(Space::S1);
+        let pad = theme.space(Space::P2);
         let height = Density::Touch.control_height() + pad * 2.0;
         let mut y = first.top() - height - 12.0;
         if y < view.top() + 4.0 {
@@ -2328,7 +2328,7 @@ impl Editor {
                 frame.show(ui, |ui| {
                     Density::Touch.scope(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = theme.space(Space::S1);
+                            ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
                             for (shown, action, label, key) in touch_actions(selected) {
                                 if !shown {
                                     continue;

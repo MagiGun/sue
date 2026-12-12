@@ -14,7 +14,9 @@ use egui::style::{Selection, TextCursorStyle, WidgetVisuals, Widgets};
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Visuals};
 use sue_rice::{Rgba, RiceSchema, ThemePreset};
 
-use crate::ui::{Radius, Space, TextRole};
+use crate::ui::{
+    BUTTON_PADDING, Density, Radius, SCROLL_BAR_WIDTH, SLIDER_THUMB, SLIDER_TRACK, Space, TextRole,
+};
 
 /// Colors, geometry and type for the whole shell.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,34 +47,22 @@ pub struct Theme {
     pub grid: Color32,
     /// Shadow under floating surfaces.
     pub shadow: Color32,
-    /// Space inside bars, pills and controls.
+    /// Space inside bars and controls (8; prefer [`Space`] and
+    /// [`Density::padding`](crate::ui::Density::padding)).
     pub padding: f32,
-    /// Hairline thickness.
+    /// Hairline thickness in points (1; [`Theme::hairline`] draws one
+    /// physical pixel whatever this says).
     pub border_width: f32,
-    /// Rounding of buttons and fields.
+    /// Rounding of controls (3; prefer [`Radius`]).
     pub control_radius: f32,
-    /// Rounding of cards, list rows and palettes that float.
-    pub card_radius: f32,
-    /// Rounding of windows, menus and pill buttons.
-    pub pill_radius: f32,
-    /// Height of pill buttons.
-    pub pill_height: f32,
     /// Width of the category list in Settings.
     pub settings_sidebar_width: f32,
-    /// Shadow blur under floating surfaces.
-    pub shadow_blur: f32,
-    /// Interface font family name.
-    pub ui_font: String,
-    /// Interface text size (13; `display.ui_scale` scales all text).
+    /// Body text size (13; prefer [`TextRole::Body`]).
     pub ui_size: f32,
-    /// Captions (11).
+    /// Caption size (12; prefer [`TextRole::Caption`]).
     pub small_size: f32,
-    /// Titles of cards, dialogs and sections.
-    pub title_size: f32,
-    /// Headings.
+    /// Heading size (20; prefer [`TextRole::Heading`]).
     pub heading_size: f32,
-    /// Monospace text.
-    pub mono_size: f32,
 }
 
 fn color(rgba: Rgba) -> Color32 {
@@ -183,7 +173,7 @@ impl Theme {
             pill: paint("colors.pill", 0x44),
             hover: paint("colors.hover", 0x50),
             active: paint("colors.active", 0x5e),
-            border: paint("colors.border", 0x2a),
+            border: paint("colors.border", 0x16),
             border_active: paint("colors.border_active", 0xd8),
             text: paint("colors.text", 0xe6),
             muted: paint("colors.muted", 0xc4),
@@ -191,23 +181,13 @@ impl Theme {
             selection_text: paint("colors.selection_text", 0xff),
             grid: paint("colors.grid", 0x47),
             shadow: paint("colors.shadow", 0x14),
-            padding: 8.0,
+            padding: Space::P8.pt(),
             border_width: 1.0,
-            control_radius: 6.0,
-            card_radius: 10.0,
-            pill_radius: 14.0,
-            pill_height: 34.0,
-            settings_sidebar_width: 190.0,
-            shadow_blur: 18.0,
-            ui_font: rice
-                .get_str("typography.ui_font")
-                .unwrap_or("Ubuntu Light")
-                .to_owned(),
-            ui_size: 13.0,
-            small_size: 11.0,
-            title_size: 15.0,
-            heading_size: 18.0,
-            mono_size: 12.0,
+            control_radius: Radius::Md.pt(),
+            settings_sidebar_width: 200.0,
+            ui_size: TextRole::Body.size(),
+            small_size: TextRole::Caption.size(),
+            heading_size: TextRole::Heading.size(),
         }
     }
 
@@ -218,19 +198,20 @@ impl Theme {
         0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b) > 127.5
     }
 
-    /// A hairline in the border color.
+    /// A hairline in the border color: one physical pixel wide.
     #[must_use]
     pub fn hairline(&self) -> Stroke {
-        Stroke::new(self.border_width, self.border)
+        Stroke::new(crate::ui::hairline_width(), self.border)
     }
 
     /// A hairline in the active border color.
     #[must_use]
     pub fn hairline_active(&self) -> Stroke {
-        Stroke::new(self.border_width, self.border_active)
+        Stroke::new(crate::ui::hairline_width(), self.border_active)
     }
 
-    /// The interface font at `size`.
+    /// The interface font (Inter Regular) at `size`; prefer
+    /// [`Theme::text_font`].
     #[must_use]
     pub fn font(&self, size: f32) -> FontId {
         FontId::new(size, FontFamily::Proportional)
@@ -242,16 +223,11 @@ impl Theme {
         FontId::new(size, FontFamily::Monospace)
     }
 
-    /// The soft shadow under pills, menus and windows.
+    /// The one shadow under floating surfaces (menus, popovers,
+    /// dialogs).
     #[must_use]
     pub fn shadow(&self) -> Shadow {
-        let blur = self.shadow_blur.clamp(0.0, 48.0) as u8;
-        Shadow {
-            offset: [0, (blur / 3).min(16) as i8],
-            blur,
-            spread: 0,
-            color: self.shadow.gamma_multiply(0.6),
-        }
+        self.elevation(crate::ui::Elevation::Floating)
     }
 
     /// egui visuals for this theme, built from the design tokens: egui's
@@ -290,7 +266,7 @@ impl Theme {
             inactive: widget(self.surface(2), self.hairline(), self.text),
             hovered: widget(
                 self.fill_hover(),
-                Stroke::new(self.border_width, self.active),
+                Stroke::new(crate::ui::hairline_width(), self.active),
                 self.text,
             ),
             // egui draws a widget that holds keyboard focus as it draws a
@@ -302,10 +278,10 @@ impl Theme {
             bg_fill: self.selection,
             // The outline of a text field that holds focus, and the color
             // of chosen text.
-            stroke: Stroke::new(Self::STRONG_STROKE, self.selection_text),
+            stroke: self.focus_stroke(),
         };
         visuals.text_cursor = TextCursorStyle {
-            stroke: Stroke::new(2.0, self.text),
+            stroke: Stroke::new(1.5, self.text),
             preview: false,
             blink: caret_blink.is_some(),
             on_duration: caret_blink.map_or(0.5, |half| half.as_secs_f32()),
@@ -339,10 +315,11 @@ impl Theme {
     }
 
     /// Applies the theme to `ctx`: visuals, spacing and text styles (egui's
-    /// own animations take no time: the interface does not animate), and
-    /// makes `ctx` watch whether focus last
-    /// moved by keyboard, for the focus ring. Fonts change only when the
-    /// interface font does.
+    /// own animations take no time: the interface does not animate),
+    /// Sue's fonts (Inter in three weights and Hack) the first time, and
+    /// makes `ctx` watch whether focus last moved by keyboard, for the
+    /// focus ring, and keep [`crate::ui::pixels_per_point`] up to date,
+    /// for hairlines one pixel wide.
     pub fn apply(
         &self,
         ctx: &egui::Context,
@@ -350,35 +327,38 @@ impl Theme {
         previous: Option<&Self>,
     ) {
         let visuals = self.visuals(caret_blink);
-        let theme = self.clone();
         crate::ui::watch_focus(ctx);
+        crate::ui::follow_pixels(ctx);
         ctx.all_styles_mut(move |style| {
             style.visuals = visuals.clone();
             style.animation_time = 0.0;
+            // Tips come after the pointer rests for half a second.
+            style.interaction.tooltip_delay = crate::ui::TOOLTIP_DELAY_SECONDS;
             style.text_styles = [
-                (TextStyle::Small, theme.text_font(TextRole::Caption)),
-                (TextStyle::Body, theme.text_font(TextRole::Body)),
-                (TextStyle::Button, theme.text_font(TextRole::Body)),
-                (TextStyle::Heading, theme.text_font(TextRole::Heading)),
-                (TextStyle::Monospace, theme.text_font(TextRole::Mono)),
+                (TextStyle::Small, TextRole::Caption.font()),
+                (TextStyle::Body, TextRole::Body.font()),
+                (TextStyle::Button, TextRole::BodyStrong.font()),
+                (TextStyle::Heading, TextRole::Heading.font()),
+                (TextStyle::Monospace, TextRole::Mono.font()),
             ]
             .into();
-            // Whole points, rounded down as before the tokens.
-            let margin =
-                |space: Space| egui::Margin::same(theme.space(space).clamp(0.0, 127.0) as i8);
+            let margin = |space: Space| egui::Margin::same(space.pt() as i8);
             let spacing = &mut style.spacing;
-            spacing.item_spacing = egui::vec2(theme.space(Space::S3), theme.space(Space::S2));
-            spacing.button_padding = egui::vec2(theme.space(Space::S4), theme.space(Space::S2));
-            spacing.window_margin = margin(Space::S4);
-            spacing.menu_margin = margin(Space::S3);
-            spacing.interact_size.y = (theme.ui_size * 1.9).max(20.0);
-            spacing.slider_rail_height = 4.0;
+            spacing.item_spacing = egui::vec2(Space::P8.pt(), Space::P4.pt());
+            spacing.button_padding = egui::vec2(BUTTON_PADDING, Space::P4.pt());
+            spacing.window_margin = margin(Space::P8);
+            spacing.menu_margin = margin(Space::P4);
+            spacing.interact_size.y = Density::Regular.control_height();
+            spacing.slider_rail_height = SLIDER_TRACK;
             spacing.slider_width = 160.0;
+            spacing.scroll = egui::style::ScrollStyle {
+                bar_width: SCROLL_BAR_WIDTH,
+                floating_allocated_width: 0.0,
+                ..egui::style::ScrollStyle::solid()
+            };
         });
-        if previous.is_none_or(|old| old.ui_font != self.ui_font) {
-            // The bundled fonts, with the interface font first, and every
-            // font a studio has installed so far.
-            ctx.set_fonts(crate::fonts::definitions(&self.ui_font));
+        if previous.is_none() {
+            ctx.set_fonts(crate::fonts::definitions());
         }
     }
 }
@@ -387,14 +367,9 @@ impl Theme {
 /// [`reshape_handles`] knows them from every other rectangle.
 pub const HANDLE_MARK: f32 = 0.314_159;
 
-/// A slider handle's height, as a share of the circle egui would draw.
-const HANDLE_HEIGHT: f32 = 0.72;
-/// A slider handle's width, as a share of that circle.
-const HANDLE_WIDTH: f32 = 0.3;
-
-/// Gives every slider handle painted this frame Sue's look: a thin,
-/// slightly tall rectangle `---[]---`, a little shorter than egui's circle
-/// was. egui sizes a handle from the slider's height alone, so the handles
+/// Gives every slider handle painted this frame Sue's look: the
+/// rectangular thumb of the shared slider ([`SLIDER_THUMB`], radius 2),
+/// never a round knob. egui sizes a handle from the slider's height alone, so the handles
 /// are drawn in an unusual shape ([`HANDLE_MARK`]) and resized here, every
 /// slider in Sue at once. Call it once the frame's interface is drawn.
 pub fn reshape_handles(ctx: &egui::Context) {
@@ -435,16 +410,15 @@ fn reshape(shape: &mut egui::Shape) {
             if ((along / across) - HANDLE_MARK).abs() > 2e-5 {
                 return;
             }
-            let height = across * HANDLE_HEIGHT;
-            let width = (across * HANDLE_WIDTH).max(3.0);
+            let [width, height] = SLIDER_THUMB;
             let size = if upright {
                 egui::vec2(width, height)
             } else {
                 egui::vec2(height, width)
             };
-            rect.rect = egui::Rect::from_center_size(rect.rect.center(), size);
-            // Square, not a pill: `[]`.
-            rect.corner_radius = CornerRadius::same(1);
+            rect.rect =
+                crate::ui::snap_rect(egui::Rect::from_center_size(rect.rect.center(), size));
+            rect.corner_radius = CornerRadius::same(Radius::Xs.pt() as u8);
         }
         _ => {}
     }
@@ -455,7 +429,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slider_handles_become_thin_and_a_little_shorter() {
+    fn slider_handles_become_the_rectangular_thumb() {
         let ctx = egui::Context::default();
         let mut rice = RiceSchema::parse(sue_rice::DEFAULT_RICE).unwrap();
         crate::register_rice(&mut rice).unwrap();
@@ -488,7 +462,7 @@ mod tests {
                     rect.width().max(rect.height()),
                     rect.width().min(rect.height()),
                 );
-                (short / long - HANDLE_WIDTH / HANDLE_HEIGHT).abs() < 0.01
+                long == SLIDER_THUMB[1] && short == SLIDER_THUMB[0]
             })
             .collect();
         assert_eq!(thin.len(), 2, "both handles: {handles:?}");
@@ -612,11 +586,7 @@ mod tests {
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let theme = Theme::from_rice(&rice);
-        assert_eq!(
-            (theme.control_radius, theme.card_radius, theme.pill_radius),
-            (6.0, 10.0, 14.0)
-        );
-        assert_eq!(theme.title_size, 15.0);
+        assert_eq!(theme.control_radius, 3.0);
         let visuals = theme.visuals(None);
         let widgets = &visuals.widgets;
         for widget in [
@@ -626,25 +596,16 @@ mod tests {
             &widgets.active,
             &widgets.open,
         ] {
-            assert_eq!(widget.corner_radius, CornerRadius::same(6));
+            assert_eq!(widget.corner_radius, CornerRadius::same(3));
         }
-        assert_eq!(visuals.window_corner_radius, CornerRadius::same(14));
-        assert_eq!(visuals.menu_corner_radius, CornerRadius::same(14));
+        assert_eq!(visuals.window_corner_radius, CornerRadius::same(5));
+        assert_eq!(visuals.menu_corner_radius, CornerRadius::same(5));
         // A focus stroke: on the widget that holds focus, and around the
-        // text field that does.
+        // text field that does, one point of the active border color.
         assert_eq!(widgets.active.bg_stroke, theme.focus_stroke());
-        assert_eq!(widgets.active.bg_stroke.width, 2.0);
-        assert!(widgets.active.bg_stroke.width > widgets.inactive.bg_stroke.width);
-        assert_eq!(visuals.selection.stroke.width, 2.0);
-        // A theme with other radii moves them all.
-        let sharp = Theme {
-            control_radius: 0.0,
-            pill_radius: 3.0,
-            ..theme.clone()
-        }
-        .visuals(None);
-        assert_eq!(sharp.widgets.inactive.corner_radius, CornerRadius::ZERO);
-        assert_eq!(sharp.window_corner_radius, CornerRadius::same(3));
+        assert_eq!(widgets.active.bg_stroke.width, 1.0);
+        assert_eq!(widgets.active.bg_stroke.color, theme.border_active);
+        assert_eq!(visuals.selection.stroke, theme.focus_stroke());
     }
 
     #[test]
@@ -657,28 +618,23 @@ mod tests {
         // egui's own animations (the toggle switches use them) take no
         // time: a toggle lands in the frame it was clicked.
         assert_eq!(ctx.global_style().animation_time, 0.0);
-        // The spacing and the text styles are what they were before the
-        // tokens.
+        assert_eq!(ctx.global_style().interaction.tooltip_delay, 0.5);
+        // The spacing and the text styles come from the tokens.
         let style = ctx.global_style();
-        assert_eq!(style.spacing.item_spacing, egui::vec2(6.0, 4.0));
-        assert_eq!(style.spacing.button_padding, egui::vec2(8.0, 4.0));
+        assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 4.0));
+        assert_eq!(style.spacing.button_padding, egui::vec2(12.0, 4.0));
         assert_eq!(style.spacing.window_margin, egui::Margin::same(8));
-        assert_eq!(style.spacing.menu_margin, egui::Margin::same(6));
-        assert_eq!(style.text_styles[&TextStyle::Small].size, 11.0);
+        assert_eq!(style.spacing.menu_margin, egui::Margin::same(4));
+        assert_eq!(style.spacing.interact_size.y, 28.0);
+        assert_eq!(style.spacing.scroll.bar_width, 8.0);
+        assert_eq!(style.text_styles[&TextStyle::Small].size, 12.0);
         assert_eq!(style.text_styles[&TextStyle::Body].size, 13.0);
-        assert_eq!(style.text_styles[&TextStyle::Heading].size, 18.0);
-        // A padding whose share is not whole: the margin rounds down, as
-        // it did.
-        let odd = Theme {
-            padding: 10.0,
-            ..theme.clone()
-        };
-        odd.apply(&ctx, None, Some(&theme));
         assert_eq!(
-            ctx.global_style().spacing.menu_margin,
-            egui::Margin::same(7)
+            style.text_styles[&TextStyle::Button],
+            TextRole::BodyStrong.font()
         );
-        theme.apply(&ctx, None, Some(&odd));
+        assert_eq!(style.text_styles[&TextStyle::Heading].size, 20.0);
+
         let id = egui::Id::unique("toggle");
         let mut seen = Vec::new();
         for on in [false, true, true, false] {

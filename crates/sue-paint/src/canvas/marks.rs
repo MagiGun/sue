@@ -61,32 +61,32 @@ pub(crate) fn speck_big(theme: &Theme) -> f32 {
 
 /// The radius of a small knob (a corner being clicked out, a ruler end).
 pub(crate) fn knob_small(theme: &Theme) -> f32 {
-    theme.space(Space::S2) - theme.space(Space::S1) / 4.0
+    theme.space(Space::P4) - theme.space(Space::P2) / 4.0
 }
 
 /// The radius of a knob (a gradient's ends, an effect line's ends).
 pub(crate) fn knob(theme: &Theme) -> f32 {
-    theme.space(Space::S2)
+    theme.space(Space::P4)
 }
 
 /// The radius of a small ring (a vanishing point, a ruler's centre).
 pub(crate) fn ring_small(theme: &Theme) -> f32 {
-    theme.space(Space::S2) + theme.space(Space::S1) / 2.0
+    theme.space(Space::P4) + theme.space(Space::P2) / 2.0
 }
 
 /// The side of a vector line's control point.
 pub(crate) fn control_point(theme: &Theme) -> f32 {
-    theme.space(Space::S3) + theme.space(Space::S1) / 2.0
+    theme.space(Space::P8) + theme.space(Space::P2) / 2.0
 }
 
 /// The side of a square mark (the eye level's handle).
 pub(crate) fn square(theme: &Theme) -> f32 {
-    theme.space(Space::S4)
+    theme.space(Space::P8)
 }
 
 /// The arm of a crosshair.
 pub(crate) fn arm(theme: &Theme) -> f32 {
-    theme.space(Space::S4)
+    theme.space(Space::P8)
 }
 
 /// The ring round a picked pin, `radius` out from it.
@@ -167,7 +167,7 @@ pub(crate) fn mesh(painter: &Painter, points: Vec<Pos2>, theme: &Theme) {
 
 /// A dashed guide line from `a` to `b`.
 pub(crate) fn dashed(painter: &Painter, a: Pos2, b: Pos2, theme: &Theme) {
-    let dash = theme.space(Space::S2);
+    let dash = theme.space(Space::P4);
     painter.extend(Shape::dashed_line(
         &[a, b],
         Stroke::new(thick(theme), theme.panel),
@@ -184,7 +184,7 @@ pub(crate) fn dashed(painter: &Painter, a: Pos2, b: Pos2, theme: &Theme) {
 
 /// A square handle at `at`, lit while `held`.
 pub(crate) fn handle(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
-    let square = Rect::from_center_size(at, Vec2::splat(theme.space(Space::S4)));
+    let square = Rect::from_center_size(at, Vec2::splat(theme.space(Space::P8)));
     let fill = if held { theme.focus() } else { theme.text };
     painter.rect_filled(square, theme.radius(sue_wm::ui::Radius::Xs), fill);
     painter.rect_stroke(
@@ -197,7 +197,7 @@ pub(crate) fn handle(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
 
 /// A round handle at `at` (a pin, a lattice point), lit while `held`.
 pub(crate) fn dot(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
-    let radius = theme.space(Space::S2) + theme.space(Space::S1);
+    let radius = theme.space(Space::P4) + theme.space(Space::P2);
     let fill = if held { theme.focus() } else { theme.text };
     painter.circle_filled(at, radius, fill);
     painter.circle_stroke(at, radius, Stroke::new(thin(theme), theme.panel));
@@ -205,9 +205,9 @@ pub(crate) fn dot(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
 
 /// The rotation centre at `at`: a ring with a cross, lit while `held`.
 pub(crate) fn pivot(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
-    let radius = theme.space(Space::S3);
+    let radius = theme.space(Space::P8);
     let ink = if held { theme.focus() } else { theme.text };
-    let arm = Vec2::new(radius + theme.space(Space::S2), 0.0);
+    let arm = Vec2::new(radius + theme.space(Space::P4), 0.0);
     for stroke in [
         Stroke::new(thick(theme), theme.panel),
         Stroke::new(thin(theme), ink),
@@ -222,7 +222,7 @@ pub(crate) fn pivot(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
 /// way it faces; lit while `held`.
 pub(crate) fn pin(painter: &Painter, at: Pos2, angle: f32, held: bool, theme: &Theme) {
     dot(painter, at, held, theme);
-    let reach = theme.space(Space::S5);
+    let reach = theme.space(Space::P12);
     let (sin, cos) = angle.sin_cos();
     let tip = at + Vec2::new(cos, sin) * reach;
     let stroke = Stroke::new(thin(theme), if held { theme.focus() } else { theme.text });
@@ -241,7 +241,7 @@ pub(crate) fn stalk(painter: &Painter, from: Pos2, at: Pos2, held: bool, theme: 
 pub(crate) fn tag(painter: &Painter, at: Pos2, label: &str, theme: &Theme) {
     let font = theme.text_font(sue_wm::ui::TextRole::Caption);
     let galley = painter.layout_no_wrap(label.to_owned(), font, theme.text);
-    let pad = theme.space(Space::S1);
+    let pad = theme.space(Space::P2);
     let rect = Rect::from_min_size(at, galley.size() + Vec2::splat(pad + pad));
     painter.rect_filled(rect, theme.radius(sue_wm::ui::Radius::Xs), theme.panel);
     painter.galley(rect.min + Vec2::splat(pad), galley, theme.text);

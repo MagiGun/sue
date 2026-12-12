@@ -423,6 +423,7 @@ impl Runtime {
             let mut io = shell_io!(self, textures);
             self.shell.ui(ui, &mut io, now);
         }
+        self.scale_keys(ui.ctx());
         self.updates(ui.ctx(), now);
         // Input or a request may have changed what an applet's tick
         // looks after (Space starts a clock, a click asks a monitor for
@@ -447,6 +448,20 @@ impl Runtime {
         {
             self.shell
                 .notify(tr!("could-not-save-the-rice", error = error), true);
+        }
+    }
+
+    /// Ctrl+Alt+= and Ctrl+Alt+- step the interface scale, Ctrl+Alt+0
+    /// goes back to Auto, when nothing in the frame took the keys first.
+    /// The change applies at once, as one from Settings does.
+    fn scale_keys(&mut self, ctx: &egui::Context) {
+        let current = self.engine.config.ui_scale;
+        if let Some(next) = sue_wm::scale::shortcut(ctx, current) {
+            let _ = self.engine.world.rice.set(
+                sue_wm::scale::UI_SCALE_KEY,
+                sue_rice::RiceValue::Text(next.as_rice()),
+            );
+            ctx.request_repaint();
         }
     }
 

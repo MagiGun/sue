@@ -307,7 +307,7 @@ impl SuePaint {
             0,
             theme,
         );
-        let tall = Density::of(ui).icon_button() + theme.space(sue_wm::ui::Space::S2);
+        let tall = Density::of(ui).icon_button() + theme.space(sue_wm::ui::Space::P4);
         let bar = Rect::from_min_max(body.min, pos2(body.right(), body.top() + tall));
         ui.painter()
             .hline(body.x_range(), bar.bottom(), theme.hairline());

@@ -84,9 +84,8 @@ impl<'a> ProgressBar<'a> {
     #[must_use]
     pub fn thickness(theme: &Theme, density: Density) -> f32 {
         theme.space(match density {
-            Density::Compact => Space::S2,
-            Density::Regular => Space::S3,
-            Density::Touch => Space::S4,
+            Density::Compact | Density::Regular => Space::P4,
+            Density::Touch => Space::P8,
         })
     }
 
@@ -116,7 +115,7 @@ impl<'a> ProgressBar<'a> {
         if !ui.is_rect_visible(rect) {
             return response;
         }
-        let round_corners = theme.radius(Radius::Full);
+        let round_corners = theme.radius(Radius::Md);
         let painter = ui.painter();
         painter.rect_filled(rect, round_corners, theme.fill_pressed());
         match self.fraction {
@@ -232,7 +231,7 @@ impl Skeleton {
     pub fn text(theme: &Theme, role: TextRole, width: f32) -> Self {
         Self {
             size: vec2(width, theme.text_size(role)),
-            radius: Radius::Full,
+            radius: Radius::Md,
             share: 0.7,
         }
     }
@@ -333,7 +332,7 @@ mod tests {
     fn a_bar_is_thicker_where_fingers_are() {
         let theme = theme();
         let sizes = Density::ALL.map(|density| ProgressBar::thickness(&theme, density));
-        assert_eq!(sizes, [4.0, 6.0, 8.0]);
+        assert_eq!(sizes, [4.0, 4.0, 8.0]);
     }
 
     #[test]

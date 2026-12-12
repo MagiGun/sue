@@ -180,23 +180,23 @@ impl SuePaint {
             .unwrap_or(true);
         let colors = show_colors
             && if horizontal {
-                strip.width() >= theme.space(Space::S9) * 5.5
-                    && strip.height() >= theme.space(Space::S8) * 2.0
+                strip.width() >= theme.space(Space::P48) * 5.5
+                    && strip.height() >= theme.space(Space::P32) * 2.0
             } else {
-                strip.height() >= theme.space(Space::S9) * 5.0
+                strip.height() >= theme.space(Space::P48) * 5.0
             };
-        let cell = Density::Compact.icon_button() + theme.space(Space::S1) * 3.0;
-        let gap = theme.space(Space::S1);
+        let cell = Density::Compact.icon_button() + theme.space(Space::P2) * 3.0;
+        let gap = theme.space(Space::P2);
         let mut places: Vec<(usize, Rect)> = Vec::with_capacity(count);
         if horizontal {
             let reserve = if colors {
-                theme.space(Space::S9) * 1.5
+                theme.space(Space::P48) * 1.5
             } else {
-                theme.space(Space::S7)
+                theme.space(Space::P24)
             };
             let mut flow = Flow::new(
-                strip.shrink2(egui::Vec2::Y * theme.space(Space::S2)),
-                theme.space(Space::S6),
+                strip.shrink2(egui::Vec2::Y * theme.space(Space::P4)),
+                theme.space(Space::P16),
                 reserve,
                 cell + gap,
             );
@@ -207,13 +207,13 @@ impl SuePaint {
             }
         } else {
             let colors_room = if colors {
-                theme.space(Space::S9) * 2.4
+                theme.space(Space::P48) * 2.4
             } else {
-                theme.space(Space::S4)
+                theme.space(Space::P8)
             };
-            let top = strip.top() + theme.space(Space::S3);
+            let top = strip.top() + theme.space(Space::P8);
             let bottom = strip.bottom() - colors_room;
-            let columns = ((strip.width() - theme.space(Space::S4)) / (cell + gap))
+            let columns = ((strip.width() - theme.space(Space::P8)) / (cell + gap))
                 .floor()
                 .max(1.0) as usize;
             // One column shrinks its buttons a little before any is cut
@@ -223,7 +223,7 @@ impl SuePaint {
             } else {
                 cell + gap
             };
-            let width = cell.min(strip.width() - theme.space(Space::S2));
+            let width = cell.min(strip.width() - theme.space(Space::P4));
             let left = strip.center().x - (columns as f32 * (width + gap) - gap) / 2.0;
             for index in 0..count {
                 let (row, column) = (index / columns, index % columns);
@@ -331,8 +331,8 @@ impl SuePaint {
             self.color_circles(
                 ui,
                 pos2(
-                    strip.right() - theme.space(Space::S9) * 1.25,
-                    strip.center().y - theme.space(Space::S5),
+                    strip.right() - theme.space(Space::P48) * 1.25,
+                    strip.center().y - theme.space(Space::P12),
                 ),
                 theme,
             );
@@ -340,8 +340,8 @@ impl SuePaint {
             self.color_circles(
                 ui,
                 pos2(
-                    strip.center().x - theme.space(Space::S3),
-                    strip.bottom() - theme.space(Space::S9) * 1.7,
+                    strip.center().x - theme.space(Space::P8),
+                    strip.bottom() - theme.space(Space::P48) * 1.7,
                 ),
                 theme,
             );
@@ -355,7 +355,7 @@ impl SuePaint {
             egui::Order::Tooltip,
             Id::unique("sue-paint-tool-drag-ghost"),
         ));
-        let pad = theme.space(Space::S2);
+        let pad = theme.space(Space::P4);
         let (icon, text) = match drag {
             ToolDrag::Slot(index) => match self.toolbox.slots().get(index) {
                 Some(slot) => (slot_wm_icon(slot), crate::localize(&slot.name)),
@@ -378,7 +378,7 @@ impl SuePaint {
         let side = Density::Compact.icon();
         // Around the icon and the name: `pad` inside, a wider step from the
         // pointer, so the hand does not hide it.
-        let (wide, double) = (theme.space(Space::S5), theme.space(Space::S4));
+        let (wide, double) = (theme.space(Space::P12), theme.space(Space::P8));
         let size = vec2(
             side + wide + galley.size().x,
             side.max(galley.size().y) + double,
@@ -452,8 +452,8 @@ impl SuePaint {
     /// transparent color as a checkered pill below. A click picks which
     /// one brushes use.
     pub(super) fn color_circles(&mut self, ui: &mut Ui, main_at: Pos2, theme: &Theme) {
-        let radius = theme.space(Space::S5);
-        let diameter = theme.space(Space::S7);
+        let radius = theme.space(Space::P12);
+        let diameter = theme.space(Space::P24);
         let sub_at = main_at + egui::Vec2::splat(radius);
         let disc = |ui: &mut Ui, at: Pos2, rgb: [u8; 3], chosen: bool, tip: &str| {
             let rect = Rect::from_center_size(at, egui::Vec2::splat(diameter));
@@ -507,10 +507,10 @@ impl SuePaint {
             self.transparent = false;
             self.hex = color::hex(self.main);
         }
-        let swap_side = theme.space(Space::S5) + theme.space(Space::S1);
+        let swap_side = theme.space(Space::P12) + theme.space(Space::P2);
         let swap = Rect::from_min_size(
             pos2(
-                main_at.x + radius + theme.space(Space::S1) / 2.0,
+                main_at.x + radius + theme.space(Space::P2) / 2.0,
                 main_at.y - radius - swap_side * 0.85,
             ),
             egui::Vec2::splat(swap_side),
@@ -554,7 +554,7 @@ impl SuePaint {
             )
         });
         let round = clear.height() / 2.0;
-        sue_wm::checker_fill(ui.painter(), clear, round, theme.space(Space::S1) * 1.75);
+        sue_wm::checker_fill(ui.painter(), clear, round, theme.space(Space::P2) * 1.75);
         ui.painter().rect_stroke(
             clear,
             round,

@@ -84,8 +84,8 @@ fn describe(action: Action) -> String {
 /// Modifier Key Settings' body.
 pub(super) fn modifiers_ui(ui: &mut Ui, dialog: &mut ModifiersDialog, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
-    let gap = theme.space(Space::S4);
-    ui.spacing_mut().item_spacing.y = theme.space(Space::S3);
+    let gap = theme.space(Space::P8);
+    ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let scopes = [tr!("modifiers-general"), tr!("modifiers-for-a-tool")];
@@ -124,8 +124,8 @@ pub(super) fn modifiers_ui(ui: &mut Ui, dialog: &mut ModifiersDialog, theme: &Th
     let map = &mut dialog.map;
     // The rows take the room the dialog has, less its foot (Reset, the
     // note about the file, OK and Cancel), so no gap is left under them.
-    let foot = theme.space(Space::S9) * 2.5;
-    let rows_height = (ui.available_height() - foot).max(theme.space(Space::S9) * 3.0);
+    let foot = theme.space(Space::P48) * 2.5;
+    let rows_height = (ui.available_height() - foot).max(theme.space(Space::P48) * 3.0);
     egui::ScrollArea::vertical()
         .id_salt("sue-paint-modifiers-rows")
         .max_height(rows_height)
@@ -183,7 +183,7 @@ fn row_ui(
     name: &str,
     theme: &Theme,
 ) {
-    ui.spacing_mut().item_spacing.x = theme.space(Space::S3);
+    ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
     let now = map.row(scope, input, keys);
     let kinds: Vec<Action> = Action::KINDS
         .into_iter()

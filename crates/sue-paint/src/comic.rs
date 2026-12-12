@@ -245,7 +245,7 @@ pub(crate) fn divide_frame_ui(
                 .show(ui, theme);
         });
     });
-    ui.add_space(theme.space(sue_wm::ui::Space::S4));
+    ui.add_space(theme.space(sue_wm::ui::Space::P8));
     let mut outcome = crate::dialogs::Outcome::Open;
     crate::dialogs::button_row(ui, |ui| {
         if sue_wm::ui::button("sue-paint-divide-ok", &tr!("ok"))

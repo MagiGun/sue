@@ -155,17 +155,17 @@ impl Metrics {
     fn of(theme: &Theme) -> Self {
         let density = Density::Compact;
         let row = density.row() * 2.0;
-        let pad = theme.space(Space::S2);
+        let pad = theme.space(Space::P4);
         let high = row - pad * 2.0;
         Self {
-            gap: theme.space(Space::S1),
+            gap: theme.space(Space::P2),
             pad,
-            wide: theme.space(Space::S4),
+            wide: theme.space(Space::P8),
             folder: density.icon() * 2.0,
             button: density.icon_button(),
             icon: density.icon(),
             row,
-            indent: theme.space(Space::S5),
+            indent: theme.space(Space::P12),
             thumb: egui::Vec2::new(high * 4.0 / 3.0, high),
         }
     }
@@ -398,8 +398,8 @@ impl SuePaint {
         let blend = current.map_or(BlendMode::Normal, |info| info.style.blend);
         let mut chosen = modes.iter().position(|mode| *mode == blend).unwrap_or(0);
         let can_blend = current.is_some_and(|info| info.kind != LayerKind::Paper);
-        let gap = theme.space(Space::S2);
-        let field = theme.space(Space::S9) + theme.space(Space::S6);
+        let gap = theme.space(Space::P4);
+        let field = theme.space(Space::P48) + theme.space(Space::P16);
         let split = area.left() + (area.width() * 0.45).max(field);
         let blend_rect = Rect::from_min_max(area.min, pos2(split - gap, area.bottom()));
         let wedge_rect = Rect::from_min_max(
@@ -485,7 +485,7 @@ impl SuePaint {
         let current = self.layer_info(&cx.world.arena);
         match self.layer_tab {
             1 => {
-                let pad = theme.space(Space::S4);
+                let pad = theme.space(Space::P8);
                 let mut inner = child(ui, body.shrink(pad), "layer-property");
                 self.layer_property(&mut inner, current.as_ref(), cx, theme);
                 return;
@@ -607,7 +607,7 @@ impl SuePaint {
             theme,
             |ui| {
                 let density = Density::Compact;
-                let width = theme.space(Space::S9) * 4.0;
+                let width = theme.space(Space::P48) * 4.0;
                 let options = std::iter::once(("none", None)).chain(
                     doc::PALETTE_COLORS
                         .iter()
@@ -1823,14 +1823,14 @@ impl SuePaint {
                 .font(theme.text_font(TextRole::Body))
                 .color(theme.text),
         );
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         if sue_wm::ui::checkbox("sue-paint-delete-quiet", &tr!("do-not-show-again"), *quiet)
             .show(ui, theme)
             .clicked()
         {
             *quiet = !*quiet;
         }
-        ui.add_space(theme.space(Space::S4));
+        ui.add_space(theme.space(Space::P8));
         let mut outcome = crate::dialogs::Outcome::Open;
         ui.horizontal(|ui| {
             if sue_wm::ui::button("sue-paint-delete-folders", &tr!("delete"))

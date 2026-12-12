@@ -59,7 +59,7 @@ fn caption(ui: &mut Ui, text: &str, theme: &Theme) {
 /// A caption as wide as the label column of the shared slider, so the
 /// rows of a dialog that mixes both line up.
 fn column_caption(ui: &mut Ui, text: &str, theme: &Theme) {
-    let room = theme.space(Space::S9) * 2.0;
+    let room = theme.space(Space::P48) * 2.0;
     ui.allocate_ui_with_layout(
         egui::Vec2::new(room, ui.spacing().interact_size.y),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -127,14 +127,14 @@ impl SuePaint {
                     },
                     theme,
                 );
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
                 match info.kind {
                     LayerKind::Paper => self.paper_color(ui, info, cx, theme),
                     LayerKind::Raster => self.raster_settings(ui, info, cx, theme),
                     LayerKind::Other => {}
                 }
                 if info.kind == LayerKind::Raster || folder {
-                    ui.add_space(theme.space(Space::S3));
+                    ui.add_space(theme.space(Space::P8));
                     self.layer_effects(ui, info, folder, cx, theme);
                 }
             });
@@ -657,7 +657,7 @@ impl SuePaint {
         if folder {
             return;
         }
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         let expressions: Vec<String> = effects::EXPRESSIONS
             .iter()
             .map(|name| {
@@ -809,7 +809,7 @@ impl SuePaint {
             .decimals(0)
             .suffix(&tr!("deg"))
             .show(ui, theme);
-        ui.add_space(theme.space(Space::S4));
+        ui.add_space(theme.space(Space::P8));
         let mut outcome = crate::dialogs::Outcome::Open;
         ui.horizontal(|ui| {
             if sue_wm::ui::button("sue-paint-simple-tone-ok", &tr!("ok"))

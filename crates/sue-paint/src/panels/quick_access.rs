@@ -64,7 +64,7 @@ impl SuePaint {
             self.save_bars(cx);
         }
         let body = Rect::from_min_max(pos2(rect.left(), strip.bottom()), rect.max)
-            .shrink(theme.space(Space::S2));
+            .shrink(theme.space(Space::P4));
         let holder = Holder::QuickAccess(self.quick_access.shown);
         let looks: Vec<Look> = self
             .holder_items(holder)
@@ -119,7 +119,7 @@ impl SuePaint {
         theme: &Theme,
     ) -> (Vec<Rect>, f32) {
         let row = density.row();
-        let least = theme.space(Space::S9) * 4.0;
+        let least = theme.space(Space::P48) * 4.0;
         let columns = ((width / least).floor() as usize).max(1);
         let column = width / columns as f32;
         let items = self.holder_items(holder);
@@ -132,7 +132,7 @@ impl SuePaint {
                     y += row;
                     at = 0;
                 }
-                let line = theme.space(Space::S4);
+                let line = theme.space(Space::P8);
                 places.push(Rect::from_min_size(pos2(0.0, y), vec2(width, line)));
                 y += line;
                 continue;
@@ -156,7 +156,7 @@ impl SuePaint {
     /// empty set: the room its note takes). The palette that pops out of
     /// the strip is made this high when the window has the room.
     pub(crate) fn quick_access_height(&self, width: f32, density: Density, theme: &Theme) -> f32 {
-        let pad = theme.space(Space::S2);
+        let pad = theme.space(Space::P4);
         let holder = Holder::QuickAccess(self.quick_access.shown);
         let (_, height) = self.quick_access_places(holder, width - pad * 2.0, density, theme);
         density.tab_strip() + pad * 2.0 + height.max(density.row() * 2.0)

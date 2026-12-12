@@ -15,11 +15,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         min: Some(min),
         max: Some(max),
     };
-    let float = |value, min, max| RiceParameter::FloatRange {
-        value,
-        min: Some(min),
-        max: Some(max),
-    };
     let chord = |text: &str| RiceParameter::Keybind {
         value: text
             .parse()
@@ -51,10 +46,11 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         )
         .labeled("Language"),
         declare(
-            "display.ui_scale",
-            float(1.0, 0.75, 2.0),
-            "Interface scale on top of the system scale",
-        ),
+            crate::scale::UI_SCALE_KEY,
+            choice("auto", &crate::scale::UI_SCALE_CHOICES),
+            "Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to auto)",
+        )
+        .labeled("Interface Scale"),
         declare(
             "display.interface",
             choice("auto", &["auto", "desktop", "tablet", "phone"]),
@@ -86,7 +82,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             color("#5e5e5e"),
             "Pressed and chosen controls",
         ),
-        declare("colors.border", color("#2a2a2a"), "Hairline borders"),
+        declare("colors.border", color("#161616"), "Hairline borders"),
         declare(
             "colors.border_active",
             color("#d8d8d8"),
@@ -117,11 +113,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "colors.shadow",
             color("#141414"),
             "Shadow under floating surfaces",
-        ),
-        declare(
-            "typography.ui_font",
-            choice("Ubuntu Light", &["Ubuntu Light", "Hack"]),
-            "Interface font (bundled)",
         ),
         declare(
             "input.wheel_line_px",
@@ -191,8 +182,8 @@ pub struct WmConfig {
     pub caret_blink: Option<Duration>,
     /// How long a notice stays.
     pub message_duration: Duration,
-    /// Interface scale.
-    pub ui_scale: f32,
+    /// `display.ui_scale`: Auto or a fixed percentage.
+    pub ui_scale: crate::scale::UiScale,
     /// `display.interface`: `auto`, `desktop`, `tablet` or `phone`.
     pub interface: String,
     /// Global shortcuts.
@@ -230,7 +221,11 @@ impl WmConfig {
             settle_grace: Self::SETTLE_GRACE,
             caret_blink: Some(Self::CARET_BLINK),
             message_duration: Self::MESSAGE_DURATION,
-            ui_scale: number("display.ui_scale")?,
+            ui_scale: crate::scale::UiScale::parse(
+                schema
+                    .get_str(crate::scale::UI_SCALE_KEY)
+                    .ok_or(WmError::MissingRice(crate::scale::UI_SCALE_KEY))?,
+            ),
             interface: schema
                 .get_str("display.interface")
                 .unwrap_or("auto")

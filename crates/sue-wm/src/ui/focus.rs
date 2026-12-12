@@ -14,9 +14,6 @@ use egui::{Context, EventFilter, Id, Key, Modifiers, Painter, Rect, Response, St
 
 use crate::Theme;
 
-/// The gap between a control's edge and its focus ring.
-const RING_GAP: f32 = 1.0;
-
 /// What [`focus_visible`] remembers between frames.
 #[derive(Clone, Copy)]
 struct Visible {
@@ -82,21 +79,16 @@ pub fn watch_focus(ctx: &Context) {
     }
 }
 
-/// Paints the focus ring around `rect`, whose corners have `radius`, at
-/// `opacity`. The ring lies just outside the control, inside the 3 points
-/// egui leaves around every clip rectangle.
+/// Paints the focus ring of `rect`, whose corners have `radius`, at
+/// `opacity`: one point of `border_active` just inside the control's
+/// edge, on whole pixels, with no glow.
 pub fn paint_focus_ring(painter: &Painter, rect: Rect, radius: f32, opacity: f32, theme: &Theme) {
     if opacity <= 0.0 {
         return;
     }
     let mut stroke = theme.focus_stroke();
     stroke.color = stroke.color.gamma_multiply(opacity.min(1.0));
-    painter.rect_stroke(
-        rect.expand(RING_GAP),
-        radius + RING_GAP,
-        stroke,
-        StrokeKind::Outside,
-    );
+    painter.rect_stroke(super::snap_rect(rect), radius, stroke, StrokeKind::Inside);
 }
 
 /// Draws the focus ring of a control whose corners have `radius`, when it
@@ -528,9 +520,9 @@ mod tests {
         }
         let ring = rings
             .iter()
-            .find(|(_, stroke)| stroke.width == Theme::STRONG_STROKE)
+            .find(|(_, stroke)| stroke.width == crate::ui::FOCUS_RING_WIDTH)
             .expect("a ring is drawn");
-        assert_eq!(ring.0, rect.expand(RING_GAP));
+        assert_eq!(ring.0, crate::ui::snap_rect(rect));
         assert_eq!(ring.1.color.to_opaque(), theme.focus());
         // A click anywhere: the ring goes, though focus stays.
         let click = Event::PointerButton {

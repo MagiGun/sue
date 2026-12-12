@@ -209,13 +209,13 @@ pub(crate) fn gradient_bar(ui: &mut Ui, map: &mut GradientMap, stop: &mut usize,
     let density = Density::of(ui);
     let height = density.control_height();
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), height + theme.space(Space::S6)),
+        vec2(ui.available_width(), height + theme.space(Space::P16)),
         Sense::click_and_drag(),
     );
     let bar = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + height))
-        .shrink2(egui::Vec2::X * theme.space(Space::S3));
+        .shrink2(egui::Vec2::X * theme.space(Space::P8));
     paint_gradient(ui.painter(), bar, map, theme);
-    let handle = theme.space(Space::S3);
+    let handle = theme.space(Space::P8);
     let place = |at: f32| pos2(bar.left() + bar.width() * at, bar.bottom() + handle);
     // The stop under the pointer when it went down, if any.
     let near = |pointer: egui::Pos2, map: &GradientMap| {
@@ -289,7 +289,7 @@ pub(crate) fn gradient_bar(ui: &mut Ui, map: &mut GradientMap, stop: &mut usize,
     // The stops: small swatches under the bar, the edited one ringed.
     for (index, found) in map.stops().iter().enumerate() {
         let center = place(found.at);
-        let swatch = Rect::from_center_size(center, egui::Vec2::splat(theme.space(Space::S5)));
+        let swatch = Rect::from_center_size(center, egui::Vec2::splat(theme.space(Space::P12)));
         sue_wm::swatch(
             ui,
             swatch,
@@ -415,7 +415,7 @@ pub(crate) fn stop_ui(
 
 /// The room a slider's name takes, so the tracks line up.
 fn label_room(theme: &Theme) -> f32 {
-    theme.space(Space::S9) * 3.0
+    theme.space(Space::P48) * 3.0
 }
 
 /// A slider for `value` with its name before it and in its tooltip.

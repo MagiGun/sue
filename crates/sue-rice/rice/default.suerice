@@ -17,7 +17,7 @@ autosave_seconds = 60          # [0..3600] Keep unsaved work this often, so Sue 
 open_at_launch = "start"       # {start|workspace} Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace
 
 [display]
-ui_scale = 1.0                 # [0.75..2.0] Interface scale on top of the system scale
+ui_scale = "auto"              # {auto|100|125|150|175|200} Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to auto)
 interface = "auto"             # {auto|desktop|tablet|phone} Layout: auto follows the device (touch layouts on tablets and phones); pick one to switch
 gpu_preference = "auto"        # {auto|integrated|discrete} GPU that draws the window; auto uses the display's GPU (applies after a restart)
 dialog_places = ""             # @text Where each dialog was last put and the size it was made; Sue keeps this itself (empty opens every dialog in the middle again)
@@ -28,7 +28,7 @@ panel = "#3a3a3a"              # Bars and panels
 pill = "#444444"               # Menus, boxes and floating surfaces
 hover = "#505050"              # Hovered controls
 active = "#5e5e5e"             # Pressed and chosen controls
-border = "#2a2a2a"             # Hairline borders
+border = "#161616"             # Hairline borders
 border_active = "#d8d8d8"      # Borders of hovered boxes and focused controls
 text = "#e6e6e6"               # Primary text and active icons
 muted = "#c4c4c4"              # Secondary text
@@ -36,9 +36,6 @@ selection = "#6a6a6a"          # Text selection highlight
 selection_text = "#ffffff"     # Text inside a selection
 grid = "#474747"               # Grid lines in curve editors
 shadow = "#141414"             # Shadow under floating surfaces
-
-[typography]
-ui_font = "Ubuntu Light"       # {Ubuntu Light|Hack} Interface font (bundled)
 
 [input]
 wheel_line_px = 48             # [8..200] Pixels scrolled per mouse-wheel notch in lists
@@ -99,7 +96,7 @@ panel = "#3a3a3a"              # Palettes and menus
 pill = "#444444"               # Fields, chips and cards
 hover = "#505050"              # Hovered controls
 active = "#5e5e5e"             # Pressed and chosen controls
-border = "#2a2a2a"             # Hairline borders
+border = "#161616"             # Hairline borders
 border_active = "#d8d8d8"      # Borders of chosen and focused controls
 text = "#e6e6e6"               # Primary text and active icons
 muted = "#c4c4c4"              # Secondary text

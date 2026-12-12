@@ -49,7 +49,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let density = Density::of(ui);
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let button = density.icon_button();
         let slider = density.control_height();
         let bar = if self.sub_view.show_bar {

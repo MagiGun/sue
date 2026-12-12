@@ -375,7 +375,7 @@ impl<'h> Rows<'h> {
                     return None;
                 }
                 if *headings && self.last != Some(category) {
-                    ui.add_space(theme.space(Space::S1));
+                    ui.add_space(theme.space(Space::P2));
                     ui.label(
                         RichText::new(category.label())
                             .size(theme.text_size(TextRole::Caption))
@@ -633,12 +633,12 @@ impl<'h> Rows<'h> {
 /// button and the gap before it.
 pub(crate) fn field_room(ui: &Ui, theme: &Theme) -> f32 {
     let side = Density::of(ui).icon_button();
-    (ui.available_width() - side - theme.space(Space::S2)).max(side)
+    (ui.available_width() - side - theme.space(Space::P4)).max(side)
 }
 
 /// How wide the names of a palette's rows are, so their controls line up.
 pub(crate) fn name_width(theme: &Theme) -> f32 {
-    theme.space(Space::S9) * 2.0
+    theme.space(Space::P48) * 2.0
 }
 
 /// A row's name in the column the names share, `width` wide.
@@ -814,7 +814,7 @@ impl SuePaint {
         if self.edited_gradient_layer(arena).is_some()
             && let Some((layer, mut gradient)) = self.gradient_layer(arena)
         {
-            ui.spacing_mut().item_spacing.y = theme.space(Space::S3);
+            ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
             let colors = [self.main, self.sub, self.drawing_color()];
             // A locked layer shows its gradient but takes no change.
             let unlocked = self.layer_info(arena).is_none_or(|info| !info.locked);
@@ -832,7 +832,7 @@ impl SuePaint {
             }
             return None;
         }
-        ui.spacing_mut().item_spacing.y = theme.space(Space::S3);
+        ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
         let sub = self.toolbox.current();
         let hidden = sub.hidden.clone();
         let enabled = !sub.locked;

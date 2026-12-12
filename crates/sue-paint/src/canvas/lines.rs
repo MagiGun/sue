@@ -850,7 +850,7 @@ impl SuePaint {
         let corners: Vec<Pos2> = quad.iter().map(|p| at(*p)).collect();
         painter.add(Shape::closed_line(corners.clone(), dark));
         painter.add(Shape::closed_line(corners, light));
-        let side = theme.space(Space::S4);
+        let side = theme.space(Space::P8);
         for handle in handles(&quad) {
             let square = Rect::from_center_size(at(handle), Vec2::splat(side));
             painter.rect_filled(

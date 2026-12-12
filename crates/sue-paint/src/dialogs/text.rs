@@ -55,7 +55,7 @@ pub(super) fn text_ui(
             let response = egui::ComboBox::from_id_salt("sue-paint-text-font")
                 .selected_text(shown)
                 .width(ui.available_width())
-                .height(theme.space(Space::S9) * 8.0)
+                .height(theme.space(Space::P48) * 8.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut lettering.font, String::new(), &default_font);
                     let selected = lettering.font.clone();

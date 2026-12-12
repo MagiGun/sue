@@ -410,17 +410,19 @@ impl Updater {
         let mut close = false;
         let mut press = Press::default();
         let screen = ctx.content_rect();
-        let edge = theme.space(Space::S6);
+        let edge = theme.space(Space::P16);
         // On a phone a card across the bottom, on a computer a card in
         // the corner, above the status bar.
-        let phone = screen.width() < theme.space(Space::S9) * 14.0;
+        let phone = screen.width() < theme.space(Space::P48) * 14.0;
         let width = if phone {
             screen.width() - edge * 2.0
         } else {
-            (screen.width() - edge * 2.0)
-                .clamp(theme.space(Space::S9) * 6.0, theme.space(Space::S9) * 10.5)
+            (screen.width() - edge * 2.0).clamp(
+                theme.space(Space::P48) * 6.0,
+                theme.space(Space::P48) * 10.5,
+            )
         };
-        let lift = theme.space(Space::S9) + theme.space(Space::S4);
+        let lift = theme.space(Space::P48) + theme.space(Space::P8);
         let (pivot, at) = if phone {
             (
                 Align2::CENTER_BOTTOM,
@@ -440,9 +442,9 @@ impl Updater {
                 ui::Card::new()
                     .surface(3)
                     .elevation(Elevation::Floating)
-                    .padding(Space::S6)
+                    .padding(Space::P16)
                     .show(ui, theme, |ui| {
-                        ui.set_width(width - theme.space(Space::S6) * 2.0);
+                        ui.set_width(width - theme.space(Space::P16) * 2.0);
                         self.body(ui, theme, &mut action, &mut close, &mut press);
                     });
             });
@@ -495,7 +497,7 @@ impl Updater {
                     theme,
                     &tr!("update-current-version", version = SUE_VERSION),
                 );
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 if button(
                     ui,
                     theme,
@@ -517,7 +519,7 @@ impl Updater {
                         tr!("update-current-version", version = SUE_VERSION)
                     },
                 );
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 ui.horizontal_wrapped(|ui| {
                     if button(
                         ui,
@@ -549,7 +551,7 @@ impl Updater {
                     muted(ui, theme, &tr!("update-run-command"));
                     code(ui, theme, command);
                 }
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 ui.horizontal_wrapped(|ui| {
                     let primary = match plan {
                         Plan::Run(_) if self.install == Install::WindowsSetup => {
@@ -609,7 +611,7 @@ impl Updater {
                     &tr!("update-downloading", version = release.version()),
                 );
                 let (received, total) = download.progress();
-                ui.add_space(theme.space(Space::S2));
+                ui.add_space(theme.space(Space::P4));
                 let bar = if total > 0 {
                     ui::progress_bar((received as f32 / total as f32).clamp(0.0, 1.0))
                 } else {
@@ -630,7 +632,7 @@ impl Updater {
                         human_bytes(received)
                     },
                 );
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 ui.horizontal(|ui| {
                     if button(
                         ui,
@@ -667,7 +669,7 @@ impl Updater {
                 if let Some(command) = command {
                     code(ui, theme, command);
                 }
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 ui.horizontal_wrapped(|ui| {
                     if again.is_some()
                         && button(
@@ -722,7 +724,7 @@ impl Updater {
                     heading(ui, theme, &tr!("update-failed"));
                 });
                 muted(ui, theme, error);
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 ui.horizontal_wrapped(|ui| {
                     if button(
                         ui,
@@ -841,9 +843,9 @@ fn notes(ui: &mut egui::Ui, theme: &Theme, release: &Release) {
     if text.is_empty() {
         return;
     }
-    ui.add_space(theme.space(Space::S4));
+    ui.add_space(theme.space(Space::P8));
     ScrollView::vertical("sue-update-notes")
-        .max_height(theme.space(Space::S9) * 5.5)
+        .max_height(theme.space(Space::P48) * 5.5)
         .auto_shrink(false, true)
         .show(ui, theme, |ui| markdown(ui, theme, notes_body(text)));
 }
@@ -858,9 +860,10 @@ fn read_notes(
     action: &mut Option<Action>,
 ) {
     let screen = ctx.content_rect();
-    let room = theme.space(Space::S9) * 18.0;
-    let width = (screen.width() - theme.space(Space::S8)).min(room);
-    let height = (screen.height() - theme.space(Space::S9) * 2.5).max(theme.space(Space::S9) * 5.0);
+    let room = theme.space(Space::P48) * 18.0;
+    let width = (screen.width() - theme.space(Space::P32)).min(room);
+    let height =
+        (screen.height() - theme.space(Space::P48) * 2.5).max(theme.space(Space::P48) * 5.0);
     let title = tr!("update-notes-title", version = release.version());
     let shown = Dialog::new("sue-release-notes", &title, theme)
         .resizable()
@@ -918,7 +921,7 @@ fn markdown(ui: &mut egui::Ui, theme: &Theme, text: &str) {
             continue;
         }
         if trimmed.is_empty() {
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
             continue;
         }
         let hashes = trimmed.chars().take_while(|c| *c == '#').count();
@@ -928,7 +931,7 @@ fn markdown(ui: &mut egui::Ui, theme: &Theme, text: &str) {
             } else {
                 TextRole::Title
             };
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
             ui.add(
                 Label::new(
                     RichText::new(plain(trimmed[hashes..].trim()))
@@ -955,15 +958,15 @@ fn markdown(ui: &mut egui::Ui, theme: &Theme, text: &str) {
         if let Some(rest) = item {
             let depth = (line.len() - line.trim_start().len()) as f32;
             ui.horizontal_top(|ui| {
-                ui.add_space(depth * theme.space(Space::S3));
+                ui.add_space(depth * theme.space(Space::P8));
                 let size = vec2(
-                    theme.space(Space::S5),
-                    theme.text_size(TextRole::Body) + theme.space(Space::S2),
+                    theme.space(Space::P12),
+                    theme.text_size(TextRole::Body) + theme.space(Space::P4),
                 );
                 let (dot, _) = ui.allocate_exact_size(size, Sense::hover());
                 ui.painter().circle_filled(
                     dot.center(),
-                    theme.space(Space::S1),
+                    theme.space(Space::P2),
                     theme.text_muted(),
                 );
                 body(ui, plain(rest));

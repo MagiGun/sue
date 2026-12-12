@@ -421,7 +421,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) -> Option<PageAct> {
-        let pad = theme.space(Space::S4);
+        let pad = theme.space(Space::P8);
         ui.painter().rect_filled(
             panel,
             0.0,
@@ -454,7 +454,7 @@ impl SuePaint {
                 pos2(right - button.x, header.center().y - button.y / 2.0),
                 button,
             );
-            right = rect.left() - theme.space(Space::S2);
+            right = rect.left() - theme.space(Space::P4);
             let mut control =
                 icon_button(("sue-paint-page-manager", name), icon, name).enabled(enabled);
             if let Some(on) = on {
@@ -559,8 +559,8 @@ impl SuePaint {
         let layout = PageLayout {
             width: ui.clip_rect().width(),
             height: ui.clip_rect().height(),
-            pad: theme.space(Space::S5),
-            label: theme.small_size + theme.space(Space::S4),
+            pad: theme.space(Space::P12),
+            label: theme.small_size + theme.space(Space::P8),
             aspect,
         };
         let slots = if view.docked {
@@ -786,7 +786,7 @@ impl SuePaint {
         preview.spread = preview.spread.min(last);
         let density = Density::of(ui);
         let button = icon_button("", Icon::Close, "").size(density);
-        let bar_height = button.y + theme.space(Space::S4) * 2.0;
+        let bar_height = button.y + theme.space(Space::P8) * 2.0;
         let room = ui.available_rect_before_wrap();
         let stage = Rect::from_min_max(room.min, pos2(room.right(), room.bottom() - bar_height));
         let bar = Rect::from_min_max(pos2(room.left(), stage.bottom()), room.max);
@@ -840,11 +840,11 @@ impl SuePaint {
         // The bar: zoom, turn, which pages, Close.
         ui.painter()
             .hline(bar.x_range(), bar.top(), theme.hairline());
-        let mut x = bar.left() + theme.space(Space::S4);
+        let mut x = bar.left() + theme.space(Space::P8);
         let y = bar.center().y - button.y / 2.0;
         let mut place = |name: &str, icon: Icon, enabled: bool, ui: &mut Ui| {
             let rect = Rect::from_min_size(pos2(x, y), button);
-            x = rect.right() + theme.space(Space::S2);
+            x = rect.right() + theme.space(Space::P4);
             icon_button(("sue-paint-binding", name), icon, name)
                 .enabled(enabled)
                 .show_at(ui, rect, theme)
@@ -890,7 +890,7 @@ impl SuePaint {
             .collect::<Vec<_>>()
             .join(" - ");
         ui.painter().text(
-            pos2(x + theme.space(Space::S4), bar.center().y),
+            pos2(x + theme.space(Space::P8), bar.center().y),
             egui::Align2::LEFT_CENTER,
             tr!("binding-spread-of", pages = shown, count = pages.len()),
             theme.font(theme.small_size),
@@ -901,7 +901,7 @@ impl SuePaint {
         let size = close_button.size(ui.painter(), theme, density);
         let close_rect = Rect::from_min_size(
             pos2(
-                bar.right() - theme.space(Space::S4) - size.x,
+                bar.right() - theme.space(Space::P8) - size.x,
                 bar.center().y - size.y / 2.0,
             ),
             size,

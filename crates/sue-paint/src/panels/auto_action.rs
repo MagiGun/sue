@@ -911,8 +911,8 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let density = Density::of(ui);
-        let pad = theme.space(Space::S3);
-        let gap = theme.space(Space::S2);
+        let pad = theme.space(Space::P8);
+        let gap = theme.space(Space::P4);
         let body = body.shrink(pad);
         let control = density.control_height();
         let button = density.icon_button();

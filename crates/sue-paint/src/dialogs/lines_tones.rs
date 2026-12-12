@@ -296,7 +296,7 @@ fn preview_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: &Theme) {
     let Some((_, texture)) = &dialog.shown.0 else {
         return;
     };
-    let room = theme.space(Space::S9) * 6.0;
+    let room = theme.space(Space::P48) * 6.0;
     let [width, height] = dialog.small_size.map(|side| side as f32);
     let fit = (room / width.max(height)).min(ui.available_width() / width);
     let size = egui::Vec2::new(width * fit, height * fit);

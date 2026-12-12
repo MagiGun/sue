@@ -368,7 +368,7 @@ struct Params<'a> {
 /// The room a slider's name takes, so the longest of them fit and the
 /// tracks of a dialog line up.
 fn label_room(theme: &Theme) -> f32 {
-    theme.space(Space::S9) * 3.0
+    theme.space(Space::P48) * 3.0
 }
 
 /// A slider for `value` with its name before it and in its tooltip.
@@ -526,7 +526,7 @@ fn heading(ui: &mut Ui, text: &str, theme: &Theme) {
 
 /// OK and Cancel, OK the primary one, at the right.
 fn ok_cancel(ui: &mut Ui, outcome: &mut Outcome, theme: &Theme) {
-    ui.add_space(theme.space(Space::S4));
+    ui.add_space(theme.space(Space::P8));
     crate::dialogs::button_row(ui, |ui| {
         let cancel = tr!("cancel");
         let response = ui::button("sue-paint-filter-cancel", &cancel).show(ui, theme);
@@ -1302,7 +1302,7 @@ fn center_pad(ui: &mut Ui, center: &mut [f32; 2], params: &mut Params<'_>, theme
             picture.left() + picture.width() * center[0],
             picture.top() + picture.height() * center[1],
         );
-        let (reach, span) = (theme.space(Space::S3), theme.space(Space::S5));
+        let (reach, span) = (theme.space(Space::P8), theme.space(Space::P12));
         let ink = theme.focus_stroke();
         let halo = egui::Stroke::new(ink.width + theme.selected_stroke().width, theme.panel);
         let ink = egui::Stroke::new(ink.width, theme.text);
@@ -1466,7 +1466,7 @@ fn gradient_sets_ui(
                     let swatch = rect
                         .split_left_right_at_fraction(0.45)
                         .0
-                        .shrink(theme.space(Space::S1));
+                        .shrink(theme.space(Space::P2));
                     paint_gradient(ui.painter(), swatch, &shown, theme);
                     // Before one is picked, the gradient the dialog opened with
                     // shows as the one being edited when it is in the set.
@@ -1488,7 +1488,7 @@ fn gradient_sets_ui(
                         );
                     }
                     ui.painter().text(
-                        pos2(swatch.right() + theme.space(Space::S4), rect.center().y),
+                        pos2(swatch.right() + theme.space(Space::P8), rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         &gradient.name,
                         theme.text_font(TextRole::Body),
@@ -1641,9 +1641,9 @@ fn quick_gallery(ui: &mut Ui, dialog: &mut FilterDialog, theme: &Theme) {
             })
             .collect();
     }
-    let gap = theme.space(Space::S3);
+    let gap = theme.space(Space::P8);
     let caption = theme.text_size(TextRole::Caption);
-    let room = theme.space(Space::S5);
+    let room = theme.space(Space::P12);
     let tile = vec2(picture + room, picture + caption + caption + gap);
     let columns = ((ui.available_width() / (tile.x + gap)) as usize).max(1);
     egui::Grid::new(("sue-paint-quick", effect))

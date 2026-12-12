@@ -61,14 +61,14 @@ impl SuePaint {
             theme,
         );
         self.nav_tab = tab;
-        let body = body.shrink(theme.space(Space::S3));
+        let body = body.shrink(theme.space(Space::P8));
         if self.nav_tab == 1 {
             self.sub_view(ui, body, cx, theme);
             return;
         }
         let density = Density::of(ui);
         let row = density.icon_button();
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         // Two rows of a value and its wedge, each with its buttons at its
         // end where they leave the wedge room; the buttons that do not fit
         // go on lines under both, as many as the width takes.
@@ -136,7 +136,7 @@ impl SuePaint {
                 let clipped = ui.painter().with_clip_rect(thumb_area);
                 clipped.add(Shape::closed_line(
                     corners.clone(),
-                    Stroke::new(line.width + theme.space(Space::S1), theme.shadow),
+                    Stroke::new(line.width + theme.space(Space::P2), theme.shadow),
                 ));
                 clipped.add(Shape::closed_line(
                     corners,

@@ -79,7 +79,7 @@ impl SuePaint {
         ui.painter()
             .rect_filled(strip, egui::CornerRadius::ZERO, theme.pill);
         let density = density(ui);
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let side = density.icon_button().min(strip.height());
         let main = self.main_docs();
         let shown = self.column_doc();

@@ -237,7 +237,7 @@ fn text(ui: &mut Ui, words: &str, role: TextRole, muted: bool, theme: &Theme) {
 fn sheet(ui: &mut Ui, salt: &str, set: &IconSet, icons: &[Icon], theme: &Theme) -> Option<Icon> {
     let density = Density::of(ui);
     let side = density.icon_button();
-    let gap = theme.space(Space::S1);
+    let gap = theme.space(Space::P2);
     let columns = columns_of(ui, theme);
     let mut clicked = None;
     ui.scope(|ui| {
@@ -305,7 +305,7 @@ fn preview_icons(set: &IconSet, columns: usize) -> Vec<Icon> {
 /// How many cells fit across `ui`.
 fn columns_of(ui: &Ui, theme: &Theme) -> usize {
     let side = Density::of(ui).icon_button();
-    let gap = theme.space(Space::S1);
+    let gap = theme.space(Space::P2);
     ((ui.available_width() + gap) / (side + gap))
         .floor()
         .max(1.0) as usize
@@ -352,7 +352,7 @@ impl SetCard<'_> {
             let about = self.about.clone().unwrap_or_else(|| tr!("icons-sue-about"));
             text(ui, &about, TextRole::Caption, true, theme);
             self.notes_ui(ui, theme, &mut press);
-            ui.add_space(theme.space(Space::S2));
+            ui.add_space(theme.space(Space::P4));
             // Its own icons, a couple of rows of them.
             let preview = preview_icons(self.set, columns_of(ui, theme));
             if !self.sheet_open {
@@ -372,7 +372,7 @@ impl SetCard<'_> {
                     theme,
                 );
             }
-            ui.add_space(theme.space(Space::S2));
+            ui.add_space(theme.space(Space::P4));
             ui.horizontal_wrapped(|ui| {
                 let label = if self.sheet_open {
                     tr!("icons-hide-sheet")
@@ -485,7 +485,7 @@ impl Settings {
             let all = state.notes.join("\n");
             ui::tooltip(response, &Tip::new(&line).help(&all), &theme);
         }
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         // Each set to draw with, as a card: Sue's own, then every pack.
         let own_name = tr!("icons-sues-own");
         let mut cards = vec![SetCard {
@@ -524,7 +524,7 @@ impl Settings {
         for card in &cards {
             let (press, radio) = card.show(ui, &theme);
             radios.push(radio);
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
             let id = card.id.to_owned();
             // Anything else pressed takes back a Remove asked once.
             if press.choose || press.sheet || press.details || press.picked.is_some() {
@@ -628,7 +628,7 @@ impl Settings {
                 cx.request(ShellRequest::PickFile(pick));
             }
         });
-        ui.add_space(theme.space(Space::S5));
+        ui.add_space(theme.space(Space::P12));
         self.replace_ui(ui, &installed, &home, cx);
     }
 
@@ -643,7 +643,7 @@ impl Settings {
         let theme = cx.theme.clone();
         ui::heading(ui, &tr!("icons-replace-heading").to_uppercase(), &theme);
         text(ui, &tr!("icons-replace-one"), TextRole::Body, true, &theme);
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         let state = &mut self.icons;
         let names: Vec<&str> = Icon::ALL.iter().map(|icon| icon.name()).collect();
         let current = icon_named(&state.replace);
@@ -683,7 +683,7 @@ impl Settings {
         if installed.overrides.is_empty() {
             return;
         }
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         let mut give_back = None;
         let label = tr!("icons-give-back");
         let actions = [RowAction::new(Icon::Reset, &label)];

@@ -71,8 +71,8 @@ impl SuePaint {
                 egui::Grid::new("sue-paint-exposure-sheet")
                     .striped(true)
                     .spacing(egui::vec2(
-                        theme.space(sue_wm::ui::Space::S5),
-                        theme.space(sue_wm::ui::Space::S1),
+                        theme.space(sue_wm::ui::Space::P12),
+                        theme.space(sue_wm::ui::Space::P2),
                     ))
                     .show(ui, |ui| {
                         ui.label(RichText::new(tr!("frame")).color(theme.muted));

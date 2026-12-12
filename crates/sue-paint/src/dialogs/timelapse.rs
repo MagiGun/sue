@@ -214,7 +214,7 @@ impl TimelapseDialog {
             self.clock = None;
         }
         self.preview(ui, theme);
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         self.controls(ui, seconds, theme);
         let size = self.export.size(self.shape.unwrap_or([16, 9]));
         if frames > 0 {
@@ -230,7 +230,7 @@ impl TimelapseDialog {
                 theme,
             );
         }
-        ui.add_space(theme.space(Space::S5));
+        ui.add_space(theme.space(Space::P12));
         self.form(ui, theme);
         help(ui, &tr!("timelapse-formats"), theme);
         Outcome::Open
@@ -239,7 +239,7 @@ impl TimelapseDialog {
     /// The picture box: the video's shape, the drawing in it.
     fn preview(&self, ui: &mut Ui, theme: &Theme) {
         let width = ui.available_width();
-        let room = theme.space(Space::S9) * PREVIEW_ROOM;
+        let room = theme.space(Space::P48) * PREVIEW_ROOM;
         let video = self.export.size(self.shape.unwrap_or([16, 9]));
         let ratio = video[0] as f32 / video[1].max(1) as f32;
         let height = (width / ratio).min(room);
@@ -311,7 +311,7 @@ impl TimelapseDialog {
                 .x;
             let scrub = tr!("timelapse-scrub");
             let mut at = self.at;
-            let width = (ui.available_width() - label_width - theme.space(Space::S5)).max(0.0);
+            let width = (ui.available_width() - label_width - theme.space(Space::P12)).max(0.0);
             let moved = wm_ui::slider("timelapse-scrub", &mut at, 0.0..=seconds.max(0.01))
                 .name(&scrub)
                 .field(false)

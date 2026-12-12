@@ -38,7 +38,7 @@ impl SuePaint {
     pub(super) fn brush_size_grid(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
         if !self.has_brush_size() {
             ui.painter().text(
-                body.center_top() + egui::Vec2::Y * theme.space(Space::S6),
+                body.center_top() + egui::Vec2::Y * theme.space(Space::P16),
                 Align2::CENTER_CENTER,
                 tr!("no-brush-size-for-this-tool"),
                 theme.text_font(TextRole::Caption),
@@ -47,10 +47,10 @@ impl SuePaint {
             return;
         }
         let locked = self.toolbox.current().locked;
-        let step = theme.space(Space::S8) + theme.space(Space::S1);
+        let step = theme.space(Space::P32) + theme.space(Space::P2);
         let columns = ((body.width() / step).floor() as usize).clamp(3, 8);
         let cell = body.width() / columns as f32;
-        let label = theme.space(Space::S2);
+        let label = theme.space(Space::P4);
         let now = self.toolbox.current().tip.size;
         let mut take = None;
         let painter = ui.painter().with_clip_rect(body);
@@ -63,7 +63,7 @@ impl SuePaint {
                 ),
                 vec2(cell, cell + label),
             )
-            .shrink(theme.space(Space::S1) / 2.0);
+            .shrink(theme.space(Space::P2) / 2.0);
             // Whole rows only: a row the palette would cut through is
             // left out rather than shown as half dots (the first row
             // always shows).
@@ -97,17 +97,17 @@ impl SuePaint {
                 painter.rect_filled(rect, radius, fill);
             }
             let dot = rect
-                .shrink2(egui::Vec2::Y * theme.space(Space::S3))
-                .translate(egui::Vec2::Y * -theme.space(Space::S2));
+                .shrink2(egui::Vec2::Y * theme.space(Space::P8))
+                .translate(egui::Vec2::Y * -theme.space(Space::P4));
             // Sizes up to 30 grow; larger ones fill the cell.
             let extent =
                 (size / 30.0).clamp(0.0, 1.0).sqrt() * dot.height().min(dot.width()) * 0.48;
             painter.circle_filled(dot.center(), extent.max(0.8), theme.text);
             painter.text(
-                rect.center_bottom() - egui::Vec2::Y * (theme.space(Space::S1) / 2.0),
+                rect.center_bottom() - egui::Vec2::Y * (theme.space(Space::P2) / 2.0),
                 Align2::CENTER_BOTTOM,
                 size_text(*size),
-                theme.text_font(TextRole::Micro),
+                egui::FontId::proportional(sue_wm::ui::BRUSH_SIZE_NUMBER),
                 // The chosen size reads on its fill in every preset.
                 fill.map_or_else(|| theme.text_muted(), |fill| theme.text_muted_on(fill)),
             );
@@ -143,13 +143,13 @@ impl SuePaint {
         let locked = self.toolbox.current().locked;
         let tip = self.toolbox.current().tip;
         let half = body.width() / 2.0;
-        let label = theme.space(Space::S8) - theme.space(Space::S1);
+        let label = theme.space(Space::P32) - theme.space(Space::P2);
         let lanes = [
             Rect::from_min_max(body.min, pos2(body.left() + half, body.bottom())),
             Rect::from_min_max(pos2(body.left() + half, body.top()), body.max),
         ];
-        let disc_radius = theme.space(Space::S5) + theme.space(Space::S1) / 2.0;
-        let value_font = theme.text_font(TextRole::Micro);
+        let disc_radius = theme.space(Space::P12) + theme.space(Space::P2) / 2.0;
+        let value_font = egui::FontId::proportional(sue_wm::ui::BRUSH_SIZE_NUMBER);
         // Size, from small at the bottom to large at the top, its value in
         // a disc as Clip Studio Paint shows it.
         let (low, high) = (0.5_f32.ln(), 1000.0_f32.ln());

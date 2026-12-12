@@ -118,7 +118,7 @@ pub fn search_box(
     let painter = ui.painter();
     painter.rect(
         rect,
-        theme.radius(Radius::Full),
+        theme.radius(Radius::Md),
         theme.surface(2),
         theme.hairline(),
         StrokeKind::Inside,
@@ -214,15 +214,15 @@ pub fn action(
 pub fn progress(ui: &mut Ui, width: f32, fraction: f32, theme: &Theme) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, theme.radius(Radius::Full), theme.void);
+    painter.rect_filled(rect, theme.radius(Radius::Md), theme.void);
     let done = Rect::from_min_size(
         rect.min,
         vec2(rect.width() * fraction.clamp(0.0, 1.0), rect.height()),
     );
-    painter.rect_filled(done, theme.radius(Radius::Full), theme.text);
+    painter.rect_filled(done, theme.radius(Radius::Md), theme.text);
     painter.rect_stroke(
         rect,
-        theme.radius(Radius::Full),
+        theme.radius(Radius::Md),
         theme.hairline(),
         StrokeKind::Inside,
     );
@@ -235,7 +235,7 @@ pub fn chip_height(ui: &Ui, theme: &Theme) -> f32 {
     if density == Density::Touch {
         density.min_hit()
     } else {
-        density.min_hit() - theme.space(Space::S2)
+        density.min_hit() - theme.space(Space::P4)
     }
 }
 
@@ -257,10 +257,10 @@ pub fn chip(ui: &mut Ui, label: &str, on: bool, theme: &Theme) -> Response {
     } else {
         theme.pill
     };
-    painter.rect_filled(rect, theme.radius(Radius::Full), fill);
+    painter.rect_filled(rect, theme.radius(Radius::Md), fill);
     painter.rect_stroke(
         rect,
-        theme.radius(Radius::Full),
+        theme.radius(Radius::Md),
         if on {
             theme.hairline_active()
         } else {
@@ -1196,7 +1196,7 @@ pub fn tabs(
                     pos2(cell.left() + 6.0, cell.bottom() - 2.0),
                     pos2(cell.right() - 6.0, cell.bottom()),
                 ),
-                theme.radius(Radius::Full),
+                theme.radius(Radius::Md),
                 theme.border_active,
             );
         }

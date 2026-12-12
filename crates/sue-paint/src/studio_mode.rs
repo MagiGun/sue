@@ -64,9 +64,9 @@ const COMMAND_BAR: [&str; 10] = [
 ];
 
 /// How far a swipe goes in from an edge before it counts.
-const SWIPE: Space = Space::S8;
+const SWIPE: Space = Space::P32;
 /// How far in from an edge a swipe may start.
-const EDGE: Space = Space::S5;
+const EDGE: Space = Space::P12;
 /// How much of the see-through key bar shows: enough to read its keys,
 /// little enough to see the picture under it.
 const SEE_THROUGH: f32 = 0.8;
@@ -306,12 +306,12 @@ impl SuePaint {
             Sense::click(),
         );
         let side = rect.width().min(rect.height());
-        let ring = side / 2.0 - theme.space(Space::S1);
+        let ring = side / 2.0 - theme.space(Space::P2);
         let [r, g, b] = self.main;
         let painter = ui.painter();
         painter.circle_filled(
             rect.center(),
-            ring - theme.space(Space::S1),
+            ring - theme.space(Space::P2),
             Color32::from_rgb(r, g, b),
         );
         painter.circle_stroke(rect.center(), ring, theme.hairline_active());
@@ -340,7 +340,7 @@ impl SuePaint {
             .map(|entity| entity.name().to_owned())
             .unwrap_or_default();
         ui.painter().with_clip_rect(bar).text(
-            pos2(bar.left() + theme.space(Space::S5), bar.center().y),
+            pos2(bar.left() + theme.space(Space::P12), bar.center().y),
             Align2::LEFT_CENTER,
             name,
             theme.text_font(TextRole::Body),
@@ -353,7 +353,7 @@ impl SuePaint {
         };
         let at = Rect::from_min_size(
             pos2(
-                bar.right() - side - theme.space(Space::S1),
+                bar.right() - side - theme.space(Space::P2),
                 bar.center().y - side / 2.0,
             ),
             Vec2::splat(side),
@@ -378,7 +378,7 @@ impl SuePaint {
     ) {
         let mut run: Option<String> = None;
         let button = Density::Touch.icon_button();
-        let pad = theme.space(Space::S2);
+        let pad = theme.space(Space::P4);
         // The canvas and, when pinned, the key bar beside it share what
         // the tool column and the bottom bands leave.
         let (area, column, bands) = if self.touch.fullscreen {
@@ -433,7 +433,7 @@ impl SuePaint {
         run: &mut Option<String>,
     ) {
         let button = Density::Touch.icon_button();
-        let (gap, pad) = (theme.space(Space::S1), theme.space(Space::S2));
+        let (gap, pad) = (theme.space(Space::P2), theme.space(Space::P4));
         let palettes = Rect::from_min_max(
             pos2(full.left(), top),
             pos2(full.right(), top + button + pad),
@@ -520,7 +520,7 @@ impl SuePaint {
         ui.painter()
             .vline(column.right(), column.y_range(), theme.hairline());
         let button = Density::Touch.icon_button();
-        let (gap, pad) = (theme.space(Space::S1), theme.space(Space::S2));
+        let (gap, pad) = (theme.space(Space::P2), theme.space(Space::P4));
         let x = column.center().x;
         let mut y = column.top() + pad;
         let mut next = |height: f32| {
@@ -652,7 +652,7 @@ impl SuePaint {
                     .x
             })
             .fold(density.icon_button(), f32::max);
-        widest + theme.space(Space::S2) * 2.0
+        widest + theme.space(Space::P4) * 2.0
     }
 
     /// The edge key bar over `area` (the canvas with the room a pinned
@@ -753,7 +753,7 @@ impl SuePaint {
                 return;
             }
         }
-        let (gap, pad) = (theme.space(Space::S1), theme.space(Space::S2));
+        let (gap, pad) = (theme.space(Space::P2), theme.space(Space::P4));
         let labels = Self::key_labels();
         // The pin and the close button, the keys, then the button that
         // chooses what T1 to T7 run.

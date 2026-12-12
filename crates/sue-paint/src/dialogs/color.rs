@@ -204,7 +204,7 @@ impl ColorDialog {
 /// pressed.
 fn accept_cancel(ui: &mut Ui, accept: &str, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
-    ui.add_space(theme.space(Space::S4));
+    ui.add_space(theme.space(Space::P8));
     crate::dialogs::button_row(ui, |ui| {
         if ui::button("sue-paint-color-accept", accept)
             .primary()
@@ -246,7 +246,7 @@ fn number(
     let width = Density::of(ui).control_height() * FIELD_ROWS;
     let mut wide = f64::from(*value);
     let before = wide;
-    ui::form_row(ui, name, theme.space(Space::S5), theme, |ui| {
+    ui::form_row(ui, name, theme.space(Space::P12), theme, |ui| {
         let field = ui::number_field(salt, &mut wide)
             .range(range)
             .decimals(0)
@@ -482,7 +482,7 @@ impl SuePaint {
         let last = sets.sets.len().saturating_sub(1);
         *picked = (*picked).min(last);
         let density = Density::of(ui);
-        let gap = theme.space(Space::S5);
+        let gap = theme.space(Space::P12);
         // The room the dialog shows: its body scrolls, so what is left of
         // the view (not of the endless scrolled content) is what fits.
         let view = ui.clip_rect();
@@ -493,7 +493,7 @@ impl SuePaint {
         let buttons = density.control_height() * BUTTON_ROWS + gap;
         ui.set_max_width(room.x);
         let list_width = (room.x - buttons - gap).max(buttons);
-        let footer = density.control_height() + theme.space(Space::S6);
+        let footer = density.control_height() + theme.space(Space::P16);
         let list_height = (room.y - footer).max(density.row());
         let mut chosen = None;
         let mut moved = None;
@@ -582,7 +582,7 @@ impl SuePaint {
                 if field.lost_focus() && sets.rename(*picked, name) {
                     sets.sets[*picked].name.clone_into(name);
                 }
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 if ui::button("sue-paint-set-new", &tr!("new-color-set"))
                     .icon(sue_wm::icons::Icon::Plus)
                     .full_width()
@@ -649,7 +649,7 @@ impl SuePaint {
                     // It closes, asks, and opens again (see `color_dialog_ok`).
                     *deleting = true;
                 }
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 caption(ui, &tr!("edit-color-sets-hint"), theme);
             });
         });
@@ -726,7 +726,7 @@ fn delete_ui(ui: &mut Ui, name: &str, count: usize, theme: &Theme) -> Outcome {
             .color(theme.text),
     );
     let mut outcome = Outcome::Open;
-    ui.add_space(theme.space(Space::S4));
+    ui.add_space(theme.space(Space::P8));
     crate::dialogs::button_row(ui, |ui| {
         if ui::button("sue-paint-delete-set-accept", &tr!("delete"))
             .danger()
@@ -768,7 +768,7 @@ fn name_ui(ui: &mut Ui, salt: &str, name: &mut String, theme: &Theme) -> Outcome
 fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outcome {
     let density = Density::of(ui);
     let side = density.control_height() * WHEEL_ROWS;
-    let gap = theme.space(Space::S6);
+    let gap = theme.space(Space::P16);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         // The wheel, the two swatches and the hex code.
@@ -787,12 +787,12 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
             if pick.changed {
                 settings.set([rgba[0], rgba[1], rgba[2]]);
             }
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
             // Now beside before; a click on before takes it back.
-            let half = (side - theme.space(Space::S2)) / 2.0;
+            let half = (side - theme.space(Space::P4)) / 2.0;
             let tall = density.control_height();
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = theme.space(Space::S2);
+                ui.spacing_mut().item_spacing.x = theme.space(Space::P4);
                 for (salt, rgb, name) in [
                     ("now", settings.rgb, tr!("color-new")),
                     ("before", settings.before, tr!("color-current")),
@@ -817,11 +817,11 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
                     });
                 }
             });
-            ui.add_space(theme.space(Space::S4));
-            ui::form_row(ui, &tr!("hex"), theme.space(Space::S7), theme, |ui| {
+            ui.add_space(theme.space(Space::P8));
+            ui::form_row(ui, &tr!("hex"), theme.space(Space::P24), theme, |ui| {
                 let field = ui::text_field("sue-paint-color-settings-hex", &mut settings.hex)
                     .label(&tr!("hex"))
-                    .width(side - theme.space(Space::S7) - theme.label_gap())
+                    .width(side - theme.space(Space::P24) - theme.label_gap())
                     .show(ui, theme);
                 let field = ui::tooltip(field, &ui::Tip::new(&tr!("hex")), theme);
                 if field.changed()
@@ -868,7 +868,7 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
                 settings.hue = hsv[0];
                 next = Some(sue_wm::rgb_of([hsv[0], hsv[1] / 100.0, hsv[2] / 100.0]));
             }
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
             caption(ui, &tr!("color-mode-rgb"), theme);
             let names = [tr!("color-r"), tr!("color-g"), tr!("color-b")];
             let mut changed = false;
@@ -910,7 +910,7 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
             if changed {
                 next = Some(rgb_of_cmyk(cmyk.map(|ink| ink / 100.0)));
             }
-            ui.add_space(theme.space(Space::S4));
+            ui.add_space(theme.space(Space::P8));
             caption(ui, &tr!("color-mode-lab"), theme);
             let names = [tr!("color-lab-l"), tr!("color-lab-a"), tr!("color-lab-b")];
             let mut changed = false;

@@ -499,12 +499,11 @@ impl Toasts {
         let modal = ctx.memory(|memory| memory.top_modal_layer()).is_some();
 
         // Sizes.
-        let margin = theme.space(Space::S6);
-        let gap = theme.space(Space::S4);
-        let pad = vec2(theme.space(Space::S5), theme.space(Space::S3));
-        let tight = theme.space(Space::S2);
+        let margin = theme.space(Space::P16);
+        let gap = theme.space(Space::P8);
+        let pad = vec2(theme.space(Space::P12), theme.space(Space::P8));
+        let tight = theme.space(Space::P4);
         let control = density.min_hit();
-        let icon = density.icon();
         let width = MAX_WIDTH
             .min(within.width() - margin * 2.0)
             .max(control * 4.0);
@@ -589,8 +588,6 @@ impl Toasts {
                             fonts.layout_no_wrap(label.clone(), font.clone(), theme.text)
                         });
                     let taken = pad.x
-                        + icon
-                        + gap
                         + action
                             .as_ref()
                             .map_or(0.0, |label| gap + label.size().x + pad.x * 2.0)
@@ -621,7 +618,8 @@ impl Toasts {
                 })
                 .collect()
         });
-        let left = (within.center().x - width / 2.0).round();
+        // At the bottom right of the window.
+        let left = (within.right() - margin - width).round();
         let mut bottom = within.bottom() - margin;
         let mut places = vec![Rect::NOTHING; laid.len()];
         for (index, toast) in laid.iter().enumerate().rev() {
@@ -724,15 +722,14 @@ impl Toasts {
                     pos2(place.left() + pad.x, place.top() + pad.y),
                     pos2(place.right() - tight, place.bottom() - pad.y),
                 );
-                let glyph = Rect::from_center_size(
-                    pos2(row.left() + icon / 2.0, row.top() + control / 2.0),
-                    vec2(icon, icon),
-                );
-                entry.toast.tone.paint(&painter, glyph, theme);
                 let lines = toast.text.size().y.max(control);
                 let text_at = pos2(
-                    glyph.right() + gap,
-                    row.top() + (lines - toast.text.size().y) / 2.0,
+                    row.left(),
+                    if toast.text.rows.len() <= 1 {
+                        super::cap_centered_top(row.top() + control / 2.0, font.size)
+                    } else {
+                        row.top() + (lines - toast.text.size().y) / 2.0
+                    },
                 );
                 painter.galley(text_at, toast.text.clone(), theme.text);
                 let close = Rect::from_center_size(
