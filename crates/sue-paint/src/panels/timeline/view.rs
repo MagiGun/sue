@@ -144,42 +144,44 @@ pub(super) fn timeline_scrollbars(
         );
         response.drag_delta()
     };
+    let corner = if tall { THICK } else { 0.0 };
     if length > shown {
-        let most = length.saturating_sub(shown.saturating_sub(1)).max(1) as f32;
-        let track = Rect::from_min_max(
+        // Frames: the thumb shows the share of frames on screen.
+        let span = length.saturating_sub(shown.saturating_sub(1)).max(1) as f32;
+        let lane = Rect::from_min_max(
             pos2(rows.left(), rows.bottom() - THICK),
-            pos2(rows.right() - if tall { THICK } else { 0.0 }, rows.bottom()),
+            pos2(rows.right() - corner, rows.bottom()),
         );
-        let size =
-            (track.width() * shown as f32 / length as f32).clamp(least, track.width().max(least));
-        let room = (track.width() - size).max(1.0);
-        let thumb = Rect::from_min_size(
-            pos2(
-                track.left() + room * view.first.max(0.0) / most,
-                track.top(),
-            ),
-            vec2(size, THICK),
-        );
-        let moved = bar(track, thumb, "timeline-hbar");
-        if moved.x != 0.0 {
-            view.first = (view.first.max(0.0) + moved.x * most / room).clamp(0.0, most);
+        let share = shown as f32 / length as f32;
+        let (start, size, room) = thumb(lane.width(), share, view.first.max(0.0), span, least);
+        let knob = Rect::from_min_size(lane.left_top() + vec2(start, 0.0), vec2(size, THICK));
+        let dragged = bar(lane, knob, "timeline-hbar").x;
+        if dragged != 0.0 {
+            view.first = (view.first.max(0.0) + dragged * span / room).clamp(0.0, span);
         }
     }
     if tall {
-        let most = (content - visible).max(1.0);
-        let track = Rect::from_min_max(
+        // Tracks: the thumb shows the share of their height on screen.
+        let span = (content - visible).max(1.0);
+        let lane = Rect::from_min_max(
             pos2(rows.right() - THICK, rows.top()),
             pos2(rows.right(), rows.bottom() - THICK),
         );
-        let size = (track.height() * visible / content).clamp(least, track.height().max(least));
-        let room = (track.height() - size).max(1.0);
-        let thumb = Rect::from_min_size(
-            pos2(track.left(), track.top() + room * view.down / most),
-            vec2(THICK, size),
-        );
-        let moved = bar(track, thumb, "timeline-vbar");
-        view.down = (view.down + moved.y * most / room).clamp(0.0, most);
+        let (start, size, room) = thumb(lane.height(), visible / content, view.down, span, least);
+        let knob = Rect::from_min_size(lane.left_top() + vec2(0.0, start), vec2(THICK, size));
+        let dragged = bar(lane, knob, "timeline-vbar").y;
+        view.down = (view.down + dragged * span / room).clamp(0.0, span);
     }
+}
+
+/// Where a scrollbar thumb sits on a lane `length` long when it stands for
+/// `share` of the content and the view is `offset` into a scroll range of
+/// `span`, the thumb never shorter than `least`. Answers the thumb's
+/// distance from the lane's start, its length, and how far it can travel.
+fn thumb(length: f32, share: f32, offset: f32, span: f32, least: f32) -> (f32, f32, f32) {
+    let size = (length * share).clamp(least, length.max(least));
+    let travel = (length - size).max(1.0);
+    (travel * offset / span, size, travel)
 }
 
 #[cfg(test)]
