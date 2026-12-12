@@ -367,13 +367,14 @@ pub struct Tip {
     /// Each dab turns with the line (Clip Studio Paint's direction of the
     /// line), so a chain or a lace runs along the stroke.
     pub follow: bool,
-    /// Each dab turns the way the pen leans (Clip Studio Paint's direction
-    /// of the pen's tilt), so a flat or chisel tip follows the hand; while
-    /// the pen stands (nearly) upright, or reports no tilt, it turns with
-    /// the line when [`Tip::follow`] says so, else not at all.
+    /// Point every dab toward the side the pen is tilted to, the way Clip
+    /// Studio Paint's tilt direction works, so a chisel or flat nib keeps
+    /// the angle of the hand. When there is no usable tilt (the pen is held
+    /// close to vertical, or the tablet sends none) the dab falls back to
+    /// the line's direction if [`Tip::follow`] is on, and to no turn if not.
     pub follow_tilt: bool,
-    /// Each dab's turn, in degrees (added to the line's or the pen's when
-    /// it follows one).
+    /// A fixed extra turn for every dab, in degrees, on top of whatever
+    /// direction the dab already takes from the line or the pen.
     pub angle: f32,
     /// How far dabs fall from the line, in brush sizes, at random (spray
     /// and decorations).
@@ -717,7 +718,7 @@ impl Tip {
         flag("taper_by_speed", &mut tip.taper_by_speed);
         number("mix", &mut tip.mix);
         flag("follow", &mut tip.follow);
-        // Tips saved before it have none: they keep their turn.
+        // Missing from older tip text, which then leaves the default (off).
         flag("follow_tilt", &mut tip.follow_tilt);
         number("angle", &mut tip.angle);
         number("scatter", &mut tip.scatter);
@@ -916,10 +917,10 @@ pub struct Sample {
     /// How far the pen leaned there, 0 (upright, or no tilt known) to 1
     /// (flat).
     pub tilt: f32,
-    /// Which way the pen leaned there, in the layer's space: `[x, y]`,
-    /// each -1 to 1, toward which the top of the pen points, as long as
-    /// its lean (`[0, 0]` upright, or no tilt known). Turn with pen tilt
-    /// ([`Tip::follow_tilt`]) turns dabs with it.
+    /// The tilt as a vector in layer space, components in -1 ..= 1: it
+    /// points the way the pen's barrel tips over and grows with the
+    /// amount of tilt, so `[0, 0]` means vertical or unknown. Dabs use its
+    /// direction when [`Tip::follow_tilt`] is on.
     pub lean: [f32; 2],
     /// How much of the brush's width it has there (a vector line's width
     /// as corrected), 1 as drawn.
@@ -929,16 +930,16 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// This sample through `copy` (a symmetry ruler's copy): its place,
-    /// and the way the pen leans, turned and mirrored with it.
+    /// The sample as a symmetry copy sees it: the position goes through
+    /// the whole map, and the tilt vector, being a direction, through its
+    /// linear part alone, so mirrors flip it and turns rotate it.
     #[must_use]
     pub fn through(self, copy: &Copy2D) -> Self {
-        let [x, y] = self.lean;
-        Self {
-            at: copied(copy, self.at),
-            lean: [copy[0] * x + copy[1] * y, copy[2] * x + copy[3] * y],
-            ..self
-        }
+        let mut moved = self;
+        moved.at = copied(copy, self.at);
+        let [a, b, c, d, ..] = *copy;
+        moved.lean = copied(&[a, b, c, d, 0.0, 0.0], self.lean);
+        moved
     }
 }
 
@@ -947,19 +948,24 @@ fn between(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
-/// The least lean, as [`Sample::lean`]'s length, whose direction Turn with
-/// pen tilt follows: about 3 degrees. Nearer upright, a pen's direction is
-/// mostly the tablet's noise, and a flat tip would spin.
+/// The shortest tilt vector ([`Sample::lean`]) whose direction dabs will
+/// follow, roughly three degrees off vertical. Below that the reported
+/// direction is mainly sensor jitter and a flat nib would whirl about.
 pub const TILT_TURN_LEAST: f32 = 3.0 / 90.0;
 
-/// The turn, in radians, for a pen leaning `lean` ([`Sample::lean`]): the
-/// direction it leans toward, 0 along the layer's x axis and a quarter
-/// turn along y (down the picture). `None` while it stands upright, or
-/// nearly ([`TILT_TURN_LEAST`]).
+/// Converts a tilt vector ([`Sample::lean`]) into a dab angle in radians,
+/// measured from the layer's +x axis toward +y (downward). Gives `None`
+/// when the vector is too short to trust ([`TILT_TURN_LEAST`]) or is not
+/// a finite number.
 #[must_use]
 pub fn tilt_turn(lean: [f32; 2]) -> Option<f32> {
-    let [x, y] = lean;
-    (x.is_finite() && y.is_finite() && x.hypot(y) >= TILT_TURN_LEAST).then(|| y.atan2(x))
+    let squared = lean[0] * lean[0] + lean[1] * lean[1];
+    let trusted = squared.is_finite() && squared >= TILT_TURN_LEAST * TILT_TURN_LEAST;
+    if trusted {
+        Some(f32::atan2(lean[1], lean[0]))
+    } else {
+        None
+    }
 }
 
 /// The shortest touch that is a tap, in seconds; anything shorter is the
@@ -2082,15 +2088,15 @@ impl Stroke {
             at = [at[0] + turn.cos() * reach, at[1] + turn.sin() * reach];
         }
         let mut turn = self.tip.angle.to_radians();
-        let leaning = self
-            .tip
-            .follow_tilt
-            .then(|| tilt_turn(sample.lean))
-            .flatten();
-        if let Some(lean) = leaning {
-            turn += lean;
-        } else if self.tip.follow {
-            turn += self.heading;
+        let pen_way = if self.tip.follow_tilt {
+            tilt_turn(sample.lean)
+        } else {
+            None
+        };
+        match (pen_way, self.tip.follow) {
+            (Some(way), _) => turn += way,
+            (None, true) => turn += self.heading,
+            (None, false) => {}
         }
         if self.tip.turn_jitter > 0.0 {
             turn += (roll(24) - 0.5) * self.tip.turn_jitter.clamp(0.0, 1.0) * std::f32::consts::TAU;
@@ -3196,81 +3202,99 @@ mod tests {
         assert!(alpha(14, 14) < 30, "but not into the corner");
     }
 
+    /// Tilt vectors give the angle they point in, short or broken ones give
+    /// nothing, and symmetry copies carry the tilt along with the position.
     #[test]
-    fn the_pens_lean_turns_into_a_dabs_turn() {
-        use std::f32::consts::{FRAC_PI_2, PI};
-        let near =
-            |turn: Option<f32>, want: f32| turn.is_some_and(|turn| (turn - want).abs() < 1e-5);
-        // Upright, nearly upright or unknown: no direction.
-        assert_eq!(tilt_turn([0.0, 0.0]), None);
-        assert_eq!(tilt_turn([0.02, 0.01]), None);
-        assert_eq!(tilt_turn([f32::NAN, 0.5]), None);
-        // Leaning right, down the picture, left.
-        assert!(near(tilt_turn([0.5, 0.0]), 0.0));
-        assert!(near(tilt_turn([0.0, 0.3]), FRAC_PI_2));
-        assert!(near(tilt_turn([-0.04, 0.0]), PI));
-        // A mirror copy leans the mirrored way; a turned one turns with it.
-        let lean = |sample: Sample| sample.lean;
-        let sample = Sample {
-            at: [10.0, 0.0],
-            pressure: 1.0,
-            speed: 0.0,
-            tilt: 0.5,
-            lean: [0.5, 0.1],
+    fn tilt_vectors_become_dab_angles() {
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+        let angle_is = |lean: [f32; 2], want: f32| {
+            let got = tilt_turn(lean).expect("a usable tilt");
+            assert!((got - want).abs() < 1e-5, "{lean:?} gave {got}, not {want}");
+        };
+        for unusable in [[0.0, 0.0], [0.02, 0.01], [f32::NAN, 0.5], [0.4, f32::INFINITY]] {
+            assert_eq!(tilt_turn(unusable), None, "{unusable:?}");
+        }
+        angle_is([0.7, 0.0], 0.0);
+        angle_is([0.2, 0.2], FRAC_PI_4);
+        angle_is([0.0, 0.25], FRAC_PI_2);
+        angle_is([-0.05, 0.0], PI);
+
+        let original = Sample {
+            at: [30.0, 5.0],
+            pressure: 0.8,
+            speed: 0.2,
+            tilt: 0.4,
+            lean: [0.3, -0.2],
             width: 1.0,
             alpha: 1.0,
         };
-        let mirror: Copy2D = [-1.0, 0.0, 0.0, 1.0, 100.0, 0.0];
-        assert_eq!(lean(sample.through(&mirror)), [-0.5, 0.1]);
-        assert_eq!(sample.through(&mirror).at, [90.0, 0.0]);
-        let quarter: Copy2D = [0.0, -1.0, 1.0, 0.0, 0.0, 0.0];
-        assert_eq!(lean(sample.through(&quarter)), [-0.1, 0.5]);
-        // Saved and loaded; a tip saved before it loads with it off.
-        let tip = Tip {
+        // A vertical mirror at x = 50 flips x of both place and tilt.
+        let mirrored = original.through(&[-1.0, 0.0, 0.0, 1.0, 100.0, 0.0]);
+        assert_eq!(mirrored.at, [70.0, 5.0]);
+        assert_eq!(mirrored.lean, [-0.3, -0.2]);
+        assert_eq!(mirrored.pressure, original.pressure);
+        // A quarter turn with an offset: the offset moves the place only.
+        let turned = original.through(&[0.0, -1.0, 1.0, 0.0, 7.0, 0.0]);
+        assert_eq!(turned.at, [2.0, 30.0]);
+        assert_eq!(turned.lean, [0.2, 0.3]);
+
+        // The setting is saved, and older text without it reads as off.
+        let on = Tip {
             follow_tilt: true,
+            size: 33.0,
             ..Tip::default()
         };
-        assert!(Tip::from_text(&tip.to_text()).follow_tilt);
-        let old: String = tip
-            .to_text()
-            .lines()
-            .filter(|line| !line.contains("follow_tilt"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(!Tip::from_text(&old).follow_tilt);
+        let text = on.to_text();
+        assert!(Tip::from_text(&text).follow_tilt);
+        let pairs: Vec<&str> = text.split(';').collect();
+        let older: Vec<&str> = pairs
+            .iter()
+            .copied()
+            .filter(|pair| !pair.starts_with("follow_tilt="))
+            .collect();
+        assert_eq!(older.len() + 1, pairs.len(), "the key was written once");
+        let reread = Tip::from_text(&older.join(";"));
+        assert!(!reread.follow_tilt);
+        assert_eq!(reread.size, 33.0, "the rest still reads");
     }
 
     #[test]
     fn a_flat_tip_turns_with_the_pens_tilt() {
-        // A flat bar, dark on white, lying along x.
-        let mut pixels = [255_u8, 255, 255, 255].repeat(9 * 9);
-        for x in 0..9 {
-            pixels[((4 * 9 + x) * 4) as usize..][..3].copy_from_slice(&[0, 0, 0]);
+        // A one pixel black bar across the middle of a white 9 by 9 tip.
+        let mut rgba = Vec::with_capacity(9 * 9 * 4);
+        for row in 0..9 {
+            for _ in 0..9 {
+                let shade = if row == 4 { 0 } else { 255 };
+                rgba.extend_from_slice(&[shade, shade, shade, 255]);
+            }
         }
-        let id = register_shape(TipShape::from_rgba("Flat test", &pixels, 9, 9).unwrap());
-        let stamp = |follow_tilt: bool, lean: [f32; 2]| {
+        let bar = register_shape(TipShape::from_rgba("Tilt bar", &rgba, 9, 9).unwrap());
+        // One dab at the middle of a 40 by 40 layer; answers its alpha.
+        let dab = |follow_tilt: bool, lean: [f32; 2]| -> Vec<u8> {
             let tip = Tip {
                 size: 18.0,
-                shape: id,
+                shape: bar,
                 spacing: 2.0,
                 size_by: Dynamics::NONE,
                 follow_tilt,
                 ..Tip::default()
             };
-            let mut raster = RasterTile2D::new(40, 40, PixelFormat::Rgba8).unwrap();
-            let mut stroke = Stroke::new(EntityId::NIL, tip, [0.0, 0.0, 0.0], false);
+            let mut layer = RasterTile2D::new(40, 40, PixelFormat::Rgba8).unwrap();
+            let mut stroke = Stroke::new(EntityId::NIL, tip, [0.0; 3], false);
             stroke.set_lean(lean);
-            stroke.to(&mut raster, [20.0, 20.0], 1.0, None);
-            stroke.end(&mut raster, Finish::default(), None);
-            let bytes = raster.bytes().unwrap().to_vec();
-            move |x: u32, y: u32| bytes[((y * 40 + x) * 4 + 3) as usize]
+            stroke.to(&mut layer, [20.0, 20.0], 1.0, None);
+            stroke.end(&mut layer, Finish::default(), None);
+            layer.bytes().unwrap().iter().skip(3).step_by(4).copied().collect()
         };
-        // The pen leaning down the picture stands the bar up.
-        let turned = stamp(true, [0.0, 0.6]);
-        assert!(turned(20, 14) > 100 && turned(14, 20) < 30);
-        // Off, or upright, it lies as drawn.
-        for flat in [stamp(false, [0.0, 0.6]), stamp(true, [0.0, 0.0])] {
-            assert!(flat(14, 20) > 100 && flat(20, 14) < 30);
+        let at = |alpha: &[u8], x: usize, y: usize| alpha[y * 40 + x];
+        // Tilted toward +y, the horizontal bar stands upright.
+        let upright = dab(true, [0.0, 0.6]);
+        assert!(at(&upright, 20, 14) > 100, "reaches up");
+        assert!(at(&upright, 14, 20) < 30, "no longer reaches left");
+        // With the option off, or a vertical pen, it stays horizontal.
+        for lying in [dab(false, [0.0, 0.6]), dab(true, [0.0, 0.0])] {
+            assert!(at(&lying, 14, 20) > 100, "reaches left");
+            assert!(at(&lying, 20, 14) < 30, "does not reach up");
         }
     }
 
