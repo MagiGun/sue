@@ -138,6 +138,20 @@ fn paint_path(
     }
 }
 
+/// Paints a stroke through `points` on `layer` with the brush engine, as
+/// a pen pressing in and out along the way, recorded in the global
+/// history as `label`: for sample artwork made in code (the snapshots).
+pub fn paint_stroke(
+    cx: &mut AppletContext<'_>,
+    layer: EntityId,
+    tip: Tip,
+    rgb: [f32; 3],
+    points: &[[f32; 2]],
+    label: &str,
+) {
+    paint_path(cx, layer, tip, rgb, points, label);
+}
+
 /// Creates a sample illustration of `width` by `height` (a soft colored
 /// layer under an inked one), painted with the real brushes, every step
 /// undoable. Used by the snapshots and the self-check. Returns the picture.

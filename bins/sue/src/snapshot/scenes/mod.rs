@@ -50,6 +50,8 @@ mod paint_tools;
 mod paint_touch;
 mod paint_vector;
 mod paint_view;
+mod readme;
+mod readme_art;
 mod scanner;
 mod settings;
 mod shell;
@@ -140,6 +142,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.settle();
         p81_figures::figures(tour)?;
         return p82_figures::figures(tour);
+    }
+    // `SUE_SNAPSHOT_ONLY=readme` shoots the README's pictures alone, at
+    // 1920 by 1080, with the sample artwork made in code.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("readme") {
+        return readme::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=gallery` runs the pictures of the shared widgets
     // alone: their review sheets and dialogs in each built-in preset
