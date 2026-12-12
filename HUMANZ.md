@@ -2315,7 +2315,9 @@ the nearest pixel 1/1024 past the point seen (`NEAREST_NUDGE`, so round
 camera scales do not leave whole rows to rounding). A moving camera
 then sends words only (`gpu_camera_tests`; 20 layers of 4000 by 3000 on
 the RTX 5070 under Vulkan went from 1.5 s a frame to under 12 ms).
-Pages go up from mapped staging buffers of 32 MiB, sent as each fills,
+Pages go up from mapped staging buffers sent as each fills, the first
+of a frame 256 KiB and each next twice as big up to 32 MiB (a stroke's
+tile must not pay for making 32 MiB),
 whole 8-bit pages straight from the raster, and a picture's squares
 are looked at on every core. The program is made once per device and
 shared by every canvas on it (`gpu_canvas::Programs`), on a thread of
