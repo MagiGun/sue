@@ -389,7 +389,17 @@ impl Shell {
                     if !item.gone {
                         self.hub.walk.push(response.clone());
                     }
-                    if let Some(act) = Self::start_card_menu(ui, &response, item, theme) {
+                    // A gone file's card is disabled and takes no clicks, so
+                    // its right-click menu listens over the card's picture
+                    // (above the footer, which keeps its Remove button).
+                    let menu_on = if item.gone {
+                        let picture =
+                            Rect::from_min_max(card.min, pos2(card.max.x, card.max.y - footer));
+                        ui.interact(picture, response.id.with("gone-menu"), egui::Sense::click())
+                    } else {
+                        response.clone()
+                    };
+                    if let Some(act) = Self::start_card_menu(ui, &menu_on, item, theme) {
                         acts.push(act);
                     }
                     if out.action == Some(0)
