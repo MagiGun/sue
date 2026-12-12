@@ -164,44 +164,57 @@ fn shade(hue: f32, s: f32, v: f32) -> Color32 {
     opaque(rgb_of([hue, s, v]))
 }
 
-/// The hue ring. egui gives a mesh no antialiasing, so its two circular
-/// edges are drawn as four bands of vertices, the outermost and innermost
-/// fading to nothing: a one-point feather, laid inside the radius so
-/// nothing spills out of the wheel.
+/// Adds the quad `a b c d` (corners in order around it) as two triangles.
+fn add_quad(mesh: &mut Mesh, [a, b, c, d]: [u32; 4]) {
+    mesh.add_triangle(a, b, c);
+    mesh.add_triangle(a, c, d);
+}
+
+/// The hue ring. egui does not antialias meshes, so each round edge carries
+/// its own one point feather: the ring is four concentric loops of
+/// vertices, the innermost and outermost fully transparent. The feather
+/// stays between `inner - 1` and `outer`, so nothing lands outside the
+/// wheel's radius.
 fn ring_mesh(center: Pos2, inner: f32, outer: f32) -> Mesh {
-    let mut ring = Mesh::default();
-    let bands = [inner - 1.0, inner, outer - 1.0, outer];
-    let steps = (outer as usize).clamp(96, 360);
-    for step in 0..=steps {
-        let t = step as f32 / steps as f32;
-        let angle = t * std::f32::consts::TAU;
-        let direction = vec2(angle.cos(), angle.sin());
-        let color = shade(t * 360.0, 1.0, 1.0);
-        for (at, radius) in bands.iter().enumerate() {
-            let faded = at == 0 || at + 1 == bands.len();
-            ring.colored_vertex(
-                center + direction * *radius,
-                if faded { Color32::TRANSPARENT } else { color },
-            );
-        }
-        if step > 0 {
-            let back = bands.len() as u32;
-            let base = step as u32 * back;
-            for at in 0..back - 1 {
-                let low = base - back + at;
-                ring.add_triangle(low, low + 1, low + back);
-                ring.add_triangle(low + 1, low + back + 1, low + back);
-            }
+    // Each loop's radius and whether it carries the hue, hole outward.
+    let loops = [
+        (inner - 1.0, false),
+        (inner, true),
+        (outer - 1.0, true),
+        (outer, false),
+    ];
+    let per_spoke = loops.len() as u32;
+    // Finer for bigger wheels, between what looks round and what stays cheap.
+    let segments = (outer as u32).clamp(96, 360);
+    let mut mesh = Mesh::default();
+    for spoke in 0..=segments {
+        let turn = spoke as f32 / segments as f32;
+        let hue = shade(turn * 360.0, 1.0, 1.0);
+        let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
+        for (radius, opaque) in loops {
+            let color = if opaque { hue } else { Color32::TRANSPARENT };
+            mesh.colored_vertex(center + vec2(cos, sin) * radius, color);
         }
     }
-    ring
+    // Join every spoke to the next, one quad per pair of neighbouring loops.
+    for spoke in 0..segments {
+        let here = spoke * per_spoke;
+        let next = here + per_spoke;
+        for band in 0..per_spoke - 1 {
+            add_quad(
+                &mut mesh,
+                [here + band, here + band + 1, next + band + 1, next + band],
+            );
+        }
+    }
+    mesh
 }
 
 /// The saturation and value square at `hue`.
 fn square_mesh(square: Rect, hue: f32) -> Mesh {
     let mut mesh = Mesh::default();
-    // Two points to a cell: fewer and the grid, and the crease along each
-    // cell's diagonal, show up as a blocky pattern in the gradient.
+    // A cell about two points wide. Coarser cells let the grid show, the
+    // diagonal fold inside each one breaking the gradient into blocks.
     let cells = ((square.width() / 2.0).round() as usize).clamp(24, 96);
     for row in 0..=cells {
         for column in 0..=cells {
@@ -219,8 +232,7 @@ fn square_mesh(square: Rect, hue: f32) -> Mesh {
             if row > 0 && column > 0 {
                 let at = (row * (cells + 1) + column) as u32;
                 let up = at - (cells + 1) as u32;
-                mesh.add_triangle(up - 1, up, at);
-                mesh.add_triangle(up - 1, at, at - 1);
+                add_quad(&mut mesh, [up - 1, up, at, at - 1]);
             }
         }
     }
@@ -991,7 +1003,7 @@ mod tests {
     /// The square's corners reach almost to the ring: a press there sets
     /// saturation and value and leaves the hue alone.
     #[test]
-    fn picking_the_squares_corner_keeps_the_hue() {
+    fn a_press_at_the_squares_corner_leaves_the_hue() {
         let ctx = egui::Context::default();
         let mut rgba = [0, 128, 0, 255];
         // Just inside the top right corner (full saturation and value),
@@ -1005,7 +1017,7 @@ mod tests {
     /// Just past the triangle's hue corner, still inside the ring, takes
     /// the corner's color and leaves the hue alone.
     #[test]
-    fn picking_just_past_the_triangles_tip_keeps_the_hue() {
+    fn a_press_beyond_the_triangles_hue_corner_leaves_the_hue() {
         let ctx = egui::Context::default();
         set_wheel_shape(&ctx, WheelShape::Triangle);
         let center = pos2(100.0, 100.0);
@@ -1020,7 +1032,7 @@ mod tests {
     /// Picks inside the square never turn the hue, not by the fraction
     /// of a degree a color's bytes round it by.
     #[test]
-    fn dragging_inside_the_square_keeps_the_hue_bit_exact() {
+    fn presses_inside_the_square_leave_the_kept_hue_bit_for_bit() {
         let ctx = egui::Context::default();
         let mut rgba = [255, 0, 0, 255];
         // A hue no byte holds exactly: 37.3 degrees on the ring.
@@ -1035,7 +1047,7 @@ mod tests {
             pos2(120.0, 140.0),
             pos2(90.0, 90.0),
         ] {
-            wheel_frames(&ctx, &mut rgba, click_at(at));
+            let _ = wheel_frames(&ctx, &mut rgba, click_at(at));
             assert_eq!(kept_hue(&ctx).to_bits(), hue.to_bits(), "at {at:?}");
         }
     }
@@ -1136,70 +1148,66 @@ mod tests {
         }
     }
 
-    /// The wheel stays smooth at every size and in both shapes: the
-    /// ring's two circular edges and the triangle's sides are feathered,
-    /// because egui antialiases no mesh, and the inner mesh follows the
-    /// wheel so no grid shows in its gradient.
+    /// Every mesh among `shapes` in drawing order, nested shape lists
+    /// opened up.
+    fn meshes_in(shapes: &[egui::epaint::ClippedShape]) -> Vec<&Mesh> {
+        let mut found = Vec::new();
+        let mut pending: Vec<&Shape> = shapes.iter().rev().map(|clip| &clip.shape).collect();
+        while let Some(shape) = pending.pop() {
+            match shape {
+                Shape::Mesh(mesh) => found.push(mesh.as_ref()),
+                Shape::Vec(inner) => pending.extend(inner.iter().rev()),
+                _ => {}
+            }
+        }
+        found
+    }
+
+    /// Smooth at any size, in either shape. egui antialiases no mesh, so
+    /// the ring (drawn first) must bring transparent feather vertices of its
+    /// own, and so must the triangle (drawn next) for its sides. The inner
+    /// mesh grows with the wheel, so a bigger wheel shows no coarser grid.
     #[test]
-    fn the_wheel_stays_smooth_at_every_size() {
+    fn the_wheel_is_feathered_and_scales_its_meshes() {
         for shape in [WheelShape::Square, WheelShape::Triangle] {
             let ctx = egui::Context::default();
             set_wheel_shape(&ctx, shape);
-            let mut largest = Vec::new();
-            for side in [140.0_f32, 300.0] {
-                let mut rgba = [255, 0, 0, 255];
-                let mut faded = Vec::new();
-                let mut biggest = 0;
+            let mut sizes = [0_usize; 2];
+            for (slot, side) in [(0, 150.0_f32), (1, 320.0)] {
+                let mut rgba = [0, 0, 255, 255];
+                let room = Rect::from_min_max(Pos2::ZERO, pos2(side + 24.0, side + 24.0));
                 let raw = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(
-                        Pos2::ZERO,
-                        vec2(side + 20.0, side + 20.0),
-                    )),
-                    ..egui::RawInput::default()
+                    screen_rect: Some(room),
+                    ..Default::default()
                 };
                 let output = ctx.run_ui(raw, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     color_wheel(ui, Id::unique("test"), &mut rgba, side);
                 });
-                // The meshes can sit in a layer's shape list inside another.
-                fn look(shape: &Shape, faded: &mut Vec<usize>, biggest: &mut usize) {
-                    match shape {
-                        Shape::Mesh(mesh) => {
-                            faded.push(
-                                mesh.vertices
-                                    .iter()
-                                    .filter(|vertex| vertex.color.a() == 0)
-                                    .count(),
-                            );
-                            *biggest = (*biggest).max(mesh.vertices.len());
-                        }
-                        Shape::Vec(shapes) => {
-                            for shape in shapes {
-                                look(shape, faded, biggest);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                for clipped in &output.shapes {
-                    look(&clipped.shape, &mut faded, &mut biggest);
-                }
-                output.drop_without_applying_deltas();
-                assert!(
-                    faded.first().is_some_and(|count| *count > 0),
-                    "the ring has no feathered edge at {side} points across"
+                let meshes = meshes_in(&output.shapes);
+                let clear = |at: usize| {
+                    meshes.get(at).map_or(0, |mesh| {
+                        mesh.vertices.iter().filter(|v| v.color.a() == 0).count()
+                    })
+                };
+                assert_ne!(
+                    clear(0),
+                    0,
+                    "{shape:?} at {side}: the ring is not feathered"
                 );
                 if shape == WheelShape::Triangle {
-                    assert!(
-                        faded.get(1).is_some_and(|count| *count > 0),
-                        "the triangle has no feathered side at {side} points across"
-                    );
+                    assert_ne!(clear(1), 0, "{side}: the triangle is not feathered");
                 }
-                largest.push(biggest);
+                sizes[slot] = meshes
+                    .iter()
+                    .map(|mesh| mesh.vertices.len())
+                    .max()
+                    .unwrap_or(0);
+                output.drop_without_applying_deltas();
             }
             assert!(
-                largest[1] > largest[0],
-                "the meshes do not follow the wheel's size: {largest:?}"
+                sizes[0] < sizes[1],
+                "{shape:?}: meshes ignore the size {sizes:?}"
             );
         }
     }
