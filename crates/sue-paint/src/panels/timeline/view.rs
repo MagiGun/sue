@@ -1,7 +1,7 @@
 //! Where the Timeline palette looks: zoom, pan and scroll, and its
 //! scrollbars.
 
-use egui::{CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use egui::{CornerRadius, Rect, Sense, Ui, pos2};
 use sue_wm::Theme;
 use sue_wm::ui::Space;
 
