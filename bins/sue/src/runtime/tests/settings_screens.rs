@@ -8,10 +8,10 @@
 use super::*;
 
 /// A frame of `paint` with `events`, keeping what it drew: the texts as
-/// [`PaintDriver::step`] keeps them, and the rectangles outlined with no
-/// with the width of their line (filled or not: a field shows focus by
-/// its edge), and the circles drawn with a line.
-fn frame(paint: &mut PaintDriver, events: Vec<egui::Event>) -> Vec<(egui::Rect, f32)> {
+/// [`PaintDriver::step`] keeps them, and the rectangles outlined (filled
+/// or not: a field shows focus by its edge) and the circles drawn with a
+/// line, each with its line.
+fn frame(paint: &mut PaintDriver, events: Vec<egui::Event>) -> Vec<(egui::Rect, egui::Stroke)> {
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
         events,
@@ -29,13 +29,13 @@ fn frame(paint: &mut PaintDriver, events: Vec<egui::Event>) -> Vec<(egui::Rect, 
     for clipped in &output.shapes {
         let mut look = |shape: &egui::Shape| match shape {
             egui::Shape::Rect(rect) if rect.stroke.color.a() > 0 => {
-                outlines.push((rect.rect, rect.stroke.width));
+                outlines.push((rect.rect, rect.stroke));
             }
             egui::Shape::Circle(circle) if circle.stroke.color.a() > 0 => {
                 let side = egui::Vec2::splat(circle.radius * 2.0);
                 outlines.push((
                     egui::Rect::from_center_size(circle.center, side),
-                    circle.stroke.width,
+                    circle.stroke,
                 ));
             }
             _ => {}
@@ -50,7 +50,7 @@ fn frame(paint: &mut PaintDriver, events: Vec<egui::Event>) -> Vec<(egui::Rect, 
 }
 
 /// Frames until the focus ring has faded in; the outlines of the last.
-fn settle_ring(paint: &mut PaintDriver) -> Vec<(egui::Rect, f32)> {
+fn settle_ring(paint: &mut PaintDriver) -> Vec<(egui::Rect, egui::Stroke)> {
     let mut outlines = Vec::new();
     for _ in 0..20 {
         outlines = frame(paint, Vec::new());
@@ -80,6 +80,7 @@ fn open(paint: &mut PaintDriver, id: &str) {
 /// one that names nothing when the pointer rests on it.
 fn walk(paint: &mut PaintDriver, page: &str, most: usize) -> (usize, Vec<String>) {
     let window = paint.runtime.shell.window_rect().expect("Settings is open");
+    let focus = paint.runtime.shell.theme().focus_stroke();
     let mut faults = Vec::new();
     let mut seen = Vec::new();
     let mut before = settle_ring(paint);
@@ -97,17 +98,18 @@ fn walk(paint: &mut PaintDriver, page: &str, most: usize) -> (usize, Vec<String>
         if !window.contains(rect.center()) {
             break;
         }
-        // A ring: a strong outline on the control (around it, its edge,
-        // or around a part of it such as a slider's knob) that was not
-        // there before focus came.
-        let ring = outlines.iter().any(|(drawn, width)| {
-            *width >= 1.5
+        // A ring: the focus stroke (FOCUS_RING_WIDTH of `border_active`)
+        // outlining the control (its edge, or a part of it such as a
+        // slider's knob or a choice's mark) that was not there before
+        // focus came.
+        let ring = outlines.iter().any(|(drawn, stroke)| {
+            *stroke == focus
                 && rect.expand(6.0).contains_rect(*drawn)
                 && drawn.width() >= 6.0
                 && !before.iter().any(|(old, was)| {
                     (old.min - drawn.min).length() < 0.5
                         && (old.max - drawn.max).length() < 0.5
-                        && (was - width).abs() < 0.1
+                        && was == stroke
                 })
         });
         let inside: Vec<&str> = paint
@@ -121,10 +123,13 @@ fn walk(paint: &mut PaintDriver, page: &str, most: usize) -> (usize, Vec<String>
             faults.push(format!("{place} shows no focus ring"));
         }
         // The pointer rests on it: a tooltip names it, drawn outside it.
-        // One cut by the page's edge is scrolled into the middle first.
+        // One cut by the page's top or bottom edge is scrolled into the
+        // middle first, with the wheel over its own column (the sidebar
+        // sits by the window's side edge and is never cut: scrolling the
+        // page then would move what Tab reaches next out of sight).
         let mut rect = rect;
-        if !window.shrink(60.0).contains_rect(rect) {
-            let at = window.center();
+        if !window.shrink2(vec2(0.0, 60.0)).contains_rect(rect) {
+            let at = Pos2::new(rect.center().x, window.center().y);
             frame(paint, vec![egui::Event::PointerMoved(at)]);
             frame(
                 paint,
