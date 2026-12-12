@@ -359,6 +359,7 @@ fn shoot_overlays(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
     }
     tour.runtime.shell.close_window();
     tour.settle();
+    shoot_about(tour, prefix)?;
     // A notice: a file saved, with its button.
     tour.request(ShellRequest::Saved {
         path: tour.home.join("Harbour at Dusk.png"),
@@ -389,8 +390,21 @@ fn shoot_overlays(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The About Sue dialog over Sue START, then its license page.
+fn shoot_about(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
+    tour.request(ShellRequest::About);
+    pointer_away(tour);
+    tour.shoot(&format!("{prefix}-about"))?;
+    tour.runtime.shell.open_about_license();
+    tour.settle();
+    tour.shoot(&format!("{prefix}-about-license"))?;
+    tour.runtime.shell.close_about();
+    tour.settle();
+    Ok(())
+}
+
 /// `SUE_SNAPSHOT_ONLY=shell` (or `shell-<what>` for one part: `start`,
-/// `overlays`): Sue START with nothing, three and twelve on its list (one
+/// `overlays`, `about`): Sue START with nothing, three and twelve on its list (one
 /// file gone, one piece of work not saved), and over it the Sue menu, a
 /// card's menu, the command palette, every page of Settings, a notice
 /// and the quit question; at 1280 by 720 and 1920 by 1080 at 100 percent
@@ -399,6 +413,22 @@ pub(super) fn only(tour: &mut Tour<'_>, only: &str) -> Result<(), String> {
     let (size, scale) = (tour.camera.size, tour.camera.scale);
     let starts = only == "shell" || only == "shell-start";
     let overlays = only == "shell" || only == "shell-overlays";
+    // `shell-about`: the About Sue dialog alone, at 1920 by 1080 at 100
+    // percent, in Gray and Dark Gray.
+    if only == "shell-about" {
+        tour.camera.scale = 1.0;
+        tour.camera.size = [1920, 1080];
+        for preset in SHELL_PRESETS {
+            super::hub::wear(tour, preset)?;
+            to_the_hub(tour);
+            tour.settle();
+            shoot_about(tour, &format!("shell-1920x1080@100-{preset}"))?;
+        }
+        super::hub::wear(tour, "gray")?;
+        tour.camera.size = size;
+        tour.camera.scale = scale;
+        return Ok(());
+    }
     if starts {
         shoot_start(tour, "0")?;
     }
