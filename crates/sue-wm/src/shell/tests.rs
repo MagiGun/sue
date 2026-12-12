@@ -283,7 +283,7 @@ fn layouts_pad() -> Launchpad {
 }
 
 #[test]
-fn sue_start_has_only_four_items_in_the_sue_menu_and_the_workspace_more() {
+fn sue_start_has_only_five_items_in_the_sue_menu_and_the_workspace_more() {
     let launchpad = layouts_pad();
     let mut rig = Rig::new(&launchpad);
     let mut shell = start_shell(&rig);
@@ -294,6 +294,7 @@ fn sue_start_has_only_four_items_in_the_sue_menu_and_the_workspace_more() {
             "Command Palette",
             "Check for Updates",
             "Settings",
+            "About Sue",
             "Quit Sue"
         ]
     );
@@ -310,6 +311,7 @@ fn sue_start_has_only_four_items_in_the_sue_menu_and_the_workspace_more() {
         "Command Palette".to_owned(),
         "Check for Updates".to_owned(),
         "Settings".to_owned(),
+        "About Sue".to_owned(),
         "Quit Sue".to_owned()
     ]));
     rig.pick(&mut shell, &["Sue START"]);

@@ -44,7 +44,8 @@ impl Shell {
     }
 
     /// Builds the Sue menu for what is open. On Sue START it holds only
-    /// the command palette, Check for Updates, Settings and Quit. In the
+    /// the command palette, Check for Updates, Settings, About Sue and
+    /// Quit. In the
     /// workspace it starts with Sue START, then files and projects (in a
     /// tool: a studio has a File menu of its own), Send To for what the
     /// page works on and every submenu applets add to, and ends as on Sue
@@ -87,6 +88,7 @@ impl Shell {
             )
             .key(key(&[&keymap.open_settings])),
         );
+        items.push(sue_item(run, tr!("about-sue"), ShellRequest::About, false));
         // Phones and tablets leave Sue the way they leave any app.
         if self.form_factor() == FormFactor::Desktop {
             items.push(

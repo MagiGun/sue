@@ -66,6 +66,10 @@ impl Shell {
                 command("file.save_as"),
             ),
         ]);
+        entries.push((
+            entry(&tr!("about-sue"), String::new()),
+            request(ShellRequest::About),
+        ));
         // Phones and tablets leave Sue the way they leave any app.
         if self.form_factor() == sue_platform::FormFactor::Desktop {
             entries.push((
