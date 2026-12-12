@@ -238,7 +238,13 @@ impl MipMaker {
     fn usage() -> wgpu::TextureUsages {
         let shown_and_written =
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-        shown_and_written | wgpu::TextureUsages::RENDER_ATTACHMENT
+        let usage = shown_and_written | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        // The tests read the levels back.
+        if cfg!(test) {
+            usage | wgpu::TextureUsages::COPY_SRC
+        } else {
+            usage
+        }
     }
 
     /// Prepares the reductions of `texture`, top level first. Empty for a
@@ -276,24 +282,67 @@ impl MipMaker {
     /// The commands that refill every smaller level from the full size one,
     /// in order. `None` when there is nothing to refill.
     ///
-    /// The whole chain is rebuilt after each upload, even when a stroke
-    /// touched a corner of a huge canvas. Rebuilding only the texels a
-    /// change reaches is the next step if this ever shows up in a profile.
-    fn encode(&self, device: &wgpu::Device, steps: &[MipStep]) -> Option<wgpu::CommandBuffer> {
+    /// With `changed` (rectangles `[x0, y0, x1, y1]` of the full size
+    /// level), only the texels of each level those rectangles reach are
+    /// drawn again: a stroke in a corner of a huge canvas refills a few
+    /// texels a level, not the whole chain. Every texel drawn is the same
+    /// mean of the same four texels as in a full refill, so the levels end
+    /// up exactly as a full refill would leave them. Without `changed`,
+    /// every texel of every level is drawn.
+    fn encode(
+        &self,
+        device: &wgpu::Device,
+        steps: &[MipStep],
+        size: [u32; 2],
+        changed: Option<&[[u32; 4]]>,
+    ) -> Option<wgpu::CommandBuffer> {
         if steps.is_empty() {
+            return None;
+        }
+        let mut reach: Option<Vec<[u32; 4]>> = changed.map(|rects| {
+            rects
+                .iter()
+                .map(|&[x0, y0, x1, y1]| [x0, y0, x1.min(size[0]), y1.min(size[1])])
+                .filter(|[x0, y0, x1, y1]| x0 < x1 && y0 < y1)
+                .collect()
+        });
+        if reach.as_ref().is_some_and(Vec::is_empty) {
             return None;
         }
         let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("sue-halve"),
         });
+        let mut above = size;
         for step in steps {
+            let level = [(above[0] / 2).max(1), (above[1] / 2).max(1)];
+            // A texel of this level is the mean of texels 2t and 2t + 1 of
+            // the level above (the last one clamped to its edge), so a
+            // changed texel s above changes texel s / 2 here.
+            if let Some(rects) = reach.as_mut() {
+                for rect in rects.iter_mut() {
+                    let [x0, y0, x1, y1] = *rect;
+                    *rect = [
+                        (x0 / 2).min(level[0] - 1),
+                        (y0 / 2).min(level[1] - 1),
+                        ((x1 - 1) / 2 + 1).min(level[0]),
+                        ((y1 - 1) / 2 + 1).min(level[1]),
+                    ];
+                }
+                gather_rects(rects);
+            }
+            let load = if reach.is_some() {
+                // Only the reached texels are drawn; the rest stay.
+                wgpu::LoadOp::Load
+            } else {
+                // Every texel is drawn over, so what was there does not matter.
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+            };
             let target = wgpu::RenderPassColorAttachment {
                 view: &step.write,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    // Every texel is drawn over, so what was there does not matter.
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    load,
                     store: wgpu::StoreOp::Store,
                 },
             };
@@ -304,9 +353,44 @@ impl MipMaker {
             });
             pass.set_pipeline(&self.halve);
             pass.set_bind_group(0, Some(&step.read), &[]);
-            pass.draw(0..3, 0..1);
+            match &reach {
+                Some(rects) => {
+                    for &[x0, y0, x1, y1] in rects {
+                        pass.set_scissor_rect(x0, y0, x1 - x0, y1 - y0);
+                        pass.draw(0..3, 0..1);
+                    }
+                }
+                None => pass.draw(0..3, 0..1),
+            }
+            drop(pass);
+            above = level;
         }
         Some(commands.finish())
+    }
+}
+
+/// Draws fewer, larger rectangles where that costs little: many small
+/// rectangles close together (a stroke's tiles, which shrink to a few
+/// texels on the smaller levels) become the one rectangle around them
+/// when it covers at most twice their area, and the same rectangle twice
+/// is drawn once. Each draw has a cost of its own on a GPU, and drawing
+/// a texel twice gives the same texel.
+fn gather_rects(rects: &mut Vec<[u32; 4]>) {
+    rects.sort_unstable();
+    rects.dedup();
+    if rects.len() < 2 {
+        return;
+    }
+    let area = |[x0, y0, x1, y1]: [u32; 4]| u64::from(x1 - x0) * u64::from(y1 - y0);
+    let around = rects
+        .iter()
+        .skip(1)
+        .fold(rects[0], |[a, b, c, d], &[x0, y0, x1, y1]| {
+            [a.min(x0), b.min(y0), c.max(x1), d.max(y1)]
+        });
+    let covered: u64 = rects.iter().map(|&rect| area(rect)).sum();
+    if area(around) <= covered * 2 {
+        *rects = vec![around];
     }
 }
 
@@ -653,6 +737,7 @@ impl TextureUpload for EguiPainter {
             return self.texture(key, version, size, channels, pixels, nearest);
         };
         let image = self.images.get_mut(&key)?;
+        let changed_rects = rects.clone();
         for [x0, y0, x1, y1] in rects {
             let (x1, y1) = (x1.min(width), y1.min(height));
             if x0 >= x1 || y0 >= y1 {
@@ -679,9 +764,12 @@ impl TextureUpload for EguiPainter {
                 },
             );
         }
-        // The full size level just changed under the smaller ones.
-        self.queue
-            .submit(self.mips.encode(&self.device, &image.mips));
+        // The full size level just changed under the smaller ones: what
+        // the rectangles reach of them is drawn again.
+        self.queue.submit(
+            self.mips
+                .encode(&self.device, &image.mips, size, Some(&changed_rects)),
+        );
         image.version = version;
         image.used = true;
         Some(image.id)
@@ -769,8 +857,10 @@ impl TextureUpload for EguiPainter {
             extent,
         );
         // Derive the smaller levels from the pixels just written.
-        self.queue
-            .submit(self.mips.encode(&self.device, &image.mips));
+        self.queue.submit(
+            self.mips
+                .encode(&self.device, &image.mips, upload_size, None),
+        );
         image.version = version;
         image.used = true;
         Some(image.id)
@@ -943,6 +1033,115 @@ mod tests {
                     "pixel {at} reads {channel}, not near {expected}: sampled, not averaged"
                 );
             }
+        }
+    }
+
+    /// Reads every mip level of the texture of image `key` back, top first.
+    fn read_levels(painter: &EguiPainter, key: u64) -> Vec<Vec<u8>> {
+        let image = &painter.images[&key];
+        let texture = &image.texture;
+        let mut levels = Vec::new();
+        for level in 0..texture.mip_level_count() {
+            let width = (image.size[0] >> level).max(1);
+            let height = (image.size[1] >> level).max(1);
+            let unpadded = width * 4;
+            let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+                * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+            let buffer = painter.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sue-test-levels"),
+                size: u64::from(padded * height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = painter
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: level,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded),
+                        rows_per_image: Some(height),
+                    },
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            painter.queue.submit([encoder.finish()]);
+            buffer.map_async(wgpu::MapMode::Read, .., |_| {});
+            painter
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("the GPU finishes");
+            let mapped = buffer.get_mapped_range(..).expect("mapped");
+            let mut bytes = Vec::with_capacity((unpadded * height) as usize);
+            for row in mapped.chunks(padded as usize) {
+                bytes.extend_from_slice(&row[..unpadded as usize]);
+            }
+            drop(mapped);
+            buffer.unmap();
+            levels.push(bytes);
+        }
+        levels
+    }
+
+    /// Changing a few rectangles of a picture refills only what they
+    /// reach of the smaller levels, and leaves every level exactly as
+    /// uploading the changed picture whole does, odd sizes included.
+    #[test]
+    fn a_partial_upload_leaves_the_levels_a_whole_one_does() {
+        let Ok(gpu) = crate::gpu::GpuContext::headless() else {
+            println!("skipped: no GPU adapter to test on");
+            return;
+        };
+        let mut painter = EguiPainter::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let size = [301_u32, 203];
+        let count = (size[0] * size[1]) as usize;
+        let before: Vec<u8> = (0..count * 4)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 7) as u8)
+            .collect();
+        let rects = [
+            [10_u32, 10, 50, 40],
+            [250, 150, 301, 203],
+            [123, 77, 124, 78],
+            [300, 0, 301, 1],
+        ];
+        let mut after = before.clone();
+        for [x0, y0, x1, y1] in rects {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = ((y * size[0] + x) * 4) as usize;
+                    after[at..at + 4].copy_from_slice(&[
+                        255,
+                        (x % 256) as u8,
+                        (y % 256) as u8,
+                        128,
+                    ]);
+                }
+            }
+        }
+        TextureUpload::texture(&mut painter, 1, 1, size, 4, &before, false).expect("uploaded");
+        TextureUpload::texture_changed(&mut painter, 1, 2, size, 4, &after, false, &|since| {
+            assert_eq!(since, 1);
+            Some(rects.to_vec())
+        })
+        .expect("uploaded again");
+        TextureUpload::texture(&mut painter, 2, 1, size, 4, &after, false).expect("uploaded");
+        let partial = read_levels(&painter, 1);
+        let whole = read_levels(&painter, 2);
+        assert_eq!(partial.len(), level_count(size) as usize);
+        for (level, (got, want)) in partial.iter().zip(&whole).enumerate() {
+            assert!(got == want, "level {level} differs");
         }
     }
 }
