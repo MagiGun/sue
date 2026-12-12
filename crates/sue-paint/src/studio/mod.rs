@@ -758,6 +758,9 @@ pub struct SuePaint {
     /// it that preview drew, so the next one writes only there and where
     /// it draws (`None` once the drag ends, or before its first preview).
     pub(crate) quick_shown: Option<(EntityId, [u32; 4])>,
+    /// The 3D layer a drag shows drawn on the GPU in place of its pixels
+    /// (`None` once the drag ends).
+    pub(crate) gpu_preview: Option<EntityId>,
     /// A 3D drag was taken back (Esc) while its control in Tool Property
     /// is still held: the control changes nothing until it is let go.
     pub(crate) three_held_back: bool,
@@ -1130,6 +1133,7 @@ impl Default for SuePaint {
             pending_body: None,
             three_draft: None,
             quick_shown: None,
+            gpu_preview: None,
             three_held_back: false,
             pending_place: None,
             pending_shape: None,

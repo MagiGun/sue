@@ -25,6 +25,7 @@ mod p82_figures;
 mod p82_layers;
 mod p83_figures;
 mod p9_figure_drag;
+mod p9_figure_drag_gpu;
 mod p9_issue13;
 mod paint_3d;
 mod paint_anim;
@@ -331,6 +332,8 @@ pub(crate) struct PaintDriver {
     pub(crate) root: PathBuf,
     /// What the last frame drew: every piece of text and its rect.
     pub(crate) texts: Vec<(String, egui::Rect)>,
+    /// The host's textures and GPU each frame (none: no GPU).
+    pub(crate) textures: Option<Box<dyn sue_platform::TextureUpload>>,
 }
 
 impl PaintDriver {
@@ -360,6 +363,7 @@ impl PaintDriver {
             now,
             root,
             texts: Vec::new(),
+            textures: None,
         };
         driver.step(vec![key(egui::Key::N, egui::Modifiers::COMMAND)]);
         driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
@@ -374,9 +378,11 @@ impl PaintDriver {
         self.now += Duration::from_millis(16);
         let runtime = &mut self.runtime;
         let now = self.now;
-        let output = self
-            .ctx
-            .run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
+        let textures: &mut dyn sue_platform::TextureUpload = match self.textures.as_mut() {
+            Some(textures) => textures.as_mut(),
+            None => &mut NoTextures,
+        };
+        let output = self.ctx.run_ui(raw, |ui| runtime.ui(ui, textures, now));
         let found = text_rects(&output);
         output.drop_without_applying_deltas();
         self.texts.clone_from(&found);

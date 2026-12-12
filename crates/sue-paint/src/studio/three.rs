@@ -381,6 +381,9 @@ impl SuePaint {
         view: &crate::three::View3D,
         size: [u32; 2],
     ) {
+        if self.show_on_gpu(cx, layer, view, size) {
+            return;
+        }
         let quick = crate::three::Quick::view(view, size);
         let Some(drawn) = crate::three::buffers_of(&cx.world.arena, layer, &quick, size)
             .and_then(|buffers| crate::three::Quick::draw(&buffers, &quick, size))
@@ -401,6 +404,47 @@ impl SuePaint {
         if let (Some(changed), Some(doc)) = (changed, self.doc_mut()) {
             doc.compositor
                 .refresh_rects(&cx.world.arena, &[changed], Some(layer));
+        }
+    }
+
+    /// Shows 3D layer `layer` as `view` sees it drawn on the GPU at the
+    /// canvas's full size, in place of its pixels (which stay as they
+    /// are), when the GPU shows the picture; `true` when the last frame
+    /// already showed it so, and the quick drawing is not needed. Until
+    /// then (the GPU's program being made, the first frame of a drag) the
+    /// quick drawing goes on as well.
+    fn show_on_gpu(
+        &mut self,
+        cx: &AppletContext<'_>,
+        layer: EntityId,
+        view: &crate::three::View3D,
+        size: [u32; 2],
+    ) -> bool {
+        let Some(key) = self.doc().map(|doc| doc.gpu_key) else {
+            return false;
+        };
+        if !self.gpu.shows_key(key) {
+            return false;
+        }
+        let arena = &cx.world.arena;
+        let Some(model) =
+            crate::three::model_of(arena, layer).and_then(|model| arena.get_by_id(model).ok())
+        else {
+            return false;
+        };
+        let place = crate::three::Placement::of(model);
+        let Some(mesh) = crate::three::gpu::layer_mesh(layer, model, view, size, &place) else {
+            return false;
+        };
+        self.gpu_preview = Some(layer);
+        self.gpu.preview(key, std::sync::Arc::new(mesh))
+    }
+
+    /// Ends the GPU's preview of a drag: every layer shows its own
+    /// pixels again from the next frame on.
+    fn end_gpu_preview(&mut self) {
+        if self.gpu_preview.take().is_some() {
+            self.gpu.end_previews();
         }
     }
 
@@ -485,6 +529,7 @@ impl SuePaint {
         stood: Option<[Option<f32>; 3]>,
     ) {
         self.quick_shown = None;
+        self.end_gpu_preview();
         let Some(model) = crate::figure::of_layer(&cx.world.arena, layer) else {
             return;
         };
@@ -557,6 +602,7 @@ impl SuePaint {
         before: &[u8],
     ) {
         self.quick_shown = None;
+        self.end_gpu_preview();
         let Some(draft) = self.three_draft.take().filter(|draft| draft.layer == layer) else {
             self.finish_view3d_plain(cx, layer, base, before);
             return;
@@ -752,6 +798,7 @@ impl SuePaint {
             return;
         }
         self.quick_shown = None;
+        self.end_gpu_preview();
         // A control of Tool Property still held changes nothing more
         // until it is let go.
         self.three_held_back = self.view3d_before.is_some() || self.pose_before.is_some();

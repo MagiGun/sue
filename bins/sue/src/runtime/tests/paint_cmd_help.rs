@@ -116,6 +116,7 @@ fn the_guide_and_the_update_notes_open_without_a_canvas() {
         now,
         root,
         texts: Vec::new(),
+        textures: None,
     };
     let before = paint.settle(30);
     assert!(!drawn(&before, "Sue Paint Guide"), "{before:?}");

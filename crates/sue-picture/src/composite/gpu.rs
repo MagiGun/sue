@@ -1989,7 +1989,7 @@ impl GpuCompositor {
                         .id
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
                     let own = self
-                        .preview_word(layer.id, tile, stamps)
+                        .preview_word(layer.id, *offset, tile, stamps)
                         .unwrap_or_else(|| self.word(slot, *offset, tile, stamps));
                     match layer.live.as_ref().and_then(|live| live.brush_view()) {
                         Some(view) => {

@@ -1,6 +1,6 @@
 //! A layer shown from triangles drawn on the GPU (a 3D layer while
 //! something on it is dragged), in place of its own pixels: drawn into
-//! pages in the canvas's own squares, which the composite program reads
+//! pages in the layer's own squares, which the composite program reads
 //! as it reads any layer's, with nothing read back. The layer's own
 //! raster is not touched.
 
@@ -22,7 +22,7 @@ pub struct LayerMesh {
     /// Its mesh program's number and text (after
     /// [`sue_platform::MESH_PRELUDE`]).
     pub program: (u64, &'static str),
-    /// The canvas pixels drawn, `[x0, y0, x1, y1]`; the layer shows
+    /// The layer's pixels drawn, `[x0, y0, x1, y1]`; the layer shows
     /// nothing outside them.
     pub rect: [u32; 4],
     /// Floats a vertex takes, a multiple of 4.
@@ -121,12 +121,9 @@ impl GpuCompositor {
         if !gpu.mesh_ready(key, source, mesh.stride)? {
             return Ok(());
         }
-        let [x0, y0, x1, y1] = [
-            mesh.rect[0].min(size[0]),
-            mesh.rect[1].min(size[1]),
-            mesh.rect[2].min(size[0]),
-            mesh.rect[3].min(size[1]),
-        ];
+        // In the layer's own pixels (a 3D layer is the canvas's size).
+        let _ = size;
+        let [x0, y0, x1, y1] = mesh.rect;
         // The squares it covers, each with a page; the rest given back.
         let mut wanted = Vec::new();
         if x1 > x0 && y1 > y0 {
@@ -198,11 +195,12 @@ impl GpuCompositor {
     }
 
     /// The word reading the preview over the canvas tile at `tile` in
-    /// place of layer `layer`'s own, `Some(None)` where it is empty;
-    /// `None` when the layer shows no preview.
+    /// place of layer `layer`'s own (placed at `offset`), `Some(None)`
+    /// where it is empty; `None` when the layer shows no preview.
     pub(super) fn preview_word(
         &self,
         layer: Option<EntityId>,
+        offset: [i64; 2],
         tile: [i64; 2],
         stamps: &Cell<u64>,
     ) -> Option<Option<[u32; 4]>> {
@@ -213,7 +211,7 @@ impl GpuCompositor {
         self.preview.shown.set(true);
         let pages = &self.preview.pages;
         Some(
-            paged_word([0, 0], tile, |x, y| {
+            paged_word(offset, tile, |x, y| {
                 if x < 0 || y < 0 {
                     return (super::NO_PAGE, 0);
                 }
