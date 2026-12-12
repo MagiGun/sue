@@ -1764,13 +1764,18 @@ impl SuePaint {
     ) -> bool {
         use crate::composite::gpu::{GpuCompositor, LayerFilter};
         let key = self.doc().map(|doc| doc.gpu_key);
+        let shown = key.is_some_and(|key| self.gpu.shows_key(key));
+        if !shown {
+            // A GPU shown again (perhaps a new one) gets ready again.
+            dialog.gpu_ready = false;
+        }
         let usable = dialog.preview
+            && shown
             && GpuCompositor::previews_filter_on(
                 &dialog.filter,
                 dialog.size,
                 dialog.selection.is_some(),
-            )
-            && key.is_some_and(|key| self.gpu.shows_key(key));
+            );
         let Some(key) = key.filter(|_| usable) else {
             if dialog.on_gpu.take().is_some() {
                 self.gpu.end_filter_previews();

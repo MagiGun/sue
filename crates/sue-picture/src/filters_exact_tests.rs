@@ -283,6 +283,111 @@ fn old_apply(
                 (x + dx / d * push, y + dy / d * push)
             });
         }
+        Filter::Aberration { shift } => {
+            let source = pixels.to_vec();
+            let reach = cx.hypot(cy).max(1.0);
+            for y in 0..height {
+                for x in 0..width {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let (dx, dy) = ((px - cx) / reach, (py - cy) / reach);
+                    let at = ((y * width + x) * 4) as usize;
+                    let red = crate::warp::sample(
+                        &source,
+                        width,
+                        height,
+                        px + dx * shift,
+                        py + dy * shift,
+                    );
+                    let blue = crate::warp::sample(
+                        &source,
+                        width,
+                        height,
+                        px - dx * shift,
+                        py - dy * shift,
+                    );
+                    pixels[at] = red[0];
+                    pixels[at + 2] = blue[2];
+                }
+            }
+        }
+        Filter::JpegNoise { strength } => {
+            let strength = strength.clamp(0.0, 1.0);
+            let source = pixels.to_vec();
+            let limit = 8.0 + 40.0 * strength;
+            let (w, h) = (i64::from(width), i64::from(height));
+            for y in 0..h {
+                for x in 0..w {
+                    let at = ((y * w + x) * 4) as usize;
+                    let mut total = [0.0_f32; 3];
+                    let mut weight = 0.0;
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            let (nx, ny) = (x + dx, y + dy);
+                            if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                                continue;
+                            }
+                            let near = ((ny * w + nx) * 4) as usize;
+                            let distance = (0..3)
+                                .map(|channel| {
+                                    (f32::from(source[near + channel])
+                                        - f32::from(source[at + channel]))
+                                    .abs()
+                                })
+                                .fold(0.0, f32::max);
+                            if distance <= limit {
+                                let k = 1.0 - distance / (limit + 1.0);
+                                for channel in 0..3 {
+                                    total[channel] += f32::from(source[near + channel]) * k;
+                                }
+                                weight += k;
+                            }
+                        }
+                    }
+                    for channel in 0..3 {
+                        let smooth = total[channel] / weight.max(1e-3);
+                        let was = f32::from(source[at + channel]);
+                        pixels[at + channel] = (was + (smooth - was) * strength).round() as u8;
+                    }
+                }
+            }
+        }
+        Filter::Crystallize { size } => {
+            let size = size.max(2);
+            let (columns, rows) = (width.div_ceil(size), height.div_ceil(size));
+            let hash = |x: u32, y: u32, salt: u32| {
+                let mut h = x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b) ^ salt;
+                h ^= h >> 15;
+                h = h.wrapping_mul(0x2c1b_3c6d);
+                h ^= h >> 12;
+                (h % 1000) as f32 / 1000.0
+            };
+            let point = |column: u32, row: u32| {
+                (
+                    ((column as f32 + hash(column, row, 1)) * size as f32).min(width as f32 - 1.0),
+                    ((row as f32 + hash(column, row, 2)) * size as f32).min(height as f32 - 1.0),
+                )
+            };
+            let source = pixels.to_vec();
+            for y in 0..height {
+                for x in 0..width {
+                    let (column, row) = (x / size, y / size);
+                    let mut best = (f32::MAX, (x as f32, y as f32));
+                    for nr in row.saturating_sub(1)..(row + 2).min(rows) {
+                        for nc in column.saturating_sub(1)..(column + 2).min(columns) {
+                            let (px, py) = point(nc, nr);
+                            let d = (px - x as f32).powi(2) + (py - y as f32).powi(2);
+                            if d < best.0 {
+                                best = (d, (px, py));
+                            }
+                        }
+                    }
+                    let (px, py) = (best.1.0 as u32, best.1.1 as u32);
+                    let from = ((py * width + px) * 4) as usize;
+                    let to = ((y * width + x) * 4) as usize;
+                    pixels[to..to + 4].copy_from_slice(&source[from..from + 4]);
+                }
+            }
+        }
         _ => {
             for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 *pixel = filter.point(*pixel, index as u32 % width, index as u32 / width);
@@ -340,6 +445,9 @@ fn the_faster_filters_give_the_very_same_bytes() {
         Filter::GaussianBlur { radius: 6.0 },
         Filter::Sharpen { amount: 1.5 },
         Filter::Noise { amount: 0.4 },
+        Filter::Aberration { shift: 7.0 },
+        Filter::JpegNoise { strength: 0.6 },
+        Filter::Crystallize { size: 13 },
         Filter::HueSaturation {
             hue: 30.0,
             saturation: 0.2,

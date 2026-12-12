@@ -10,7 +10,8 @@
 //!
 //! `SUE_FRAMES_CASES` keeps the cases whose name holds the text
 //! (`stroke`, `layer`, `view`, `3d`, `filter`, `transform`),
-//! `SUE_FRAMES_LAYERS` the layer counts (`1,20,20fx,100` by default;
+//! `SUE_FRAMES_FILTERS` the filters of the filter case whose name holds
+//! the text, `SUE_FRAMES_LAYERS` the layer counts (`1,20,20fx,100` by default;
 //! `fx` adds tones, a gradient layer and a hue correction),
 //! `SUE_GPU` picks the GPU the uploads go to (`discrete` by default, or
 //! `integrated`, or `none`) and `WGPU_BACKEND` its API (`dx12`,
@@ -1012,6 +1013,58 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
                 distance: 30.0,
             }),
         ),
+        (
+            "motion blur 200",
+            Box::new(|t| Filter::MotionBlur {
+                angle: 10.0 * t,
+                distance: 200.0,
+            }),
+        ),
+        (
+            "radial blur 20",
+            Box::new(|t| Filter::RadialBlur {
+                angle: 20.0 + t,
+                center: [0.5, 0.5],
+            }),
+        ),
+        (
+            "zoom blur",
+            Box::new(|t| Filter::ZoomBlur {
+                amount: 0.3 + 0.05 * t,
+                center: [0.5, 0.5],
+            }),
+        ),
+        (
+            "lens blur 20",
+            Box::new(|t| Filter::LensBlur {
+                radius: 20 + t as u32,
+            }),
+        ),
+        (
+            "mosaic 16",
+            Box::new(|t| Filter::Mosaic {
+                size: 16 + t as u32,
+            }),
+        ),
+        (
+            "noise",
+            Box::new(|t| Filter::Noise {
+                amount: 0.2 + 0.05 * t,
+            }),
+        ),
+        (
+            "twirl",
+            Box::new(|t| Filter::Twirl {
+                angle: 90.0 + 10.0 * t,
+            }),
+        ),
+        (
+            "wave",
+            Box::new(|t| Filter::Wave {
+                amplitude: 10.0 + t,
+                wavelength: 80.0,
+            }),
+        ),
     ];
     let restore = |scene: &mut Scene| {
         doc::raster_mut(&mut scene.arena, layer)
@@ -1019,7 +1072,11 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
             .expect("pixels")
             .copy_from_slice(&original);
     };
+    let only = std::env::var("SUE_FRAMES_FILTERS").unwrap_or_default();
     for (name, filter_at) in &filters {
+        if !name.contains(only.as_str()) {
+            continue;
+        }
         // Before: everything on the interface thread.
         let (mut cpu, _) = compositor(scene, gpu);
         let (mut on_gpu, _) = gpu_path(scene, gpu);
@@ -1049,7 +1106,7 @@ fn filter_case(scene: &mut Scene, gpu: &mut Option<Gpu>) {
         // draws the preview itself.
         let (mut cpu, _) = compositor(scene, gpu);
         let (mut on_gpu, _) = gpu_path(scene, gpu);
-        let gpu_shows = GpuCompositor::previews_filter(&filter_at(0.0));
+        let gpu_shows = GpuCompositor::previews_filter_on(&filter_at(0.0), scene.size, false);
         let mut frames = Vec::new();
         let (mut part_ms, mut whole_ms) = (Vec::new(), Vec::new());
         for frame in 0..4 {

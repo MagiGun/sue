@@ -505,10 +505,14 @@ impl Filter {
             Self::Sharpen { amount } => {
                 let mut soft = pixels.to_vec();
                 blur(&mut soft, width, height, 1.0);
-                for (pixel, soft) in pixels.iter_mut().zip(&soft) {
-                    let value = f32::from(*pixel) + (f32::from(*pixel) - f32::from(*soft)) * amount;
-                    *pixel = value.round().clamp(0.0, 255.0) as u8;
-                }
+                let stride = width as usize * 4;
+                by_rows(pixels, stride, |y, row| {
+                    for (pixel, soft) in row.iter_mut().zip(&soft[y * stride..][..stride]) {
+                        let value =
+                            f32::from(*pixel) + (f32::from(*pixel) - f32::from(*soft)) * amount;
+                        *pixel = value.round().clamp(0.0, 255.0) as u8;
+                    }
+                });
             }
             Self::Mosaic { size } => mosaic(pixels, width, height, size.max(1)),
             Self::LineExtraction {
@@ -810,31 +814,22 @@ impl Filter {
             }
             Self::Aberration { shift } => {
                 let source = pixels.to_vec();
+                let sampler = Sampler {
+                    source: &source,
+                    width,
+                    height,
+                };
                 let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
                 let reach = cx.hypot(cy).max(1.0);
-                for y in 0..height {
-                    for x in 0..width {
-                        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                by_rows(pixels, width as usize * 4, |y, row| {
+                    let py = y as f32 + 0.5;
+                    for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let px = x as f32 + 0.5;
                         let (dx, dy) = ((px - cx) / reach, (py - cy) / reach);
-                        let at = ((y * width + x) * 4) as usize;
-                        let red = crate::warp::sample(
-                            &source,
-                            width,
-                            height,
-                            px + dx * shift,
-                            py + dy * shift,
-                        );
-                        let blue = crate::warp::sample(
-                            &source,
-                            width,
-                            height,
-                            px - dx * shift,
-                            py - dy * shift,
-                        );
-                        pixels[at] = red[0];
-                        pixels[at + 2] = blue[2];
+                        pixel[0] = sampler.at(px + dx * shift, py + dy * shift)[0];
+                        pixel[2] = sampler.at(px - dx * shift, py - dy * shift)[2];
                     }
-                }
+                });
             }
             Self::Retro { amount } => {
                 let a = amount.clamp(0.0, 1.0);
@@ -911,17 +906,21 @@ impl Filter {
                 let mut soft = pixels.to_vec();
                 blur(&mut soft, width, height, radius.max(0.5));
                 let limit = threshold.clamp(0.0, 1.0) * 255.0;
-                for (index, (pixel, soft)) in pixels.iter_mut().zip(&soft).enumerate() {
-                    if index % 4 == 3 {
-                        continue;
+                let stride = width as usize * 4;
+                by_rows(pixels, stride, |y, row| {
+                    let soft = &soft[y * stride..][..stride];
+                    for (index, (pixel, soft)) in row.iter_mut().zip(soft).enumerate() {
+                        if index % 4 == 3 {
+                            continue;
+                        }
+                        let difference = f32::from(*pixel) - f32::from(*soft);
+                        if difference.abs() >= limit {
+                            *pixel = (f32::from(*pixel) + difference * amount)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                        }
                     }
-                    let difference = f32::from(*pixel) - f32::from(*soft);
-                    if difference.abs() >= limit {
-                        *pixel = (f32::from(*pixel) + difference * amount)
-                            .round()
-                            .clamp(0.0, 255.0) as u8;
-                    }
-                }
+                });
             }
             Self::ToneCurve {
                 rgb,
@@ -1395,23 +1394,37 @@ impl Sampler<'_> {
         let mut alpha = 0.0_f32;
         let (bx, by) = (x0 as i64, y0 as i64);
         let (w, h) = (i64::from(self.width), i64::from(self.height));
-        for (dx, dy, weight) in [
+        let corners = [
             (0, 0, (1.0 - fx) * (1.0 - fy)),
             (1, 0, fx * (1.0 - fy)),
             (0, 1, (1.0 - fx) * fy),
             (1, 1, fx * fy),
-        ] {
-            let (px, py) = (bx + dx, by + dy);
-            if weight <= 0.0 || px < 0 || py < 0 || px >= w || py >= h {
-                continue;
-            }
-            let index = ((py * w + px) * 4) as usize;
+        ];
+        let mut add = |index: usize, weight: f32| {
             let pixel = &self.source[index..index + 4];
             let a = fraction[usize::from(pixel[3])] * weight;
             sum[0] += f32::from(pixel[0]) * a;
             sum[1] += f32::from(pixel[1]) * a;
             sum[2] += f32::from(pixel[2]) * a;
             alpha += a;
+        };
+        if bx >= 0 && by >= 0 && bx < w - 1 && by < h - 1 {
+            // All four inside: a corner of no weight adds nothing (its
+            // share is +0), so none need skipping.
+            let row = (w * 4) as usize;
+            let index = ((by * w + bx) * 4) as usize;
+            add(index, corners[0].2);
+            add(index + 4, corners[1].2);
+            add(index + row, corners[2].2);
+            add(index + row + 4, corners[3].2);
+        } else {
+            for (dx, dy, weight) in corners {
+                let (px, py) = (bx + dx, by + dy);
+                if weight <= 0.0 || px < 0 || py < 0 || px >= w || py >= h {
+                    continue;
+                }
+                add(((py * w + px) * 4) as usize, weight);
+            }
         }
         if alpha <= 1e-6 {
             return [0; 4];
@@ -1764,20 +1777,22 @@ pub(crate) fn blur_pixels(pixels: &mut [u8], width: u32, height: u32, radius: f3
 
 fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
     let (w, h) = (width as usize, height as usize);
-    let mut data: Vec<[f32; 4]> = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| {
-            let alpha = f32::from(p[3]) / 255.0;
-            [
-                f32::from(p[0]) * alpha,
-                f32::from(p[1]) * alpha,
-                f32::from(p[2]) * alpha,
-                f32::from(p[3]),
-            ]
-        })
-        .collect();
+    let mut data = vec![[0.0_f32; 4]; w * h];
+    {
+        let pixels = &*pixels;
+        by_rows(&mut data, w, |y, row| {
+            let line = &pixels[y * w * 4..][..w * 4];
+            for (value, p) in row.iter_mut().zip(line.as_chunks::<4>().0) {
+                let alpha = f32::from(p[3]) / 255.0;
+                *value = [
+                    f32::from(p[0]) * alpha,
+                    f32::from(p[1]) * alpha,
+                    f32::from(p[2]) * alpha,
+                    f32::from(p[3]),
+                ];
+            }
+        });
+    }
     let box_radius = ((radius * radius * 4.0 / 3.0 + 1.0).sqrt() / 2.0)
         .round()
         .max(1.0) as usize;
@@ -1786,22 +1801,25 @@ fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
         box_pass(&data, &mut scratch, w, h, box_radius, true);
         box_pass(&scratch, &mut data, w, h, box_radius, false);
     }
-    for (pixel, value) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(&data) {
-        let alpha = value[3] / 255.0;
-        let color = |channel: f32| {
-            if alpha > 0.0 {
-                round(channel / alpha).clamp(0.0, 255.0) as u8
-            } else {
-                0
-            }
-        };
-        *pixel = [
-            color(value[0]),
-            color(value[1]),
-            color(value[2]),
-            round(value[3]).clamp(0.0, 255.0) as u8,
-        ];
-    }
+    by_rows(pixels, w * 4, |y, line| {
+        let row = &data[y * w..][..w];
+        for (pixel, value) in line.as_chunks_mut::<4>().0.iter_mut().zip(row) {
+            let alpha = value[3] / 255.0;
+            let color = |channel: f32| {
+                if alpha > 0.0 {
+                    round(channel / alpha).clamp(0.0, 255.0) as u8
+                } else {
+                    0
+                }
+            };
+            *pixel = [
+                color(value[0]),
+                color(value[1]),
+                color(value[2]),
+                round(value[3]).clamp(0.0, 255.0) as u8,
+            ];
+        }
+    });
 }
 
 /// One box blur along rows (`horizontal`) or columns, edges clamped,
@@ -2055,7 +2073,8 @@ fn remove_jpeg_noise(pixels: &mut [u8], width: u32, height: u32, strength: f32) 
     let source = pixels.to_vec();
     let limit = 8.0 + 40.0 * strength;
     let (w, h) = (width as i64, height as i64);
-    for y in 0..h {
+    by_rows(pixels, width as usize * 4, |y, row| {
+        let y = y as i64;
         for x in 0..w {
             let at = ((y * w + x) * 4) as usize;
             let mut total = [0.0_f32; 3];
@@ -2085,10 +2104,10 @@ fn remove_jpeg_noise(pixels: &mut [u8], width: u32, height: u32, strength: f32) 
             for channel in 0..3 {
                 let smooth = total[channel] / weight.max(1e-3);
                 let was = f32::from(source[at + channel]);
-                pixels[at + channel] = (was + (smooth - was) * strength).round() as u8;
+                row[x as usize * 4 + channel] = (was + (smooth - was) * strength).round() as u8;
             }
         }
-    }
+    });
 }
 
 /// Crystallize: a scattered point in each `size` square, and every pixel
@@ -2110,7 +2129,8 @@ fn crystallize(pixels: &mut [u8], width: u32, height: u32, size: u32) {
         )
     };
     let source = pixels.to_vec();
-    for y in 0..height {
+    by_rows(pixels, width as usize * 4, |y, line| {
+        let y = y as u32;
         for x in 0..width {
             let (column, row) = (x / size, y / size);
             let mut best = (f32::MAX, (x as f32, y as f32));
@@ -2125,10 +2145,10 @@ fn crystallize(pixels: &mut [u8], width: u32, height: u32, size: u32) {
             }
             let (px, py) = (best.1.0 as u32, best.1.1 as u32);
             let from = ((py * width + px) * 4) as usize;
-            let to = ((y * width + x) * 4) as usize;
-            pixels[to..to + 4].copy_from_slice(&source[from..from + 4]);
+            let to = (x * 4) as usize;
+            line[to..to + 4].copy_from_slice(&source[from..from + 4]);
         }
-    }
+    });
 }
 
 #[cfg(test)]
