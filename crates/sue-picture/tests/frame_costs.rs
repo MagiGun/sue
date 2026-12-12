@@ -204,10 +204,15 @@ fn gpu_frame(
             return false;
         }
     };
-    if std::env::var("SUE_FRAMES_TRACE").is_ok() {
-        eprintln!("drawn {}", drawn.len());
-    }
+    let rendered = ms(start);
     let _ = gpu.painter.canvas_texture(CANVAS, Some(&drawn), false);
+    if std::env::var("SUE_FRAMES_TRACE").is_ok() {
+        eprintln!(
+            "drawn {} render {rendered:.2} levels {:.2}",
+            drawn.len(),
+            ms(start) - rendered
+        );
+    }
     parts.gpu_ui += ms(start);
     let start = Instant::now();
     gpu.finish();
