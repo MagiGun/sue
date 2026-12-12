@@ -1,6 +1,6 @@
 [package]
 name = "sue"
-description = "Sue, the Singular Unified Engine: opens its window, or runs its self-check."
+description = "Sue, the Singular Unified Environment: opens its window, or runs its self-check."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

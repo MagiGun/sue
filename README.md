@@ -11,7 +11,7 @@
 ![AI](https://img.shields.io/badge/AI-100%25%20offline-444444)
 ![unsafe](https://img.shields.io/badge/unsafe-forbidden-111111)
 
-**Sue, the Singular Unified Engine,** is one lightweight, endlessly expandable
+**Sue, the Singular Unified Environment,** is one lightweight, endlessly expandable
 creative environment: one application with different layouts, a Blender
 for drawing in the spirit of Clip Studio Paint, writing and editing before
 3D. Its one workspace today is **Sue Paint** for illustration, comics and
@@ -64,7 +64,7 @@ presets, a background job pool, and shared data models for rich text, tables,
 animation curves, timelines, note events, node graphs, geometry and page
 layout.
 
-The large studios (DAW, video, 3D and CAD, IDE, the Noelle game engine) and
+The large studios (DAW, video, 3D and CAD, IDE) and
 the AI model runtimes come in later releases. `HUMANZ.md` §7 lists, part by
 part, what is implemented today and what is only specified, and §8 maps every
 feature Sue may grow into onto the backbone.

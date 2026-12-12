@@ -411,7 +411,7 @@ value_from!(
 
 /// An entity's (or a node's, or a preset's) named values. Keys are
 /// namespaced by the feature that owns them, e.g. `text.font_size` or
-/// `noelle.gravity`, so features never collide.
+/// `audio.gain`, so features never collide.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Properties {
     values: BTreeMap<String, Value>,

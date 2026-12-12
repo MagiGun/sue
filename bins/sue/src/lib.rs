@@ -55,7 +55,7 @@ Usage: sue [--self-check | --snapshot <dir> | --version | --help]
                     stale and mismatched messages, ready to translate";
 
 fn banner() {
-    println!("Sue v{SUE_VERSION} \"{SUE_CODENAME}\", the Singular Unified Engine");
+    println!("Sue v{SUE_VERSION} \"{SUE_CODENAME}\", the Singular Unified Environment");
     println!("\"{SUE_MOTTO}\"");
     println!();
 }

@@ -105,7 +105,7 @@ impl Entity {
         self
     }
 
-    /// With a class, e.g. `sue.document` or `noelle.scene`.
+    /// With a class, e.g. `sue.document` or `cad.part`.
     #[must_use]
     pub fn with_class(mut self, class: impl Into<String>) -> Self {
         self.class = class.into();

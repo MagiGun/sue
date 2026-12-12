@@ -7,7 +7,7 @@
 pkgname=sue-bin
 pkgver=0.0.1
 pkgrel=1
-pkgdesc="Sue, the Singular Unified Engine: painting, comics, animation, writing and sound in one app"
+pkgdesc="Sue, the Singular Unified Environment: painting, comics, animation, writing and sound in one app"
 arch=('x86_64' 'aarch64')
 url="https://github.com/MagiGun/sue"
 license=('LicenseRef-Sayn')

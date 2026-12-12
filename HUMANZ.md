@@ -2,7 +2,7 @@
 
 > "A jack of all trades is a master of none, but oftentimes better than a master of one."
 
-This is the architectural specification of **Sue: Singular Unified Engine**.
+This is the architectural specification of **Sue: Singular Unified Environment**.
 It is written for systems engineers. The plain-English
 companion is [`HUMANS.md`](HUMANS.md); the backbone rules every contributor,
 human or AI, follows are in [`AGENTS.md`](AGENTS.md).
@@ -87,8 +87,8 @@ through `jni`'s safe API.
 ## 1. The backbone (`sue-core`, `sue-model`)
 
 Sue is meant to grow into one app that does the work of many: documents,
-spreadsheets, design, photo, video, audio, 3D and CAD, engineering drawings, a
-game engine and more (§8). Those features will be built one by one, many years
+spreadsheets, design, photo, video, audio, 3D and CAD, engineering drawings
+and more (§8). Those features will be built one by one, many years
 apart, by different people. The backbone is the part they all share, and it is
 what makes them **one** app: a feature added later reads, links, saves, undoes
 and exports the data of every feature added before it, without knowing it
@@ -193,7 +193,7 @@ An `Entity` has:
 | --- | --- | --- |
 | `id()` | `EntityId` | Stable identity (§1.2) |
 | `name()` | `String` | Display name, e.g. a file name |
-| `class()` | `String` | **What it is**: `sue.image`, `sue.sheet`, `noelle.scene`, `bim.wall`. Features decide whether they open an entity by its class first. `sue_model::class` lists the well-known ones. |
+| `class()` | `String` | **What it is**: `sue.image`, `sue.sheet`, `cad.part`, `bim.wall`. Features decide whether they open an entity by its class first. `sue_model::class` lists the well-known ones. |
 | `base_kind()` | `Option<ComponentKind>` | The built-in buffer it was made from, if any. Folders, tables, scenes and graphs have none. |
 | `components()` | `ComponentData` | Built-in buffers, at most one per kind (§1.4) |
 | `exts()` | `dyn Component` | Extension components, at most one per type name (§1.5) |
@@ -209,7 +209,7 @@ buffer. Builders (`with_class`, `with_property`, `with_ext`, `with_component`,
 children, extension components), which is how copies get fresh ids.
 
 Class names are namespaced like every other registry key: `sue.*` for the core,
-`noelle.*` for the game engine, a feature's own prefix for its own.
+a feature's own prefix for its own.
 
 ### 1.4 The built-in buffers and projections
 
@@ -258,7 +258,7 @@ attached buffer as its base.
 ### 1.5 Open components
 
 Most future data does not fit seven buffers: a spreadsheet, a node graph, a
-rig, a BIM wall, a Noelle physics body. A feature defines such a type once:
+rig, a BIM wall, a physics body. A feature defines such a type once:
 
 ```rust
 pub trait ComponentType: Clone + Send + Sync + fmt::Debug + 'static {
@@ -322,7 +322,7 @@ Features agree on values, units, color and time, so their data can meet.
 (a link), `List`, `Map`, `Bytes`, and `Opaque` (a value type from a newer Sue,
 kept byte for byte). Entity properties, node parameters, cell contents, preset
 fields and relation data are all `Value`s. Keys are namespaced by the feature
-that owns them (`text.size`, `audio.gain`, `noelle.gravity`). A
+that owns them (`text.size`, `audio.gain`, `physics.gravity`). A
 `PropertySchema` holds `PropertyDef`s (key, label, `ValueType`, default, range,
 help, group), so a generic Inspector can edit any property of any feature and
 `validate` it; unknown keys are allowed. `sue_model::register_properties` adds
@@ -3857,7 +3857,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.6 Text editing over the arena with one global undo (`ArenaText`, `Typing`) | **Implemented**; the self-check types, undoes with `Ctrl+Z` and redoes with `Ctrl+Y` through egui events | `sue-wm/src/text.rs`, `sue-core/src/txn.rs` |
 | §3.6 Timeline: lanes, projected blocks, playhead, playback of audio blocks | **Implemented** (blocks are moved, not trimmed; video lanes arrive with the video studio) | `sue-wm/src/timeline.rs`, `shell.rs` |
 | §3.6 Studio role, data-driven menu bars with grayed items | **Implemented** | `sue-wm/src/applet.rs`, `shell.rs`, `menubar.rs` |
-| §3.6 Studios beyond Sue Paint (DAW, video, 3D and CAD, IDE, game engine) | Planned; they arrive as studio applets, the way Sue Paint did | n/a |
+| §3.6 Studios beyond Sue Paint (DAW, video, 3D and CAD, IDE) | Planned; they arrive as studio applets, the way Sue Paint did | n/a |
 | §3.7 Sue Paint: layout, every menu, tools and sub tools, brush engine with pressure and stabilization, fills, gradients, figures, selections, layers, 26 blend modes, edits and filters, open and export | **Implemented**; an end-to-end test drives it with egui events (New, a pressure stroke, a layer, undo, save and reopen), the self-check paints, undoes, saves and exports, and three snapshots show it | `sue-paint`, `bins/sue/src/runtime.rs`, `selfcheck.rs`, `snapshot.rs` |
 | §3.7 Sue Paint: pen pressure curves and dynamics, starting and ending modes, color jitter, puppet warp, stories and the Page Manager, frame borders, balloons, focus and speed lines, screentone, animation timelines with onion skin and GIF export | **Implemented**; end-to-end tests drive puppet warp, stories, manga and animation with egui events, and snapshots show the pressure dialog, the Page Manager and the Timeline | `sue-paint`, `bins/sue/src/runtime.rs`, `snapshot.rs` |
 | §3.7 Sue Paint: scale and free transform, layer folders, layer masks, canvas size, crop and resolution, the symmetrical ruler, text layers and balloon text, tone curve, levels, color balance and gradient maps | **Implemented**; end-to-end tests drive each with egui events (Ctrl+T, Ctrl+G and the folder moves, crop, a mirrored stroke, a mask erased, words written and edited) | `sue-paint`, `sue-type/src/raster.rs`, `bins/sue/src/runtime.rs` |
@@ -3909,7 +3909,7 @@ Clip Studio Paint EX).
 A feature (built in, or a package later, §5) only ever does these things:
 
 1. **Classes.** Picks namespaced entity classes for what it makes
-   (`noelle.scene`, `cad.part`), reusing the well-known ones in
+   (`cad.part`, `bim.wall`), reusing the well-known ones in
    `sue_model::class` when the thing is the same thing.
 2. **Data.** Stores data in built-in buffers, shared models (§1.13) or its own
    `ComponentType`s, registered in the `ComponentRegistry`. Links are
@@ -3978,7 +3978,7 @@ their files as `Encoded` bytes.
 | Sound design and patching (Pure Data, Reaktor) | patches as `sue.graph` entities | `NodeGraph`, `NodeRegistry` (typed ports: `audio`, `control`, `float`), `GraphEdit` | a real-time graph evaluator, DSP node library |
 | Voice synthesis and singing (Vocaloid, OpenUtau, Synthesizer V, CeVIO) | a vocal track is `Notes` with `lyric` per note and phonemes, vibrato and expression in note properties; voicebanks as entities | `Notes`, `Sequence`, `Animation` (pitch and dynamics curves), `sue-ai` models | phonemizers, voicebank formats, a synthesis engine (offline AI through `sue-ai`) |
 
-### 8.6 3D, animation and the Noelle engine
+### 8.6 3D and animation
 
 | Area (for example) | Entities and data | Backbone pieces | Still to build |
 | --- | --- | --- | --- |
@@ -3986,7 +3986,6 @@ their files as `Encoded` bytes.
 | Sculpting and texturing (ZBrush, Substance) | dense meshes as `Geometry`; texture sets as `CHILD` image entities; material graphs as `NodeGraph` | `Geometry` attributes, `RasterTile2D`, JPEG XL pipeline, `NodeGraph` | multires and dynamic topology data, brush operators, bakers on the `JobPool` |
 | 2D animation and rigging (Spine, DragonBones, Toon Boom, Moho, Synfig) | a character is a `sue.scene` tree of parts with `Transform`s; bones as entities; skins as `REF`s; poses and timing as `Animation` | `CHILD` trees, `Transform`, `Animation`, `Geometry` (meshes with weight attributes) | rig model (`ComponentType`), inverse kinematics, onion skin views |
 | Compositing and VFX (Nuke, Houdini) | comps and procedural networks as `sue.graph` entities; outputs written to image or geometry entities | `NodeGraph` with typed ports (`image`, `geometry`), `Geometry` attribute domains, `Color`, `JobPool` | node libraries, a cooking engine with caches keyed by `Entity::revision` |
-| **Noelle engine** (game engine inside Sue, based on Godot's ideas) | a game is a `sue.folder` of `noelle.scene` entities; a scene is a `CHILD` tree of node entities (class `noelle.node.*`) with `Transform`s and properties; scripts are `sue.code` entities `REF`ed by nodes; assets are ordinary Sue entities (images, audio, models, animations) referenced by id | `CHILD` order (the scene tree), `REF` (scripts, resources, signals as relation kinds), `Transform`, `Animation`, `NodeGraph` (visual scripting, shaders), `Properties` with a `PropertySchema` per node type (the inspector), `Time` and `JobPool` | the runtime (game loop, physics, input, rendering), its node types and operators, export of a playable build; nothing in the backbone needs to change for it |
 
 ### 8.7 Engineering, architecture and manufacturing
 

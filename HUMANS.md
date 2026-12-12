@@ -1256,9 +1256,8 @@ The list for engineers, with every other row of Sue Paint's parity, is
 
 Sue is meant to grow into the one app for nearly every kind of creative and
 technical work: writing, spreadsheets, slides, books, PDFs and notes; design,
-photos and video; music, sound and singing voices; 3D, animation and a game
-engine called **Noelle**; and engineering drawings for buildings, machines,
-heating, plumbing and electrics. Many of these are only ideas today, and some
+photos and video; music, sound and singing voices; 3D and animation; and engineering drawings for buildings,
+machines, heating, plumbing and electrics. Many of these are only ideas today, and some
 may never ship. What is already in place is the shared foundation they will
 all stand on, so that whatever arrives works with everything else: one kind of
 project file, one undo history, one way to open and save every format, one set

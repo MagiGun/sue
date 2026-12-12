@@ -69,7 +69,7 @@ PackageUrl: https://magigun.github.io/sue/
 License: Sayn License
 LicenseUrl: $repository/blob/main/LICENSE
 ShortDescription: One creative environment for painting, comics, animation, writing and sound.
-Description: Sue, the Singular Unified Engine, is one creative environment for painting, comics, animation, writing and sound. Every tool works on the same project, so a picture, a page and a sound are the same things wherever you use them. No account and no cloud.
+Description: Sue, the Singular Unified Environment, is one creative environment for painting, comics, animation, writing and sound. Every tool works on the same project, so a picture, a page and a sound are the same things wherever you use them. No account and no cloud.
 Moniker: sue
 Tags:
 - animation
