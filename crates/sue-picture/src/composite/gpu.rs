@@ -322,6 +322,9 @@ pub struct GpuCompositor {
     budget: u64,
     /// Pages written so far.
     sent: u64,
+    /// The first layer drawn is the lowest layers made one (see
+    /// [`fit_budget`]).
+    prefix: bool,
     /// Strokes set or taken away since the last render: their layers and
     /// the layer pixels each showed.
     live_pending: Vec<(EntityId, [i64; 4])>,
@@ -466,6 +469,84 @@ fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
         (far(offset) || far(layer.mask_offset) || layer.outer.iter().any(|(_, at)| far(*at)))
             .then_some("layers this far off the picture")
     })
+}
+
+/// Whether `layer`, member `index` of a list `depth` folders deep, is
+/// baked: by [`bake_reason`], or as the run of the lowest layers made one
+/// (`prefix`, see [`fit_budget`]).
+fn bakes(prefix: bool, layer: &Layer<'_>, depth: usize, index: usize) -> bool {
+    (prefix && depth == 0 && index == 0) || bake_reason(layer, depth).is_some()
+}
+
+/// About how many bytes of pages `layer` takes on the GPU on a canvas of
+/// `size` (its rasters' whole size, a baked one the canvas's).
+fn page_cost(layer: &Layer<'_>, depth: usize, size: [u32; 2]) -> u64 {
+    if !layer.style.visible {
+        return 0;
+    }
+    let pages = |w: u32, h: u32, kind: PageKind| {
+        u64::from(w.div_ceil(PAGE))
+            * u64::from(h.div_ceil(PAGE))
+            * u64::from(PAGE * PAGE * kind.bytes())
+    };
+    if bake_reason(layer, depth).is_some() {
+        return pages(size[0], size[1], PageKind::Color);
+    }
+    let own = match &layer.source {
+        Source::Raster { raster, .. } => pages(raster.width(), raster.height(), PageKind::Color),
+        Source::Group(members) => members
+            .iter()
+            .map(|member| page_cost(member, depth + 1, size))
+            .sum(),
+        _ => 0,
+    };
+    let masks: u64 = layer
+        .mask
+        .iter()
+        .chain(layer.outer.iter().map(|(mask, _)| mask))
+        .map(|mask| pages(mask.width(), mask.height(), PageKind::Gray))
+        .sum();
+    own + masks
+}
+
+/// `layers` as the GPU draws them within `budget` bytes on a canvas of
+/// `size`: as they are when they fit, or with their lowest layers made
+/// one folder that is baked (composited on the CPU into one layer's
+/// pages), as few as leave the rest room. Exact, as the lowest layers
+/// composite from nothing either way; the first layer left on its own is
+/// never a clipped one. The second answer says whether it made one.
+fn fit_budget<'a>(layers: Vec<Layer<'a>>, size: [u32; 2], budget: u64) -> (Vec<Layer<'a>>, bool) {
+    let room = budget / 10 * 9;
+    let costs: Vec<u64> = layers
+        .iter()
+        .map(|layer| page_cost(layer, 0, size))
+        .collect();
+    if costs.iter().sum::<u64>() <= room || layers.len() < 2 {
+        return (layers, false);
+    }
+    let baked = u64::from(size[0].div_ceil(PAGE))
+        * u64::from(size[1].div_ceil(PAGE))
+        * u64::from(PAGE * PAGE * PageKind::Color.bytes());
+    let mut left = room.saturating_sub(baked);
+    let mut split = layers.len();
+    while split > 1 && costs[split - 1] <= left {
+        left -= costs[split - 1];
+        split -= 1;
+    }
+    while split < layers.len() && layers[split].style.clip {
+        split += 1;
+    }
+    if split < 2 {
+        return (layers, false);
+    }
+    let mut layers = layers;
+    let rest = layers.split_off(split);
+    let mut out = vec![Layer::new(
+        Source::Group(layers),
+        picture::LayerStyle::default(),
+    )];
+    out.extend(rest);
+    (out, true)
 }
 
 /// The slot a baked layer's pages are kept in: by its entity, or by its
@@ -819,6 +900,7 @@ impl GpuCompositor {
             hasty: false,
             budget: u64::MAX,
             sent: 0,
+            prefix: false,
             live_pending: Vec::new(),
             bake_dirty: Vec::new(),
         }
@@ -1003,6 +1085,11 @@ impl GpuCompositor {
             gpu.program(key, &program(self.shown))?;
         }
         self.budget = gpu.budget();
+        let (mut layers, prefix) = fit_budget(layers, size, self.budget);
+        if prefix != self.prefix {
+            self.prefix = prefix;
+            self.plans.clear();
+        }
         if gpu.canvas(self.canvas, size)? || self.plan_size != size {
             self.plans.clear();
             self.plan_size = size;
@@ -1261,13 +1348,14 @@ impl GpuCompositor {
                 paged.seen = frame;
             }
         };
+        let prefix = self.prefix;
         let mut groups = Vec::new();
         for (index, layer) in layers.iter().enumerate() {
             if !layer.style.visible {
                 continue;
             }
             let place = member_path(path, index);
-            if bake_reason(layer, depth).is_some() {
+            if bakes(prefix, layer, depth, index) {
                 mark(baked_slot(layer, place));
                 continue;
             }
@@ -1312,9 +1400,9 @@ impl GpuCompositor {
         layers: &[Layer<'_>],
         depth: usize,
     ) -> Result<(), GpuRenderError> {
-        for layer in layers {
+        for (index, layer) in layers.iter().enumerate() {
             // A baked layer's own rasters are read on the CPU.
-            if !layer.style.visible || bake_reason(layer, depth).is_some() {
+            if !layer.style.visible || bakes(self.prefix, layer, depth, index) {
                 continue;
             }
             match &layer.source {
@@ -1366,7 +1454,7 @@ impl GpuCompositor {
     ) -> Result<(), GpuRenderError> {
         for (index, layer) in layers.iter_mut().enumerate() {
             let place = member_path(path, index);
-            if bake_reason(layer, depth).is_some() {
+            if bakes(self.prefix, layer, depth, index) {
                 self.bake_layer(gpu, layer, baked_slot(layer, place), size, force)?;
                 if self.over_budget(gpu) {
                     return Err(GpuRenderError::Unsupported(TOO_LARGE));
@@ -1700,7 +1788,7 @@ impl GpuCompositor {
         for (index, layer) in layers.iter().enumerate() {
             let style = layer.style;
             let place = member_path(path, index);
-            if bake_reason(layer, depth).is_some() {
+            if bakes(self.prefix, layer, depth, index) {
                 let word = self.word(baked_slot(layer, place), [0, 0], tile, stamps);
                 if !style.clip {
                     base = word.is_some();
