@@ -344,22 +344,26 @@ impl PenTrack {
         }
     }
 
+    /// Queues `pointer` on `surface` at `force`, with the tool's present
+    /// lean, end and time.
     fn emit(
         &self,
         out: &mut Vec<PenEvent>,
         surface: usize,
         pointer: PenPointer,
-        pressure: Option<f32>,
+        force: Option<f32>,
     ) {
+        let (tilt, eraser, time) = (self.tilt, self.eraser, self.time);
+        let reading = Reading {
+            pressure: force,
+            tilt,
+            eraser,
+        };
         out.push(PenEvent {
             surface,
             pointer,
-            reading: Reading {
-                pressure,
-                tilt: self.tilt,
-                eraser: self.eraser,
-            },
-            time: self.time,
+            reading,
+            time,
         });
     }
 }
@@ -706,7 +710,7 @@ mod tests {
             eraser: true,
             ..PenTrack::default()
         };
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(8);
         let half = 32768;
         // Hovering: no pressure, whatever the tablet says.
         pen.apply(

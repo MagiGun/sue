@@ -936,7 +936,7 @@ mod tests {
             191
         };
         assert_eq!(shot.len(), 16 * 16 * 4);
-        for (at, pixel) in shot.chunks_exact(4).enumerate() {
+        for (at, pixel) in shot.as_chunks::<4>().0.iter().enumerate() {
             for &channel in &pixel[..3] {
                 assert!(
                     channel.abs_diff(expected) <= 12,

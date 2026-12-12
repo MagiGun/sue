@@ -31,7 +31,6 @@ use std::io::Write as _;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
 use rustix::event::{PollFd, PollFlags, Timespec};
 use wayland_client::protocol::{wl_registry, wl_seat};
@@ -258,11 +257,11 @@ impl Tablet {
         // (libwayland's read would otherwise wait for every other reader
         // of the display, such as the Vulkan driver's, to read too).
         // A guard dropped unread cancels the read.
-        if let Some(guard) = self.queue.prepare_read()
-            && readable(guard.connection_fd())
+        if let Some(reading) = self.queue.prepare_read()
+            && readable(reading.connection_fd())
         {
-            // A failure shows in the dispatch that follows.
-            let _ = guard.read();
+            // An error here comes back from the dispatch just below.
+            let _ = reading.read();
             handled += self.queue.dispatch_pending(&mut self.state).ok()?;
         }
         // A tool that just came near gets its cursor.
@@ -299,7 +298,7 @@ impl Tablet {
             Waker::spawn(socket, move || proxy.send_event(()).is_ok())
         });
         if let Some(waker) = waker {
-            waker.arm();
+            waker.sleeping();
         }
     }
 
@@ -352,7 +351,8 @@ struct Waker {
     shared: Arc<(Mutex<Watch>, Condvar)>,
     /// Written to when the waker goes, which ends the thread's wait.
     stop: UnixStream,
-    thread: Option<JoinHandle<()>>,
+    /// The watcher thread, joined when the waker goes.
+    watcher: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Waker {
@@ -362,18 +362,19 @@ impl Waker {
         let (stop, stopped) = UnixStream::pair().ok()?;
         let shared = Arc::new((Mutex::new(Watch::default()), Condvar::new()));
         let theirs = Arc::clone(&shared);
-        let thread = std::thread::Builder::new()
+        let watcher = std::thread::Builder::new()
             .name("sue-pen-waker".to_owned())
             .spawn(move || watch(&theirs, &socket, &stopped, &wake))
             .ok()?;
         Some(Self {
             shared,
             stop,
-            thread: Some(thread),
+            watcher: Some(watcher),
         })
     }
 
-    fn arm(&self) {
+    /// Tells the watcher the loop is going to sleep, so it starts watching.
+    fn sleeping(&self) {
         let (watch, told) = &*self.shared;
         let mut watch = watch.lock().unwrap_or_else(PoisonError::into_inner);
         if watch.arm() {
@@ -391,8 +392,8 @@ impl Drop for Waker {
         }
         // Ends a wait on the socket.
         let _ = (&self.stop).write_all(&[1]);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(watcher) = self.watcher.take() {
+            let _ = watcher.join();
         }
     }
 }
@@ -418,12 +419,12 @@ fn watch(
         if !go {
             return;
         }
-        let mut fds = [
+        let mut waiting_on = [
             PollFd::new(socket, PollFlags::IN),
             PollFd::new(stopped, PollFlags::IN),
         ];
-        let waited = rustix::event::poll(&mut fds, None);
-        let events = fds[0].revents();
+        let waited = rustix::event::poll(&mut waiting_on, None);
+        let events = waiting_on[0].revents();
         // Interrupted, it waits again; any other failure would fail again
         // at once, so the socket counts as closed.
         let failed = waited.is_err_and(|error| error != rustix::io::Errno::INTR);
@@ -435,7 +436,7 @@ fn watch(
             } else {
                 Socket::Quiet
             };
-        let stop_signal = !fds[1].revents().is_empty();
+        let stop_signal = !waiting_on[1].revents().is_empty();
         let next = watch
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -794,8 +795,8 @@ mod tests {
         })
         .unwrap();
         let wait_for = |count: usize| {
-            let start = Instant::now();
-            while woken.load(Ordering::SeqCst) < count && start.elapsed() < Duration::from_secs(5) {
+            let began = Instant::now();
+            while woken.load(Ordering::SeqCst) < count && began.elapsed() < Duration::from_secs(5) {
                 std::thread::yield_now();
             }
             woken.load(Ordering::SeqCst)
@@ -803,17 +804,17 @@ mod tests {
         // Bytes arrived while the loop is awake: no wake until it sleeps.
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(woken.load(Ordering::SeqCst), 0);
-        waker.arm();
+        waker.sleeping();
         assert_eq!(wait_for(1), 1);
         // Woken once for that sleep, however long the bytes stay unread.
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(woken.load(Ordering::SeqCst), 1);
-        waker.arm();
+        waker.sleeping();
         assert_eq!(wait_for(2), 2);
         // Dropping it ends the thread, even mid-watch on a quiet socket.
         let (quiet, _keep) = UnixStream::pair().unwrap();
         let idle = Waker::spawn(quiet.into(), || true).unwrap();
-        idle.arm();
+        idle.sleeping();
         drop(idle);
         drop(waker);
     }
