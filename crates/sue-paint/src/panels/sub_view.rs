@@ -70,7 +70,8 @@ impl SuePaint {
         };
         let image_area =
             Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - bar - turn));
-        ui.painter().rect_filled(image_area, 0.0, theme.void);
+        ui.painter()
+            .rect_filled(image_area, egui::CornerRadius::ZERO, theme.void);
         let view = &mut self.sub_view;
         let current = view.images.get(view.current).cloned();
         if view.shown.as_ref().map(|shown| &shown.path) != current.as_ref() {

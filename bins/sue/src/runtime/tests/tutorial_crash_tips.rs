@@ -3742,8 +3742,13 @@ fn t50_27_figures_follow_the_perspective_ruler() {
 fn t50_31_the_edit_menu_has_both_screen_color_commands() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = open("screen-color");
+    let title = driver.rect_of("Edit").expect("the Edit menu");
     driver.click_text("Edit");
     driver.settle(4);
+    // Taller than the window, the menu scrolls to its last entries.
+    driver
+        .scroll_menu_to(title, "Hide Windows and Pick Screen Color...")
+        .expect("the hidden variant");
     let pick = driver
         .rect_of("Pick Screen Color...")
         .expect("Pick Screen Color");
@@ -3859,7 +3864,8 @@ fn v7_export_timelapse_offers_the_aspect() {
     ink_line(&mut driver);
     run(&mut driver, "file.timelapse.export");
     driver.settle(8);
-    for row in ["Long side:", "Aspect ratio:", "Length:"] {
+    // The dialog's form names its rows without colons.
+    for row in ["Long side", "Aspect ratio", "Length"] {
         assert!(shows(&driver, row), "{row}: {:?}", driver.texts);
     }
 }

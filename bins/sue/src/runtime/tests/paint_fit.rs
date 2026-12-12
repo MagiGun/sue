@@ -104,7 +104,7 @@ fn quick_access_set_one_fits_the_palette_that_pops_out_of_the_strip() {
 #[test]
 fn quick_access_scrolls_where_the_window_is_too_short_for_the_set() {
     let mut driver = PaintDriver::fresh("paint-fit-quick-access-short");
-    let size = [1440.0, 560.0];
+    let size = [1440.0, 440.0];
     settle(&mut driver, size, 4);
     driver.command("window.quick_access");
     let texts = settle(&mut driver, size, 8);

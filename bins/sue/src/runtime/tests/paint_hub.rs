@@ -79,9 +79,11 @@ fn closing_the_last_canvas_leaves_the_palettes_menus_and_new_and_open() {
 
     // The Window menu opens a palette that was not showing.
     assert!(paint.rect_of("Item Bank").is_none());
+    let title = paint.rect_of("Window").expect("the Window menu");
     paint.click_text("Window");
+    // Taller than the window, the menu scrolls to its last entries.
     assert!(
-        paint.rect_of("Hide All Palettes").is_some(),
+        paint.scroll_menu_to(title, "Hide All Palettes").is_some(),
         "Window opened"
     );
     paint.click_text("Item Bank");
@@ -135,11 +137,19 @@ fn back_to_the_hub_replaces_the_start_page_and_its_routes_are_gone() {
         paint.step(vec![egui::Event::Text(letter.to_owned())]);
     }
     paint.settle(4);
-    assert!(
-        paint.rect_of("Sue Paint: Sue START").is_some(),
-        "{:?}",
-        paint.texts
-    );
+    // A row of the palette: the command's name, its group before it.
+    // Sue's own Sue START is offered (Sue Paint's is not listed twice).
+    let row = paint
+        .rect_of("Sue START")
+        .unwrap_or_else(|| panic!("{:?}", paint.texts));
+    let group = |name: &str| {
+        paint.texts.iter().any(|(text, rect)| {
+            text == name
+                && rect.right() <= row.left()
+                && (rect.center().y - row.center().y).abs() < 4.0
+        })
+    };
+    assert!(group("Sue") && !group("Sue Paint"), "{:?}", paint.texts);
     paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
     for gone in [
         "start/projects",

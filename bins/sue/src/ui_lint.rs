@@ -141,7 +141,7 @@ struct Area {
 const AREAS: [Area; 10] = [
     Area {
         folder: "crates/sue-paint/src/panels",
-        baseline: Counts::new([2, 0, 4, 0, 5, 1, 1]),
+        baseline: Counts::new([2, 0, 3, 0, 4, 1, 1]),
     },
     Area {
         folder: "crates/sue-paint/src/canvas",

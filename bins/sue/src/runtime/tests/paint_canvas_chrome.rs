@@ -578,12 +578,18 @@ fn the_status_strip_follows_the_zoom_and_the_scroll_bars_scroll() {
     driver.settle(2);
     let zoom_before = title(&driver);
     let canvas = pictures_drawn(&main_frame(&mut driver, Vec::new(), &[]))[0];
-    // The zoom field reads its number with a % after it.
+    // The zoom field reads its number with a % after it, in the strip
+    // along the window's bottom under the canvas (the Color palette's
+    // rows at its side have a % too).
     let field = |driver: &PaintDriver| {
         let unit = driver
             .texts
             .iter()
-            .find(|(text, rect)| text == "%" && rect.top() > canvas.bottom())
+            .filter(|(text, rect)| text == "%" && rect.top() > canvas.bottom())
+            .min_by(|a, b| {
+                let off = |rect: &egui::Rect| (rect.center().x - canvas.center().x).abs();
+                off(&a.1).total_cmp(&off(&b.1))
+            })
             .map(|(_, rect)| *rect)
             .unwrap_or_else(|| panic!("the zoom field: {:?}", driver.texts));
         driver

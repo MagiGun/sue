@@ -551,10 +551,14 @@ fn post_correction_smooths_a_wobbly_stroke() {
     let slider = widgets(&mut driver)
         .into_iter()
         .filter(|(label, rect)| {
-            label == "Correction" && detail.contains(rect.center()) && rect.width() > 100.0
+            // Right of the category list, which names its row the same.
+            label == "Correction"
+                && detail.contains(rect.center())
+                && rect.left() > category.right()
+                && rect.width() > 100.0
         })
         .map(|(_, rect)| rect)
-        .next()
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
         .expect("the Correction slider");
     driver.drag(
         egui::pos2(slider.left() + 6.0, slider.center().y),

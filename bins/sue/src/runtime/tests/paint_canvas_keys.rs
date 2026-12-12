@@ -189,7 +189,7 @@ fn zoom(driver: &PaintDriver) -> f32 {
 }
 
 /// The view's turn, as the Navigator shows it: the number under its
-/// zoom.
+/// zoom (both in the value column of its rows, right of its tab).
 fn rotation(texts: &[(String, egui::Rect)]) -> f32 {
     let navigator = texts
         .iter()
@@ -198,9 +198,7 @@ fn rotation(texts: &[(String, egui::Rect)]) -> f32 {
         .expect("the Navigator shows");
     let mut numbers: Vec<(f32, egui::Rect)> = texts
         .iter()
-        .filter(|(_, rect)| {
-            rect.top() > navigator.bottom() && (rect.left() - navigator.left()).abs() < 80.0
-        })
+        .filter(|(_, rect)| rect.top() > navigator.bottom() && rect.left() > navigator.left())
         .filter_map(|(text, rect)| Some((text.trim().parse::<f32>().ok()?, *rect)))
         .collect();
     numbers.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));

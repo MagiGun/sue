@@ -111,7 +111,7 @@ fn header_tearing(
     }
     let strip = Rect::from_min_size(rect.min, vec2(rect.width(), 28.0));
     let painter = ui.painter().clone();
-    painter.rect_filled(strip, 0.0, theme.pill);
+    painter.rect_filled(strip, egui::CornerRadius::ZERO, theme.pill);
     painter.hline(strip.x_range(), strip.bottom(), theme.hairline());
     let icon_side = 18.0;
     let lay_out = |size: f32| -> Vec<_> {

@@ -149,14 +149,13 @@ impl SuePaint {
             Rect::from_min_max(body.min, pos2(body.left() + half, body.bottom())),
             Rect::from_min_max(pos2(body.left() + half, body.top()), body.max),
         ];
-        let disc_radius = theme.space(Space::P12) + theme.space(Space::P2) / 2.0;
+        let disc_side = theme.space(Space::P24) + theme.space(Space::P2);
         let value_font = egui::FontId::proportional(sue_wm::ui::BRUSH_SIZE_NUMBER);
         // Size, from small at the bottom to large at the top, its value in
         // a disc as Clip Studio Paint shows it.
         let (low, high) = (0.5_f32.ln(), 1000.0_f32.ln());
         let disc = pos2(lanes[0].center().x, lanes[0].top() + label / 2.0);
-        let plate =
-            |at: egui::Pos2| Rect::from_center_size(at, egui::Vec2::splat(disc_radius * 2.0));
+        let plate = |at: egui::Pos2| Rect::from_center_size(at, egui::Vec2::splat(disc_side));
         ui.painter().rect(
             plate(disc),
             theme.radius(Radius::Md),

@@ -398,6 +398,29 @@ impl PaintDriver {
         self.settle(4)
     }
 
+    /// Rolls the menu open under the menu bar's `title` with the wheel
+    /// until it shows `entry` (a menu taller than the window scrolls);
+    /// where it shows, if it does.
+    pub(crate) fn scroll_menu_to(&mut self, title: egui::Rect, entry: &str) -> Option<egui::Rect> {
+        for _ in 0..8 {
+            if let Some(rect) = self.rect_of(entry) {
+                return Some(rect);
+            }
+            self.step(vec![
+                egui::Event::PointerMoved(egui::pos2(title.left() + 40.0, title.bottom() + 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -400.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ]);
+            self.settle(12);
+        }
+        self.rect_of(entry)
+    }
+
     /// `count` frames with nothing new; what the last one draws.
     pub(crate) fn settle(&mut self, count: usize) -> Vec<(String, egui::Rect)> {
         let mut texts = Vec::new();

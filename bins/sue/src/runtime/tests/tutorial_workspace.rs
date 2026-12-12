@@ -291,21 +291,47 @@ impl Walk {
             .min_by(|a, b| a.top().total_cmp(&b.top()))
             .unwrap_or_else(|| panic!("the {menu} menu"));
         self.press(title.center(), PointerButton::Primary);
-        let mut found: Vec<(f32, String)> = self
-            .paint
-            .texts
-            .iter()
-            .filter(|(_, rect)| {
-                rect.top() > title.bottom()
-                    && rect.left() > title.left() - 12.0
-                    && rect.left() < title.left() + 90.0
-            })
-            .map(|(text, rect)| (rect.top(), text.clone()))
-            .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // A menu taller than the window scrolls: the wheel rolls it on
+        // until no new entry shows.
+        let mut entries: Vec<String> = Vec::new();
+        for _ in 0..12 {
+            let mut found: Vec<(f32, String)> = self
+                .paint
+                .texts
+                .iter()
+                .filter(|(_, rect)| {
+                    rect.top() > title.bottom()
+                        && rect.left() > title.left() - 12.0
+                        && rect.left() < title.left() + 90.0
+                })
+                .map(|(text, rect)| (rect.top(), text.clone()))
+                .collect();
+            found.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let before = entries.len();
+            for (_, text) in found {
+                if !entries.contains(&text) {
+                    entries.push(text);
+                }
+            }
+            if entries.len() == before {
+                break;
+            }
+            let over = pos2(title.left() + 40.0, 600.0);
+            self.step(vec![
+                Event::PointerMoved(over),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -400.0),
+                    modifiers: Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                },
+            ]);
+            self.settle(12);
+        }
         self.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
         self.settle(4);
-        found.into_iter().map(|(_, text)| text).collect()
+        entries
     }
 
     /// Opens the palette menu of the palette titled `title`.
@@ -1188,8 +1214,9 @@ fn a26_icons_reorder_by_drag() {
     let redo = in_quick(&walk, "Redo").expect("Redo in Quick Access");
     assert!(undo.top() < redo.top());
     walk.held = Modifiers::COMMAND;
-    // Let go on the line above Undo (over its middle it would group).
-    walk.drag(redo.center(), pos2(redo.center().x, undo.top() - 6.0));
+    // Let go at the top of Undo's row, left of its middle (over its
+    // middle it would group): before it.
+    walk.drag(redo.center(), pos2(redo.center().x, undo.top() - 2.0));
     walk.held = Modifiers::NONE;
     if in_quick(&walk, "Undo").is_none() {
         walk.click("Quick Access");
