@@ -115,6 +115,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Object tool's Select layer works like a selection tool: Shift adds
+  the layers hit to those picked and Alt takes them away, and it no
+  longer picks a layer that does not show there (in a hidden folder, at
+  no opacity, hidden by its mask, or clipped to nothing).
 - Transforming a selection or a layer (Scale/Rotate, Free Transform,
   Mesh Transformation, the Move tool) no longer lags on big pictures:
   while a handle is dragged the piece is drawn straight through the box,
