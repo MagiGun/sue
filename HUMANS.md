@@ -95,7 +95,8 @@ START at all: it opens straight into the workspace, whose empty page
 ("No canvas is open") offers **New** and **Open**. The workspace's File
 menu has New, Open and Open Recent as always. On Sue START itself,
 `Ctrl+N` still makes a new file (it goes into the workspace and asks for
-the canvas) and `Ctrl+O` still opens one, and the command palette (`Tab`)
+the canvas) and `Ctrl+O` still opens one, and the command palette
+(`Ctrl+Enter`)
 finds everything.
 
 The Sue menu goes back to Sue START from the workspace. In Settings,
@@ -228,9 +229,10 @@ out.
 
 ### The command palette
 
-Press **Tab** (or `/`) for the **command palette**: start typing and it finds
-any action by a few letters, such as "new square" for a new square picture. (In Sue Paint, Tab hides the palettes
-instead, as in other painting apps; the palette is in the Sue menu.)
+Press **Ctrl+Enter** for the **command palette**, anywhere in Sue: start
+typing and it finds any action by a few letters, such as "new square" for a
+new square picture. On Sue START `Tab` and `/` open it too; in the workspace
+Tab hides the palettes and `/` is the Zoom tool, as in Clip Studio Paint.
 
 Nothing in the interface animates: pages, menus and windows appear and go at
 once. When nothing changes, Sue draws nothing at all.
@@ -614,8 +616,9 @@ Once a canvas is open:
   to click-zoom, Ctrl, Shift and click to pick the layer under the pointer,
   and the usual menu keys (`Ctrl+T`, `Ctrl+U`, `Ctrl+G`, `Ctrl+E`,
   `Shift+Del` to fill and so on). Keys for things Sue Paint cannot do yet say
-  so. `F1` or `Alt+I` lists them all. In Sue Paint the command palette is the
-  Command button in the status bar, since `Tab` belongs to the palettes.
+  so. `F1` or `Alt+I` lists them all. In Sue Paint `Tab` belongs to the
+  palettes, so `Ctrl+Enter` (or the search button on the command bar) opens
+  the command palette.
 - **Tabs** show a dot when a picture changed since it was opened or saved.
 - **Starting and ending, color jitter:** under Tool Property, the start and
   end of a line can be in pixels, a share of the line, or a fade by a

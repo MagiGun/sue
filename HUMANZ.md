@@ -1940,7 +1940,7 @@ status bar, then the floating surfaces:
 | Surface | Behavior |
 | --- | --- |
 | Sue menu | A drop-down under the Sue button, built for what is open; submenus open on hover; `Esc` or a click outside closes it. |
-| Command palette | `Tab` or `/` when no text field has focus (unless the page keeps the key): fuzzy search (in-order letters, bonuses for runs and word starts) over Sue START, every studio and tool, the pin, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
+| Command palette | `Ctrl+Enter`, `Tab` or `/` when no text field has focus (unless the page keeps the key; Sue Paint keeps Tab and `/`, so `Ctrl+Enter` is the one the menus show): fuzzy search (in-order letters, bonuses for runs and word starts) over Sue START, every studio and tool, the pin, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
 | Settings window | Over a scrim, sized to the screen by `sheet_rect`; category sidebar (190 px on a desktop, 30% on a tablet) or, on a phone, a list that opens one page at a time; filter field (§4.3). |
 | Quit dialog | When `general.confirm_on_exit` is on. |
 

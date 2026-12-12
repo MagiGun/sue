@@ -142,7 +142,7 @@ grid = "#474747"               # Grids and rulers
 shadow = "#141414"             # Shadow under floating surfaces
 
 [keys]
-command_palette = "Tab"        # @keybind Open the command palette
+command_palette = "Ctrl+Enter or Tab" # @keybind Open the command palette
 command_palette_alt = "/"      # @keybind Open the command palette (alternative)
 open_settings = "Ctrl+,"       # @keybind Open Settings
 open_file = "Ctrl+O"           # @keybind Open a file

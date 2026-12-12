@@ -285,14 +285,15 @@ fn studios_keep_the_keys_they_reserve() {
     frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
         Vec::new()
     });
-    // So the Sue menu shows Tab beside Command Palette.
+    // The Sue menu shows Ctrl+Enter beside Command Palette, the key that
+    // works everywhere.
     let palette_key = |runtime: &mut Runtime| {
         runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
         let key = runtime.shell.sue_menu_key(&["Command Palette"]);
         runtime.shell.dismiss_overlays();
         key.expect("Command Palette is in the Sue menu")
     };
-    assert_eq!(palette_key(&mut runtime), "Tab");
+    assert_eq!(palette_key(&mut runtime), "Ctrl+Enter");
     // In Sue Paint, Tab hides the palettes, as in Clip Studio Paint.
     runtime.request(
         ShellRequest::Open(AppletId::new(sue_paint::ID).unwrap()),
@@ -310,9 +311,20 @@ fn studios_keep_the_keys_they_reserve() {
         vec![key(egui::Key::Tab, egui::Modifiers::NONE)],
     );
     assert!(!runtime.shell.palette_open(), "Tab stayed with Sue Paint");
-    // There the menu shows no key Sue Paint keeps for itself (Tab, and /
-    // for the Zoom tool).
-    assert_eq!(palette_key(&mut runtime), "");
+    // Ctrl+Enter opens the palette there too, and the menu still shows it
+    // (not Tab, nor / for the Zoom tool, which Sue Paint keeps).
+    frame_with(
+        &mut runtime,
+        &ctx,
+        start,
+        vec![key(egui::Key::Enter, egui::Modifiers::COMMAND)],
+    );
+    assert!(runtime.shell.palette_open(), "Ctrl+Enter opens the palette");
+    runtime.shell.dismiss_overlays();
+    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), start, |_| {
+        Vec::new()
+    });
+    assert_eq!(palette_key(&mut runtime), "Ctrl+Enter");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -345,7 +357,7 @@ fn the_sue_menu_follows_the_context() {
     // Quit's do.
     assert_eq!(
         runtime.shell.sue_menu_key(&["Command Palette"]).as_deref(),
-        Some("Tab")
+        Some("Ctrl+Enter")
     );
     assert_eq!(
         runtime.shell.sue_menu_key(&["Settings"]).as_deref(),

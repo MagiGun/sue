@@ -209,7 +209,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         ),
         declare(
             "keys.command_palette",
-            chord("Tab"),
+            chord("Ctrl+Enter or Tab"),
             "Open the command palette",
         ),
         declare(
@@ -396,7 +396,10 @@ mod tests {
         );
         assert_eq!(config.pinned, "", "nothing pinned: Sue opens on the Hub");
         assert_eq!(config.recent_count, 8);
-        assert_eq!(config.keymap.command_palette.to_string(), "Tab");
+        assert_eq!(
+            config.keymap.command_palette.to_string(),
+            "Ctrl+Enter or Tab"
+        );
     }
 
     #[test]

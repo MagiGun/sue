@@ -1877,7 +1877,7 @@ mod tests {
                 .get_keybind("keys.command_palette")
                 .unwrap()
                 .to_string(),
-            "Tab"
+            "Ctrl+Enter or Tab"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

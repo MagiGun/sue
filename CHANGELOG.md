@@ -19,6 +19,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `Ctrl+Enter` opens the command palette everywhere, also in the
+  workspace, where Tab hides the palettes and `/` is the Zoom tool.
 - Sue is one application now, with different layouts to come, instead of
   separate studios. The Hub is gone: Sue opens on **Sue START** ("START"
   in silver), which shows your recent projects and nothing else, newest
