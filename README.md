@@ -15,6 +15,7 @@
   <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-333333">
   <img alt="Works offline" src="https://img.shields.io/badge/works-offline-444444">
   <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-555555?logo=rust">
+  <a href="LICENSE"><img alt="License: AGPL 3.0 or later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-666666"></a>
 </p>
 
 <p align="center">
@@ -176,17 +177,28 @@ commands for checking and rendering Sue.
 
 ## License
 
-Sue is under the **Sayn License** ([`LICENSE`](LICENSE)). It is the MIT
-License with one more condition, so please read it before you use Sue:
+Sue is free software under the **GNU Affero General Public License,
+version 3 or any later version** (`AGPL-3.0-or-later`). The license text is
+in [`LICENSE`](LICENSE); the copyright notice and one additional term are
+in [`NOTICE`](NOTICE). In short:
 
-1. Keep the copyright notice and the license text in every copy or
-   substantial portion of Sue, as with MIT.
-2. **Any distribution, modification or project that uses Sue must include
-   the exact string `Sayn was here` in at least one file.** A line in your
-   README or your own license file is enough.
+1. You may use Sue for anything, study it, change it and share it.
+2. If you share Sue or a version you changed, or let people use your
+   version over a network, you pass on the same freedoms: the same
+   license, and the complete source code of your version.
+3. **Every version of Sue shows the attribution `Sayn was here` in its
+   legal notices on screen**, such as its About or Settings screen. This
+   is an additional term under section 7(b) of the license. Keeping the
+   line only in a text file is not enough for a program people can see.
+   Sue shows it under **About Sue**, in the Sue menu and in Help.
 
-Contributions to this repository are made under the same license.
+This summary is not the license; `LICENSE` and `NOTICE` are. Sue 0.0.83 and
+the releases before it were published under the Sayn License (MIT with one
+more condition), and copies of those releases stay under it.
 
-Sue is built on open source libraries, each under its own license
-(`deny.toml` lists the ones allowed). This software is based in part on
-the work of the Independent JPEG Group.
+Contributions to this repository are made under the same license and the
+same additional term.
+
+Sue is built on open source libraries, fonts and models, each under its
+own license (`deny.toml` lists the ones allowed for libraries). This
+software is based in part on the work of the Independent JPEG Group.

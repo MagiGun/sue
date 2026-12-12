@@ -54,7 +54,7 @@ def main() -> None:
         "version": version,
         "description": "One creative environment for painting, comics, animation, writing and sound.",
         "homepage": "https://magigun.github.io/sue/",
-        "license": {"identifier": "LicenseRef-Sayn", "url": f"{REPOSITORY}/blob/main/LICENSE"},
+        "license": {"identifier": "AGPL-3.0-or-later", "url": f"{REPOSITORY}/blob/main/LICENSE"},
         "notes": "Sue is in the Start menu; `sue` in a terminal runs sue-cli.exe.",
         "architecture": architecture,
         # The window from the Start menu, the console twin as `sue`.

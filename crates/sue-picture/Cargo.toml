@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 # The engine stands below every studio: it has no interface code of its
 # own (no egui, no sue-wm; sue-type, which draws the story's text, brings

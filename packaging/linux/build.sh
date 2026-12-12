@@ -52,7 +52,10 @@ stage() {
   chmod 644 "$prefix/usr/share/metainfo/io.github.MagiGun.Sue.metainfo.xml"
   install -Dm644 README.md "$prefix/usr/share/doc/sue/README.md"
   install -Dm644 LICENSE "$prefix/usr/share/doc/sue/LICENSE"
-  install -Dm644 LICENSE "$prefix/usr/share/doc/sue/copyright"
+  install -Dm644 NOTICE "$prefix/usr/share/doc/sue/NOTICE"
+  # The notice first, then the license it names.
+  cat NOTICE LICENSE > "$prefix/usr/share/doc/sue/copyright"
+  chmod 644 "$prefix/usr/share/doc/sue/copyright"
 }
 
 # Tarball.
@@ -90,7 +93,7 @@ Name: sue
 Version: $version
 Release: 1
 Summary: Sue, the Singular Unified Environment
-License: LicenseRef-Sayn
+License: AGPL-3.0-or-later
 URL: https://github.com/MagiGun/sue
 Requires: alsa-lib, libxkbcommon, libwayland-client
 Recommends: vulkan-loader, mesa-libEGL, xdg-desktop-portal
@@ -110,6 +113,7 @@ cp -a $rpm/root/. %{buildroot}/
 /usr/share/metainfo/io.github.MagiGun.Sue.metainfo.xml
 /usr/share/doc/sue/README.md
 %license /usr/share/doc/sue/LICENSE
+%license /usr/share/doc/sue/NOTICE
 /usr/share/doc/sue/copyright
 SPEC
   rpmbuild --define "_topdir $rpm" --define "_build_id_links none" --target "$arch" -bb "$rpm/SPECS/sue.spec"

@@ -24,6 +24,7 @@ modules:
       - install -Dm644 io.github.MagiGun.Sue.desktop /app/share/applications/io.github.MagiGun.Sue.desktop
       - install -Dm644 io.github.MagiGun.Sue.metainfo.xml /app/share/metainfo/io.github.MagiGun.Sue.metainfo.xml
       - install -Dm644 usr/share/doc/sue/LICENSE /app/share/licenses/io.github.MagiGun.Sue/LICENSE
+      - install -Dm644 usr/share/doc/sue/NOTICE /app/share/licenses/io.github.MagiGun.Sue/NOTICE
     sources:
       - type: archive
         path: TARBALL
