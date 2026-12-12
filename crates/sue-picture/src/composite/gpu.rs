@@ -72,6 +72,9 @@ const NO_PAGE: u32 = 0xffff;
 pub enum GpuRenderError {
     /// The picture uses something only the CPU draws (which).
     Unsupported(&'static str),
+    /// The GPU program is still being made (see
+    /// [`GpuCompositor::without_waiting`]): ask again in a moment.
+    Waiting,
     /// The GPU failed.
     Gpu(CanvasGpuError),
 }
@@ -86,6 +89,7 @@ impl std::fmt::Display for GpuRenderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported(what) => write!(f, "the GPU does not draw {what} yet"),
+            Self::Waiting => write!(f, "the GPU program is still being made"),
             Self::Gpu(error) => error.fmt(f),
         }
     }
@@ -316,6 +320,8 @@ pub struct GpuCompositor {
     hasty: bool,
     /// The budget of the GPU it last drew on.
     budget: u64,
+    /// Pages written so far.
+    sent: u64,
     /// Strokes set or taken away since the last render: their layers and
     /// the layer pixels each showed.
     live_pending: Vec<(EntityId, [i64; 4])>,
@@ -812,6 +818,7 @@ impl GpuCompositor {
             refused: None,
             hasty: false,
             budget: u64::MAX,
+            sent: 0,
             live_pending: Vec::new(),
             bake_dirty: Vec::new(),
         }
@@ -895,6 +902,13 @@ impl GpuCompositor {
             + self.live_pages.pixels.len() as u64 * 4)
             * u64::from(PAGE * PAGE);
         slots + live
+    }
+
+    /// How many pages it has written to the GPU so far (whole or in
+    /// part).
+    #[must_use]
+    pub fn pages_sent(&self) -> u64 {
+        self.sent
     }
 
     /// The canvas it draws into.
@@ -983,9 +997,7 @@ impl GpuCompositor {
         };
         if self.hasty {
             if !gpu.program_ready(key, &program(self.shown))? {
-                return Err(GpuRenderError::Unsupported(
-                    "pictures while its program is being made",
-                ));
+                return Err(GpuRenderError::Waiting);
             }
         } else {
             gpu.program(key, &program(self.shown))?;
@@ -996,13 +1008,14 @@ impl GpuCompositor {
             self.plan_size = size;
         }
         self.frame += 1;
+        self.mark_used(&layers, 0, 0);
         let force = std::mem::take(&mut self.bake_dirty);
         let synced = self
             .sync(gpu, &layers, 0)
             .and_then(|()| self.bake(gpu, &mut layers, 0, 0, size, &force))
             .and_then(|()| self.sync_live(gpu, &layers));
         let synced = match synced {
-            Ok(()) if self.memory() > self.budget => Err(GpuRenderError::Unsupported(TOO_LARGE)),
+            Ok(()) if self.over_budget(gpu) => Err(GpuRenderError::Unsupported(TOO_LARGE)),
             other => other,
         };
         if let Err(error) = synced {
@@ -1145,6 +1158,7 @@ impl GpuCompositor {
                 PageKind::Coverage,
                 stamp,
             )?;
+            self.sent += 1;
             gpu.write_page(
                 PageKind::Coverage,
                 page,
@@ -1161,6 +1175,7 @@ impl GpuCompositor {
                     PageKind::Color,
                     stamp,
                 )?;
+                self.sent += 1;
                 gpu.write_page(
                     PageKind::Color,
                     page,
@@ -1174,6 +1189,19 @@ impl GpuCompositor {
         Ok(())
     }
 
+    /// Forgets everything it had on a GPU that is gone (its device lost),
+    /// giving nothing back to it: the next render on a new one sends
+    /// every page again.
+    pub fn forget(&mut self) {
+        self.slots.clear();
+        self.live_pages = LivePages {
+            shows_pixels: self.live_pages.shows_pixels,
+            ..LivePages::default()
+        };
+        self.plans.clear();
+        self.refused = None;
+    }
+
     /// Gives every page back (and forgets what the canvas holds).
     pub fn release(&mut self, gpu: &mut dyn CanvasGpu) {
         self.plans.clear();
@@ -1185,18 +1213,96 @@ impl GpuCompositor {
         }
     }
 
-    /// Frees the pages of rasters this frame did not use.
+    /// Keeps the pages of rasters this frame did not use (a hidden layer
+    /// shown again sends nothing) while they fit the budget.
     fn sweep(&mut self, gpu: &mut dyn CanvasGpu) {
+        self.evict(gpu, self.budget);
+    }
+
+    /// Frees the pages of rasters this frame does not use, the longest
+    /// unused first, until it keeps at most `limit` bytes.
+    fn evict(&mut self, gpu: &mut dyn CanvasGpu, limit: u64) {
+        if self.memory() <= limit {
+            return;
+        }
         let frame = self.frame;
-        self.slots.retain(|_, paged| {
-            if paged.seen == frame {
-                return true;
+        let mut unused: Vec<(u64, Slot)> = self
+            .slots
+            .iter()
+            .filter(|(_, paged)| paged.seen != frame)
+            .map(|(slot, paged)| (paged.seen, *slot))
+            .collect();
+        unused.sort_unstable_by_key(|(seen, _)| *seen);
+        for (_, slot) in unused {
+            if self.memory() <= limit {
+                break;
             }
-            for page in paged.pages.drain(..).flatten() {
-                gpu.free_page(paged.kind, page);
+            if let Some(paged) = self.slots.remove(&slot) {
+                for page in paged.pages.into_iter().flatten() {
+                    gpu.free_page(paged.kind, page);
+                }
             }
-            false
-        });
+        }
+    }
+
+    /// `true` when what this frame uses passes the budget, after freeing
+    /// what it does not use.
+    fn over_budget(&mut self, gpu: &mut dyn CanvasGpu) -> bool {
+        self.evict(gpu, self.budget);
+        self.memory() > self.budget
+    }
+
+    /// Marks the slots the visible `layers` read as used this frame, so
+    /// none of them is freed to make room for another.
+    fn mark_used(&mut self, layers: &[Layer<'_>], depth: usize, path: u64) {
+        let frame = self.frame;
+        let mut mark = |slot: Slot| {
+            if let Some(paged) = self.slots.get_mut(&slot) {
+                paged.seen = frame;
+            }
+        };
+        let mut groups = Vec::new();
+        for (index, layer) in layers.iter().enumerate() {
+            if !layer.style.visible {
+                continue;
+            }
+            let place = member_path(path, index);
+            if bake_reason(layer, depth).is_some() {
+                mark(baked_slot(layer, place));
+                continue;
+            }
+            match &layer.source {
+                Source::Raster { raster, .. } => mark(
+                    layer
+                        .id
+                        .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels),
+                ),
+                Source::Correction(Correction::Table(table)) => {
+                    mark(Slot::Table(table_key(table)));
+                }
+                Source::Gradient(gradient) => mark(Slot::Ramp(ramp_key(&gradient.look.map))),
+                Source::Correction(Correction::Pixel(filter)) => {
+                    if let crate::filters::Filter::Gradient { map } = filter.as_ref() {
+                        mark(Slot::Ramp(ramp_key(map)));
+                    }
+                }
+                Source::Group(members) => groups.push((members, place)),
+                _ => {}
+            }
+            if let Some(mask) = layer.mask {
+                mark(
+                    layer
+                        .id
+                        .map_or_else(|| Slot::Content(content(mask)), Slot::Mask),
+                );
+            }
+            for (mask, _) in &layer.outer {
+                mark(Slot::Content(content(mask)));
+            }
+        }
+        for (members, place) in groups {
+            self.mark_used(members, depth + 1, place);
+        }
     }
 
     /// Puts what the visible `layers` read on the GPU.
@@ -1218,7 +1324,7 @@ impl GpuCompositor {
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
                     self.raster(gpu, slot, raster, PageKind::Color)?;
                     // Past the budget, stop sending what will not be used.
-                    if self.memory() > self.budget {
+                    if self.over_budget(gpu) {
                         return Err(GpuRenderError::Unsupported(TOO_LARGE));
                     }
                 }
@@ -1262,7 +1368,7 @@ impl GpuCompositor {
             let place = member_path(path, index);
             if bake_reason(layer, depth).is_some() {
                 self.bake_layer(gpu, layer, baked_slot(layer, place), size, force)?;
-                if self.memory() > self.budget {
+                if self.over_budget(gpu) {
                     return Err(GpuRenderError::Unsupported(TOO_LARGE));
                 }
             } else if layer.style.visible
@@ -1377,6 +1483,7 @@ impl GpuCompositor {
                             page
                         }
                     };
+                    self.sent += 1;
                     gpu.write_page(PageKind::Color, page, [0, 0], [PAGE, PAGE], &bytes, stride);
                 }
                 None => {
@@ -1460,6 +1567,7 @@ impl GpuCompositor {
                         }
                     };
                     let stride = (PAGE * kind.bytes()) as usize;
+                    self.sent += 1;
                     gpu.write_page(kind, page, [0, 0], [PAGE, PAGE], &bytes, stride);
                 }
                 None => {
@@ -1487,6 +1595,7 @@ impl GpuCompositor {
         let mut pages = Vec::new();
         for bytes in ramp_bytes(map) {
             let page = gpu.alloc_page(PageKind::Color)?;
+            self.sent += 1;
             gpu.write_page(
                 PageKind::Color,
                 page,
@@ -1531,6 +1640,7 @@ impl GpuCompositor {
         for (channel, row) in table.iter().enumerate() {
             bytes[channel * PAGE as usize..(channel + 1) * PAGE as usize].copy_from_slice(row);
         }
+        self.sent += 1;
         gpu.write_page(
             PageKind::Gray,
             page,

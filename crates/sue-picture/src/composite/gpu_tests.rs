@@ -397,14 +397,14 @@ fn only_the_tiles_that_changed_go_up_again() {
     let layer = noise(&mut arena, &mut history, picture, 9, |x, _| x < 500);
     // A compositor of its own, so the other tests' pictures do not count.
     let mut own = GpuCompositor::new(5);
-    let mut pages = |arena: &Arena| {
+    let pages = |own: &mut GpuCompositor, arena: &Arena| {
         with_gpu(|canvas, _| {
             own.render(canvas, arena, picture, RenderOptions::default(), None)
                 .expect("the GPU draws it");
             own.memory() / u64::from(PAGE * PAGE * 4)
         })
     };
-    let Some(used) = pages(&arena) else {
+    let Some(used) = pages(&mut own, &arena) else {
         return;
     };
     // 3 by 2 tiles, the last column empty.
@@ -427,11 +427,26 @@ fn only_the_tiles_that_changed_go_up_again() {
         picture,
         [0, 0, width, height],
     );
-    assert_eq!(pages(&arena), Some(4));
-    // Hidden, the layer's pages go back.
+    assert_eq!(pages(&mut own, &arena), Some(4));
+    // Hidden, the layer's pages are kept while they fit, so showing it
+    // again sends nothing.
     set(&mut arena, &mut history, layer, picture::VISIBLE, false);
     agrees(&arena, picture, [0, 0, width, height]);
-    assert_eq!(pages(&arena), Some(0));
+    assert_eq!(pages(&mut own, &arena), Some(4));
+    let sent = own.pages_sent();
+    set(&mut arena, &mut history, layer, picture::VISIBLE, true);
+    assert_eq!(pages(&mut own, &arena), Some(4));
+    assert_eq!(own.pages_sent(), sent, "nothing sent again");
+    // Past the budget, what is not shown goes first.
+    set(&mut arena, &mut history, layer, picture::VISIBLE, false);
+    with_gpu(|canvas, _| {
+        let budget = canvas.budget();
+        canvas.set_budget(u64::from(PAGE * PAGE * 4) * 2);
+        own.render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        canvas.set_budget(budget);
+    });
+    assert_eq!(own.memory(), 0);
     with_gpu(|canvas, _| {
         own.release(canvas);
         canvas.free_canvas(5);
@@ -779,6 +794,36 @@ fn a_picture_past_the_budget_is_left_to_the_cpu_and_not_sent_again() {
             .render(canvas, &arena, picture, RenderOptions::default(), None)
             .expect("it fits now");
         let gpu = canvas.read(3, [0, 0, 600, 300]).expect("read");
+        let (most, _) = differences(&gpu, &cpu_shown(&arena, picture, None));
+        assert!(most <= 1, "differs by {most}");
+        compositor.release(canvas);
+    });
+}
+
+#[test]
+fn a_compositor_that_forgot_a_lost_gpu_sends_everything_to_a_new_one() {
+    let (mut arena, picture, mut history) = picture(300, 200, None);
+    noise(&mut arena, &mut history, picture, 43, |x, _| x % 70 < 40);
+    let mut compositor = GpuCompositor::shown(4);
+    let first = with_own_canvas(|canvas| {
+        compositor
+            .render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        compositor.pages_sent()
+    });
+    let Some(first) = first else {
+        return;
+    };
+    compositor.forget();
+    assert_eq!(compositor.memory(), 0);
+    // A new device: every page goes up again and the picture agrees.
+    with_own_canvas(|canvas| {
+        let drawn = compositor
+            .render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        assert_eq!(drawn.len(), 2, "every tile drawn");
+        assert_eq!(compositor.pages_sent(), first * 2);
+        let gpu = canvas.read(4, [0, 0, 300, 200]).expect("read");
         let (most, _) = differences(&gpu, &cpu_shown(&arena, picture, None));
         assert!(most <= 1, "differs by {most}");
         compositor.release(canvas);
