@@ -308,7 +308,7 @@ pub fn label(key: &str, value: &Value) -> String {
             &tr!("set-as-reference-layer"),
             &tr!("unset-reference-layer"),
         ),
-        other => tr!("set", other = other),
+        other => tr!("set", other = sue_core::txn::readable_key(other)),
     }
 }
 

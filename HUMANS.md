@@ -246,6 +246,8 @@ steps, never another's, and each studio and tool keeps its own for each file
 it works on. Sue's own changes (Settings, Open At Launch, the language) have
 their own history too, undone from Sue START. Sue Paint's Edit, Clear work
 history, History forgets the steps of the canvas in front.
+The Edit menu and the Undo and Redo buttons' tips name the step they take
+back or bring again: Undo G-pen, Redo Fill, Undo Layer Opacity.
 
 ### Settings
 

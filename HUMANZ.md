@@ -391,6 +391,10 @@ root ── A ── B ── C          undo ×2, then apply D:
   visited. `select_redo_branch` changes it.
 - `checkout(node)` walks to any node: it undoes up to the lowest common ancestor,
   then redoes down to the target. The cost is the path length.
+- `undo_label` and `redo_label` name the step `undo` and `redo` would move
+  over, so menus can read "Undo G-pen". A label is what people read:
+  `SetProperty` names its key through `txn::readable_key`
+  (`sue_paint.tool_size` reads "tool size").
 
 The kernel ships generic edits that name entities by `EntityId`, so they stay
 valid however often an entity is removed and brought back: `SpawnEntity`

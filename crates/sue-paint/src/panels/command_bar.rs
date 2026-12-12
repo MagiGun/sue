@@ -31,6 +31,9 @@ const MENU_SETTINGS: &str = "bar.settings";
 pub(crate) struct Look {
     /// What it is called.
     pub name: String,
+    /// What its tooltip calls it: the name, or what it would do now
+    /// ("Undo G-pen").
+    pub tip: String,
     /// The key that runs it, as menus show it; empty for none.
     pub keys: String,
     /// It can be pressed.
@@ -183,7 +186,7 @@ pub(crate) fn draw_slot(
     sue_wm::ui::focus_ring(ui, &response, radius, theme);
     let (enabled, on, name) = (look.enabled, look.on, look.name.clone());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, &name));
-    let tip = Tip::new(&look.name).shortcut(&look.keys);
+    let tip = Tip::new(&look.tip).shortcut(&look.keys);
     sue_wm::ui::tooltip(response, &tip, theme)
 }
 
@@ -191,8 +194,14 @@ impl SuePaint {
     /// How the button `slot` looks now.
     pub(crate) fn look_of(&self, slot: &Slot, cx: &AppletContext<'_>) -> Look {
         let (enabled, on) = self.item_state(&slot.item, cx);
+        let name = slot.item.label();
+        let tip = match &slot.item {
+            Item::Command(command) => crate::commands::edit::history_label(command, cx.history),
+            _ => None,
+        };
         Look {
-            name: slot.item.label(),
+            tip: tip.unwrap_or_else(|| name.clone()),
+            name,
             keys: self.item_keys(&slot.item, cx),
             enabled,
             on,

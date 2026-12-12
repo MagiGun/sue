@@ -60,6 +60,25 @@ fn can_redo(_: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(facts.history.can_redo())
 }
 
+/// What Edit, Undo or Edit, Redo (`command`) would do now, named from
+/// the step it moves over in `history`: "Undo G-pen", "Redo Fill". `None`
+/// for any other command, or with nothing to undo or redo (the plain
+/// registry label stays, grayed).
+pub(crate) fn history_label(
+    command: &str,
+    history: &sue_core::UndoStack<sue_wm::World>,
+) -> Option<String> {
+    match command {
+        "edit.undo" => history
+            .undo_label()
+            .map(|step| tr!("undo-step", step = step)),
+        "edit.redo" => history
+            .redo_label()
+            .map(|step| tr!("redo-step", step = step)),
+        _ => None,
+    }
+}
+
 // What each command does.
 
 /// Edit, Undo and Edit, Redo: the words being typed are kept first.

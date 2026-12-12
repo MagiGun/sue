@@ -145,7 +145,7 @@ impl SuePaint {
                 .ok()
                 .and_then(|entity| entity.property(&live.key).cloned())
                 .map_or_else(
-                    || tr!("set-2", key = live.key),
+                    || tr!("set-2", key = sue_core::txn::readable_key(&live.key)),
                     |value| doc::label(&live.key, &value),
                 );
             let step = match live.old {
@@ -180,6 +180,15 @@ impl SuePaint {
         };
         if crate::menus::set_label(&mut self.menus, "window.hide_all", &hide_all) {
             self.bound.invalidate();
+        }
+        // Undo and Redo name the step they would take: "Undo G-pen".
+        for command in ["edit.undo", "edit.redo"] {
+            let label = crate::commands::edit::history_label(command, cx.history)
+                .or_else(|| crate::commands::registry().label(command))
+                .unwrap_or_default();
+            if crate::menus::set_label(&mut self.menus, command, &label) {
+                self.bound.invalidate();
+            }
         }
         self.bound
             .refresh(&mut self.menus, cx.rice(), KEYS_SECTION, shortcut_table());

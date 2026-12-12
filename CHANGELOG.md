@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Undo and Redo say what they take back: the Edit menu and the buttons'
+  tips read "Undo G-pen" or "Redo Fill", and plain Undo, grayed, when
+  there is nothing to undo.
 - Sue is one application now, with different layouts to come, instead of
   separate studios. The Hub is gone: Sue opens on **Sue START** ("START"
   in silver), which shows your recent projects and nothing else, newest

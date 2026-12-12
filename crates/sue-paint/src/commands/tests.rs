@@ -753,3 +753,31 @@ fn every_command_is_in_a_group_whose_commands_are_all_run_by_a_test() {
         "commands in a group no test runs whole: {outside:?}"
     );
 }
+
+/// Edit, Undo and Redo name the step they move over, from the history
+/// of the canvas; with nothing to move over they keep their plain names.
+#[test]
+fn undo_and_redo_name_the_step() {
+    use super::edit::history_label;
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut world = sue_wm::World::default();
+    let mut history = sue_core::UndoStack::new();
+    assert_eq!(history_label("edit.undo", &history), None);
+    history
+        .apply(
+            &mut world,
+            sue_wm::ArenaEdit(sue_core::txn::Batch::new("G-pen")),
+        )
+        .expect("an empty step applies");
+    assert_eq!(
+        history_label("edit.undo", &history).as_deref(),
+        Some("Undo G-pen")
+    );
+    assert_eq!(history_label("edit.redo", &history), None);
+    history.undo(&mut world).expect("it undoes");
+    assert_eq!(
+        history_label("edit.redo", &history).as_deref(),
+        Some("Redo G-pen")
+    );
+    assert_eq!(history_label("file.new", &history), None);
+}

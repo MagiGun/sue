@@ -19,7 +19,7 @@ mod anim;
 mod assets;
 mod canvas;
 mod color;
-mod edit;
+pub(crate) mod edit;
 mod extras;
 mod figure;
 mod file;
