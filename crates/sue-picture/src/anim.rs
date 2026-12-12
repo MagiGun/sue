@@ -1265,15 +1265,16 @@ pub fn import_cels(
     for (frame, cel) in ids.iter().enumerate() {
         sequence = assign(&sequence, track, frame as u32, Some(*cel), picture, length);
     }
-    let mut edit = Edit::new(label);
-    for spawn in spawns {
-        edit = edit.then(spawn);
-    }
-    edit = edit.then(folder_spawn);
-    for cel in &ids {
-        edit = edit.then(Relate::new(Relation::new(folder, MEMBER, *cel)));
-    }
-    let edit = edit
+    // New cels first, then their folder, then each cel joined to it.
+    let created = spawns
+        .into_iter()
+        .fold(Edit::new(label), |so_far, spawn| so_far.then(spawn))
+        .then(folder_spawn);
+    let edit = ids
+        .iter()
+        .fold(created, |so_far, cel| {
+            so_far.then(Relate::new(Relation::new(folder, MEMBER, *cel)))
+        })
         .then(SetExtension::set(picture, sequence))
         .then(SetProperty::new(picture, LENGTH, i64::from(length)));
     Ok((edit, track))
