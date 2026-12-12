@@ -11,9 +11,14 @@
 //! writes the words `gpu.wgsl` reads: one record a layer that can show
 //! there, bottom first, as [`rows::picks`](super::rows) keeps them.
 //!
-//! What the GPU does not do yet (gradient and material layers, layers
-//! seen through a camera, a stroke being painted, corrections that mix
-//! channels, effects that look at neighbors, float pixels) makes
+//! A layer the program does not draw itself (gradient and material
+//! layers, layers seen through a camera, tone and the effects that look
+//! at neighbors, float pixels, a stroke only the CPU shows) is baked:
+//! what it lays before its opacity, clipping and blending is made on the
+//! CPU into pages of the canvas's own squares, again only for the squares
+//! whose rasters or stroke changed, and the program blends those like any
+//! layer. That is exact, as none of it reads under the layer. What does
+//! read under it and the program cannot do makes
 //! [`GpuCompositor::render`] answer [`GpuRenderError::Unsupported`], and
 //! the caller draws with the CPU.
 
@@ -27,7 +32,8 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::{BlendMode, picture};
 use sue_platform::{CanvasGpu, CanvasGpuError, PAGE, Page, PageKind, Tile};
 
-use super::gather::{Correction, Layer, Source, gather_view};
+use super::gather::{Correction, Layer, Source, gather_view, prepare};
+use super::rows;
 use super::{FrameView, LiveStroke, RenderOptions};
 
 /// The program, after the executor's prelude.
@@ -48,6 +54,8 @@ const FLAT: u32 = 2;
 const CORRECTION: u32 = 3;
 const GROUP_BEGIN: u32 = 4;
 const GROUP_END: u32 = 5;
+const GRADIENT: u32 = 6;
+const MIXING: u32 = 7;
 
 const CLIP: u32 = 1;
 const MASK: u32 = 4;
@@ -64,6 +72,9 @@ const NO_PAGE: u32 = 0xffff;
 pub enum GpuRenderError {
     /// The picture uses something only the CPU draws (which).
     Unsupported(&'static str),
+    /// The GPU program is still being made (see
+    /// [`GpuCompositor::without_waiting`]): ask again in a moment.
+    Waiting,
     /// The GPU failed.
     Gpu(CanvasGpuError),
 }
@@ -78,6 +89,7 @@ impl std::fmt::Display for GpuRenderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported(what) => write!(f, "the GPU does not draw {what} yet"),
+            Self::Waiting => write!(f, "the GPU program is still being made"),
             Self::Gpu(error) => error.fmt(f),
         }
     }
@@ -132,6 +144,11 @@ enum Slot {
     Content(u64),
     /// A correction's tables, by what they hold.
     Table(u64),
+    /// A baked layer (see [`bake_reason`]), in the canvas's own squares.
+    Baked(u64),
+    /// A gradient's colors along it (see [`ramp_bytes`]), by what they
+    /// are.
+    Ramp(u64),
 }
 
 /// A raster on the GPU: a page for each of its 256 pixel tiles that has
@@ -187,11 +204,22 @@ fn paged_word(
         (tile[0] - offset[0]).div_euclid(size),
         (tile[1] - offset[1]).div_euclid(size),
     ];
+    // A tile on the pages' own squares reads one page only, so the
+    // others' changes do not draw it again.
+    let none = (NO_PAGE, 0);
+    let (right, down) = (
+        (tile[0] - offset[0]).rem_euclid(size) != 0,
+        (tile[1] - offset[1]).rem_euclid(size) != 0,
+    );
     let pages = [
         page(k[0], k[1]),
-        page(k[0] + 1, k[1]),
-        page(k[0], k[1] + 1),
-        page(k[0] + 1, k[1] + 1),
+        if right { page(k[0] + 1, k[1]) } else { none },
+        if down { page(k[0], k[1] + 1) } else { none },
+        if right && down {
+            page(k[0] + 1, k[1] + 1)
+        } else {
+            none
+        },
     ];
     if pages.iter().all(|(page, _)| *page == NO_PAGE) {
         return None;
@@ -292,6 +320,17 @@ pub struct GpuCompositor {
     hasty: bool,
     /// The budget of the GPU it last drew on.
     budget: u64,
+    /// Pages written so far.
+    sent: u64,
+    /// The first layer drawn is the lowest layers made one (see
+    /// [`fit_budget`]).
+    prefix: bool,
+    /// Strokes set or taken away since the last render: their layers and
+    /// the layer pixels each showed.
+    live_pending: Vec<(EntityId, [i64; 4])>,
+    /// Canvas rectangles a stroke changed since baked layers were last
+    /// baked.
+    bake_dirty: Vec<(EntityId, [i64; 4])>,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -302,8 +341,6 @@ impl std::fmt::Debug for GpuCompositor {
     }
 }
 
-/// Whether the GPU draws every layer of `layers` that can show, `depth`
-/// folders deep.
 /// The shown layers of `picture` (at its top level) that only the CPU
 /// draws, each with what in it the GPU does not draw: hidden, the rest
 /// of the picture composites on the GPU.
@@ -319,75 +356,443 @@ pub fn cpu_only_layers(
         .iter()
         .filter_map(|layer| {
             let id = layer.id?;
-            match supported(std::slice::from_ref(layer), 0) {
-                Err(GpuRenderError::Unsupported(what)) => Some((id, what)),
-                _ => None,
-            }
+            refusal(std::slice::from_ref(layer)).map(|what| (id, what))
         })
         .collect()
 }
 
-fn supported(layers: &[Layer<'_>], depth: usize) -> Result<(), GpuRenderError> {
-    for layer in layers {
-        if !layer.style.visible {
-            continue;
+/// Whether the GPU draws every layer of `layers` that can show, by its
+/// program or baked: everything but a correction that mixes channels,
+/// which reads what is under it.
+fn supported(layers: &[Layer<'_>]) -> Result<(), GpuRenderError> {
+    match refusal(layers) {
+        Some(what) => Err(GpuRenderError::Unsupported(what)),
+        None => Ok(()),
+    }
+}
+
+/// What among `layers` (at one level: a folder that is baked takes its
+/// own members along) only the CPU draws.
+fn refusal(layers: &[Layer<'_>]) -> Option<&'static str> {
+    layers.iter().find_map(|layer| match &layer.source {
+        Source::Correction(Correction::Pixel(filter))
+            if layer.style.visible && mixing(filter, NO_PAGE).is_none() =>
+        {
+            Some("this correction")
         }
-        let effects = &layer.effects;
-        let unsupported = match &layer.source {
-            Source::Gradient(_) => Some("gradient layers"),
-            Source::Material { .. } => Some("material layers"),
-            Source::Correction(Correction::Pixel(_)) => Some("corrections that mix channels"),
-            Source::Raster { raster, .. } if raster.format() == PixelFormat::RgbaF32 => {
-                Some("float pixels")
-            }
-            Source::Group(members) => {
-                if depth + 1 >= DEPTH {
-                    Some("folders nested this deep")
-                } else {
-                    supported(members, depth + 1)
-                        .err()
-                        .map(|error| match error {
-                            GpuRenderError::Unsupported(what) => what,
-                            GpuRenderError::Gpu(_) => "this",
-                        })
-                }
-            }
-            _ => None,
+        _ => None,
+    })
+}
+
+/// The words `gpu.wgsl` does correction `filter` by, one that mixes
+/// channels (see `mixing` there), with `ramp` the page of its gradient
+/// map's colors; `None` for one it does not do.
+fn mixing(filter: &crate::filters::Filter, ramp: u32) -> Option<[[u32; 4]; 4]> {
+    use crate::filters::Filter;
+    let unit = |rgb: [u8; 3]| rgb.map(|value| f32::from(value) / 255.0);
+    let (op, params) = match *filter {
+        Filter::HueSaturation {
+            hue,
+            saturation,
+            luminosity,
+        } => (1, [[hue, saturation, luminosity, 0.0], [0.0; 4], [0.0; 4]]),
+        Filter::ColorBalance { shifts, .. } => {
+            let row = |[r, g, b]: [f32; 3]| [r, g, b, 0.0];
+            (2, [row(shifts[0]), row(shifts[1]), row(shifts[2])])
         }
-        .or_else(|| layer.warp.map(|_| "layers seen through a camera"))
-        .or_else(|| {
-            layer
-                .live
-                .as_ref()
-                .filter(|live| live.brush_view().is_none())
-                .map(|_| "this kind of stroke being painted")
-        })
-        .or_else(|| {
-            (effects.border.is_some()
-                || effects.watercolor.is_some()
-                || effects.extract.is_some()
-                || effects.tone.is_some())
-            .then_some("these layer effects")
-        })
-        .or_else(|| {
-            let float = |mask: &RasterTile2D| mask.format() == PixelFormat::RgbaF32;
-            (layer.mask.is_some_and(float) || layer.outer.iter().any(|(mask, _)| float(mask)))
-                .then_some("float masks")
-        })
-        .or_else(|| {
-            let far = |at: [i64; 2]| at.iter().any(|value| value.abs() >= FARTHEST);
-            let offset = match &layer.source {
-                Source::Raster { offset, .. } => *offset,
-                _ => [0, 0],
-            };
-            (far(offset) || far(layer.mask_offset) || layer.outer.iter().any(|(_, at)| far(*at)))
-                .then_some("layers this far off the picture")
-        });
-        if let Some(what) = unsupported {
-            return Err(GpuRenderError::Unsupported(what));
+        Filter::Binarize { threshold } => (3, [[threshold, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]]),
+        Filter::GradientMap { from, to } => {
+            let ([a, b, c], [d, e, f]) = (unit(from), unit(to));
+            (4, [[a, b, c, 0.0], [d, e, f, 0.0], [0.0; 4]])
+        }
+        Filter::Gradient { .. } => (5, [[0.0; 4]; 3]),
+        _ => return None,
+    };
+    Some([
+        [op, ramp, 0, 0],
+        floats(params[0]),
+        floats(params[1]),
+        floats(params[2]),
+    ])
+}
+
+/// Why the program cannot draw `layer` itself, `depth` folders deep, so
+/// it is baked: what [`rows::unblended`](super::rows) gives for it, made
+/// on the CPU into pages of the canvas's own squares and blended by the
+/// program like any raster. Exact, as nothing it bakes reads under the
+/// layer (its opacity, clipping and blending stay the program's).
+fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
+    if !layer.style.visible {
+        return None;
+    }
+    let effects = &layer.effects;
+    match &layer.source {
+        Source::Material { .. } => Some("material layers"),
+        Source::Raster { raster, .. } if raster.format() == PixelFormat::RgbaF32 => {
+            Some("float pixels")
+        }
+        Source::Group(members) => {
+            if depth + 1 >= DEPTH {
+                Some("folders nested this deep")
+            } else {
+                refusal(members)
+            }
+        }
+        _ => None,
+    }
+    .or_else(|| layer.warp.map(|_| "layers seen through a camera"))
+    .or_else(|| {
+        layer
+            .live
+            .as_ref()
+            .filter(|live| live.brush_view().is_none())
+            .map(|_| "this kind of stroke being painted")
+    })
+    .or_else(|| {
+        (effects.border.is_some()
+            || effects.watercolor.is_some()
+            || effects.extract.is_some()
+            || effects.tone.is_some())
+        .then_some("these layer effects")
+    })
+    .or_else(|| {
+        let float = |mask: &RasterTile2D| mask.format() == PixelFormat::RgbaF32;
+        (layer.mask.is_some_and(float) || layer.outer.iter().any(|(mask, _)| float(mask)))
+            .then_some("float masks")
+    })
+    .or_else(|| {
+        let far = |at: [i64; 2]| at.iter().any(|value| value.abs() >= FARTHEST);
+        let offset = match &layer.source {
+            Source::Raster { offset, .. } => *offset,
+            _ => [0, 0],
+        };
+        (far(offset) || far(layer.mask_offset) || layer.outer.iter().any(|(_, at)| far(*at)))
+            .then_some("layers this far off the picture")
+    })
+}
+
+/// Whether `layer`, member `index` of a list `depth` folders deep, is
+/// baked: by [`bake_reason`], or as the run of the lowest layers made one
+/// (`prefix`, see [`fit_budget`]).
+fn bakes(prefix: bool, layer: &Layer<'_>, depth: usize, index: usize) -> bool {
+    (prefix && depth == 0 && index == 0) || bake_reason(layer, depth).is_some()
+}
+
+/// About how many bytes of pages `layer` takes on the GPU on a canvas of
+/// `size` (its rasters' whole size, a baked one the canvas's).
+fn page_cost(layer: &Layer<'_>, depth: usize, size: [u32; 2]) -> u64 {
+    if !layer.style.visible {
+        return 0;
+    }
+    let pages = |w: u32, h: u32, kind: PageKind| {
+        u64::from(w.div_ceil(PAGE))
+            * u64::from(h.div_ceil(PAGE))
+            * u64::from(PAGE * PAGE * kind.bytes())
+    };
+    if bake_reason(layer, depth).is_some() {
+        return pages(size[0], size[1], PageKind::Color);
+    }
+    let own = match &layer.source {
+        // The squares it has pixels in, where that is known.
+        Source::Raster { raster, .. } => layer.occupancy.as_ref().map_or_else(
+            || pages(raster.width(), raster.height(), PageKind::Color),
+            |occupancy| occupancy.squares() as u64 * u64::from(PAGE * PAGE * 4),
+        ),
+        Source::Group(members) => members
+            .iter()
+            .map(|member| page_cost(member, depth + 1, size))
+            .sum(),
+        _ => 0,
+    };
+    let masks: u64 = layer
+        .mask
+        .iter()
+        .chain(layer.outer.iter().map(|(mask, _)| mask))
+        .map(|mask| pages(mask.width(), mask.height(), PageKind::Gray))
+        .sum();
+    own + masks
+}
+
+/// `layers` as the GPU draws them within `budget` bytes on a canvas of
+/// `size`: as they are when they fit, or with their lowest layers made
+/// one folder that is baked (composited on the CPU into one layer's
+/// pages), as few as leave the rest room. Exact, as the lowest layers
+/// composite from nothing either way; the first layer left on its own is
+/// never a clipped one. The second answer says whether it made one.
+fn fit_budget<'a>(layers: Vec<Layer<'a>>, size: [u32; 2], budget: u64) -> (Vec<Layer<'a>>, bool) {
+    let room = budget / 10 * 9;
+    let costs: Vec<u64> = layers
+        .iter()
+        .map(|layer| page_cost(layer, 0, size))
+        .collect();
+    if costs.iter().sum::<u64>() <= room || layers.len() < 2 {
+        return (layers, false);
+    }
+    let baked = u64::from(size[0].div_ceil(PAGE))
+        * u64::from(size[1].div_ceil(PAGE))
+        * u64::from(PAGE * PAGE * PageKind::Color.bytes());
+    let mut left = room.saturating_sub(baked);
+    let mut split = layers.len();
+    while split > 1 && costs[split - 1] <= left {
+        left -= costs[split - 1];
+        split -= 1;
+    }
+    while split < layers.len() && layers[split].style.clip {
+        split += 1;
+    }
+    if split < 2 {
+        return (layers, false);
+    }
+    let mut layers = layers;
+    let rest = layers.split_off(split);
+    let mut out = vec![Layer::new(
+        Source::Group(layers),
+        picture::LayerStyle::default(),
+    )];
+    out.extend(rest);
+    (out, true)
+}
+
+/// The slot a baked layer's pages are kept in: by its entity, or by its
+/// place (`path`) for a layer with none.
+fn baked_slot(layer: &Layer<'_>, path: u64) -> Slot {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    match layer.id {
+        Some(id) => id.hash(&mut hasher),
+        None => path.hash(&mut hasher),
+    }
+    Slot::Baked(hasher.finish())
+}
+
+/// The place of member `index` of the layers at place `path`.
+fn member_path(path: u64, index: usize) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (path, index).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// How far from a pixel the effects of `layer` itself read (border,
+/// watercolor edge, extracted lines), in pixels.
+fn reach(layer: &Layer<'_>) -> i64 {
+    let effects = &layer.effects;
+    let widest = [
+        effects.border.map(|border| border.0),
+        effects.watercolor.map(|rim| rim.0),
+        effects.extract.map(|lines| lines.1),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|width| width.is_finite())
+    .fold(0.0_f32, f32::max);
+    if widest > 0.0 {
+        widest.min(65_536.0).ceil() as i64 + 2
+    } else {
+        0
+    }
+}
+
+/// [`reach`] of `layer` and, for a folder, of whatever it holds.
+fn total_reach(layer: &Layer<'_>) -> i64 {
+    let inner = match &layer.source {
+        Source::Group(members) => members.iter().map(total_reach).max().unwrap_or(0),
+        _ => 0,
+    };
+    reach(layer) + inner
+}
+
+/// Feeds what of `layer` holds everywhere into `hasher`: its settings and
+/// the sizes of its rasters, and of its members for a folder.
+fn bake_settings(layer: &Layer<'_>, hasher: &mut impl Hasher) {
+    format!(
+        "{:?}|{:?}|{:?}|{:?}|{:?}",
+        layer.style, layer.effects, layer.tint, layer.warp, layer.mask_offset
+    )
+    .hash(hasher);
+    layer.id.hash(hasher);
+    let shape = |raster: &RasterTile2D| (raster.width(), raster.height(), raster.format() as u8);
+    layer.mask.map(shape).hash(hasher);
+    for (mask, at) in &layer.outer {
+        (shape(mask), at).hash(hasher);
+    }
+    match &layer.source {
+        Source::Paper(rgb) => format!("paper {rgb:?}").hash(hasher),
+        Source::Solid(rgba) => format!("solid {rgba:?}").hash(hasher),
+        Source::Gradient(gradient) => format!("{gradient:?}").hash(hasher),
+        Source::Material { image, place } => {
+            content(image).hash(hasher);
+            format!("{place:?}").hash(hasher);
+        }
+        Source::Raster { raster, offset } => (shape(raster), offset).hash(hasher),
+        Source::Correction(Correction::Table(table)) => table.hash(hasher),
+        Source::Correction(Correction::Pixel(filter)) => format!("{filter:?}").hash(hasher),
+        Source::Group(members) => {
+            members.len().hash(hasher);
+            for member in members {
+                bake_settings(member, hasher);
+            }
         }
     }
-    Ok(())
+}
+
+/// Feeds the revisions of the raster tiles `layer` reads for the canvas
+/// rectangle `rect` into `hasher`.
+fn bake_tiles(layer: &Layer<'_>, rect: [i64; 4], hasher: &mut impl Hasher) {
+    if !layer.style.visible {
+        return;
+    }
+    let r = reach(layer);
+    let rect = [rect[0] - r, rect[1] - r, rect[2] + r, rect[3] + r];
+    // Through a camera a pixel may look anywhere on the layer.
+    let whole = layer.warp.is_some();
+    match &layer.source {
+        Source::Raster { raster, offset } => revisions_in(raster, *offset, rect, whole, hasher),
+        Source::Group(members) => {
+            for member in members {
+                bake_tiles(member, rect, hasher);
+            }
+        }
+        _ => {}
+    }
+    if let Some(mask) = layer.mask {
+        revisions_in(mask, layer.mask_offset, rect, whole, hasher);
+    }
+    for (mask, at) in &layer.outer {
+        revisions_in(mask, *at, rect, false, hasher);
+    }
+}
+
+/// Feeds the revisions of the tiles of `raster`, placed at `offset`,
+/// that the canvas rectangle `rect` covers (all of them when `whole`)
+/// into `hasher`.
+fn revisions_in(
+    raster: &RasterTile2D,
+    offset: [i64; 2],
+    rect: [i64; 4],
+    whole: bool,
+    hasher: &mut impl Hasher,
+) {
+    let revisions = raster.tile_revisions();
+    let size = i64::from(TILE_SIZE);
+    let across = i64::from(raster.width().div_ceil(TILE_SIZE));
+    let down = i64::from(raster.height().div_ceil(TILE_SIZE));
+    if whole || revisions.len() as i64 != across * down {
+        revisions.hash(hasher);
+        return;
+    }
+    let x0 = (rect[0] - offset[0]).div_euclid(size).max(0);
+    let y0 = (rect[1] - offset[1]).div_euclid(size).max(0);
+    let x1 = (rect[2] - 1 - offset[0]).div_euclid(size).min(across - 1);
+    let y1 = (rect[3] - 1 - offset[1]).div_euclid(size).min(down - 1);
+    for ty in y0..=y1 {
+        for tx in x0..=x1 {
+            revisions[(ty * across + tx) as usize].hash(hasher);
+        }
+    }
+}
+
+/// A number for the colors of `map` along it.
+fn ramp_key(map: &crate::gradient_map::GradientMap) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    format!("{map:?}").hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The colors of `map` along it as two color pages, the high bytes and
+/// the low bytes of 16 bit straight RGBA: texel `n` (row by row) is the
+/// color at place `n / 65535` (`ramp` in `gpu.wgsl` reads them).
+fn ramp_bytes(map: &crate::gradient_map::GradientMap) -> [Vec<u8>; 2] {
+    let count = PAGE * PAGE;
+    let mut high = Vec::with_capacity(count as usize * 4);
+    let mut low = Vec::with_capacity(count as usize * 4);
+    for n in 0..count {
+        let color = map.at(n as f32 / (count - 1) as f32);
+        for value in color {
+            let wide = (value.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            high.push((wide >> 8) as u8);
+            low.push(wide as u8);
+        }
+    }
+    [high, low]
+}
+
+/// The number `gpu.wgsl` knows a gradient's shape by.
+const fn shape_code(shape: crate::gradient::Shape) -> u32 {
+    match shape {
+        crate::gradient::Shape::Linear => 0,
+        crate::gradient::Shape::Circle => 1,
+        crate::gradient::Shape::Ellipse => 2,
+    }
+}
+
+/// The number `gpu.wgsl` knows a gradient's edge process by.
+const fn edge_code(edge: crate::gradient::Edge) -> u32 {
+    match edge {
+        crate::gradient::Edge::Extend => 0,
+        crate::gradient::Edge::Repeat => 1,
+        crate::gradient::Edge::Mirror => 2,
+        crate::gradient::Edge::Clip => 3,
+    }
+}
+
+/// The page of a baked `layer` (see [`bake_reason`]) over the canvas
+/// rectangle `rect` (in one page square), straight RGBA8; `None` when
+/// nothing of it shows there.
+fn bake_page(layer: &Layer<'_>, rect: [u32; 4]) -> Option<Vec<u8>> {
+    let mut out = vec![0_u8; (PAGE * PAGE * 4) as usize];
+    let mut any = false;
+    if let Source::Group(members) = &layer.source {
+        // A folder's members as the CPU compositor's tiles take them:
+        // only those that show in each 64 pixel square, read along rows
+        // where they are plain.
+        for by in (rect[1]..rect[3]).step_by(64) {
+            for bx in (rect[0]..rect[2]).step_by(64) {
+                let picks = rows::picks(members, bx, by);
+                let plain = rows::picks_plain(members, &picks);
+                for y in by..(by + 64).min(rect[3]) {
+                    let sources = if plain {
+                        rows::pick_rows(members, &picks, y)
+                    } else {
+                        Vec::new()
+                    };
+                    for x in bx..(bx + 64).min(rect[2]) {
+                        let color = rows::unblended(layer, x, y, |members| {
+                            if plain {
+                                rows::fold_plain_picked(members, &picks, &sources, x)
+                            } else {
+                                rows::fold_picked(members, &picks, x, y)
+                            }
+                        });
+                        any |= put(&mut out, rect, x, y, color);
+                    }
+                }
+            }
+        }
+        return any.then_some(out);
+    }
+    for y in rect[1]..rect[3] {
+        for x in rect[0]..rect[2] {
+            let color = rows::unblended(layer, x, y, |members| rows::pixel(members, x, y));
+            any |= put(&mut out, rect, x, y, color);
+        }
+    }
+    any.then_some(out)
+}
+
+/// Writes `color` (straight) at canvas pixel `(x, y)` of the page over
+/// `rect` as bytes; `true` when it shows at all.
+fn put(out: &mut [u8], rect: [u32; 4], x: u32, y: u32, color: [f32; 4]) -> bool {
+    let alpha = rows::to_byte(color[3]);
+    if alpha == 0 {
+        return false;
+    }
+    let at = (((y - rect[1]) * PAGE + (x - rect[0])) * 4) as usize;
+    out[at..at + 4].copy_from_slice(&[
+        rows::to_byte(color[0]),
+        rows::to_byte(color[1]),
+        rows::to_byte(color[2]),
+        alpha,
+    ]);
+    true
 }
 
 /// The program for a canvas over the checkerboard (`shown`) or of
@@ -533,6 +938,10 @@ impl GpuCompositor {
             refused: None,
             hasty: false,
             budget: u64::MAX,
+            sent: 0,
+            prefix: false,
+            live_pending: Vec::new(),
+            bake_dirty: Vec::new(),
         }
     }
 
@@ -572,20 +981,26 @@ impl GpuCompositor {
             _ => false,
         };
         if !same {
+            // What the old stroke showed and the new one shows, in its
+            // layer's pixels: baked layers holding them are baked again.
+            for stroke in [&self.live, &live].into_iter().flatten() {
+                if let Some(bounds) = stroke.bounds() {
+                    self.live_pending.push((stroke.layer(), bounds));
+                }
+            }
             self.live = live;
             self.live_dirty.clear();
-            if let Some(bounds) = self.live.as_ref().and_then(|live| live.bounds()) {
-                let clamp = |v: i64| v.clamp(0, i64::from(u32::MAX)) as u32;
-                self.live_dirty.push(bounds.map(clamp));
-            }
         }
     }
 
     /// The stroke tiles in canvas rectangles `rects` changed: the next
     /// render reads them again.
     pub fn live_changed(&mut self, rects: &[[u32; 4]]) {
-        if self.live.is_some() {
+        if let Some(live) = &self.live {
+            let layer = live.layer();
             self.live_dirty.extend_from_slice(rects);
+            self.bake_dirty
+                .extend(rects.iter().map(|rect| (layer, rect.map(i64::from))));
         }
     }
 
@@ -609,6 +1024,13 @@ impl GpuCompositor {
             + self.live_pages.pixels.len() as u64 * 4)
             * u64::from(PAGE * PAGE);
         slots + live
+    }
+
+    /// How many pages it has written to the GPU so far (whole or in
+    /// part).
+    #[must_use]
+    pub fn pages_sent(&self) -> u64 {
+        self.sent
     }
 
     /// The canvas it draws into.
@@ -640,6 +1062,13 @@ impl GpuCompositor {
         let result = self.render_inner(gpu, arena, picture, options, view);
         if result.is_err() {
             self.plans.clear();
+            // Bake every baked layer again: what changed may not be in
+            // its pages yet.
+            for (slot, paged) in &mut self.slots {
+                if matches!(slot, Slot::Baked(_)) {
+                    paged.revisions.clear();
+                }
+            }
         }
         result
     }
@@ -659,7 +1088,24 @@ impl GpuCompositor {
         if let Some(live) = &self.live {
             attach_live(&mut layers, live);
         }
-        supported(&layers, 0)?;
+        // Strokes set or taken away, in canvas pixels.
+        for (layer, bounds) in std::mem::take(&mut self.live_pending) {
+            let Some(offset) = live_offset(&layers, layer) else {
+                continue;
+            };
+            let rect = [
+                bounds[0] + offset[0],
+                bounds[1] + offset[1],
+                bounds[2] + offset[0],
+                bounds[3] + offset[1],
+            ];
+            self.bake_dirty.push((layer, rect));
+            if self.live.as_ref().is_some_and(|live| live.layer() == layer) {
+                let clamp = |v: i64| v.clamp(0, i64::from(u32::MAX)) as u32;
+                self.live_dirty.push(rect.map(clamp));
+            }
+        }
+        supported(&layers)?;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         layout_key(&layers, &mut hasher);
         let layout = hasher.finish();
@@ -673,24 +1119,30 @@ impl GpuCompositor {
         };
         if self.hasty {
             if !gpu.program_ready(key, &program(self.shown))? {
-                return Err(GpuRenderError::Unsupported(
-                    "pictures while its program is being made",
-                ));
+                return Err(GpuRenderError::Waiting);
             }
         } else {
             gpu.program(key, &program(self.shown))?;
         }
         self.budget = gpu.budget();
+        let (mut layers, prefix) = fit_budget(layers, size, self.budget);
+        if prefix != self.prefix {
+            self.prefix = prefix;
+            self.plans.clear();
+        }
         if gpu.canvas(self.canvas, size)? || self.plan_size != size {
             self.plans.clear();
             self.plan_size = size;
         }
         self.frame += 1;
+        self.mark_used(&layers, 0, 0);
+        let force = std::mem::take(&mut self.bake_dirty);
         let synced = self
-            .sync(gpu, &layers)
+            .sync(gpu, &layers, 0)
+            .and_then(|()| self.bake(gpu, &mut layers, 0, 0, size, &force))
             .and_then(|()| self.sync_live(gpu, &layers));
         let synced = match synced {
-            Ok(()) if self.memory() > self.budget => Err(GpuRenderError::Unsupported(TOO_LARGE)),
+            Ok(()) if self.over_budget(gpu) => Err(GpuRenderError::Unsupported(TOO_LARGE)),
             other => other,
         };
         if let Err(error) = synced {
@@ -713,7 +1165,7 @@ impl GpuCompositor {
                 let tile = [i64::from(tx * PAGE), i64::from(ty * PAGE)];
                 let mut words = Vec::new();
                 let stamps = Cell::new(0);
-                self.encode(&layers, tile, &mut words, &stamps);
+                self.encode(&layers, 0, 0, tile, &mut words, &stamps);
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 words.hash(&mut hasher);
                 stamps.get().hash(&mut hasher);
@@ -833,6 +1285,7 @@ impl GpuCompositor {
                 PageKind::Coverage,
                 stamp,
             )?;
+            self.sent += 1;
             gpu.write_page(
                 PageKind::Coverage,
                 page,
@@ -849,6 +1302,7 @@ impl GpuCompositor {
                     PageKind::Color,
                     stamp,
                 )?;
+                self.sent += 1;
                 gpu.write_page(
                     PageKind::Color,
                     page,
@@ -862,6 +1316,19 @@ impl GpuCompositor {
         Ok(())
     }
 
+    /// Forgets everything it had on a GPU that is gone (its device lost),
+    /// giving nothing back to it: the next render on a new one sends
+    /// every page again.
+    pub fn forget(&mut self) {
+        self.slots.clear();
+        self.live_pages = LivePages {
+            shows_pixels: self.live_pages.shows_pixels,
+            ..LivePages::default()
+        };
+        self.plans.clear();
+        self.refused = None;
+    }
+
     /// Gives every page back (and forgets what the canvas holds).
     pub fn release(&mut self, gpu: &mut dyn CanvasGpu) {
         self.plans.clear();
@@ -873,18 +1340,97 @@ impl GpuCompositor {
         }
     }
 
-    /// Frees the pages of rasters this frame did not use.
+    /// Keeps the pages of rasters this frame did not use (a hidden layer
+    /// shown again sends nothing) while they fit the budget.
     fn sweep(&mut self, gpu: &mut dyn CanvasGpu) {
+        self.evict(gpu, self.budget);
+    }
+
+    /// Frees the pages of rasters this frame does not use, the longest
+    /// unused first, until it keeps at most `limit` bytes.
+    fn evict(&mut self, gpu: &mut dyn CanvasGpu, limit: u64) {
+        if self.memory() <= limit {
+            return;
+        }
         let frame = self.frame;
-        self.slots.retain(|_, paged| {
-            if paged.seen == frame {
-                return true;
+        let mut unused: Vec<(u64, Slot)> = self
+            .slots
+            .iter()
+            .filter(|(_, paged)| paged.seen != frame)
+            .map(|(slot, paged)| (paged.seen, *slot))
+            .collect();
+        unused.sort_unstable_by_key(|(seen, _)| *seen);
+        for (_, slot) in unused {
+            if self.memory() <= limit {
+                break;
             }
-            for page in paged.pages.drain(..).flatten() {
-                gpu.free_page(paged.kind, page);
+            if let Some(paged) = self.slots.remove(&slot) {
+                for page in paged.pages.into_iter().flatten() {
+                    gpu.free_page(paged.kind, page);
+                }
             }
-            false
-        });
+        }
+    }
+
+    /// `true` when what this frame uses passes the budget, after freeing
+    /// what it does not use.
+    fn over_budget(&mut self, gpu: &mut dyn CanvasGpu) -> bool {
+        self.evict(gpu, self.budget);
+        self.memory() > self.budget
+    }
+
+    /// Marks the slots the visible `layers` read as used this frame, so
+    /// none of them is freed to make room for another.
+    fn mark_used(&mut self, layers: &[Layer<'_>], depth: usize, path: u64) {
+        let frame = self.frame;
+        let mut mark = |slot: Slot| {
+            if let Some(paged) = self.slots.get_mut(&slot) {
+                paged.seen = frame;
+            }
+        };
+        let prefix = self.prefix;
+        let mut groups = Vec::new();
+        for (index, layer) in layers.iter().enumerate() {
+            if !layer.style.visible {
+                continue;
+            }
+            let place = member_path(path, index);
+            if bakes(prefix, layer, depth, index) {
+                mark(baked_slot(layer, place));
+                continue;
+            }
+            match &layer.source {
+                Source::Raster { raster, .. } => mark(
+                    layer
+                        .id
+                        .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels),
+                ),
+                Source::Correction(Correction::Table(table)) => {
+                    mark(Slot::Table(table_key(table)));
+                }
+                Source::Gradient(gradient) => mark(Slot::Ramp(ramp_key(&gradient.look.map))),
+                Source::Correction(Correction::Pixel(filter)) => {
+                    if let crate::filters::Filter::Gradient { map } = filter.as_ref() {
+                        mark(Slot::Ramp(ramp_key(map)));
+                    }
+                }
+                Source::Group(members) => groups.push((members, place)),
+                _ => {}
+            }
+            if let Some(mask) = layer.mask {
+                mark(
+                    layer
+                        .id
+                        .map_or_else(|| Slot::Content(content(mask)), Slot::Mask),
+                );
+            }
+            for (mask, _) in &layer.outer {
+                mark(Slot::Content(content(mask)));
+            }
+        }
+        for (members, place) in groups {
+            self.mark_used(members, depth + 1, place);
+        }
     }
 
     /// Puts what the visible `layers` read on the GPU.
@@ -892,9 +1438,11 @@ impl GpuCompositor {
         &mut self,
         gpu: &mut dyn CanvasGpu,
         layers: &[Layer<'_>],
+        depth: usize,
     ) -> Result<(), GpuRenderError> {
-        for layer in layers {
-            if !layer.style.visible {
+        for (index, layer) in layers.iter().enumerate() {
+            // A baked layer's own rasters are read on the CPU.
+            if !layer.style.visible || bakes(self.prefix, layer, depth, index) {
                 continue;
             }
             match &layer.source {
@@ -904,12 +1452,18 @@ impl GpuCompositor {
                         .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
                     self.raster(gpu, slot, raster, PageKind::Color)?;
                     // Past the budget, stop sending what will not be used.
-                    if self.memory() > self.budget {
+                    if self.over_budget(gpu) {
                         return Err(GpuRenderError::Unsupported(TOO_LARGE));
                     }
                 }
                 Source::Correction(Correction::Table(table)) => self.table(gpu, table)?,
-                Source::Group(members) => self.sync(gpu, members)?,
+                Source::Gradient(gradient) => self.ramp(gpu, &gradient.look.map)?,
+                Source::Correction(Correction::Pixel(filter)) => {
+                    if let crate::filters::Filter::Gradient { map } = filter.as_ref() {
+                        self.ramp(gpu, map)?;
+                    }
+                }
+                Source::Group(members) => self.sync(gpu, members, depth + 1)?,
                 _ => {}
             }
             if let Some(mask) = layer.mask {
@@ -922,6 +1476,159 @@ impl GpuCompositor {
                 self.raster(gpu, Slot::Content(content(mask)), mask, PageKind::Gray)?;
             }
         }
+        Ok(())
+    }
+
+    /// Bakes the baked layers of `layers` (see [`bake_reason`]), `depth`
+    /// folders deep at place `path`, on a canvas of `size`: the page
+    /// squares whose rasters changed, or that a stroke changed (canvas
+    /// rectangles `force`, with the layer each stroke is on), are baked
+    /// and sent again.
+    fn bake(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        layers: &mut [Layer<'_>],
+        depth: usize,
+        path: u64,
+        size: [u32; 2],
+        force: &[(EntityId, [i64; 4])],
+    ) -> Result<(), GpuRenderError> {
+        for (index, layer) in layers.iter_mut().enumerate() {
+            let place = member_path(path, index);
+            if bakes(self.prefix, layer, depth, index) {
+                // Only the strokes on what it holds change it.
+                let own: Vec<[i64; 4]> = force
+                    .iter()
+                    .filter(|(id, _)| live_offset(std::slice::from_ref(layer), *id).is_some())
+                    .map(|(_, rect)| *rect)
+                    .collect();
+                self.bake_layer(gpu, layer, baked_slot(layer, place), size, &own)?;
+                if self.over_budget(gpu) {
+                    return Err(GpuRenderError::Unsupported(TOO_LARGE));
+                }
+            } else if layer.style.visible
+                && let Source::Group(members) = &mut layer.source
+            {
+                self.bake(gpu, members, depth + 1, place, size, force)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Bakes `layer` into `slot` (see [`Self::bake`]).
+    fn bake_layer(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        layer: &mut Layer<'_>,
+        slot: Slot,
+        size: [u32; 2],
+        force: &[[i64; 4]],
+    ) -> Result<(), GpuRenderError> {
+        let across = size[0].div_ceil(PAGE);
+        let count = (across * size[1].div_ceil(PAGE)) as usize;
+        let mut settings = std::collections::hash_map::DefaultHasher::new();
+        bake_settings(layer, &mut settings);
+        let settings = settings.finish();
+        let spread = total_reach(layer);
+        let rect_of = |index: usize| {
+            let (tx, ty) = (index as u32 % across, index as u32 / across);
+            [
+                tx * PAGE,
+                ty * PAGE,
+                ((tx + 1) * PAGE).min(size[0]),
+                ((ty + 1) * PAGE).min(size[1]),
+            ]
+        };
+        let mut keys = Vec::with_capacity(count);
+        for index in 0..count {
+            let rect = rect_of(index).map(i64::from);
+            let forced = force.iter().any(|dirty| {
+                dirty[0] - spread < rect[2]
+                    && rect[0] < dirty[2] + spread
+                    && dirty[1] - spread < rect[3]
+                    && rect[1] < dirty[3] + spread
+            });
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            settings.hash(&mut hasher);
+            bake_tiles(layer, rect, &mut hasher);
+            if forced {
+                self.stamp += 1;
+                ("forced", self.stamp).hash(&mut hasher);
+            }
+            keys.push(hasher.finish());
+        }
+        let frame = self.frame;
+        let paged = self.slots.entry(slot).or_insert_with(|| Paged {
+            kind: PageKind::Color,
+            size,
+            format: PixelFormat::Rgba8,
+            revisions: Vec::new(),
+            pages: vec![None; count],
+            stamps: vec![0; count],
+            across,
+            seen: frame,
+        });
+        paged.seen = frame;
+        if paged.size != size {
+            for page in paged.pages.drain(..).flatten() {
+                gpu.free_page(PageKind::Color, page);
+            }
+            *paged = Paged {
+                kind: PageKind::Color,
+                size,
+                format: PixelFormat::Rgba8,
+                revisions: Vec::new(),
+                pages: vec![None; count],
+                stamps: vec![0; count],
+                across,
+                seen: frame,
+            };
+        }
+        let dirty: Vec<usize> = (0..count)
+            .filter(|index| paged.revisions.get(*index) != Some(&keys[*index]))
+            .collect();
+        if dirty.is_empty() {
+            return Ok(());
+        }
+        // The effects that look at neighbors, over what is baked.
+        let mut union = [u32::MAX, u32::MAX, 0, 0];
+        for index in &dirty {
+            let rect = rect_of(*index);
+            union = [
+                union[0].min(rect[0]),
+                union[1].min(rect[1]),
+                union[2].max(rect[2]),
+                union[3].max(rect[3]),
+            ];
+        }
+        prepare(std::slice::from_mut(layer), union);
+        let layer: &Layer<'_> = layer;
+        let baked = super::tiles::each_index(dirty.len(), |n| bake_page(layer, rect_of(dirty[n])));
+        let stride = (PAGE * 4) as usize;
+        for (index, bytes) in dirty.into_iter().zip(baked) {
+            self.stamp += 1;
+            paged.stamps[index] = self.stamp;
+            match bytes {
+                Some(bytes) => {
+                    let page = match paged.pages[index] {
+                        Some(page) => page,
+                        None => {
+                            let page = gpu.alloc_page(PageKind::Color)?;
+                            paged.pages[index] = Some(page);
+                            page
+                        }
+                    };
+                    self.sent += 1;
+                    gpu.write_page(PageKind::Color, page, [0, 0], [PAGE, PAGE], &bytes, stride);
+                }
+                None => {
+                    if let Some(page) = paged.pages[index].take() {
+                        gpu.free_page(PageKind::Color, page);
+                    }
+                }
+            }
+        }
+        paged.revisions = keys;
         Ok(())
     }
 
@@ -995,6 +1702,7 @@ impl GpuCompositor {
                         }
                     };
                     let stride = (PAGE * kind.bytes()) as usize;
+                    self.sent += 1;
                     gpu.write_page(kind, page, [0, 0], [PAGE, PAGE], &bytes, stride);
                 }
                 None => {
@@ -1005,6 +1713,48 @@ impl GpuCompositor {
             }
         }
         paged.revisions = if same { revisions.to_vec() } else { Vec::new() };
+        Ok(())
+    }
+
+    /// Puts a gradient's colors along it on the GPU (see [`ramp_bytes`]).
+    fn ramp(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        map: &crate::gradient_map::GradientMap,
+    ) -> Result<(), GpuRenderError> {
+        let slot = Slot::Ramp(ramp_key(map));
+        if let Some(paged) = self.slots.get_mut(&slot) {
+            paged.seen = self.frame;
+            return Ok(());
+        }
+        let mut pages = Vec::new();
+        for bytes in ramp_bytes(map) {
+            let page = gpu.alloc_page(PageKind::Color)?;
+            self.sent += 1;
+            gpu.write_page(
+                PageKind::Color,
+                page,
+                [0, 0],
+                [PAGE, PAGE],
+                &bytes,
+                (PAGE * 4) as usize,
+            );
+            pages.push(Some(page));
+        }
+        self.stamp += 1;
+        self.slots.insert(
+            slot,
+            Paged {
+                kind: PageKind::Color,
+                size: [PAGE, PAGE * 2],
+                format: PixelFormat::Rgba8,
+                revisions: Vec::new(),
+                pages,
+                stamps: vec![self.stamp; 2],
+                across: 1,
+                seen: self.frame,
+            },
+        );
         Ok(())
     }
 
@@ -1025,6 +1775,7 @@ impl GpuCompositor {
         for (channel, row) in table.iter().enumerate() {
             bytes[channel * PAGE as usize..(channel + 1) * PAGE as usize].copy_from_slice(row);
         }
+        self.sent += 1;
         gpu.write_page(
             PageKind::Gray,
             page,
@@ -1073,14 +1824,28 @@ impl GpuCompositor {
     fn encode(
         &self,
         layers: &[Layer<'_>],
+        depth: usize,
+        path: u64,
         tile: [i64; 2],
         out: &mut Vec<[u32; 4]>,
         stamps: &Cell<u64>,
     ) -> bool {
         let mut base = true;
         let mut any = false;
-        for layer in layers {
+        for (index, layer) in layers.iter().enumerate() {
             let style = layer.style;
+            let place = member_path(path, index);
+            if bakes(self.prefix, layer, depth, index) {
+                let word = self.word(baked_slot(layer, place), [0, 0], tile, stamps);
+                if !style.clip {
+                    base = word.is_some();
+                }
+                any |= word.is_some();
+                if let (Some(word), true) = (word, base) {
+                    Self::record_baked(layer, word, out);
+                }
+                continue;
+            }
             if let Source::Correction(Correction::Table(table)) = &layer.source {
                 if style.visible {
                     any = true;
@@ -1091,6 +1856,19 @@ impl GpuCompositor {
                         .map_or(NO_PAGE, |page| page.0);
                     let words = [[page, 0, 0, 0]];
                     self.record(layer, CORRECTION, 0, &words, tile, out, stamps);
+                }
+                continue;
+            }
+            if let Source::Correction(Correction::Pixel(filter)) = &layer.source {
+                if style.visible {
+                    let ramp = match filter.as_ref() {
+                        crate::filters::Filter::Gradient { map } => self.ramp_page(map),
+                        _ => NO_PAGE,
+                    };
+                    if let Some(words) = mixing(filter, ramp) {
+                        any = true;
+                        self.record(layer, MIXING, 0, &words, tile, out, stamps);
+                    }
                 }
                 continue;
             }
@@ -1157,9 +1935,28 @@ impl GpuCompositor {
                     }
                 }
                 Source::Paper(rgb) => Some((FLAT, vec![floats([rgb[0], rgb[1], rgb[2], 1.0])])),
+                Source::Gradient(gradient) => {
+                    let look = &gradient.look;
+                    let page = self.ramp_page(&look.map);
+                    let [from, to] = gradient.line;
+                    Some((
+                        GRADIENT,
+                        vec![
+                            [
+                                page,
+                                shape_code(look.shape),
+                                edge_code(look.edge),
+                                look.aspect.to_bits(),
+                            ],
+                            floats([from[0], from[1], to[0], to[1]]),
+                        ],
+                    ))
+                }
                 Source::Solid(rgba) => Some((FLAT, vec![floats(*rgba)])),
                 Source::Group(members) => {
-                    if style.visible && self.encode(members, tile, &mut inner, stamps) {
+                    if style.visible
+                        && self.encode(members, depth + 1, place, tile, &mut inner, stamps)
+                    {
                         Some((GROUP_END, Vec::new()))
                     } else {
                         None
@@ -1185,6 +1982,38 @@ impl GpuCompositor {
             self.record(layer, kind, flags, &words, tile, out, stamps);
         }
         any
+    }
+
+    /// The pages of the colors of gradient `map` (see [`Self::ramp`]),
+    /// the high bytes' in the low 16 bits.
+    fn ramp_page(&self, map: &crate::gradient_map::GradientMap) -> u32 {
+        let pages = self
+            .slots
+            .get(&Slot::Ramp(ramp_key(map)))
+            .map(|paged| paged.pages.clone())
+            .unwrap_or_default();
+        let page = |at: usize| {
+            pages
+                .get(at)
+                .copied()
+                .flatten()
+                .map_or(NO_PAGE, |page| page.0)
+        };
+        page(0) | (page(1) << 16)
+    }
+
+    /// A baked layer's record: its pages, read from the canvas's own
+    /// squares, laid with its opacity, clipping and blending only.
+    fn record_baked(layer: &Layer<'_>, word: [u32; 4], out: &mut Vec<[u32; 4]>) {
+        let style = layer.style;
+        let flags = if style.clip { CLIP } else { 0 };
+        out.push([
+            RASTER | (mode_code(style.blend) << 8) | (flags << 16),
+            layer.effects.laid_opacity(style.opacity).to_bits(),
+            0,
+            0,
+        ]);
+        out.push(word);
     }
 
     /// One layer's record (see `gpu.wgsl`): its first word with `flags`

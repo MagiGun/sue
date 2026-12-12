@@ -2281,17 +2281,32 @@ mask and 16 bit coverage pages, one WGSL program, canvases with their
 smaller levels). Each layer's tiles go up by their revision only; the
 canvas is drawn again only in the 256 pixel tiles whose words or pages
 changed. Every blend mode, clipping, masks, Through folders, onion skin
-tints and the corrections that work on each channel run in the shader,
-at most 1 a channel from the CPU reference (`gpu_tests`). A stroke being
+tints, gradient layers (their colors from a 16 bit ramp of two pages)
+and every correction run in the shader: per-channel ones by tables, Hue
+and Saturation, Color Balance, Binarization and the gradient maps as
+`Filter::point` does them, bytes in and out. At most 1 a channel from
+the CPU reference (`gpu_tests`, `gpu_bake_tests`; Binarization, which
+turns at a threshold, at most 1 pixel in 1000 over that). A stroke being
 painted shows as `LiveView::over` shows it: its coverage tiles go up as
 coverage pages and the shader lays the ink as `paint_row` does (paint
-or erase); brushes that mix color send their laid RGBA tiles. Gradient
-and material layers, corrections that mix channels, float pixels, camera
-folders, the border, watercolor, extract and tone effects, folders
-nested deeper than the shader's stack, and pictures whose pages pass
-the GPU's budget (`BUDGET_DISCRETE` 2 GiB, `BUDGET_INTEGRATED` 512 MiB,
-`BUDGET_MOBILE` 256 MiB; the same layers are not sent again) stay on the
-CPU (`cpu_only_layers` names them). The program is made on a thread of
+or erase); brushes that mix color send their laid RGBA tiles. A layer
+the shader does not draw itself (material and pattern layers, tone and
+the effects that look at neighbors, float pixels, camera folders and
+layers seen through a camera, folders nested deeper than the shader's
+stack) is baked: `rows::unblended`, what it lays before its opacity,
+clipping and blending, is made on the CPU into pages of the canvas's
+own squares and blended in the shader like any layer, again only in the
+squares whose rasters, masks or stroke changed (with the reach of
+borders and edges). That is exact because none of it reads under the
+layer. A picture whose pages pass the GPU's budget (`BUDGET_DISCRETE`
+2 GiB, `BUDGET_INTEGRATED` 512 MiB, `BUDGET_MOBILE` 256 MiB) has its
+lowest layers baked into one (`fit_budget`; exact, as they composite
+from nothing either way), as few as leave the rest room; only a canvas
+that alone passes the budget stays on the CPU. Pages of layers not
+shown are kept while they fit, the longest unused freed first. Pages
+live in texture arrays that never move: chunk 0 grows in size, each
+next chunk holds twice the layers and is made when needed, so the GPU
+never copies all pages at once. The program is made on a thread of
 its own (`program_ready`), the CPU showing the picture meanwhile, and a
 picture moves to the GPU only between strokes and drags.
 Sue Paint chooses per picture and per frame (`canvas::gpu`): with
@@ -2303,8 +2318,9 @@ change never waits for it. Taking the screen back composites the whole
 picture at once before the frame is drawn. The eyedropper, the Info
 palette and the canvas probe read one pixel composited on the CPU
 (`shown_pixel`); thumbnails, exports and saving use the CPU reference
-as before. A GPU error or a lost device sends that picture back to the
-CPU and says so once in the log. `SUE_SNAPSHOT_ONLY=gpu` shoots the
+as before. A GPU error sends that picture back to the CPU and says so
+once in the log; a lost device makes every tab forget its pages and
+show from the CPU, ready to send them again to a new device. `SUE_SNAPSHOT_ONLY=gpu` shoots the
 README pictures both ways and compares them; `frame_costs` has the GPU
 columns.
 

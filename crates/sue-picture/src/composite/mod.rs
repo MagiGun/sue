@@ -14,6 +14,8 @@ mod folders_tests;
 mod gather;
 pub mod gpu;
 #[cfg(test)]
+mod gpu_bake_tests;
+#[cfg(test)]
 mod gpu_tests;
 #[cfg(test)]
 mod layer_ops_tests;

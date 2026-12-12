@@ -55,11 +55,22 @@ struct CanvasInfo {
     pad: u32,
 };
 
-@group(0) @binding(0) var color_pages: texture_2d_array<f32>;
-@group(0) @binding(1) var gray_pages: texture_2d_array<f32>;
 @group(0) @binding(2) var words: texture_2d<u32>;
 @group(0) @binding(3) var<uniform> canvas: CanvasInfo;
-@group(0) @binding(4) var coverage_pages: texture_2d_array<u32>;
+@group(0) @binding(10) var color_pages_0: texture_2d_array<f32>;
+@group(0) @binding(11) var color_pages_1: texture_2d_array<f32>;
+@group(0) @binding(12) var color_pages_2: texture_2d_array<f32>;
+@group(0) @binding(13) var color_pages_3: texture_2d_array<f32>;
+@group(0) @binding(14) var color_pages_4: texture_2d_array<f32>;
+@group(0) @binding(15) var color_pages_5: texture_2d_array<f32>;
+@group(0) @binding(16) var color_pages_6: texture_2d_array<f32>;
+@group(0) @binding(20) var gray_pages_0: texture_2d_array<f32>;
+@group(0) @binding(21) var gray_pages_1: texture_2d_array<f32>;
+@group(0) @binding(22) var gray_pages_2: texture_2d_array<f32>;
+@group(0) @binding(23) var gray_pages_3: texture_2d_array<f32>;
+@group(0) @binding(30) var coverage_pages_0: texture_2d_array<u32>;
+@group(0) @binding(31) var coverage_pages_1: texture_2d_array<u32>;
+@group(0) @binding(32) var coverage_pages_2: texture_2d_array<u32>;
 
 fn word(index: u32) -> vec4<u32> {
     let width = canvas.words_width;
@@ -77,19 +88,80 @@ fn page_texel(page: u32, at: vec2<i32>) -> vec3<i32> {
     return vec3<i32>(corner + at, i32(page >> 8u));
 }
 
+// Which texture array a layer of pages is in and its layer there (see
+// `chunk_of`).
+fn page_chunk(layer: u32) -> vec2<u32> {
+    if (layer < 2u) {
+        return vec2<u32>(0u, layer);
+    }
+    let c = firstLeadingBit(layer);
+    return vec2<u32>(c, layer - (1u << c));
+}
+
 fn color_texel(page: u32, at: vec2<i32>) -> vec4<f32> {
     let p = page_texel(page, at);
-    return textureLoad(color_pages, p.xy, p.z, 0);
+    let k = page_chunk(u32(p.z));
+    let l = i32(k.y);
+    switch k.x {
+        case 0u: {
+            return textureLoad(color_pages_0, p.xy, l, 0);
+        }
+        case 1u: {
+            return textureLoad(color_pages_1, p.xy, l, 0);
+        }
+        case 2u: {
+            return textureLoad(color_pages_2, p.xy, l, 0);
+        }
+        case 3u: {
+            return textureLoad(color_pages_3, p.xy, l, 0);
+        }
+        case 4u: {
+            return textureLoad(color_pages_4, p.xy, l, 0);
+        }
+        case 5u: {
+            return textureLoad(color_pages_5, p.xy, l, 0);
+        }
+        default: {
+            return textureLoad(color_pages_6, p.xy, l, 0);
+        }
+    }
 }
 
 fn gray_texel(page: u32, at: vec2<i32>) -> f32 {
     let p = page_texel(page, at);
-    return textureLoad(gray_pages, p.xy, p.z, 0).r;
+    let k = page_chunk(u32(p.z));
+    let l = i32(k.y);
+    switch k.x {
+        case 0u: {
+            return textureLoad(gray_pages_0, p.xy, l, 0).r;
+        }
+        case 1u: {
+            return textureLoad(gray_pages_1, p.xy, l, 0).r;
+        }
+        case 2u: {
+            return textureLoad(gray_pages_2, p.xy, l, 0).r;
+        }
+        default: {
+            return textureLoad(gray_pages_3, p.xy, l, 0).r;
+        }
+    }
 }
 
 fn coverage_texel(page: u32, at: vec2<i32>) -> u32 {
     let p = page_texel(page, at);
-    return textureLoad(coverage_pages, p.xy, p.z, 0).r;
+    let k = page_chunk(u32(p.z));
+    let l = i32(k.y);
+    switch k.x {
+        case 0u: {
+            return textureLoad(coverage_pages_0, p.xy, l, 0).r;
+        }
+        case 1u: {
+            return textureLoad(coverage_pages_1, p.xy, l, 0).r;
+        }
+        default: {
+            return textureLoad(coverage_pages_2, p.xy, l, 0).r;
+        }
+    }
 }
 
 struct TileOut {
@@ -146,6 +218,25 @@ impl PageKind {
             Self::Color => wgpu::TextureFormat::Rgba8Unorm,
             Self::Gray => wgpu::TextureFormat::R8Unorm,
             Self::Coverage => wgpu::TextureFormat::R16Uint,
+        }
+    }
+
+    /// How many texture arrays its pages may take (see [`chunk_of`]): as
+    /// many as keep the program under 16 textures.
+    const fn chunks(self) -> u32 {
+        match self {
+            Self::Color => 7,
+            Self::Gray => 4,
+            Self::Coverage => 3,
+        }
+    }
+
+    /// The first binding of its texture arrays.
+    const fn first_binding(self) -> u32 {
+        match self {
+            Self::Color => 10,
+            Self::Gray => 20,
+            Self::Coverage => 30,
         }
     }
 
@@ -358,12 +449,34 @@ fn place(page: u32) -> ([u32; 2], u32) {
     )
 }
 
-/// The pages of one kind: a texture array of square layers that grows,
-/// first in size and then in layers, as pages are taken.
+/// Which texture array (chunk) layer `layer` of the pages is in, and its
+/// layer there: chunk 0 holds layers 0 and 1 and grows in size, chunk `c`
+/// from 1 on holds layers `2^c` to `2^(c+1) - 1` at full size. Pages
+/// grow by making the next chunk, so nothing is ever copied but chunk
+/// 0's first few megabytes.
+fn chunk_of(layer: u32) -> (u32, u32) {
+    if layer < 2 {
+        (0, layer)
+    } else {
+        let chunk = 31 - layer.leading_zeros();
+        (chunk, layer - (1 << chunk))
+    }
+}
+
+/// The layers chunk `chunk` holds.
+const fn chunk_layers(chunk: u32) -> u32 {
+    if chunk == 0 { 2 } else { 1 << chunk }
+}
+
+/// The pages of one kind: texture arrays of square layers (see
+/// [`chunk_of`]) made as pages are taken.
 struct Pages {
-    texture: wgpu::Texture,
+    /// Chunk 0 first; `None` for those not needed yet.
+    chunks: Vec<Option<wgpu::Texture>>,
+    /// What a chunk not made yet is bound as.
+    spare: wgpu::Texture,
+    /// Chunk 0's side.
     side: u32,
-    layers: u32,
     /// Pages a layer may hold (fewer than [`PAGES_A_LAYER`] on a GPU
     /// whose textures are smaller than 4096 pixels).
     per_layer: u32,
@@ -388,16 +501,20 @@ impl Pages {
             max_side
         };
         let across = max_side / PAGE;
-        // Two layers from the start: OpenGL takes a texture of one layer
-        // for a plain 2D one, and an array view of it then reads zeros.
+        // Two layers a texture at least: OpenGL takes a texture of one
+        // layer for a plain 2D one, and an array view of it then reads
+        // zeros.
         let layers = limits.max_texture_array_layers.clamp(1, 2);
+        let mut chunks = vec![None; kind.chunks() as usize];
+        chunks[0] = Some(page_texture(device, kind, PAGE, layers));
+        let room = (1_u32 << kind.chunks()).min(limits.max_texture_array_layers.max(1));
         Self {
-            texture: page_texture(device, kind, PAGE, layers),
+            chunks,
+            spare: page_texture(device, kind, 1, layers),
             side: PAGE,
-            layers,
             per_layer: across * across,
             max_side,
-            max_layers: limits.max_texture_array_layers.max(1),
+            max_layers: room,
             free: Vec::new(),
             taken: Vec::new(),
             next: 0,
@@ -416,6 +533,38 @@ impl Pages {
         }
         self.next += 1;
         Some(page)
+    }
+
+    /// Whether page `page` has no texture to go in yet.
+    fn needs_room(&self, page: u32) -> bool {
+        let ([x, y], layer) = place(page);
+        match chunk_of(layer) {
+            (0, _) => x.max(y) + PAGE > self.side,
+            (chunk, _) => self.chunks.get(chunk as usize).is_none_or(Option::is_none),
+        }
+    }
+
+    /// The texture page `page` is in, and its layer there.
+    fn texture_of(&self, page: u32) -> Option<(&wgpu::Texture, u32)> {
+        let (_, layer) = place(page);
+        let (chunk, local) = chunk_of(layer);
+        let texture = self.chunks.get(chunk as usize)?.as_ref()?;
+        Some((texture, local))
+    }
+
+    /// Bytes its textures take.
+    fn bytes(&self, kind: PageKind) -> u64 {
+        self.chunks
+            .iter()
+            .flatten()
+            .map(|texture| {
+                let size = texture.size();
+                u64::from(size.width)
+                    * u64::from(size.height)
+                    * u64::from(size.depth_or_array_layers)
+                    * u64::from(kind.bytes())
+            })
+            .sum()
     }
 }
 
@@ -534,7 +683,11 @@ impl GpuCanvas {
         let limits = device.limits();
         let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            visibility: if binding == 2 {
+                wgpu::ShaderStages::VERTEX_FRAGMENT
+            } else {
+                wgpu::ShaderStages::FRAGMENT
+            },
             ty: wgpu::BindingType::Texture {
                 sample_type,
                 view_dimension,
@@ -543,32 +696,40 @@ impl GpuCanvas {
             count: None,
         };
         let float = wgpu::TextureSampleType::Float { filterable: false };
+        let mut entries = vec![
+            texture(
+                2,
+                wgpu::TextureSampleType::Uint,
+                wgpu::TextureViewDimension::D2,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ];
+        for kind in [PageKind::Color, PageKind::Gray, PageKind::Coverage] {
+            let sample = if kind == PageKind::Coverage {
+                wgpu::TextureSampleType::Uint
+            } else {
+                float
+            };
+            for chunk in 0..kind.chunks() {
+                entries.push(texture(
+                    kind.first_binding() + chunk,
+                    sample,
+                    wgpu::TextureViewDimension::D2Array,
+                ));
+            }
+        }
         let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sue-canvas"),
-            entries: &[
-                texture(0, float, wgpu::TextureViewDimension::D2Array),
-                texture(1, float, wgpu::TextureViewDimension::D2Array),
-                texture(
-                    2,
-                    wgpu::TextureSampleType::Uint,
-                    wgpu::TextureViewDimension::D2,
-                ),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(
-                    4,
-                    wgpu::TextureSampleType::Uint,
-                    wgpu::TextureViewDimension::D2Array,
-                ),
-            ],
+            entries: &entries,
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sue-canvas"),
@@ -635,43 +796,53 @@ impl GpuCanvas {
         }
     }
 
-    /// Makes room for page `page` of `kind`: a larger texture with the
-    /// old pages copied into it.
+    /// Makes room for page `page` of `kind`: chunk 0 made larger with
+    /// its pages copied over (a few megabytes at most), or a new chunk
+    /// with nothing to copy.
     fn grow(&mut self, kind: PageKind, page: u32) {
         let device = self.device.clone();
         let pages = self.pages_mut(kind);
         let ([x, y], layer) = place(page);
+        let (chunk, _) = chunk_of(layer);
+        if chunk > 0 {
+            let first = 1_u32 << chunk;
+            let layers = chunk_layers(chunk).min(pages.max_layers.saturating_sub(first).max(1));
+            let texture = page_texture(&device, kind, pages.max_side, layers);
+            if let Some(slot) = pages.chunks.get_mut(chunk as usize) {
+                *slot = Some(texture);
+            }
+            return;
+        }
         let mut side = pages.side;
         while side < x.max(y) + PAGE {
             side *= 2;
         }
         let side = side.min(pages.max_side);
-        let layers = if layer < pages.layers {
-            pages.layers
-        } else {
-            (layer + 1).max(pages.layers * 2).min(pages.max_layers)
+        let Some(old) = pages.chunks[0].take() else {
+            return;
         };
-        if side == pages.side && layers == pages.layers {
+        if side == pages.side {
+            pages.chunks[0] = Some(old);
             return;
         }
+        let layers = old.size().depth_or_array_layers;
         let texture = page_texture(&device, kind, side, layers);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("sue-canvas-grow"),
         });
         encoder.copy_texture_to_texture(
-            pages.texture.as_image_copy(),
+            old.as_image_copy(),
             texture.as_image_copy(),
             wgpu::Extent3d {
                 width: pages.side,
                 height: pages.side,
-                depth_or_array_layers: pages.layers,
+                depth_or_array_layers: layers,
             },
         );
         self.queue.submit([encoder.finish()]);
         let pages = self.pages_mut(kind);
-        pages.texture = texture;
+        pages.chunks[0] = Some(texture);
         pages.side = side;
-        pages.layers = layers;
     }
 
     /// Sends the page writes waiting, all from one staging buffer.
@@ -692,10 +863,13 @@ impl GpuCanvas {
                 label: Some("sue-canvas-writes"),
             });
         for write in &self.waiting {
-            let texture = match write.kind {
-                PageKind::Color => &self.color.texture,
-                PageKind::Gray => &self.gray.texture,
-                PageKind::Coverage => &self.coverage.texture,
+            let pages = match write.kind {
+                PageKind::Color => &self.color,
+                PageKind::Gray => &self.gray,
+                PageKind::Coverage => &self.coverage,
+            };
+            let Some((texture, layer)) = pages.texture_of(write.page) else {
+                continue;
             };
             encoder.copy_buffer_to_texture(
                 wgpu::TexelCopyBufferInfo {
@@ -710,7 +884,7 @@ impl GpuCanvas {
                     texture,
                     mip_level: 0,
                     origin: {
-                        let ([x, y], layer) = place(write.page);
+                        let ([x, y], _) = place(write.page);
                         wgpu::Origin3d {
                             x: x + write.at[0],
                             y: y + write.at[1],
@@ -738,37 +912,38 @@ impl GpuCanvas {
                 ..Default::default()
             })
         };
-        let color = array(&self.color.texture);
-        let gray = array(&self.gray.texture);
-        let coverage = array(&self.coverage.texture);
+        let mut views = Vec::new();
+        for (kind, pages) in [
+            (PageKind::Color, &self.color),
+            (PageKind::Gray, &self.gray),
+            (PageKind::Coverage, &self.coverage),
+        ] {
+            for (chunk, texture) in pages.chunks.iter().enumerate() {
+                let texture = texture.as_ref().unwrap_or(&pages.spare);
+                views.push((kind.first_binding() + chunk as u32, array(texture)));
+            }
+        }
         let words = self
             .words
             .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut entries = vec![
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&words),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: canvas.info.as_entire_binding(),
+            },
+        ];
+        entries.extend(views.iter().map(|(binding, view)| wgpu::BindGroupEntry {
+            binding: *binding,
+            resource: wgpu::BindingResource::TextureView(view),
+        }));
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sue-canvas"),
             layout: &self.inputs,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&color),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&gray),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&words),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: canvas.info.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: wgpu::BindingResource::TextureView(&coverage),
-                },
-            ],
+            entries: &entries,
         })
     }
 
@@ -847,8 +1022,7 @@ impl CanvasGpu for GpuCanvas {
             Some(page) => page,
             None => {
                 let page = pages.fresh().ok_or(CanvasGpuError::Full)?;
-                let ([x, y], layer) = place(page);
-                if x.max(y) + PAGE > pages.side || layer >= pages.layers {
+                if pages.needs_room(page) {
                     // Writes waiting for the old texture land there first.
                     self.flush();
                     self.grow(kind, page);
@@ -1176,12 +1350,7 @@ impl CanvasGpu for GpuCanvas {
     }
 
     fn memory(&self) -> u64 {
-        let pages = |pages: &Pages, kind: PageKind| {
-            u64::from(pages.side)
-                * u64::from(pages.side)
-                * u64::from(pages.layers)
-                * u64::from(kind.bytes())
-        };
+        let pages = |pages: &Pages, kind: PageKind| pages.bytes(kind);
         let canvases: u64 = self
             .canvases
             .values()
@@ -1248,9 +1417,10 @@ fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             return;
         };
         let mut canvas = GpuCanvas::new(&gpu);
-        // More pages than the first texture holds: it grows in size and
-        // in layers, and what was written before the growth stays.
-        canvas.limit_pages_per_layer(4);
+        // More pages than the first texture holds: a page a layer, so
+        // they go into 3 texture arrays, and what was written before the
+        // growth stays.
+        canvas.limit_pages_per_layer(1);
         let mut pages = Vec::new();
         let mut contents = Vec::new();
         for index in 0..7_u32 {

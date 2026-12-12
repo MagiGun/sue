@@ -276,6 +276,11 @@ impl SuePaint {
                 (held && doc.playing.is_none()).then_some((visible, step, FRAME_COMPOSITE));
             self.bring_screen(self.active, within, cx);
         }
+        if self.gpu.take_waiting() {
+            // The GPU program is being made beside the interface.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+        }
         if let Some(doc) = self.docs.get_mut(self.active) {
             if doc.compositor.settling() {
                 ui.ctx().request_repaint();

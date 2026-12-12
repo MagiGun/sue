@@ -10,7 +10,8 @@
 //!
 //! `SUE_FRAMES_CASES` keeps the cases whose name holds the text
 //! (`stroke`, `layer`, `view`, `3d`, `filter`, `transform`),
-//! `SUE_FRAMES_LAYERS` the layer counts (`1,20,100` by default),
+//! `SUE_FRAMES_LAYERS` the layer counts (`1,20,20fx,100` by default;
+//! `fx` adds tones, a gradient layer and a hue correction),
 //! `SUE_GPU` picks the GPU the uploads go to (`discrete` by default, or
 //! `integrated`, or `none`) and `WGPU_BACKEND` its API (`dx12`,
 //! `vulkan`).
@@ -35,7 +36,12 @@
 //! quarter of the picture in its own place. From 20 layers on, some are
 //! laid by Multiply, Screen, Overlay and Add, one is clipped to the layer
 //! below it, one has a mask, and a folder (Normal, not Through) holds two
-//! layers. The layer painted on is in the middle of the stack.
+//! layers. The layer painted on is in the middle of the stack. With `fx`
+//! a gradient layer lies over the paper, a layer below the painted one
+//! shows as tone, a fill layer above it is a tone layer laid by Multiply,
+//! and a Hue, Saturation and Luminosity correction is on top: what a
+//! comic page or an illustration has, and what the GPU bakes or draws
+//! itself.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -412,6 +418,65 @@ fn scene(size: [u32; 2], count: usize) -> Scene {
         size,
         painted,
     }
+}
+
+/// Gives `scene` what most real pictures have (see the module): tones, a
+/// gradient layer and a hue correction.
+fn dress(scene: &mut Scene) {
+    let arena = &mut scene.arena;
+    let [width, height] = scene.size;
+    let bottom = doc::layers(arena, scene.picture)
+        .last()
+        .map(|info| info.id)
+        .expect("a layer");
+    let sky = doc::Gradient::two(
+        [[0.0, 0.0], [0.0, height as f32]],
+        [[0.3, 0.4, 0.9, 1.0], [1.0, 0.7, 0.5, 0.6]],
+        false,
+    );
+    let (edit, _) = doc::new_gradient_layer(arena, scene.picture, Some(bottom), "Sky", sky);
+    apply(arena, edit);
+    let shaded = doc::layers(arena, scene.picture)
+        .iter()
+        .rev()
+        .nth(3)
+        .map(|info| info.id)
+        .expect("a layer");
+    for (key, value) in [
+        (sue_picture::effects::TONE, sue_core::Value::from(true)),
+        (
+            sue_picture::effects::TONE_LINES,
+            sue_core::Value::from(10.0),
+        ),
+    ] {
+        apply(arena, SetProperty::new(shaded, key, value));
+    }
+    let (edit, tone) = doc::new_fill_layer(
+        arena,
+        scene.picture,
+        Some(scene.painted),
+        "Tone",
+        Color::srgb8(90, 90, 90),
+    );
+    apply(arena, edit);
+    for (key, value) in [
+        (sue_picture::effects::TONE, sue_core::Value::from(true)),
+        (sue_picture::effects::TONE_LINES, sue_core::Value::from(8.0)),
+        (picture::BLEND, sue_core::Value::from("multiply")),
+    ] {
+        apply(arena, SetProperty::new(tone, key, value));
+    }
+    let (edit, _) = doc::new_mask(arena, tone, |x, y| {
+        if x < i64::from(width / 2) && y < i64::from(height / 2) {
+            1.0
+        } else {
+            0.0
+        }
+    })
+    .expect("a mask");
+    apply(arena, edit);
+    let (edit, _) = doc::new_correction(arena, scene.picture, None, "Hue", "hue:25,0.3,0.05");
+    apply(arena, edit);
 }
 
 fn compositor(scene: &Scene, gpu: &mut Option<Gpu>) -> (Compositor, f64) {
@@ -961,14 +1026,16 @@ fn transform_case(name: &str, scene: &mut Scene, gpu: &mut Option<Gpu>) {
 fn frame_costs() {
     let only = std::env::var("SUE_FRAMES_CASES").unwrap_or_default();
     let wanted = |case: &str| only.is_empty() || only.split(',').any(|w| case.contains(w));
-    let counts: Vec<usize> = std::env::var("SUE_FRAMES_LAYERS")
-        .ok()
-        .map(|text| {
-            text.split(',')
-                .filter_map(|n| n.trim().parse().ok())
-                .collect()
+    let counts: Vec<(usize, bool)> = std::env::var("SUE_FRAMES_LAYERS")
+        .unwrap_or_else(|_| "1,20,20fx,100".to_owned())
+        .split(',')
+        .filter_map(|n| {
+            let n = n.trim();
+            let dressed = n.ends_with("fx");
+            let n = n.trim_end_matches("fx").parse().ok()?;
+            Some((n, dressed))
         })
-        .unwrap_or_else(|| vec![1, 20, 100]);
+        .collect();
     let pool = Arc::new(JobPool::for_this_machine());
     share_pool(&pool);
     let mut gpu = Gpu::open();
@@ -979,16 +1046,24 @@ fn frame_costs() {
             .map_or("no GPU".to_owned(), |gpu| gpu.context.adapter_label())
     );
     let size = [4000, 3000];
-    for &count in &counts {
+    for &(count, dressed) in &counts {
         let start = Instant::now();
         let mut picture = scene(size, count);
+        if dressed {
+            dress(&mut picture);
+        }
         let made = ms(start);
         let (_, first) = compositor(&picture, &mut gpu);
         let (on_gpu, gpu_first) = gpu_path(&picture, &mut gpu);
         let gpu_memory = gpu_done(&mut gpu, on_gpu, picture.size);
         println!(
-            "\n== 4000x3000, {count} layers (made in {made:.0} ms; first full composite {first:.1} ms; \
+            "\n== 4000x3000, {count} layers{} (made in {made:.0} ms; first full composite {first:.1} ms; \
              on the GPU {gpu_first:.1} ms, {} MB)",
+            if dressed {
+                " with tones, a gradient and a hue correction"
+            } else {
+                ""
+            },
             gpu_memory >> 20
         );
         header();

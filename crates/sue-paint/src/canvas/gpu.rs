@@ -14,6 +14,11 @@
 //!
 //! Thumbnails, the navigator's zoom, exports, saving and the eyedropper
 //! keep using the CPU reference; only the screen image moves.
+//!
+//! While the GPU program is still being made the CPU shows the picture
+//! and the frame asks to be drawn again soon. When the GPU device is lost
+//! every tab forgets what it had there and shows from the CPU; should
+//! the host make a new device, the next frame sends the pictures again.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,6 +45,8 @@ pub(crate) struct GpuShows {
     shows: HashMap<u64, Show>,
     /// A GPU failure was written to the log already.
     told: bool,
+    /// A tab waits for the GPU program: draw again soon.
+    waiting: bool,
 }
 
 /// One canvas tab on the graphics card.
@@ -59,6 +66,19 @@ impl GpuShows {
     /// Whether tab `doc` was drawn by the GPU in the last frame.
     pub(crate) fn shows(&self, doc: &Doc) -> bool {
         self.shows.get(&doc.gpu_key).is_some_and(|show| show.shown)
+    }
+
+    /// Whether a tab waited for the GPU program since the last ask.
+    pub(crate) fn take_waiting(&mut self) -> bool {
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// Writes `what` to the log, once a run.
+    fn tell(&mut self, what: &str) {
+        if !self.told {
+            self.told = true;
+            eprintln!("sue: {what}; the canvas is composited on the processor");
+        }
     }
 }
 
@@ -119,6 +139,7 @@ impl SuePaint {
                         doc.compositor.view(),
                     )
                 };
+                let lost = gpu.is_lost();
                 match result {
                     Ok(drawn) => {
                         if !show.shown {
@@ -134,18 +155,25 @@ impl SuePaint {
                     Err(GpuRenderError::Unsupported(_)) => {
                         show.shown = false;
                     }
+                    Err(GpuRenderError::Waiting) => {
+                        show.shown = false;
+                        self.gpu.waiting = true;
+                    }
+                    Err(GpuRenderError::Gpu(_)) if lost => {
+                        // Nothing on that device is any use now; a new
+                        // device gets every page again.
+                        show.shown = false;
+                        show.compositor.forget();
+                        self.gpu.tell("the graphics card was lost");
+                    }
                     Err(GpuRenderError::Gpu(error)) => {
-                        if !self.gpu.told {
-                            self.gpu.told = true;
-                            eprintln!(
-                                "sue: compositing on the graphics card failed ({error}); \
-                                 the canvas is composited on the processor"
-                            );
-                        }
                         show.shown = false;
                         show.failed = true;
                         show.compositor.release(gpu);
                         gpu.free_canvas(key);
+                        self.gpu.tell(&format!(
+                            "compositing on the graphics card failed ({error})"
+                        ));
                     }
                 }
             }
@@ -213,13 +241,13 @@ impl SuePaint {
         };
         if texture.is_none() {
             show.shown = false;
-            show.failed = true;
-            if !self.gpu.told {
-                self.gpu.told = true;
-                eprintln!(
-                    "sue: the graphics card no longer shows the canvas; \
-                     it is composited on the processor"
-                );
+            if cx.textures.canvas_gpu().is_some_and(|gpu| gpu.is_lost()) {
+                show.compositor.forget();
+                self.gpu.tell("the graphics card was lost");
+            } else {
+                show.failed = true;
+                self.gpu
+                    .tell("the graphics card no longer shows the canvas");
             }
             self.cpu_screen(index, None, cx);
         }
