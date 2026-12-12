@@ -1338,16 +1338,16 @@ target comes from the active `HardwareProfile`:
 
 | `HardwareProfile` | Frame cap | Shader passes | Blur | Graphics path | Canvas composited on (auto) |
 | --- | --- | --- | --- | --- | --- |
-| `HighRefresh` | display rate (240 Hz+) | 8 | yes | Vulkan / DX12 / Metal, multi-pass | GPU if discrete or Apple |
-| `Balanced` | 60 | 4 | yes | Vulkan / DX12 / Metal | GPU if discrete or Apple |
+| `HighRefresh` | display rate (240 Hz+) | 8 | yes | Vulkan / DX12 / Metal, multi-pass | GPU if measured faster |
+| `Balanced` | 60 | 4 | yes | Vulkan / DX12 / Metal | GPU if measured faster |
 | `LegacyLowSpec` | 30 | 0 | no | OpenGL / GLES | CPU |
-| `MobileBatterySaver` | 30 | 1 | no | GLES / Vulkan / Metal | GPU on Metal, CPU otherwise |
+| `MobileBatterySaver` | 30 | 1 | no | GLES / Vulkan / Metal | GPU if measured faster on Vulkan or Metal |
 
-The last column is `display.gpu_compositing` left at `auto`: the GPU
-with Vulkan or Direct3D 12 on a discrete GPU, and with Metal, unless the
-profile is `LegacyLowSpec`; the CPU on OpenGL, WebGL2, the integrated
-GPUs of PC processors (measured slower than the cores at many layers)
-and without a GPU (see "The canvas on the GPU"). `on` uses any GPU.
+The last column is `display.gpu_compositing` left at `auto`: with
+Vulkan, Direct3D 12 or Metal, unless the profile is `LegacyLowSpec`, a
+short measurement once a launch (`composite::gpu_probe`) decides; the
+CPU on OpenGL, WebGL2 and without a GPU (see "The canvas on the GPU").
+`on` uses any GPU.
 
 `HardwareProfile::recommend` picks a profile from `HardwareCapabilities`:
 low-power mode becomes `MobileBatterySaver`; a software or legacy GPU, or at most
@@ -2318,9 +2318,29 @@ change never waits for it. Taking the screen back composites the whole
 picture at once before the frame is drawn. The eyedropper, the Info
 palette and the canvas probe read one pixel composited on the CPU
 (`shown_pixel`); thumbnails, exports and saving use the CPU reference
-as before. A GPU error sends that picture back to the CPU and says so
+as before. With `auto`, the first time Sue Paint shows a canvas it has
+the program made, then measures on a thread of its own, with a GPU
+canvas of its own (`TextureUpload::canvas_gpu_probe`), what painting
+pays on 16 layers over 1024 by 1024 pixels: a 64 pixel square of a
+layer changed and frames of a soft airbrush stroke, through both
+compositors' real code, the GPU's timed until it is done, the best of
+four rounds each. The GPU is used when it is at least
+`gpu_probe::MARGIN` (2) times as fast; the CPU shows the picture until
+the answer comes (a quarter to two and a half seconds, most of it
+making the program). Measured here: an RTX 5070 7 to 11 times as fast
+as 8 processor threads, the two-unit Radeon of a Ryzen 7000 1.1 to 1.2
+times. Settings, Display, Graphics card says what the canvas is
+composited on and why. A GPU error sends that picture back to the CPU and says so
 once in the log; a lost device makes every tab forget its pages and
-show from the CPU, ready to send them again to a new device. `SUE_SNAPSHOT_ONLY=gpu` shoots the
+show from the CPU. On the desktop the window loop then opens a GPU
+again (`DesktopHost::gpu_ready`): the painter takes up the new device
+(`EguiPainter::renew`) and sends egui's textures again from the copies
+it keeps of them (the font atlas, icons), every window's surface is
+made anew, pictures go up again as they are asked for, and a
+`GpuCompositor` given a canvas on another device
+(`CanvasGpu::device`) sends all its pages again by itself. While no
+GPU opens nothing is drawn and it is tried again each second. Phones,
+tablets and the browser do not make a new device yet. `SUE_SNAPSHOT_ONLY=gpu` shoots the
 README pictures both ways and compares them; `frame_costs` has the GPU
 columns.
 

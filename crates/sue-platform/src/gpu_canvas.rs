@@ -372,6 +372,16 @@ pub trait CanvasGpu {
     /// `true` once the device is lost: everything fails from then on.
     fn is_lost(&self) -> bool;
 
+    /// Waits until the GPU has done everything it was given (to time
+    /// it; the interface never waits).
+    fn finish(&mut self) {}
+
+    /// A number naming this canvas and its device: another one (a new
+    /// device after a loss) holds none of the pages sent to this one.
+    fn device(&self) -> u64 {
+        0
+    }
+
     /// Gives canvas `key` back.
     fn free_canvas(&mut self, key: u64);
 
@@ -613,6 +623,8 @@ fn levels(size: [u32; 2]) -> u32 {
 
 /// [`CanvasGpu`] on a wgpu device.
 pub struct GpuCanvas {
+    /// Its number (see [`CanvasGpu::device`]).
+    id: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
     lost: Arc<AtomicBool>,
@@ -666,20 +678,23 @@ impl GpuCanvas {
     /// callback to know when the device goes.
     #[must_use]
     pub fn new(gpu: &GpuContext) -> Self {
-        Self::on(&gpu.device, &gpu.queue, &[])
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        gpu.device
+            .set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
+        Self::on(&gpu.device, &gpu.queue, &[], lost)
     }
 
     /// An executor on `device`, whose canvases also allow views in
-    /// `view_formats` (for the painter that shows them).
+    /// `view_formats` (for the painter that shows them); `lost` is set
+    /// when the device goes.
     pub(crate) fn on(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         view_formats: &'static [wgpu::TextureFormat],
+        lost: Arc<AtomicBool>,
     ) -> Self {
         let device = device.clone();
-        let lost = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&lost);
-        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
         let limits = device.limits();
         let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
@@ -736,7 +751,9 @@ impl GpuCanvas {
             bind_group_layouts: &[Some(&inputs)],
             immediate_size: 0,
         });
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             color: Pages::new(&device, PageKind::Color, &limits),
             gray: Pages::new(&device, PageKind::Gray, &limits),
             coverage: Pages::new(&device, PageKind::Coverage, &limits),
@@ -1272,6 +1289,15 @@ impl CanvasGpu for GpuCanvas {
             return Err(CanvasGpuError::Failed(error.to_string()));
         }
         self.check()
+    }
+
+    fn device(&self) -> u64 {
+        self.id
+    }
+
+    fn finish(&mut self) {
+        self.flush();
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
     }
 
     fn read(&mut self, canvas: u64, rect: [u32; 4]) -> Result<Vec<u8>, CanvasGpuError> {

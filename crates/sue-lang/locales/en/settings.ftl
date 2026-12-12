@@ -46,6 +46,7 @@ restart-sue-draw-gpu = { $running }. Restart Sue to draw on the { $wanted } GPU
 drawing-on = Drawing on
 gpus-here = GPUs here
 not-probed-in-this-run = Not probed in this run
+canvas-composited-on = Canvas composited on
 hz-channels = { $device }, { $sample_rate } Hz, { $channels } channels{ $value }
 frames = , { $frames } frames
 off = Off

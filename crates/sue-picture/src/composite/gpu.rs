@@ -331,6 +331,11 @@ pub struct GpuCompositor {
     /// Canvas rectangles a stroke changed since baked layers were last
     /// baked.
     bake_dirty: Vec<(EntityId, [i64; 4])>,
+    /// Which squares of each raster layer hold anything, to know what
+    /// the picture will take on the GPU before sending it.
+    content: HashMap<EntityId, Content>,
+    /// The device its pages are on ([`CanvasGpu::device`]).
+    device: u64,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -480,7 +485,12 @@ fn bakes(prefix: bool, layer: &Layer<'_>, depth: usize, index: usize) -> bool {
 
 /// About how many bytes of pages `layer` takes on the GPU on a canvas of
 /// `size` (its rasters' whole size, a baked one the canvas's).
-fn page_cost(layer: &Layer<'_>, depth: usize, size: [u32; 2]) -> u64 {
+fn page_cost(
+    layer: &Layer<'_>,
+    depth: usize,
+    size: [u32; 2],
+    content: &mut dyn FnMut(EntityId, &RasterTile2D) -> u64,
+) -> u64 {
     if !layer.style.visible {
         return 0;
     }
@@ -493,14 +503,16 @@ fn page_cost(layer: &Layer<'_>, depth: usize, size: [u32; 2]) -> u64 {
         return pages(size[0], size[1], PageKind::Color);
     }
     let own = match &layer.source {
-        // The squares it has pixels in, where that is known.
-        Source::Raster { raster, .. } => layer.occupancy.as_ref().map_or_else(
-            || pages(raster.width(), raster.height(), PageKind::Color),
-            |occupancy| occupancy.squares() as u64 * u64::from(PAGE * PAGE * 4),
-        ),
+        // Only the squares it has pixels in are sent.
+        Source::Raster { raster, .. } => match layer.id {
+            Some(id) if raster.format() == PixelFormat::Rgba8 => {
+                content(id, raster) * u64::from(PAGE * PAGE * PageKind::Color.bytes())
+            }
+            _ => pages(raster.width(), raster.height(), PageKind::Color),
+        },
         Source::Group(members) => members
             .iter()
-            .map(|member| page_cost(member, depth + 1, size))
+            .map(|member| page_cost(member, depth + 1, size, content))
             .sum(),
         _ => 0,
     };
@@ -519,11 +531,16 @@ fn page_cost(layer: &Layer<'_>, depth: usize, size: [u32; 2]) -> u64 {
 /// pages), as few as leave the rest room. Exact, as the lowest layers
 /// composite from nothing either way; the first layer left on its own is
 /// never a clipped one. The second answer says whether it made one.
-fn fit_budget<'a>(layers: Vec<Layer<'a>>, size: [u32; 2], budget: u64) -> (Vec<Layer<'a>>, bool) {
+fn fit_budget<'a>(
+    layers: Vec<Layer<'a>>,
+    size: [u32; 2],
+    budget: u64,
+    content: &mut dyn FnMut(EntityId, &RasterTile2D) -> u64,
+) -> (Vec<Layer<'a>>, bool) {
     let room = budget / 10 * 9;
     let costs: Vec<u64> = layers
         .iter()
-        .map(|layer| page_cost(layer, 0, size))
+        .map(|layer| page_cost(layer, 0, size, content))
         .collect();
     if costs.iter().sum::<u64>() <= room || layers.len() < 2 {
         return (layers, false);
@@ -551,6 +568,58 @@ fn fit_budget<'a>(layers: Vec<Layer<'a>>, size: [u32; 2], budget: u64) -> (Vec<L
     )];
     out.extend(rest);
     (out, true)
+}
+
+/// Which page squares of a raster hold anything: each square's tile
+/// revision when it was looked at, and what was found.
+#[derive(Debug, Default)]
+struct Content {
+    revisions: Vec<u64>,
+    any: Vec<bool>,
+}
+
+/// How many page squares of `raster` hold anything, looking again only at
+/// the squares whose pixels changed since `known` was found.
+fn content_pages(known: &mut Content, raster: &RasterTile2D) -> u64 {
+    let across = raster.width().div_ceil(PAGE);
+    let count = (across * raster.height().div_ceil(PAGE)) as usize;
+    let revisions = raster.tile_revisions();
+    if known.any.len() != count {
+        *known = Content {
+            revisions: vec![u64::MAX; count],
+            any: vec![false; count],
+        };
+    }
+    let same = TILE_SIZE == PAGE && revisions.len() == count;
+    for (index, (seen, any)) in known.revisions.iter_mut().zip(&mut known.any).enumerate() {
+        let now = revisions.get(index).copied().filter(|_| same);
+        if now.is_some_and(|now| now == *seen) {
+            continue;
+        }
+        let (tx, ty) = (index as u32 % across, index as u32 / across);
+        *any = square_has_pixels(raster, tx, ty);
+        *seen = now.unwrap_or(u64::MAX);
+    }
+    known.any.iter().filter(|any| **any).count() as u64
+}
+
+/// Whether page square `(tx, ty)` of an 8-bit RGBA `raster` has any
+/// pixel that is not clear.
+fn square_has_pixels(raster: &RasterTile2D, tx: u32, ty: u32) -> bool {
+    let Some(bytes) = raster.bytes() else {
+        return true;
+    };
+    let width = raster.width();
+    let (x0, y0) = (tx * PAGE, ty * PAGE);
+    let (w, h) = ((width - x0).min(PAGE), (raster.height() - y0).min(PAGE));
+    (0..h).any(|y| {
+        let row = ((y0 + y) * width + x0) as usize * 4;
+        bytes[row..row + w as usize * 4]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] != 0)
+    })
 }
 
 /// The slot a baked layer's pages are kept in: by its entity, or by its
@@ -795,6 +864,15 @@ fn put(out: &mut [u8], rect: [u32; 4], x: u32, y: u32, color: [f32; 4]) -> bool 
     true
 }
 
+/// Whether the program that composites pictures for the screen is made
+/// on `gpu`, starting to make it beside the caller when it is not.
+///
+/// # Errors
+/// When it does not compile.
+pub fn program_ready(gpu: &mut dyn CanvasGpu) -> Result<bool, CanvasGpuError> {
+    gpu.program_ready(PROGRAM_KEY ^ 1, &program(true))
+}
+
 /// The program for a canvas over the checkerboard (`shown`) or of
 /// straight RGBA.
 #[must_use]
@@ -942,6 +1020,8 @@ impl GpuCompositor {
             prefix: false,
             live_pending: Vec::new(),
             bake_dirty: Vec::new(),
+            content: HashMap::new(),
+            device: 0,
         }
     }
 
@@ -1084,6 +1164,12 @@ impl GpuCompositor {
         let Some(size) = arena.get_by_id(picture).ok().and_then(picture::size) else {
             return Ok(Vec::new());
         };
+        // Given a new device (the old one was lost): none of what was
+        // sent is there.
+        if gpu.device() != self.device {
+            self.forget();
+            self.device = gpu.device();
+        }
         let mut layers = gather_view(arena, picture, options, view);
         if let Some(live) = &self.live {
             attach_live(&mut layers, live);
@@ -1125,7 +1211,13 @@ impl GpuCompositor {
             gpu.program(key, &program(self.shown))?;
         }
         self.budget = gpu.budget();
-        let (mut layers, prefix) = fit_budget(layers, size, self.budget);
+        let found = &mut self.content;
+        let mut touched = HashSet::new();
+        let (mut layers, prefix) = fit_budget(layers, size, self.budget, &mut |id, raster| {
+            touched.insert(id);
+            content_pages(found.entry(id).or_default(), raster)
+        });
+        self.content.retain(|id, _| touched.contains(id));
         if prefix != self.prefix {
             self.prefix = prefix;
             self.plans.clear();
@@ -1327,6 +1419,12 @@ impl GpuCompositor {
         };
         self.plans.clear();
         self.refused = None;
+        // A stroke being painted goes up whole again.
+        if let Some(live) = &self.live
+            && let Some(bounds) = live.bounds()
+        {
+            self.live_pending.push((live.layer(), bounds));
+        }
     }
 
     /// Gives every page back (and forgets what the canvas holds).

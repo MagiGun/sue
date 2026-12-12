@@ -15,6 +15,7 @@ mod gather;
 pub mod gpu;
 #[cfg(test)]
 mod gpu_bake_tests;
+pub mod gpu_probe;
 #[cfg(test)]
 mod gpu_tests;
 #[cfg(test)]

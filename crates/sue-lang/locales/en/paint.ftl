@@ -4136,3 +4136,16 @@ new-more = More
 new-kind-fanzine = Fanzine
 new-kind-comic-all = Full comic
 more-tools = More tools
+
+## Where the canvas is composited (Settings, Display)
+
+canvas-decided-when-shown = Decided when Sue Paint first shows a canvas
+canvas-cpu-setting-off = The processor, as GPU compositing is off
+canvas-gpu-setting-on = The graphics card, as GPU compositing is on
+canvas-cpu-no-gpu = The processor, as there is no graphics card
+canvas-cpu-not-this-api = The processor, as OpenGL composites slower
+canvas-cpu-low-spec = The processor, as the device is low spec
+canvas-cpu-measuring = The processor, while the graphics card is measured
+canvas-cpu-unmeasured = The processor, as the graphics card could not be measured
+canvas-gpu-measured = The graphics card, measured { $times } times as fast as the processor
+canvas-cpu-measured = The processor, as the graphics card measured { $times } times as fast ({ $margin } needed)

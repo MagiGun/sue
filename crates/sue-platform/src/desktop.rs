@@ -288,6 +288,9 @@ pub struct DesktopHost {
     /// How the main window was asked for: other windows open the same way.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     options: DesktopOptions,
+    /// The display, to open a GPU again after the device was lost.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    display: winit::event_loop::OwnedDisplayHandle,
     /// Joins the window's pointer and touch events with the pens' packets
     /// for the pen's sample stream (see `crate::stylus`).
     pen: crate::stylus::Router,
@@ -385,6 +388,61 @@ impl DesktopHost {
     #[cfg(target_os = "ios")]
     fn ios_keyboard_moved(&self) -> bool {
         (sue_ios::keyboard_inset() - self.info.safe_area.bottom).abs() > 0.5
+    }
+
+    /// `true` when the GPU can draw: after the device was lost (a driver
+    /// reset, an unplugged GPU) a GPU is opened again and the painter and
+    /// every window's surface are made anew on it; egui's textures go up
+    /// again from the painter's copies, the pictures as they are asked
+    /// for. `false` while no GPU opens: nothing is drawn, and it is tried
+    /// again in a second.
+    fn gpu_ready(&mut self) -> bool {
+        if !self.painter.is_lost() {
+            return true;
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        {
+            if self.renew_gpu() {
+                eprintln!("sue: the graphics device was lost; drawing on a new one");
+                return true;
+            }
+        }
+        self.repaint_at = Some(Instant::now() + Duration::from_secs(1));
+        false
+    }
+
+    /// Opens the GPU again and makes the painter and every window's
+    /// surface on it; `false` when it cannot.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    fn renew_gpu(&mut self) -> bool {
+        let Ok((gpu, surface)) = pollster::block_on(open_gpu(
+            Arc::clone(&self.window),
+            self.display.clone(),
+            self.options.gpu,
+        )) else {
+            return false;
+        };
+        let size = self.window.inner_size();
+        let Ok(surface) = WindowSurface::new(surface, &gpu, size.width.max(1), size.height.max(1))
+        else {
+            return false;
+        };
+        self.painter.renew(&gpu, surface.format());
+        self.surface = Some(surface);
+        self.viewports.borrow_mut().renew_surfaces(&gpu);
+        for tracked in self.windows.iter_mut() {
+            let window = &tracked.native.window;
+            let size = window.inner_size();
+            tracked.native.surface = gpu
+                .instance
+                .create_surface(Arc::clone(window))
+                .ok()
+                .and_then(|surface| {
+                    WindowSurface::new(surface, &gpu, size.width.max(1), size.height.max(1)).ok()
+                });
+        }
+        self.gpu = gpu;
+        true
     }
 
     /// Makes the window's surface again, for a window the system gave back.
@@ -547,6 +605,8 @@ impl DesktopHost {
             close_asked: Vec::new(),
             #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
             options: options.clone(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+            display: event_loop.owned_display_handle(),
             pen: crate::stylus::Router::default(),
             #[cfg(target_os = "windows")]
             ink: crate::ink_pen::InkHistory::default(),
@@ -882,6 +942,9 @@ impl DesktopHost {
 
     /// Builds, paints and presents one frame.
     fn frame<A: DesktopApp>(&mut self, app: &mut A) {
+        if !self.gpu_ready() {
+            return;
+        }
         // A WinTab tablet's packets since the last frame. The context
         // opens on the first frame, once the window is shown.
         #[cfg(target_os = "windows")]
@@ -1252,6 +1315,9 @@ impl DesktopHost {
     /// Builds, paints and presents one frame of the application's window
     /// `surface`: its own input, its own pass, its own surface.
     fn other_frame<A: DesktopApp>(&mut self, surface: crate::SurfaceId, app: &mut A) {
+        if !self.gpu_ready() {
+            return;
+        }
         let ctx = self.ctx.clone();
         let Some((key, raw)) = self.windows.get_mut(surface).map(|tracked| {
             let native = &mut tracked.native;

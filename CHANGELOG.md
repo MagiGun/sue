@@ -13,10 +13,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- The canvas is composited on the graphics card where it can be
-  (Settings, Display, Composite on the graphics card): strokes,
-  layer changes and big pictures with many layers stay smooth, with
-  tones, gradients, borders, materials and every correction layer.
+- The canvas is composited on the graphics card where a short
+  measurement at start finds it clearly faster, laptops' integrated
+  ones included (Settings, Display, Graphics card says which and why):
+  strokes, layer changes and big pictures with many layers stay
+  smooth, with tones, gradients, borders, materials and every
+  correction layer. When the graphics driver resets, Sue draws again
+  on its own.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.

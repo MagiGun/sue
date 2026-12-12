@@ -183,16 +183,6 @@ impl Occupancy {
             .is_none_or(|word| word & (1 << (index % 64)) != 0)
     }
 
-    /// How many 256 pixel squares of the picture it has any pixel in.
-    pub(super) fn squares(&self) -> usize {
-        let mut seen = std::collections::HashSet::new();
-        self.each_tile(|index| {
-            let index = index as u32;
-            seen.insert(((index % self.columns) / 4, (index / self.columns) / 4));
-        });
-        seen.len()
-    }
-
     /// Runs `visit(index)` for every tile the layer has a pixel in.
     pub(super) fn each_tile(&self, mut visit: impl FnMut(usize)) {
         for (word_index, word) in self.bits.iter().enumerate() {
