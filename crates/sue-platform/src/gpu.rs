@@ -112,6 +112,17 @@ impl GpuContext {
         ))
     }
 
+    /// [`Self::headless`] on the kind of GPU `preference` asks for, so a
+    /// benchmark can compare the integrated GPU with the discrete one.
+    ///
+    /// # Errors
+    /// [`PlatformError::Gpu`] if no adapter or device is available.
+    pub fn headless_on(preference: GpuPreference) -> Result<Self, PlatformError> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        pollster::block_on(Self::with_instance(instance, None, preference))
+    }
+
     /// Picks an adapter compatible with `surface` (if any) by `preference`
     /// and opens a device.
     pub(crate) async fn with_instance(

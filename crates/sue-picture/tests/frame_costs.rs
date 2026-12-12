@@ -1,0 +1,875 @@
+//! What a frame of Sue Paint costs on the CPU and in taking pixels to the
+//! GPU, part by part, for the work that keeps the canvas moving: strokes,
+//! layer changes, the view, 3D layers, a filter preview and a transform.
+//!
+//! It is a benchmark, ignored by default; run it in a release build:
+//!
+//! ```text
+//! cargo test --release -p sue-picture --test frame_costs -- --ignored --nocapture --test-threads 1
+//! ```
+//!
+//! `SUE_FRAMES_CASES` keeps the cases whose name holds the text
+//! (`stroke`, `layer`, `view`, `3d`, `filter`, `transform`),
+//! `SUE_FRAMES_LAYERS` the layer counts (`1,20,100` by default),
+//! `SUE_GPU` picks the GPU the uploads go to (`discrete` by default, or
+//! `integrated`, or `none`) and `WGPU_BACKEND` its API (`dx12`,
+//! `vulkan`).
+//!
+//! Each frame is timed in parts, as the interface thread does them:
+//!
+//! - brush: the brush engine laying a frame's samples (in Sue it runs on
+//!   the brush worker beside the interface, sharing its cores);
+//! - composite: the compositor bringing its screen image up to date;
+//! - upload: handing the changed pixels to the GPU (queued, CPU side);
+//! - gpu: waiting until the GPU has copied them and rebuilt the smaller
+//!   levels (in Sue nobody waits; it shows how busy the GPU is);
+//! - other: whatever else the case does (a 3D render, a filter).
+//!
+//! The pictures: white paper and `n` raster layers, each painted over a
+//! quarter of the picture in its own place. From 20 layers on, some are
+//! laid by Multiply, Screen, Overlay and Add, one is clipped to the layer
+//! below it, one has a mask, and a folder (Normal, not Through) holds two
+//! layers. The layer painted on is in the middle of the stack.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Instant;
+
+use sue_brush::buffer::TILE;
+use sue_brush::input::{Device, Kind, Sample, Settings};
+use sue_brush::paint::{Behaviours, Resources};
+use sue_brush::texture::Paper;
+use sue_brush::worker::{Brush, Canvas, Stroke};
+use sue_core::txn::SetProperty;
+use sue_core::{Arena, Color, EntityId, JobPool, ReversibleTransaction};
+use sue_model::brush::param;
+use sue_model::picture;
+use sue_picture::composite::{BrushLive, Compositor, LiveStroke, share_pool};
+use sue_picture::doc::{self, NewPicture};
+use sue_platform::{EguiPainter, GpuContext, GpuPreference, TextureUpload, wgpu};
+
+/// The pen's packets a second, and a frame's worth of them at 60 frames
+/// a second.
+const RATE: f64 = 240.0;
+const FRAME: usize = 4;
+
+/// What the compositor may keep of composited tiles, as Sue Paint lets it
+/// on a desktop.
+const TILE_MEMORY: usize = 96 << 20;
+
+/// A frame's parts, in milliseconds.
+#[derive(Clone, Copy, Default)]
+struct Parts {
+    brush: f64,
+    composite: f64,
+    upload: f64,
+    gpu: f64,
+    other: f64,
+}
+
+impl Parts {
+    /// What the interface thread spends: everything but the brush and
+    /// the wait for the GPU.
+    fn interface(&self) -> f64 {
+        self.composite + self.upload + self.other
+    }
+}
+
+fn ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn median(values: &mut [f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+fn worst(values: &[f64]) -> f64 {
+    values.iter().copied().fold(0.0, f64::max)
+}
+
+fn header() {
+    println!(
+        "{:<44} {:>6} {:>8} {:>8} | {:>7} {:>9} {:>7} {:>7} {:>7} | {:>8}",
+        "case",
+        "frames",
+        "ui med",
+        "ui worst",
+        "brush",
+        "composite",
+        "upload",
+        "gpu",
+        "other",
+        "all worst"
+    );
+}
+
+/// One line of the table: the interface's frame cost (median and worst)
+/// and the median of each part.
+fn report(name: &str, frames: &[Parts]) {
+    let mut ui: Vec<f64> = frames.iter().map(Parts::interface).collect();
+    let all: Vec<f64> = frames
+        .iter()
+        .map(|p| p.brush + p.interface() + p.gpu)
+        .collect();
+    let part = |pick: fn(&Parts) -> f64| {
+        let mut values: Vec<f64> = frames.iter().map(pick).collect();
+        median(&mut values)
+    };
+    let ui_worst = worst(&ui);
+    println!(
+        "{:<44} {:>6} {:>8.2} {:>8.2} | {:>7.2} {:>9.2} {:>7.2} {:>7.2} {:>7.2} | {:>8.2}",
+        name,
+        frames.len(),
+        median(&mut ui),
+        ui_worst,
+        part(|p| p.brush),
+        part(|p| p.composite),
+        part(|p| p.upload),
+        part(|p| p.gpu),
+        part(|p| p.other),
+        worst(&all),
+    );
+}
+
+/// The GPU the uploads go to, and egui's texture keeper on it.
+struct Gpu {
+    context: GpuContext,
+    painter: EguiPainter,
+}
+
+impl Gpu {
+    fn open() -> Option<Self> {
+        let preference = match std::env::var("SUE_GPU").unwrap_or_default().as_str() {
+            "none" => return None,
+            "integrated" => GpuPreference::Integrated,
+            _ => GpuPreference::Discrete,
+        };
+        let context = GpuContext::headless_on(preference).ok()?;
+        let painter = EguiPainter::new(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+        Some(Self { context, painter })
+    }
+
+    fn finish(&self) {
+        let _ = self
+            .context
+            .device
+            .poll(wgpu::PollType::wait_indefinitely());
+    }
+}
+
+/// Hands the compositor's screen image to the GPU as Sue Paint's canvas
+/// does (only what changed, when the texture holds an older version),
+/// timing the queueing and the wait for the GPU into `parts`.
+fn upload(gpu: &mut Option<Gpu>, compositor: &Compositor, parts: &mut Parts) {
+    let Some(gpu) = gpu.as_mut() else {
+        return;
+    };
+    let (pixels, size, version) = compositor.display();
+    let start = Instant::now();
+    let _ = gpu.painter.texture_changed(
+        compositor.picture().to_u128() as u64,
+        version,
+        size,
+        4,
+        pixels,
+        false,
+        &|since| compositor.changed_since(since),
+    );
+    parts.upload += ms(start);
+    let start = Instant::now();
+    gpu.finish();
+    parts.gpu += ms(start);
+}
+
+// ---------------------------------------------------------------------
+// Pictures
+// ---------------------------------------------------------------------
+
+struct Scene {
+    arena: Arena,
+    picture: EntityId,
+    size: [u32; 2],
+    /// The layer painted on, in the middle of the stack.
+    painted: EntityId,
+}
+
+fn apply(arena: &mut Arena, mut edit: impl ReversibleTransaction<Arena>) {
+    edit.apply(arena).expect("an edit");
+}
+
+/// Paints layer `index` of a picture of `size`: a quarter of the picture,
+/// in its own place, bands of color with clear gaps.
+fn fill(arena: &mut Arena, layer: EntityId, index: usize, size: [u32; 2]) {
+    let [width, height] = size;
+    let (w, h) = (width / 2, height / 2);
+    let x0 = (index as u32 * 373) % (width - w);
+    let y0 = (index as u32 * 211) % (height - h);
+    let raster = doc::raster_mut(arena, layer).expect("a raster");
+    let bytes = raster.bytes_mut().expect("pixels");
+    let tint = [(index * 47 % 256) as u8, (index * 91 % 256) as u8, 160];
+    for y in y0..y0 + h {
+        let row = (y * width) as usize * 4;
+        for x in x0..x0 + w {
+            if (x / 96 + y / 128) % 4 == 3 {
+                continue;
+            }
+            let shade = ((x + y) % 64) as u8;
+            let at = row + x as usize * 4;
+            bytes[at..at + 4].copy_from_slice(&[
+                tint[0].wrapping_add(shade),
+                tint[1],
+                tint[2].wrapping_sub(shade),
+                220,
+            ]);
+        }
+    }
+}
+
+fn scene(size: [u32; 2], count: usize) -> Scene {
+    let mut arena = Arena::new();
+    let (mut edit, picture) = doc::create(&NewPicture {
+        name: "Bench".to_owned(),
+        width: size[0],
+        height: size[1],
+        dpi: 72.0,
+        paper: Some(Color::srgb8(255, 255, 255)),
+        timelapse: false,
+    })
+    .expect("a picture");
+    edit.apply(&mut arena).expect("made");
+    let first = doc::layers(&arena, picture)
+        .last()
+        .map(|info| info.id)
+        .expect("a layer");
+    let mut layers = vec![first];
+    for index in 1..count {
+        let (spawn, id) = doc::add_raster_layer(
+            &arena,
+            picture,
+            layers.last().copied(),
+            format!("Layer {index}"),
+            None,
+        )
+        .expect("a layer");
+        apply(&mut arena, spawn);
+        layers.push(id);
+    }
+    for (index, layer) in layers.iter().enumerate() {
+        fill(&mut arena, *layer, index, size);
+    }
+    let painted = layers[count / 2];
+    if count >= 20 {
+        for (index, layer) in layers.iter().enumerate() {
+            let mode = match index % 10 {
+                _ if *layer == painted => continue,
+                3 => "multiply",
+                5 => "screen",
+                7 => "overlay",
+                9 => "add",
+                _ => continue,
+            };
+            apply(&mut arena, SetProperty::new(*layer, picture::BLEND, mode));
+        }
+        let clipped = layers[count / 4 + 1];
+        apply(&mut arena, SetProperty::new(clipped, picture::CLIP, true));
+        let masked = layers[count / 4 + 3];
+        let (edit, _) = doc::new_mask(&arena, masked, |x, y| {
+            if (x / 200 + y / 200) % 2 == 0 {
+                1.0
+            } else {
+                0.3
+            }
+        })
+        .expect("a mask");
+        apply(&mut arena, edit);
+        let inside = layers[count * 3 / 4];
+        let (edit, folder) = doc::new_folder(&arena, picture, Some(inside), true);
+        apply(&mut arena, edit);
+        apply(
+            &mut arena,
+            SetProperty::new(folder, picture::BLEND, "normal"),
+        );
+        let (spawn, second) = doc::add_raster_layer(
+            &arena,
+            picture,
+            Some(inside),
+            "In the folder".to_owned(),
+            None,
+        )
+        .expect("a layer");
+        apply(&mut arena, spawn);
+        fill(&mut arena, second, count + 1, size);
+    }
+    Scene {
+        arena,
+        picture,
+        size,
+        painted,
+    }
+}
+
+fn compositor(scene: &Scene, gpu: &mut Option<Gpu>) -> (Compositor, f64) {
+    let mut compositor = Compositor::new(scene.picture);
+    compositor.set_tile_memory(TILE_MEMORY);
+    let start = Instant::now();
+    compositor.sync(&scene.arena);
+    let first = ms(start);
+    let mut parts = Parts::default();
+    upload(gpu, &compositor, &mut parts);
+    (compositor, first)
+}
+
+// ---------------------------------------------------------------------
+// Strokes
+// ---------------------------------------------------------------------
+
+fn brush(id: &str, size: f32) -> Brush {
+    let mut preset = sue_brush::presets::find(id).expect("a built-in brush");
+    preset.set(param::SIZE, size);
+    let behaviours = Behaviours::from_preset(&preset);
+    let paper = behaviours
+        .texture
+        .as_ref()
+        .and_then(|texture| match &texture.paper {
+            sue_brush::paint::PaperChoice::Builtin(name) => Paper::builtin(name),
+            sue_brush::paint::PaperChoice::Picture(_) => None,
+        });
+    let resources = Resources {
+        paper: paper.map(Arc::new),
+        ..Resources::default()
+    };
+    Brush::new(preset, [0.12, 0.2, 0.55]).with(resources, [0.9, 0.6, 0.1])
+}
+
+/// A long wavy stroke across the picture at about 1200 pixels a second,
+/// pressing in and out, and its lift.
+fn long_stroke(size: [u32; 2]) -> Vec<Sample> {
+    let (left, right) = (300.0, f64::from(size[0]) - 300.0);
+    let middle = f64::from(size[1]) / 2.0;
+    let count = ((right - left) / 1200.0 * RATE) as usize;
+    let mut samples: Vec<Sample> = (0..=count)
+        .map(|i| {
+            let t = i as f64 / RATE;
+            let x = left + 1200.0 * t;
+            let y = middle + 250.0 * (t * 2.3).sin();
+            let pressure = 0.7 + 0.25 * (t * 3.1).sin();
+            let kind = if i == 0 { Kind::Down } else { Kind::Move };
+            Sample::new(kind, [x as f32, y as f32], 1.0 + t).pressing(pressure as f32)
+        })
+        .collect();
+    let last = samples[samples.len() - 1];
+    samples.push(Sample::new(Kind::Up, last.pos, last.time + 1.0 / RATE));
+    samples
+}
+
+/// Paints one long stroke on the scene's painted layer the way Sue
+/// Paint's canvas does: the brush lays a frame's samples, the compositor
+/// shows the stroke live over its layer for the tiles laid, the changed
+/// pixels go to the GPU; at the lift the stroke merges into its layer.
+fn stroke_case(
+    name: &str,
+    scene: &mut Scene,
+    brush: &Brush,
+    pool: &Arc<JobPool>,
+    gpu: &mut Option<Gpu>,
+) {
+    let (mut compositor, _) = compositor(scene, gpu);
+    let layer = scene.painted;
+    let snapshot = doc::raster(&scene.arena, layer).cloned();
+    let mut settings = Settings::new(Device::Pen);
+    settings.seed = 0x5EED_0081;
+    let bands = pool.threads().clamp(1, 8);
+    let mut stroke = Stroke::on(
+        brush,
+        settings,
+        bands,
+        Canvas {
+            snapshot,
+            ..Canvas::default()
+        },
+    );
+    stroke.share(Arc::clone(pool));
+    let live: Arc<dyn LiveStroke> = Arc::new(BrushLive::new(layer, stroke.live()));
+    compositor.set_live(&scene.arena, Some(live));
+    let samples = long_stroke(scene.size);
+    let (body, up) = samples.split_at(samples.len() - 1);
+    let visible = [0, 0, scene.size[0], scene.size[1]];
+    // What a refresh costs whatever it paints: one pixel's worth.
+    let mut fixed: Vec<f64> = (0..20)
+        .map(|i| {
+            let start = Instant::now();
+            compositor.refresh_view(&scene.arena, &[[i, 0, i + 1, 1]], Some(layer), visible, 1);
+            ms(start)
+        })
+        .collect();
+    let mut queue = VecDeque::new();
+    let mut frames = Vec::new();
+    for chunk in body.chunks(FRAME) {
+        let mut parts = Parts::default();
+        queue.extend(chunk.iter().copied());
+        let start = Instant::now();
+        stroke.update(&mut queue, None, Some(pool)).expect("laid");
+        let dirty = stroke.take_dirty();
+        parts.brush = ms(start);
+        let rects: Vec<[u32; 4]> = dirty
+            .iter()
+            .map(|key| {
+                let [x, y] = key.origin();
+                let at = |v: i32| v.max(0) as u32;
+                [at(x), at(y), at(x + TILE), at(y + TILE)]
+            })
+            .collect();
+        let start = Instant::now();
+        if !rects.is_empty() {
+            compositor.refresh_view(&scene.arena, &rects, Some(layer), visible, 1);
+        }
+        parts.composite = ms(start);
+        upload(gpu, &compositor, &mut parts);
+        frames.push(parts);
+    }
+    report(&format!("{name} (pen down)"), &frames);
+    println!(
+        "{:<44} a refresh of one pixel: {:.2} ms (median)",
+        "",
+        median(&mut fixed)
+    );
+    // The lift: the last samples laid, the stroke merged into its layer
+    // as one undo step, the live view let go and the merged tiles shown
+    // from the layer.
+    let mut parts = Parts::default();
+    queue.extend(up.iter().copied());
+    let start = Instant::now();
+    stroke.update(&mut queue, None, Some(pool)).expect("laid");
+    stroke.let_go_of_layer();
+    let edit = stroke
+        .commit(
+            doc::raster_mut(&mut scene.arena, layer).expect("a raster"),
+            [0, 0],
+            layer,
+            "Stroke",
+        )
+        .expect("merged");
+    parts.brush = ms(start);
+    let start = Instant::now();
+    stroke.live().end();
+    compositor.set_live(&scene.arena, None);
+    let rects: Vec<[u32; 4]> = edit
+        .patches()
+        .iter()
+        .map(|p| [p.x, p.y, p.x + p.width, p.y + p.height])
+        .collect();
+    compositor.refresh_view(&scene.arena, &rects, Some(layer), visible, 1);
+    parts.composite = ms(start);
+    upload(gpu, &compositor, &mut parts);
+    report(&format!("{name} (lift and merge)"), &[parts]);
+}
+
+// ---------------------------------------------------------------------
+// Layer changes
+// ---------------------------------------------------------------------
+
+/// `frames` frames of a change of the layers (`change` makes frame `i`'s),
+/// the screen brought up to date at once each frame (Sue Paint's `sync`),
+/// then the same with the 8 ms a frame Sue Paint gives while a button is
+/// held (`sync_within`), counting the frames until the image is exact
+/// after the last change.
+fn layer_case(
+    name: &str,
+    scene: &mut Scene,
+    frames: usize,
+    gpu: &mut Option<Gpu>,
+    mut change: impl FnMut(&mut Arena, usize),
+) {
+    let (mut compositor, _) = compositor(scene, gpu);
+    let mut exact = Vec::new();
+    for frame in 0..frames {
+        let mut parts = Parts::default();
+        change(&mut scene.arena, frame);
+        let start = Instant::now();
+        compositor.sync(&scene.arena);
+        parts.composite = ms(start);
+        upload(gpu, &compositor, &mut parts);
+        exact.push(parts);
+    }
+    report(&format!("{name}, exact each frame"), &exact);
+    let visible = [0, 0, scene.size[0], scene.size[1]];
+    let budget = std::time::Duration::from_millis(8);
+    let mut held = Vec::new();
+    for frame in frames..frames * 2 {
+        let mut parts = Parts::default();
+        change(&mut scene.arena, frame);
+        let start = Instant::now();
+        compositor.sync_within(&scene.arena, visible, 1, budget);
+        parts.composite = ms(start);
+        upload(gpu, &compositor, &mut parts);
+        held.push(parts);
+    }
+    let mut after = 0;
+    let start = Instant::now();
+    while compositor.settling() {
+        let mut parts = Parts::default();
+        compositor.sync_within(&scene.arena, visible, 1, budget);
+        upload(gpu, &compositor, &mut parts);
+        after += 1;
+    }
+    report(&format!("{name}, 8 ms a frame"), &held);
+    println!(
+        "{:<44} {after} more frames, {:.1} ms, until exact",
+        "",
+        ms(start)
+    );
+}
+
+// ---------------------------------------------------------------------
+// The view
+// ---------------------------------------------------------------------
+
+/// Pan, zoom and rotate change only where the canvas quad is drawn: what
+/// the compositor and the upload do then, each frame.
+fn view_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
+    let (mut compositor, _) = compositor(scene, gpu);
+    let mut frames = Vec::new();
+    let mut changed = 0;
+    for _ in 0..60 {
+        let mut parts = Parts::default();
+        let start = Instant::now();
+        if compositor.sync(&scene.arena) {
+            changed += 1;
+        }
+        parts.composite = ms(start);
+        upload(gpu, &compositor, &mut parts);
+        frames.push(parts);
+    }
+    report(name, &frames);
+    println!("{:<44} recomposited in {changed} of 60 frames", "");
+}
+
+// ---------------------------------------------------------------------
+// 3D
+// ---------------------------------------------------------------------
+
+/// Copies the rows of `from` that differ into `into` (both `width`
+/// pixels wide, RGBA8) and answers the rectangle that changed, as Sue
+/// Paint's 3D drag does.
+fn copy_changed(into: &mut [u8], from: &[u8], width: usize) -> Option<[u32; 4]> {
+    let stride = width * 4;
+    let mut rect: Option<[u32; 4]> = None;
+    for (y, (row, new)) in into.chunks_mut(stride).zip(from.chunks(stride)).enumerate() {
+        if row == new {
+            continue;
+        }
+        let first = row.iter().zip(new).position(|(a, b)| a != b).unwrap_or(0) / 4;
+        let last = row.iter().zip(new).rposition(|(a, b)| a != b).unwrap_or(0) / 4 + 1;
+        row.copy_from_slice(new);
+        let y = y as u32;
+        rect = Some(rect.map_or([first as u32, y, last as u32, y + 1], |r| {
+            [r[0].min(first as u32), r[1], r[2].max(last as u32), y + 1]
+        }));
+    }
+    rect
+}
+
+fn three_case(size: [u32; 2], gpu: &mut Option<Gpu>) {
+    use sue_picture::{figure, three};
+    let mut scene = scene(size, 1);
+    let model = figure::new_model("Figure");
+    let model_id = model.id();
+    let (edit, layer) = three::new_layer(
+        &scene.arena,
+        scene.picture,
+        Some(scene.painted),
+        "Figure",
+        model,
+    )
+    .expect("a 3D layer");
+    apply(&mut scene.arena, edit);
+    let (mut compositor, _) = compositor(&scene, gpu);
+    let entity = scene.arena.get_by_id(model_id).expect("the model");
+    let body = figure::Body {
+        place: three::Placement::of(entity),
+        ..figure::Body::of(entity)
+    };
+    let start_pose = figure::Pose::of(entity);
+    let joints = body.joints();
+    let elbow = joints
+        .iter()
+        .position(|joint| joint.name.to_lowercase().contains("forearm"))
+        .or_else(|| {
+            joints
+                .iter()
+                .position(|joint| joint.name.to_lowercase().contains("elbow"))
+        })
+        .unwrap_or(joints.len() / 2);
+    let view = three::View3D::of(scene.arena.get_by_id(layer).expect("the layer"));
+    let quick = three::View3D { fast: true, ..view };
+    let width = size[0] as usize;
+    for (case, orbit) in [("pose one joint", false), ("orbit the camera", true)] {
+        let mut frames = Vec::new();
+        let mut render_ms = Vec::new();
+        let mut draw_ms = Vec::new();
+        for frame in 0..40 {
+            let mut parts = Parts::default();
+            let mut pose = start_pose.clone();
+            let mut seen = quick;
+            if orbit {
+                seen.yaw += frame as f32 * 2.0;
+            } else if let Some(turn) = pose.0.get_mut(elbow) {
+                turn[0] += frame as f32 * 2.0;
+            }
+            let start = Instant::now();
+            let buffers = figure::render(&pose, &body, &seen, size);
+            let rendered = ms(start);
+            let start = Instant::now();
+            let drawn = three::draw(&buffers, &seen).expect("drawn");
+            let drew = ms(start);
+            let start = Instant::now();
+            let changed = doc::raster_mut(&mut scene.arena, layer)
+                .and_then(sue_core::RasterTile2D::bytes_mut)
+                .zip(drawn.bytes())
+                .and_then(|(into, from)| copy_changed(into, from, width));
+            parts.other = rendered + drew + ms(start);
+            render_ms.push(rendered);
+            draw_ms.push(drew);
+            let start = Instant::now();
+            if let Some(changed) = changed {
+                compositor.refresh_rects(&scene.arena, &[changed], Some(layer));
+            }
+            parts.composite = ms(start);
+            upload(gpu, &compositor, &mut parts);
+            frames.push(parts);
+        }
+        report(&format!("3D {}x{}: {case}", size[0], size[1]), &frames);
+        println!(
+            "{:<44} of other: render {:.2} ms, draw {:.2} ms (medians)",
+            "",
+            median(&mut render_ms),
+            median(&mut draw_ms)
+        );
+    }
+    // The fine render when the drag is let go.
+    let start = Instant::now();
+    let buffers = figure::render(&start_pose, &body, &view, size);
+    let _ = three::draw(&buffers, &view);
+    println!(
+        "{:<44} fine render on release: {:.2} ms",
+        format!("3D {}x{}", size[0], size[1]),
+        ms(start)
+    );
+}
+
+// ---------------------------------------------------------------------
+// Filter preview and transform
+// ---------------------------------------------------------------------
+
+/// A Gaussian blur previewed on the painted layer, as the filter dialog
+/// does on each change of its settings: the layer's pixels filtered
+/// again from the original, the whole picture composited, the whole
+/// image uploaded.
+fn filter_case(name: &str, scene: &mut Scene, gpu: &mut Option<Gpu>) {
+    use sue_picture::filters::Filter;
+    let (mut compositor, _) = compositor(scene, gpu);
+    let layer = scene.painted;
+    let original = doc::raster(&scene.arena, layer)
+        .and_then(sue_core::RasterTile2D::bytes)
+        .expect("pixels")
+        .to_vec();
+    let [width, height] = scene.size;
+    let mut frames = Vec::new();
+    for frame in 0..8 {
+        let mut parts = Parts::default();
+        let start = Instant::now();
+        let bytes = doc::raster_mut(&mut scene.arena, layer)
+            .and_then(sue_core::RasterTile2D::bytes_mut)
+            .expect("pixels");
+        bytes.copy_from_slice(&original);
+        Filter::GaussianBlur {
+            radius: 4.0 + frame as f32,
+        }
+        .apply(bytes, width, height, None, [0, 0]);
+        parts.other = ms(start);
+        let start = Instant::now();
+        compositor.refresh(&scene.arena, [0, 0, u32::MAX, u32::MAX]);
+        parts.composite = ms(start);
+        upload(gpu, &compositor, &mut parts);
+        frames.push(parts);
+    }
+    report(name, &frames);
+}
+
+/// The painted layer turned a little more each frame, as Transform's
+/// layer redraw does: the layer put back where the piece was and will
+/// be, the piece placed through its box, the rectangle composited.
+fn transform_case(name: &str, scene: &mut Scene, gpu: &mut Option<Gpu>) {
+    use sue_picture::transform;
+    let (mut compositor, _) = compositor(scene, gpu);
+    let layer = scene.painted;
+    let size = scene.size;
+    let original = doc::raster(&scene.arena, layer)
+        .and_then(sue_core::RasterTile2D::bytes)
+        .expect("pixels")
+        .to_vec();
+    let (rect, piece, rest) = transform::lift(&original, size[0], size[1], None).expect("a piece");
+    let piece_size = [rect[2] - rect[0], rect[3] - rect[1]];
+    let center = [
+        (rect[0] + rect[2]) as f32 / 2.0,
+        (rect[1] + rect[3]) as f32 / 2.0,
+    ];
+    let mut shown: Option<[u32; 4]> = None;
+    let mut frames = Vec::new();
+    for frame in 1..=12 {
+        let mut parts = Parts::default();
+        let quad = transform::rotated(
+            center,
+            piece_size[0] as f32,
+            piece_size[1] as f32,
+            [1.0, 1.0],
+            frame as f32 * 0.02,
+        );
+        let start = Instant::now();
+        let reach = transform::reach(&quad, size).expect("on the layer");
+        let dirty = shown.map_or(reach, |old| {
+            [
+                old[0].min(reach[0]),
+                old[1].min(reach[1]),
+                old[2].max(reach[2]),
+                old[3].max(reach[3]),
+            ]
+        });
+        let bytes = doc::raster_mut(&mut scene.arena, layer)
+            .and_then(sue_core::RasterTile2D::bytes_mut)
+            .expect("pixels");
+        let stride = size[0] as usize * 4;
+        for y in dirty[1]..dirty[3] {
+            let from = y as usize * stride + dirty[0] as usize * 4;
+            let to = y as usize * stride + dirty[2] as usize * 4;
+            bytes[from..to].copy_from_slice(&rest[from..to]);
+        }
+        transform::place_into(
+            bytes,
+            size,
+            &piece,
+            piece_size,
+            &quad,
+            transform::Interpolation::Smooth,
+            dirty,
+        );
+        shown = Some(reach);
+        parts.other = ms(start);
+        let start = Instant::now();
+        compositor.refresh(&scene.arena, dirty);
+        parts.composite = ms(start);
+        upload(gpu, &compositor, &mut parts);
+        frames.push(parts);
+    }
+    report(name, &frames);
+}
+
+// ---------------------------------------------------------------------
+// The benchmark
+// ---------------------------------------------------------------------
+
+#[test]
+#[ignore = "a benchmark: seconds of painting and compositing on big pictures"]
+fn frame_costs() {
+    let only = std::env::var("SUE_FRAMES_CASES").unwrap_or_default();
+    let wanted = |case: &str| only.is_empty() || only.split(',').any(|w| case.contains(w));
+    let counts: Vec<usize> = std::env::var("SUE_FRAMES_LAYERS")
+        .ok()
+        .map(|text| {
+            text.split(',')
+                .filter_map(|n| n.trim().parse().ok())
+                .collect()
+        })
+        .unwrap_or_else(|| vec![1, 20, 100]);
+    let pool = Arc::new(JobPool::for_this_machine());
+    share_pool(&pool);
+    let mut gpu = Gpu::open();
+    println!(
+        "{} threads; uploads to {}",
+        pool.threads(),
+        gpu.as_ref()
+            .map_or("no GPU".to_owned(), |gpu| gpu.context.adapter_label())
+    );
+    let size = [4000, 3000];
+    for &count in &counts {
+        let start = Instant::now();
+        let mut picture = scene(size, count);
+        let made = ms(start);
+        let (_, first) = compositor(&picture, &mut gpu);
+        println!(
+            "\n== 4000x3000, {count} layers (made in {made:.0} ms; first full composite {first:.1} ms)"
+        );
+        header();
+        if wanted("stroke") {
+            for (name, id, size) in [
+                ("pen 8", "sue.pen.g_pen", 8.0),
+                ("soft airbrush 300", "sue.airbrush.soft", 300.0),
+                ("oil mixing 300", "sue.brush.oil_paint", 300.0),
+                ("watercolor 300", "sue.brush.round_watercolor", 300.0),
+            ] {
+                stroke_case(
+                    &format!("stroke {name}"),
+                    &mut picture,
+                    &brush(id, size),
+                    &pool,
+                    &mut gpu,
+                );
+            }
+        }
+        if wanted("layer") {
+            let target = picture.painted;
+            layer_case(
+                "layer opacity drag",
+                &mut picture,
+                20,
+                &mut gpu,
+                |arena, frame| {
+                    let opacity = 1.0 - 0.02 * (frame as f64 + 1.0);
+                    apply(arena, SetProperty::new(target, picture::OPACITY, opacity));
+                },
+            );
+            layer_case(
+                "layer visibility toggle",
+                &mut picture,
+                6,
+                &mut gpu,
+                |arena, frame| {
+                    apply(
+                        arena,
+                        SetProperty::new(target, picture::VISIBLE, frame % 2 == 1),
+                    );
+                },
+            );
+            layer_case("layer move", &mut picture, 20, &mut gpu, |arena, frame| {
+                apply(
+                    arena,
+                    SetProperty::new(target, picture::X, (frame as i64 + 1) * 4),
+                );
+            });
+            apply(
+                &mut picture.arena,
+                SetProperty::new(target, picture::X, 0_i64),
+            );
+        }
+        if wanted("view") {
+            view_case("view pan, zoom, rotate", &picture, &mut gpu);
+        }
+        if wanted("filter") {
+            filter_case("filter preview (gaussian blur)", &mut picture, &mut gpu);
+        }
+        if wanted("transform") {
+            transform_case("transform drag (rotate layer)", &mut picture, &mut gpu);
+        }
+    }
+    if wanted("3d") {
+        println!();
+        header();
+        for size in [[1600, 1200], [4000, 3000]] {
+            three_case(size, &mut gpu);
+        }
+    }
+}

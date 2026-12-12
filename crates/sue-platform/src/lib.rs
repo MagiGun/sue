@@ -30,6 +30,8 @@ mod desktop;
 mod device;
 pub mod fs;
 mod gpu;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_bench;
 mod host;
 #[cfg(target_os = "windows")]
 mod ink_pen;
