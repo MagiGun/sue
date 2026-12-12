@@ -24,7 +24,6 @@ trust = Confiança
 packages = Pacotes
 updates = Atualizações
 every-action-can-have-as-many = Cada ação pode ter quantos atalhos você desejar.
-the-hub = O Hub
 system-default = Padrão do Sistema
 format = Formato
 abilities = Capacidades

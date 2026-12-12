@@ -2,7 +2,7 @@
 
 use sue_platform::time::Instant;
 
-use super::{Shell, ShellIo, pinned, split, templates};
+use super::{Shell, ShellIo, split, templates};
 use crate::palette::PaletteOutcome;
 use crate::{AppletId, FilePick, PaletteEntry, ShellRequest, Theme};
 
@@ -23,8 +23,8 @@ fn entry(label: &str, hint: String) -> PaletteEntry {
 }
 
 impl Shell {
-    /// Every palette entry: Sue START, every studio and tool, the pin, Sue's
-    /// own actions, new files and the applets' own commands.
+    /// Every palette entry: Sue START, Sue's own actions, new files and the
+    /// applets' own commands.
     fn palette_entries(&self, io: &ShellIo<'_>) -> Vec<(PaletteEntry, PaletteAction)> {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));
         let keymap = &self.config.keymap;
@@ -34,33 +34,6 @@ impl Shell {
             entry(&tr!("go-to-the-hub"), String::new()),
             request(ShellRequest::Hub),
         )];
-        for manifest in io.applets.manifests() {
-            if manifest.role.is_page() {
-                entries.push((
-                    entry(&tr!("open", name = manifest.title()), String::new()),
-                    request(ShellRequest::Open(manifest.id.clone())),
-                ));
-            }
-        }
-        let pinned = pinned(&io.world.rice, io.applets);
-        if let Some(page) = self.page.clone()
-            && pinned.as_ref() != Some(&page)
-        {
-            let name = io
-                .applets
-                .manifest(&page)
-                .map_or_else(String::new, |manifest| manifest.title());
-            entries.push((
-                entry(&tr!("pin-open-it-at-launch", name = name), String::new()),
-                request(ShellRequest::Pin(Some(page))),
-            ));
-        }
-        if pinned.is_some() {
-            entries.push((
-                entry(&tr!("unpin-open-hub-launch"), String::new()),
-                request(ShellRequest::Pin(None)),
-            ));
-        }
         entries.extend([
             (
                 entry(&tr!("open-settings"), keymap.open_settings.to_string()),

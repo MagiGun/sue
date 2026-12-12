@@ -13,8 +13,6 @@ general-autosave_seconds = 自动保存间隔
 
 launchpad-recent_count = 中心最近文件数
     .description = 中心列出的最近文件和项目数量（0 表示隐藏列表）
-launchpad-pinned = 启动时打开
-    .description = Sue 启动后直接打开的工作室或工具（中心方框上的图钉；留空打开中心）
 
 ## [profile]
 

@@ -24,7 +24,6 @@ trust = Attendibilità
 packages = Pacchetti
 updates = Aggiornamenti
 every-action-can-have-as-many = Ogni azione può avere tutte le scorciatoie desiderate.
-the-hub = L'Hub
 system-default = Predefinito di sistema
 format = Formato
 abilities = Funzionalità

@@ -14,8 +14,6 @@ general-autosave_seconds = 自動保存の間隔
 
 launchpad-recent_count = ハブの最近使ったファイル
     .description = ハブに表示する最近のファイルとプロジェクトの数 (0 で一覧を隠す)
-launchpad-pinned = 起動時に開く
-    .description = Sue が直接開くスタジオやツール (ハブのボックスにあるピン。空ならハブを開きます)
 
 ## [profile]
 

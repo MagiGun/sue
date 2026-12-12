@@ -35,21 +35,15 @@ layout-tablet = Tablet
 layout-phone = Phone
 layout-phone-shaped = Phone Shaped
 
-## The Hub and the pin
+## The Sue button
 
 sue-hub-every-studio-tool-files = The Sue menu: the command palette, updates and Settings
-pinned-sue-opens-here-launch-click = Pinned: Sue opens here at launch. Click to take the pin away
-pin-sue-opens-here-launch = Pin: Sue opens here at launch
-could-not-pin-it = Could not pin it: { $error }
 
 ## The command palette
 
 type-command-mode-entity-action = Type a command, mode or entity action
 nothing-matches = Nothing matches
 go-to-the-hub = Sue START
-open = Open { $name }
-pin-open-it-at-launch = Pin { $name }: Open It at Launch
-unpin-open-hub-launch = Unpin: Open Sue START at Launch
 open-settings = Open Settings
 undo = Undo
 redo = Redo

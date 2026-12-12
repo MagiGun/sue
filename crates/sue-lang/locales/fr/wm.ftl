@@ -30,17 +30,11 @@ layout-phone-shaped = Format téléphone
 
 ## Hub
 sue-hub-every-studio-tool-files = Sue : le Hub, les ateliers, les outils, les fichiers, les projets et les paramètres
-pinned-sue-opens-here-launch-click = Épinglé : Sue s'ouvre ici au démarrage. Cliquez pour retirer l'épingle
-pin-sue-opens-here-launch = Épingler : Sue s'ouvrira ici au démarrage
-could-not-pin-it = Impossible d'épingler : { $error }
 
 ## Palette de commandes
 type-command-mode-entity-action = Saisissez une commande, un mode ou une action
 nothing-matches = Aucun résultat
 go-to-the-hub = Aller au Hub
-open = Ouvrir { $name }
-pin-open-it-at-launch = Épingler { $name } : l'ouvrir au démarrage
-unpin-open-hub-launch = Désépingler : ouvrir le Hub au démarrage
 open-settings = Ouvrir les paramètres
 undo = Annuler
 redo = Rétablir

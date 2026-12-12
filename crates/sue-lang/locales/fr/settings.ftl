@@ -20,7 +20,6 @@ trust = Confiance
 packages = Paquets
 updates = Mises à jour
 check-for-updates = Rechercher des mises à jour
-the-hub = Le Hub
 system-default = Valeur système
 format = Format
 abilities = Capacités

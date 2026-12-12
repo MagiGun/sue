@@ -427,7 +427,7 @@ impl Engine {
                             SettingsItem::Note(
                                 tr!("sue-opens-hub-straight-into-studio").to_owned(),
                             ),
-                            param("launchpad.pinned"),
+                            param("launchpad.open_at_launch"),
                             param("launchpad.recent_count"),
                         ],
                     ),
@@ -629,15 +629,6 @@ impl Engine {
             )],
         ));
 
-        // Live choices: the Hub, or any studio or tool to open straight into.
-        let mut pins = vec![Choice::new("", tr!("the-hub"))];
-        pins.extend(
-            self.launchpad
-                .manifests()
-                .filter(|manifest| manifest.role.is_page())
-                .map(|manifest| Choice::new(manifest.id.as_str(), manifest.title())),
-        );
-        catalog.choices.insert(sue_wm::PIN_KEY.to_owned(), pins);
         // Languages: Sue's, and each studio's and tool's own.
         catalog.choices.insert(
             sue_wm::LANGUAGE_KEY.to_owned(),
@@ -982,12 +973,6 @@ pub(crate) mod tests {
         // Sue ships no tool of its own; a package may add one.
         assert_eq!(pages(AppletRole::Tool), Vec::<String>::new());
         assert_eq!(pages(AppletRole::Window), ["Settings"]);
-        // Settings offers the workspace to pin, and Sue START.
-        let pins: Vec<&str> = engine.catalog.choices[sue_wm::PIN_KEY]
-            .iter()
-            .map(|choice| choice.value.as_str())
-            .collect();
-        assert_eq!(pins, ["", "sue-paint"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1068,10 +1053,9 @@ pub(crate) mod tests {
                 entry.path()
             );
         }
-        assert_eq!(
-            engine.world.rice.get_str(sue_wm::PIN_KEY),
-            Some(""),
-            "nothing is pinned: Sue opens on Sue START or the workspace"
+        assert!(
+            !sue_wm::opens_in_workspace(&engine.world.rice),
+            "Sue opens on Sue START, or the workspace when START is empty"
         );
         assert!(
             engine

@@ -45,11 +45,9 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
     let declare = RiceDeclaration::new;
     vec![
         declare(
-            "launchpad.pinned",
-            RiceParameter::Text {
-                value: String::new(),
-            },
-            "The studio or tool Sue opens straight into (empty opens Sue START, or the workspace when Sue START has nothing to show)",
+            "launchpad.open_at_launch",
+            choice("start", &["start", "workspace"]),
+            "Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace",
         )
         .labeled("Open At Launch"),
         declare(
@@ -283,9 +281,6 @@ pub struct WmConfig {
     pub keymap: Keymap,
     /// `profile.hardware`.
     pub hardware_profile: String,
-    /// `launchpad.pinned`: the studio or tool Sue opens into, empty for
-    /// the Hub.
-    pub pinned: String,
     /// `launchpad.recent_count`: how many recent files the Hub lists.
     pub recent_count: usize,
     /// Points per wheel line in lists.
@@ -357,11 +352,6 @@ impl WmConfig {
                 .get_str("profile.hardware")
                 .ok_or(WmError::MissingRice("profile.hardware"))?
                 .to_owned(),
-            pinned: schema
-                .get_str("launchpad.pinned")
-                .ok_or(WmError::MissingRice("launchpad.pinned"))?
-                .trim()
-                .to_owned(),
             recent_count: schema
                 .get_i64("launchpad.recent_count")
                 .and_then(|count| usize::try_from(count).ok())
@@ -394,7 +384,6 @@ mod tests {
             config.metrics.status_bar_height, 0.0,
             "off unless asked for"
         );
-        assert_eq!(config.pinned, "", "nothing pinned: Sue opens on the Hub");
         assert_eq!(config.recent_count, 8);
         assert_eq!(
             config.keymap.command_palette.to_string(),

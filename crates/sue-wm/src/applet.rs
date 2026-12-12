@@ -237,10 +237,6 @@ pub enum ShellRequest {
     Open(AppletId),
     /// Go back to Sue START (the variant keeps the Hub's name).
     Hub,
-    /// Pin a studio or tool, so Sue opens straight into it at launch, or
-    /// take the pin away (`None`: Sue opens on Sue START, or in the
-    /// workspace when Sue START has nothing to show).
-    Pin(Option<AppletId>),
     /// Ask for a file through the system's open or save dialog.
     PickFile(FilePick),
     /// The file a [`FilePick`] asked for.

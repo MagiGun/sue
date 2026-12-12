@@ -13,8 +13,6 @@ general-autosave_seconds = Salvataggio automatico ogni
 
 launchpad-recent_count = File recenti sull'Hub
     .description = Quanti file e progetti recenti visualizza l'Hub (0 nasconde l'elenco)
-launchpad-pinned = Apri all'avvio
-    .description = Lo studio o lo strumento che Sue apre direttamente all'avvio (la puntina sull'Hub; vuoto apre l'Hub)
 
 ## [profile]
 

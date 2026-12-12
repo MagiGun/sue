@@ -22,6 +22,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Settings' **Open At Launch** is a choice between Sue START and the
+  workspace (`launchpad.open_at_launch`) instead of a studio's id.
 - Sue START has one name everywhere: the Sue menu, File, the command
   palette and the touch menu all say **Sue START** (no more "Back to",
   "Go to" or "Return to Home").
@@ -65,6 +67,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The command palette's Pin, Unpin and Open (a studio) entries, and the
+  `launchpad.pinned` setting: Settings' Open At Launch is the one place
+  that says where Sue opens.
 - The Hub's Home, Files and Materials pages, its studio cards and pins,
   Start Something New, Your Work, Good to Know, and its search, Transfers
   and Settings buttons. Materials stay in the workspace's Material

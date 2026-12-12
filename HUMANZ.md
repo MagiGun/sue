@@ -407,7 +407,7 @@ transactions as one step and takes back the done ones if a later one fails.
 `UndoStack<sue_wm::World>`, where `World { arena, rice }` holds everything
 undoable; `ArenaEdit(txn)` and `RiceEdit(txn)` lift arena and rice
 transactions onto the world. The engine's history in use belongs to a
-`HistoryKey`: Sue's own (`Sue`: settings, the pin, the language) or a
+`HistoryKey`: Sue's own (`Sue`: settings, the language) or a
 studio's or tool's for one document (`Applet(id, scope)`, the scope being
 `SueApplet::history_scope`: the entity in `focus` by default, a Sue Paint
 canvas or its story). Each frame the runtime puts in use the history of the
@@ -1486,8 +1486,8 @@ nothing. Every file card has a Remove action that forgets it at once
 (`ShellRequest::Forget`; no question, no file touched). With nothing to
 show, one muted line names the keys that make and open files.
 
-`Shell::boot` decides where Sue opens: the pinned studio or tool
-(`launchpad.pinned`, Settings' Open At Launch, empty for Sue START), else
+`Shell::boot` decides where Sue opens: the workspace when
+`launchpad.open_at_launch` (Settings' Open At Launch) is `workspace`, else
 Sue START when it has something to show, else the first studio (the
 workspace), whose empty page offers New and Open, so a first start never
 lands on an empty page. On Sue START `Ctrl+O` asks the system's open
@@ -1931,7 +1931,7 @@ Applets hold `AssetHandle`s and `EntityId`s, never media. They change the
 world only through the global `UndoStack<World>` (`cx.apply`, `cx.edit_rice`,
 or `cx.record` for an edit that already happened in place), and ask for
 things through `cx.request(ShellRequest::…)`: open a studio or tool or the
-Sue START, pin one, make a new file from a template, open an entity in an applet,
+Sue START, make a new file from a template, open an entity in an applet,
 send one, ask for a file, run an engine command, open Settings or the
 palette, show a message.
 
@@ -1945,7 +1945,7 @@ status bar, then the floating surfaces:
 | Surface | Behavior |
 | --- | --- |
 | Sue menu | A drop-down under the Sue button, built for what is open; submenus open on hover; `Esc` or a click outside closes it. |
-| Command palette | `Ctrl+Enter`, `Tab` or `/` when no text field has focus (unless the page keeps the key; Sue Paint keeps Tab and `/`, so `Ctrl+Enter` is the one the menus show): fuzzy search (in-order letters, bonuses for runs and word starts) over Sue START, every studio and tool, the pin, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
+| Command palette | `Ctrl+Enter`, `Tab` or `/` when no text field has focus (unless the page keeps the key; Sue Paint keeps Tab and `/`, so `Ctrl+Enter` is the one the menus show): fuzzy search (in-order letters, bonuses for runs and word starts) over Sue START, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
 | Settings window | Over a scrim, sized to the screen by `sheet_rect`; category sidebar (190 px on a desktop, 30% on a tablet) or, on a phone, a list that opens one page at a time; filter field (§4.3). |
 | Quit dialog | When `general.confirm_on_exit` is on. |
 
@@ -3450,7 +3450,7 @@ Paint's page) and `search` words (Clip Studio's option names).
 
 | Page | Holds |
 | --- | --- |
-| General | Where Sue opens (`launchpad.pinned`), how many recent files Sue START lists, how often unsaved work is kept, quit confirmation, and updates (version, check automatically, Check for Updates, generation and rollback) |
+| General | Where Sue opens (`launchpad.open_at_launch`), how many recent files Sue START lists, how often unsaved work is kept, quit confirmation, and updates (version, check automatically, Check for Updates, generation and rollback) |
 | Language | Sue's language and each studio's and tool's |
 | Appearance | Theme presets; interface font, text size and interface scale; rounded corners; motion; Icons (packs, a sheet of each, install, remove, single icons replaced, Sue's set as a template); closed: every color, sizes and spacing, more text sizes, animation details |
 | Display and Performance | The interface (device layout); the performance preference and the active profile, the frame-rate limit; the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
@@ -3467,7 +3467,7 @@ Paint's page) and `search` words (Clip Studio's option names).
 | `IntRange` / `FloatRange` | Slider with a 4 px track, a filled part and a round thumb, its value on the right |
 | `ColorHex` | A swatch that opens the shared color wheel (`sue_wm::color_button`: a hue ring around a saturation and value square, an opacity bar, HSV numbers and a row of grays) in a layer over every window; dragging previews, release commits |
 | `EnumChoice` | A segmented control for up to five short options, else a compact drop-down |
-| A text parameter with live choices (output device, the pin) | A drop-down |
+| A text parameter with live choices (output device) | A drop-down |
 | `Keybind` | One key cap per chord: click one and press its new chord, x takes one away, + adds another, as many as wanted (`Esc` cancels; global shortcuts are held back while recording) |
 | `ShaderPath` / `Text` | Text field |
 

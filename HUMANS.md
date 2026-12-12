@@ -136,7 +136,7 @@ In the workspace the Sue menu also has:
 Where the workspace keeps a key for itself, the menu shows none beside
 that item. Files and projects are the workspace's own File menu's. The
 language Sue speaks and what Sue opens at launch are chosen in Settings
-(General, and Language); the command palette pins too.
+(General, and Language).
 
 When you quit with work not saved, Sue asks about each piece in a dialog:
 **Save** (or `Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which

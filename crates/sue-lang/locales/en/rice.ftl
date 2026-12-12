@@ -15,9 +15,10 @@ general-autosave_seconds = Autosave Every
 
 ## [launchpad]
 
-launchpad-pinned = Open At Launch
-    .description = The studio or tool Sue opens straight into (empty opens Sue START, or the workspace when Sue START has nothing to show)
-    .empty = Sue START
+launchpad-open_at_launch = Open At Launch
+    .description = Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace
+    .start = Sue START
+    .workspace = Workspace
 launchpad-recent_count = Recent Files on Sue START
     .description = How many recent files and projects Sue START lists (0 hides the list)
 

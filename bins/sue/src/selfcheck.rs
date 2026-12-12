@@ -701,77 +701,6 @@ fn click_at(
     3 + run_frames(runtime, ctx, clock, Vec::new())
 }
 
-/// The pin in the live rice.
-fn pin_of(runtime: &Runtime) -> String {
-    runtime
-        .engine
-        .world
-        .rice
-        .get_str(sue_wm::PIN_KEY)
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// Pins the workspace (Open At Launch), then walks the pin through the
-/// global undo keys. The pin is set back afterwards whatever happens, so
-/// the self-check never leaves one in the rice.
-fn check_pin(
-    runtime: &mut Runtime,
-    ctx: &egui::Context,
-    clock: &mut Instant,
-    paint: &sue_wm::AppletId,
-) -> Result<(), String> {
-    let before = pin_of(runtime);
-    let mut tex = NoTextures;
-    let outcome = (|| {
-        runtime.request(ShellRequest::Pin(None), &mut tex, *clock);
-        run_frames(runtime, ctx, clock, Vec::new());
-        let unpinned = pin_of(runtime);
-        runtime.request(ShellRequest::Pin(Some(paint.clone())), &mut tex, *clock);
-        run_frames(runtime, ctx, clock, Vec::new());
-        ensure(
-            pin_of(runtime) == paint.as_str(),
-            "the pin did not pin the workspace",
-        )?;
-        ensure(
-            sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets).as_ref() == Some(paint),
-            "the pinned studio is not the one Sue would open into",
-        )?;
-        run_frames(
-            runtime,
-            ctx,
-            clock,
-            vec![key(egui::Key::Z, egui::Modifiers::COMMAND)],
-        );
-        ensure(
-            pin_of(runtime) == unpinned,
-            "Ctrl+Z did not take the pin away",
-        )?;
-        run_frames(
-            runtime,
-            ctx,
-            clock,
-            vec![key(egui::Key::Y, egui::Modifiers::COMMAND)],
-        );
-        ensure(
-            pin_of(runtime) == paint.as_str(),
-            "Ctrl+Y did not pin it again",
-        )
-    })();
-    if pin_of(runtime) != before {
-        runtime
-            .engine
-            .history
-            .apply(
-                &mut runtime.engine.world,
-                RiceEdit(SetRiceValue::new(sue_wm::PIN_KEY, RiceValue::Text(before))),
-            )
-            .map_err(text)?;
-        run_frames(runtime, ctx, clock, Vec::new());
-    }
-    outcome
-}
-
 /// Where Sue START drew `row` in the last frame.
 fn start_row(runtime: &Runtime, row: &sue_wm::HubRow) -> Option<egui::Rect> {
     runtime
@@ -874,28 +803,29 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         studios == 1 && windows == 1,
         "the workspace and Settings are not all installed, or more studios are",
     )?;
-    // Sue opens straight into what is pinned, else on Sue START when it
+    // Sue opens straight into the workspace when Open At Launch says so,
+    // else on Sue START when it
     // has recent projects, else in the workspace (the check runs against
     // this machine's own settings).
-    let pinned_at_boot = sue_wm::pinned(&runtime.engine.world.rice, &runtime.applets);
+    let workspace_at_boot = sue_wm::opens_in_workspace(&runtime.engine.world.rice);
     let recents_at_boot = runtime.work().recent().next().is_some();
     run_frames(runtime, &ctx, &mut clock, Vec::new());
-    let opened = match (&pinned_at_boot, recents_at_boot) {
-        (Some(id), _) => {
+    let opened = match (workspace_at_boot, recents_at_boot) {
+        (true, _) => {
             ensure(
-                runtime.shell.page() == Some(id) && runtime.shell.reveal() > 0.999,
-                "Sue did not open straight into the pinned studio or tool",
+                runtime.shell.page() == Some(&paint) && runtime.shell.reveal() > 0.999,
+                "Sue did not open straight into the workspace",
             )?;
-            format!("booted straight into the pinned {id}")
+            "booted straight into the workspace (Open At Launch)".to_owned()
         }
-        (None, true) => {
+        (false, true) => {
             ensure(
                 runtime.shell.hub_open(),
                 "with recent projects, Sue did not open on Sue START",
             )?;
             "booted on Sue START".to_owned()
         }
-        (None, false) => {
+        (false, false) => {
             ensure(
                 runtime.shell.page() == Some(&paint),
                 "with nothing recent, Sue did not open in the workspace",
@@ -929,9 +859,6 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         &mut clock,
         vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
     );
-
-    // Open At Launch, through the undo keys.
-    check_pin(runtime, &ctx, &mut clock, &paint)?;
 
     // The workspace is there at once over Sue START, and goes at once.
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
@@ -1099,7 +1026,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the idle shell keeps drawing",
     )?;
     let mut detail = format!(
-        "{opened} ({}, {}); Sue START's Sue menu holds four items; Open At Launch with Ctrl+Z and Ctrl+Y; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
+        "{opened} ({}, {}); Sue START's Sue menu holds four items; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
         count(studios, "studio", "studios"),
         count(windows, "window", "windows"),
         sue_wm::profile_label(profile)

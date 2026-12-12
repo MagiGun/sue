@@ -255,7 +255,7 @@ mod tests {
             }
         );
         assert!(matches!(
-            tree.widget("launchpad.pinned").unwrap().control,
+            tree.widget("general.language").unwrap().control,
             Control::TextField { .. }
         ));
         let shaders =

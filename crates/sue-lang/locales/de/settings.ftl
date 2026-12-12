@@ -20,7 +20,6 @@ trust = Vertrauen
 packages = Pakete
 updates = Updates
 check-for-updates = Nach Updates suchen
-the-hub = Der Hub
 system-default = Systemstandard
 format = Format
 abilities = Funktionen

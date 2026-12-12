@@ -24,13 +24,13 @@ use sue_platform::time::Instant;
 use egui::{Align, Id, LayerId, Layout, Order, Rect, Sense, Ui, UiBuilder, vec2};
 use sue_core::{ReversibleTransaction, UndoStack};
 use sue_platform::{AudioSink, FormFactor, FramePacing, SafeAreaInsets, TextureUpload};
-use sue_rice::{HardwareProfile, RiceSchema, RiceValue, SetRiceValue};
+use sue_rice::{HardwareProfile, RiceSchema, RiceValue};
 
 use crate::palette::Palette;
 use crate::ui::dialog::places as dialog_places;
 use crate::{
     AppletContext, AppletId, AppletRole, Applets, Catalog, FilePick, FrameScheduler, LayoutRequest,
-    MenuBar, MenuItem, RiceEdit, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig,
+    MenuBar, MenuItem, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig,
     WorkList, World, solve_layout,
 };
 
@@ -46,9 +46,9 @@ mod window;
 pub use hub::HubRow;
 pub use window::view_key;
 
-/// The rice key of the pin: the studio or tool Sue opens into at launch,
-/// empty for Sue START (the key keeps the name it had under the Hub).
-pub const PIN_KEY: &str = "launchpad.pinned";
+/// The rice key of where Sue opens at launch: `start` (Sue START when it
+/// has something to show, else the workspace) or `workspace`.
+pub const OPEN_AT_LAUNCH_KEY: &str = "launchpad.open_at_launch";
 
 /// The rice key of the layout the whole app uses: `auto`, `desktop`,
 /// `tablet` or `phone`.
@@ -89,14 +89,11 @@ pub fn profile_label(profile: HardwareProfile) -> String {
     sue_lang::text_or("rice", &key, &english)
 }
 
-/// The studio or tool pinned in `rice`, if it is installed.
+/// `true` when `rice` asks Sue to open in the workspace at launch, even
+/// when Sue START has something to show.
 #[must_use]
-pub fn pinned(rice: &RiceSchema, applets: &Applets) -> Option<AppletId> {
-    let id = AppletId::new(rice.get_str(PIN_KEY)?.trim()).ok()?;
-    applets
-        .manifest(&id)
-        .is_some_and(|manifest| manifest.role.is_page())
-        .then_some(id)
+pub fn opens_in_workspace(rice: &RiceSchema) -> bool {
+    rice.get_str(OPEN_AT_LAUNCH_KEY).map(str::trim) == Some("workspace")
 }
 
 /// Everything outside the shell that a frame reads and changes.
@@ -697,23 +694,6 @@ impl Shell {
         }
     }
 
-    /// Pins `id` (or takes the pin away) as one undoable rice edit, so Sue
-    /// opens straight into it at launch. One pin at a time: pinning one
-    /// moves the pin from any other.
-    pub fn pin(&mut self, id: Option<AppletId>, io: &mut ShellIo<'_>) {
-        let value = id
-            .as_ref()
-            .map_or_else(String::new, |id| id.as_str().to_owned());
-        if io.world.rice.get_str(PIN_KEY).map(str::trim) == Some(value.as_str()) {
-            return;
-        }
-        let txn = SetRiceValue::new(PIN_KEY, RiceValue::Text(value));
-        io.typing.flush(io.history);
-        // The pin itself shows where Sue opens: no notice says it again.
-        if let Err(error) = io.apply_sue(RiceEdit(txn)) {
-            self.notify(tr!("could-not-pin-it", error = error), true);
-        }
-    }
 
     /// Makes sure the fonts draw the languages in use (Sue's and each
     /// studio's and tool's) and every language's own name.
@@ -775,7 +755,6 @@ impl Shell {
             ShellRequest::Palette => self.open_palette(),
             ShellRequest::Open(id) => self.open(id, io.applets),
             ShellRequest::Hub => self.hub(),
-            ShellRequest::Pin(id) => self.pin(id, io),
             ShellRequest::Language(setting) => self.set_language(&setting, io),
             ShellRequest::Interface(setting) => self.set_interface(&setting, io),
             ShellRequest::PhoneFrame(on) => self.set_phone_frame(on, io),
@@ -892,16 +871,11 @@ impl Shell {
         if self.page.is_some() {
             return;
         }
-        let into = pinned(&io.world.rice, io.applets).or_else(|| {
-            if self.start_has_recents(io) {
-                None
-            } else {
-                io.applets
-                    .with_role(AppletRole::Studio)
-                    .next()
-                    .map(|manifest| manifest.id.clone())
-            }
-        });
+        let workspace = opens_in_workspace(&io.world.rice) || !self.start_has_recents(io);
+        let into = workspace
+            .then(|| io.applets.with_role(AppletRole::Studio).next())
+            .flatten()
+            .map(|manifest| manifest.id.clone());
         if let Some(id) = into {
             self.open(id, io.applets);
         }

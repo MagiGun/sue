@@ -24,7 +24,6 @@ trust = الموثوقية
 packages = الحزم
 updates = التحديثات
 every-action-can-have-as-many = يمكن لكل إجراء أن يمتلك أي عدد من الاختصارات.
-the-hub = المركز
 system-default = افتراضي النظام
 format = التنسيق
 abilities = القدرات

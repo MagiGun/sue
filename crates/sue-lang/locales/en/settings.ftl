@@ -29,7 +29,6 @@ packages = Packages
 updates = Updates
 check-for-updates = Check for Updates
 every-action-can-have-as-many = Every action can have as many shortcuts as you like: + adds one, x takes one away, and clicking one changes it.
-the-hub = Sue START
 system-default = System default
 format = Format
 abilities = Abilities

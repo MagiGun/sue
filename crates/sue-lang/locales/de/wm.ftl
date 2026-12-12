@@ -30,17 +30,11 @@ layout-phone-shaped = Telefonformat
 
 ## Hub
 sue-hub-every-studio-tool-files = Sue: Hub, alle Studios und Werkzeuge, Dateien, Projekte und Einstellungen
-pinned-sue-opens-here-launch-click = Angeheftet: Sue öffnet sich hier beim Start. Klicken, um die Anheftung zu lösen
-pin-sue-opens-here-launch = Anheften: Sue öffnet sich hier beim Start
-could-not-pin-it = Konnte nicht angeheftet werden: { $error }
 
 ## Befehlspalette
 type-command-mode-entity-action = Befehl, Modus oder Aktion eingeben
 nothing-matches = Keine Treffer
 go-to-the-hub = Zum Hub
-open = { $name } öffnen
-pin-open-it-at-launch = { $name } anheften und beim Start öffnen
-unpin-open-hub-launch = Anheftung lösen und beim Start den Hub öffnen
 open-settings = Einstellungen öffnen
 undo = Rückgängig
 redo = Wiederholen

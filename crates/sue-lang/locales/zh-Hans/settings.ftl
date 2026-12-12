@@ -24,7 +24,6 @@ trust = 信任
 packages = 软件包
 updates = 更新
 every-action-can-have-as-many = 每个操作均可指定任意数量的快捷键。
-the-hub = Hub
 system-default = 系统默认
 format = 格式
 abilities = 功能

@@ -25,7 +25,6 @@ trust = 信頼
 packages = パッケージ
 updates = 更新
 every-action-can-have-as-many = どの操作にもショートカットをいくつでも設定できます: + で追加、x で削除、クリックで変更します。
-the-hub = ハブ
 system-default = システムの既定
 format = 形式
 abilities = 機能
