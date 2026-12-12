@@ -93,12 +93,6 @@ sue_paint-custom_key_6 = 自定义键 6
     .description = 工作室模式 T6 键执行的命令
 sue_paint-custom_key_7 = 自定义键 7
     .description = 工作室模式 T7 键执行的命令
-sue_paint-theme = 主题
-    .description = Sue Paint 配色：灰色、Sue 自带主题（跟随）、预设或自定义
-    .gray = 灰色
-    .sue-theme = Sue 主题
-    .dark-gray = Dark Gray
-    .custom = 自定义
 sue_paint-pen_pressure = 压感调节
     .description = 全局笔刷压感曲线（在“文件” -> “调节笔压检知等级”中绘制）
 sue_paint-shift_line = Shift 直线
@@ -122,35 +116,6 @@ sue_paint-rotate_step = 旋转步长
     .description = 向左旋转和向右旋转单次转动的角度（度，首选项 -> 画布）
 sue_paint-language = 语言
     .description = 语言：sue 跟随 Sue 语言，也可通过语言标签单独指定
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = 纯黑底色
-    .description = 画布周围空白区域
-sue_paint_colors-panel = 面板
-    .description = 面板与菜单
-sue_paint_colors-pill = 药丸控件
-    .description = 输入框、芯片与卡片
-sue_paint_colors-hover = 悬停
-    .description = 鼠标悬停控件
-sue_paint_colors-active = 激活
-    .description = 按下及选中的控件
-sue_paint_colors-border = 边框
-    .description = 细分割线
-sue_paint_colors-border_active = 激活边框
-    .description = 选中及聚焦控件的边框
-sue_paint_colors-text = 文本
-    .description = 主文本与激活图标
-sue_paint_colors-muted = 次要文本
-    .description = 次要说明文本
-sue_paint_colors-selection = 选中高亮
-    .description = 文本选中高亮底色
-sue_paint_colors-selection_text = 选中文本
-    .description = 选中区域内部文字
-sue_paint_colors-grid = 网格
-    .description = 网格与标尺
-sue_paint_colors-shadow = 阴影
-    .description = 浮动面板下方阴影
 
 ## [keys]
 

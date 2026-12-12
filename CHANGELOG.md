@@ -173,6 +173,9 @@ follow [Semantic Versioning](https://semver.org/).
   Springiness, Bounce, Smooth Caret, Caret Glide Time, and the sizes of
   padding, borders, corners, buttons, the top bar, the status bar, the
   Settings list and shadows. The Status bar switch stays.
+- Sue Paint's own Theme setting and its Custom Colors: there are two
+  themes, Gray and Dark Gray, for all of Sue, and Sue Paint wears the
+  one Sue wears.
 
 ## [0.0.83] - 2026-11-18
 

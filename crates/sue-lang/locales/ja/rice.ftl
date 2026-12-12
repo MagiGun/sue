@@ -86,9 +86,6 @@ packages-require_signatures = 署名を必須にする
 
 ## [sue_paint]
 
-
-## [sue_paint_colors]
-
 ## [keys]
 
 keys-command_palette = コマンドパレット
@@ -141,12 +138,6 @@ sue_paint-custom_key_6 = カスタムキー 6
     .description = スタジオモードのキー T6 が実行するコマンド
 sue_paint-custom_key_7 = カスタムキー 7
     .description = スタジオモードのキー T7 が実行するコマンド
-sue_paint-theme = テーマ
-    .description = Sue Paint のカラー: グレー、Sue のテーマ（追従）、プリセット、カスタム
-    .gray = グレー
-    .sue-theme = Sue テーマ
-    .dark-gray = Dark Gray
-    .custom = カスタム
 sue_paint-pen_pressure = 筆圧検知
     .description = 各ツールの筆圧検知カーブ（ファイル、筆圧検知レベルの調節で描画）
 sue_paint-shift_line = Shift で直線
@@ -170,35 +161,6 @@ sue_paint-rotate_step = 回転ステップ
     .description = 左回転・右回転でビューを回転させる角度（度、環境設定、キャンバス）
 sue_paint-language = 言語
     .description = 言語: sue は Sue の言語に従い、言語タグで個別に設定
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = ボイド
-    .description = 画像の周囲
-sue_paint_colors-panel = パネル
-    .description = パレットとメニュー
-sue_paint_colors-pill = ピル
-    .description = フィールド、チップ、カード
-sue_paint_colors-hover = ホバー
-    .description = ポインターが重なったコントロール
-sue_paint_colors-active = アクティブ
-    .description = 押下中または選択されたコントロール
-sue_paint_colors-border = ボーダー
-    .description = 極細の境界線
-sue_paint_colors-border_active = アクティブボーダー
-    .description = 選択またはフォーカスされたコントロールの境界線
-sue_paint_colors-text = テキスト
-    .description = メインテキストとアクティブアイコン
-sue_paint_colors-muted = ミュート
-    .description = サブテキスト
-sue_paint_colors-selection = 選択
-    .description = テキスト選択のハイライト
-sue_paint_colors-selection_text = 選択テキスト
-    .description = 選択範囲内のテキスト
-sue_paint_colors-grid = グリッド
-    .description = グリッドと定規
-sue_paint_colors-shadow = シャドウ
-    .description = フローティングサーフェス下の影
 
 ## [sue_paint_keys]
 

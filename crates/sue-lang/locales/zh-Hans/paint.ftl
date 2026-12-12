@@ -472,7 +472,6 @@ flip-canvas-and-fit = 翻转画布并适应窗口
 rotate-canvas-right = 向右顺时针旋转画布
 sue-paint-has-no-data-folder = Sue Paint 没有数据文件夹
 
-
 cannot-keep-the-palettes-settings = 无法保存面板设置: { $error }
 record = 录制
 auto-action = 自动动作 { $value }
@@ -1697,8 +1696,6 @@ pref-automatically-activate-ime-when-editing-text-lay = 编辑文本图层时自
 pref-automatically-switch-ime-when-typing-text-into-p = 在面板中输入文本时自动切换输入法
 pref-interface-color = 界面颜色:
 pref-gray = 灰色
-pref-sue-theme = Sue 主题
-pref-custom = 自定义
 pref-adjust-density = 调整浓度:
 pref-touch-operations = 触摸操作
 pref-adjust-interface-for-touch-operations = 针对触摸操作调整界面

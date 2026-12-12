@@ -93,12 +93,6 @@ sue_paint-custom_key_6 = Tecla personalizada 6
     .description = Comando que a tecla T6 do Modo Estudio executa
 sue_paint-custom_key_7 = Tecla personalizada 7
     .description = Comando que a tecla T7 do Modo Estudio executa
-sue_paint-theme = Tema
-    .description = Cores do Sue Paint: Cinza, tema do Sue (segue), predefinicao ou Personalizado
-    .gray = Cinza
-    .sue-theme = Tema do Sue
-    .dark-gray = Dark Gray
-    .custom = Personalizado
 sue_paint-pen_pressure = Pressao da caneta
     .description = Curva de pressao da caneta para cada ferramenta (Arquivo, Ajustar nivel de pressao da caneta)
 sue_paint-shift_line = Shift para linhas retas
@@ -122,35 +116,6 @@ sue_paint-rotate_step = Passo de rotacao
     .description = Quanto Girar para a esquerda e Girar para a direita giram a vista (graus; Preferencias, Tela)
 sue_paint-language = Idioma
     .description = Idioma: sue segue o idioma do Sue, ou defina um dedicado
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = Vazio
-    .description = Ao redor da imagem
-sue_paint_colors-panel = Painel
-    .description = Paletas e menus
-sue_paint_colors-pill = Capsula
-    .description = Campos, fichas e cartoes
-sue_paint_colors-hover = Ao passar o mouse
-    .description = Controles sob o cursor
-sue_paint_colors-active = Ativo
-    .description = Controles pressionados e selecionados
-sue_paint_colors-border = Borda
-    .description = Linhas divisórias finas
-sue_paint_colors-border_active = Borda ativa
-    .description = Bordas de controles escolhidos e em foco
-sue_paint_colors-text = Texto
-    .description = Texto principal e icones ativos
-sue_paint_colors-muted = Atenuado
-    .description = Texto secundario
-sue_paint_colors-selection = Selecao
-    .description = Realce de selecao de texto
-sue_paint_colors-selection_text = Texto selecionado
-    .description = Texto dentro de uma selecao
-sue_paint_colors-grid = Grade
-    .description = Grades e reguas
-sue_paint_colors-shadow = Sombra
-    .description = Sombra sob superficies flutuantes
 
 ## [keys]
 

@@ -1431,15 +1431,9 @@ controls for it in **Settings**:
 default) and **Dark Gray**, that change every color at once, and one
 `Ctrl+Z` brings yours back.
 
-Each studio can wear its own theme (Settings, the studio's page). Sue
-Paint starts in **Gray**, the mid grays painting apps use so your
-colors read true. Choose
-**Follow Sue's theme** for Sue Paint and it wears Sue's own colors (Gray
-unless you change them), so picking Dark Gray or changing a color changes
-it with the rest of Sue. Give a studio a preset of its own instead, or
-choose **Custom** and color Sue Paint with its own color wheels, which
-appear below once Custom is chosen. The side panels
-always keep Sue's theme. They are
+Every studio wears Sue's theme: Sue Paint is Gray, the mid grays
+painting apps use so your colors read true, while Sue is Gray, and Dark
+Gray when you pick Dark Gray. Both are
 all black, white and gray: Sue's look stays out of the way of your work. A
 color you pick yourself stays; only the tinted colors that very old releases
 shipped with are reset to the monochrome default (Sue keeps a copy of your old

@@ -341,7 +341,7 @@ impl Shell {
             return;
         };
         let ctx = root.ctx().clone();
-        let theme = self.page_theme(&open.applet, &io.world.rice, &self.theme);
+        let theme = Self::page_theme(&open.applet, &io.world.rice, &self.theme);
         let nominal = 1.0 / self.scheduler.target_hz().max(1) as f32;
         let window = root.max_rect();
         let mut close = false;
@@ -421,7 +421,7 @@ impl Shell {
             let open = self.views[index].clone();
             let key = open.key();
             // The frame is Sue's; the view inside wears its applet's theme.
-            let page_theme = self.page_theme(&open.applet, &io.world.rice, theme);
+            let page_theme = Self::page_theme(&open.applet, &io.world.rice, theme);
             let size = if phone {
                 page.size()
             } else {

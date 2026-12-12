@@ -154,7 +154,7 @@ fn preferences_open_sue_paints_page_of_settings() {
 }
 
 /// Rows most people never need wait under a closed title, which opens on
-/// a click; the custom colors show only while the theme is Custom.
+/// a click.
 #[test]
 fn advanced_groups_start_closed_and_open_on_a_click() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
@@ -172,32 +172,6 @@ fn advanced_groups_start_closed_and_open_on_a_click() {
     paint.scroll_settings(3000.0);
     assert!(
         paint.shows("Grid lines in curve editors"),
-        "{:?}",
-        paint.texts
-    );
-    // Sue Paint's custom colors wait for its Custom theme (scrolled to the
-    // bottom of the page, their last row shows).
-    paint.settings(sue_paint::ID);
-    paint.scroll_settings(3000.0);
-    assert!(
-        !paint.shows("Shadow under floating surfaces"),
-        "{:?}",
-        paint.texts
-    );
-    paint
-        .runtime
-        .engine
-        .world
-        .rice
-        .set(
-            "sue_paint.theme",
-            sue_rice::RiceValue::Text("custom".to_owned()),
-        )
-        .unwrap();
-    paint.settle(4);
-    paint.scroll_settings(3000.0);
-    assert!(
-        paint.shows("Shadow under floating surfaces"),
         "{:?}",
         paint.texts
     );

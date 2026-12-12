@@ -297,11 +297,7 @@ fn the_launchers_settings_are_rows_of_sue_paints_settings() {
         .flat_map(|page| &page.groups)
         .collect();
     assert!(!groups.is_empty(), "Settings has a Sue Paint page");
-    for key in [
-        "sue_paint.theme",
-        "sue_paint.materials_dir",
-        "sue_paint.pen_pressure",
-    ] {
+    for key in ["sue_paint.materials_dir", "sue_paint.pen_pressure"] {
         let entry = rice
             .entry(key)
             .unwrap_or_else(|| panic!("{key} is a setting"));

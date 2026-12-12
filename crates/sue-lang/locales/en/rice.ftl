@@ -129,12 +129,6 @@ sue_paint-custom_key_6 = Studio Mode key T6
     .description = {""}
 sue_paint-custom_key_7 = Studio Mode key T7
     .description = {""}
-sue_paint-theme = Theme
-    .description = Sue Paint's colors: its own Gray, Sue's theme (follows it), Dark Gray, or Custom (below)
-    .gray = Gray
-    .sue-theme = Follow Sue's theme
-    .dark-gray = Dark Gray
-    .custom = Custom
 sue_paint-pen_pressure = Pen pressure curve
     .description = The curve Pen Pressure Settings draws, as pressure,output points
 sue_paint-shift_line = Shift for straight lines
@@ -183,35 +177,6 @@ sue_paint-remember_layout = Remember the palette layout
     .description = Sue Paint opens with its palettes where they were left (Window, Workspace)
 sue_paint-language = Language
     .description = Same as Sue, or a language of its own
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = Around the picture
-    .description = The area around the canvas
-sue_paint_colors-panel = Palettes and menus
-    .description = Palettes, bars and menus
-sue_paint_colors-pill = Fields, chips and cards
-    .description = Fields, chips and cards on the palettes
-sue_paint_colors-hover = Hovered controls
-    .description = {""}
-sue_paint_colors-active = Pressed and chosen controls
-    .description = {""}
-sue_paint_colors-border = Borders
-    .description = {""}
-sue_paint_colors-border_active = Borders of focused controls
-    .description = Borders of chosen and focused controls
-sue_paint_colors-text = Text
-    .description = Primary text and active icons
-sue_paint_colors-muted = Secondary text
-    .description = Hints, descriptions and inactive icons
-sue_paint_colors-selection = Selected text
-    .description = {""}
-sue_paint_colors-selection_text = Text inside a selection
-    .description = {""}
-sue_paint_colors-grid = Grids and rulers
-    .description = Grid lines and rulers on the canvas
-sue_paint_colors-shadow = Shadow
-    .description = Shadow under floating surfaces
 
 ## [keys]
 

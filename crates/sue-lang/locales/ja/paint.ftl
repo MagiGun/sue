@@ -474,7 +474,6 @@ flip-canvas-and-fit = キャンバスを反転して全体表示
 rotate-canvas-right = キャンバスを右に回転
 sue-paint-has-no-data-folder = Sue Paint にデータフォルダーがありません
 
-
 cannot-keep-the-palettes-settings = パレット設定を保存できません: { $error }
 record = 記録
 auto-action = オートアクション { $value }
@@ -1698,8 +1697,6 @@ pref-automatically-activate-ime-when-editing-text-lay = テキストレイヤー
 pref-automatically-switch-ime-when-typing-text-into-p = パレットに文字を入力する際 IME を自動的に切り替え
 pref-interface-color = 配色テーマ:
 pref-gray = グレー
-pref-sue-theme = Sue テーマ
-pref-custom = カスタム
 pref-adjust-density = 濃度の調整:
 pref-touch-operations = タッチ操作
 pref-adjust-interface-for-touch-operations = インターフェースをタッチ操作に適した表示にする

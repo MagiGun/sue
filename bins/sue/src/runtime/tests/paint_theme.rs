@@ -217,18 +217,6 @@ fn sue_paint(layout: Layout) -> PaintDriver {
         Layout::Kept => PaintDriver::new("paint-theme"),
         Layout::Fresh => PaintDriver::fresh("paint-theme-fresh"),
     };
-    // Sue Paint ships in its own Gray: these checks are of it set to
-    // Follow Sue's theme.
-    paint
-        .runtime
-        .engine
-        .world
-        .rice
-        .set(
-            "sue_paint.theme",
-            sue_rice::RiceValue::Text(sue_wm::STUDIO_THEME_SUE.to_owned()),
-        )
-        .unwrap();
     paint.new_timeline();
     paint.settle(10);
     paint
@@ -273,8 +261,8 @@ fn wearing(paint: &mut PaintDriver, id: &str, scene: Scene) -> (Painted, sue_wm:
     }
     paint.settle(20);
     let rice = &paint.runtime.engine.world.rice;
-    let theme =
-        sue_wm::Theme::from_rice(rice).for_studio(rice, "sue_paint", &sue_rice::builtin_presets());
+    // Sue Paint wears Sue's theme.
+    let theme = sue_wm::Theme::from_rice(rice).with_density_from(rice, "sue_paint");
     (painted, theme)
 }
 
@@ -355,22 +343,6 @@ fn no_surface_of_sue_paint_looks_the_same_in_gray_and_dark_gray() {
             );
             assert!(void.fills.len() > 100, "{layout:?} {scene:?}");
         }
-        // The check sees a studio that wears its own colors: Sue Paint
-        // set to Gray looks the same in both.
-        paint
-            .runtime
-            .engine
-            .world
-            .rice
-            .set(
-                "sue_paint.theme",
-                sue_rice::RiceValue::Text("gray".to_owned()),
-            )
-            .unwrap();
-        let (void, _) = wearing(&mut paint, "gray", Scene::Canvas);
-        let (paper, _) = wearing(&mut paint, "dark-gray", Scene::Canvas);
-        let same = same_surfaces(&void, &paper, &["gray", "dark-gray"]);
-        assert!(same.len() > 1000, "{layout:?}: {}", same.len());
     }
 }
 
@@ -416,12 +388,11 @@ fn sue_paints_text_and_icons_read_in_every_preset() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// Sue Paint ships in its own Gray.
+/// Sue ships in Gray, and so does Sue Paint, which wears Sue's theme.
 #[test]
 fn sue_paint_ships_gray() {
     let shipped = sue_rice::RiceSchema::parse(sue_rice::DEFAULT_RICE).unwrap();
-    assert_eq!(
-        shipped.get_str("sue_paint.theme"),
-        Some(sue_paint::STUDIO_THEME_GRAY)
-    );
+    let theme = sue_wm::Theme::from_rice(&shipped);
+    assert_eq!(theme, theme.with_preset(&preset("gray")));
+    assert_eq!(theme.with_density_from(&shipped, "sue_paint"), theme);
 }

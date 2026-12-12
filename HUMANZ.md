@@ -1703,12 +1703,9 @@ files. A pick made with `FilePick::many` lets several files be chosen on
 desktops (`sue_platform::pick_open_files`): the first comes back as the
 path and the rest in `FilePick::also` (`FilePick::chosen` gives them all).
 
-**Studio themes.** A studio or tool whose rice section (its id with `-` as
-`_`) has a `theme` wears `Theme::for_studio`: a preset's colors, the Sue theme
-(`sue-theme`, the global colors, so it follows every change to them), or its
-own colors in `<section>_colors` (`custom`). Sue Paint ships `gray` (settings
-format 8; a format 7 file still at that format's `sue-theme` default takes
-`gray`), the others `sue-theme`. Only the colors change. The
+**Studio themes.** Sue has one theme, Gray or Dark Gray, and every
+studio and tool wears it: none has colors of its own. A page may still
+shade it (`Theme::with_density_from`, Sue Paint's Adjust density). The
 shell sets egui's visuals to the page's theme while the page and its part of
 the top bar draw, so its menus and popups wear it too, and back to Sue's for
 the palette and Settings. The page's and the bar's own `Ui`s
@@ -2551,8 +2548,8 @@ keeps the material `Library` the Material palette reads
 composite) for files without a `THMB` preview. What the launcher's popups
 held: Help is the Help menu's `help.tips`, `help.online_guide`,
 `help.faq`, `help.contact` and `help.feedback` (each an `open-url:`);
-its Settings are the rice keys `sue_paint.theme`,
-`sue_paint.materials_dir` and `sue_paint.pen_pressure` in Settings, Sue
+its Settings are the rice keys `sue_paint.materials_dir` and
+`sue_paint.pen_pressure` in Settings, Sue
 Paint; its Maintenance is the Files place's menu and the Materials
 place's. The place opens by name for scripts and snapshots
 (`navigate("materials/menu")`, `materials/close`).
@@ -3496,7 +3493,7 @@ Paint's page) and `search` words (Clip Studio's option names).
 | Display and Performance | The interface (device layout); the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
 | Sound | Output device, volume, and the live stream and real-time status |
 | Files | The export folder and JPEG quality; the built-in formats |
-| Sue Paint (`sue-paint`) | Layout, Saving, Pen and Tools (Pen Pressure and Command Bar buttons), Phones and Tablets (Studio Mode keys as command drop-downs), Layers, Colors, Custom Colors (only while the theme is Custom), closed: the pressure curve as text |
+| Sue Paint (`sue-paint`) | Layout, Saving, Pen and Tools (Pen Pressure and Command Bar buttons), Phones and Tablets (Studio Mode keys as command drop-downs), Layers, Colors (Adjust density), closed: the pressure curve as text |
 | Keyboard Shortcuts (`keymaps`) | Sue's own keys, then a group per studio: one closed group per menu (and Tools), every command that can take a key, search by name or key, a mark on both rows of a key held twice with an offer to take it from the other |
 | Packages (`packages`) | The optional downloads (`SettingsItem::Packages`: a card per package, Install with progress, speed and Cancel, Uninstall, Install from a File), the signature policy, the studios and tools installed, the parts of Sue |
 | Advanced | The settings file with Reload, Export and Open Folder; any setting no page claims, one closed group per section (tested: every setting has exactly one row) |
