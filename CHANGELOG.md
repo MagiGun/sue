@@ -33,7 +33,13 @@ follow [Semantic Versioning](https://semver.org/).
 - Motion, Radial and Zoom Blur, Lens Blur, Mosaic, Add Noise and the
   distortions (Wave, Ripple, Twirl, Zigzag, Pinch, Fisheye, Polar
   Coordinates, Curved Surface) preview on the graphics card too, and
-  so does every filter it draws while something is selected.
+  so does every filter it draws while something is selected, the
+  tonal corrections included.
+- Long Motion and Radial Blurs on large pictures preview on the
+  graphics card too, drawn a little at a time so the screen keeps
+  moving: Motion Blur 200 on a 4000 x 3000 picture in about 3.5 s on
+  an integrated graphics card instead of 8 to 14 s, and in a tenth of a
+  second on a fast one.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.
