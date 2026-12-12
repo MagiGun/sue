@@ -222,120 +222,130 @@ fn paint_stroke_frames(keys: &[egui::Key], bigger: usize) -> (f64, f64, f64, f64
     (mean, worst, lift, after)
 }
 
-/// After Smart Shape corrects a line, dragging with the pen still down
-/// carries the line's far end with it, and lifting the pen keeps what
-/// the drag left. Clip Studio Paint does the same, and a shape broken by
-/// a stray stroke or a leftover of the old one would show here as ink
-/// away from the line through the two ends. The brush engine shows a
-/// stroke over its layer until the lift, so the ink is read once the pen
-/// lifted: rested and lifted, and rested, dragged and lifted.
+/// How a run of ink pixels sits around its best-fitting straight line:
+/// the largest distance of any pixel from that line, and the line's
+/// thickness (pixel count over its extent along the line). The line is
+/// the principal axis of the pixels' covariance.
+fn line_fit(ink: &[(usize, usize)]) -> (f64, f64) {
+    let n = ink.len() as f64;
+    let (sum_x, sum_y) = ink.iter().fold((0.0, 0.0), |(sx, sy), &(x, y)| {
+        (sx + x as f64, sy + y as f64)
+    });
+    let (cx, cy) = (sum_x / n, sum_y / n);
+    let (mut vxx, mut vxy, mut vyy) = (0.0, 0.0, 0.0);
+    for &(x, y) in ink {
+        let (u, v) = (x as f64 - cx, y as f64 - cy);
+        vxx += u * u;
+        vxy += u * v;
+        vyy += v * v;
+    }
+    // Largest eigenvalue of [[vxx, vxy], [vxy, vyy]] and its eigenvector.
+    let half_gap = (vxx - vyy) / 2.0;
+    let big = (vxx + vyy) / 2.0 + half_gap.hypot(vxy);
+    let (mut dx, mut dy) = if vxy.abs() > 1e-9 {
+        (vxy, big - vxx)
+    } else if vxx >= vyy {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let norm = dx.hypot(dy);
+    dx /= norm;
+    dy /= norm;
+    let (mut farthest, mut low, mut high) = (0.0_f64, f64::MAX, f64::MIN);
+    for &(x, y) in ink {
+        let (u, v) = (x as f64 - cx, y as f64 - cy);
+        farthest = farthest.max((u * dy - v * dx).abs());
+        let along = u * dx + v * dy;
+        low = low.min(along);
+        high = high.max(along);
+    }
+    (farthest, n / (high - low).max(1.0))
+}
+
+/// Smart Shape, then a drag before lifting: once a hand-drawn line has
+/// been held still long enough to become a clean line, moving the pen
+/// further (still down) swings and stretches that line from its start,
+/// as Clip Studio Paint does, and the lift keeps the result. A stray
+/// copy of the old stroke, or a figure that broke apart, would leave ink
+/// off the line. The engine only commits a stroke to the layer on lift,
+/// so both cases are read after lifting: held then lifted, and held,
+/// dragged down, then lifted.
 #[test]
 fn sue_paint_a_corrected_line_follows_the_pen_until_it_lifts() {
-    // How far the ink strays from the straight line it should be: the
-    // widest distance off the line fitted through all of it.
-    let straightness = |points: &[(usize, usize)]| -> f64 {
-        let count = points.len() as f64;
-        let mean_x = points.iter().map(|(x, _)| *x as f64).sum::<f64>() / count;
-        let mean_y = points.iter().map(|(_, y)| *y as f64).sum::<f64>() / count;
-        let (sxx, sxy, syy) = points.iter().fold((0.0, 0.0, 0.0), |acc, (x, y)| {
-            let (dx, dy) = (*x as f64 - mean_x, *y as f64 - mean_y);
-            (acc.0 + dx * dx, acc.1 + dx * dy, acc.2 + dy * dy)
-        });
-        // The direction the ink runs, and the normal to it.
-        let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
-        let (sin, cos) = angle.sin_cos();
-        points
-            .iter()
-            .map(|(x, y)| ((*x as f64 - mean_x) * -sin + (*y as f64 - mean_y) * cos).abs())
-            .fold(0.0, f64::max)
-    };
-    // How wide the line is: its ink spread over the way it runs.
-    let width_of = |points: &[(usize, usize)]| -> f64 {
-        let first = points[0];
-        let last = points[points.len() - 1];
-        let length = (last.0 as f64 - first.0 as f64)
-            .hypot(last.1 as f64 - first.1 as f64)
-            .max(1.0);
-        points.len() as f64 / length
-    };
-    // A line drawn by hand (mostly straight, a little wobble), rested on
-    // until Smart Shape makes it the line it was meant to be, dragged
-    // down `drag` times 6 points, and lifted: the ink it leaves.
-    let line = |tag: &str, drag: usize| -> Vec<(usize, usize)> {
+    // A slightly wavering pen line, held for well over the hold time,
+    // then pulled `pulls` times six points downward and lifted.
+    let draw = |tag: &str, pulls: usize| -> Vec<(usize, usize)> {
         let mut paint = Paint::new(tag);
-        let touch = |phase, pos| egui::Event::Touch {
+        let finger = |phase, pos| egui::Event::Touch {
             device_id: egui::TouchDeviceId(1),
             id: egui::TouchId(1),
             phase,
             pos,
             force: Some(0.6),
         };
-        let start = paint.middle() - vec2(140.0, 60.0);
+        let mut pen = paint.middle() - vec2(140.0, 60.0);
         paint.step(vec![
-            touch(egui::TouchPhase::Start, start),
-            egui::Event::PointerMoved(start),
-            button(start, true, egui::Modifiers::NONE),
+            finger(egui::TouchPhase::Start, pen),
+            egui::Event::PointerMoved(pen),
+            button(pen, true, egui::Modifiers::NONE),
         ]);
-        let mut at = start;
-        for index in 0..40 {
-            at += vec2(7.0, 3.0);
-            if index % 7 == 0 {
-                at += vec2(0.0, 1.5);
-            }
+        for step in 0..40_u32 {
+            let waver = if step % 6 == 3 { 1.5 } else { 0.0 };
+            pen += vec2(7.0, 3.0 + waver);
             paint.step(vec![
-                touch(egui::TouchPhase::Move, at),
-                egui::Event::PointerMoved(at),
+                finger(egui::TouchPhase::Move, pen),
+                egui::Event::PointerMoved(pen),
             ]);
         }
-        paint.settle(70);
-        for _ in 0..drag {
-            at += vec2(0.0, 6.0);
+        // Rest: about 1.2 seconds of frames with no motion.
+        paint.settle(75);
+        for _ in 0..pulls {
+            pen.y += 6.0;
             paint.step(vec![
-                touch(egui::TouchPhase::Move, at),
-                egui::Event::PointerMoved(at),
+                finger(egui::TouchPhase::Move, pen),
+                egui::Event::PointerMoved(pen),
             ]);
         }
         paint.step(vec![
-            touch(egui::TouchPhase::End, at),
-            button(at, false, egui::Modifiers::NONE),
+            finger(egui::TouchPhase::End, pen),
+            button(pen, false, egui::Modifiers::NONE),
         ]);
         paint.settle(5);
         paint.ink()
     };
-    let corrected = line("paint-smart-rest", 0);
-    assert!(corrected.len() > 100, "the line was drawn");
+    let leftmost = |ink: &[(usize, usize)]| *ink.iter().min_by_key(|(x, y)| (*x, *y)).unwrap();
+    let lowest = |ink: &[(usize, usize)]| ink.iter().map(|(_, y)| *y).max().unwrap();
+    let straight = |label: &str, ink: &[(usize, usize)]| {
+        let (off, thick) = line_fit(ink);
+        assert!(
+            off < thick * 0.5 + 2.0,
+            "{label}: ink strays {off:.1} px from a line {thick:.1} px thick"
+        );
+    };
+
+    let held = draw("paint-smart-rest", 0);
+    assert!(held.len() > 100, "a line was painted ({} px)", held.len());
+    straight("held", &held);
+
+    let pulled = draw("paint-smart-drag", 40);
+    straight("pulled", &pulled);
+    let (start_held, start_pulled) = (leftmost(&held), leftmost(&pulled));
     assert!(
-        straightness(&corrected) < width_of(&corrected) * 0.5 + 2.0,
-        "the corrected line is straight: strays {:.1} px over {:.1} px of width",
-        straightness(&corrected),
-        width_of(&corrected)
-    );
-    let before = (corrected[0], corrected[corrected.len() - 1]);
-    let dragged = line("paint-smart-drag", 40);
-    assert!(
-        straightness(&dragged) < width_of(&dragged) * 0.5 + 2.0,
-        "the dragged line is still straight: strays {:.1} px over {:.1} px of width",
-        straightness(&dragged),
-        width_of(&dragged)
-    );
-    let after = (dragged[0], dragged[dragged.len() - 1]);
-    assert!(
-        after.0.1.abs_diff(before.0.1) <= 4,
-        "the line's near end stayed put: {:?} against {:?}",
-        after.0,
-        before.0
+        start_held.0.abs_diff(start_pulled.0) <= 4 && start_held.1.abs_diff(start_pulled.1) <= 4,
+        "the start did not move: {start_pulled:?} vs {start_held:?}"
     );
     assert!(
-        after.1.1 > before.1.1 + 200,
-        "the far end followed the pen: {:?} against {:?}",
-        after.1,
-        before.1
+        lowest(&pulled) > lowest(&held) + 200,
+        "the free end went down with the pen: {} vs {}",
+        lowest(&pulled),
+        lowest(&held)
     );
     assert!(
-        dragged.len() > corrected.len() + 100,
-        "the line grew: {} px against {}",
-        dragged.len(),
-        corrected.len()
+        pulled.len() > held.len() + 100,
+        "the line got longer: {} px vs {} px",
+        pulled.len(),
+        held.len()
     );
 }
 
@@ -648,12 +658,10 @@ impl Paint {
 
     /// One frame with `events`, 16 thousandths of a second on.
     fn step(&mut self, events: Vec<egui::Event>) {
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
-            events,
-            time: Some(self.ctx.input(|input| input.time) + 0.016),
-            ..egui::RawInput::default()
-        };
+        let mut raw = egui::RawInput::default();
+        raw.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0)));
+        raw.time = Some(self.ctx.input(|input| input.time) + 0.016);
+        raw.events = events;
         self.now += Duration::from_millis(16);
         let (runtime, now) = (&mut self.runtime, self.now);
         self.ctx
