@@ -673,7 +673,9 @@ impl SuePaint {
             Self::show_correction(cx, *layer, filter);
         }
         let mut dialog = dialog;
-        if let Dialog::Filter(filter) = &mut dialog {
+        if let Dialog::Filter(filter) = &mut dialog
+            && !self.filter_on_gpu(ctx, cx, filter)
+        {
             let visible = self.visible_in_layer(&cx.world.arena, filter.offset);
             if filter.show_preview(cx, visible) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(15));

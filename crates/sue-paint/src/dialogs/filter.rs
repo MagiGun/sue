@@ -50,6 +50,12 @@ pub(crate) struct FilterDialog {
     pub asked: Option<Filter>,
     /// Makes the preview beside the interface, made when first needed.
     pub previewer: Option<std::sync::Arc<sue_picture::filter_preview::Previewer>>,
+    /// The GPU was asked to show the preview, and the settings it was
+    /// last asked for.
+    pub on_gpu: Option<Filter>,
+    /// Frames the GPU was asked and did not show it yet (its program
+    /// being made); past [`GPU_PATIENCE`] the CPU makes the preview.
+    pub gpu_waited: u32,
     pub preview: bool,
     /// The quick looks' small previews of this layer, made once.
     pub thumbs: Thumbs,
@@ -82,6 +88,8 @@ impl FilterDialog {
             dirty: false,
             asked: None,
             previewer: None,
+            on_gpu: None,
+            gpu_waited: 0,
             preview: true,
             thumbs: Thumbs::default(),
             merged: false,
@@ -188,7 +196,22 @@ impl FilterDialog {
         }
         previewer.busy() || self.shown != wanted
     }
+
+    /// The layer's pixels as they were, when a preview is in them.
+    fn take_back(&mut self, cx: &mut AppletContext<'_>) {
+        if self.dirty {
+            let before = std::sync::Arc::clone(&self.before);
+            self.show(cx, &before);
+            self.dirty = false;
+        }
+        self.shown = None;
+        self.asked = None;
+    }
 }
+
+/// How many frames a filter's dialog waits for the GPU to show its
+/// preview (its program being made) before the CPU makes it.
+const GPU_PATIENCE: u32 = 120;
 
 /// How large a filter's dialog is before the screen clamps it, so every
 /// control and OK and Cancel fit.
@@ -240,6 +263,7 @@ impl SuePaint {
     /// Keeps `filter`'s result on its layer and, for a tonal correction,
     /// on every layer picked with it (Clip Studio Paint 5.0), as one step.
     pub(crate) fn keep_filter(&mut self, cx: &mut AppletContext<'_>, filter: &FilterDialog) {
+        self.gpu.end_filter_previews();
         if let Filter::Gradient { map } = &filter.filter {
             self.gradients.keep(map);
         }
@@ -1711,6 +1735,52 @@ fn quick_gallery(ui: &mut Ui, dialog: &mut FilterDialog, theme: &Theme) {
 }
 
 impl SuePaint {
+    /// Shows `dialog`'s preview drawn on the GPU, in place of the layer's
+    /// pixels (which are left as they were), when the GPU shows the
+    /// picture and draws the filter, and nothing is selected; `false`
+    /// when the CPU makes the preview instead.
+    pub(super) fn filter_on_gpu(
+        &mut self,
+        ctx: &egui::Context,
+        cx: &mut AppletContext<'_>,
+        dialog: &mut FilterDialog,
+    ) -> bool {
+        let key = self.doc().map(|doc| doc.gpu_key);
+        let usable = dialog.preview
+            && dialog.selection.is_none()
+            && dialog.gpu_waited < GPU_PATIENCE
+            && crate::composite::gpu::GpuCompositor::previews_filter(&dialog.filter)
+            && key.is_some_and(|key| self.gpu.shows_key(key));
+        let Some(key) = key.filter(|_| usable) else {
+            if dialog.on_gpu.take().is_some() {
+                self.gpu.end_filter_previews();
+                ctx.request_repaint();
+            }
+            return false;
+        };
+        // The layer's own pixels under the GPU's preview, never one made
+        // on the CPU.
+        dialog.take_back(cx);
+        let shown = self.gpu.filter_preview(
+            key,
+            crate::composite::gpu::LayerFilter {
+                layer: dialog.layer,
+                filter: dialog.filter,
+            },
+        );
+        if dialog.on_gpu != Some(dialog.filter) {
+            dialog.on_gpu = Some(dialog.filter);
+            ctx.request_repaint();
+        }
+        if shown {
+            dialog.gpu_waited = 0;
+        } else {
+            dialog.gpu_waited += 1;
+            ctx.request_repaint_after(std::time::Duration::from_millis(15));
+        }
+        true
+    }
+
     /// The part of the picture the canvas shows, in the pixels of a layer
     /// whose top left sits at `offset` (a pixel to spare each way).
     pub(super) fn visible_in_layer(
@@ -1750,6 +1820,7 @@ impl SuePaint {
     /// Cancel on a filter: the layer as it was, and a layer merged for it
     /// taken away.
     pub(super) fn filter_cancel(&mut self, cx: &mut AppletContext<'_>, filter: &FilterDialog) {
+        self.gpu.end_filter_previews();
         if filter.dirty {
             filter.show(cx, &filter.before);
         }

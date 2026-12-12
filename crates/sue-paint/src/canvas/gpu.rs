@@ -64,6 +64,8 @@ struct Show {
     mips: Option<Vec<[u32; 4]>>,
     /// The layer shown from the GPU's 3D preview.
     preview: Option<sue_core::EntityId>,
+    /// The layer shown with a filter's preview drawn on the GPU.
+    filtering: Option<sue_core::EntityId>,
 }
 
 impl GpuShows {
@@ -100,6 +102,33 @@ impl GpuShows {
         show.compositor.set_preview(Some(mesh));
         show.preview = Some(layer);
         was
+    }
+
+    /// Shows `wanted`'s layer with its filter drawn on the GPU in tab
+    /// `key` from the next frame on, when the GPU shows that tab and
+    /// draws that filter; `true` when the last frame already showed the
+    /// layer so (its pixels need no preview of their own).
+    pub(crate) fn filter_preview(
+        &mut self,
+        key: u64,
+        wanted: crate::composite::gpu::LayerFilter,
+    ) -> bool {
+        let Some(show) = self.shows.get_mut(&key).filter(|show| show.shown) else {
+            return false;
+        };
+        let was = show.compositor.filter_preview_shown() && show.filtering == Some(wanted.layer);
+        show.compositor.set_filter_preview(Some(wanted));
+        show.filtering = Some(wanted.layer);
+        was
+    }
+
+    /// Every tab shows its layers without a filter's preview again.
+    pub(crate) fn end_filter_previews(&mut self) {
+        for show in self.shows.values_mut() {
+            if show.filtering.take().is_some() {
+                show.compositor.set_filter_preview(None);
+            }
+        }
     }
 
     /// Every tab shows its layers' own pixels again.
@@ -312,6 +341,7 @@ impl SuePaint {
                     failed: false,
                     mips: None,
                     preview: None,
+                    filtering: None,
                 });
                 show.compositor.set_live(doc.compositor.live().cloned());
                 let changed = doc.compositor.take_parked_changes();
