@@ -836,3 +836,31 @@ fn a_compositor_that_forgot_a_lost_gpu_sends_everything_to_a_new_one() {
         compositor.release(canvas);
     });
 }
+
+#[test]
+fn a_compositor_given_a_new_device_sends_everything_again_by_itself() {
+    let (mut arena, picture, mut history) = picture(300, 200, None);
+    noise(&mut arena, &mut history, picture, 44, |x, _| x % 50 < 30);
+    let mut compositor = GpuCompositor::shown(4);
+    let first = with_own_canvas(|canvas| {
+        compositor
+            .render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        compositor.pages_sent()
+    });
+    let Some(first) = first else {
+        return;
+    };
+    // Nobody told it the old device went: the canvas says it is another.
+    with_own_canvas(|canvas| {
+        let drawn = compositor
+            .render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        assert_eq!(drawn.len(), 2, "every tile drawn");
+        assert_eq!(compositor.pages_sent(), first * 2);
+        let gpu = canvas.read(4, [0, 0, 300, 200]).expect("read");
+        let (most, _) = differences(&gpu, &cpu_shown(&arena, picture, None));
+        assert!(most <= 1, "differs by {most}");
+        compositor.release(canvas);
+    });
+}

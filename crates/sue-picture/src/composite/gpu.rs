@@ -334,6 +334,8 @@ pub struct GpuCompositor {
     /// Which squares of each raster layer hold anything, to know what
     /// the picture will take on the GPU before sending it.
     content: HashMap<EntityId, Content>,
+    /// The device its pages are on ([`CanvasGpu::device`]).
+    device: u64,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -1019,6 +1021,7 @@ impl GpuCompositor {
             live_pending: Vec::new(),
             bake_dirty: Vec::new(),
             content: HashMap::new(),
+            device: 0,
         }
     }
 
@@ -1161,6 +1164,12 @@ impl GpuCompositor {
         let Some(size) = arena.get_by_id(picture).ok().and_then(picture::size) else {
             return Ok(Vec::new());
         };
+        // Given a new device (the old one was lost): none of what was
+        // sent is there.
+        if gpu.device() != self.device {
+            self.forget();
+            self.device = gpu.device();
+        }
         let mut layers = gather_view(arena, picture, options, view);
         if let Some(live) = &self.live {
             attach_live(&mut layers, live);
@@ -1410,6 +1419,12 @@ impl GpuCompositor {
         };
         self.plans.clear();
         self.refused = None;
+        // A stroke being painted goes up whole again.
+        if let Some(live) = &self.live
+            && let Some(bounds) = live.bounds()
+        {
+            self.live_pending.push((live.layer(), bounds));
+        }
     }
 
     /// Gives every page back (and forgets what the canvas holds).

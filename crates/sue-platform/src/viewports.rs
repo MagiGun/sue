@@ -160,6 +160,21 @@ pub(crate) fn install(ctx: &egui::Context, shared: &Shared) {
 }
 
 impl Viewports {
+    /// Makes every window's surface again on `gpu`, a new device after
+    /// the old one was lost.
+    pub(crate) fn renew_surfaces(&mut self, gpu: &GpuContext) {
+        for child in self.children.values_mut() {
+            let size = child.window.inner_size();
+            child.surface = gpu
+                .instance
+                .create_surface(Arc::clone(&child.window))
+                .ok()
+                .and_then(|surface| {
+                    WindowSurface::new(surface, gpu, size.width.max(1), size.height.max(1)).ok()
+                });
+        }
+    }
+
     /// The window whose frames draw viewport `id`: the main window's or
     /// one of Sue's other windows, past any dialog that showed it.
     pub(crate) fn owner(&self, id: ViewportId) -> ViewportId {

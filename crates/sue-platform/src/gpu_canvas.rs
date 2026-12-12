@@ -376,6 +376,12 @@ pub trait CanvasGpu {
     /// it; the interface never waits).
     fn finish(&mut self) {}
 
+    /// A number naming this canvas and its device: another one (a new
+    /// device after a loss) holds none of the pages sent to this one.
+    fn device(&self) -> u64 {
+        0
+    }
+
     /// Gives canvas `key` back.
     fn free_canvas(&mut self, key: u64);
 
@@ -617,6 +623,8 @@ fn levels(size: [u32; 2]) -> u32 {
 
 /// [`CanvasGpu`] on a wgpu device.
 pub struct GpuCanvas {
+    /// Its number (see [`CanvasGpu::device`]).
+    id: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
     lost: Arc<AtomicBool>,
@@ -743,7 +751,9 @@ impl GpuCanvas {
             bind_group_layouts: &[Some(&inputs)],
             immediate_size: 0,
         });
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             color: Pages::new(&device, PageKind::Color, &limits),
             gray: Pages::new(&device, PageKind::Gray, &limits),
             coverage: Pages::new(&device, PageKind::Coverage, &limits),
@@ -1279,6 +1289,10 @@ impl CanvasGpu for GpuCanvas {
             return Err(CanvasGpuError::Failed(error.to_string()));
         }
         self.check()
+    }
+
+    fn device(&self) -> u64 {
+        self.id
     }
 
     fn finish(&mut self) {

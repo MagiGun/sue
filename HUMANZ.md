@@ -2332,7 +2332,15 @@ as 8 processor threads, the two-unit Radeon of a Ryzen 7000 1.1 to 1.2
 times. Settings, Display, Graphics card says what the canvas is
 composited on and why. A GPU error sends that picture back to the CPU and says so
 once in the log; a lost device makes every tab forget its pages and
-show from the CPU, ready to send them again to a new device. `SUE_SNAPSHOT_ONLY=gpu` shoots the
+show from the CPU. On the desktop the window loop then opens a GPU
+again (`DesktopHost::gpu_ready`): the painter takes up the new device
+(`EguiPainter::renew`) and sends egui's textures again from the copies
+it keeps of them (the font atlas, icons), every window's surface is
+made anew, pictures go up again as they are asked for, and a
+`GpuCompositor` given a canvas on another device
+(`CanvasGpu::device`) sends all its pages again by itself. While no
+GPU opens nothing is drawn and it is tried again each second. Phones,
+tablets and the browser do not make a new device yet. `SUE_SNAPSHOT_ONLY=gpu` shoots the
 README pictures both ways and compares them; `frame_costs` has the GPU
 columns.
 

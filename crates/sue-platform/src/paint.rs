@@ -556,6 +556,8 @@ pub struct EguiPainter {
     suits: bool,
     /// Set when the device is lost.
     lost: Arc<AtomicBool>,
+    /// egui's textures as last sent, to send again to a new device.
+    managed: HashMap<egui::TextureId, (Arc<egui::ColorImage>, egui::TextureOptions)>,
     /// How many bytes of pages one picture may keep on it.
     budget: u64,
 }
@@ -597,6 +599,7 @@ impl EguiPainter {
                     .set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
                 lost
             },
+            managed: HashMap::new(),
         }
     }
 
@@ -623,12 +626,7 @@ impl EguiPainter {
         pixels_per_point: f32,
     ) {
         let primitives = ctx.tessellate(shapes, pixels_per_point);
-        for (id, deltas) in &textures.set {
-            for delta in deltas {
-                self.renderer
-                    .update_texture(&self.device, &self.queue, *id, delta);
-            }
-        }
+        self.set_textures(&textures);
         let screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: size,
             pixels_per_point,
@@ -672,11 +670,76 @@ impl EguiPainter {
         }
         commands.push(encoder.finish());
         self.queue.submit(commands);
-        for id in &textures.free {
-            self.renderer.free_texture(id);
-        }
+        self.free_textures(&textures);
         textures.clear();
         self.sweep(std::time::Instant::now());
+    }
+
+    /// Sends egui's new and changed textures, keeping a copy of each to
+    /// send again to a new device (see [`Self::renew`]).
+    fn set_textures(&mut self, textures: &egui::TexturesDelta) {
+        for (id, deltas) in &textures.set {
+            for delta in deltas {
+                self.renderer
+                    .update_texture(&self.device, &self.queue, *id, delta);
+                let egui::ImageData::Color(image) = &delta.image;
+                match delta.pos {
+                    None => {
+                        self.managed.insert(*id, (Arc::clone(image), delta.options));
+                    }
+                    Some([x, y]) => {
+                        if let Some((kept, options)) = self.managed.get_mut(id) {
+                            let kept = Arc::make_mut(kept);
+                            let [width, height] = image.size;
+                            for row in 0..height {
+                                let to = (y + row) * kept.size[0] + x;
+                                let from = row * width;
+                                if let (Some(to), Some(from)) = (
+                                    kept.pixels.get_mut(to..to + width),
+                                    image.pixels.get(from..from + width),
+                                ) {
+                                    to.copy_from_slice(from);
+                                }
+                            }
+                            *options = delta.options;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Frees the textures egui let go of.
+    fn free_textures(&mut self, textures: &egui::TexturesDelta) {
+        for id in &textures.free {
+            self.renderer.free_texture(id);
+            self.managed.remove(id);
+        }
+    }
+
+    /// `true` once the device it draws with is lost: nothing it draws
+    /// shows until [`Self::renew`] gives it a new one.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Takes up `gpu`, a new device after the old one was lost: egui's
+    /// textures are sent again from the copies kept of them, the images
+    /// and the GPU canvas start over (they are sent again as they are
+    /// asked for; the GPU compositor sees a new device and sends its
+    /// pages again).
+    /// `format` is that of the targets it draws into from now on.
+    pub fn renew(&mut self, gpu: &GpuContext, format: wgpu::TextureFormat) {
+        let fresh = Self::new(gpu, format);
+        let managed = std::mem::take(&mut self.managed);
+        *self = fresh;
+        for (id, (image, options)) in &managed {
+            let delta = egui::epaint::ImageDelta::full(Arc::clone(image), *options);
+            self.renderer
+                .update_texture(&self.device, &self.queue, *id, &delta);
+        }
+        self.managed = managed;
     }
 
     /// Frees the images no painted frame has drawn for [`IMAGE_KEEP`].
@@ -713,15 +776,8 @@ impl EguiPainter {
 
     /// Applies egui's texture changes without drawing (a skipped frame).
     pub fn apply_textures(&mut self, mut textures: egui::TexturesDelta) {
-        for (id, deltas) in &textures.set {
-            for delta in deltas {
-                self.renderer
-                    .update_texture(&self.device, &self.queue, *id, delta);
-            }
-        }
-        for id in &textures.free {
-            self.renderer.free_texture(id);
-        }
+        self.set_textures(&textures);
+        self.free_textures(&textures);
         textures.clear();
     }
 
@@ -1132,6 +1188,61 @@ mod tests {
         assert!(painter.images.contains_key(&1));
         painter.sweep(now + IMAGE_KEEP);
         assert!(!painter.images.contains_key(&1), "freed once unused");
+    }
+
+    /// A lost device (here destroyed on purpose): the painter knows, and
+    /// on a new device it draws the same frame from the copies it kept
+    /// of egui's textures, though egui sends nothing again.
+    #[test]
+    fn a_painter_takes_up_a_new_device_after_a_loss_and_draws_the_same() {
+        let Ok(gpu) = crate::gpu::GpuContext::headless() else {
+            return;
+        };
+        let mut painter = EguiPainter::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let ctx = egui::Context::default();
+        let size = [220_u32, 60];
+        let frame = |painter: &mut EguiPainter| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(size[0] as f32, size[1] as f32),
+                )),
+                ..egui::RawInput::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                ui.label("Sue after a lost device");
+            });
+            painter
+                .paint_offscreen(
+                    &ctx,
+                    size,
+                    egui::Color32::BLACK,
+                    output.shapes,
+                    output.textures_delta,
+                    1.0,
+                )
+                .expect("drawn")
+        };
+        for _ in 0..2 {
+            frame(&mut painter);
+        }
+        let before = frame(&mut painter);
+        assert!(before.iter().any(|byte| *byte > 128), "the text shows");
+        let canvas = painter.canvas_gpu().expect("a canvas").device();
+        assert!(!painter.is_lost());
+        gpu.device.destroy();
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        assert!(painter.is_lost(), "the loss is seen");
+        let Ok(new) = crate::gpu::GpuContext::headless() else {
+            return;
+        };
+        painter.renew(&new, wgpu::TextureFormat::Rgba8UnormSrgb);
+        assert!(!painter.is_lost());
+        let after = frame(&mut painter);
+        assert_eq!(after, before, "the same frame on the new device");
+        let renewed = painter.canvas_gpu().expect("a canvas");
+        assert!(!renewed.is_lost());
+        assert_ne!(renewed.device(), canvas, "a canvas on the new device");
     }
 
     #[test]
