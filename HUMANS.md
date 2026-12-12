@@ -1061,8 +1061,9 @@ Once a canvas is open:
   or both, and the lines' color and opacity. Layer, Convert to
   Lines and Tones makes clean line art and tone from it to draw over.
 - **New:** File, New is laid out as Clip Studio Paint's, with its six
-  projects: Illustration, Webtoon, Comic, Printing of fanzine (A5 pages),
-  Show all comic settings and Animation, each starting at its usual size.
+  projects as tabs: Illustration, Webtoon, Comic, Fanzine (A5 pages), Full
+  comic and Animation, each starting at its usual size. The settings used
+  less often (animated illustration, template, timelapse) are under More.
 - **Webtoons:** File, New has a tall Webtoon canvas, and File, Export
   Webtoon cuts it into numbered pictures at the height and width you
   choose, ready to upload.
