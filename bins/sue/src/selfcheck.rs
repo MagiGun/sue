@@ -844,7 +844,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         sue.min == egui::Pos2::ZERO,
         "the Sue button is not in the window's top left corner",
     )?;
-    // On Sue START the Sue menu holds four things and nothing else.
+    // On Sue START the Sue menu holds five things and nothing else.
     click_at(runtime, &ctx, &mut clock, sue.center());
     ensure(
         runtime.shell.sue_menu_labels(&[])
@@ -852,9 +852,10 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
                 "Command Palette",
                 "Check for Updates",
                 "Settings",
+                "About Sue",
                 "Quit Sue",
             ],
-        "the Sue menu on Sue START is not Command Palette, Check for Updates, Settings, Quit Sue",
+        "the Sue menu on Sue START is not Command Palette, Check for Updates, Settings, About Sue, Quit Sue",
     )?;
     run_frames(
         runtime,
@@ -1029,7 +1030,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the idle shell keeps drawing",
     )?;
     let mut detail = format!(
-        "{opened} ({}, {}); Sue START's Sue menu holds four items; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
+        "{opened} ({}, {}); Sue START's Sue menu holds five items; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
         count(studios, "studio", "studios"),
         count(windows, "window", "windows"),
         sue_wm::profile_label(profile)

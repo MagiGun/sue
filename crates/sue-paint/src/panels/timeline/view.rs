@@ -154,7 +154,10 @@ pub(super) fn timeline_scrollbars(
         );
         let share = shown as f32 / length as f32;
         let (start, size, room) = thumb(lane.width(), share, view.first.max(0.0), span, least);
-        let knob = Rect::from_min_size(lane.left_top() + vec2(start, 0.0), vec2(size, THICK));
+        let knob = Rect::from_x_y_ranges(
+            (lane.left() + start)..=(lane.left() + start + size),
+            lane.top()..=(lane.top() + THICK),
+        );
         let dragged = bar(lane, knob, "timeline-hbar").x;
         if dragged != 0.0 {
             view.first = (view.first.max(0.0) + dragged * span / room).clamp(0.0, span);
@@ -168,7 +171,10 @@ pub(super) fn timeline_scrollbars(
             pos2(rows.right(), rows.bottom() - THICK),
         );
         let (start, size, room) = thumb(lane.height(), visible / content, view.down, span, least);
-        let knob = Rect::from_min_size(lane.left_top() + vec2(0.0, start), vec2(THICK, size));
+        let knob = Rect::from_x_y_ranges(
+            lane.left()..=(lane.left() + THICK),
+            (lane.top() + start)..=(lane.top() + start + size),
+        );
         let dragged = bar(lane, knob, "timeline-vbar").y;
         view.down = (view.down + dragged * span / room).clamp(0.0, span);
     }
