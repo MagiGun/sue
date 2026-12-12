@@ -95,7 +95,6 @@ fn a_page_and_its_menus_wear_their_own_theme() {
             requests: &mut requests,
             work: &work,
             transfers: &mut transfers,
-            fps: None,
         };
         ctx.run_ui(egui::RawInput::default(), |ui| {
             shell.ui(ui, &mut io, Instant::now());
@@ -190,7 +189,6 @@ impl Rig {
             requests: &mut self.requests,
             work: &self.work,
             transfers: &mut self.transfers,
-            fps: None,
         };
         work(&mut io)
     }

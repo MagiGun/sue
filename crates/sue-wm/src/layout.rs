@@ -1,6 +1,6 @@
 //! The layout solver: where the top bar (the Sue button and the open
-//! studio's or tool's menus), the page (the Hub, a studio or a tool) and
-//! the status bar go, for every form factor. Touch layouts get a taller bar
+//! studio's or tool's menus) and the page (Sue START, a studio or a tool)
+//! go, for every form factor. Touch layouts get a taller bar
 //! for fingers; a phone's bar fits 44 point buttons.
 
 use egui::{Rect, pos2};
@@ -11,15 +11,11 @@ use sue_platform::{FormFactor, SafeAreaInsets};
 pub struct LayoutMetrics {
     /// Height of the top bar on a desktop.
     pub bar_height: f32,
-    /// Height of the status bar (0 when it is off).
-    pub status_bar_height: f32,
 }
 
 impl LayoutMetrics {
     /// The top bar's height on a desktop (touch layouts make it taller).
     pub const BAR_HEIGHT: f32 = 28.0;
-    /// The status bar's height, when it is on.
-    pub const STATUS_BAR_HEIGHT: f32 = 22.0;
 }
 
 /// One layout question.
@@ -44,10 +40,8 @@ pub struct LayoutSolution {
     pub sue_button: Rect,
     /// The rest of the bar, for the open studio's or tool's menus.
     pub menus: Rect,
-    /// The page: the Hub, a studio or a tool.
+    /// The page: Sue START, a studio or a tool.
     pub page: Rect,
-    /// The status bar.
-    pub status: Rect,
 }
 
 /// The top bar's height for `form_factor`: the riced height on a desktop,
@@ -73,16 +67,10 @@ fn inset(rect: Rect, insets: SafeAreaInsets) -> Rect {
 #[must_use]
 pub fn solve_layout(request: &LayoutRequest) -> LayoutSolution {
     let area = inset(request.viewport, request.safe_area);
-    let status_height = request
-        .metrics
-        .status_bar_height
-        .min(area.height() / 4.0)
-        .max(0.0);
     let bar_height = bar_height(request.form_factor, request.metrics)
         .min(area.height() / 4.0)
         .max(0.0);
     let bar = Rect::from_min_max(area.min, pos2(area.right(), area.top() + bar_height));
-    let status = Rect::from_min_max(pos2(area.left(), area.bottom() - status_height), area.max);
     // The Sue button is as wide as the bar is tall, plus a little room on a
     // desktop, where the bar is short.
     let button_width = if request.form_factor == FormFactor::Desktop {
@@ -95,14 +83,13 @@ pub fn solve_layout(request: &LayoutRequest) -> LayoutSolution {
     let menus = Rect::from_min_max(pos2(sue_button.right(), bar.top()), bar.max);
     let page = Rect::from_min_max(
         pos2(area.left(), bar.bottom()),
-        pos2(area.right(), status.top().max(bar.bottom())),
+        pos2(area.right(), area.bottom().max(bar.bottom())),
     );
     LayoutSolution {
         bar,
         sue_button,
         menus,
         page,
-        status,
     }
 }
 
@@ -145,10 +132,7 @@ mod tests {
     use egui::vec2;
 
     fn metrics() -> LayoutMetrics {
-        LayoutMetrics {
-            bar_height: 28.0,
-            status_bar_height: 22.0,
-        }
+        LayoutMetrics { bar_height: 28.0 }
     }
 
     fn request(form_factor: FormFactor, size: egui::Vec2) -> LayoutRequest {
@@ -161,12 +145,11 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_page_and_status_bar_stack_without_gaps() {
+    fn the_bar_and_page_stack_without_gaps() {
         let solution = solve_layout(&request(FormFactor::Desktop, vec2(1440.0, 900.0)));
         assert_eq!(solution.bar.height(), 28.0);
         assert_eq!(solution.page.top(), solution.bar.bottom());
-        assert_eq!(solution.page.bottom(), solution.status.top());
-        assert_eq!(solution.status.bottom(), 900.0);
+        assert_eq!(solution.page.bottom(), 900.0);
         assert_eq!(solution.page.width(), 1440.0, "no side panels");
         // The Sue button sits at the very top left, the menus right after.
         assert_eq!(solution.sue_button.min, egui::Pos2::ZERO);
@@ -195,7 +178,7 @@ mod tests {
         };
         let solution = solve_layout(&asked);
         assert_eq!(solution.bar.top(), 47.0);
-        assert_eq!(solution.status.bottom(), 810.0);
+        assert_eq!(solution.page.bottom(), 810.0);
     }
 
     #[test]

@@ -55,8 +55,6 @@ motion-caret_blink_ms = Parpadeo del cursor (ms)
 motion-message_seconds = Duración de los mensajes
     .description = Cuánto tiempo quedan los mensajes en la barra de estado (s)
 
-## [layout]
-
 ## [colors]
 
 colors-void = Fondo
@@ -172,10 +170,6 @@ keys-redo = Rehacer
     .description = Rehacer
 keys-redo_alt = Rehacer (alternativa)
     .description = Rehacer (alternativa)
-## [layout]
-
-layout-status_bar = Barra de estado
-    .description = Mostrar la fina barra de estado en la parte inferior de la ventana (los mensajes se muestran como aviso sin ella)
 
 ## [updates]
 

@@ -63,10 +63,6 @@ motion-caret_blink_ms = Caret blink (ms)
 motion-message_seconds = How long messages stay
     .description = How long messages stay in the status bar (s)
 
-## [layout]
-
-layout-status_bar = Status bar
-    .description = Show the thin status bar along the bottom of the window (messages show as a notice without it)
 
 ## [colors]
 

@@ -34,9 +34,6 @@ settle_grace_ms = 300          # [0..2000] Keep drawing this long after the last
 caret_blink_ms = 530           # [0..2000] Caret blink interval (0 keeps the caret solid)
 message_seconds = 4            # [1..30] How long messages stay in the status bar (s)
 
-[layout]
-status_bar = false             # Show the thin status bar along the bottom of the window (messages show as a notice without it)
-
 [colors]
 void = "#2b2b2b"               # Page background
 panel = "#3a3a3a"              # Bars and panels

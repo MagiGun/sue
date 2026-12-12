@@ -1092,7 +1092,7 @@ the middle of a computer's window while it shows the phone layout
 (`Shell::frame`). Input stays what the device has: mouse and keyboard keep
 working in the touch layouts. Every form factor has the same structure: the top
 bar with the Sue button, the page (Sue START, a studio or a tool) across the
-whole width, and the status bar. Sue Paint draws its own phone layout
+whole width. Sue Paint draws its own phone layout
 (`phone.rs`: its row of 44 point buttons in the top bar after the Sue button, a
 bottom bar of them, palettes and menus as bottom sheets) and, on tablets, docks
 the tool strip and layers and iconizes the rest. Two-finger pan, pinch and turn come from egui's
@@ -1277,18 +1277,15 @@ left and the `menus` after it, the `page` and the `status` bar.
 │                                                                           │
 │              the page: Sue START, a studio or a tool                      │
 │                                                                           │
-├───────────────────────────────────────────────────────────────────────────┤
-└──────────────────────────── status bar (22 px) ───────────────────────────┘
+└───────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Inputs:** viewport, safe-area insets, form factor and `LayoutMetrics` (the
-  bar and status bar heights; the status bar is 0 unless `layout.status_bar`
-  is on).
+  bar's height).
 - **The bar** is 28 points tall on a desktop, at least 36 points on
   a tablet and 52 on a phone (`bar_height`); the Sue button is as wide as the
   bar is tall (12 points wider on a desktop).
-- **Invariants (tested):** the bar, the page and the status bar stack without
-  gaps, the page has the whole width, the Sue button sits in the top left
+- **Invariants (tested):** the bar and the page stack without gaps, the page has the whole width, the Sue button sits in the top left
   corner, safe areas keep the bars clear of notches, and a tiny window still
   lays out in order.
 
@@ -1326,7 +1323,7 @@ these facts, in order:
 2. Within `motion.settle_grace_ms` (300 ms) of the last change: `Animate`.
 3. Timed work is pending: `WakeAt(earliest)` for the next audio top-up while
    something plays (every 40 ms), a burst of typing to close into one undo step
-   (`TYPING_PAUSE`, 900 ms), or a status message to clear.
+   (`TYPING_PAUSE`, 900 ms), or the last notice's time running out.
 4. Otherwise `Sleep`: 0 FPS and no CPU. A focused text field still blinks its
    caret through egui's own repaint delay (`motion.caret_blink_ms`; 0 keeps it
    solid and the window fully asleep). The rich text editor's caret asks egui
@@ -1358,17 +1355,15 @@ they average in the encoded bytes instead, and the chain is the same either
 way. Magnified pixels still take the base level through the nearest filter, so
 painting at 800% is as crisp as it was.
 
-**Telemetry.** The status bar shows where you are (Sue START, or the studio or
-tool) and the latest message on the left; the arena entity count, the undo
-depth, the hardware profile and the frame state (`Idle` while asleep, `N FPS`
-measured over the last second while animating) on the right.
+**Messages.** There is no status bar: every message is a notice
+(`Shell::notify`), the newest at the bottom of the page.
 A file written anywhere (`cx.saved(path, note)`, `ShellRequest::Saved`) is
-reported with its name, a note and its folder for at least ten seconds; a
-click on that message runs `reveal-file:<path>`, which shows the file
+reported with its name, a note and its folder for at least ten seconds; its
+Show in Folder runs `reveal-file:<path>`, which shows the file
 selected in Explorer or Finder (`sue_platform::reveal_file`), or its folder
 elsewhere. A staged file reads as what people chose (`shown_place`), and
-where there is no file manager (`file_manager()` is `None`) the message
-is not clickable.
+where there is no file manager (`file_manager()` is `None`) the notice
+has no button.
 
 ### 3.5 Real-time audio thread isolation
 
@@ -1559,7 +1554,7 @@ A flat picture already in the project (`sue_io::is_flat_picture`) is Sue
 Paint's too: 8-bit color pixels become the canvas's layer as they are, and
 gray or float pixels are copied to 8 bit for the canvas while the entity
 itself stays as it was. A file nothing opens is not kept in the project,
-and the status bar says so.
+and a notice says so.
 
 **The work Sue remembers.** `sue_wm::WorkList` is one list for every studio
 and tool, kept in Sue's data folder (`<data>/work`), read by the shell for
@@ -1678,7 +1673,7 @@ format 8; a format 7 file still at that format's `sue-theme` default takes
 `gray`), the others `sue-theme`. Only the colors change. The
 shell sets egui's visuals to the page's theme while the page and its part of
 the top bar draw, so its menus and popups wear it too, and back to Sue's for
-the status bar, the palette and Settings. The page's and the bar's own `Ui`s
+the palette and Settings. The page's and the bar's own `Ui`s
 are handed that style (`UiBuilder::style`): an egui child takes its parent's
 style, not the context's, so without it a studio in Gray inside a Paper Sue
 got Paper's white fields. A light theme (`Theme::is_light`, a light page)
@@ -1939,8 +1934,8 @@ palette, show a message.
 the arena's entities and relations (§1.9), with no layout of its own.
 
 **The shell** (`Shell::ui`) draws, in order: Sue START (unless a page covers it
-whole), the page, the top bar with the Sue button and the page's menus, the
-status bar, then the floating surfaces:
+whole), the page, the top bar with the Sue button and the page's menus, then the
+floating surfaces:
 
 | Surface | Behavior |
 | --- | --- |
@@ -2936,7 +2931,7 @@ still matches, so a layer not changed in Sue round-trips exactly, across
 a save and reopen of the `.sue` too (revisions are not saved, a hash
 is); a changed layer is written from the model and loses only its own
 kept data. Both directions fill a `Report` (exact, approximated, kept,
-flattened, left out) that the status bar says in one line. A `.clip`
+flattened, left out) that a notice says in one line. A `.clip`
 always opens from its layers; a hidden `SueProject` copy is neither
 written nor read. Save in
 Sue Paint (`studio/saving.rs`) writes the project unless the canvas was
@@ -3814,7 +3809,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.4 Multi-pass shader effects | Planned (the `ShaderPath` parameter type exists; no shipped parameter uses it yet) | n/a |
 | §3.5 Audio output (ring, atomic gain, real-time priority) and the shared transport | **Implemented** with `cpal`; the transport is tested headlessly with `NullAudio`, and a device test streams to the real output | `sue-platform/src/audio.rs`, `sue-wm/src/transport.rs` |
 | §3.5 DAW audio graph | Specified; planned with the DAW studio | n/a |
-| §3.6 Applets, Launchpad, Sue START (recent projects only), the top bar with the Sue button and the page's menus, palette, status bar | **Implemented** (registered: one workspace, Sue Paint, and Settings; Sue Writer and Sue VE are engines only, see §3.6) | `sue-wm`, `bins/sue/src`, `sue-paint` |
+| §3.6 Applets, Launchpad, Sue START (recent projects only), the top bar with the Sue button and the page's menus, palette, notices | **Implemented** (registered: one workspace, Sue Paint, and Settings; Sue Writer and Sue VE are engines only, see §3.6) | `sue-wm`, `bins/sue/src`, `sue-paint` |
 | §3.6 Text editing over the arena with one global undo (`ArenaText`, `Typing`) | **Implemented**; the self-check types, undoes with `Ctrl+Z` and redoes with `Ctrl+Y` through egui events | `sue-wm/src/text.rs`, `sue-core/src/txn.rs` |
 | §3.6 Timeline: lanes, projected blocks, playhead, playback of audio blocks | **Implemented** (blocks are moved, not trimmed; video lanes arrive with the video studio) | `sue-wm/src/timeline.rs`, `shell.rs` |
 | §3.6 Studio role, data-driven menu bars with grayed items | **Implemented** | `sue-wm/src/applet.rs`, `shell.rs`, `menubar.rs` |

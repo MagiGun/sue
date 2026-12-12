@@ -49,13 +49,7 @@ is-not-available = { $command } no está disponible
 nothing-to-redo = Nada que rehacer
 nothing-to-undo = Nada que deshacer
 undo-failed = No se pudo deshacer: { $error }
-entities = { $count ->
-    [one] { $count } entidad
-   *[other] { $count } entidades
 }
-undo-depth = Deshacer { $depth }
-fps = { $fps } FPS
-idle = En reposo
 
 ## Ventanas, diálogos y controles
 

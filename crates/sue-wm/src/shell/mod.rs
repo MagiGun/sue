@@ -6,9 +6,9 @@
 //! Sue START, the applets' own submenus and the interface. The studio or
 //! tool filling the page draws its own menus right after it
 //! ([`SueApplet::bar_ui`](crate::SueApplet::bar_ui)). Under the bar is the
-//! page: Sue START (the recent projects), or the studio or tool itself. A
-//! status bar runs along the bottom; the command palette and the Settings
-//! window float over everything. Nothing here names an applet: the menus
+//! page: Sue START (the recent projects), or the studio or tool itself;
+//! messages show as notices at its bottom. The command palette and the
+//! Settings window float over everything. Nothing here names an applet: the menus
 //! and the palette are read from the registered manifests.
 //!
 //! Nothing here animates: a page, a window or the palette is there or it
@@ -124,8 +124,6 @@ pub struct ShellIo<'a> {
     pub work: &'a WorkList,
     /// The files brought in, written out and copied in this run.
     pub transfers: &'a mut crate::Transfers,
-    /// Frames per second of the last second drawn; `None` when idle.
-    pub fps: Option<u32>,
 }
 
 impl ShellIo<'_> {
@@ -514,7 +512,7 @@ impl Shell {
         self.last_change = Some(Instant::now());
     }
 
-    /// Shows a status message.
+    /// Puts up a notice: plain news, or an error.
     pub fn notify(&mut self, text: impl Into<String>, error: bool) {
         let text = text.into();
         let stay = self.config.message_duration;
@@ -559,13 +557,15 @@ impl Shell {
         self.touch();
     }
 
-    /// The file the status message is about, if it is about one.
+    /// The file the last notice is about, if it is about one (scripted
+    /// runs and tests).
     #[must_use]
     pub fn message_path(&self) -> Option<&std::path::Path> {
         self.message_path.as_deref()
     }
 
-    /// The status message, if any.
+    /// The last notice's text and whether it was an error, if any
+    /// (scripted runs and tests).
     #[must_use]
     pub fn message(&self) -> Option<(&str, bool)> {
         self.message
@@ -1048,9 +1048,6 @@ impl Shell {
                 dt,
             );
         });
-        if layout.status.height() >= 1.0 {
-            self.status_ui(root, layout.status, io, &theme);
-        }
         self.views_ui(&ctx, layout.page, io, &theme, now, dt);
         let mut room = layout.page;
 

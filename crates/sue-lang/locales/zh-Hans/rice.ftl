@@ -53,10 +53,6 @@ motion-caret_blink_ms = 光标闪烁间隔 (ms)
 motion-message_seconds = 状态栏消息时长
     .description = 消息在状态栏保留显示的秒数 (s)
 
-## [layout]
-
-layout-status_bar = 状态栏
-    .description = 在窗口底部显示窄状态栏（隐藏时消息将以通知形式弹出）
 
 ## [colors]
 colors-void = 纯黑底色
@@ -375,8 +371,6 @@ sue_paint_keys-brush_smaller = 笔刷缩小
     .description = 缩小笔刷尺寸
 sue_paint_keys-brush_bigger = 笔刷放大
     .description = 放大笔刷尺寸
-
-## [layout]
 
 
 colors-grid = 曲线网格

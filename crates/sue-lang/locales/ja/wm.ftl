@@ -49,10 +49,6 @@ is-not-available = { $command } は使用できません
 nothing-to-redo = やり直す操作はありません
 nothing-to-undo = 取り消す操作はありません
 undo-failed = 取り消せませんでした: { $error }
-entities = { $count } 個のエンティティ
-undo-depth = 取り消し { $depth }
-fps = { $fps } FPS
-idle = 待機中
 
 ## ウィンドウ、ダイアログ、コントロール
 

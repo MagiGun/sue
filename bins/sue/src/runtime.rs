@@ -16,7 +16,6 @@
 //! work changed is told by the arena's revision. Opening another project keeps the unsaved work it
 //! replaces the same way.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,44 +48,6 @@ const FEED_INTERVAL: Duration = Duration::from_millis(40);
 const PICK_POLL: Duration = Duration::from_millis(200);
 /// How often running transfers report their progress.
 const TRANSFER_POLL: Duration = Duration::from_millis(100);
-
-/// Frame-rate telemetry for the status bar.
-#[derive(Debug, Default)]
-pub struct Telemetry {
-    frames: VecDeque<Instant>,
-}
-
-impl Telemetry {
-    /// Records an animated frame.
-    pub fn record(&mut self, now: Instant) {
-        self.frames.push_back(now);
-        while self.frames.len() > 2
-            && self
-                .frames
-                .front()
-                .is_some_and(|first| now.duration_since(*first) > Duration::from_secs(1))
-        {
-            self.frames.pop_front();
-        }
-    }
-
-    /// Forgets the frame history (the scene went to sleep).
-    pub fn reset(&mut self) {
-        self.frames.clear();
-    }
-
-    /// Frames per second over the last second of animation.
-    #[must_use]
-    pub fn fps(&self) -> u32 {
-        match (self.frames.front(), self.frames.back()) {
-            (Some(first), Some(last)) if self.frames.len() > 1 => {
-                let span = last.duration_since(*first).as_secs_f64().max(f64::EPSILON);
-                ((self.frames.len() - 1) as f64 / span).round() as u32
-            }
-            _ => 0,
-        }
-    }
-}
 
 /// Values whose change means the Settings catalog must be rebuilt.
 fn catalog_fingerprint(rice: &RiceSchema) -> String {
@@ -139,7 +100,6 @@ macro_rules! shell_io {
             requests: &mut $runtime.engine.requests,
             work: &$runtime.work,
             transfers: &mut $runtime.transfers,
-            fps: ($runtime.telemetry.fps() > 0).then(|| $runtime.telemetry.fps()),
         }
     };
 }
@@ -156,7 +116,6 @@ pub struct Runtime {
     pub typing: Typing,
     /// The audio transport.
     pub transport: Transport,
-    telemetry: Telemetry,
     applied_revision: u64,
     saved_revision: u64,
     catalog_fingerprint: String,
@@ -260,7 +219,6 @@ impl Runtime {
             applets,
             typing: Typing::default(),
             transport: Transport::default(),
-            telemetry: Telemetry::default(),
             applied_revision: revision,
             saved_revision: revision,
             catalog_fingerprint: fingerprint,
@@ -489,13 +447,6 @@ impl Runtime {
         }
         self.hub_was_open = hub;
         self.schedule_autosave(now);
-        // Frames drawn one after another (something asked for the next)
-        // count toward the frame rate; a frame drawn after a rest starts over.
-        if ui.ctx().has_requested_repaint() {
-            self.telemetry.record(now);
-        } else {
-            self.telemetry.reset();
-        }
         if !ui.ctx().input(|input| input.pointer.any_down())
             && let Some(Err(error)) = self.persist()
         {

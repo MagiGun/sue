@@ -68,9 +68,6 @@ really-discard = Conferma eliminazione
 kept-newer-than = Mantenuto { $value }, più recente di { $value2 }
 kept-never-saved = Mantenuto { $value }, mai salvato
 that-is-gone = L'elemento è stato rimosso
-entities = { $count ->
-    [one] { $count } entità
-   *[other] { $count } entità
 }
 curve-pen-pressure = Pressione penna
 curve-output = Uscita
@@ -85,10 +82,7 @@ undo = Annulla
 nothing-to-undo = Niente da annullare
 redo = Ripeti
 nothing-to-redo = Niente da ripetere
-undo-depth = Annulla { $depth }
 undo-failed = Annullamento non riuscito: { $error }
-idle = Inattivo
-fps = { $fps } FPS
 close-esc = Chiudi (Esc)
 none = Nessuno
 there-no-studio-tool-called = Nessuno studio o strumento denominato { $id }

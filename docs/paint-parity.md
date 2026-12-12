@@ -113,7 +113,7 @@ The order of work is the plan at the end.
 | Create New from Clipboard | File > Create New from Clipboard | done | A new canvas from the picture on the clipboard |
 | Create new from movie | File > Create new from movie | missing | An animation project from a video |
 | Open pictures and projects | File > Open | done | Sue projects, PNG, JPEG, JPEG XL, WebP, TIFF, BMP, GIF, Targa, QOI, ICO, the PPM family, Photoshop files and .clip (see the rows below for those two), through the system's own dialog (`FilePick`) |
-| Open .clip files | File > Open | partial | Layers, folders with their own blend mode and clipping, masks as masks, paper as paper, gray layers, pixels off the canvas, draft and reference come in, and the layer color effect. A .clip Sue wrote opens live: fill, gradient and correction layers, text, vector lines, effects, palette colors, rulers, layer comps and the timeline (animation folders and cels, keyframes, the 2D camera, sound). From a file Clip Studio saved, fill layers, linear gradients, text (its words, font, size, color and place) and vector lines (points, width, taper and color) open live from Clip Studio's own storage, Sue drawing the text and lines Clip Studio stores no pixels for; gray layers come in as their grays. Correction layers and circle or ellipse gradients still arrive empty, with their Clip Studio data kept for the way back. The status bar says per layer what was not exact |
+| Open .clip files | File > Open | partial | Layers, folders with their own blend mode and clipping, masks as masks, paper as paper, gray layers, pixels off the canvas, draft and reference come in, and the layer color effect. A .clip Sue wrote opens live: fill, gradient and correction layers, text, vector lines, effects, palette colors, rulers, layer comps and the timeline (animation folders and cels, keyframes, the 2D camera, sound). From a file Clip Studio saved, fill layers, linear gradients, text (its words, font, size, color and place) and vector lines (points, width, taper and color) open live from Clip Studio's own storage, Sue drawing the text and lines Clip Studio stores no pixels for; gray layers come in as their grays. Correction layers and circle or ellipse gradients still arrive empty, with their Clip Studio data kept for the way back. A notice says per layer what was not exact |
 | Recent files, Clear Recent Files | File > Recent | done | |
 | Close | File > Close | done | |
 | Save | File > Save | done | Writes the Sue project. A canvas opened from a flat picture saves back in its format, and asks first when layers would be merged, as Clip Studio does; one opened from a .clip asks once whether to export back to it or keep a Sue project beside it. The title names the file Save writes |
@@ -667,7 +667,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Studio Mode and touch layouts, modifier keys on a slide-out | done | |
 | One project holds Paint with every studio | done | Entities by EntityId in the `.sue` file |
 | Send To between studios | done | Work moves by EntityId, never by exporting and importing |
-| Command button (the palette of commands) | done | In the status bar, since Tab belongs to the palettes |
+| Command button (the palette of commands) | done | On the command bar, and `Ctrl+Enter`, since Tab belongs to the palettes |
 
 ## Not built on purpose
 

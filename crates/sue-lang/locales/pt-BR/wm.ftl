@@ -68,9 +68,6 @@ really-discard = Confirmar Descarte
 kept-newer-than = Mantido { $value }, mais recente que { $value2 }
 kept-never-saved = Mantido { $value }, nunca salvo
 that-is-gone = O item foi removido
-entities = { $count ->
-    [one] { $count } entidade
-   *[other] { $count } entidades
 }
 curve-pen-pressure = Pressão da caneta
 curve-output = Saída
@@ -85,10 +82,7 @@ undo = Desfazer
 nothing-to-undo = Nada para desfazer
 redo = Refazer
 nothing-to-redo = Nada para refazer
-undo-depth = Desfazer { $depth }
 undo-failed = Falha ao desfazer: { $error }
-idle = Ocioso
-fps = { $fps } FPS
 close-esc = Fechar (Esc)
 none = Nenhum
 there-no-studio-tool-called = Nenhum estúdio ou ferramenta chamado { $id }

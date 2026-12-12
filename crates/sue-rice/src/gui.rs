@@ -241,8 +241,8 @@ mod tests {
             Control::ColorPicker { .. }
         ));
         assert!(matches!(
-            tree.widget("layout.status_bar").unwrap().control,
-            Control::Toggle { on: false }
+            tree.widget("updates.check_automatically").unwrap().control,
+            Control::Toggle { on: true }
         ));
         assert!(matches!(
             &tree.widget("profile.hardware").unwrap().control,

@@ -53,10 +53,6 @@ motion-caret_blink_ms = Lampeggio cursore (ms)
 motion-message_seconds = Durata messaggi
     .description = Durata di permanenza dei messaggi nella barra di stato (s)
 
-## [layout]
-
-layout-status_bar = Barra di stato
-    .description = Mostra la barra di stato sottile in fondo alla finestra (senza di essa i messaggi appaiono come avvisi)
 
 ## [colors]
 colors-void = Vuoto
@@ -375,8 +371,6 @@ sue_paint_keys-brush_smaller = Pennello piu piccolo
     .description = Pennello piu piccolo
 sue_paint_keys-brush_bigger = Pennello piu grande
     .description = Pennello piu grande
-
-## [layout]
 
 
 colors-grid = Griglia

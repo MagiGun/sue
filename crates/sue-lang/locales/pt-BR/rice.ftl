@@ -53,10 +53,6 @@ motion-caret_blink_ms = Piscar do cursor (ms)
 motion-message_seconds = Duracao das mensagens
     .description = Quanto tempo as mensagens permanecem na barra de status (s)
 
-## [layout]
-
-layout-status_bar = Barra de status
-    .description = Exibe a barra de status fina na parte inferior da janela (sem ela as mensagens surgem como aviso)
 
 ## [colors]
 colors-void = Vazio
@@ -375,8 +371,6 @@ sue_paint_keys-brush_smaller = Pincel menor
     .description = Reduzir tamanho do pincel
 sue_paint_keys-brush_bigger = Pincel maior
     .description = Aumentar tamanho do pincel
-
-## [layout]
 
 
 colors-grid = Grade

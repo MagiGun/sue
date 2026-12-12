@@ -53,10 +53,6 @@ motion-caret_blink_ms = وميض المؤشر (مللي ثانية)
 motion-message_seconds = ثواني بقاء الرسالة
     .description = مدة بقاء الرسائل في شريط الحالة (ث)
 
-## [layout]
-
-layout-status_bar = شريط الحالة
-    .description = إظهار شريط الحالة الرفيع أسفل النافذة (بدونه تظهر الرسائل كتنبيهات)
 
 ## [colors]
 colors-void = فراغ
@@ -375,8 +371,6 @@ sue_paint_keys-brush_smaller = فرشاة أصغر
     .description = تصغير حجم الفرشاة
 sue_paint_keys-brush_bigger = فرشاة أكبر
     .description = تكبير حجم الفرشاة
-
-## [layout]
 
 
 colors-grid = شبكة

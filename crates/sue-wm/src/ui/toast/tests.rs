@@ -5,8 +5,8 @@ use egui::{Event, Pos2, Ui, pos2};
 use super::*;
 use crate::ui::dialog::tests::{Bench, STEP};
 
-/// The room the notices may take on the bench: the window without a
-/// status bar 24 points tall.
+/// The room the notices may take on the bench: the window less a strip
+/// 24 points tall along its bottom (a page that ends above it).
 fn room(bench: &Bench) -> Rect {
     let mut room = bench.screen;
     room.max.y -= 24.0;
@@ -79,7 +79,7 @@ fn an_empty_stack_draws_nothing_and_asks_for_no_frame() {
 }
 
 #[test]
-fn the_newest_notice_is_lowest_and_all_sit_above_the_status_bar() {
+fn the_newest_notice_is_lowest_and_all_stay_in_their_room() {
     let mut bench = Bench::new();
     let mut toasts = Toasts::new("order");
     let first = toasts.push(Toast::info("Saved Illustration.sue"));
@@ -96,7 +96,7 @@ fn the_newest_notice_is_lowest_and_all_sit_above_the_status_bar() {
     for rect in [first, second] {
         assert!(
             rect.bottom() <= within.bottom(),
-            "the status bar stays clear"
+            "the strip under the room stays clear"
         );
         assert!((rect.center().x - within.center().x).abs() < 1.0);
         assert!(rect.width() <= MAX_WIDTH);

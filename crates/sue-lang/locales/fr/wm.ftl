@@ -46,13 +46,7 @@ is-not-available = { $command } n'est pas disponible
 nothing-to-redo = Rien à rétablir
 nothing-to-undo = Rien à annuler
 undo-failed = Échec de l'annulation : { $error }
-entities = { $count ->
-    [one] { $count } entité
-   *[other] { $count } entités
 }
-undo-depth = Annuler { $depth }
-fps = { $fps } FPS
-idle = Inactif
 
 ## Fenêtres et widgets
 close-esc = Fermer (Échap)

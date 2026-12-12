@@ -54,8 +54,6 @@ motion-caret_blink_ms = キャレットの点滅 (ms)
 motion-message_seconds = メッセージの表示時間
     .description = ステータスバーにメッセージを表示する時間 (秒)
 
-## [layout]
-
 ## [colors]
 
 colors-void = 背景
@@ -171,10 +169,6 @@ keys-redo = やり直し
     .description = やり直し
 keys-redo_alt = やり直し (別キー)
     .description = やり直し (別キー)
-## [layout]
-
-layout-status_bar = ステータスバー
-    .description = ウィンドウ下部に細いステータスバーを表示（非表示時は通知としてメッセージを表示）
 
 ## [updates]
 

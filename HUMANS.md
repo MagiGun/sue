@@ -39,11 +39,9 @@ exported, imported or converted between the parts of Sue.
 
 ## How the screen works
 
-Sue's window has a **bar along the top** and the **page** under it. A thin
-**status bar** along the bottom is off at first: Settings, Appearance &
-Rice, **Status bar** turns it on. What Sue has to tell you (a file saved,
-something that went wrong) shows as a **notice** at the bottom of the page,
-above the status bar: each wears a sign of what it is (news, done, mind
+Sue's window has a **bar along the top** and the **page** under it. What
+Sue has to tell you (a file saved, something that went wrong) shows as a
+**notice** at the bottom of the page: each wears a sign of what it is (news, done, mind
 this, failed), stays a few seconds (longer while the pointer is over it)
 and has a button that closes it; the notice of a saved file has **Show in
 Folder**. New notices stack under the older ones. Out of the box Sue is black,
@@ -202,12 +200,12 @@ Sue menu, or `Ctrl+O`) and dropping a file anywhere on the window both put
 the file where it belongs: a picture opens in Sue Paint as a new canvas, a
 brush file (`.sut`, `.abr`, `.gbr`, `.gih`) becomes sub tools there, a
 sound file goes on the timeline of the canvas in front, and a `.sue` project replaces what is open.
-A file nothing in Sue opens yet is left alone, and the status bar says so.
+A file nothing in Sue opens yet is left alone, and a notice says so.
 
 Whenever Sue saves or exports a file (a project, a picture from Sue Paint,
-an exported rice), the status bar says the file's name and
-the folder it went to. Click that message to see the file, selected, in your
-system's file manager.
+an exported rice), a notice says the file's name and the folder it went
+to. Its **Show in Folder** shows the file, selected, in your system's file
+manager.
 
 Every file you open and every project or picture you save goes first in
 Sue's one list of recent files: Sue START and Sue Paint's File, Open
@@ -224,7 +222,7 @@ file Sue makes in it lands there (Android lets you choose any folder but
 the top of Download). iPhone and iPad save
 first and then ask where in Files the file goes, each time you save; a
 folder you choose there is written to directly. Wherever Sue names such a
-file (the status bar's "Saved", Sue START's recent projects), it names what
+file (the "Saved" notice, Sue START's recent projects), it names what
 you chose, such as "Picture.png in Download", with its folder where the
 system says it. A phone has no file manager for Sue to show files in, so
 those messages are not clickable there, and Show in Folder is left
@@ -355,7 +353,7 @@ them, and correction, gradient and fill layers as empty layers in their
 places, since Sue cannot redo those effects yet. What Sue cannot show is
 kept with each layer: a layer you leave alone goes back into the file
 exactly as it came, and a layer you change is written as Sue has it. The
-status bar says which layers did not convert exactly. On a canvas opened
+notice says which layers did not convert exactly. On a canvas opened
 from a `.clip`, the first Save asks once: export back to that file, or
 keep working in a Sue project beside it. Sue never writes a file you did
 not choose, and the window title names the file Save writes. File, Export
@@ -1271,8 +1269,7 @@ your browser**. It is the same app with the same files and the same tools on
 each.
 
 Everywhere it is laid out the same way: the Sue button at the top left with
-the menus after it, Sue START or the workspace filling the page, and the
-status bar at the bottom.
+the menus after it, and Sue START or the workspace filling the page.
 
 - **On a computer**, you work with the mouse and keyboard.
 - **On a tablet**, the top bar is taller, so its buttons are easy to tap, and

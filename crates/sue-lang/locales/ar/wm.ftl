@@ -80,13 +80,6 @@ really-discard = تأكيد التجاهل
 kept-newer-than = تم الاحتفاظ بـ { $value }، أحدث من { $value2 }
 kept-never-saved = تم الاحتفاظ بـ { $value }، لم يتم حفظه من قبل
 that-is-gone = تم حذفه
-entities = { $count ->
-    [zero] لا توجد كائنات
-    [one] كائن واحد
-    [two] كائنان
-    [few] { $count } كائنات
-    [many] { $count } كائنا
-   *[other] { $count } كائن
 }
 curve-pen-pressure = ضغط القلم
 curve-output = المخرج
@@ -101,10 +94,7 @@ undo = تراجع
 nothing-to-undo = لا يوجد شيء للتراجع عنه
 redo = إعادة
 nothing-to-redo = لا يوجد شيء لإعادته
-undo-depth = تراجع { $depth }
 undo-failed = فشل التراجع: { $error }
-idle = خامل
-fps = { $fps } إطار/ث
 close-esc = إغلاق (Esc)
 none = لا يوجد
 there-no-studio-tool-called = لا يوجد استوديو أو أداة باسم { $id }

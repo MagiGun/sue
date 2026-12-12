@@ -1,5 +1,5 @@
 ## The shell (crates/sue-wm): the top bar, the Sue menu, Sue START, the
-## status bar, the command palette and the shared widgets.
+## notices, the command palette and the shared widgets.
 
 ## The Sue menu
 
@@ -48,7 +48,7 @@ open-settings = Open Settings
 undo = Undo
 redo = Redo
 
-## The status bar and messages
+## Messages
 
 there-no-studio-tool-called = There is no studio or tool called { $id }
 that-is-gone = That is gone
@@ -56,13 +56,7 @@ is-not-available = { $command } is not available
 nothing-to-redo = Nothing to redo
 nothing-to-undo = Nothing to undo
 undo-failed = Undo failed: { $error }
-entities = { $count ->
-    [one] { $count } entity
-   *[other] { $count } entities
 }
-undo-depth = Undo { $depth }
-fps = { $fps } FPS
-idle = Idle
 
 ## Windows, dialogs and widgets
 

@@ -119,12 +119,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             int(4, 1, 30),
             "How long messages stay in the status bar (s)",
         ),
-        declare(
-            "layout.status_bar",
-            toggle(false),
-            "Show the thin status bar along the bottom of the window (messages show as a notice without it)",
-        )
-        .labeled("Status bar"),
         declare("colors.void", color("#2b2b2b"), "Page background"),
         declare("colors.panel", color("#3a3a3a"), "Bars and panels"),
         declare(
@@ -312,12 +306,6 @@ impl WmConfig {
         Ok(Self {
             metrics: LayoutMetrics {
                 bar_height: LayoutMetrics::BAR_HEIGHT,
-                // Off unless asked for: the layout then gives it no room.
-                status_bar_height: if schema.get_bool("layout.status_bar").unwrap_or(false) {
-                    LayoutMetrics::STATUS_BAR_HEIGHT
-                } else {
-                    0.0
-                },
             },
             settle_grace: millis("motion.settle_grace_ms")?,
             caret_blink: (!caret.is_zero()).then_some(caret),
@@ -380,10 +368,6 @@ mod tests {
     fn the_config_reads_every_declaration() {
         let config = WmConfig::from_rice(&schema()).unwrap();
         assert_eq!(config.metrics.bar_height, 28.0);
-        assert_eq!(
-            config.metrics.status_bar_height, 0.0,
-            "off unless asked for"
-        );
         assert_eq!(config.recent_count, 8);
         assert_eq!(
             config.keymap.command_palette.to_string(),

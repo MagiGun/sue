@@ -67,6 +67,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The thin status bar along the bottom of the window (with its entity
+  count, undo depth and frame rate) and its setting: every message is a
+  notice.
 - The command palette's Pin, Unpin and Open (a studio) entries, and the
   `launchpad.pinned` setting: Settings' Open At Launch is the one place
   that says where Sue opens.

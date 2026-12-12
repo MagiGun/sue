@@ -505,7 +505,6 @@ impl Engine {
                     group(
                         tr!("status-and-timing"),
                         params(&[
-                            "layout.status_bar",
                             "motion.settle_grace_ms",
                             "motion.caret_blink_ms",
                             "motion.message_seconds",
