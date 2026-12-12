@@ -55,6 +55,7 @@ const CORRECTION: u32 = 3;
 const GROUP_BEGIN: u32 = 4;
 const GROUP_END: u32 = 5;
 const GRADIENT: u32 = 6;
+const MIXING: u32 = 7;
 
 const CLIP: u32 = 1;
 const MASK: u32 = 4;
@@ -364,10 +365,46 @@ fn supported(layers: &[Layer<'_>]) -> Result<(), GpuRenderError> {
 /// What among `layers` (at one level: a folder that is baked takes its
 /// own members along) only the CPU draws.
 fn refusal(layers: &[Layer<'_>]) -> Option<&'static str> {
-    layers.iter().find_map(|layer| {
-        (layer.style.visible && matches!(layer.source, Source::Correction(Correction::Pixel(_))))
-            .then_some("corrections that mix channels")
+    layers.iter().find_map(|layer| match &layer.source {
+        Source::Correction(Correction::Pixel(filter))
+            if layer.style.visible && mixing(filter, NO_PAGE).is_none() =>
+        {
+            Some("this correction")
+        }
+        _ => None,
     })
+}
+
+/// The words `gpu.wgsl` does correction `filter` by, one that mixes
+/// channels (see `mixing` there), with `ramp` the page of its gradient
+/// map's colors; `None` for one it does not do.
+fn mixing(filter: &crate::filters::Filter, ramp: u32) -> Option<[[u32; 4]; 4]> {
+    use crate::filters::Filter;
+    let unit = |rgb: [u8; 3]| rgb.map(|value| f32::from(value) / 255.0);
+    let (op, params) = match *filter {
+        Filter::HueSaturation {
+            hue,
+            saturation,
+            luminosity,
+        } => (1, [[hue, saturation, luminosity, 0.0], [0.0; 4], [0.0; 4]]),
+        Filter::ColorBalance { shifts, .. } => {
+            let row = |[r, g, b]: [f32; 3]| [r, g, b, 0.0];
+            (2, [row(shifts[0]), row(shifts[1]), row(shifts[2])])
+        }
+        Filter::Binarize { threshold } => (3, [[threshold, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4]]),
+        Filter::GradientMap { from, to } => {
+            let ([a, b, c], [d, e, f]) = (unit(from), unit(to));
+            (4, [[a, b, c, 0.0], [d, e, f, 0.0], [0.0; 4]])
+        }
+        Filter::Gradient { .. } => (5, [[0.0; 4]; 3]),
+        _ => return None,
+    };
+    Some([
+        [op, ramp, 0, 0],
+        floats(params[0]),
+        floats(params[1]),
+        floats(params[2]),
+    ])
 }
 
 /// Why the program cannot draw `layer` itself, `depth` folders deep, so
@@ -562,24 +599,29 @@ fn revisions_in(
     }
 }
 
-/// A number for the colors of `look` along it.
-fn ramp_key(look: &crate::gradient::Look) -> u64 {
+/// A number for the colors of `map` along it.
+fn ramp_key(map: &crate::gradient_map::GradientMap) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{:?}", look.map).hash(&mut hasher);
+    format!("{map:?}").hash(&mut hasher);
     hasher.finish()
 }
 
-/// The colors of `look` along it as a color page: texel `n` (row by row)
-/// is the straight RGBA8 at place `n / 65535` (`gradient_at` in
-/// `gpu.wgsl` reads it).
-fn ramp_bytes(look: &crate::gradient::Look) -> Vec<u8> {
+/// The colors of `map` along it as two color pages, the high bytes and
+/// the low bytes of 16 bit straight RGBA: texel `n` (row by row) is the
+/// color at place `n / 65535` (`ramp` in `gpu.wgsl` reads them).
+fn ramp_bytes(map: &crate::gradient_map::GradientMap) -> [Vec<u8>; 2] {
     let count = PAGE * PAGE;
-    let mut out = Vec::with_capacity(count as usize * 4);
+    let mut high = Vec::with_capacity(count as usize * 4);
+    let mut low = Vec::with_capacity(count as usize * 4);
     for n in 0..count {
-        let color = look.map.at(n as f32 / (count - 1) as f32);
-        out.extend(color.map(rows::to_byte));
+        let color = map.at(n as f32 / (count - 1) as f32);
+        for value in color {
+            let wide = (value.clamp(0.0, 1.0) * 65535.0).round() as u16;
+            high.push((wide >> 8) as u8);
+            low.push(wide as u8);
+        }
     }
-    out
+    [high, low]
 }
 
 /// The number `gpu.wgsl` knows a gradient's shape by.
@@ -1181,7 +1223,12 @@ impl GpuCompositor {
                     }
                 }
                 Source::Correction(Correction::Table(table)) => self.table(gpu, table)?,
-                Source::Gradient(gradient) => self.ramp(gpu, &gradient.look)?,
+                Source::Gradient(gradient) => self.ramp(gpu, &gradient.look.map)?,
+                Source::Correction(Correction::Pixel(filter)) => {
+                    if let crate::filters::Filter::Gradient { map } = filter.as_ref() {
+                        self.ramp(gpu, map)?;
+                    }
+                }
                 Source::Group(members) => self.sync(gpu, members, depth + 1)?,
                 _ => {}
             }
@@ -1430,32 +1477,36 @@ impl GpuCompositor {
     fn ramp(
         &mut self,
         gpu: &mut dyn CanvasGpu,
-        look: &crate::gradient::Look,
+        map: &crate::gradient_map::GradientMap,
     ) -> Result<(), GpuRenderError> {
-        let slot = Slot::Ramp(ramp_key(look));
+        let slot = Slot::Ramp(ramp_key(map));
         if let Some(paged) = self.slots.get_mut(&slot) {
             paged.seen = self.frame;
             return Ok(());
         }
-        let page = gpu.alloc_page(PageKind::Color)?;
-        gpu.write_page(
-            PageKind::Color,
-            page,
-            [0, 0],
-            [PAGE, PAGE],
-            &ramp_bytes(look),
-            (PAGE * 4) as usize,
-        );
+        let mut pages = Vec::new();
+        for bytes in ramp_bytes(map) {
+            let page = gpu.alloc_page(PageKind::Color)?;
+            gpu.write_page(
+                PageKind::Color,
+                page,
+                [0, 0],
+                [PAGE, PAGE],
+                &bytes,
+                (PAGE * 4) as usize,
+            );
+            pages.push(Some(page));
+        }
         self.stamp += 1;
         self.slots.insert(
             slot,
             Paged {
                 kind: PageKind::Color,
-                size: [PAGE, PAGE],
+                size: [PAGE, PAGE * 2],
                 format: PixelFormat::Rgba8,
                 revisions: Vec::new(),
-                pages: vec![Some(page)],
-                stamps: vec![self.stamp],
+                pages,
+                stamps: vec![self.stamp; 2],
                 across: 1,
                 seen: self.frame,
             },
@@ -1563,6 +1614,19 @@ impl GpuCompositor {
                 }
                 continue;
             }
+            if let Source::Correction(Correction::Pixel(filter)) = &layer.source {
+                if style.visible {
+                    let ramp = match filter.as_ref() {
+                        crate::filters::Filter::Gradient { map } => self.ramp_page(map),
+                        _ => NO_PAGE,
+                    };
+                    if let Some(words) = mixing(filter, ramp) {
+                        any = true;
+                        self.record(layer, MIXING, 0, &words, tile, out, stamps);
+                    }
+                }
+                continue;
+            }
             // What the layer reads here, `None` when it is empty here.
             let mut inner = Vec::new();
             let mut flags = 0;
@@ -1628,11 +1692,7 @@ impl GpuCompositor {
                 Source::Paper(rgb) => Some((FLAT, vec![floats([rgb[0], rgb[1], rgb[2], 1.0])])),
                 Source::Gradient(gradient) => {
                     let look = &gradient.look;
-                    let page = self
-                        .slots
-                        .get(&Slot::Ramp(ramp_key(look)))
-                        .and_then(|paged| paged.pages[0])
-                        .map_or(NO_PAGE, |page| page.0);
+                    let page = self.ramp_page(&look.map);
                     let [from, to] = gradient.line;
                     Some((
                         GRADIENT,
@@ -1677,6 +1737,24 @@ impl GpuCompositor {
             self.record(layer, kind, flags, &words, tile, out, stamps);
         }
         any
+    }
+
+    /// The pages of the colors of gradient `map` (see [`Self::ramp`]),
+    /// the high bytes' in the low 16 bits.
+    fn ramp_page(&self, map: &crate::gradient_map::GradientMap) -> u32 {
+        let pages = self
+            .slots
+            .get(&Slot::Ramp(ramp_key(map)))
+            .map(|paged| paged.pages.clone())
+            .unwrap_or_default();
+        let page = |at: usize| {
+            pages
+                .get(at)
+                .copied()
+                .flatten()
+                .map_or(NO_PAGE, |page| page.0)
+        };
+        page(0) | (page(1) << 16)
     }
 
     /// A baked layer's record: its pages, read from the canvas's own

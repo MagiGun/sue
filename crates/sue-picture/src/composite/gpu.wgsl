@@ -17,6 +17,7 @@ const CORRECTION: u32 = 3u;
 const GROUP_BEGIN: u32 = 4u;
 const GROUP_END: u32 = 5u;
 const GRADIENT: u32 = 6u;
+const MIXING: u32 = 7u;
 
 const CLIP: u32 = 1u;
 const MASK: u32 = 4u;
@@ -361,11 +362,115 @@ fn gradient_at(g: vec4<u32>, line: vec4<f32>, pixel: vec2<i32>) -> vec4<f32> {
         t = sqrt(a * a + b * b);
     }
     let folded = fold_edge(g.z, t);
-    if (folded < 0.0 || g.x == NO_PAGE) {
+    if (folded < 0.0 || (g.x & 0xffffu) == NO_PAGE) {
         return vec4<f32>(0.0);
     }
-    let n = u32(floor(folded * 65535.0 + 0.5));
-    return color_texel(g.x, vec2<i32>(i32(n & 255u), i32(n >> 8u)));
+    return ramp(g.x, folded);
+}
+
+// Texel `n` of a ramp: 16 bits a channel from its two pages.
+fn ramp_texel(pages: u32, n: u32) -> vec4<f32> {
+    let at = vec2<i32>(i32(n & 255u), i32(n >> 8u));
+    let high = floor(color_texel(pages & 0xffffu, at) * 255.0 + vec4<f32>(0.5));
+    let low = floor(color_texel(pages >> 16u, at) * 255.0 + vec4<f32>(0.5));
+    return (high * 256.0 + low) / 65535.0;
+}
+
+// The color at place `t` (0 to 1) of the ramp whose pages are `pages`
+// (high bytes in the low 16 bits; see `ramp_bytes` in `gpu.rs`), between
+// its two nearest texels.
+fn ramp(pages: u32, t: f32) -> vec4<f32> {
+    let f = clamp(t, 0.0, 1.0) * 65535.0;
+    let n = min(u32(f), 65534u);
+    let w = f - f32(n);
+    return mix(ramp_texel(pages, n), ramp_texel(pages, n + 1u), w);
+}
+
+fn unit_byte(v: f32) -> f32 {
+    return f32(to_byte(v)) / 255.0;
+}
+
+// `f32::rem_euclid`.
+fn rem_euclid(a: f32, b: f32) -> f32 {
+    var r = a - b * trunc(a / b);
+    if (r < 0.0) {
+        r = r + b;
+    }
+    if (r >= b) {
+        r = r - b;
+    }
+    return r;
+}
+
+// `picture_ops::hue_saturation`: HSV, its hue turned and its saturation
+// changed, back to RGB.
+fn hue_saturation(c: vec3<f32>, hue: f32, saturation: f32) -> vec3<f32> {
+    let top = max(max(c.x, c.y), c.z);
+    let bottom = min(min(c.x, c.y), c.z);
+    let delta = top - bottom;
+    var h = 0.0;
+    if (delta <= 0.0) {
+        h = 0.0;
+    } else if (top == c.x) {
+        let k = (c.y - c.z) / delta;
+        h = 60.0 * select(k, k + 6.0, k < 0.0);
+    } else if (top == c.y) {
+        h = 60.0 * ((c.z - c.x) / delta + 2.0);
+    } else {
+        h = 60.0 * ((c.x - c.y) / delta + 4.0);
+    }
+    var s = select(delta / top, 0.0, top <= 0.0);
+    h = h + hue;
+    s = clamp(s * (1.0 + saturation), 0.0, 1.0);
+    let hh = rem_euclid(h, 360.0) / 60.0;
+    let chroma = top * s;
+    let x = chroma * (1.0 - abs(hh - 2.0 * trunc(hh * 0.5) - 1.0));
+    let sector = u32(hh);
+    var rgb = vec3<f32>(chroma, 0.0, x);
+    if (sector == 0u) {
+        rgb = vec3<f32>(chroma, x, 0.0);
+    } else if (sector == 1u) {
+        rgb = vec3<f32>(x, chroma, 0.0);
+    } else if (sector == 2u) {
+        rgb = vec3<f32>(0.0, chroma, x);
+    } else if (sector == 3u) {
+        rgb = vec3<f32>(0.0, x, chroma);
+    } else if (sector == 4u) {
+        rgb = vec3<f32>(x, 0.0, chroma);
+    }
+    return rgb + vec3<f32>(top - chroma);
+}
+
+// `Filter::point` for the corrections that mix channels: `op` is [which,
+// ramp page], `p0` to `p2` its settings (see `mixing` in `gpu.rs`). The
+// color goes in and comes out as bytes, as on the CPU.
+fn mixing(op: vec4<u32>, c: vec3<f32>, p0: vec4<f32>, p1: vec4<f32>, p2: vec4<f32>) -> vec3<f32> {
+    let rgb = vec3<f32>(unit_byte(c.x), unit_byte(c.y), unit_byte(c.z));
+    let light = 0.299 * rgb.x + 0.587 * rgb.y + 0.114 * rgb.z;
+    var out = rgb;
+    if (op.x == 1u) {
+        let turned = hue_saturation(rgb, p0.x, p0.y);
+        if (p0.z >= 0.0) {
+            out = turned + (vec3<f32>(1.0) - turned) * p0.z;
+        } else {
+            out = turned * (1.0 + p0.z);
+        }
+    } else if (op.x == 2u) {
+        let shadow = (1.0 - light) * (1.0 - light);
+        let highlight = light * light;
+        let middle = max(1.0 - shadow - highlight, 0.0);
+        out = out + p0.xyz * shadow * 0.5;
+        out = out + p1.xyz * middle * 0.5;
+        out = out + p2.xyz * highlight * 0.5;
+    } else if (op.x == 3u) {
+        out = vec3<f32>(select(0.0, 1.0, light >= p0.x));
+    } else if (op.x == 4u) {
+        out = p0.xyz + (p1.xyz - p0.xyz) * light;
+    } else if (op.x == 5u) {
+        let mapped = ramp(op.y, light);
+        out = rgb + (mapped.xyz - rgb) * mapped.w;
+    }
+    return vec3<f32>(unit_byte(out.x), unit_byte(out.y), unit_byte(out.z));
 }
 
 // The layer stack at canvas pixel `pixel`, straight RGBA; `gpu.rs` ends
@@ -401,6 +506,10 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         }
         var source = vec4<f32>(0.0);
         var lut = 0u;
+        var op = vec4<u32>(0u);
+        var p0 = vec4<f32>(0.0);
+        var p1 = vec4<f32>(0.0);
+        var p2 = vec4<f32>(0.0);
         if (kind == RASTER) {
             source = paged_color(word(i), pixel);
             i = i + 1u;
@@ -417,6 +526,12 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         } else if (kind == CORRECTION) {
             lut = word(i).x;
             i = i + 1u;
+        } else if (kind == MIXING) {
+            op = word(i);
+            p0 = floats(word(i + 1u));
+            p1 = floats(word(i + 2u));
+            p2 = floats(word(i + 3u));
+            i = i + 4u;
         } else if (kind == GROUP_END) {
             source = color;
             depth = depth - 1u;
@@ -445,15 +560,20 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             e2 = word(i + 1u);
             i = i + 2u;
         }
-        if (kind == CORRECTION) {
+        if (kind == CORRECTION || kind == MIXING) {
             let strength = opacity * cover * outer;
             if (color.w > 0.0 && strength > 0.0) {
                 let rgb = color.xyz;
-                let fixed_by = vec3<f32>(
-                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.x)), 0)),
-                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.y)), 1)),
-                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.z)), 2)),
-                );
+                var fixed_by = vec3<f32>(0.0);
+                if (kind == MIXING) {
+                    fixed_by = mixing(op, rgb, p0, p1, p2);
+                } else {
+                    fixed_by = vec3<f32>(
+                        gray_texel(lut, vec2<i32>(i32(to_byte(rgb.x)), 0)),
+                        gray_texel(lut, vec2<i32>(i32(to_byte(rgb.y)), 1)),
+                        gray_texel(lut, vec2<i32>(i32(to_byte(rgb.z)), 2)),
+                    );
+                }
                 let fixed = mix_mode(mode, rgb, fixed_by);
                 color = vec4<f32>(rgb + (fixed - rgb) * strength, color.w);
             }

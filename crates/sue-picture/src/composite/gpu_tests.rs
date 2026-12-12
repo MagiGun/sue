@@ -439,21 +439,6 @@ fn only_the_tiles_that_changed_go_up_again() {
 }
 
 #[test]
-fn what_the_gpu_does_not_draw_is_left_to_the_cpu() {
-    let (mut arena, picture, mut history) = picture(64, 64, None);
-    noise(&mut arena, &mut history, picture, 10, |_, _| true);
-    let (edit, _) = doc::new_correction(&arena, picture, None, "Binarize", "binarize:0.5");
-    history.apply(&mut arena, edit).unwrap();
-    let Some(result) = gpu_render(&arena, picture, [0, 0, 64, 64]) else {
-        return;
-    };
-    assert_eq!(
-        result,
-        Err(GpuRenderError::Unsupported("corrections that mix channels"))
-    );
-}
-
-#[test]
 fn every_mode_has_its_own_number() {
     let mut codes: Vec<u32> = BlendMode::ALL
         .iter()

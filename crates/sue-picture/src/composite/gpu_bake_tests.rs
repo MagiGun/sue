@@ -317,7 +317,8 @@ fn every_gradient_shape_and_edge_is_drawn_by_the_program_as_on_the_cpu() {
             }
         }
     }
-    // The program draws it from one page of colors, not baked pages.
+    // The program draws it from two pages of colors (16 bits a channel),
+    // not baked pages.
     let (mut arena, picture, mut history) = picture(600, 520, None);
     let gradient = doc::Gradient::two(
         [[0.0, 0.0], [600.0, 0.0]],
@@ -332,9 +333,73 @@ fn every_gradient_shape_and_edge_is_drawn_by_the_program_as_on_the_cpu() {
             .expect("the GPU draws it");
         assert_eq!(
             own.memory(),
-            u64::from(sue_platform::PAGE * sue_platform::PAGE * 4)
+            2 * u64::from(sue_platform::PAGE * sue_platform::PAGE * 4)
         );
         own.release(canvas);
         canvas.free_canvas(7);
     });
+}
+
+#[test]
+fn corrections_that_mix_channels_are_drawn_by_the_program_as_on_the_cpu() {
+    // Each over noise and a half transparent layer, with a mask, at 80%,
+    // in a few modes; Binarize turns at a threshold, so a value a rounding
+    // away may land on its other side: at most 1 pixel in a thousand
+    // differs by more than 1 there.
+    let corrections = [
+        ("hue", "hue:47,0.35,0.2"),
+        ("hue dark", "hue:-120,-0.5,-0.3"),
+        ("balance", "balance:0.3,-0.2,0.1,-0.4,0.5,0.2,0.1,0.1,-0.6"),
+        ("map", "gradient:1a3060,f0c080"),
+        (
+            "stops",
+            "gradient:0,0 0.6,0.4 1,1|0@200010ff@c;0.4@ff8000c0@c;1@f0f0ffff@c",
+        ),
+        ("binarize", "binarize:0.45"),
+    ];
+    let (width, height) = (300, 270);
+    for (name, text) in corrections {
+        assert!(crate::filters::Filter::from_text(text).is_some(), "{name}");
+        for mode in [BlendMode::Normal, BlendMode::Multiply, BlendMode::Color] {
+            let (mut arena, picture, mut history) = picture(width, height, None);
+            noise(&mut arena, &mut history, picture, 111, |_, _| true);
+            let half = noise(&mut arena, &mut history, picture, 112, blobs);
+            set(&mut arena, &mut history, half, picture::OPACITY, 0.5);
+            let (edit, correction) = doc::new_correction(&arena, picture, None, name, text);
+            history.apply(&mut arena, edit).unwrap();
+            let (edit, _) =
+                doc::new_mask(&arena, correction, |x, y| ((x + y) % 256) as f32 / 255.0).unwrap();
+            history.apply(&mut arena, edit).unwrap();
+            set(&mut arena, &mut history, correction, picture::OPACITY, 0.8);
+            set(
+                &mut arena,
+                &mut history,
+                correction,
+                picture::BLEND,
+                mode.name(),
+            );
+            let Some(gpu) = super::gpu_tests::gpu_render(&arena, picture, [0, 0, width, height])
+            else {
+                return;
+            };
+            let gpu = gpu.expect("the GPU draws it");
+            let cpu = super::render_view(
+                &arena,
+                picture,
+                [0, 0, width, height],
+                RenderOptions::default(),
+                None,
+            );
+            let (most, over) = super::gpu_tests::differences(&cpu, &gpu);
+            println!("{name:>9} {:<10} most {most}, over 1: {over}", mode.label());
+            if name == "binarize" {
+                assert!(
+                    over * 1000 <= (width * height) as usize,
+                    "{name} {mode:?}: {over} pixels differ by more than 1"
+                );
+            } else {
+                assert!(most <= 1, "{name} {mode:?}: differs by {most}");
+            }
+        }
+    }
 }
