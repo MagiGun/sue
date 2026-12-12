@@ -281,7 +281,7 @@ fn sue_paint_export_timelapse_previews_the_video_and_takes_its_shape() {
         );
         paint.step(Vec::new());
     }
-    assert!(paint.rect_of("Aspect ratio:").is_some());
+    assert!(paint.rect_of("Aspect ratio").is_some());
     assert!(paint.rect_of("Same as the canvas").is_some());
     // It plays at once: the time moves on.
     let time = |paint: &PaintDriver| {

@@ -523,12 +523,14 @@ fn settings_fits_each_screen_and_how_it_is_held() {
     assert!(upright.width() > 700.0 && upright.height() < 1280.0 * 0.9);
     let side = sheet(&mut runtime, "tablet", 1280.0, 800.0);
     assert!(side.height() > 700.0 && side.width() < 1280.0 * 0.9);
-    // A desktop's keeps a largest size, and fits a small window.
+    // A desktop's keeps a largest size, 880 by 620 by the spec, and fits
+    // a small window with a margin round it.
     let big = sheet(&mut runtime, "desktop", 1920.0, 1080.0);
-    assert_eq!(big.size(), vec2(980.0, 720.0));
+    assert_eq!(big.size(), vec2(880.0, 620.0));
     let small = sheet(&mut runtime, "desktop", 600.0, 420.0);
     let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(600.0, 420.0));
     assert!(window.contains_rect(small), "{small:?}");
+    assert_eq!(small.size(), vec2(600.0 - 48.0, 420.0 - 64.0), "{small:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -78,24 +78,15 @@ impl Shell {
         if !self.window_open {
             return;
         }
-        // The host draws a header (a title and the close button in a row
-        // of its own), a margin under the body and its outline; the body
-        // takes the rest of the sheet.
-        let density = if form == FormFactor::Desktop {
-            Density::Regular
-        } else {
-            Density::Touch
-        };
-        let chrome = theme.space(Space::P8) * 2.0
-            + density.icon_button()
-            + theme.dialog_margin()
-            + theme.hairline().width * 2.0;
-        let body_height = (sheet.height() - chrome).max(0.0);
         let view = self.view(now, dt);
         let mut dialog = Dialog::new(("sue-window", id.as_str()), name, theme)
             .width(sheet.width())
             .scrim_cancels()
             .enter_is_the_bodys();
+        // The host draws a header (a title bar and the margin under it),
+        // a margin under the body and its outline; the body takes the
+        // rest of the sheet, so the window is the sheet's size.
+        let body_height = (sheet.height() - dialog.chrome_height(ctx)).max(0.0);
         if form == FormFactor::Desktop {
             // Moved by its header, sized from its corner, as any window.
             dialog = dialog.resizable();
