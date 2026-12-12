@@ -166,9 +166,20 @@ fn mesh_fragment(seen: Seen) -> SurfaceOut {
         n = -n;
         facing = -facing;
     }
+    // The fine drawing looks for shadow at four points a pixel (a
+    // quarter pixel from its middle each way) and takes their mean; so
+    // does the preview as it is shown (`params[15].z`), which smooths the
+    // speckles where the light grazes the surface.
+    let across = dpdx(seen.world) * 0.25;
+    let down = dpdy(seen.world) * 0.25;
     var sun = 1.0;
     if params[5].w > 0.5 {
-        sun = lit_by_map(seen.world);
+        if params[15].z > 0.5 {
+            sun = 0.25 * (lit_by_map(seen.world - across - down) + lit_by_map(seen.world + across - down)
+                + lit_by_map(seen.world - across + down) + lit_by_map(seen.world + across + down));
+        } else {
+            sun = lit_by_map(seen.world);
+        }
     }
     var lit: f32;
     if params[2].w > 0.5 {

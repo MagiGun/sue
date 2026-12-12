@@ -2816,15 +2816,18 @@ shader draws what the quick drawing draws, as it draws it (the same
 perspective, both light models, self shadows from the 512 cell map,
 fog, own colors, pictures read at each point, relief, guide lines,
 outline and fold lines grown by the exact distance, the floor shadow
-softened from nine points), plus the fine drawing's shading in hollows,
-so letting go changes little: inside a figure the shading differs from
-the fine render by about 1.6 of 255 on average, where the quick drawing
-differs by 17. Left out: the fine drawing's soft edges (four samples a
+softened from nine points), plus what the fine drawing adds: shading in
+hollows, and shadow looked for at four points a pixel and averaged (the
+quick drawing's one point speckles where the light grazes the skin). So
+letting go changes little: inside a figure the shading differs from the
+fine render by 0.7 to 1.6 of 255 on average, with shadows or without,
+where the quick drawing differs by 15 to 17. Left out: the fine drawing's soft edges (four samples a
 pixel), which the outline covers when lines are on. `three::gpu_tests`
 holds it to the quick drawing (alpha in one only at most 0.5 percent of
 either's, the silhouettes' middles within 0.25 px, the shading inside
 within 1 of 255 on average and at most 0.2 percent of pixels off by
-more than 24); `p9_figure_drag_gpu` runs the drag proofs again with the
+more than 24) and the preview as shown to the fine render (within 2.5
+on average, at most 1 percent of pixels off by more than 24); `p9_figure_drag_gpu` runs the drag proofs again with the
 canvas on a headless GPU. Until the GPU has shown the drag once (its
 program is made beside the interface) the quick drawing goes on. A drag
 frame costs the interface about 2.2 ms at 1600 by 1200 and 3 ms at 4000

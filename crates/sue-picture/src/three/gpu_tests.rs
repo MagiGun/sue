@@ -58,6 +58,7 @@ fn gpu_preview(model: &Entity, view: &View3D, size: [u32; 2], hollows: bool) -> 
     .expect("a mesh");
     if !hollows {
         mesh.params[15][0] = 0.0;
+        mesh.params[15][2] = 0.0;
     }
     with_gpu(|canvas| {
         let (key, source) = mesh.program;
@@ -271,6 +272,10 @@ const FAINT: f32 = 4.0;
 /// The mean difference of a channel inside the silhouette between the
 /// preview as shown and the fine drawing that replaces it.
 const RELEASE: f32 = 2.5;
+/// The share of pixels inside the silhouette that letting go changes by
+/// more than 24 in a channel (a line or an edge a pixel apart, a
+/// speckle of shadow where the light grazes).
+const RELEASE_OFF: f32 = 0.01;
 
 fn check(name: &str, model: &Entity, view: &View3D, size: [u32; 2]) {
     let Some((found, release)) = compare(name, model, view, size) else {
@@ -279,6 +284,7 @@ fn check(name: &str, model: &Entity, view: &View3D, size: [u32; 2]) {
     // What letting go changes: the shading inside, as the fine drawing
     // has it (the quick drawing is off by 15 to 18 on average there).
     assert!(release.mean <= RELEASE, "{name}: {release:?}");
+    assert!(release.off <= RELEASE_OFF, "{name}: {release:?}");
     assert!(found.coverage <= COVERAGE, "{name}: {found:?}");
     assert!(found.middle <= MIDDLE, "{name}: {found:?}");
     assert!(found.mean <= MEAN, "{name}: {found:?}");
@@ -311,12 +317,31 @@ fn a_body_on_the_gpu_looks_as_the_quick_drawing() {
         },
         [800, 600],
     );
+    check(
+        "body-self-shadows",
+        &model,
+        &View3D {
+            shadows: true,
+            ..view
+        },
+        [800, 600],
+    );
 }
 
 #[test]
 fn a_hand_on_the_gpu_looks_as_the_quick_drawing() {
     let (model, view) = hand();
     check("hand", &model, &view, [800, 600]);
+    check(
+        "hand-shadows",
+        &model,
+        &View3D {
+            shadows: true,
+            floor: true,
+            ..view
+        },
+        [800, 600],
+    );
 }
 
 #[test]
