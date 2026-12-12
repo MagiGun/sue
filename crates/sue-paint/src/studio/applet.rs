@@ -533,7 +533,13 @@ impl SueApplet for SuePaint {
     }
 
     fn holds_preview(&self) -> bool {
-        self.dragging_3d() || self.quick_shown.is_some() || self.gpu_preview.is_some()
+        self.dragging_3d()
+            || self.quick_shown.is_some()
+            || self.gpu_preview.is_some()
+            || matches!(
+                &self.dialog,
+                Some(crate::dialogs::Dialog::Filter(filter)) if filter.dirty
+            )
     }
 
     fn settle(&mut self, cx: &mut AppletContext<'_>) {

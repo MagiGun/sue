@@ -35,11 +35,21 @@ impl std::fmt::Debug for Thumbs {
 pub(crate) struct FilterDialog {
     pub filter: Filter,
     pub layer: EntityId,
-    pub before: Vec<u8>,
+    /// The layer's pixels when the dialog opened, shared with the
+    /// preview's worker.
+    pub before: std::sync::Arc<Vec<u8>>,
     pub size: [u32; 2],
     pub selection: Option<Selection>,
     pub offset: [i64; 2],
+    /// The settings whose whole preview the layer's pixels hold.
     pub shown: Option<Filter>,
+    /// The layer's pixels are not as they were (a preview, or part of
+    /// one, is in them).
+    pub dirty: bool,
+    /// The settings last asked of the preview's worker.
+    pub asked: Option<Filter>,
+    /// Makes the preview beside the interface, made when first needed.
+    pub previewer: Option<std::sync::Arc<sue_picture::filter_preview::Previewer>>,
     pub preview: bool,
     /// The quick looks' small previews of this layer, made once.
     pub thumbs: Thumbs,
@@ -64,11 +74,14 @@ impl FilterDialog {
         Self {
             filter: filter.upgraded(),
             layer,
-            before: raster.bytes().map(<[u8]>::to_vec).unwrap_or_default(),
+            before: std::sync::Arc::new(raster.bytes().map(<[u8]>::to_vec).unwrap_or_default()),
             size: [raster.width(), raster.height()],
             selection,
             offset,
             shown: None,
+            dirty: false,
+            asked: None,
+            previewer: None,
             preview: true,
             thumbs: Thumbs::default(),
             merged: false,
@@ -90,7 +103,7 @@ impl FilterDialog {
 
     /// The layer's pixels with `filter` applied to the originals.
     fn result(&self, filter: Filter) -> Vec<u8> {
-        let mut pixels = self.before.clone();
+        let mut pixels = self.before.as_ref().clone();
         filter.apply(
             &mut pixels,
             self.size[0],
@@ -111,63 +124,69 @@ impl FilterDialog {
         }
     }
 
-    /// Shows the setting live on the layer when it changed, unless the
-    /// pointer is down on a slow filter; answers the dialog that now
-    /// shows it, if it changed.
-    pub(super) fn show_preview(
-        &self,
-        ctx: &egui::Context,
-        cx: &mut AppletContext<'_>,
-    ) -> Option<Self> {
-        let pointer_down = ctx.input(|input| input.pointer.any_down());
-        let wanted = if self.preview {
-            Some(self.filter)
-        } else {
-            None
-        };
-        let cheap = !matches!(
-            self.filter,
-            Filter::GaussianBlur { .. }
-                | Filter::Sharpen { .. }
-                | Filter::Mosaic { .. }
-                | Filter::LineExtraction { .. }
-                | Filter::MotionBlur { .. }
-                | Filter::RadialBlur { .. }
-                | Filter::ZoomBlur { .. }
-                | Filter::LineWidth { .. }
-                | Filter::Wave { .. }
-                | Filter::Pinch { .. }
-                | Filter::Polar { .. }
-                | Filter::Ripple { .. }
-                | Filter::Twirl { .. }
-                | Filter::ZigZag { .. }
-                | Filter::Crystallize { .. }
-                | Filter::JpegNoise { .. }
-                | Filter::Quick { .. }
-                | Filter::SmartSmooth { .. }
-                | Filter::Fisheye { .. }
-                | Filter::Aberration { .. }
-                | Filter::Glow { .. }
-                | Filter::DropShadow { .. }
-                | Filter::Inflate { .. }
-                | Filter::Retro { .. }
-                | Filter::PerlinNoise { .. }
-                | Filter::Unsharp { .. }
-                | Filter::Dust { .. }
-                | Filter::CurvedSurface { .. }
-                | Filter::Artistic { .. }
-        );
-        if wanted != self.shown && (cheap || !pointer_down) {
-            let pixels = match wanted {
-                Some(filter_now) => self.result(filter_now),
-                None => self.before.clone(),
-            };
-            self.show(cx, &pixels);
-            let mut updated = self.clone();
-            updated.shown = wanted;
-            return Some(updated);
+    /// Writes `pixels` (`rect` of the layer, `[x0, y0, x1, y1]`) into the
+    /// layer in place: only the tiles it touches count as changed.
+    fn show_part(&self, cx: &mut AppletContext<'_>, rect: [u32; 4], pixels: &[u8]) {
+        let width = self.size[0] as usize;
+        let row = (rect[2] - rect[0]) as usize * 4;
+        if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, self.layer)
+            .and_then(|raster| {
+                raster.bytes_mut_in([rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]])
+            })
+            .filter(|bytes| bytes.len() == self.before.len())
+        {
+            for (y, from) in (rect[1] as usize..rect[3] as usize).zip(pixels.chunks_exact(row)) {
+                let at = (y * width + rect[0] as usize) * 4;
+                bytes[at..at + row].copy_from_slice(from);
+            }
         }
-        None
+    }
+
+    /// Shows the setting live on the layer: the preview's worker makes it
+    /// from the pixels from before (the part on screen, `visible` in the
+    /// layer's pixels, first) and the last one it finished is written into
+    /// the layer meanwhile, so the interface never waits for a filter.
+    /// Answers whether a preview is still being made.
+    pub(super) fn show_preview(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        visible: Option<[u32; 4]>,
+    ) -> bool {
+        let wanted = self.preview.then_some(self.filter);
+        let Some(filter) = wanted else {
+            if self.dirty {
+                let before = std::sync::Arc::clone(&self.before);
+                self.show(cx, &before);
+                self.dirty = false;
+            }
+            self.shown = None;
+            self.asked = None;
+            return false;
+        };
+        if self.shown == wanted && self.asked == wanted {
+            return false;
+        }
+        let previewer = self.previewer.get_or_insert_with(|| {
+            std::sync::Arc::new(sue_picture::filter_preview::Previewer::new(
+                sue_picture::filter_preview::Source {
+                    before: std::sync::Arc::clone(&self.before),
+                    size: self.size,
+                    selection: self.selection.clone().map(std::sync::Arc::new),
+                    offset: self.offset,
+                },
+            ))
+        });
+        let previewer = std::sync::Arc::clone(previewer);
+        if self.asked != wanted {
+            previewer.want(filter, visible);
+            self.asked = wanted;
+        }
+        if let Some(done) = previewer.take() {
+            self.show_part(cx, done.rect, &done.pixels);
+            self.dirty = true;
+            self.shown = (done.whole && done.filter == filter).then_some(filter);
+        }
+        previewer.busy() || self.shown != wanted
     }
 }
 
@@ -1692,10 +1711,46 @@ fn quick_gallery(ui: &mut Ui, dialog: &mut FilterDialog, theme: &Theme) {
 }
 
 impl SuePaint {
+    /// The part of the picture the canvas shows, in the pixels of a layer
+    /// whose top left sits at `offset` (a pixel to spare each way).
+    pub(super) fn visible_in_layer(
+        &self,
+        arena: &sue_core::Arena,
+        offset: [i64; 2],
+    ) -> Option<[u32; 4]> {
+        let doc = self.doc()?;
+        let size = sue_model::picture::size(arena.get_by_id(doc.picture).ok()?)?;
+        let viewport = self.viewport;
+        if viewport.width() < 1.0 || viewport.height() < 1.0 {
+            return None;
+        }
+        let corners = [
+            viewport.left_top(),
+            viewport.right_top(),
+            viewport.right_bottom(),
+            viewport.left_bottom(),
+        ]
+        .map(|corner| doc.view.to_picture(viewport, size, corner));
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for corner in corners {
+            x0 = x0.min(corner.x);
+            y0 = y0.min(corner.y);
+            x1 = x1.max(corner.x);
+            y1 = y1.max(corner.y);
+        }
+        let place = |value: f32, offset: i64| (value as i64 - offset).max(0) as u32;
+        Some([
+            place(x0 - 1.0, offset[0]),
+            place(y0 - 1.0, offset[1]),
+            place(x1 + 2.0, offset[0]),
+            place(y1 + 2.0, offset[1]),
+        ])
+    }
+
     /// Cancel on a filter: the layer as it was, and a layer merged for it
     /// taken away.
     pub(super) fn filter_cancel(&mut self, cx: &mut AppletContext<'_>, filter: &FilterDialog) {
-        if filter.shown.is_some() {
+        if filter.dirty {
             filter.show(cx, &filter.before);
         }
         if filter.merged {

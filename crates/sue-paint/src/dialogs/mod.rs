@@ -672,12 +672,12 @@ impl SuePaint {
         if let Dialog::Correction(layer, filter, ..) = &dialog {
             Self::show_correction(cx, *layer, filter);
         }
-        if let Dialog::Filter(filter) = &dialog
-            && let Some(updated) = filter.show_preview(ctx, cx)
-        {
-            self.dialog = Some(Dialog::Filter(updated));
-            ctx.request_repaint();
-            return;
+        let mut dialog = dialog;
+        if let Dialog::Filter(filter) = &mut dialog {
+            let visible = self.visible_in_layer(&cx.world.arena, filter.offset);
+            if filter.show_preview(cx, visible) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(15));
+            }
         }
         self.dialog = Some(dialog);
     }
