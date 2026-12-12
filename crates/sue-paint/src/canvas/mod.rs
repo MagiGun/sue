@@ -345,10 +345,13 @@ impl SuePaint {
     }
 }
 
-/// How tall the tab strip and the status strip are: a compact strip on
-/// the desktop, a finger's on a touch screen.
+/// How tall the tab strip and the status strip are: the canvas tab
+/// strip's height on the desktop, a finger's on a touch screen.
 fn chrome_height(ui: &Ui) -> f32 {
-    density(ui).tab_strip()
+    match density(ui) {
+        Density::Touch => Density::Touch.tab_strip(),
+        _ => sue_wm::ui::CANVAS_TAB_STRIP_HEIGHT,
+    }
 }
 
 /// The density of the canvas chrome: compact as the palettes around it,

@@ -118,7 +118,13 @@ impl SuePaint {
         );
         let mut inner = crate::panels::child(ui, room, "canvas-tabs");
         let label = tr!("open-canvases");
-        let output = density.scope(&mut inner, |ui| {
+        // The canvas tabs are the Regular strip (28 high); a touch
+        // screen keeps its own.
+        let tabs_density = match density {
+            sue_wm::ui::Density::Touch => density,
+            _ => sue_wm::ui::Density::Regular,
+        };
+        let output = tabs_density.scope(&mut inner, |ui| {
             tab_strip("sue-paint-canvas-tabs", &tabs, chosen)
                 .reorder(true)
                 .tear(true)

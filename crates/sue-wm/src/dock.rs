@@ -2116,7 +2116,7 @@ impl<P: DockPanel> DockLayout<P> {
     /// row's top edge.
     pub fn splitters(&mut self, ui: &mut Ui, laid: &Laid<P>, theme: &Theme) {
         let pointer = ui.input(|input| input.pointer.interact_pos());
-        let lit = Stroke::new(2.0, theme.border_active);
+        let lit = Stroke::new(crate::ui::hairline_width(), theme.border_active);
         for (side, column, rect) in &laid.edges {
             let response = ui.interact(
                 *rect,

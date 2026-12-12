@@ -52,8 +52,8 @@ impl SuePaint {
         let gap = theme.space(Space::P4);
         let side = density.icon_button().min(strip.height());
         let height = density.control_height().min(strip.height());
-        let field = side * 2.5;
-        let reach = side * 2.5;
+        let field = density.number_box();
+        let reach = density.number_box();
         let mut inner = crate::panels::child(ui, strip, "status-strip");
         let mut x = strip.left() + theme.space(Space::P8);
         let mut next = |width: f32, tall: f32| {
@@ -92,7 +92,7 @@ impl SuePaint {
                     run = Some(command);
                 }
             }
-            let _ = next(0.0, height);
+            let _ = next(theme.space(Space::P8), height);
             let mut turned = number_field("sue-paint-status-turn", &mut rotation)
                 .range(-180.0..=180.0)
                 .decimals(1)
