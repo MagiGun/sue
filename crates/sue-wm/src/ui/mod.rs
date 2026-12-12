@@ -22,6 +22,8 @@
 //! - [`list`]: list rows, tree rows, the empty state, dividers and
 //!   headings.
 //! - [`progress`]: the progress bar, the spinner and the skeleton.
+//! - [`property`]: the property grid, the one row layout of a
+//!   palette's settings.
 //! - [`scroll`]: the scroll view, with thin bars over its content and
 //!   edges that fade where there is more.
 //! - [`mod@splitter`]: the line between two panes.
@@ -45,6 +47,7 @@ pub mod input;
 pub mod list;
 pub mod menu;
 pub mod progress;
+pub mod property;
 pub mod scroll;
 pub mod slider;
 pub mod splitter;
@@ -81,6 +84,9 @@ pub use list::{
 pub use menu::{MenuEvent, MenuRequest, MenuState, context_menu, popover};
 pub use progress::{
     ProgressBar, Skeleton, Spinner, paint_skeleton, progress_bar, skeleton, spinner,
+};
+pub use property::{
+    PROPERTY_LABEL_WIDTH, PropertyGrid, PropertyRow, property_grid, property_label,
 };
 pub use scroll::ScrollView;
 pub use slider::{
