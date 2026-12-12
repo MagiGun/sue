@@ -848,7 +848,8 @@ impl Shell {
     }
 
     fn undo(&mut self, io: &mut ShellIo<'_>, redo: bool) {
-        match crate::applet::step_history(io.typing, io.history, io.world, redo) {
+        let outcome = crate::applet::step_history(io.typing, io.history, io.world, redo);
+        match outcome {
             Ok(true) => {}
             Ok(false) => self.notify(
                 if redo {

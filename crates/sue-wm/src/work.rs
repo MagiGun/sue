@@ -827,22 +827,22 @@ impl WorkList {
         page: Option<AppletId>,
         now: u64,
     ) -> std::io::Result<()> {
-        let Some(autosave) = self.next_keep(project, name, page, now) else {
+        let Some(slot) = self.next_keep(project, name, page, now) else {
             return Ok(());
         };
-        if let Some(dir) = autosave.file.parent() {
-            sue_platform::fs::create_dir_all(dir)?;
+        if let Some(folder) = slot.file.parent() {
+            sue_platform::fs::create_dir_all(folder)?;
         }
-        sue_platform::write_atomic(&autosave.file, bytes)?;
-        match sue_platform::fs::remove_file(autosave.journal()) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+        sue_platform::write_atomic(&slot.file, bytes)?;
+        // Any journal left there describes older bytes; none at all is fine.
+        if let Err(error) = sue_platform::fs::remove_file(slot.journal())
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error);
         }
-        sue_platform::write_atomic(
-            &autosave.file.with_extension("txt"),
-            autosave.note().as_bytes(),
-        )?;
-        self.kept(autosave);
+        let note_file = slot.file.with_extension("txt");
+        sue_platform::write_atomic(&note_file, slot.note().as_bytes())?;
+        self.kept(slot);
         Ok(())
     }
 
