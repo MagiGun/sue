@@ -153,6 +153,27 @@ pub(super) fn laid(
         }
         return None;
     }
+    let mut source = unblended(layer, x, y, group);
+    source[3] *= layer.effects.laid_opacity(layer.style.opacity);
+    if layer.style.clip {
+        source[3] *= state.base_alpha;
+    } else {
+        state.base_alpha = source[3];
+    }
+    Some(source)
+}
+
+/// What [`laid`] lays of a shown `layer` at `(x, y)` before its opacity
+/// and clipping: its straight color with every mask and effect applied.
+/// It reads nothing under the layer, so the GPU can have it baked (see
+/// `gpu.rs`).
+#[inline]
+pub(super) fn unblended(
+    layer: &Layer<'_>,
+    x: u32,
+    y: u32,
+    group: impl FnOnce(&[Layer<'_>]) -> [f32; 4],
+) -> [f32; 4] {
     let mut source = match &layer.source {
         Source::Group(members) => group(members),
         _ => layer.sample(x, y),
@@ -195,13 +216,7 @@ pub(super) fn laid(
         }
         source[3] = alpha;
     }
-    source[3] *= layer.effects.laid_opacity(layer.style.opacity);
-    if layer.style.clip {
-        source[3] *= state.base_alpha;
-    } else {
-        state.base_alpha = source[3];
-    }
-    Some(source)
+    source
 }
 
 /// A layer a tile composites, by its place among `layers`, and for a

@@ -26,7 +26,7 @@ struct TestGpu {
 static GPU: OnceLock<Mutex<Option<TestGpu>>> = OnceLock::new();
 
 /// Runs `work` on the GPU, or says there is none and gives `None`.
-fn with_gpu<R>(work: impl FnOnce(&mut GpuCanvas, &mut GpuCompositor) -> R) -> Option<R> {
+pub(super) fn with_gpu<R>(work: impl FnOnce(&mut GpuCanvas, &mut GpuCompositor) -> R) -> Option<R> {
     let gpu = GPU.get_or_init(|| {
         Mutex::new(match GpuContext::headless_for_tests() {
             Ok(gpu) => {
@@ -58,7 +58,7 @@ fn with_gpu<R>(work: impl FnOnce(&mut GpuCanvas, &mut GpuCompositor) -> R) -> Op
 
 /// Runs `work` on a canvas of its own on the test GPU (for what changes
 /// the canvas's settings).
-fn with_own_canvas<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Option<R> {
+pub(super) fn with_own_canvas<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Option<R> {
     with_gpu(|_, _| ())?;
     let gpu = GPU.get()?;
     let gpu = gpu
@@ -69,7 +69,7 @@ fn with_own_canvas<R>(work: impl FnOnce(&mut GpuCanvas) -> R) -> Option<R> {
 }
 
 /// `rect` of `picture` composited on the GPU, straight RGBA8.
-fn gpu_render(
+pub(super) fn gpu_render(
     arena: &Arena,
     picture: EntityId,
     rect: [u32; 4],
@@ -82,7 +82,7 @@ fn gpu_render(
 
 /// The largest difference of a channel between `a` and `b`, and how
 /// many pixels differ by more than 1.
-fn differences(a: &[u8], b: &[u8]) -> (u8, usize) {
+pub(super) fn differences(a: &[u8], b: &[u8]) -> (u8, usize) {
     let mut most = 0;
     let mut over = 0;
     for (p, q) in a.chunks(4).zip(b.chunks(4)) {
@@ -115,7 +115,11 @@ pub(super) fn agrees(arena: &Arena, picture: EntityId, rect: [u32; 4]) {
     );
 }
 
-fn picture(width: u32, height: u32, paper: Option<Color>) -> (Arena, EntityId, UndoStack<Arena>) {
+pub(super) fn picture(
+    width: u32,
+    height: u32,
+    paper: Option<Color>,
+) -> (Arena, EntityId, UndoStack<Arena>) {
     let mut arena = Arena::new();
     let mut history = UndoStack::new();
     let (edit, picture) = doc::create(&NewPicture {
@@ -166,7 +170,7 @@ fn byte(h: u32) -> u8 {
 }
 
 /// A layer of noise over the whole picture, or only where `inside` says.
-fn noise(
+pub(super) fn noise(
     arena: &mut Arena,
     history: &mut UndoStack<Arena>,
     picture: EntityId,
@@ -195,7 +199,7 @@ fn noise(
     id
 }
 
-fn set(
+pub(super) fn set(
     arena: &mut Arena,
     history: &mut UndoStack<Arena>,
     id: EntityId,
@@ -217,7 +221,7 @@ const THRESHOLD_CEILING_PER_MILLE: usize = 1;
 
 /// Compares the GPU with the CPU on `rect` for `mode`; prints what it
 /// found.
-fn compare(
+pub(super) fn compare(
     what: &str,
     mode: BlendMode,
     arena: &Arena,
@@ -437,17 +441,16 @@ fn only_the_tiles_that_changed_go_up_again() {
 #[test]
 fn what_the_gpu_does_not_draw_is_left_to_the_cpu() {
     let (mut arena, picture, mut history) = picture(64, 64, None);
-    let gradient = doc::Gradient::two(
-        [[0.0, 0.0], [64.0, 0.0]],
-        [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
-        false,
-    );
-    let (edit, _) = doc::new_gradient_layer(&arena, picture, None, "Gradient", gradient);
+    noise(&mut arena, &mut history, picture, 10, |_, _| true);
+    let (edit, _) = doc::new_correction(&arena, picture, None, "Binarize", "binarize:0.5");
     history.apply(&mut arena, edit).unwrap();
     let Some(result) = gpu_render(&arena, picture, [0, 0, 64, 64]) else {
         return;
     };
-    assert_eq!(result, Err(GpuRenderError::Unsupported("gradient layers")));
+    assert_eq!(
+        result,
+        Err(GpuRenderError::Unsupported("corrections that mix channels"))
+    );
 }
 
 #[test]
@@ -509,7 +512,7 @@ fn wavy(size: [u32; 2]) -> Vec<sue_brush::input::Sample> {
 
 /// The picture as the CPU compositor shows it (over the checkerboard),
 /// with `live` on its layer.
-fn cpu_shown(
+pub(super) fn cpu_shown(
     arena: &Arena,
     picture: EntityId,
     live: Option<std::sync::Arc<dyn super::LiveStroke>>,
@@ -521,7 +524,7 @@ fn cpu_shown(
 }
 
 /// The GPU's screen image of `picture` with `live`, through `shown`.
-fn gpu_shown(
+pub(super) fn gpu_shown(
     canvas: &mut GpuCanvas,
     shown: &mut GpuCompositor,
     arena: &Arena,
@@ -541,6 +544,16 @@ fn gpu_shown(
 /// and compares the GPU's screen image with the CPU's while the pen is
 /// down, after the lift, and after an undo and a redo of the stroke.
 fn live_case(id: &str, size: f32, keep_alpha: bool) {
+    live_case_with(id, size, keep_alpha, |_, _, _| {});
+}
+
+/// [`live_case`] with `dress` done to the painted layer first.
+pub(super) fn live_case_with(
+    id: &str,
+    size: f32,
+    keep_alpha: bool,
+    dress: impl Fn(&mut Arena, &mut UndoStack<Arena>, EntityId),
+) {
     use sue_brush::worker::{Canvas, Stroke};
     let picture_size = [300, 260];
     let (mut arena, picture, mut history) = picture(
@@ -556,6 +569,7 @@ fn live_case(id: &str, size: f32, keep_alpha: bool) {
     set(&mut arena, &mut history, layer, picture::Y, -13_i64);
     let (edit, _) = doc::new_mask(&arena, layer, |x, _| if x < 200 { 1.0 } else { 0.4 }).unwrap();
     history.apply(&mut arena, edit).unwrap();
+    dress(&mut arena, &mut history, layer);
     let clipped = noise(&mut arena, &mut history, picture, 13, |_, y| y % 50 < 25);
     set(&mut arena, &mut history, clipped, picture::CLIP, true);
     set(&mut arena, &mut history, clipped, picture::OPACITY, 0.5);
