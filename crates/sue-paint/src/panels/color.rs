@@ -9,7 +9,8 @@ use sue_wm::ui::{self, Density, Radius, Space};
 use crate::color::{self, Hsv};
 use crate::colorsets::SliderMode;
 use crate::dialogs::{cmyk_of, rgb_of_cmyk};
-use crate::panels::child;
+use crate::dock::Palette;
+use crate::panels::{child, tearable};
 use crate::studio::SuePaint;
 
 /// The label column of the color palettes' rows: room for a letter or
@@ -63,27 +64,12 @@ fn slider_row(
 
 impl SuePaint {
     pub(crate) fn color_panel(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
-        use crate::dock::Palette;
+        // The wheel is this palette's own; the rest can be torn off.
         let tabs = [
-            (tr!("color-wheel"), Palette::Color.symbol(), true, None),
-            (
-                tr!("color-slider"),
-                Palette::ColorSlider.symbol(),
-                true,
-                Some(Palette::ColorSlider),
-            ),
-            (
-                tr!("intermediate-color"),
-                Palette::Intermediate.symbol(),
-                true,
-                Some(Palette::Intermediate),
-            ),
-            (
-                tr!("approximate-color"),
-                Palette::Approximate.symbol(),
-                true,
-                Some(Palette::Approximate),
-            ),
+            (Palette::Color.title(), Palette::Color.symbol(), true, None),
+            tearable(Palette::ColorSlider),
+            tearable(Palette::Intermediate),
+            tearable(Palette::Approximate),
         ];
         let (body, tab) = self.torn_header(ui, rect, &tabs, self.color_tab, theme);
         self.color_tab = tab;

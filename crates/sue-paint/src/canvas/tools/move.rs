@@ -101,25 +101,24 @@ impl SuePaint {
         }
         // The layers picked with the one that moves go with it, each
         // keeping its place beside the others, as one step.
-        let picked = self.picked_layers(&cx.world.arena);
-        let group = if picked.len() > 1 && picked.contains(&target) {
-            picked
-        } else {
-            vec![target]
-        };
-        let mut wanted = Vec::new();
-        for id in group {
-            let ids = if doc::is_folder(&cx.world.arena, id) {
-                doc::members(&cx.world.arena, picture, id)
-            } else {
-                vec![id]
-            };
-            for id in ids {
-                if !wanted.contains(&id) {
-                    wanted.push(id);
-                }
-            }
+        let arena = &cx.world.arena;
+        let mut group = self.picked_layers(arena);
+        if group.len() < 2 || !group.contains(&target) {
+            group = vec![target];
         }
+        // Folders stand for their members; each layer moves once.
+        let mut seen = std::collections::HashSet::new();
+        let wanted: Vec<EntityId> = group
+            .into_iter()
+            .flat_map(|layer| {
+                if doc::is_folder(arena, layer) {
+                    doc::members(arena, picture, layer)
+                } else {
+                    vec![layer]
+                }
+            })
+            .filter(|layer| seen.insert(*layer))
+            .collect();
         self.start_layer_move(picture, &wanted, p, cx);
     }
 
