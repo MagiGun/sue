@@ -244,9 +244,12 @@ impl SuePaint {
         // The body sits in a scroll area that scrolls both ways, so what it
         // has left is unbounded: the dialog's visible part is what counts.
         let visible = ui.clip_rect();
-        // Room at the right for the scroll bar, which may show.
+        // Room at the right for the scroll bar, which may show. Never
+        // wider than the dialog's own width less its margins (16 a side):
+        // a wider body widened the window past its title's line.
+        let inside = size.x - theme.space(Space::P16) * 2.0 - theme.space(Space::P12);
         let width = (visible.right() - ui.cursor().min.x - theme.space(Space::P12))
-            .min(size.x)
+            .min(inside)
             .max(0.0);
         ui.set_max_width(width);
         if dialog.target == BarTarget::QuickAccess {

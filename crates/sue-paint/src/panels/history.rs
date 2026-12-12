@@ -71,6 +71,8 @@ impl SuePaint {
             .collect();
         let mut go = None;
         let mut inner = child(ui, body, "layer-history");
+        // Rows touch: one row height apart, as every palette list.
+        inner.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
         let height = ListRow::height(theme, Density::of(&inner), false);
         let undone_note = tr!("history-undone");
         sue_wm::ui::ScrollView::vertical("sue-paint-history")

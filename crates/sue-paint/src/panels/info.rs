@@ -4,8 +4,8 @@
 //! menu chooses what shows and the unit (gap WS-22 of the 0.0.8 plan);
 //! the choices are kept in Sue Paint's data folder.
 
-use egui::{Align2, Pos2, Rect, Sense, Ui, pos2};
-use sue_wm::ui::{Space, TextRole};
+use egui::{Align2, Pos2, Rect, Sense, Ui, pos2, vec2};
+use sue_wm::ui::{Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
 use crate::studio::SuePaint;
@@ -283,14 +283,32 @@ impl SuePaint {
                 .flatten()
         });
         let lines = self.info_lines(cx, self.pointer, pressed);
-        let font = theme.text_font(TextRole::Caption);
+        let font = theme.text_font(TextRole::Body);
         let pad = theme.space(Space::P8);
-        let step = theme.text_size(TextRole::Caption) + theme.space(Space::P8);
-        for (row, line) in lines.iter().enumerate() {
+        let density = Density::of(ui);
+        let grid = sue_wm::ui::property_grid();
+        let area = body.shrink(pad);
+        // A row each, on the palettes' grid: what it is in the label
+        // column, the value after it (a line is "Label  value").
+        for (index, line) in lines.iter().enumerate() {
+            let top = area.top() + index as f32 * (density.row() + density.gap());
+            let rect =
+                Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), density.row()));
+            let row = grid.cells(rect, density);
+            let (label, value) = match line.split_once("  ") {
+                Some((label, value)) => (label, value),
+                None => ("", line.as_str()),
+            };
+            let at = if label.is_empty() {
+                row.rect
+            } else {
+                row.field()
+            };
+            sue_wm::ui::property_label(ui, theme, row.label, label);
             painter.text(
-                pos2(body.left() + pad, body.top() + pad + row as f32 * step),
-                Align2::LEFT_TOP,
-                line,
+                pos2(at.left(), at.center().y),
+                Align2::LEFT_CENTER,
+                value,
                 font.clone(),
                 theme.text,
             );
