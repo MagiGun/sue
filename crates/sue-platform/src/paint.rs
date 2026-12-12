@@ -87,7 +87,7 @@ const STORED_AS_SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// Mip levels for an image of `size`, the full size counted as one: the
 /// longer side's highest set bit, plus one. A degenerate size gets one.
-fn mip_levels(size: [u32; 2]) -> u32 {
+fn level_count(size: [u32; 2]) -> u32 {
     let longer = size[0].max(size[1]).max(1);
     longer.ilog2() + 1
 }
@@ -134,7 +134,7 @@ fn halve(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
 /// Fills the smaller mip levels of image textures on the GPU: one render
 /// pass per level, each reading the level just above.
 struct MipMaker {
-    pipeline: wgpu::RenderPipeline,
+    halve: wgpu::RenderPipeline,
     inputs: wgpu::BindGroupLayout,
     /// What both ends of a pass are viewed as: [`STORED_AS_SRGB`] where the
     /// device can reinterpret a texture (means of light), [`STORED`] where
@@ -191,19 +191,19 @@ impl MipMaker {
             blend: None,
             write_mask: ColorWrites::ALL,
         };
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        let halve = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("sue-halve"),
             layout: Some(&layout),
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("cover"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[],
             },
             fragment: Some(FragmentState {
                 module: &shader,
                 entry_point: Some("halve"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(output)],
             }),
             primitive: Default::default(),
@@ -213,7 +213,7 @@ impl MipMaker {
             cache: None,
         });
         Self {
-            pipeline,
+            halve,
             inputs,
             pass_format,
         }
@@ -244,14 +244,16 @@ impl MipMaker {
     /// Prepares the reductions of `texture`, top level first. Empty for a
     /// texture with a single level.
     fn steps(&self, device: &wgpu::Device, texture: &wgpu::Texture) -> Vec<MipStep> {
-        let level_view = |level: u32| {
-            texture.create_view(&wgpu::TextureViewDescriptor {
-                label: Some("sue-halve-level"),
-                format: Some(self.pass_format),
-                base_mip_level: level,
-                mip_level_count: Some(1),
-                ..Default::default()
-            })
+        let one_level = wgpu::TextureViewDescriptor {
+            label: Some("sue-halve-level"),
+            format: Some(self.pass_format),
+            mip_level_count: Some(1),
+            ..wgpu::TextureViewDescriptor::default()
+        };
+        let level_view = |mip: u32| {
+            let mut descriptor = one_level.clone();
+            descriptor.base_mip_level = mip;
+            texture.create_view(&descriptor)
         };
         let mut above = level_view(0);
         let mut steps = Vec::new();
@@ -300,7 +302,7 @@ impl MipMaker {
                 color_attachments: &[Some(target)],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(&self.halve);
             pass.set_bind_group(0, Some(&step.read), &[]);
             pass.draw(0..3, 0..1);
         }
@@ -718,7 +720,7 @@ impl TextureUpload for EguiPainter {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sue-image"),
                 size: extent,
-                mip_level_count: mip_levels(upload_size),
+                mip_level_count: level_count(upload_size),
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 // As egui's own textures: egui's shader takes what it samples
@@ -730,7 +732,7 @@ impl TextureUpload for EguiPainter {
                 view_formats: self.mips.view_formats(),
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let id = self.renderer.register_native_texture_with_sampler_options(
+            let texture_id = self.renderer.register_native_texture_with_sampler_options(
                 &self.device,
                 &view,
                 image_sampler(nearest),
@@ -744,7 +746,7 @@ impl TextureUpload for EguiPainter {
                     nearest,
                     texture,
                     mips,
-                    id,
+                    id: texture_id,
                     used: true,
                     idle_since: None,
                 },
@@ -883,7 +885,7 @@ mod tests {
             ([1200, 1600], 11),
         ];
         for (size, want) in cases {
-            assert_eq!(mip_levels(size), want, "{size:?}");
+            assert_eq!(level_count(size), want, "{size:?}");
         }
     }
 
