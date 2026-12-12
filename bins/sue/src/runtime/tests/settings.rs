@@ -137,9 +137,11 @@ fn preferences_open_sue_paints_page_of_settings() {
     let mut paint = PaintDriver::new("settings-preferences");
     paint.command("file.preferences");
     paint.settle(8);
-    for title in ["Sue Paint", "NEW CANVAS", "Resolution"] {
+    for title in ["Sue Paint", "LAYOUT", "SAVING", "Save format"] {
         assert!(paint.shows(title), "{title}: {:?}", paint.texts);
     }
+    // The New dialog remembers the last canvas: no size settings.
+    assert!(!paint.shows("NEW CANVAS"), "{:?}", paint.texts);
     // The rows of Sue's shared controls are taller: the next group waits
     // a little further down.
     paint.scroll_settings(300.0);

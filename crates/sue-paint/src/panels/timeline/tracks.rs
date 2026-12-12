@@ -374,7 +374,7 @@ impl SuePaint {
             let label = crate::commands::registry()
                 .label(command)
                 .unwrap_or_else(|| command.to_owned());
-            MenuItem::action(label, command).key(super::command_keys(&cx.world.rice, command))
+            MenuItem::action(label, command).key(self.command_keys(command, &cx.world.rice))
         };
         let arena = &cx.world.arena;
         let mut items = Vec::new();
@@ -521,8 +521,10 @@ impl SuePaint {
                     .font(theme.text_font(TextRole::Caption))
                     .color(theme.text_muted()),
             );
-            let name = self.button_name(cx, "anim.timeline.new");
+            let name = Self::button_name("anim.timeline.new");
+            let keys = self.command_keys("anim.timeline.new", &cx.world.rice);
             if wm_ui::button("timeline-make", &name)
+                .shortcut(&keys)
                 .icon(icon("timeline-new"))
                 .show(&mut child, theme)
                 .clicked()

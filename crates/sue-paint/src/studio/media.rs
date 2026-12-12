@@ -71,7 +71,10 @@ impl SuePaint {
             Err(error) => {
                 // Stop trying this picture until it changes again.
                 self.timelapse.insert(picture, (version, version, next));
-                cx.fail(tr!("cannot-record-the-timelapse", error = error));
+                cx.fail(tr!(
+                    "cannot-record-the-timelapse",
+                    error = crate::why(&error)
+                ));
             }
         }
     }
@@ -118,7 +121,7 @@ impl SuePaint {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => cx.fail(tr!(
                     "cannot-delete-the-timelapse",
-                    error = error.to_string()
+                    error = crate::why(&error)
                 )),
             }
         }
@@ -396,7 +399,7 @@ impl SuePaint {
         });
         match write_atomic(path, text.as_bytes()) {
             Ok(()) => cx.saved(path, tr!("vector-lines-count", count = count)),
-            Err(error) => cx.fail(tr!("cannot-export", error = error.to_string())),
+            Err(error) => cx.fail(tr!("cannot-export", error = crate::why(&error))),
         }
     }
 
@@ -473,7 +476,11 @@ impl SuePaint {
                 )
                 .map_err(|error| cannot(&error.to_string()))?;
                 let bytes = sue_io::encode_as(&tile, &extension, 92, 7).map_err(|error| {
-                    tr!("cannot-export-piece", written = index + 1, error = error)
+                    tr!(
+                        "cannot-export-piece",
+                        written = index + 1,
+                        error = crate::why(&error)
+                    )
                 })?;
                 staged.write(target, &bytes)?;
                 top += rows;
@@ -591,7 +598,7 @@ impl SuePaint {
                     let name = target
                         .file_name()
                         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-                    tr!("cannot-export-2", name = name, error = error)
+                    tr!("cannot-export-2", name = name, error = crate::why(&error))
                 })?;
                 staged.write(target, &bytes)?;
             }
@@ -633,7 +640,11 @@ impl SuePaint {
                 let (edit, _) = crate::anim::add_audio(picture, &sequence, &name, audio.pcm, frame);
                 Self::apply(cx, edit);
             }
-            Err(error) => cx.fail(tr!("cannot-import", name = name, error = error)),
+            Err(error) => cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            )),
         }
     }
 }

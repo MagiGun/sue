@@ -92,26 +92,16 @@ impl SuePaint {
         }
     }
 
-    /// A New dialog filled from the rice.
-    pub(crate) fn new_dialog(cx: &AppletContext<'_>) -> NewDialog {
-        let rice = cx.rice();
-        let mut spec = NewPicture::default();
-        if let Some(width) = rice
-            .get_i64("sue_paint.width")
-            .and_then(|v| u32::try_from(v).ok())
-        {
-            spec.width = width;
+    /// A New dialog set to the last canvas made (its kind, size,
+    /// resolution and the rest), so `Ctrl+N` then `Enter` makes it again;
+    /// Clip Studio Paint's Illustration the first time.
+    pub(crate) fn new_dialog(&self) -> NewDialog {
+        let mut dialog = NewDialog::new(&NewPicture::default());
+        if let Some(last) = &self.last_canvas {
+            dialog.apply_preset(&last.preset());
+            dialog.preset = None;
         }
-        if let Some(height) = rice
-            .get_i64("sue_paint.height")
-            .and_then(|v| u32::try_from(v).ok())
-        {
-            spec.height = height;
-        }
-        if let Some(dpi) = rice.get_i64("sue_paint.dpi") {
-            spec.dpi = dpi as f64;
-        }
-        NewDialog::new(&spec)
+        dialog
     }
 
     /// Records what an unfinished gesture or slider already changed in
@@ -145,7 +135,7 @@ impl SuePaint {
                 .ok()
                 .and_then(|entity| entity.property(&live.key).cloned())
                 .map_or_else(
-                    || tr!("set-2", key = live.key),
+                    || tr!("set-2", key = sue_core::txn::readable_key(&live.key)),
                     |value| doc::label(&live.key, &value),
                 );
             let step = match live.old {
@@ -181,6 +171,15 @@ impl SuePaint {
         if crate::menus::set_label(&mut self.menus, "window.hide_all", &hide_all) {
             self.bound.invalidate();
         }
+        // Undo and Redo name the step they would take: "Undo G-pen".
+        for command in ["edit.undo", "edit.redo"] {
+            let label = crate::commands::edit::history_label(command, cx.history)
+                .or_else(|| crate::commands::registry().label(command))
+                .unwrap_or_default();
+            if crate::menus::set_label(&mut self.menus, command, &label) {
+                self.bound.invalidate();
+            }
+        }
         self.bound
             .refresh(&mut self.menus, cx.rice(), KEYS_SECTION, shortcut_table());
     }
@@ -214,13 +213,10 @@ impl SuePaint {
             .and_then(|text| text.parse().ok())
             .unwrap_or_default();
         let present = cx.view.page.as_ref().map(AppletId::as_str) == Some(ID);
-        let reveal = cx.view.reveal.clamp(0.0, 1.0);
-        self.hide = 1.0 - reveal;
-        // The view's ground and picture turn opaque within the first third
-        // of the way in.
-        let cover = (reveal / 0.35).clamp(0.0, 1.0);
-        self.cover = cover * cover * (3.0 - 2.0 * cover);
-        self.ready = present && reveal >= 0.999;
+        // The page is shown or not (the shell does not slide it in).
+        let shown = cx.view.reveal >= 0.5;
+        (self.hide, self.cover) = if shown { (0.0, 1.0) } else { (1.0, 0.0) };
+        self.ready = present && shown;
         self.present = present;
         if present {
             self.shown = true;

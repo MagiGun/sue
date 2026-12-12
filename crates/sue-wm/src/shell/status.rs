@@ -63,6 +63,13 @@ impl Shell {
                 }
                 continue;
             }
+            if let Some(at) = self.next_steps.iter().position(|(shown, _)| *shown == id) {
+                let (_, then) = self.next_steps.remove(at);
+                if matches!(event, ToastEvent::Action(_)) {
+                    io.requests.push(then);
+                }
+                continue;
+            }
             let Some(at) = self.revealed.iter().position(|(shown, _)| *shown == id) else {
                 continue;
             };
@@ -77,6 +84,7 @@ impl Shell {
         // Notices taken away without a word (all at once) leave no file.
         let toasts = &self.toasts;
         self.revealed.retain(|(id, _)| toasts.get(*id).is_some());
+        self.next_steps.retain(|(id, _)| toasts.get(*id).is_some());
     }
 
     /// Keeps a notice for every noticed transfer that runs: put up when

@@ -360,7 +360,7 @@ impl SuePaint {
         );
         match bytes {
             Ok(bytes) => {
-                if self.write_export(cx, path, &bytes) {
+                if self.write_export(cx, path, &bytes, true) {
                     self.saved_now(cx, picture);
                     cx.request(ShellRequest::Remember {
                         path: path.to_path_buf(),
@@ -368,7 +368,14 @@ impl SuePaint {
                     });
                 }
             }
-            Err(error) => cx.fail(tr!("cannot-save-as", extension = ext, error = error)),
+            Err(error) => super::files::fail_save(
+                cx,
+                &tr!(
+                    "cannot-save-as",
+                    extension = ext,
+                    error = crate::why(&error)
+                ),
+            ),
         }
     }
 

@@ -153,7 +153,7 @@ pub(super) fn modifiers_ui(ui: &mut Ui, dialog: &mut ModifiersDialog, theme: &Th
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let reset = sue_wm::ui::button("sue-paint-modifiers-reset", &tr!("modifiers-reset"))
-            .enabled(map.changed(scope) || (scope.is_none() && map.legacy() != Default::default()))
+            .enabled(map.changed(scope))
             .show(ui, theme)
             .on_hover_text(match scope {
                 Some(tool) => tr!("modifiers-reset-tool-tip", tool = tool.label()),

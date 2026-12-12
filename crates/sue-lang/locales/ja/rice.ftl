@@ -142,12 +142,6 @@ packages-require_signatures = 署名を必須にする
 
 ## [sue_paint]
 
-sue_paint-width = 幅
-    .description = 新しいイラストの幅 (px)
-sue_paint-height = 高さ
-    .description = 新しいイラストの高さ (px)
-sue_paint-dpi = 解像度
-    .description = 新しいイラストの解像度 (dpi)
 
 ## [sue_paint_colors]
 
@@ -236,19 +230,6 @@ sue_paint-selection_layer_opacity = 選択範囲レイヤーの不透明度
     .description = 新規選択範囲レイヤーの不透明度（%、環境設定、レイヤー・コマ枠）
 sue_paint-rotate_step = 回転ステップ
     .description = 左回転・右回転でビューを回転させる角度（度、環境設定、キャンバス）
-sue_paint-alt_tool = Alt ツール
-    .description = 描画中に Alt を押したときのキャンバスでの動作（ファイル、修飾キー設定）
-    .eyedropper = スポイト
-    .eraser = 消しゴム
-    .none = なし
-sue_paint-space_tool = スペースツール
-    .description = キャンバス上でのスペースキーの動作（ファイル、修飾キー設定）
-    .hand = 手のひら
-    .none = なし
-sue_paint-ctrl_shift = Ctrl+Shift
-    .description = キャンバス上での Ctrl+Shift クリックの動作（ファイル、修飾キー設定）
-    .pick_layer = レイヤーを選択
-    .none = なし
 sue_paint-language = 言語
     .description = 言語: sue は Sue の言語に従い、言語タグで個別に設定
 

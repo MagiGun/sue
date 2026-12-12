@@ -118,12 +118,6 @@ updates-check_automatically = 自动检查更新
 
 ## [sue_paint]
 
-sue_paint-width = 宽度
-    .description = 新建插画的宽度 (px)
-sue_paint-height = 高度
-    .description = 新建插画的高度 (px)
-sue_paint-dpi = 分辨率
-    .description = 新建插画的分辨率 (dpi)
 sue_paint-materials_dir = 素材文件夹
     .description = Sue Paint 存放素材和笔刷笔尖的路径（留空为自带文件夹）
 sue_paint-save_format = 保存格式
@@ -175,19 +169,6 @@ sue_paint-selection_layer_opacity = 选择范围图层不透明度
     .description = 新建选择范围图层的不透明度（%，首选项 -> 图层/分镜框）
 sue_paint-rotate_step = 旋转步长
     .description = 向左旋转和向右旋转单次转动的角度（度，首选项 -> 画布）
-sue_paint-alt_tool = Alt 工具
-    .description = 绘画时按住 Alt 在画布上的动作（文件 -> 修饰键设置）
-    .eyedropper = 吸管
-    .eraser = 橡皮擦
-    .none = 无
-sue_paint-space_tool = 空格工具
-    .description = 在画布上按住空格键的动作（文件 -> 修饰键设置）
-    .hand = 抓手
-    .none = 无
-sue_paint-ctrl_shift = Ctrl+Shift
-    .description = 在画布上 Ctrl+Shift 点击的动作（文件 -> 修饰键设置）
-    .pick_layer = 选择图层
-    .none = 无
 sue_paint-language = 语言
     .description = 语言：sue 跟随 Sue 语言，也可通过语言标签单独指定
 

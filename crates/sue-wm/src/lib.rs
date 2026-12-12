@@ -48,6 +48,7 @@ mod layout;
 mod menubar;
 pub mod packages;
 mod palette;
+mod plain;
 mod scheduler;
 mod shell;
 pub mod shortcuts;
@@ -89,6 +90,7 @@ pub use layout::{
 pub use menubar::{ItemState, Menu, MenuBar, MenuItem, context_items};
 pub use menubar::{Skeleton, Slot, note_coming_later, note_needs_selection};
 pub use palette::{Palette, PaletteOutcome, fuzzy_score};
+pub use plain::plain_error;
 pub use scheduler::{Damage, FrameScheduler, FrameTicket, RenderDemand};
 pub use shell::view_key;
 pub use shell::{

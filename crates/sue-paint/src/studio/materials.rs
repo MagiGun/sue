@@ -181,7 +181,10 @@ impl SuePaint {
             .color_sets
             .save(crate::colorsets::folder(cx).as_deref())
         {
-            cx.fail(tr!("cannot-save-the-color-sets", error = error));
+            cx.fail(tr!(
+                "cannot-save-the-color-sets",
+                error = crate::why(&error)
+            ));
         }
     }
 

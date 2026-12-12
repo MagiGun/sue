@@ -311,7 +311,7 @@ impl SuePaint {
         };
         match sue_io::psd::encode_psd(&psd, big) {
             Ok(bytes) => self.export_bytes(cx, bytes, if big { "psb" } else { "psd" }),
-            Err(error) => cx.fail(tr!("export-failed", error = error)),
+            Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
         }
     }
 
@@ -343,7 +343,7 @@ impl SuePaint {
             ));
         } else {
             let path = free_path(&export_dir(cx).join(&file));
-            self.write_export(cx, &path, &bytes);
+            self.write_export(cx, &path, &bytes, false);
         }
     }
 
@@ -420,14 +420,21 @@ impl SuePaint {
                 .and_then(|psd| sue_io::psd::encode_psd(&psd, extension == "psb"));
             match written {
                 Ok(bytes) => {
-                    if self.write_export(cx, path, &bytes) {
+                    if self.write_export(cx, path, &bytes, true) {
                         cx.request(ShellRequest::Remember {
                             path: path.to_path_buf(),
                             saved: true,
                         });
                     }
                 }
-                Err(error) => cx.fail(tr!("cannot-save-as", extension = extension, error = error)),
+                Err(error) => fail_save(
+                    cx,
+                    &tr!(
+                        "cannot-save-as",
+                        extension = extension,
+                        error = crate::why(&error)
+                    ),
+                ),
             }
             return;
         }
@@ -441,14 +448,21 @@ impl SuePaint {
         };
         match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), jxl_effort(cx)) {
             Ok(bytes) => {
-                if self.write_export(cx, path, &bytes) {
+                if self.write_export(cx, path, &bytes, true) {
                     cx.request(ShellRequest::Remember {
                         path: path.to_path_buf(),
                         saved: true,
                     });
                 }
             }
-            Err(error) => cx.fail(tr!("cannot-save-as", extension = extension, error = error)),
+            Err(error) => fail_save(
+                cx,
+                &tr!(
+                    "cannot-save-as",
+                    extension = extension,
+                    error = crate::why(&error)
+                ),
+            ),
         }
     }
 
@@ -463,7 +477,7 @@ impl SuePaint {
             Some(path) => self.write_clip(cx, picture, &path),
             None => match crate::clip_io::encode(&cx.world.arena, picture) {
                 Ok(bytes) => self.export_bytes(cx, bytes, "clip"),
-                Err(error) => cx.fail(tr!("export-failed", error = error)),
+                Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
             },
         }
     }
@@ -479,11 +493,18 @@ impl SuePaint {
         let (bytes, report) = match crate::clip_io::encode_with_report(&cx.world.arena, picture) {
             Ok(written) => written,
             Err(error) => {
-                cx.fail(tr!("cannot-save-as", extension = "clip", error = error));
+                fail_save(
+                    cx,
+                    &tr!(
+                        "cannot-save-as",
+                        extension = "clip",
+                        error = crate::why(&error)
+                    ),
+                );
                 return;
             }
         };
-        if self.write_export(cx, path, &bytes) {
+        if self.write_export(cx, path, &bytes, true) {
             if !report.exact() {
                 cx.notify(tr!(
                     "clip-report-wrote",
@@ -506,12 +527,14 @@ impl SuePaint {
     }
 
     /// Writes an encoded export to `path` and says where it went. Returns
-    /// `true` once written.
-    pub(super) fn write_export(
+    /// `true` once written. When it is a save (`saving`) and fails, the
+    /// notice says the canvas is still open and offers Save As....
+    pub(crate) fn write_export(
         &mut self,
         cx: &mut AppletContext<'_>,
         path: &Path,
         bytes: &[u8],
+        saving: bool,
     ) -> bool {
         if let Some(dir) = path.parent() {
             self.last_dir = Some(dir.to_path_buf());
@@ -525,7 +548,16 @@ impl SuePaint {
                 true
             }
             Err(error) => {
-                cx.fail(tr!("cannot-write", path = path.display(), error = error));
+                let text = tr!(
+                    "cannot-write",
+                    path = path.display(),
+                    error = crate::why(&error)
+                );
+                if saving {
+                    fail_save(cx, &text);
+                } else {
+                    cx.fail(text);
+                }
                 false
             }
         }
@@ -647,7 +679,11 @@ impl SuePaint {
                 }
                 Err(error) => cx.fail(error),
             },
-            Err(error) => cx.fail(tr!("cannot-read", path = path.display(), error = error)),
+            Err(error) => cx.fail(tr!(
+                "cannot-read",
+                path = path.display(),
+                error = crate::why(&error)
+            )),
         }
     }
 
@@ -740,7 +776,7 @@ impl SuePaint {
         as_layer: bool,
     ) -> Result<(), String> {
         let psd = sue_io::psd::decode_psd(bytes)
-            .map_err(|error| tr!("cannot-open", file = file, error = error))?;
+            .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?;
         self.open_layers(cx, name, file, &psd, 72.0, as_layer)
             .map(|_| ())
     }
@@ -758,7 +794,7 @@ impl SuePaint {
         as_layer: bool,
     ) -> Result<(), String> {
         let label = tr!("open-3", file = file);
-        let failed = |error: String| tr!("cannot-open", file = file, error = error);
+        let failed = |error: String| tr!("cannot-open", file = file, error = crate::why(&error));
         if let Some(picture) = self.picture().filter(|_| as_layer) {
             let doc = sue_io::clip::read(bytes).map_err(failed)?;
             let current = self.doc().and_then(|doc| doc.layer);
@@ -863,7 +899,11 @@ impl SuePaint {
         let bytes = match sue_platform::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                cx.fail(tr!("cannot-read", path = path.display(), error = error));
+                cx.fail(tr!(
+                    "cannot-read",
+                    path = path.display(),
+                    error = crate::why(&error)
+                ));
                 return;
             }
         };
@@ -926,7 +966,11 @@ impl SuePaint {
                     }
                 }
             }
-            Err(error) => cx.fail(tr!("cannot-import", name = name, error = error)),
+            Err(error) => cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            )),
         }
     }
 
@@ -970,7 +1014,7 @@ impl SuePaint {
                 "pages-ready-print-your-pdf-viewer",
                 count = pages.len()
             )),
-            Err(error) => cx.fail(tr!("cannot-print", error = error)),
+            Err(error) => cx.fail(tr!("cannot-print", error = crate::why(&error))),
         }
     }
 
@@ -1014,7 +1058,11 @@ impl SuePaint {
             ) {
                 Ok(()) => written += 1,
                 Err(error) => {
-                    cx.fail(tr!("cannot-export-2", name = name, error = error));
+                    cx.fail(tr!(
+                        "cannot-export-2",
+                        name = name,
+                        error = crate::why(&error)
+                    ));
                     return;
                 }
             }
@@ -1053,7 +1101,7 @@ impl SuePaint {
         }
         for _ in 0..steps {
             if let Err(error) = cx.undo(false) {
-                cx.fail(tr!("cannot-revert", error = error));
+                cx.fail(tr!("cannot-revert", error = crate::why(&error)));
                 return;
             }
         }
@@ -1137,10 +1185,24 @@ pub(super) fn read_pixels(
             .map(|raster| to_rgba(&raster))
             .map_err(|_| match &imported {
                 Ok(_) => tr!("has-no-pixels-sue-paint-can", file = file),
-                Err(error) => tr!("cannot-open", file = file, error = error),
+                Err(error) => tr!("cannot-open", file = file, error = crate::why(error)),
             })?,
     };
     Ok((format, rgba))
+}
+
+/// A save that failed: `text` (what happened, in plain words), then that
+/// the canvas is still open as it was, with a Save As... button to keep
+/// it somewhere else.
+pub(super) fn fail_save(cx: &mut AppletContext<'_>, text: &str) {
+    cx.fail_with(
+        format!("{text} {}", tr!("canvas-still-open")),
+        tr!("save-as-ellipsis"),
+        ShellRequest::AppletCommand {
+            applet: AppletId::new(ID).expect("a valid id"),
+            command: "file.save_as".to_owned(),
+        },
+    );
 }
 
 pub(super) fn jpeg_quality(cx: &AppletContext<'_>) -> u8 {

@@ -158,12 +158,6 @@ updates-check_automatically = Check automatically
 
 ## [sue_paint]
 
-sue_paint-width = Width
-    .description = Width of new illustrations (px)
-sue_paint-height = Height
-    .description = Height of new illustrations (px)
-sue_paint-dpi = Resolution
-    .description = Resolution of new illustrations (dpi)
 sue_paint-materials_dir = Materials folder
     .description = Where Sue Paint keeps its materials and brush tips (empty: its own folder)
     .empty = Sue Paint's own folder
@@ -241,19 +235,6 @@ sue_paint-layout_style = Layout Style
     .sue_paint = Sue Paint (Coming Later)
 sue_paint-remember_layout = Remember the palette layout
     .description = Sue Paint opens with its palettes where they were left (Window, Workspace)
-sue_paint-alt_tool = Alt while drawing
-    .description = What holding Alt while drawing does on the canvas
-    .eyedropper = Eyedropper
-    .eraser = Eraser
-    .none = None
-sue_paint-space_tool = Space
-    .description = What holding Space does on the canvas
-    .hand = Hand
-    .none = None
-sue_paint-ctrl_shift = Ctrl+Shift click
-    .description = What a Ctrl+Shift click does on the canvas
-    .pick_layer = Pick layer
-    .none = None
 sue_paint-language = Language
     .description = Same as Sue, or a language of its own
 

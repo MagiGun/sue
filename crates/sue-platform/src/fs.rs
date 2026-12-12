@@ -446,9 +446,48 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+/// `true` when `error` says another program holds the file open (a
+/// sharing or lock violation on Windows, a busy file elsewhere), so the
+/// person can close it there and try again.
+#[must_use]
+pub fn in_use(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::ResourceBusy {
+        return true;
+    }
+    let Some(code) = error.raw_os_error() else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION,
+        // ERROR_USER_MAPPED_FILE.
+        matches!(code, 32 | 33 | 1224)
+    }
+    #[cfg(unix)]
+    {
+        // EBUSY, ETXTBSY.
+        matches!(code, 16 | 26)
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = code;
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_another_program_holds_is_in_use() {
+        assert!(in_use(&io::Error::from(io::ErrorKind::ResourceBusy)));
+        assert!(!in_use(&io::Error::from(io::ErrorKind::NotFound)));
+        #[cfg(windows)]
+        assert!(in_use(&io::Error::from_raw_os_error(32)));
+        #[cfg(unix)]
+        assert!(in_use(&io::Error::from_raw_os_error(16)));
+    }
 
     #[test]
     fn the_portable_calls_reach_the_files() {

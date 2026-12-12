@@ -66,9 +66,7 @@ A gradient layer keeps its gradient the same way: its stops as
 when the layer was made), its shape as `gradient.shape` (`linear`,
 `circle` or `ellipse`), its edge process as `gradient.edge` (`extend`,
 `repeat`, `mirror` or `clip`) and an ellipse's short axis against its
-long one as `gradient.aspect`. It also keeps its first and last colors
-and whether it is round in the properties an older Sue reads, and a
-gradient layer without `gradient.stops` runs from those two colors.
+long one as `gradient.aspect`.
 
 A set holds colors only. The shape, edge process and the rest belong
 to the Gradient tool's sub tool, which keeps them with its other

@@ -170,7 +170,13 @@ impl SuePaint {
                 .file_name()
                 .map_or_else(String::new, |file| file.to_string_lossy().into_owned());
             let read = sue_platform::fs::read(path)
-                .map_err(|error| tr!("cannot-read", path = path.display(), error = error))
+                .map_err(|error| {
+                    tr!(
+                        "cannot-read",
+                        path = path.display(),
+                        error = crate::why(&error)
+                    )
+                })
                 .and_then(|bytes| super::files::read_pixels(path, &file, &bytes));
             match read {
                 Ok((_, rgba)) => {
@@ -207,7 +213,11 @@ impl SuePaint {
                     }
                 }
             }
-            Err(error) => cx.fail(tr!("cannot-import", name = name, error = error)),
+            Err(error) => cx.fail(tr!(
+                "cannot-import",
+                name = name,
+                error = crate::why(&error)
+            )),
         }
     }
 

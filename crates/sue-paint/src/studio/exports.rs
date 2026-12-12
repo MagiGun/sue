@@ -59,7 +59,10 @@ impl What {
                 "cannot-export-the-movie",
                 error = sue_lang::translate("io", error)
             ),
-            Self::Animation => tr!("cannot-export-the-animation", error = error.to_owned()),
+            Self::Animation => tr!(
+                "cannot-export-the-animation",
+                error = crate::why(&error.to_owned())
+            ),
             // Their work says which file or frame it could not make.
             Self::Sequence | Self::Cels => error.to_owned(),
             Self::Timelapse => tr!(
@@ -298,7 +301,7 @@ impl Drop for Staged {
 
 /// "Cannot export: `why`", what a part export says when it fails.
 pub(crate) fn cannot(why: &str) -> String {
-    tr!("cannot-export", error = why.to_owned())
+    tr!("cannot-export", error = crate::why(&why.to_owned()))
 }
 
 /// How an export ended.

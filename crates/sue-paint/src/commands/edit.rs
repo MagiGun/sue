@@ -60,12 +60,31 @@ fn can_redo(_: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(facts.history.can_redo())
 }
 
+/// What Edit, Undo or Edit, Redo (`command`) would do now, named from
+/// the step it moves over in `history`: "Undo G-pen", "Redo Fill". `None`
+/// for any other command, or with nothing to undo or redo (the plain
+/// registry label stays, grayed).
+pub(crate) fn history_label(
+    command: &str,
+    history: &sue_core::UndoStack<sue_wm::World>,
+) -> Option<String> {
+    match command {
+        "edit.undo" => history
+            .undo_label()
+            .map(|step| tr!("undo-step", step = step)),
+        "edit.redo" => history
+            .redo_label()
+            .map(|step| tr!("redo-step", step = step)),
+        _ => None,
+    }
+}
+
 // What each command does.
 
 /// Edit, Undo and Edit, Redo: the words being typed are kept first.
 fn step_history(cx: &mut AppletContext<'_>, redo: bool) {
     if let Err(error) = cx.undo(redo) {
-        cx.fail(tr!("undo-failed", error = error));
+        cx.fail(tr!("undo-failed", error = crate::why(&error)));
     }
 }
 
@@ -101,7 +120,7 @@ fn copy_svg(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     };
     match sue_platform::copy_text(&text) {
         Ok(()) => cx.notify(tr!("copied-vector-lines-as-svg", count = count)),
-        Err(error) => cx.fail(tr!("cannot-copy-to-clipboard", error = error)),
+        Err(error) => cx.fail(tr!("cannot-copy-to-clipboard", error = crate::why(&error))),
     }
 }
 

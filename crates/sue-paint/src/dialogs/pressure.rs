@@ -221,7 +221,10 @@ impl SuePaint {
     pub(super) fn pressure_ok(cx: &mut AppletContext<'_>, pressure: &PressureDialog) {
         let text = pressure.curve.to_string();
         if let Err(error) = cx.edit_rice(SetRiceValue::new(PEN_PRESSURE, RiceValue::Text(text))) {
-            cx.fail(tr!("cannot-keep-the-pen-pressure", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-pen-pressure",
+                error = crate::why(&error)
+            ));
         }
     }
 }

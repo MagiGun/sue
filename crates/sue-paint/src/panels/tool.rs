@@ -438,7 +438,10 @@ impl SuePaint {
         let written = sue_platform::fs::create_dir_all(&folder)
             .and_then(|()| sue_platform::fs::write(&file, now.to_text()));
         if let Err(error) = written {
-            cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
         }
         self.tool_palettes.kept = Some(now);
     }

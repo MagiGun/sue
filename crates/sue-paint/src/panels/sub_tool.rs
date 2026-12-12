@@ -406,12 +406,19 @@ impl SuePaint {
         // Studio Paint has them.
         let bar = Rect::from_min_max(pos2(body.left(), body.bottom() - footer), body.max)
             .shrink2(egui::Vec2::X * pad);
-        self.sub_tool_buttons(ui, bar, slot, theme);
+        self.sub_tool_buttons(ui, bar, slot, cx.rice(), theme);
     }
 
     /// The Sub Tool palette's reset, duplicate and delete buttons, right
     /// aligned in `bar`.
-    fn sub_tool_buttons(&mut self, ui: &mut Ui, bar: Rect, slot: usize, theme: &Theme) {
+    fn sub_tool_buttons(
+        &mut self,
+        ui: &mut Ui,
+        bar: Rect,
+        slot: usize,
+        rice: &sue_rice::RiceSchema,
+        theme: &Theme,
+    ) {
         let mut bar_ui = child(ui, bar, "sub-tool-buttons");
         bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let picked = self.toolbox.current_entry().picked();
@@ -435,7 +442,9 @@ impl SuePaint {
                     self.can_reset_current() && !self.toolbox.current().locked,
                 ),
             ] {
+                let keys = self.command_keys(&format!("sub_tool.{what}"), rice);
                 if sue_wm::ui::icon_button(("sue-paint-sub-tool-button", what), icon, &label)
+                    .shortcut(&keys)
                     .enabled(enabled)
                     .quiet()
                     .show(ui, theme)
@@ -520,14 +529,16 @@ impl SuePaint {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let detail = tr!("open-sub-tool-detail");
+                let keys = self.command_keys("sub_tool.detail", cx.rice());
                 if sue_wm::ui::icon_button("sue-paint-open-detail", Icon::Wrench, &detail)
+                    .shortcut(&keys)
                     .quiet()
                     .show(ui, theme)
                     .clicked()
                 {
                     self.show_palette(crate::dock::Palette::SubToolDetail);
                 }
-                self.sub_tool_header_buttons(ui, theme);
+                self.sub_tool_header_buttons(ui, cx.rice(), theme);
             });
         });
         if self.toolbox.current().locked && transforming.is_none() {

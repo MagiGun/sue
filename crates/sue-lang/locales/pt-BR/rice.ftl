@@ -118,12 +118,6 @@ updates-check_automatically = Verificar automaticamente
 
 ## [sue_paint]
 
-sue_paint-width = Largura
-    .description = Largura de novas ilustracoes (px)
-sue_paint-height = Altura
-    .description = Altura de novas ilustracoes (px)
-sue_paint-dpi = Resolucao
-    .description = Resolucao de novas ilustracoes (dpi)
 sue_paint-materials_dir = Pasta de materiais
     .description = Onde o Sue Paint guarda materiais e pontas de pinceis (vazio: pasta propria)
 sue_paint-save_format = Formato de salvamento
@@ -175,19 +169,6 @@ sue_paint-selection_layer_opacity = Opacidade das camadas de selecao
     .description = Opacidade de uma nova camada de selecao (%; Preferencias, Camada/Quadro)
 sue_paint-rotate_step = Passo de rotacao
     .description = Quanto Girar para a esquerda e Girar para a direita giram a vista (graus; Preferencias, Tela)
-sue_paint-alt_tool = Ferramenta Alt
-    .description = O que Alt faz ao desenhar na tela (Arquivo, Configuracoes de teclas modificadoras)
-    .eyedropper = Conta-gotas
-    .eraser = Borracha
-    .none = Nenhum
-sue_paint-space_tool = Ferramenta Espaco
-    .description = O que a barra de espaco faz na tela (Arquivo, Configuracoes de teclas modificadoras)
-    .hand = Mao
-    .none = Nenhum
-sue_paint-ctrl_shift = Ctrl+Shift
-    .description = O que Ctrl+Shift clique faz na tela (Arquivo, Configuracoes de teclas modificadoras)
-    .pick_layer = Selecionar camada
-    .none = Nenhum
 sue_paint-language = Idioma
     .description = Idioma: sue segue o idioma do Sue, ou defina um dedicado
 

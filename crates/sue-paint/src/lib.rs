@@ -36,6 +36,13 @@ pub(crate) fn localize(text: &str) -> String {
     sue_lang::translate("paint", text)
 }
 
+/// `error` in words people can act on ("The disk is full. Free some
+/// space, or save somewhere else."), through [`sue_wm::plain_error`];
+/// every "Cannot ..." notice of Sue Paint says its error this way.
+pub(crate) fn why<E: std::fmt::Display + 'static>(error: &E) -> String {
+    sue_wm::plain_error(error)
+}
+
 mod bar_items;
 mod brush_rows;
 mod canvas;
@@ -288,11 +295,6 @@ mod language_tests {
                 .map(|profile| profile.0.to_owned()),
         );
         names.extend(crate::dialogs::SIZES.iter().map(|size| size.0.to_owned()));
-        names.extend(
-            crate::dialogs::MODIFIERS
-                .iter()
-                .map(|modifier| modifier.1.to_owned()),
-        );
         for (what, how) in crate::dialogs::GESTURES {
             names.push(what.to_owned());
             names.push(how.to_owned());

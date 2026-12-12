@@ -478,3 +478,13 @@ start-not-saved = Not saved, kept { $ago }
 start-remove = Remove from the list
 start-copy-path = Copy Path
 start-recover = Recover
+
+## Errors in plain words (plain.rs)
+
+error-permission-denied = Sue is not allowed to use that file or folder. Pick another place, or check its permissions.
+error-disk-full = The disk is full. Free some space, or save somewhere else.
+error-read-only = That disk or folder is read-only. Pick another place.
+error-in-use = Another program has the file open. Close it there and try again.
+error-not-found = The file or its folder is not there any more.
+error-damaged = The file is damaged or is not what its name says.
+error-work-kept = Your work is unchanged and still open.

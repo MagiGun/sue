@@ -19,6 +19,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- With no canvas open, the canvas area says the keys: "Ctrl+N new,
+  Ctrl+O open, or drop a picture here".
+- The New dialog opens with the last canvas you made (its kind, size,
+  resolution and the rest), so `Ctrl+N` then `Enter` makes it again.
+- Every button that runs a command shows its key in its tip: the
+  Timeline's, the Sub Tool palette's, the Light Table's and New and Open
+  on the empty canvas now too, as Shortcut Settings has them.
+- When something goes wrong, the notice says what happened and what to
+  do in plain words: no permission, a full or read-only disk, a file
+  another program has open, a file that is gone or damaged. A save that
+  failed says your canvas is unchanged and still open, and has a
+  **Save As...** button.
+- Undo and Redo say what they take back: the Edit menu and the buttons'
+  tips read "Undo G-pen" or "Redo Fill", and plain Undo, grayed, when
+  there is nothing to undo.
 - Sue is one application now, with different layouts to come, instead of
   separate studios. The Hub is gone: Sue opens on **Sue START** ("START"
   in silver), which shows your recent projects and nothing else, newest
@@ -57,6 +72,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The Alt, Space and Ctrl+Shift click settings of Sue Paint: Modifier
+  Key Settings (and its file) is the one place those keys are set.
+- Gradient layers no longer write the start and end colors and the
+  round switch that only an older Sue read, and gradient maps and Level
+  Correction always write their full text.
+- Sue Paint's Width, Height and Resolution settings for new canvases:
+  the New dialog remembers the last canvas instead.
 - The Hub's Home, Files and Materials pages, its studio cards and pins,
   Start Something New, Your Work, Good to Know, and its search, Transfers
   and Settings buttons. Materials stay in the workspace's Material

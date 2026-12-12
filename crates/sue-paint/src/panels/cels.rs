@@ -210,8 +210,10 @@ impl SuePaint {
         ];
         let mut run = None;
         for (row, column, name, command, enabled, lit) in buttons {
-            let tip = self.button_name(cx, command);
+            let tip = Self::button_name(command);
+            let keys = self.command_keys(command, &cx.world.rice);
             let mut button = wm_ui::icon_button(("cels-button", command), icon(name), &tip)
+                .shortcut(&keys)
                 .enabled(enabled)
                 .quiet();
             if lit {
@@ -256,9 +258,11 @@ impl SuePaint {
                 self.light_opacity = opacity;
             }
         }
-        let tip = self.button_name(cx, "anim.light_table.color");
-        let mut color =
-            wm_ui::icon_button("cels-color-mode", icon("layer-color-mode"), &tip).quiet();
+        let tip = Self::button_name("anim.light_table.color");
+        let keys = self.command_keys("anim.light_table.color", &cx.world.rice);
+        let mut color = wm_ui::icon_button("cels-color-mode", icon("layer-color-mode"), &tip)
+            .shortcut(&keys)
+            .quiet();
         if self.light_color {
             color = color.selected(true);
         }

@@ -175,7 +175,7 @@ impl SuePaint {
                 Act::Template(id) => self.make_from_template(&id, cx),
                 Act::Advanced(category) => {
                     self.new_canvas.category = None;
-                    self.advanced_new(category, cx);
+                    self.advanced_new(category);
                 }
                 Act::ImportImage => {
                     self.new_canvas.category = None;
@@ -203,7 +203,7 @@ impl SuePaint {
                     .iter()
                     .position(|(id, _)| *id == template.category)
                     .unwrap_or(0);
-                self.advanced_new(category, cx);
+                self.advanced_new(category);
             }
             Make::Size { .. } | Make::Screen => {
                 let Some(spec) = template.picture(self.new_canvas.screen) else {
@@ -225,8 +225,8 @@ impl SuePaint {
     }
 
     /// The full New dialog, set for the work of `category`.
-    pub(crate) fn advanced_new(&mut self, category: usize, cx: &mut AppletContext<'_>) {
-        let mut dialog = Self::new_dialog(cx);
+    pub(crate) fn advanced_new(&mut self, category: usize) {
+        let mut dialog = self.new_dialog();
         let work = self
             .canvas_templates
             .categories()

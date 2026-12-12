@@ -459,6 +459,7 @@ pub struct Button<'a> {
     min_width: f32,
     full_width: bool,
     hint: &'a str,
+    shortcut: &'a str,
 }
 
 /// A secondary button that says `label`. `salt` names it among the
@@ -474,6 +475,7 @@ pub fn button(salt: impl AsIdSalt, label: &str) -> Button<'_> {
         min_width: 0.0,
         full_width: false,
         hint: "",
+        shortcut: "",
     }
 }
 
@@ -541,6 +543,14 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// Shows `keys`, the keys that run what it does, in Sue's tooltip
+    /// with its hint (or its label) when the pointer rests on it; empty
+    /// keys show nothing more.
+    pub fn shortcut(mut self, keys: &'a str) -> Self {
+        self.shortcut = keys;
+        self
+    }
+
     fn lead(&self) -> Option<Lead> {
         match (self.icon, self.kind) {
             (Some(icon), _) => Some(Lead::Icon(icon)),
@@ -597,7 +607,18 @@ impl<'a> Button<'a> {
             Some(on) => WidgetInfo::selected(Role::Button, enabled, on, label),
             None => WidgetInfo::labeled(Role::Button, enabled, label),
         });
-        if self.hint.is_empty() {
+        if !self.shortcut.is_empty() {
+            let name = if self.hint.is_empty() {
+                self.label
+            } else {
+                self.hint
+            };
+            super::tooltip::tooltip(
+                response,
+                &super::tooltip::Tip::new(name).shortcut(self.shortcut),
+                theme,
+            )
+        } else if self.hint.is_empty() {
             response
         } else {
             response.on_hover_text(self.hint)
@@ -727,7 +748,7 @@ impl<'a> IconButton<'a> {
         });
         if name.is_empty() {
             response
-        } else if let Some(keys) = self.shortcut {
+        } else if let Some(keys) = self.shortcut.filter(|keys| !keys.is_empty()) {
             super::tooltip::tooltip(
                 response,
                 &super::tooltip::Tip::new(name).shortcut(keys),
@@ -2059,5 +2080,52 @@ mod tests {
         // What assistive technology hears stays the name alone.
         let (_, output) = bench.frame(Density::Compact, Vec::new(), add);
         assert_eq!(node(&output, "Bold").1, "Bold");
+    }
+
+    #[test]
+    fn a_labelled_button_with_keys_says_them_when_the_pointer_rests() {
+        fn texts(output: &FullOutput) -> Vec<String> {
+            fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+                    egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for clipped in &output.shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        }
+        let mut bench = Bench::new();
+        let at = std::cell::Cell::new(Rect::NOTHING);
+        let add = |ui: &mut Ui, theme: &Theme| {
+            at.set(
+                button("new", "New...")
+                    .shortcut("Ctrl+N")
+                    .show(ui, theme)
+                    .rect,
+            );
+        };
+        let (_, output) = bench.frame(Density::Compact, Vec::new(), add);
+        assert!(!texts(&output).iter().any(|text| text == "Ctrl+N"));
+        let middle = at.get().center();
+        let mut shown = Vec::new();
+        for step in 0..60 {
+            let events = if step == 0 {
+                vec![egui::Event::PointerMoved(middle)]
+            } else {
+                Vec::new()
+            };
+            shown = texts(&bench.frame(Density::Compact, events, add).1);
+            if shown.iter().any(|text| text == "Ctrl+N") {
+                break;
+            }
+        }
+        assert!(
+            shown.iter().any(|text| text == "Ctrl+N"),
+            "the tip says the keys: {shown:?}"
+        );
     }
 }

@@ -7,23 +7,6 @@ use sue_wm::{AppletContext, Theme};
 use super::{Outcome, label, ok_cancel};
 use crate::studio::SuePaint;
 
-/// The three modifier settings that came before Modifier Key Settings
-/// kept its rows in a file (`crate::modifier_keys`): their rice keys,
-/// labels and choices, still shown in Settings.
-pub(crate) const MODIFIERS: [(&str, &str, &[&str]); 3] = [
-    (
-        "sue_paint.alt_tool",
-        "Alt while drawing",
-        &["eyedropper", "eraser", "none"],
-    ),
-    ("sue_paint.space_tool", "Space", &["hand", "none"]),
-    (
-        "sue_paint.ctrl_shift",
-        "Ctrl+Shift click",
-        &["pick_layer", "none"],
-    ),
-];
-
 /// What the pen and mouse do, for the Keyboard Shortcuts dialog under
 /// the keys Settings has: Clip Studio Paint's gestures.
 pub(crate) const GESTURES: [(&str, &str); 13] = [

@@ -91,7 +91,18 @@ fn first_action(items: &[sue_wm::MenuItem]) -> String {
 #[test]
 fn sue_paint_menus_answer_the_keyboard() {
     let menus = sue_paint::menus();
-    let edit_first = first_action(&menus[1].items);
+    // Undo names the step it takes back ("Undo New"), so Edit is known
+    // by Redo, plain while there is nothing to redo.
+    let edit_first = menus[1]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            sue_wm::MenuItem::Action { label, command, .. } if command == "edit.redo" => {
+                Some(label.clone())
+            }
+            _ => None,
+        })
+        .expect("Edit has Redo");
     let duplicate = menus[0]
         .items
         .iter()

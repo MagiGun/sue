@@ -180,7 +180,10 @@ impl SuePaint {
         let text = self.extras.info.to_text();
         let folder = crate::colorsets::folder(cx);
         if let Err(error) = crate::extras::write(folder.as_deref(), InfoOptions::FILE, &text) {
-            cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
         }
     }
 

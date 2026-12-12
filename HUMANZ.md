@@ -391,6 +391,10 @@ root ── A ── B ── C          undo ×2, then apply D:
   visited. `select_redo_branch` changes it.
 - `checkout(node)` walks to any node: it undoes up to the lowest common ancestor,
   then redoes down to the target. The cost is the path length.
+- `undo_label` and `redo_label` name the step `undo` and `redo` would move
+  over, so menus can read "Undo G-pen". A label is what people read:
+  `SetProperty` names its key through `txn::readable_key`
+  (`sue_paint.tool_size` reads "tool size").
 
 The kernel ships generic edits that name entities by `EntityId`, so they stay
 valid however often an entity is removed and brought back: `SpawnEntity`
@@ -1593,7 +1597,13 @@ Work a person waits for (an export) is spawned with
 progress bar (`Toast::progress`, moved on in place with
 `Toasts::set_progress`) and a Cancel button that cancels the job;
 closing the notice only hides it. `claim_written` keeps the Saved notice
-of such a file from listing it twice. Sue Paint's exports
+of such a file from listing it twice. An error is said through
+`sue_wm::plain_error`, which reads the `io::Error` (or a text carrying its
+`(os error N)`) as a sentence people act on: no permission, disk full,
+read-only, in use by another program (`sue_platform::fs::in_use`), gone,
+damaged; anything else keeps its words. `AppletContext::fail_with` (the
+request `ShellRequest::FailWith`) gives an error notice a button that asks
+for a next step; a failed save asks for Save As. Sue Paint's exports
 (`sue-paint/src/studio/exports.rs`) run this way on a clone of the arena
 taken when they start, so nothing drawn meanwhile reaches them; a file
 is written whole only after the last frame is made, and the files of a
@@ -2495,7 +2505,15 @@ comes back keeps its entity.
 launcher of its own (removed in 0.0.8, owner note 11). With no canvas
 open it draws its workspace as with one: the menu bar, the dock and, in
 the canvas area, `sue_wm::ui::empty_state` with New and Open (New is the
-New dialog on the desktop, the New canvas page on a touch screen). File,
+New dialog on the desktop, the New canvas page on a touch screen). The
+New dialog opens with the last canvas it made, kept as one preset line
+(`CanvasPreset`) in `last_canvas.txt` in Sue Paint's data folder, not a
+setting. A
+button that runs a command shows its key in its tooltip
+(`IconButton::shortcut`, `Button::shortcut`), read through
+`SuePaint::command_keys`: what the menus show (the shell's own key for
+Open, Save, Undo), else the registry's chord as Shortcut Settings has
+it. File,
 Back to Sue START is `file.leave`; `file.start_page`, the name shortcuts
 saved for the old Start Page, now does the same and is the palette's
 entry. The Hub's Materials place went with the Hub in 0.0.9; `hub.rs`
@@ -3451,7 +3469,7 @@ Paint's page) and `search` words (Clip Studio's option names).
 | Display and Performance | The interface (device layout); the performance preference and the active profile, the frame-rate limit; the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
 | Sound | Output device, volume, sample rate, buffer size, real-time priority, and the live stream and real-time status |
 | Files | The largest file to open; the export folder, JPEG quality, JPEG XL effort, bit-exact JPEG recompression; the built-in formats; closed: the byte map width |
-| Sue Paint (`sue-paint`) | Layout, New Canvas, Saving, Pen and Tools (modifier keys, Pen Pressure and Command Bar buttons), Phones and Tablets (Studio Mode keys as command drop-downs), Layers, Colors, Custom Colors (only while the theme is Custom), closed: the pressure curve as text |
+| Sue Paint (`sue-paint`) | Layout, Saving, Pen and Tools (Pen Pressure and Command Bar buttons), Phones and Tablets (Studio Mode keys as command drop-downs), Layers, Colors, Custom Colors (only while the theme is Custom), closed: the pressure curve as text |
 | Keyboard Shortcuts (`keymaps`) | Sue's own keys, then a group per studio: one closed group per menu (and Tools), every command that can take a key, search by name or key, a mark on both rows of a key held twice with an offer to take it from the other |
 | Packages (`packages`) | The optional downloads (`SettingsItem::Packages`: a card per package, Install with progress, speed and Cancel, Uninstall, Install from a File), the signature policy, the studios and tools installed, the parts of Sue |
 | Advanced | The settings file with Reload, Export and Open Folder; any setting no page claims, one closed group per section (tested: every setting has exactly one row) |

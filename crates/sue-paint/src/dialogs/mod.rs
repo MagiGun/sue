@@ -74,7 +74,6 @@ pub(crate) use new::{CanvasPreset, NEW_PRESET_TARGET, NewDialog, Project, new_pr
 pub(crate) use pressure::{DEFAULT_PEN_PRESSURE, PEN_PRESSURE, PressureDialog};
 #[cfg(test)]
 pub(crate) use settings::GESTURES;
-pub(crate) use settings::MODIFIERS;
 pub(crate) use story::{PageSettings, PagesDialog, StoryInfo};
 pub(crate) use timelapse::TimelapseDialog;
 

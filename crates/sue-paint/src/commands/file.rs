@@ -91,8 +91,8 @@ fn start_page(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     cx.request(ShellRequest::Hub);
 }
 
-fn new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::New(SuePaint::new_dialog(cx)));
+fn new(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.dialog = Some(Dialog::New(paint.new_dialog()));
 }
 
 /// A canvas the size of what was copied, with it pasted in.
@@ -184,7 +184,7 @@ fn duplicate_clip(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     if let Some(picture) = paint.picture() {
         match crate::clip_io::encode(&cx.world.arena, picture) {
             Ok(bytes) => paint.export_bytes(cx, bytes, "clip"),
-            Err(error) => cx.fail(tr!("export-failed", error = error)),
+            Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
         }
     }
 }

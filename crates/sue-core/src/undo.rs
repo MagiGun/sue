@@ -357,6 +357,23 @@ impl<T> UndoStack<T> {
         self.nodes[self.cursor.0].preferred.is_some()
     }
 
+    /// The label of the step [`undo`](Self::undo) takes back, `None` at
+    /// the root.
+    #[must_use]
+    pub fn undo_label(&self) -> Option<&str> {
+        self.can_undo()
+            .then(|| self.nodes[self.cursor.0].label.as_str())
+    }
+
+    /// The label of the step [`redo`](Self::redo) brings back, `None`
+    /// when there is nothing to redo.
+    #[must_use]
+    pub fn redo_label(&self) -> Option<&str> {
+        self.nodes[self.cursor.0]
+            .preferred
+            .map(|next| self.nodes[next.0].label.as_str())
+    }
+
     /// The children (redo branches) of `node`.
     #[must_use]
     pub fn children(&self, node: NodeId) -> &[NodeId] {
@@ -511,6 +528,29 @@ mod tests {
         assert_eq!(value, 0);
         assert!(!stack.can_undo());
         assert!(stack.can_redo());
+    }
+
+    #[test]
+    fn undo_and_redo_name_the_step_they_move_over() {
+        let mut value = 0;
+        let mut stack = UndoStack::new();
+        assert_eq!((stack.undo_label(), stack.redo_label()), (None, None));
+        stack.apply(&mut value, Add(2)).unwrap();
+        stack.apply(&mut value, Add(3)).unwrap();
+        assert_eq!(
+            (stack.undo_label(), stack.redo_label()),
+            (Some("add 3"), None)
+        );
+        stack.undo(&mut value).unwrap();
+        assert_eq!(
+            (stack.undo_label(), stack.redo_label()),
+            (Some("add 2"), Some("add 3"))
+        );
+        stack.undo(&mut value).unwrap();
+        assert_eq!(
+            (stack.undo_label(), stack.redo_label()),
+            (None, Some("add 2"))
+        );
     }
 
     #[test]

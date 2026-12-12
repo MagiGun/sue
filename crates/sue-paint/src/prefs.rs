@@ -139,11 +139,6 @@ pub(crate) fn page(title: &str) -> SettingsPage {
         "sue_paint.smart_shape_hold_seconds",
         crate::panels::TOOL_COLOR_ICON,
     ]);
-    pen.extend(
-        crate::dialogs::MODIFIERS
-            .iter()
-            .map(|(path, _, _)| param(path)),
-    );
     pen.push(SettingsItem::Actions(vec![
         CommandButton::of(ID, tr!("pen-pressure-settings-ellipsis"), "file.pressure"),
         CommandButton::of(ID, tr!("command-bar-settings-ellipsis"), "file.command_bar"),
@@ -155,10 +150,6 @@ pub(crate) fn page(title: &str) -> SettingsPage {
             group(
                 tr!("settings-group-layout"),
                 params(&[crate::layout_style::KEY, crate::extras::REMEMBER_LAYOUT]),
-            ),
-            group(
-                tr!("settings-group-new-canvas"),
-                params(&["sue_paint.width", "sue_paint.height", "sue_paint.dpi"]),
             ),
             group(
                 tr!("settings-group-saving"),

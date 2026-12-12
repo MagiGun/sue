@@ -46,7 +46,10 @@ something that went wrong) shows as a **notice** at the bottom of the page,
 above the status bar: each wears a sign of what it is (news, done, mind
 this, failed), stays a few seconds (longer while the pointer is over it)
 and has a button that closes it; the notice of a saved file has **Show in
-Folder**. New notices stack under the older ones. Out of the box Sue is black,
+Folder**. Something that went wrong says what happened and what to do
+in plain words ("The disk is full. Free some space, or save somewhere
+else."), not the system's code; a save that failed adds that your work is
+unchanged and still open, and offers **Save As...** to keep it elsewhere. New notices stack under the older ones. Out of the box Sue is black,
 white and grays only, so your own pictures and words are the only color you
 see (you can color it yourself in Settings).
 
@@ -92,7 +95,9 @@ pictures, and nothing else. Click a card to open it where it belongs.
 **How you make and open files.** Sue START has no New or Open buttons on
 purpose. When there is nothing recent, Sue does not open on an empty Sue
 START at all: it opens straight into the workspace, whose empty page
-("No canvas is open") offers **New** and **Open**. The workspace's File
+("No canvas is open") offers **New** and **Open** and says the keys:
+"Ctrl+N new, Ctrl+O open, or drop a picture here". A picture dropped
+there opens as a canvas. The workspace's File
 menu has New, Open and Open Recent as always. On Sue START itself,
 `Ctrl+N` still makes a new file (it goes into the workspace and asks for
 the canvas) and `Ctrl+O` still opens one, and the command palette (`Tab`)
@@ -246,6 +251,8 @@ steps, never another's, and each studio and tool keeps its own for each file
 it works on. Sue's own changes (Settings, Open At Launch, the language) have
 their own history too, undone from Sue START. Sue Paint's Edit, Clear work
 history, History forgets the steps of the canvas in front.
+The Edit menu and the Undo and Redo buttons' tips name the step they take
+back or bring again: Undo G-pen, Redo Fill, Undo Layer Opacity.
 
 ### Settings
 
@@ -606,6 +613,10 @@ Once a canvas is open:
   click from what lies under them: only their own buttons can be
   pressed, and a notice fades while a stroke or a drag passes over it
   (a pointer that only rests on it keeps it solid and its time stopped).
+- **Button tips:** every button that runs a command (the command bar,
+  Navigator, Timeline, Sub Tool palette, New and Open on the empty canvas)
+  names itself and the key that runs it when the pointer rests on it, as
+  Shortcut Settings has the key now.
 - **Shortcuts:** Sue Paint uses Clip Studio Paint's default keys: the tool
   letters (`P`, `B`, `E`, `G`, `M`, `W`, `I`, `K`, `H`, `R`, `/` and the
   rest), `,` and `.` for the previous and next sub tool, `[` and `]` for the
@@ -1134,7 +1145,9 @@ Once a canvas is open:
   while one runs asks first: Keep Exporting, or Stop and Quit.
 
 `Ctrl+N` makes a new canvas: pick a preset or a paper size, a unit, a
-resolution and a paper color. `Ctrl+O` opens a PNG, JPEG or JPEG XL picture,
+resolution and a paper color. The dialog opens with the last canvas you
+made (its kind, size, resolution and the rest), so `Ctrl+N` then `Enter`
+makes the same canvas again. `Ctrl+O` opens a PNG, JPEG or JPEG XL picture,
 and File, then Export Single Layer, saves your picture as one again. **Save
 As** (`Ctrl+Shift+S`) asks for a type too: a Sue project keeps every layer,
 and PNG, JPEG XL, JPEG, WebP, TIFF, BMP, TGA, GIF or QOI saves the picture

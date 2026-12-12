@@ -113,6 +113,9 @@ const LAYOUT_FILE: &str = "layout.txt";
 /// The file the Auto Action sets are kept in.
 pub(crate) const AUTO_FILE: &str = "auto_actions.txt";
 
+/// The file of the last canvas the New dialog made, one preset line.
+const LAST_CANVAS_FILE: &str = "last_canvas.txt";
+
 /// The file the registered workspaces are kept in, a section each.
 const WORKSPACES_FILE: &str = "workspaces.txt";
 
@@ -318,6 +321,8 @@ impl SuePaint {
                     .collect()
             })
             .unwrap_or_default();
+        self.last_canvas = read(folder.as_deref(), LAST_CANVAS_FILE)
+            .and_then(|text| crate::dialogs::CanvasPreset::from_line(text.trim_end()));
         // The brush tips made from pictures, in the materials location.
         if let Some(entries) = crate::materials::location(cx)
             .and_then(|folder| sue_platform::list_dir(&folder.join("tips"), true).ok())
@@ -451,10 +456,30 @@ impl SuePaint {
         let folder = crate::colorsets::folder(cx);
         let file = crate::layout_style::file_for(self.layout_style, LAYOUT_FILE);
         if let Err(error) = write(folder.as_deref(), &file, &text) {
-            cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
         }
         self.layout_kept = lines;
         self.layout_changed = None;
+    }
+
+    /// Remembers `made` as the last canvas the New dialog made, for the
+    /// next New dialog to open with.
+    pub(crate) fn keep_last_canvas(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        made: crate::dialogs::CanvasPreset,
+    ) {
+        let folder = crate::colorsets::folder(cx);
+        if let Err(error) = write(folder.as_deref(), LAST_CANVAS_FILE, &made.to_line()) {
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
+        }
+        self.last_canvas = Some(made);
     }
 
     /// Writes the auto actions, the item bank and the workspaces.
@@ -480,7 +505,10 @@ impl SuePaint {
             })
             .and_then(|()| write(folder.as_deref(), &spaces_file, &spaces));
         if let Err(error) = written {
-            cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+            cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            ));
         }
         self.refresh_workspace_menu();
     }
@@ -532,7 +560,10 @@ impl SuePaint {
         let file = crate::layout_style::file_for(self.layout_style, DEFAULT_FILE);
         match write(folder.as_deref(), &file, &text) {
             Ok(()) => cx.notify(tr!("default-workspace-saved")),
-            Err(error) => cx.fail(tr!("cannot-keep-the-palettes-settings", error = error)),
+            Err(error) => cx.fail(tr!(
+                "cannot-keep-the-palettes-settings",
+                error = crate::why(&error)
+            )),
         }
         // Kept for this run even when the folder cannot be written.
         self.default_workspace = Some(space);
@@ -646,7 +677,10 @@ impl SuePaint {
             }
             for (setting, value) in edits {
                 if let Err(error) = cx.edit_rice(sue_rice::SetRiceValue::new(setting, value)) {
-                    cx.fail(tr!("cannot-keep-the-palettes-settings", error = error));
+                    cx.fail(tr!(
+                        "cannot-keep-the-palettes-settings",
+                        error = crate::why(&error)
+                    ));
                     break;
                 }
             }

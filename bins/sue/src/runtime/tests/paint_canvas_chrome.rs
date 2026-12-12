@@ -407,6 +407,46 @@ fn picture_file(dir: &std::path::Path, name: &str) -> PathBuf {
     path
 }
 
+/// With no canvas open the canvas area says the keys of the way in, and
+/// a picture dropped there opens as a canvas.
+#[test]
+fn the_empty_canvas_says_its_keys_and_takes_a_dropped_picture() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = PaintDriver::new("chrome-empty-drop");
+    driver.command("file.close");
+    driver.settle(10);
+    main_frame(&mut driver, Vec::new(), &[]);
+    let said = "Ctrl+N new, Ctrl+O open, or drop a picture here";
+    assert!(driver.rect_of(said).is_some(), "{:?}", driver.texts);
+    let empty = driver
+        .rect_of("No canvas is open")
+        .expect("the empty canvas");
+    let file = picture_file(&driver.root, "dropped-on-empty.png");
+    main_frame(
+        &mut driver,
+        vec![egui::Event::PointerMoved(empty.center())],
+        &[],
+    );
+    main_frame(&mut driver, Vec::new(), std::slice::from_ref(&file));
+    driver.settle(10);
+    main_frame(&mut driver, Vec::new(), &[]);
+    assert!(
+        driver.rect_of("No canvas is open").is_none(),
+        "a canvas opened: {:?}",
+        driver.texts
+    );
+    assert!(
+        driver
+            .runtime
+            .engine
+            .world
+            .arena
+            .iter()
+            .any(|(_, entity)| sue_model::picture::is_picture(entity)),
+        "the dropped picture is a canvas"
+    );
+}
+
 #[test]
 fn a_picture_dropped_on_the_canvas_becomes_a_layer_and_on_the_tabs_a_canvas() {
     let mut driver = PaintDriver::new("chrome-drop");

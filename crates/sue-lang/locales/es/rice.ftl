@@ -143,12 +143,6 @@ packages-require_signatures = Exigir firmas
 
 ## [sue_paint]
 
-sue_paint-width = Ancho
-    .description = Ancho de las ilustraciones nuevas (px)
-sue_paint-height = Alto
-    .description = Alto de las ilustraciones nuevas (px)
-sue_paint-dpi = PPP
-    .description = Resolución de las ilustraciones nuevas (ppp)
 
 ## [sue_paint_colors]
 
@@ -237,19 +231,6 @@ sue_paint-selection_layer_opacity = Opacidad de las capas de seleccion
     .description = Opacidad de una nueva capa de seleccion (%)
 sue_paint-rotate_step = Paso de rotacion
     .description = Cuanto giran la vista Girar a la izquierda y Girar a la derecha (grados)
-sue_paint-alt_tool = Herramienta Alt
-    .description = Que hace Alt al dibujar en el lienzo
-    .eyedropper = Cuentagotas
-    .eraser = Goma
-    .none = Ninguno
-sue_paint-space_tool = Herramienta Espacio
-    .description = Que hace Espacio en el lienzo
-    .hand = Mano
-    .none = Ninguno
-sue_paint-ctrl_shift = Ctrl+Mayus
-    .description = Que hace clic con Ctrl+Mayus en el lienzo
-    .pick_layer = Seleccionar capa
-    .none = Ninguno
 sue_paint-language = Idioma
     .description = Idioma: sue sigue el idioma de Sue, una etiqueta de idioma distingue este
 

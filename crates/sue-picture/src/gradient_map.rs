@@ -95,8 +95,7 @@ impl Default for GradientMap {
 }
 
 impl GradientMap {
-    /// Black becomes `from`, white becomes `to`: what Sue's gradient maps
-    /// were before stops.
+    /// Black becomes `from`, white becomes `to`: two stops, at the ends.
     #[must_use]
     pub const fn two(from: [u8; 3], to: [u8; 3]) -> Self {
         let mut stops = [Stop::EMPTY; MAX_STOPS];
@@ -275,20 +274,6 @@ impl GradientMap {
     #[must_use]
     pub fn at(&self, light: f32) -> [f32; 4] {
         self.raw_at(self.mix.eval(light.clamp(0.0, 1.0)).clamp(0.0, 1.0))
-    }
-
-    /// `true` for the two-color form Sue's gradient maps had before stops:
-    /// written as the old text, which older Sue reads.
-    #[must_use]
-    pub fn is_two(&self) -> bool {
-        let stops = self.stops();
-        stops.len() == 2
-            && stops[0].at == 0.0
-            && stops[1].at == 1.0
-            && stops
-                .iter()
-                .all(|stop| stop.alpha == 255 && stop.color == StopColor::Own)
-            && self.mix == Response::LINEAR
     }
 
     /// As text: the mixing curve, then each stop as
@@ -516,8 +501,6 @@ mod tests {
         );
         assert_eq!(owned.with_drawing([9; 3], [9; 3], [9; 3]), owned);
         assert_eq!(owned.stops()[0].rgb, [3; 3]);
-        assert!(!map.is_two());
-        assert!(GradientMap::two([1, 2, 3], [4, 5, 6]).is_two());
         // Not a gradient.
         assert_eq!(GradientMap::from_text("nonsense"), None);
         assert_eq!(GradientMap::from_text("0,0 1,1|0@000000ff@c"), None);

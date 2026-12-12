@@ -642,7 +642,7 @@ impl SuePaint {
         let bytes = match sue_platform::fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) => {
-                cx.fail(tr!("cannot-read-it", error = error));
+                cx.fail(tr!("cannot-read-it", error = crate::why(&error)));
                 return;
             }
         };
@@ -681,7 +681,7 @@ impl SuePaint {
         };
         match sue_platform::write_atomic(path, colorsets::export_gpl(set).as_bytes()) {
             Ok(()) => cx.saved(path, tr!("gimp-palette")),
-            Err(error) => cx.fail(tr!("cannot-write-it", error = error)),
+            Err(error) => cx.fail(tr!("cannot-write-it", error = crate::why(&error))),
         }
     }
 }

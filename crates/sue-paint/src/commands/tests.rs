@@ -753,3 +753,64 @@ fn every_command_is_in_a_group_whose_commands_are_all_run_by_a_test() {
         "commands in a group no test runs whole: {outside:?}"
     );
 }
+
+/// Edit, Undo and Redo name the step they move over, from the history
+/// of the canvas; with nothing to move over they keep their plain names.
+#[test]
+fn undo_and_redo_name_the_step() {
+    use super::edit::history_label;
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut world = sue_wm::World::default();
+    let mut history = sue_core::UndoStack::new();
+    assert_eq!(history_label("edit.undo", &history), None);
+    history
+        .apply(
+            &mut world,
+            sue_wm::ArenaEdit(sue_core::txn::Batch::new("G-pen")),
+        )
+        .expect("an empty step applies");
+    assert_eq!(
+        history_label("edit.undo", &history).as_deref(),
+        Some("Undo G-pen")
+    );
+    assert_eq!(history_label("edit.redo", &history), None);
+    history.undo(&mut world).expect("it undoes");
+    assert_eq!(
+        history_label("edit.redo", &history).as_deref(),
+        Some("Redo G-pen")
+    );
+    assert_eq!(history_label("file.new", &history), None);
+}
+
+/// Every button that runs a command reads its key from one place, the
+/// keys as Shortcut Settings has them: New and Open on the empty canvas
+/// say Ctrl+N and Ctrl+O (Open the shell's own key), and a key given to
+/// a command shows at once.
+#[test]
+fn a_command_buttons_tip_shows_the_key_set_for_it() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let table = shortcut_table();
+    let section = super::KEYS_SECTION;
+    let mut rice = sue_rice::RiceSchema::new();
+    sue_wm::register_rice(&mut rice).expect("the shell's settings register");
+    rice.register_all(&sue_wm::shortcuts::declarations(section, table))
+        .expect("the key settings register");
+    let mut paint = crate::studio::SuePaint::default();
+    let mut bound = sue_wm::shortcuts::Bound::default();
+    bound.refresh(&mut paint.menus, &rice, section, table);
+    assert_eq!(paint.command_keys("file.new", &rice), "Ctrl+N");
+    assert_eq!(paint.command_keys("file.open", &rice), "Ctrl+O");
+    assert_eq!(paint.command_keys("no.such.command", &rice), "");
+    assert_eq!(paint.command_keys("sub_tool.duplicate", &rice), "");
+    let (setting, value) = sue_wm::shortcuts::bind(
+        &rice,
+        section,
+        "sub_tool.duplicate",
+        &"Ctrl+Shift+D".parse().expect("a chord"),
+    );
+    rice.set(&setting, value).expect("the key is kept");
+    assert_eq!(
+        paint.command_keys("sub_tool.duplicate", &rice),
+        "Ctrl+Shift+D"
+    );
+}

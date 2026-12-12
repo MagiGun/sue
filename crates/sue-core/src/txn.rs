@@ -543,9 +543,19 @@ impl SetProperty {
     }
 }
 
+/// A property or setting key as people read it in the history: the part
+/// after the last dot, its `_` and `-` as spaces (`sue_paint.tool_size`
+/// reads `tool size`).
+#[must_use]
+pub fn readable_key(key: &str) -> String {
+    let last = key.rsplit(['.', ':', '/']).next().unwrap_or(key);
+    let words = if last.is_empty() { key } else { last };
+    words.replace(['_', '-'], " ").trim().to_owned()
+}
+
 impl ReversibleTransaction<Arena> for SetProperty {
     fn label(&self) -> String {
-        format!("Set {}", self.key)
+        format!("Set {}", readable_key(&self.key))
     }
 
     fn apply(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
@@ -596,7 +606,7 @@ impl SetMeta {
 
 impl ReversibleTransaction<Arena> for SetMeta {
     fn label(&self) -> String {
-        format!("Set {}", self.key)
+        format!("Set {}", readable_key(&self.key))
     }
 
     fn apply(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
@@ -1013,6 +1023,18 @@ impl ReversibleTransaction<Arena> for RasterEdit {
 mod tests {
     use super::*;
     use crate::{CHILD, OpaqueComponent, TimeSpan, UndoStack};
+
+    #[test]
+    fn a_set_step_reads_as_words_not_as_a_key() {
+        assert_eq!(readable_key("sue_paint.tool_size"), "tool size");
+        assert_eq!(readable_key("opacity"), "opacity");
+        assert_eq!(readable_key("paint:line-width"), "line width");
+        let id = EntityId::from_u128(7);
+        assert_eq!(
+            SetProperty::new(id, "sue_picture.blend_mode", 1.0).label(),
+            "Set blend mode"
+        );
+    }
 
     #[test]
     fn a_replaced_component_comes_back_exactly_under_the_same_id() {
