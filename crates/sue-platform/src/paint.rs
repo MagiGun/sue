@@ -67,207 +67,244 @@ impl TextureUpload for NoTextures {
     }
 }
 
-/// The format the images are held in. Not an sRGB one: egui's shader takes
-/// what it samples as sRGB and converts it itself, so a picture in an sRGB
-/// texture came out too dark in the middle tones.
-const IMAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// How every image texture stores its pixels. Deliberately plain rather
+/// than sRGB: egui's fragment shader decodes sRGB on its own, so a texture
+/// the GPU had already decoded got decoded twice and showed dull, heavy
+/// midtones.
+const STORED: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// [`IMAGE_FORMAT`] seen as sRGB, for the mip blits only. They then average
-/// in light instead of in the encoded bytes, which is what a zoomed out
-/// picture wants: averaged in bytes, fine black lines over white come out
-/// much darker than the eye reads them.
+/// The same bytes read as sRGB. Only the passes that build the smaller mip
+/// levels look through this format: the GPU then decodes before taking a
+/// mean and encodes after, so the mean is one of light. Taken over the raw
+/// bytes instead, thin dark strokes on paper shrink into a far heavier gray
+/// than the eye expects.
 ///
-/// A view in another format needs the device to allow view formats, which the
-/// GL backends (and so WebGL) do not: there the levels are blitted as
-/// [`IMAGE_FORMAT`] and average in bytes instead. The chain, which is what
-/// keeps a zoomed out picture smooth, is the same either way.
-const IMAGE_FORMAT_SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// Reading a texture through a second format needs view format support,
+/// which the GL backends (WebGL among them) lack. There the passes work on
+/// the stored bytes; the smaller levels exist and keep a shrunken picture
+/// smooth all the same.
+const STORED_AS_SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-/// How many levels a texture of `size` takes, the base one included.
+/// Mip levels for an image of `size`, the full size counted as one: the
+/// longer side's highest set bit, plus one. A degenerate size gets one.
 fn mip_levels(size: [u32; 2]) -> u32 {
-    32 - size[0].max(size[1]).max(1).leading_zeros()
+    let longer = size[0].max(size[1]).max(1);
+    longer.ilog2() + 1
 }
 
-/// Halves a texture one level at a time.
+/// Shrinks one mip level into the next.
 ///
-/// The GPU samples an image through the sampler we hand egui, so a picture
-/// drawn smaller than it is would take a plain bilinear tap that skips most
-/// of the pixels it covers: thin lines came out ragged, of a weight that
-/// wandered along them. With a chain to sample instead, the GPU picks the
-/// level that fits the screen and the picture stays smooth at every zoom.
-const MIP_SHADER: &str = r#"
-struct VertexOut {
-    @builtin(position) position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-};
-
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var source_sampler: sampler;
+/// Every texel of the target is the plain mean of the two by two block of
+/// the level above it (clamped at the far edges of an odd level). The
+/// reads use `textureLoad`, so no sampler takes part.
+///
+/// Why the levels exist at all: egui samples a picture through a sampler,
+/// and a picture shown smaller than it is would otherwise get one bilinear
+/// tap per screen pixel, skipping most of what the pixel covers. Fine
+/// strokes then broke up and their weight wandered. With the levels in
+/// place the GPU reads the one that matches the zoom.
+const HALVE_WGSL: &str = r"
+@group(0) @binding(0) var upper: texture_2d<f32>;
 
 @vertex
-fn vertex(@builtin(vertex_index) index: u32) -> VertexOut {
-    // One triangle over the whole target, its corners carrying the uv.
-    let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
-    var out: VertexOut;
-    out.position = vec4<f32>(corner * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
-    out.uv = corner;
-    return out;
+fn cover(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4<f32> {
+    // A triangle big enough that it covers all of clip space.
+    var spots = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(3.0, -1.0),
+        vec2<f32>(-1.0, 3.0),
+    );
+    return vec4<f32>(spots[corner], 0.0, 1.0);
 }
 
 @fragment
-fn fragment(in: VertexOut) -> @location(0) vec4<f32> {
-    return textureSampleLevel(source, source_sampler, in.uv, 0.0);
+fn halve(@builtin(position) pixel: vec4<f32>) -> @location(0) vec4<f32> {
+    let edge = vec2<i32>(textureDimensions(upper, 0)) - vec2<i32>(1, 1);
+    let first = vec2<i32>(pixel.xy) * 2;
+    let lo = min(first, edge);
+    let hi = min(first + vec2<i32>(1, 1), edge);
+    let sum = textureLoad(upper, lo, 0)
+        + textureLoad(upper, vec2<i32>(hi.x, lo.y), 0)
+        + textureLoad(upper, vec2<i32>(lo.x, hi.y), 0)
+        + textureLoad(upper, hi, 0);
+    return sum * 0.25;
 }
-"#;
+";
 
-/// The pipeline that blits each mip level out of the one above it.
-struct Mips {
-    layout: wgpu::BindGroupLayout,
+/// Fills the smaller mip levels of image textures on the GPU: one render
+/// pass per level, each reading the level just above.
+struct MipMaker {
     pipeline: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
-    /// Whether the levels can be blitted as sRGB views, and so average in
-    /// light. False where the device has no view formats (GL, WebGL).
-    srgb_views: bool,
+    inputs: wgpu::BindGroupLayout,
+    /// What both ends of a pass are viewed as: [`STORED_AS_SRGB`] where the
+    /// device can reinterpret a texture (means of light), [`STORED`] where
+    /// it cannot (means of bytes).
+    pass_format: wgpu::TextureFormat,
 }
 
-impl Mips {
-    fn new(device: &wgpu::Device, srgb_views: bool) -> Self {
-        let target = if srgb_views {
-            IMAGE_FORMAT_SRGB
-        } else {
-            IMAGE_FORMAT
+/// One prepared reduction of an image: the level above, bound for reading,
+/// and a view of the level it fills. Made once per texture, replayed after
+/// every upload.
+struct MipStep {
+    read: wgpu::BindGroup,
+    write: wgpu::TextureView,
+}
+
+impl MipMaker {
+    /// A maker for `device`. `reinterpret` says whether the device lets a
+    /// texture be viewed in another format.
+    fn new(device: &wgpu::Device, reinterpret: bool) -> Self {
+        use wgpu::{
+            BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, ColorTargetState,
+            ColorWrites, FragmentState, PipelineLayoutDescriptor, RenderPipelineDescriptor,
+            ShaderModuleDescriptor, ShaderSource, ShaderStages, TextureSampleType,
+            TextureViewDimension, VertexState,
         };
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sue-mips"),
-            source: wgpu::ShaderSource::Wgsl(MIP_SHADER.into()),
+
+        let pass_format = if reinterpret { STORED_AS_SRGB } else { STORED };
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("sue-halve"),
+            source: ShaderSource::Wgsl(Cow::Borrowed(HALVE_WGSL)),
         });
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sue-mips"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+        let upper_texture = BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Texture {
+                // Read with textureLoad only, so filtering is never asked for.
+                sample_type: TextureSampleType::Float { filterable: false },
+                view_dimension: TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let inputs = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("sue-halve"),
+            entries: std::slice::from_ref(&upper_texture),
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("sue-mips"),
-            bind_group_layouts: &[Some(&layout)],
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("sue-halve"),
+            bind_group_layouts: &[Some(&inputs)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sue-mips"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vertex"),
+        let output = ColorTargetState {
+            format: pass_format,
+            blend: None,
+            write_mask: ColorWrites::ALL,
+        };
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("sue-halve"),
+            layout: Some(&layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("cover"),
                 compilation_options: Default::default(),
                 buffers: &[],
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fragment"),
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("halve"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &[Some(output)],
             }),
-            primitive: wgpu::PrimitiveState::default(),
+            primitive: Default::default(),
             depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
+            multisample: Default::default(),
             multiview_mask: None,
             cache: None,
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("sue-mips"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
         Self {
-            layout,
             pipeline,
-            sampler,
-            srgb_views,
+            inputs,
+            pass_format,
         }
     }
 
-    /// The commands that fill every level of `texture` below the base one.
-    ///
-    /// The whole chain is blitted again on every upload, so a stroke on a
-    /// huge canvas pays for levels it is not showing. Blitting only the
-    /// levels a change reaches is the upgrade if that ever measures.
-    fn blit(
-        &self,
-        device: &wgpu::Device,
-        texture: &wgpu::Texture,
-        levels: u32,
-    ) -> wgpu::CommandBuffer {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("sue-mips"),
-        });
-        for level in 1..levels {
-            let view = |label: &'static str, level: u32| {
-                texture.create_view(&wgpu::TextureViewDescriptor {
-                    label: Some(label),
-                    format: self.srgb_views.then_some(IMAGE_FORMAT_SRGB),
-                    base_mip_level: level,
-                    mip_level_count: Some(1),
-                    ..Default::default()
-                })
-            };
-            let from = view("sue-mip-from", level - 1);
-            let to = view("sue-mip-to", level);
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sue-mips"),
-                layout: &self.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&from),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
+    /// Whether the means are taken in light (true) or over the stored bytes.
+    fn in_linear_light(&self) -> bool {
+        self.pass_format == STORED_AS_SRGB
+    }
+
+    /// The extra formats an image texture must allow views in.
+    fn view_formats(&self) -> &'static [wgpu::TextureFormat] {
+        if self.in_linear_light() {
+            &[STORED_AS_SRGB]
+        } else {
+            &[]
+        }
+    }
+
+    /// What an image texture must allow: egui samples it, uploads copy into
+    /// it, and the reduction passes draw into its smaller levels.
+    fn usage() -> wgpu::TextureUsages {
+        let shown_and_written =
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        shown_and_written | wgpu::TextureUsages::RENDER_ATTACHMENT
+    }
+
+    /// Prepares the reductions of `texture`, top level first. Empty for a
+    /// texture with a single level.
+    fn steps(&self, device: &wgpu::Device, texture: &wgpu::Texture) -> Vec<MipStep> {
+        let level_view = |level: u32| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("sue-halve-level"),
+                format: Some(self.pass_format),
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let mut above = level_view(0);
+        let mut steps = Vec::new();
+        for level in 1..texture.mip_level_count() {
+            let read = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sue-halve"),
+                layout: &self.inputs,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&above),
+                }],
             });
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("sue-mips"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &to,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
+            let write = level_view(level);
+            above = write.clone();
+            steps.push(MipStep { read, write });
+        }
+        steps
+    }
+
+    /// The commands that refill every smaller level from the full size one,
+    /// in order. `None` when there is nothing to refill.
+    ///
+    /// The whole chain is rebuilt after each upload, even when a stroke
+    /// touched a corner of a huge canvas. Rebuilding only the texels a
+    /// change reaches is the next step if this ever shows up in a profile.
+    fn encode(&self, device: &wgpu::Device, steps: &[MipStep]) -> Option<wgpu::CommandBuffer> {
+        if steps.is_empty() {
+            return None;
+        }
+        let mut commands = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("sue-halve"),
+        });
+        for step in steps {
+            let target = wgpu::RenderPassColorAttachment {
+                view: &step.write,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    // Every texel is drawn over, so what was there does not matter.
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            };
+            let mut pass = commands.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sue-halve"),
+                color_attachments: &[Some(target)],
+                ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, Some(&step.read), &[]);
             pass.draw(0..3, 0..1);
         }
-        encoder.finish()
+        Some(commands.finish())
     }
 }
 
@@ -275,8 +312,9 @@ struct NativeImage {
     version: u64,
     size: [u32; 2],
     nearest: bool,
-    levels: u32,
     texture: wgpu::Texture,
+    /// The prepared passes that refill its smaller mip levels.
+    mips: Vec<MipStep>,
     id: egui::TextureId,
     used: bool,
     /// When a painted frame first found it unused; `None` while frames
@@ -323,6 +361,23 @@ fn upload_pixels(
     Some(([out_w, out_h], Cow::Owned(out)))
 }
 
+/// How egui should sample an image texture. Magnifying is linear, or
+/// nearest when `nearest` asks for hard pixel edges (painting at 800%).
+/// Shrinking always blends between mip levels, the only way a picture shown
+/// small stays faithful to what each screen pixel covers.
+fn image_sampler(nearest: bool) -> wgpu::SamplerDescriptor<'static> {
+    let mut sampler = wgpu::SamplerDescriptor {
+        label: Some("sue-image"),
+        ..Default::default()
+    };
+    if !nearest {
+        sampler.mag_filter = wgpu::FilterMode::Linear;
+    }
+    sampler.min_filter = wgpu::FilterMode::Linear;
+    sampler.mipmap_filter = wgpu::MipmapFilterMode::Linear;
+    sampler
+}
+
 /// How long an image stays after the last frame that drew it.
 const IMAGE_KEEP: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -333,7 +388,7 @@ pub struct EguiPainter {
     queue: wgpu::Queue,
     renderer: egui_wgpu::Renderer,
     images: HashMap<u64, NativeImage>,
-    mips: Mips,
+    mips: MipMaker,
     max_side: u32,
 }
 
@@ -358,13 +413,10 @@ impl EguiPainter {
                 egui_wgpu::RendererOptions::default(),
             ),
             images: HashMap::new(),
-            mips: Mips::new(
-                &gpu.device,
-                gpu.adapter
-                    .get_downlevel_capabilities()
-                    .flags
-                    .contains(wgpu::DownlevelFlags::VIEW_FORMATS),
-            ),
+            mips: MipMaker::new(&gpu.device, {
+                let downlevel = gpu.adapter.get_downlevel_capabilities();
+                downlevel.flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)
+            }),
             max_side: gpu.device.limits().max_texture_dimension_2d,
         }
     }
@@ -625,12 +677,9 @@ impl TextureUpload for EguiPainter {
                 },
             );
         }
-        // A stroke changes the base level, so the chain below it is stale.
-        self.queue.submit(Some(self.mips.blit(
-            &self.device,
-            &image.texture,
-            image.levels,
-        )));
+        // The full size level just changed under the smaller ones.
+        self.queue
+            .submit(self.mips.encode(&self.device, &image.mips));
         image.version = version;
         image.used = true;
         Some(image.id)
@@ -666,54 +715,35 @@ impl TextureUpload for EguiPainter {
             if let Some(old) = self.images.remove(&key) {
                 self.renderer.free_texture(&old.id);
             }
-            let levels = mip_levels(upload_size);
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("sue-image"),
                 size: extent,
-                mip_level_count: levels,
+                mip_level_count: mip_levels(upload_size),
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 // As egui's own textures: egui's shader takes what it samples
                 // as sRGB and converts it itself, so an sRGB texture (which
                 // the GPU turns linear first) showed pictures too dark in the
                 // middle tones, too contrasty.
-                format: IMAGE_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_DST
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: if self.mips.srgb_views {
-                    &[IMAGE_FORMAT_SRGB]
-                } else {
-                    &[]
-                },
+                format: STORED,
+                usage: MipMaker::usage(),
+                view_formats: self.mips.view_formats(),
             });
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            // Nearest keeps pixels crisp when magnified, the way someone
-            // painting at 800% wants them. Below that, minifying asks for the
-            // mip chain, which a plain bilinear tap cannot replace.
             let id = self.renderer.register_native_texture_with_sampler_options(
                 &self.device,
                 &view,
-                wgpu::SamplerDescriptor {
-                    label: Some("sue-image"),
-                    mag_filter: if nearest {
-                        wgpu::FilterMode::Nearest
-                    } else {
-                        wgpu::FilterMode::Linear
-                    },
-                    min_filter: wgpu::FilterMode::Linear,
-                    mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                    ..Default::default()
-                },
+                image_sampler(nearest),
             );
+            let mips = self.mips.steps(&self.device, &texture);
             self.images.insert(
                 key,
                 NativeImage {
                     version,
                     size: upload_size,
                     nearest,
-                    levels,
                     texture,
+                    mips,
                     id,
                     used: true,
                     idle_since: None,
@@ -736,12 +766,9 @@ impl TextureUpload for EguiPainter {
             },
             extent,
         );
-        // The levels below the base one come from what was just written.
-        self.queue.submit(Some(self.mips.blit(
-            &self.device,
-            &image.texture,
-            image.levels,
-        )));
+        // Derive the smaller levels from the pixels just written.
+        self.queue
+            .submit(self.mips.encode(&self.device, &image.mips));
         image.version = version;
         image.used = true;
         Some(image.id)
@@ -845,69 +872,75 @@ mod tests {
     }
 
     #[test]
-    fn a_texture_takes_a_level_for_every_halving() {
-        assert_eq!(mip_levels([1600, 1200]), 11);
-        assert_eq!(mip_levels([1024, 1024]), 11);
-        assert_eq!(mip_levels([300, 200]), 9);
-        assert_eq!(mip_levels([1, 1]), 1);
+    fn mip_count_follows_the_longer_side() {
+        let cases = [
+            ([0_u32, 0_u32], 1_u32),
+            ([1, 1], 1),
+            ([2, 1], 2),
+            ([3, 5], 3),
+            ([1, 2048], 12),
+            ([2047, 16], 11),
+            ([1200, 1600], 11),
+        ];
+        for (size, want) in cases {
+            assert_eq!(mip_levels(size), want, "{size:?}");
+        }
     }
 
-    /// A picture drawn smaller than it is goes through its mip chain: what a
-    /// screen pixel covers is averaged, not sampled. A line every four
-    /// pixels, drawn a quarter size, comes out an even gray a quarter black,
-    /// instead of the white that a bilinear tap of the base level finds
-    /// between the lines (which is how a zoomed out picture lost its fine
-    /// detail and wandered in weight).
+    /// Showing a picture at a quarter of its size reads its smaller mip
+    /// levels, so each screen pixel is the mean of the sixteen texels under
+    /// it. Here one row in four is black: a single bilinear tap in the full
+    /// size level falls between two white rows and reads pure white, while
+    /// the mean is an even light gray everywhere.
     #[test]
-    fn a_picture_zoomed_out_averages_what_it_covers() {
+    fn a_shrunken_picture_shows_the_mean_of_what_it_covers() {
         let Ok(gpu) = crate::gpu::GpuContext::headless() else {
             return;
         };
         let mut painter = EguiPainter::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let pixels: Vec<u8> = (0..64 * 64)
-            .flat_map(|at| {
-                let value = if at % 4 == 0 { 0 } else { 255 };
-                [value, value, value, 255]
-            })
-            .collect();
-        let id = TextureUpload::texture(&mut painter, 1, 1, [64, 64], 4, &pixels, false)
-            .expect("an uploaded picture");
+        let side = 64_usize;
+        let mut stripes = Vec::with_capacity(side * side * 4);
+        for row in 0..side {
+            let shade = if row % 4 == 3 { 0_u8 } else { 255_u8 };
+            for _ in 0..side {
+                stripes.extend_from_slice(&[shade, shade, shade, 255]);
+            }
+        }
+        let texture = TextureUpload::texture(&mut painter, 7, 3, [64, 64], 4, &stripes, false)
+            .expect("the stripes upload");
         let ctx = egui::Context::default();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.painter().image(
-                id,
-                egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(16.0, 16.0)),
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
+        let frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let quarter = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(16.0, 16.0));
+            let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter()
+                .image(texture, quarter, whole, egui::Color32::WHITE);
         });
         let shot = painter
             .paint_offscreen(
                 &ctx,
                 [16, 16],
                 egui::Color32::BLACK,
-                output.shapes,
-                output.textures_delta,
+                frame.shapes,
+                frame.textures_delta,
                 1.0,
             )
-            .unwrap();
-        let gray: Vec<u8> = shot
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|pixel| pixel[0])
-            .collect();
-        let low = gray.iter().copied().min().unwrap_or_default();
-        let high = gray.iter().copied().max().unwrap_or_default();
-        // Averaged in light, a quarter black over white is the sRGB encoding
-        // of three quarters, about 225. A device with no view formats (the GL
-        // and WebGL backends) averages the encoded bytes instead, about 191.
-        // Either is the average of what the pixel covers; a bilinear tap of
-        // the base level reads 255, since it lands between the lines.
-        let want = if painter.mips.srgb_views { 225 } else { 191 };
-        assert!(
-            low.abs_diff(want) <= 12 && high.abs_diff(want) <= 12,
-            "the lines were sampled rather than averaged: {low} to {high}"
-        );
+            .expect("an offscreen frame");
+        // A quarter black over white: in light that is 0.75, which sRGB
+        // encodes as about 225. Without view formats (GL, WebGL) the mean is
+        // over the bytes, 255 * 0.75, about 191.
+        let expected: u8 = if painter.mips.in_linear_light() {
+            225
+        } else {
+            191
+        };
+        assert_eq!(shot.len(), 16 * 16 * 4);
+        for (at, pixel) in shot.chunks_exact(4).enumerate() {
+            for &channel in &pixel[..3] {
+                assert!(
+                    channel.abs_diff(expected) <= 12,
+                    "pixel {at} reads {channel}, not near {expected}: sampled, not averaged"
+                );
+            }
+        }
     }
 }
