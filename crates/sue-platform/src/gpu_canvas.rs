@@ -1,0 +1,1120 @@
+//! A GPU that composites pictures in tiles, for whoever knows how: the
+//! pictures' pixels kept on the GPU as square pages, a program (WGSL)
+//! that works out one pixel from a list of words, and a canvas texture
+//! the program draws into, a rectangle at a time.
+//!
+//! The executor knows nothing of layers or blend modes. A caller (Sue's
+//! picture engine) puts the pages it needs on the GPU, hands over a
+//! program once, and then asks for tiles: each tile is a rectangle of a
+//! canvas and the words its program reads for it. Settings travel in a
+//! texture of words, never in an array of a uniform buffer, which
+//! Direct3D's old shader compiler (FXC) turns into a loop over ten times
+//! slower. Work is cut into short submissions, so a weak GPU is never
+//! held long enough for the system to reset it; if the device is lost
+//! all the same, [`CanvasGpu::is_lost`] says so and every call fails
+//! until the caller starts again with a new device.
+//!
+//! The program is WGSL appended to [`PRELUDE`], which declares what it may
+//! use and must end in a function
+//! `fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32>`:
+//! the color (RGBA, 0 to 1) of canvas pixel `pixel`, whose tile's words
+//! are `word(first)` to `word(first + count - 1)`. What it answers is
+//! written to the canvas, an `Rgba8Unorm` texture, rounded to the nearest
+//! byte.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use wgpu::util::DeviceExt;
+
+use crate::gpu::GpuContext;
+
+/// The side of a page, in pixels.
+pub const PAGE: u32 = 256;
+
+/// Words in a row of the word texture.
+const WORDS_WIDTH: u32 = 2048;
+
+/// How much work one submission may hold: pixels times words, summed
+/// over its tiles. About 2 ms on a small integrated GPU.
+const BATCH_COST: u64 = 1 << 25;
+
+/// What the program may use, ahead of its own source:
+///
+/// - `word(index) -> vec4<u32>`: the job's words;
+/// - `color_texel(page, at) -> vec4<f32>`: pixel `at` (0 to 255 each way)
+///   of a color page, straight RGBA, each byte read as `byte / 255`;
+/// - `gray_texel(page, at) -> f32`: the same of a gray page.
+pub const PRELUDE: &str = r"
+struct CanvasInfo {
+    size: vec2<f32>,
+    words_width: u32,
+    pad: u32,
+};
+
+@group(0) @binding(0) var color_pages: texture_2d_array<f32>;
+@group(0) @binding(1) var gray_pages: texture_2d_array<f32>;
+@group(0) @binding(2) var words: texture_2d<u32>;
+@group(0) @binding(3) var<uniform> canvas: CanvasInfo;
+
+fn word(index: u32) -> vec4<u32> {
+    let width = canvas.words_width;
+    return textureLoad(words, vec2<i32>(i32(index % width), i32(index / width)), 0);
+}
+
+fn color_texel(page: u32, at: vec2<i32>) -> vec4<f32> {
+    return textureLoad(color_pages, at, i32(page), 0);
+}
+
+fn gray_texel(page: u32, at: vec2<i32>) -> f32 {
+    return textureLoad(gray_pages, at, i32(page), 0).r;
+}
+
+struct TileOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) ops: vec2<u32>,
+};
+
+// Each tile is drawn as two triangles over its rectangle; its header word
+// says where the rectangle is and where its words are.
+@vertex
+fn tile_vertex(
+    @builtin(vertex_index) corner: u32,
+    @builtin(instance_index) tile: u32,
+) -> TileOut {
+    let head = word(tile);
+    let x0 = f32(head.x & 0xffffu);
+    let y0 = f32(head.x >> 16u);
+    let x1 = f32(head.y & 0xffffu);
+    let y1 = f32(head.y >> 16u);
+    var xs = array<f32, 6>(x0, x1, x0, x0, x1, x1);
+    var ys = array<f32, 6>(y0, y0, y1, y1, y0, y1);
+    var out: TileOut;
+    let at = vec2<f32>(xs[corner], ys[corner]);
+    out.position = vec4<f32>(
+        at.x / canvas.size.x * 2.0 - 1.0,
+        1.0 - at.y / canvas.size.y * 2.0,
+        0.0,
+        1.0,
+    );
+    out.ops = head.zw;
+    return out;
+}
+
+@fragment
+fn tile_fragment(input: TileOut) -> @location(0) vec4<f32> {
+    return composite(vec2<i32>(input.position.xy), input.ops.x, input.ops.y);
+}
+";
+
+/// What a page holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PageKind {
+    /// Four bytes a pixel, straight RGBA.
+    Color,
+    /// One byte a pixel.
+    Gray,
+}
+
+impl PageKind {
+    fn format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Color => wgpu::TextureFormat::Rgba8Unorm,
+            Self::Gray => wgpu::TextureFormat::R8Unorm,
+        }
+    }
+
+    /// Bytes a pixel.
+    #[must_use]
+    pub fn bytes(self) -> u32 {
+        match self {
+            Self::Color => 4,
+            Self::Gray => 1,
+        }
+    }
+}
+
+/// A page of one kind, by its place on the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Page(pub u32);
+
+/// One tile of a job: a rectangle `[x0, y0, x1, y1]` of the canvas and
+/// the words its program reads for it.
+#[derive(Clone, Copy, Debug)]
+pub struct Tile<'a> {
+    /// Canvas pixels.
+    pub rect: [u32; 4],
+    /// The program's words for every pixel of it.
+    pub words: &'a [[u32; 4]],
+}
+
+/// Why the GPU did not do what was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CanvasGpuError {
+    /// The device is gone (reset, removed, out of memory).
+    Lost,
+    /// The program did not compile, with the compiler's words.
+    Program(String),
+    /// No such program or canvas, or a rectangle outside its canvas.
+    Unknown,
+    /// No room for another page.
+    Full,
+    /// The GPU said no, with its words.
+    Failed(String),
+}
+
+impl std::fmt::Display for CanvasGpuError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Lost => write!(f, "the GPU device is lost"),
+            Self::Program(words) => write!(f, "the GPU program does not compile: {words}"),
+            Self::Unknown => write!(f, "no such GPU program, canvas or place"),
+            Self::Full => write!(f, "no room on the GPU for another page"),
+            Self::Failed(words) => write!(f, "the GPU failed: {words}"),
+        }
+    }
+}
+
+impl std::error::Error for CanvasGpuError {}
+
+/// A GPU that composites in tiles (see the module). Nothing in it names a
+/// GPU library, so the picture engine and the studios use it without one.
+pub trait CanvasGpu {
+    /// A page of `kind` to write to; what it holds is unknown until it is
+    /// written.
+    ///
+    /// # Errors
+    /// [`CanvasGpuError::Full`] when the GPU has no room for it.
+    fn alloc_page(&mut self, kind: PageKind) -> Result<Page, CanvasGpuError>;
+
+    /// Gives `page` back.
+    fn free_page(&mut self, kind: PageKind, page: Page);
+
+    /// How many pages of `kind` are in use.
+    fn pages_used(&self, kind: PageKind) -> u32;
+
+    /// Writes `size` pixels of `bytes` (rows `stride` bytes apart, as
+    /// many bytes a pixel as `kind` takes) to `page` at pixel `at`. The
+    /// writes wait to be sent together with the next job.
+    fn write_page(
+        &mut self,
+        kind: PageKind,
+        page: Page,
+        at: [u32; 2],
+        size: [u32; 2],
+        bytes: &[u8],
+        stride: usize,
+    );
+
+    /// Makes program `key` from `source` (see [`PRELUDE`]), unless it is
+    /// made already.
+    ///
+    /// # Errors
+    /// [`CanvasGpuError::Program`] when it does not compile.
+    fn program(&mut self, key: u64, source: &str) -> Result<(), CanvasGpuError>;
+
+    /// Makes canvas `key` of `size` pixels, or makes it again (cleared)
+    /// at another size.
+    ///
+    /// # Errors
+    /// When the GPU cannot.
+    fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<(), CanvasGpuError>;
+
+    /// Draws `tiles` into canvas `canvas` with program `program`, in as
+    /// many short submissions as they need. What the tiles leave out of
+    /// the canvas stays as it was.
+    ///
+    /// # Errors
+    /// An unknown program or canvas, a tile outside the canvas, or a lost
+    /// device.
+    fn run(&mut self, program: u64, canvas: u64, tiles: &[Tile<'_>]) -> Result<(), CanvasGpuError>;
+
+    /// Reads `rect` of canvas `canvas` back, four bytes a pixel, row by
+    /// row (for tests; it waits for the GPU).
+    ///
+    /// # Errors
+    /// An unknown canvas, a rectangle outside it, or a lost device.
+    fn read(&mut self, canvas: u64, rect: [u32; 4]) -> Result<Vec<u8>, CanvasGpuError>;
+
+    /// `true` once the device is lost: everything fails from then on.
+    fn is_lost(&self) -> bool;
+}
+
+/// The pages of one kind: a texture array that grows as pages are taken.
+struct Pages {
+    texture: wgpu::Texture,
+    capacity: u32,
+    most: u32,
+    free: Vec<u32>,
+    next: u32,
+}
+
+impl Pages {
+    fn new(device: &wgpu::Device, kind: PageKind, most: u32) -> Self {
+        let capacity = 4.min(most);
+        Self {
+            texture: page_texture(device, kind, capacity),
+            capacity,
+            most,
+            free: Vec::new(),
+            next: 0,
+        }
+    }
+
+    fn used(&self) -> u32 {
+        self.next - self.free.len() as u32
+    }
+}
+
+fn page_texture(device: &wgpu::Device, kind: PageKind, layers: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sue-canvas-pages"),
+        size: wgpu::Extent3d {
+            width: PAGE,
+            height: PAGE,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: kind.format(),
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// A write of a page waiting to be sent: where it goes and where its rows
+/// are in the staging bytes.
+struct Waiting {
+    kind: PageKind,
+    page: u32,
+    at: [u32; 2],
+    size: [u32; 2],
+    offset: u64,
+    row: u32,
+}
+
+struct Canvas {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: [u32; 2],
+    info: wgpu::Buffer,
+}
+
+/// [`CanvasGpu`] on a wgpu device.
+pub struct GpuCanvas {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    lost: Arc<AtomicBool>,
+    color: Pages,
+    gray: Pages,
+    words: wgpu::Texture,
+    word_rows: u32,
+    max_rows: u32,
+    inputs: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    programs: HashMap<u64, wgpu::RenderPipeline>,
+    canvases: HashMap<u64, Canvas>,
+    waiting: Vec<Waiting>,
+    staging: Vec<u8>,
+    batch_cost: u64,
+}
+
+impl std::fmt::Debug for GpuCanvas {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GpuCanvas")
+            .field("color_pages", &self.color.used())
+            .field("gray_pages", &self.gray.used())
+            .field("canvases", &self.canvases.len())
+            .finish_non_exhaustive()
+    }
+}
+
+fn words_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sue-canvas-words"),
+        size: wgpu::Extent3d {
+            width: WORDS_WIDTH,
+            height: rows,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Uint,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+impl GpuCanvas {
+    /// An executor on `gpu`'s device. It takes over the device's lost
+    /// callback to know when the device goes.
+    #[must_use]
+    pub fn new(gpu: &GpuContext) -> Self {
+        let device = gpu.device.clone();
+        let lost = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&lost);
+        device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
+        let limits = device.limits();
+        let most = limits.max_texture_array_layers;
+        let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let float = wgpu::TextureSampleType::Float { filterable: false };
+        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sue-canvas"),
+            entries: &[
+                texture(0, float, wgpu::TextureViewDimension::D2Array),
+                texture(1, float, wgpu::TextureViewDimension::D2Array),
+                texture(
+                    2,
+                    wgpu::TextureSampleType::Uint,
+                    wgpu::TextureViewDimension::D2,
+                ),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sue-canvas"),
+            bind_group_layouts: &[Some(&inputs)],
+            immediate_size: 0,
+        });
+        Self {
+            color: Pages::new(&device, PageKind::Color, most),
+            gray: Pages::new(&device, PageKind::Gray, most),
+            words: words_texture(&device, 1),
+            word_rows: 1,
+            max_rows: limits.max_texture_dimension_2d,
+            device,
+            queue: gpu.queue.clone(),
+            lost,
+            inputs,
+            layout,
+            programs: HashMap::new(),
+            canvases: HashMap::new(),
+            waiting: Vec::new(),
+            staging: Vec::new(),
+            batch_cost: BATCH_COST,
+        }
+    }
+
+    /// Sets how much work one submission may hold (pixels times words),
+    /// so a test can see the work cut into many.
+    pub fn set_batch_cost(&mut self, cost: u64) {
+        self.batch_cost = cost.max(1);
+    }
+
+    fn pages_mut(&mut self, kind: PageKind) -> &mut Pages {
+        match kind {
+            PageKind::Color => &mut self.color,
+            PageKind::Gray => &mut self.gray,
+        }
+    }
+
+    fn check(&self) -> Result<(), CanvasGpuError> {
+        if self.lost.load(Ordering::Relaxed) {
+            Err(CanvasGpuError::Lost)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Makes room for `layers` pages of `kind`: a larger texture with the
+    /// old pages copied into it.
+    fn grow(&mut self, kind: PageKind, layers: u32) {
+        let device = self.device.clone();
+        let pages = self.pages_mut(kind);
+        if layers <= pages.capacity {
+            return;
+        }
+        let capacity = layers.max(pages.capacity * 2).min(pages.most);
+        let texture = page_texture(&device, kind, capacity);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("sue-canvas-grow"),
+        });
+        encoder.copy_texture_to_texture(
+            pages.texture.as_image_copy(),
+            texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: PAGE,
+                height: PAGE,
+                depth_or_array_layers: pages.capacity,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+        let pages = self.pages_mut(kind);
+        pages.texture = texture;
+        pages.capacity = capacity;
+    }
+
+    /// Sends the page writes waiting, all from one staging buffer.
+    fn flush(&mut self) {
+        if self.waiting.is_empty() {
+            return;
+        }
+        let staging = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sue-canvas-staging"),
+                contents: &self.staging,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sue-canvas-writes"),
+            });
+        for write in &self.waiting {
+            let texture = match write.kind {
+                PageKind::Color => &self.color.texture,
+                PageKind::Gray => &self.gray.texture,
+            };
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &staging,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: write.offset,
+                        bytes_per_row: Some(write.row),
+                        rows_per_image: Some(write.size[1]),
+                    },
+                },
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: write.at[0],
+                        y: write.at[1],
+                        z: write.page,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::Extent3d {
+                    width: write.size[0],
+                    height: write.size[1],
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.queue.submit([encoder.finish()]);
+        self.waiting.clear();
+        self.staging.clear();
+    }
+
+    fn bind(&self, canvas: &Canvas) -> wgpu::BindGroup {
+        let array = |texture: &wgpu::Texture| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2Array),
+                ..Default::default()
+            })
+        };
+        let color = array(&self.color.texture);
+        let gray = array(&self.gray.texture);
+        let words = self
+            .words
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sue-canvas"),
+            layout: &self.inputs,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&color),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&gray),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&words),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: canvas.info.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
+    /// Cuts `tiles` into submissions of at most the batch cost (and as
+    /// many words as the word texture can grow to), each at least one
+    /// tile.
+    fn batches(&self, tiles: &[Tile<'_>]) -> Vec<std::ops::Range<usize>> {
+        let room = u64::from(self.max_rows) * u64::from(WORDS_WIDTH);
+        let mut out = Vec::new();
+        let (mut start, mut cost, mut words) = (0, 0_u64, 0_u64);
+        for (index, tile) in tiles.iter().enumerate() {
+            let [x0, y0, x1, y1] = tile.rect;
+            let pixels = u64::from(x1.saturating_sub(x0)) * u64::from(y1.saturating_sub(y0));
+            let own = pixels * (tile.words.len() as u64 + 1);
+            let need = tile.words.len() as u64 + 1;
+            if index > start && (cost + own > self.batch_cost || words + need > room) {
+                out.push(start..index);
+                (start, cost, words) = (index, 0, 0);
+            }
+            cost += own;
+            words += need;
+        }
+        if start < tiles.len() {
+            out.push(start..tiles.len());
+        }
+        out
+    }
+
+    /// Writes the words of `tiles` (headers first, then each tile's
+    /// words) to the word texture, growing it as needed.
+    fn write_words(&mut self, tiles: &[Tile<'_>]) {
+        let total: usize = tiles.len() + tiles.iter().map(|tile| tile.words.len()).sum::<usize>();
+        let rows = (total as u32).div_ceil(WORDS_WIDTH).max(1);
+        if rows > self.word_rows {
+            let rows = rows.max(self.word_rows * 2).min(self.max_rows);
+            self.words = words_texture(&self.device, rows);
+            self.word_rows = rows;
+        }
+        let mut texels: Vec<u32> = Vec::with_capacity(rows as usize * WORDS_WIDTH as usize * 4);
+        let mut first = tiles.len() as u32;
+        for tile in tiles {
+            let [x0, y0, x1, y1] = tile.rect;
+            let count = tile.words.len() as u32;
+            texels.extend_from_slice(&[x0 | (y0 << 16), x1 | (y1 << 16), first, count]);
+            first += count;
+        }
+        for tile in tiles {
+            for word in tile.words {
+                texels.extend_from_slice(word);
+            }
+        }
+        texels.resize(rows as usize * WORDS_WIDTH as usize * 4, 0);
+        let bytes: Vec<u8> = texels.iter().flat_map(|word| word.to_le_bytes()).collect();
+        self.queue.write_texture(
+            self.words.as_image_copy(),
+            &bytes,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(WORDS_WIDTH * 16),
+                rows_per_image: Some(rows),
+            },
+            wgpu::Extent3d {
+                width: WORDS_WIDTH,
+                height: rows,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+impl CanvasGpu for GpuCanvas {
+    fn alloc_page(&mut self, kind: PageKind) -> Result<Page, CanvasGpuError> {
+        self.check()?;
+        if let Some(page) = self.pages_mut(kind).free.pop() {
+            return Ok(Page(page));
+        }
+        let pages = self.pages_mut(kind);
+        if pages.next >= pages.most {
+            return Err(CanvasGpuError::Full);
+        }
+        let page = pages.next;
+        // Writes waiting for the old texture must land there first.
+        if page >= pages.capacity {
+            self.flush();
+            self.grow(kind, page + 1);
+        }
+        self.pages_mut(kind).next += 1;
+        Ok(Page(page))
+    }
+
+    fn free_page(&mut self, kind: PageKind, page: Page) {
+        let pages = self.pages_mut(kind);
+        if page.0 < pages.next && !pages.free.contains(&page.0) {
+            pages.free.push(page.0);
+        }
+    }
+
+    fn pages_used(&self, kind: PageKind) -> u32 {
+        match kind {
+            PageKind::Color => self.color.used(),
+            PageKind::Gray => self.gray.used(),
+        }
+    }
+
+    fn write_page(
+        &mut self,
+        kind: PageKind,
+        page: Page,
+        at: [u32; 2],
+        size: [u32; 2],
+        bytes: &[u8],
+        stride: usize,
+    ) {
+        let [width, height] = [
+            size[0].min(PAGE.saturating_sub(at[0])),
+            size[1].min(PAGE.saturating_sub(at[1])),
+        ];
+        let pages = match kind {
+            PageKind::Color => &self.color,
+            PageKind::Gray => &self.gray,
+        };
+        if width == 0 || height == 0 || page.0 >= pages.next {
+            return;
+        }
+        let line = (width * kind.bytes()) as usize;
+        if bytes.len() < stride * (height as usize - 1) + line {
+            return;
+        }
+        let row = (line as u32).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let offset = self
+            .staging
+            .len()
+            .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT as usize);
+        self.staging.resize(offset, 0);
+        for y in 0..height as usize {
+            self.staging
+                .extend_from_slice(&bytes[y * stride..y * stride + line]);
+            self.staging.resize(offset + (y + 1) * row as usize, 0);
+        }
+        self.waiting.push(Waiting {
+            kind,
+            page: page.0,
+            at,
+            size: [width, height],
+            offset: offset as u64,
+            row,
+        });
+    }
+
+    fn program(&mut self, key: u64, source: &str) -> Result<(), CanvasGpuError> {
+        self.check()?;
+        if self.programs.contains_key(&key) {
+            return Ok(());
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let text = format!("{PRELUDE}\n{source}");
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("sue-canvas"),
+                source: wgpu::ShaderSource::Wgsl(text.into()),
+            });
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("sue-canvas"),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("tile_vertex"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("tile_fragment"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(CanvasGpuError::Program(error.to_string()));
+        }
+        self.programs.insert(key, pipeline);
+        Ok(())
+    }
+
+    fn canvas(&mut self, key: u64, size: [u32; 2]) -> Result<(), CanvasGpuError> {
+        self.check()?;
+        let limit = self.max_rows.min(u32::from(u16::MAX));
+        if size[0] == 0 || size[1] == 0 || size[0] > limit || size[1] > limit {
+            return Err(CanvasGpuError::Unknown);
+        }
+        if self
+            .canvases
+            .get(&key)
+            .is_some_and(|canvas| canvas.size == size)
+        {
+            return Ok(());
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sue-canvas"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut info = Vec::with_capacity(16);
+        info.extend_from_slice(&(size[0] as f32).to_le_bytes());
+        info.extend_from_slice(&(size[1] as f32).to_le_bytes());
+        info.extend_from_slice(&WORDS_WIDTH.to_le_bytes());
+        info.extend_from_slice(&0_u32.to_le_bytes());
+        let info = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("sue-canvas-info"),
+                contents: &info,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        self.canvases.insert(
+            key,
+            Canvas {
+                texture,
+                view,
+                size,
+                info,
+            },
+        );
+        Ok(())
+    }
+
+    fn run(&mut self, program: u64, canvas: u64, tiles: &[Tile<'_>]) -> Result<(), CanvasGpuError> {
+        self.check()?;
+        let size = self
+            .canvases
+            .get(&canvas)
+            .ok_or(CanvasGpuError::Unknown)?
+            .size;
+        if !self.programs.contains_key(&program) {
+            return Err(CanvasGpuError::Unknown);
+        }
+        if tiles.iter().any(|tile| {
+            let [x0, y0, x1, y1] = tile.rect;
+            x0 > x1 || y0 > y1 || x1 > size[0] || y1 > size[1]
+        }) {
+            return Err(CanvasGpuError::Unknown);
+        }
+        self.flush();
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for batch in self.batches(tiles) {
+            let tiles = &tiles[batch];
+            self.write_words(tiles);
+            let target = &self.canvases[&canvas];
+            let group = self.bind(target);
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("sue-canvas"),
+                });
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("sue-canvas"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target.view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                pass.set_pipeline(&self.programs[&program]);
+                pass.set_bind_group(0, Some(&group), &[]);
+                pass.draw(0..6, 0..tiles.len() as u32);
+            }
+            self.queue.submit([encoder.finish()]);
+        }
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(CanvasGpuError::Failed(error.to_string()));
+        }
+        self.check()
+    }
+
+    fn read(&mut self, canvas: u64, rect: [u32; 4]) -> Result<Vec<u8>, CanvasGpuError> {
+        self.check()?;
+        let target = self.canvases.get(&canvas).ok_or(CanvasGpuError::Unknown)?;
+        let [x0, y0, x1, y1] = rect;
+        if x0 >= x1 || y0 >= y1 || x1 > target.size[0] || y1 > target.size[1] {
+            return Err(CanvasGpuError::Unknown);
+        }
+        let (width, height) = (x1 - x0, y1 - y0);
+        let unpadded = width * 4;
+        let padded = unpadded.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+            * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sue-canvas-read"),
+            size: u64::from(padded) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("sue-canvas-read"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+            let _ = sender.send(result);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
+        receiver
+            .recv()
+            .map_err(|_| CanvasGpuError::Lost)?
+            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
+        let mapped = buffer
+            .get_mapped_range(..)
+            .map_err(|error| CanvasGpuError::Failed(error.to_string()))?;
+        let mut out = Vec::with_capacity((unpadded * height) as usize);
+        for row in mapped.chunks(padded as usize) {
+            out.extend_from_slice(&row[..unpadded as usize]);
+        }
+        drop(mapped);
+        buffer.unmap();
+        Ok(out)
+    }
+
+    fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A device to test on, or `None` with a word in the output.
+    fn gpu() -> Option<GpuContext> {
+        match GpuContext::headless_for_tests() {
+            Ok(gpu) => {
+                println!("on {}", gpu.adapter_label());
+                Some(gpu)
+            }
+            Err(error) => {
+                println!("skipped: no GPU adapter to test on ({error})");
+                None
+            }
+        }
+    }
+
+    /// Shows a color page where the tile's first word names it, or the
+    /// gray page of its second word as gray.
+    const SHOW_PAGE: &str = r"
+fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
+    let head = word(first);
+    let at = pixel - vec2<i32>(i32(head.z), i32(head.w));
+    if (head.x == 0u) {
+        return color_texel(head.y, at);
+    }
+    let v = gray_texel(head.y, at);
+    return vec4<f32>(v, v, v, 1.0);
+}
+";
+
+    fn noise(seed: u32, count: usize) -> Vec<u8> {
+        (0..count)
+            .map(|i| ((i as u32 ^ seed).wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn pages_go_up_and_come_back_through_a_program() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let mut canvas = GpuCanvas::new(&gpu);
+        // More pages than the first texture holds: it grows, and what
+        // was written before the growth stays.
+        let mut pages = Vec::new();
+        let mut contents = Vec::new();
+        for index in 0..7_u32 {
+            let page = canvas.alloc_page(PageKind::Color).expect("a page");
+            let bytes = noise(index, (PAGE * PAGE * 4) as usize);
+            canvas.write_page(
+                PageKind::Color,
+                page,
+                [0, 0],
+                [PAGE, PAGE],
+                &bytes,
+                (PAGE * 4) as usize,
+            );
+            pages.push(page);
+            contents.push(bytes);
+        }
+        assert_eq!(canvas.pages_used(PageKind::Color), 7);
+        // A gray page written in part: a 10 by 3 piece at (5, 7).
+        let gray = canvas.alloc_page(PageKind::Gray).expect("a gray page");
+        canvas.write_page(
+            PageKind::Gray,
+            gray,
+            [0, 0],
+            [PAGE, PAGE],
+            &vec![0; (PAGE * PAGE) as usize],
+            PAGE as usize,
+        );
+        let piece = noise(99, 30);
+        canvas.write_page(PageKind::Gray, gray, [5, 7], [10, 3], &piece, 10);
+        canvas.program(1, SHOW_PAGE).expect("compiles");
+        canvas.canvas(1, [PAGE * 4, PAGE * 2]).expect("a canvas");
+        let words: Vec<[[u32; 4]; 1]> = (0..8_u32)
+            .map(|index| {
+                let (x, y) = ((index % 4) * PAGE, (index / 4) * PAGE);
+                if index < 7 {
+                    [[0, pages[index as usize].0, x, y]]
+                } else {
+                    [[1, gray.0, x, y]]
+                }
+            })
+            .collect();
+        let tiles: Vec<Tile<'_>> = words
+            .iter()
+            .enumerate()
+            .map(|(index, words)| {
+                let (x, y) = ((index as u32 % 4) * PAGE, (index as u32 / 4) * PAGE);
+                Tile {
+                    rect: [x, y, x + PAGE, y + PAGE],
+                    words,
+                }
+            })
+            .collect();
+        canvas.run(1, 1, &tiles).expect("drawn");
+        for (index, want) in contents.iter().enumerate() {
+            let (x, y) = ((index as u32 % 4) * PAGE, (index as u32 / 4) * PAGE);
+            let got = canvas.read(1, [x, y, x + PAGE, y + PAGE]).expect("read");
+            assert!(got == *want, "page {index} came back changed");
+        }
+        let got = canvas
+            .read(1, [3 * PAGE + 5, PAGE + 7, 3 * PAGE + 15, PAGE + 10])
+            .expect("read");
+        for (at, value) in piece.iter().enumerate() {
+            assert_eq!(
+                got[at * 4..at * 4 + 4],
+                [*value, *value, *value, 255],
+                "gray {at}"
+            );
+        }
+        // A page given back is the next one taken.
+        canvas.free_page(PageKind::Color, pages[3]);
+        assert_eq!(canvas.pages_used(PageKind::Color), 6);
+        assert_eq!(canvas.alloc_page(PageKind::Color), Ok(pages[3]));
+    }
+
+    #[test]
+    fn work_is_cut_into_short_submissions_and_leaves_the_rest() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let mut canvas = GpuCanvas::new(&gpu);
+        canvas
+            .program(
+                2,
+                r"
+fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
+    let w = word(first + count - 1u);
+    return vec4<f32>(f32(w.x) / 255.0, f32(w.y) / 255.0, f32(count) / 255.0, 1.0);
+}
+",
+            )
+            .expect("compiles");
+        canvas.canvas(2, [64, 64]).expect("a canvas");
+        let lists: Vec<Vec<[u32; 4]>> = (0..64_u32)
+            .map(|index| (0..=index % 5).map(|n| [index, n, 0, 0]).collect())
+            .collect();
+        let tiles: Vec<Tile<'_>> = lists
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != 9)
+            .map(|(index, words)| {
+                let (x, y) = ((index as u32 % 8) * 8, (index as u32 / 8) * 8);
+                Tile {
+                    rect: [x, y, x + 8, y + 8],
+                    words,
+                }
+            })
+            .collect();
+        // A few tiles a submission.
+        canvas.set_batch_cost(64 * 8);
+        assert!(canvas.batches(&tiles).len() > 10);
+        canvas.run(2, 2, &tiles).expect("drawn");
+        let all = canvas.read(2, [0, 0, 64, 64]).expect("read");
+        for index in 0..64_u32 {
+            let (x, y) = ((index % 8) * 8 + 3, (index / 8) * 8 + 5);
+            let at = ((y * 64 + x) * 4) as usize;
+            let want = if index == 9 {
+                // Left out: as a new canvas is.
+                [0, 0, 0, 0]
+            } else {
+                [index as u8, (index % 5) as u8, (index % 5 + 1) as u8, 255]
+            };
+            assert_eq!(all[at..at + 4], want, "tile {index}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_does_not_compile_is_an_error_not_a_crash() {
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let mut canvas = GpuCanvas::new(&gpu);
+        let result = canvas.program(3, "fn composite(pixel: vec2<i32>) -> f32 { return nope; }");
+        assert!(
+            matches!(result, Err(CanvasGpuError::Program(_))),
+            "{result:?}"
+        );
+        canvas.canvas(3, [8, 8]).expect("a canvas");
+        assert_eq!(canvas.run(3, 3, &[]), Err(CanvasGpuError::Unknown));
+        assert!(!canvas.is_lost());
+    }
+}

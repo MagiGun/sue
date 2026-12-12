@@ -123,6 +123,21 @@ impl GpuContext {
         pollster::block_on(Self::with_instance(instance, None, preference))
     }
 
+    /// The headless device GPU tests run on: [`Self::headless`], or the
+    /// kind of GPU `SUE_GPU` names (`integrated` or `discrete`), so the
+    /// same tests can be run on every GPU of a machine (with
+    /// `WGPU_BACKEND` choosing its API).
+    ///
+    /// # Errors
+    /// [`PlatformError::Gpu`] if no adapter or device is available.
+    pub fn headless_for_tests() -> Result<Self, PlatformError> {
+        match std::env::var("SUE_GPU").as_deref() {
+            Ok("discrete") => Self::headless_on(GpuPreference::Discrete),
+            Ok("integrated") => Self::headless_on(GpuPreference::Integrated),
+            _ => Self::headless(),
+        }
+    }
+
     /// Picks an adapter compatible with `surface` (if any) by `preference`
     /// and opens a device.
     pub(crate) async fn with_instance(
