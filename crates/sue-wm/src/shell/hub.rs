@@ -31,6 +31,9 @@ use crate::{ShellRequest, Theme};
 /// tighter margins and smaller cards.
 pub const NARROW: f32 = 560.0;
 
+/// How many recent projects Sue START lists at most.
+const RECENT: usize = 12;
+
 /// The widest the list grows; past it the page keeps a calm column in
 /// the middle.
 const COLUMN: f32 = 1240.0;
@@ -83,8 +86,8 @@ struct Recent {
 }
 
 impl Shell {
-    /// The recent projects Sue START lists, newest first, as many as
-    /// Settings allows.
+    /// The recent projects Sue START lists, newest first, at most
+    /// [`RECENT`].
     fn start_recents(&self, io: &ShellIo<'_>) -> Vec<Recent> {
         let mut recent: Vec<Recent> = io
             .work
@@ -118,7 +121,7 @@ impl Shell {
                 }),
         );
         recent.sort_by_key(|item| std::cmp::Reverse(item.when));
-        recent.truncate(self.config.recent_count);
+        recent.truncate(RECENT);
         recent
     }
 
@@ -131,9 +134,8 @@ impl Shell {
 
     /// `true` when Sue START has a recent project to show.
     pub(super) fn start_has_recents(&self, io: &ShellIo<'_>) -> bool {
-        self.config.recent_count > 0
-            && (io.work.recent().next().is_some()
-                || io.work.unsaved().any(|kept| Self::kept_is_ours(io, kept)))
+        io.work.recent().next().is_some()
+            || io.work.unsaved().any(|kept| Self::kept_is_ours(io, kept))
     }
 
     /// Sue START: its name, then the recent projects.

@@ -30,8 +30,8 @@ use crate::palette::Palette;
 use crate::ui::dialog::places as dialog_places;
 use crate::{
     AppletContext, AppletId, AppletRole, Applets, Catalog, FilePick, FrameScheduler, LayoutRequest,
-    MenuBar, MenuItem, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig,
-    WorkList, World, solve_layout,
+    MenuBar, MenuItem, ShellRequest, ShellView, Theme, Transport, Typing, WmConfig, WorkList,
+    World, solve_layout,
 };
 
 mod bar;
@@ -54,27 +54,10 @@ pub const OPEN_AT_LAUNCH_KEY: &str = "launchpad.open_at_launch";
 /// `tablet` or `phone`.
 pub const INTERFACE_KEY: &str = "display.interface";
 
-/// The rice key that keeps the phone layout on a computer to a
-/// phone-wide column.
-pub const PHONE_FRAME_KEY: &str = "display.phone_frame";
-
-/// How wide the phone-shaped column is, in points (a common phone's).
-const PHONE_FRAME_WIDTH: f32 = 412.0;
-
-/// A layout as the Sue menu names it.
-fn layout_name(form_factor: FormFactor) -> String {
-    match form_factor {
-        FormFactor::Desktop => tr!("layout-desktop"),
-        FormFactor::Tablet => tr!("layout-tablet"),
-        FormFactor::Mobile => tr!("layout-phone"),
-    }
-}
-
-/// A hardware profile as people read it, e.g. `Legacy Low Spec`, in the
-/// language in use (as Settings names the choice).
+/// A hardware profile as people read it, e.g. `Legacy Low Spec`.
 #[must_use]
 pub fn profile_label(profile: HardwareProfile) -> String {
-    let english = profile
+    profile
         .rice_name()
         .split('-')
         .map(|word| {
@@ -84,9 +67,7 @@ pub fn profile_label(profile: HardwareProfile) -> String {
             })
         })
         .collect::<Vec<_>>()
-        .join(" ");
-    let key = format!("profile-hardware.{}", profile.rice_name());
-    sue_lang::text_or("rice", &key, &english)
+        .join(" ")
 }
 
 /// `true` when `rice` asks Sue to open in the workspace at launch, even
@@ -283,8 +264,7 @@ impl Shell {
         display_hz: u32,
         form_factor: FormFactor,
     ) -> Self {
-        let mut scheduler = FrameScheduler::new(profile, display_hz);
-        scheduler.set_frame_cap(config.frame_rate_cap);
+        let scheduler = FrameScheduler::new(profile, display_hz);
         Self {
             page: None,
             shown: None,
@@ -398,21 +378,6 @@ impl Shell {
         self.own_frame = own;
     }
 
-    /// Where the app draws: the whole window, or a phone-wide column in
-    /// its middle when a computer shows the phone layout phone shaped.
-    #[must_use]
-    pub fn frame(&self, window: Rect) -> Rect {
-        let width = PHONE_FRAME_WIDTH.min(window.width());
-        if self.config.phone_frame
-            && !self.form_factor.is_touch()
-            && self.form_factor() == FormFactor::Mobile
-        {
-            Rect::from_center_size(window.center(), vec2(width, window.height()))
-        } else {
-            window
-        }
-    }
-
     /// Where the last frame drew the floating window (Settings), if one is
     /// open.
     #[must_use]
@@ -489,7 +454,6 @@ impl Shell {
     pub fn apply_config(&mut self, config: WmConfig, theme: Theme, profile: HardwareProfile) {
         self.profile = profile;
         self.scheduler.set_profile(profile);
-        self.scheduler.set_frame_cap(config.frame_rate_cap);
         self.config = config;
         self.theme = theme;
         self.touch();
@@ -700,7 +664,6 @@ impl Shell {
         }
     }
 
-
     /// Makes sure the fonts draw the languages in use (Sue's and each
     /// studio's and tool's) and every language's own name.
     fn cover_scripts(&mut self, ctx: &egui::Context, io: &ShellIo<'_>) {
@@ -762,8 +725,6 @@ impl Shell {
             ShellRequest::Open(id) => self.open(id, io.applets),
             ShellRequest::Hub => self.hub(),
             ShellRequest::Language(setting) => self.set_language(&setting, io),
-            ShellRequest::Interface(setting) => self.set_interface(&setting, io),
-            ShellRequest::PhoneFrame(on) => self.set_phone_frame(on, io),
             ShellRequest::SueMenu => self.open_sue_menu(io),
             ShellRequest::OpenIn { entity, applet } => {
                 if io.world.arena.get_by_id(entity).is_err() {
@@ -1002,21 +963,8 @@ impl Shell {
             }
             window.min.y = bar.bottom();
         }
-        let frame = self.frame(window);
-        if frame != window {
-            // Phone shaped: the window around the column stays empty.
-            let painter = root.painter();
-            painter.rect_filled(window, 0.0, theme.void);
-            painter.rect_filled(window, 0.0, theme.shadow.gamma_multiply(0.5));
-            painter.rect_stroke(
-                frame.expand(0.5),
-                0.0,
-                theme.hairline(),
-                egui::StrokeKind::Outside,
-            );
-        }
         let layout = solve_layout(&LayoutRequest {
-            viewport: frame,
+            viewport: window,
             safe_area: self.safe_area,
             form_factor: self.form_factor(),
             metrics: self.config.metrics,
@@ -1072,7 +1020,7 @@ impl Shell {
         }
         self.notice_ui(&ctx, room, io, &theme);
         self.palette_ui(&ctx, io, &theme, now);
-        self.window_ui(&ctx, frame, io, &theme, now, dt);
+        self.window_ui(&ctx, window, io, &theme, now, dt);
         self.quit_ui(&ctx, io, &theme, now);
         if self.own_frame {
             crate::widgets::resize_edges(root, root.max_rect());

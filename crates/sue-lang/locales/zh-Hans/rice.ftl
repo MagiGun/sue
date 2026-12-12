@@ -2,8 +2,6 @@
 
 ## [general]
 
-general-confirm_on_exit = 退出时确认
-    .description = 关闭窗口前提示确认
 general-language = 语言
     .description = Sue 的主语言，各工作室和工具均默认遵循此语言（“系统”则跟随系统语言）
 general-autosave_seconds = 自动保存间隔
@@ -11,23 +9,8 @@ general-autosave_seconds = 自动保存间隔
 
 ## [launchpad]
 
-launchpad-recent_count = 中心最近文件数
-    .description = 中心列出的最近文件和项目数量（0 表示隐藏列表）
-
-## [profile]
-
-profile-hardware = 性能偏好
-    .description = 帧率节奏与特效开销预算
-    .auto = 自动
-    .high-refresh = 高刷新率
-    .balanced = 均衡
-    .legacy-low-spec = 旧设备低配置
-    .mobile-battery-saver = 移动省电
-
 ## [display]
 
-display-frame_rate_cap = 帧率上限
-    .description = 动画播放时的最高帧率（0 遵循性能偏好）
 display-ui_scale = 界面缩放
     .description = 在系统缩放基础上的界面缩放比例
 display-interface = 界面布局
@@ -36,23 +19,11 @@ display-interface = 界面布局
     .desktop = 桌面
     .tablet = 平板
     .phone = 手机
-display-phone_frame = 手机边框样式
-    .description = 在电脑上以窗口居中的手机等宽列绘制手机布局
 display-gpu_preference = GPU 偏好
     .description = 负责绘制窗口的显卡；自动使用显示器对应的显卡（重启后生效）
     .auto = 自动
     .integrated = 核芯显卡
     .discrete = 独立显卡
-
-## [motion]
-
-motion-settle_grace_ms = 静止缓冲时间 (ms)
-    .description = 最后一次改动后保持重绘的时长（毫秒）
-motion-caret_blink_ms = 光标闪烁间隔 (ms)
-    .description = 文本光标闪烁周期（0 保持光标常亮）
-motion-message_seconds = 状态栏消息时长
-    .description = 消息在状态栏保留显示的秒数 (s)
-
 
 ## [colors]
 colors-void = 纯黑底色
@@ -84,16 +55,6 @@ colors-shadow = 阴影
 
 typography-ui_font = 界面字体
     .description = 界面显示的内置字体
-typography-ui_size = 界面字号
-    .description = 界面文本字号 (px)
-typography-small_size = 小号字体
-    .description = 说明文字和状态栏文本字号 (px)
-typography-title_size = 小标题字号
-    .description = 卡片、对话框和分区标题的字号 (px)
-typography-heading_size = 标题字号
-    .description = 标题文本字号 (px)
-typography-mono_size = 等宽字号
-    .description = 等宽代码文本字号 (px)
 
 ## [input]
 
@@ -101,10 +62,6 @@ typography-mono_size = 等宽字号
 
 ## [audio]
 
-audio-buffer_frames = 音频缓冲区帧数
-    .description = 每次送往声卡的采样帧数（0 使用声卡默认值）
-audio-sample_rate = 音频采样率
-    .description = 声音引擎内部采样率（Hz；0 遵循声卡默认值）
 ## [packages]
 ## [updates]
 updates-check_automatically = 自动检查更新
@@ -372,36 +329,20 @@ sue_paint_keys-brush_smaller = 笔刷缩小
 sue_paint_keys-brush_bigger = 笔刷放大
     .description = 放大笔刷尺寸
 
-
 colors-grid = 曲线网格
     .description = 曲线编辑器中的网格线
 
 input-wheel_line_px = 滚轮滚动像素
     .description = 列表中鼠标滚轮每刻度滚动的像素数
 
-io-jxl_effort = JPEG XL 编码算力
-    .description = 导出时的 JPEG XL 算力消耗（越高文件越小且耗时越长）
-
-io-jpeg_lossless_transcode = JPEG 无损转码
-    .description = 安装重压缩编解码器后按位将 JPEG 无损重压缩为 JPEG XL
-
 io-jpeg_quality = JPEG 质量
     .description = 导出为 .jpg 时的 JPEG 图像质量
-
-io-byte_map_width = 字节图宽度
-    .description = 未知文件字节图的列数
-
-io-max_ingest_mib = 最大导入大小 (MiB)
-    .description = Sue 能够打开的最大文件大小 (MiB)
 
 io-convert_dir = 转换保存文件夹
     .description = 导出文件和批量转换文件的保存目录（留空则保存在源文件旁边）
 
 audio-output_device = 输出设备
     .description = 音频输出设备（留空使用系统默认）
-
-audio-realtime_priority = 实时优先级
-    .description = 请求系统以实时优先级调度音频线程
 
 audio-volume = 音量
     .description = Sue 播放声音的主音量

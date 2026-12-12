@@ -74,17 +74,8 @@ pub fn shell_declarations() -> Vec<RiceDeclaration> {
         value: value.to_owned(),
     };
     let toggle = |value| RiceParameter::Bool { value };
-    let choice = |value: &str, options: &[&str]| RiceParameter::EnumChoice {
-        value: value.to_owned(),
-        options: options.iter().map(|&option| option.to_owned()).collect(),
-    };
     let declare = RiceDeclaration::new;
     vec![
-        declare(
-            "general.confirm_on_exit",
-            toggle(false),
-            "Ask before closing the window",
-        ),
         declare(
             "general.autosave_seconds",
             int(60, 0, 3600),
@@ -92,29 +83,9 @@ pub fn shell_declarations() -> Vec<RiceDeclaration> {
         )
         .labeled("Autosave Every"),
         declare(
-            "io.jxl_effort",
-            int(7, 1, 9),
-            "JPEG XL effort for exports (higher is smaller and slower)",
-        ),
-        declare(
-            "io.jpeg_lossless_transcode",
-            toggle(true),
-            "Recompress JPEG to JPEG XL bit for bit when a recompression codec is installed",
-        ),
-        declare(
             "io.jpeg_quality",
             int(90, 10, 100),
             "JPEG quality for exports to .jpg",
-        ),
-        declare(
-            "io.byte_map_width",
-            int(64, 16, 1024),
-            "Columns in the byte map of unknown files",
-        ),
-        declare(
-            "io.max_ingest_mib",
-            int(512, 1, 4096),
-            "Largest file Sue opens (MiB)",
         ),
         declare(
             "io.convert_dir",
@@ -125,21 +96,6 @@ pub fn shell_declarations() -> Vec<RiceDeclaration> {
             "audio.output_device",
             text(""),
             "Output device (empty for the system default)",
-        ),
-        declare(
-            "audio.sample_rate",
-            choice("48000", &["44100", "48000", "96000"]),
-            "Sample rate (Hz)",
-        ),
-        declare(
-            "audio.buffer_frames",
-            choice("512", &["128", "256", "512", "1024", "2048"]),
-            "Buffer size (frames per callback)",
-        ),
-        declare(
-            "audio.realtime_priority",
-            toggle(true),
-            "Ask the OS to schedule the audio thread in real time",
         ),
         declare(
             "audio.volume",
@@ -292,7 +248,7 @@ impl Engine {
             .map_err(|error| format!("rice: {error}"))?;
         let config =
             WmConfig::from_rice(&rice).map_err(|error| format!("window manager: {error}"))?;
-        let profile = HardwareProfile::resolve(&config.hardware_profile, host.capabilities());
+        let profile = HardwareProfile::resolve("auto", host.capabilities());
 
         let world = World {
             rice,
@@ -334,7 +290,7 @@ impl Engine {
     /// If a window-manager parameter is missing.
     pub fn refresh_config(&mut self) -> Result<(), String> {
         self.config = WmConfig::from_rice(&self.world.rice).map_err(|error| error.to_string())?;
-        self.profile = HardwareProfile::resolve(&self.config.hardware_profile, &self.capabilities);
+        self.profile = HardwareProfile::resolve("auto", &self.capabilities);
         if let Some(sink) = self.audio.as_mut() {
             let volume = self.world.rice.get_f64("audio.volume").unwrap_or(0.8) as f32;
             sink.set_volume(volume);
@@ -342,23 +298,19 @@ impl Engine {
         Ok(())
     }
 
-    /// The audio output the rice asks for.
+    /// The audio output the rice asks for: its device, at 48 kHz in
+    /// buffers of 512 frames on a thread with real-time priority.
     pub fn audio_config(&self) -> AudioConfig {
         let rice = &self.world.rice;
-        let number = |path: &str, fallback: u32| {
-            rice.get_str(path)
-                .and_then(|value| value.parse().ok())
-                .unwrap_or(fallback)
-        };
         AudioConfig {
             device: rice
                 .get_str("audio.output_device")
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned),
-            sample_rate: number("audio.sample_rate", 48_000),
-            buffer_frames: number("audio.buffer_frames", 512),
-            realtime: rice.get_bool("audio.realtime_priority").unwrap_or(true),
+            sample_rate: 48_000,
+            buffer_frames: 512,
+            realtime: true,
             queue_ms: 500,
         }
     }
@@ -428,7 +380,6 @@ impl Engine {
                                 tr!("sue-opens-hub-straight-into-studio").to_owned(),
                             ),
                             param("launchpad.open_at_launch"),
-                            param("launchpad.recent_count"),
                         ],
                     ),
                     group(
@@ -438,7 +389,6 @@ impl Engine {
                             param("general.autosave_seconds"),
                         ],
                     ),
-                    group(tr!("quitting"), vec![param("general.confirm_on_exit")]),
                     group(
                         tr!("updates"),
                         vec![
@@ -484,54 +434,20 @@ impl Engine {
                     group(tr!("theme"), vec![SettingsItem::Presets]),
                     group(
                         tr!("text-and-size"),
-                        params(&[
-                            "typography.ui_font",
-                            "typography.ui_size",
-                            "display.ui_scale",
-                        ]),
+                        params(&["typography.ui_font", "display.ui_scale"]),
                     ),
                     group(tr!("icons"), vec![SettingsItem::Icons]),
                     group(tr!("colors"), vec![section("colors")]).advanced(),
-                    group(
-                        tr!("more-text-sizes"),
-                        params(&[
-                            "typography.small_size",
-                            "typography.title_size",
-                            "typography.heading_size",
-                            "typography.mono_size",
-                        ]),
-                    )
-                    .advanced(),
-                    group(
-                        tr!("status-and-timing"),
-                        params(&[
-                            "motion.settle_grace_ms",
-                            "motion.caret_blink_ms",
-                            "motion.message_seconds",
-                        ]),
-                    )
-                    .advanced(),
                 ],
             ),
             SettingsPage::new(
                 "display",
                 tr!("display-and-performance"),
                 vec![
-                    group(
-                        tr!("interface"),
-                        params(&["display.interface", "display.phone_frame"]),
-                    ),
+                    group(tr!("interface"), params(&["display.interface"])),
                     // Kept by Sue itself; emptied, every dialog opens in
                     // the middle again.
                     group(tr!("dialog-places"), params(&["display.dialog_places"])).advanced(),
-                    group(
-                        tr!("performance"),
-                        vec![
-                            param("profile.hardware"),
-                            fact("display.profile"),
-                            param("display.frame_rate_cap"),
-                        ],
-                    ),
                     group(
                         tr!("graphics-card"),
                         vec![
@@ -553,13 +469,7 @@ impl Engine {
                 vec![
                     group(
                         tr!("output"),
-                        params(&[
-                            "audio.output_device",
-                            "audio.volume",
-                            "audio.sample_rate",
-                            "audio.buffer_frames",
-                            "audio.realtime_priority",
-                        ]),
+                        params(&["audio.output_device", "audio.volume"]),
                     ),
                     group(
                         tr!("status"),
@@ -571,18 +481,11 @@ impl Engine {
                 "files",
                 tr!("files"),
                 vec![
-                    group(tr!("opening-files"), params(&["io.max_ingest_mib"])),
                     group(
                         tr!("saving-and-export"),
-                        params(&[
-                            "io.convert_dir",
-                            "io.jpeg_quality",
-                            "io.jxl_effort",
-                            "io.jpeg_lossless_transcode",
-                        ]),
+                        params(&["io.convert_dir", "io.jpeg_quality"]),
                     ),
                     group(tr!("built-in-formats"), vec![table("codecs")]),
-                    group(tr!("unknown-files"), params(&["io.byte_map_width"])).advanced(),
                 ],
             ),
         ];
@@ -726,22 +629,6 @@ impl Engine {
             "updates.version",
             &tr!("version"),
             sue_core::SUE_VERSION.to_owned(),
-        );
-        let target = {
-            let mut scheduler =
-                sue_wm::FrameScheduler::new(self.profile, self.capabilities.display_refresh_hz);
-            scheduler.set_frame_cap(self.config.frame_rate_cap);
-            scheduler.target_hz()
-        };
-        facts(
-            "display.profile",
-            &tr!("active-profile"),
-            tr!(
-                "hz-display-fps-animation-target",
-                value = sue_wm::profile_label(self.profile),
-                display_refresh_hz = self.capabilities.display_refresh_hz,
-                target = target
-            ),
         );
         let running = self.options.gpu_label.clone().unwrap_or_else(|| {
             format!(
@@ -1055,15 +942,6 @@ pub(crate) mod tests {
         assert!(
             !sue_wm::opens_in_workspace(&engine.world.rice),
             "Sue opens on Sue START, or the workspace when START is empty"
-        );
-        assert!(
-            engine
-                .world
-                .rice
-                .entries()
-                .iter()
-                .any(|entry| entry.path() == "profile.hardware"
-                    && entry.label() == "Performance Preference")
         );
         let _ = std::fs::remove_dir_all(&root);
     }

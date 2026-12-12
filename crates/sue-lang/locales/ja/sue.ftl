@@ -3,8 +3,6 @@
 
 could-not-save-the-rice = 設定を保存できませんでした: { $error }
 quit-sue = Sue を終了しますか?
-your-settings-are-saved-first = 設定は先に保存されます。
-quit = 終了
 cancel = キャンセル
 settings-error = 設定: { $error }
 unknown-command = 不明なコマンド { $other }

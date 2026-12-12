@@ -385,15 +385,6 @@ impl Tour<'_> {
     fn set(&mut self, key: &str, value: sue_rice::RiceValue) {
         let _ = self.runtime.engine.world.rice.set(key, value);
     }
-
-    /// Opens the Sue menu and picks the entry at `path` in it.
-    fn sue_menu_pick(&mut self, path: &[&str]) {
-        self.runtime.with_shell(
-            &mut self.camera.painter,
-            self.camera.now,
-            |shell, io, now| shell.sue_menu_pick(path, io, now),
-        );
-    }
 }
 
 /// The smallest and largest scale a run can ask for.

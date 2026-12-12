@@ -598,7 +598,7 @@ decorations. Light and heavy pressure and a flick need a tablet.
 | Item Bank palette | Window > Item Bank | done | Keeps sub tools to add again |
 | Information palette | Window > Information | done | The canvas, the memory its pixels take, the pointer's place and color, a drag's length, in the unit chosen; its menu shows or hides each, so it can be emptied into a spacer |
 | Cascade, Tile, New Window | Window > Canvas | done | New Window adds a tab and leaves tiling alone; a canvas can also go into a window of its own (tear its tab off, or Canvas in Its Own Window), on any screen |
-| Interface: Automatic, Desktop, Tablet, Phone | Window > Interface | done | In the Sue menu and Settings, so Window has one layout menu, Layout Style; the command palette finds the choices too |
+| Interface: Automatic, Desktop, Tablet, Phone | Window > Interface | done | In Settings, Display, so Window has one layout menu, Layout Style; the command palette finds the choices too |
 | Companion Mode | Window | missing | A phone as a second screen |
 | Dialogs as movable, resizable windows | Dialogs | done | Their own windows, outside Sue's too |
 

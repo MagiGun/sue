@@ -27,13 +27,7 @@ language-system = System ({ $language })
 language-follow-sue = Follow Sue ({ $language })
 could-not-change-language = Could not change the language: { $error }
 # The Sue menu's Interface submenu: which layout the whole app uses.
-interface-menu = Interface
 could-not-change-interface = Could not change the interface: { $error }
-layout-automatic = Automatic ({ $layout })
-layout-desktop = Desktop
-layout-tablet = Tablet
-layout-phone = Phone
-layout-phone-shaped = Phone Shaped
 
 ## The Sue button
 

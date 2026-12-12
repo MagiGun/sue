@@ -87,7 +87,10 @@ fn the_revision_follows_documents_and_settings() {
         .engine
         .world
         .rice
-        .set("display.phone_frame", sue_rice::RiceValue::Bool(true))
+        .set(
+            "display.interface",
+            sue_rice::RiceValue::Text("phone".to_owned()),
+        )
         .unwrap();
     let after_rice = runtime.revision();
     assert_ne!(after_rice, before, "a setting changed what windows show");

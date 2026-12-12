@@ -68,7 +68,6 @@ pub struct FrameTicket {
 pub struct FrameScheduler {
     profile: HardwareProfile,
     display_hz: u32,
-    frame_cap: u32,
     damage: Option<Damage>,
     animating: bool,
     frames: u64,
@@ -82,7 +81,6 @@ impl FrameScheduler {
         Self {
             profile,
             display_hz,
-            frame_cap: 0,
             damage: None,
             animating: false,
             frames: 0,
@@ -95,21 +93,10 @@ impl FrameScheduler {
         self.profile = profile;
     }
 
-    /// Caps the animation frame rate below the profile's (`0` removes the cap).
-    pub fn set_frame_cap(&mut self, cap: u32) {
-        self.frame_cap = cap;
-    }
-
-    /// The frame rate animations run at: the profile's target, lowered by
-    /// the user's cap.
+    /// The frame rate animations run at: the profile's target.
     #[must_use]
     pub fn target_hz(&self) -> u32 {
-        let target = self.profile.target_fps(self.display_hz);
-        if self.frame_cap > 0 {
-            target.min(self.frame_cap)
-        } else {
-            target
-        }
+        self.profile.target_fps(self.display_hz)
     }
 
     /// `true` if something asked for a redraw that has not been drawn yet.
@@ -247,13 +234,9 @@ mod tests {
     }
 
     #[test]
-    fn a_user_cap_lowers_the_frame_rate() {
+    fn the_profile_sets_the_frame_rate_and_damage_clears() {
         let mut scheduler = FrameScheduler::new(HardwareProfile::HighRefresh, 240);
         assert_eq!(scheduler.target_hz(), 240);
-        scheduler.set_frame_cap(60);
-        assert_eq!(scheduler.target_hz(), 60);
-        scheduler.set_frame_cap(500);
-        assert_eq!(scheduler.target_hz(), 240, "a cap never raises the rate");
         scheduler.invalidate_all();
         assert!(scheduler.has_damage());
         scheduler.begin_frame();

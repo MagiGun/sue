@@ -383,7 +383,7 @@ fn the_sue_menu_follows_the_context() {
     );
     runtime.shell.dismiss_overlays();
 
-    // In the workspace: Sue START, the Interface and the four. Opening
+    // In the workspace: Sue START and the four. Opening
     // and saving are Sue Paint's own File menu's, nothing pins, and there
     // are no studios to send to.
     let paint = AppletId::new(sue_paint::ID).unwrap();
@@ -400,7 +400,14 @@ fn the_sue_menu_follows_the_context() {
     runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
     let inside = runtime.shell.sue_menu_labels(&[]);
     for gone in [
-        "File", "Project", "Language", "Studios", "Tools", "New", "Send To",
+        "File",
+        "Project",
+        "Language",
+        "Interface",
+        "Studios",
+        "Tools",
+        "New",
+        "Send To",
     ] {
         assert!(
             !inside.iter().any(|label| label == gone),
@@ -412,7 +419,7 @@ fn the_sue_menu_follows_the_context() {
         "{inside:?}"
     );
     assert_eq!(inside.first().map(String::as_str), Some("Sue START"));
-    for kept in ["Interface", "Command Palette", "Settings", "Quit Sue"] {
+    for kept in ["Command Palette", "Settings", "Quit Sue"] {
         assert!(
             inside.iter().any(|label| label == kept),
             "{kept} in {inside:?}"
@@ -426,7 +433,7 @@ fn the_sue_menu_follows_the_context() {
 }
 
 #[test]
-fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
+fn the_interface_setting_switches_start_and_sue_paint_and_stays() {
     let (host, root) = temp_host("layout");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
@@ -436,18 +443,21 @@ fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
     assert_eq!(runtime.shell.form_factor(), FormFactor::Desktop);
     let desktop_top = runtime.shell.page_rect().top();
     let pick = |runtime: &mut Runtime, layout: &str| {
-        runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-        let picked = runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-            shell.sue_menu_pick(&["Interface", layout], io, now)
-        });
-        assert!(picked, "{layout}");
+        runtime
+            .engine
+            .world
+            .rice
+            .set(
+                sue_wm::INTERFACE_KEY,
+                sue_rice::RiceValue::Text(layout.to_owned()),
+            )
+            .unwrap();
         frames(runtime, &ctx, size, start, |_| Vec::new());
     };
 
-    // Phone (picked in the workspace, where the Interface is): Sue START
-    // and Sue Paint draw the phone layout, with the phone's taller bar,
-    // in the same window.
-    pick(&mut runtime, "Phone");
+    // Phone: Sue START and Sue Paint draw the phone layout, with the
+    // phone's taller bar, in the same window.
+    pick(&mut runtime, "phone");
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
     runtime.request(ShellRequest::Hub, &mut NoTextures, start);
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
@@ -467,16 +477,16 @@ fn the_sue_menus_interface_switches_start_and_sue_paint_and_stays() {
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
 
     // Tablet, then back to the desktop the system detects.
-    pick(&mut runtime, "Tablet");
+    pick(&mut runtime, "tablet");
     assert_eq!(runtime.shell.form_factor(), FormFactor::Tablet);
-    pick(&mut runtime, "Phone");
+    pick(&mut runtime, "phone");
     // The rice file keeps it, so it survives a restart.
     let rice = std::fs::read_to_string(runtime.engine.rice_path()).unwrap();
     assert!(rice.contains("interface = \"phone\""), "{rice}");
     let mut again = Runtime::new(Engine::boot(&host).unwrap()).unwrap();
     frames(&mut again, &ctx, size, start, |_| Vec::new());
     assert_eq!(again.shell.form_factor(), FormFactor::Mobile);
-    pick(&mut again, "Automatic (Desktop)");
+    pick(&mut again, "auto");
     assert_eq!(again.shell.form_factor(), FormFactor::Desktop);
     assert_eq!(again.shell.page_rect().top(), desktop_top);
     let _ = std::fs::remove_dir_all(&root);

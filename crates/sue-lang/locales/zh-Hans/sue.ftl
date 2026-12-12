@@ -2,8 +2,6 @@
 
 could-not-save-the-rice = 无法保存设置: { $error }
 quit-sue = 退出 Sue 吗？
-your-settings-are-saved-first = 您的设置将先行保存。
-quit = 退出
 cancel = 取消
 settings-error = 设置错误: { $error }
 unknown-command = 未知命令 { $other }

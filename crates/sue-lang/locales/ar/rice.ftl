@@ -2,8 +2,6 @@
 
 ## [general]
 
-general-confirm_on_exit = تأكيد عند الخروج
-    .description = السؤال قبل إغلاق النافذة
 general-language = اللغة
     .description = لغة Sue الرئيسية التي يتبعها كل استوديو وأداة ما لم تخصص (النظام يتبع لغة النظام)
 general-autosave_seconds = الحفظ التلقائي كل
@@ -11,23 +9,8 @@ general-autosave_seconds = الحفظ التلقائي كل
 
 ## [launchpad]
 
-launchpad-recent_count = الملفات الأخيرة في المركز
-    .description = عدد الملفات والمشاريع الأخيرة المعروضة في المركز (0 يخفي القائمة)
-
-## [profile]
-
-profile-hardware = تفضيل الأداء
-    .description = توقيت الإطارات وميزانية المؤثرات
-    .auto = تلقائي
-    .high-refresh = تحديث عالي
-    .balanced = متوازن
-    .legacy-low-spec = أجهزة قديمة
-    .mobile-battery-saver = موفر طاقة البطارية
-
 ## [display]
 
-display-frame_rate_cap = حد معدل الإطارات
-    .description = أقصى معدل إطارات أثناء الحركة (0 يتبع تفضيل الأداء)
 display-ui_scale = حجم الواجهة
     .description = مقياس الواجهة بالإضافة إلى مقياس النظام
 display-interface = الواجهة
@@ -36,23 +19,11 @@ display-interface = الواجهة
     .desktop = سطح المكتب
     .tablet = لوحي
     .phone = هاتف
-display-phone_frame = شكل هاتف
-    .description = على الكمبيوتر، رسم تخطيط الهاتف في عمود بعرض الهاتف في منتصف النافذة
 display-gpu_preference = تفضيل وحدة معالجة الرسوميات
     .description = المعالج الرسومي الذي يرسم النافذة؛ تلقائي يستخدم معالج الشاشة (يطبق بعد إعادة التشغيل)
     .auto = تلقائي
     .integrated = مدمج
     .discrete = منفصل
-
-## [motion]
-
-motion-settle_grace_ms = مهلة الاستقرار (مللي ثانية)
-    .description = استمرار الرسم لهذه المدة بعد آخر تغيير (مللي ثانية)
-motion-caret_blink_ms = وميض المؤشر (مللي ثانية)
-    .description = الفاصل الزمني لوميض مؤشر النص (0 يبقيه ثابتاً)
-motion-message_seconds = ثواني بقاء الرسالة
-    .description = مدة بقاء الرسائل في شريط الحالة (ث)
-
 
 ## [colors]
 colors-void = فراغ
@@ -84,16 +55,6 @@ colors-shadow = ظل
 
 typography-ui_font = خط الواجهة
     .description = خط الواجهة المدمج
-typography-ui_size = حجم الواجهة
-    .description = حجم نص الواجهة (بكسل)
-typography-small_size = نص صغير
-    .description = حجم نص التسميات التوضيحية وشريط الحالة (بكسل)
-typography-title_size = حجم العناوين الفرعية
-    .description = حجم عناوين البطاقات ومربعات الحوار والأقسام (بكسل)
-typography-heading_size = حجم العناوين
-    .description = حجم نص العناوين (بكسل)
-typography-mono_size = حجم الخط أحادي المسافة
-    .description = حجم النص أحادي المسافة (بكسل)
 
 ## [input]
 
@@ -101,10 +62,6 @@ typography-mono_size = حجم الخط أحادي المسافة
 
 ## [audio]
 
-audio-buffer_frames = إطارات مخزن الصوت
-    .description = العينات المرسلة لبطاقة الصوت في كل دفعة (0 للافتراضي)
-audio-sample_rate = معدل عينة الصوت
-    .description = المعدل الداخلي لمعالجة الصوت (هرتز؛ 0 للافتراضي)
 ## [packages]
 ## [updates]
 updates-check_automatically = تحقق تلقائياً
@@ -372,36 +329,20 @@ sue_paint_keys-brush_smaller = فرشاة أصغر
 sue_paint_keys-brush_bigger = فرشاة أكبر
     .description = تكبير حجم الفرشاة
 
-
 colors-grid = شبكة
     .description = خطوط الشبكة في محررات المنحنيات
 
 input-wheel_line_px = خط عجلة التمرير (بكسل)
     .description = البكسلات التي يتم تمريرها لكل حركة لعجلة الفأرة في القوائم
 
-io-jxl_effort = جهد JPEG XL
-    .description = جهد JPEG XL عند التصدير (الأعلى أصغر وأبطأ)
-
-io-jpeg_lossless_transcode = تحويل JPEG دون فقدان
-    .description = إعادة ضغط JPEG إلى JPEG XL بدقة البت عند تثبيت برنامج ترميز
-
 io-jpeg_quality = جودة JPEG
     .description = جودة JPEG عند التصدير إلى jpg.
-
-io-byte_map_width = عرض خريطة البايتات
-    .description = الأعمدة في خريطة البايتات للملفات غير المعروفة
-
-io-max_ingest_mib = أقصى حجم للإدخال (ميغابايت)
-    .description = أكبر ملف يمكن لـ Sue فتحه (ميغابايت)
 
 io-convert_dir = مجلد التحويل
     .description = مجلد الملفات المصدرة والمحولة دفعة واحدة (الفارغ يحفظ بجانب المصدر)
 
 audio-output_device = جهاز الإخراج
     .description = جهاز إخراج الصوت (الفارغ يستخدم الافتراضي للنظام)
-
-audio-realtime_priority = أولوية الوقت الفعلي
-    .description = طلب جدولة مسار الصوت في الوقت الفعلي من نظام التشغيل
 
 audio-volume = مستوى الصوت
     .description = مستوى صوت كل ما يشغله Sue

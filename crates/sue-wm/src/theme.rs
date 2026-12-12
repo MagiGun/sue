@@ -63,9 +63,9 @@ pub struct Theme {
     pub shadow_blur: f32,
     /// Interface font family name.
     pub ui_font: String,
-    /// Interface text size.
+    /// Interface text size (13; `display.ui_scale` scales all text).
     pub ui_size: f32,
-    /// Captions and the status bar.
+    /// Captions (11).
     pub small_size: f32,
     /// Titles of cards, dialogs and sections.
     pub title_size: f32,
@@ -177,8 +177,6 @@ impl Theme {
             rice.get_color(path)
                 .map_or(Color32::from_gray(fallback), color)
         };
-        let number =
-            |path: &str, fallback: f32| rice.get_f64(path).map_or(fallback, |value| value as f32);
         Self {
             void: paint("colors.void", 0x2b),
             panel: paint("colors.panel", 0x3a),
@@ -205,11 +203,11 @@ impl Theme {
                 .get_str("typography.ui_font")
                 .unwrap_or("Ubuntu Light")
                 .to_owned(),
-            ui_size: number("typography.ui_size", 13.0),
-            small_size: number("typography.small_size", 11.0),
-            title_size: number("typography.title_size", 15.0),
-            heading_size: number("typography.heading_size", 18.0),
-            mono_size: number("typography.mono_size", 12.0),
+            ui_size: 13.0,
+            small_size: 11.0,
+            title_size: 15.0,
+            heading_size: 18.0,
+            mono_size: 12.0,
         }
     }
 

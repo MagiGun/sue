@@ -46,20 +46,6 @@ fn has(texts: &[(String, egui::Rect)], text: &str) -> bool {
     texts.iter().any(|(found, _)| found == text)
 }
 
-/// Where `text` shows to the right of `of`: in a menu nested beside it.
-fn beside(texts: &[(String, egui::Rect)], text: &str, of: egui::Rect) -> Option<egui::Rect> {
-    // On its line: the page under the menu may say the same (the Hub's
-    // studio cards name the studios too).
-    texts
-        .iter()
-        .find(|(found, rect)| {
-            found == text
-                && rect.left() > of.right()
-                && (rect.top() - of.top()).abs() < of.height() * 2.0
-        })
-        .map(|(_, rect)| *rect)
-}
-
 fn rect_in(texts: &[(String, egui::Rect)], text: &str) -> Option<egui::Rect> {
     texts
         .iter()
@@ -315,56 +301,31 @@ fn the_sue_menu_answers_the_keyboard() {
     let button = runtime.shell.sue_button();
     frames(&mut runtime, &ctx, size, start, click_at(button.center()));
     assert!(runtime.shell.sue_menu_open());
-    // Sue opened in the workspace (nothing recent): its Sue menu has
-    // the Interface submenu.
-    let studios = runtime.shell.sue_menu_labels(&["Interface"]);
-    assert!(!studios.is_empty(), "Interface lists the layouts");
+    // Sue opened in the workspace (nothing recent), in Sue Paint, whose
+    // own File menu opens and saves: the Sue menu has no submenus.
+    let labels = runtime.shell.sue_menu_labels(&[]);
+    assert_eq!(labels.first().map(String::as_str), Some("Sue START"));
 
-    // Typing finds Interface, Right opens it on its first row.
-    for letter in ["i", "n", "t"] {
+    // Typing finds a row; Left, with no menu beside to go to, keeps the
+    // Sue menu open.
+    for letter in ["s", "e", "t"] {
         shown(&mut runtime, &ctx, size, &mut now, vec![typed(letter)]);
     }
-    shown(
-        &mut runtime,
-        &ctx,
-        size,
-        &mut now,
-        vec![plain(egui::Key::ArrowRight)],
-    );
+    for _ in 0..2 {
+        shown(
+            &mut runtime,
+            &ctx,
+            size,
+            &mut now,
+            vec![plain(egui::Key::ArrowLeft)],
+        );
+    }
     let mut texts = Vec::new();
     for _ in 0..3 {
         texts = shown(&mut runtime, &ctx, size, &mut now, Vec::new());
     }
-    // The nested menu's rows are the ones at the right of the row that
-    // opened it.
-    let row = rect_in(&texts, "Interface").unwrap();
-    let nested = beside(&texts, &studios[0], row).expect("Interface is open");
-    assert!(nested.top() < row.bottom(), "{nested:?} beside {row:?}");
-
-    // Left leaves it; Left again has no menu beside to go to.
-    shown(
-        &mut runtime,
-        &ctx,
-        size,
-        &mut now,
-        vec![plain(egui::Key::ArrowLeft)],
-    );
-    shown(
-        &mut runtime,
-        &ctx,
-        size,
-        &mut now,
-        vec![plain(egui::Key::ArrowLeft)],
-    );
-    for _ in 0..3 {
-        texts = shown(&mut runtime, &ctx, size, &mut now, Vec::new());
-    }
     assert!(runtime.shell.sue_menu_open());
-    assert!(
-        beside(&texts, &studios[0], row).is_none(),
-        "Interface closed"
-    );
-    assert!(has(&texts, "Interface"));
+    assert!(has(&texts, "Settings"));
 
     // Escape closes the Sue menu.
     shown(

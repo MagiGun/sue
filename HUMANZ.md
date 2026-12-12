@@ -1083,13 +1083,8 @@ People can override it: `display.interface` (`auto`, `desktop`, `tablet`,
 `ShellView::form_factor` to applets, so a phone can run the desktop layout and
 a desktop the touch ones. `Shell::form_factor` is that one path: the shell's
 layout, Sue START and every `ShellView` read it, so no studio has code of its
-own for the switch. The Sue menu's Layout sets it (`ShellRequest::Interface`,
-an undoable rice edit that the shell takes at once), offering Automatic,
-Desktop, Tablet and Phone on a computer and only Automatic, Tablet and Phone
-on a touch device. `display.phone_frame` (Phone Shaped,
-`ShellRequest::PhoneFrame`) lays the whole app out in a 412 point column in
-the middle of a computer's window while it shows the phone layout
-(`Shell::frame`). Input stays what the device has: mouse and keyboard keep
+own for the switch. Settings (Display, Interface) sets it, an undoable rice
+edit that the shell takes at once. Input stays what the device has: mouse and keyboard keep
 working in the touch layouts. Every form factor has the same structure: the top
 bar with the Sue button, the page (Sue START, a studio or a tool) across the
 whole width. Sue Paint draws its own phone layout
@@ -1299,8 +1294,7 @@ pub enum RenderDemand { Sleep, ActiveFrame { target_hz: u32 } }
 
 `FrameScheduler` collects damage rectangles (merged by union) and an "animating"
 flag. With no damage and no running animation it reports `Sleep`. The frame-rate
-target comes from the active `HardwareProfile`, lowered by
-`display.frame_rate_cap` when the user sets one:
+target comes from the active `HardwareProfile`:
 
 | `HardwareProfile` | Frame cap | Shader passes | Blur | Graphics path |
 | --- | --- | --- | --- | --- |
@@ -1312,21 +1306,20 @@ target comes from the active `HardwareProfile`, lowered by
 `HardwareProfile::recommend` picks a profile from `HardwareCapabilities`:
 low-power mode becomes `MobileBatterySaver`; a software or legacy GPU, or at most
 2 cores, becomes `LegacyLowSpec`; 120 Hz or more with a high-end GPU becomes
-`HighRefresh`; otherwise `Balanced`. The user can override it with
-`profile.hardware`.
+`HighRefresh`; otherwise `Balanced`. There is no setting for it.
 
 **Pacing in the runtime.** The runtime answers the host's pacing question from
 these facts, in order:
 
 1. Something asked egui for the next frame (a stroke, a progress bar):
    `Animate`.
-2. Within `motion.settle_grace_ms` (300 ms) of the last change: `Animate`.
+2. Within `WmConfig::SETTLE_GRACE` (300 ms) of the last change: `Animate`.
 3. Timed work is pending: `WakeAt(earliest)` for the next audio top-up while
    something plays (every 40 ms), a burst of typing to close into one undo step
    (`TYPING_PAUSE`, 900 ms), or the last notice's time running out.
 4. Otherwise `Sleep`: 0 FPS and no CPU. A focused text field still blinks its
-   caret through egui's own repaint delay (`motion.caret_blink_ms`; 0 keeps it
-   solid and the window fully asleep). The rich text editor's caret asks egui
+   caret through egui's own repaint delay (`WmConfig::CARET_BLINK`, 530 ms).
+   The rich text editor's caret asks egui
    for one frame at each turn of its blink, and for none once it has rested
    `sue_type::caret::BLINK_FOR` (10 s).
 
@@ -1380,9 +1373,9 @@ UI / arena ──(SPSC ring: interleaved f32 samples)──► audio callback
 audio callback ──(atomics: frames played, underruns)──► UI
 ```
 
-`AudioConfig` comes from rice: `audio.output_device`, `audio.sample_rate`
-(44.1, 48 or 96 kHz, falling back to the device's rate), `audio.buffer_frames`
-(used when the device accepts a fixed size) and `audio.realtime_priority`, which
+`AudioConfig` takes the device from rice (`audio.output_device`) and asks
+for 48 kHz (falling back to the device's rate) in buffers of 512 frames
+(used when the device accepts a fixed size), with real-time priority, which
 registers the callback thread with the OS real-time scheduler
 (`audio_thread_priority`: MMCSS on Windows) on its first call and reports
 whether the OS granted it. The stream opens when something first plays and
@@ -1471,7 +1464,7 @@ a full page and not an overlay (`shell/hub.rs`; the code keeps the name
 `hub` and `ShellRequest::Hub` so ids and settings stay stable). Under the
 title (Sue in the text color, START in the theme's `silver()` token) it
 shows only the recent projects: the `WorkList`'s recent files, newest
-first and at most `launchpad.recent_count`, as `ui::ThumbnailCard`s with
+first and at most 12, as `ui::ThumbnailCard`s with
 their thumbnails, plus work Sue kept that was never saved (its card
 recovers it, `ShellRequest::Recover`; its x and right-click Discard send
 `ShellRequest::Discard`, whose notice's Undo sends `ShellRequest::Restore`).
@@ -1520,7 +1513,6 @@ starts with more:
 | Project | In a tool only: Open Project, Save Project (`Ctrl+S`), Save Project As |
 | Send To | What the page works on (`focus`), into every other studio or tool whose `accepts` takes it (`ShellRequest::OpenIn`); empty, so hidden, while the workspace is the only page |
 | Any other submenu | `SueAction`s on a menu of an applet's own |
-| Interface | Automatic (naming the device's own), Desktop, Tablet, Phone (`ShellRequest::Interface`; no Desktop on a touch device), and Phone Shaped while a computer shows the phone layout (`ShellRequest::PhoneFrame`) |
 | Command Palette, Check for Updates, Settings, Quit Sue | As on Sue START, with their shortcuts |
 
 The Studios, Tools and New submenus went in 0.0.9: there is one
@@ -1686,8 +1678,8 @@ cards, 14 for windows and menus, and full), a spacing scale on a 4 pt
 grid (`Space`, shares of the 8 pt padding), control sizes for three densities (`Density`: Compact
 for palettes, Regular for dialogs, Settings and Sue START, Touch; a
 `Density::scope` reaches everything drawn inside it), a type scale of
-seven roles with a floor of 10 px (`TextRole`, with the new
-`typography.title_size`), one stroke rule (hairline, icon, focus and
+seven roles with a floor of 10 px (`TextRole`, fixed sizes that
+`display.ui_scale` scales), one stroke rule (hairline, icon, focus and
 selected), four shadows (`Elevation`), the layer order mapped to egui's
 in one place (`Layer`), and color roles: `surface(0..=3)`, the hover,
 pressed and selected fills, `text_muted`, `text_disabled` (the one
@@ -1748,8 +1740,7 @@ side fits the picture, an icon's 256 pixels) and a sound page
 (`SoundSettings`: WAV, FLAC or AIFF, bits, sample rate, channels,
 normalize). The settings are plain values and the work is `sue_io`'s
 pure functions (`picture_ops`, `transform_sound`), so it runs on a
-worker as well; quality and effort start from `io.jpeg_quality` and
-`io.jxl_effort`. `JobList` is the batch list of pictures: files and
+worker as well; quality starts from `io.jpeg_quality` and effort at 7. `JobList` is the batch list of pictures: files and
 folders added (pictures only, `picture_ops::reads`), one `JobPool` job
 a file with its status, results next to each file or in one folder
 (`io.convert_dir`), a name pattern with `{name}`, keep both or replace
@@ -1942,7 +1933,7 @@ floating surfaces:
 | Sue menu | A drop-down under the Sue button, built for what is open; submenus open on hover; `Esc` or a click outside closes it. |
 | Command palette | `Ctrl+Enter`, `Tab` or `/` when no text field has focus (unless the page keeps the key; Sue Paint keeps Tab and `/`, so `Ctrl+Enter` is the one the menus show): fuzzy search (in-order letters, bonuses for runs and word starts) over Sue START, Sue's own actions, every template (`New Picture: Square Post`) and the applets' `commands`. |
 | Settings window | Over a scrim, sized to the screen by `sheet_rect`; category sidebar (190 px on a desktop, 30% on a tablet) or, on a phone, a list that opens one page at a time; filter field (§4.3). |
-| Quit dialog | When `general.confirm_on_exit` is on. |
+| Quit dialog | When several pieces of work are not saved: one question for all of them (Save All, Do Not Save, Cancel). |
 
 A file dropped anywhere opens as above.
 
@@ -3201,7 +3192,7 @@ field, so the shell's keys (the command palette) leave typing alone.
 place. Each frame the editor hands `CaretBlink` the caret's bar and a
 fingerprint of what put it there (the caret and its document's revision).
 At rest the caret blinks at egui's text cursor timing
-(`motion.caret_blink_ms`), lit first after each move, and after 10 s
+(530 ms), lit first after each move, and after 10 s
 without one it stays lit. The blink is pure and tested apart from egui (lit
 after each move, the blink, no frames at rest).
 
@@ -3445,12 +3436,12 @@ Paint's page) and `search` words (Clip Studio's option names).
 
 | Page | Holds |
 | --- | --- |
-| General | Where Sue opens (`launchpad.open_at_launch`), how many recent files Sue START lists, how often unsaved work is kept, quit confirmation, and updates (version, check automatically, Check for Updates, generation and rollback) |
+| General | Where Sue opens (`launchpad.open_at_launch`), how often unsaved work is kept, and updates (version, check automatically, Check for Updates, generation and rollback) |
 | Language | Sue's language and each studio's and tool's |
-| Appearance | Theme presets; interface font, text size and interface scale; rounded corners; motion; Icons (packs, a sheet of each, install, remove, single icons replaced, Sue's set as a template); closed: every color, sizes and spacing, more text sizes, animation details |
-| Display and Performance | The interface (device layout); the performance preference and the active profile, the frame-rate limit; the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
-| Sound | Output device, volume, sample rate, buffer size, real-time priority, and the live stream and real-time status |
-| Files | The largest file to open; the export folder, JPEG quality, JPEG XL effort, bit-exact JPEG recompression; the built-in formats; closed: the byte map width |
+| Appearance | Theme presets; interface font and interface scale; rounded corners; motion; Icons (packs, a sheet of each, install, remove, single icons replaced, Sue's set as a template); closed: every color, sizes and spacing |
+| Display and Performance | The interface (device layout); the graphics card, the GPU drawing, every GPU found and Restart Sue; the mouse wheel step |
+| Sound | Output device, volume, and the live stream and real-time status |
+| Files | The export folder and JPEG quality; the built-in formats |
 | Sue Paint (`sue-paint`) | Layout, New Canvas, Saving, Pen and Tools (modifier keys, Pen Pressure and Command Bar buttons), Phones and Tablets (Studio Mode keys as command drop-downs), Layers, Colors, Custom Colors (only while the theme is Custom), closed: the pressure curve as text |
 | Keyboard Shortcuts (`keymaps`) | Sue's own keys, then a group per studio: one closed group per menu (and Tools), every command that can take a key, search by name or key, a mark on both rows of a key held twice with an offer to take it from the other |
 | Packages (`packages`) | The optional downloads (`SettingsItem::Packages`: a card per package, Install with progress, speed and Cancel, Uninstall, Install from a File), the signature policy, the studios and tools installed, the parts of Sue |

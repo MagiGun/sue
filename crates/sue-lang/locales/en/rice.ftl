@@ -6,8 +6,6 @@
 
 ## [general]
 
-general-confirm_on_exit = Confirm on exit
-    .description = Ask before closing the window
 general-language = Language
     .description = Sue's language, which every studio and tool follows unless set apart (system follows the system's language)
 general-autosave_seconds = Autosave Every
@@ -19,23 +17,9 @@ launchpad-open_at_launch = Open At Launch
     .description = Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace
     .start = Sue START
     .workspace = Workspace
-launchpad-recent_count = Recent Files on Sue START
-    .description = How many recent files and projects Sue START lists (0 hides the list)
-
-## [profile]
-
-profile-hardware = Performance
-    .description = How smoothly Sue moves and how much power it uses
-    .auto = Automatic
-    .high-refresh = Smoothest
-    .balanced = Balanced
-    .legacy-low-spec = Older computer
-    .mobile-battery-saver = Save battery
 
 ## [display]
 
-display-frame_rate_cap = Frame rate limit
-    .description = Highest frame rate while animating (0 follows the performance preference)
 display-ui_scale = Interface scale
     .description = Makes everything larger or smaller, on top of the system's scale
 display-interface = Interface
@@ -44,8 +28,6 @@ display-interface = Interface
     .desktop = Desktop
     .tablet = Tablet
     .phone = Phone
-display-phone_frame = Show in a phone-wide column
-    .description = On a computer, draw the phone layout in a phone-wide column in the middle of the window
 display-dialog_places = Dialog places
     .description = Where each dialog was last put and the size it was made; Sue keeps this itself (empty opens every dialog in the middle again)
 display-gpu_preference = Graphics card
@@ -53,16 +35,6 @@ display-gpu_preference = Graphics card
     .auto = Automatic
     .integrated = Integrated
     .discrete = Discrete
-
-## [motion]
-
-motion-settle_grace_ms = Keep drawing after a change (ms)
-    .description = How long Sue keeps drawing after the last change, so motion ends smoothly
-motion-caret_blink_ms = Caret blink (ms)
-    .description = Caret blink interval (0 keeps the caret solid)
-motion-message_seconds = How long messages stay
-    .description = How long messages stay in the status bar (s)
-
 
 ## [colors]
 
@@ -97,16 +69,6 @@ colors-shadow = Shadow
 
 typography-ui_font = Interface font
     .description = The font of menus, buttons and Settings (bundled)
-typography-ui_size = Text size
-    .description = Size of the interface's text (px)
-typography-small_size = Small text size
-    .description = Caption and status bar text size (px)
-typography-title_size = Title text size
-    .description = Title size of cards, dialogs and sections (px)
-typography-heading_size = Heading text size
-    .description = Heading size (px)
-typography-mono_size = Code text size
-    .description = Size of text in a fixed-width font (px)
 
 ## [input]
 
@@ -115,16 +77,8 @@ input-wheel_line_px = Mouse wheel step (px)
 
 ## [io]
 
-io-jxl_effort = JPEG XL compression effort
-    .description = JPEG XL effort for exports (higher is smaller and slower)
-io-jpeg_lossless_transcode = Keep JPEGs bit for bit as JPEG XL
-    .description = When a recompression codec is installed, JPEG files become JPEG XL with every bit kept
 io-jpeg_quality = JPEG quality
     .description = JPEG quality for exports to .jpg
-io-byte_map_width = Byte map width
-    .description = Columns of the picture Sue draws of a file it cannot read
-io-max_ingest_mib = Largest file to open (MiB)
-    .description = Sue does not open a file larger than this
 io-convert_dir = Folder for exported files
     .description = Folder for exported and batch converted files (empty saves next to the source)
     .empty = Next to the source file
@@ -134,12 +88,6 @@ io-convert_dir = Folder for exported files
 audio-output_device = Output device
     .description = Output device (empty for the system default)
     .empty = The system default
-audio-sample_rate = Sample rate
-    .description = Sample rate (Hz)
-audio-buffer_frames = Buffer size
-    .description = Buffer size (frames per callback)
-audio-realtime_priority = Real-time priority
-    .description = Ask the OS to schedule the audio thread in real time
 audio-volume = Volume
     .description = Volume of everything Sue plays
 

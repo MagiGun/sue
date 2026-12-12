@@ -34,14 +34,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         value: value.to_owned(),
         options: options.iter().map(|&option| option.to_owned()).collect(),
     };
-    let toggle = |value| RiceParameter::Bool { value };
-    let profiles = [
-        "auto",
-        "high-refresh",
-        "balanced",
-        "legacy-low-spec",
-        "mobile-battery-saver",
-    ];
     let declare = RiceDeclaration::new;
     vec![
         declare(
@@ -51,12 +43,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         )
         .labeled("Open At Launch"),
         declare(
-            "launchpad.recent_count",
-            int(8, 0, 50),
-            "How many recent files and projects Sue START lists (0 hides the list)",
-        )
-        .labeled("Recent Files on Sue START"),
-        declare(
             crate::LANGUAGE_KEY,
             RiceParameter::Text {
                 value: sue_lang::SYSTEM.to_owned(),
@@ -64,17 +50,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "Sue's language, which every studio and tool follows unless set apart (system follows the system's language)",
         )
         .labeled("Language"),
-        declare(
-            "profile.hardware",
-            choice("auto", &profiles),
-            "Frame pacing and effect budget",
-        )
-        .labeled("Performance Preference"),
-        declare(
-            "display.frame_rate_cap",
-            int(0, 0, 360),
-            "Highest frame rate while animating (0 follows the performance preference)",
-        ),
         declare(
             "display.ui_scale",
             float(1.0, 0.75, 2.0),
@@ -87,12 +62,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         )
         .labeled("Interface"),
         declare(
-            "display.phone_frame",
-            toggle(false),
-            "On a computer, draw the phone layout in a phone-wide column in the middle of the window",
-        )
-        .labeled("Phone Shaped"),
-        declare(
             crate::ui::dialog::places::PLACES_KEY,
             RiceParameter::Text {
                 value: String::new(),
@@ -103,21 +72,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "display.gpu_preference",
             choice("auto", &["auto", "integrated", "discrete"]),
             "GPU that draws the window; auto uses the display's GPU (applies after a restart)",
-        ),
-        declare(
-            "motion.settle_grace_ms",
-            int(300, 0, 2000),
-            "Keep drawing this long after the last change (ms)",
-        ),
-        declare(
-            "motion.caret_blink_ms",
-            int(530, 0, 2000),
-            "Caret blink interval (0 keeps the caret solid)",
-        ),
-        declare(
-            "motion.message_seconds",
-            int(4, 1, 30),
-            "How long messages stay in the status bar (s)",
         ),
         declare("colors.void", color("#2b2b2b"), "Page background"),
         declare("colors.panel", color("#3a3a3a"), "Bars and panels"),
@@ -168,31 +122,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "typography.ui_font",
             choice("Ubuntu Light", &["Ubuntu Light", "Hack"]),
             "Interface font (bundled)",
-        ),
-        declare(
-            "typography.ui_size",
-            int(13, 8, 32),
-            "Interface text size (px)",
-        ),
-        declare(
-            "typography.small_size",
-            int(11, 8, 24),
-            "Caption and status bar text size (px)",
-        ),
-        declare(
-            "typography.title_size",
-            int(15, 10, 40),
-            "Title size of cards, dialogs and sections (px)",
-        ),
-        declare(
-            "typography.heading_size",
-            int(18, 12, 48),
-            "Heading size (px)",
-        ),
-        declare(
-            "typography.mono_size",
-            int(12, 8, 32),
-            "Monospace text size (px)",
         ),
         declare(
             "input.wheel_line_px",
@@ -260,23 +189,14 @@ pub struct WmConfig {
     pub settle_grace: Duration,
     /// Caret blink half period, `None` for a solid caret.
     pub caret_blink: Option<Duration>,
-    /// How long status messages stay.
+    /// How long a notice stays.
     pub message_duration: Duration,
-    /// Frame cap while animating (0 follows the profile).
-    pub frame_rate_cap: u32,
     /// Interface scale.
     pub ui_scale: f32,
     /// `display.interface`: `auto`, `desktop`, `tablet` or `phone`.
     pub interface: String,
-    /// `display.phone_frame`: on a computer, the phone layout keeps to a
-    /// phone-wide column.
-    pub phone_frame: bool,
     /// Global shortcuts.
     pub keymap: Keymap,
-    /// `profile.hardware`.
-    pub hardware_profile: String,
-    /// `launchpad.recent_count`: how many recent files the Hub lists.
-    pub recent_count: usize,
     /// Points per wheel line in lists.
     pub wheel_line_px: f32,
     /// `general.language`: a language tag, or `system`.
@@ -284,6 +204,13 @@ pub struct WmConfig {
 }
 
 impl WmConfig {
+    /// How long Sue keeps drawing after the last change.
+    pub const SETTLE_GRACE: Duration = Duration::from_millis(300);
+    /// The caret's blink: this long on, this long off.
+    pub const CARET_BLINK: Duration = Duration::from_millis(530);
+    /// How long a notice stays.
+    pub const MESSAGE_DURATION: Duration = Duration::from_secs(4);
+
     /// Reads the config from `schema`.
     ///
     /// # Errors
@@ -296,35 +223,18 @@ impl WmConfig {
                 .ok_or(WmError::MissingRice(path))
         };
         let key = |path: &'static str| schema.get_keybind(path).ok_or(WmError::MissingRice(path));
-        let millis = |path: &'static str| {
-            schema
-                .get_i64(path)
-                .map(|value| Duration::from_millis(u64::try_from(value).unwrap_or(0)))
-                .ok_or(WmError::MissingRice(path))
-        };
-        let caret = millis("motion.caret_blink_ms")?;
         Ok(Self {
             metrics: LayoutMetrics {
                 bar_height: LayoutMetrics::BAR_HEIGHT,
             },
-            settle_grace: millis("motion.settle_grace_ms")?,
-            caret_blink: (!caret.is_zero()).then_some(caret),
-            message_duration: Duration::from_secs(
-                schema
-                    .get_i64("motion.message_seconds")
-                    .and_then(|seconds| u64::try_from(seconds).ok())
-                    .ok_or(WmError::MissingRice("motion.message_seconds"))?,
-            ),
-            frame_rate_cap: schema
-                .get_i64("display.frame_rate_cap")
-                .and_then(|cap| u32::try_from(cap).ok())
-                .ok_or(WmError::MissingRice("display.frame_rate_cap"))?,
+            settle_grace: Self::SETTLE_GRACE,
+            caret_blink: Some(Self::CARET_BLINK),
+            message_duration: Self::MESSAGE_DURATION,
             ui_scale: number("display.ui_scale")?,
             interface: schema
                 .get_str("display.interface")
                 .unwrap_or("auto")
                 .to_owned(),
-            phone_frame: schema.get_bool("display.phone_frame").unwrap_or(false),
             keymap: Keymap {
                 command_palette: key("keys.command_palette")?,
                 command_palette_alt: key("keys.command_palette_alt")?,
@@ -336,14 +246,6 @@ impl WmConfig {
                 redo: key("keys.redo")?,
                 redo_alt: key("keys.redo_alt")?,
             },
-            hardware_profile: schema
-                .get_str("profile.hardware")
-                .ok_or(WmError::MissingRice("profile.hardware"))?
-                .to_owned(),
-            recent_count: schema
-                .get_i64("launchpad.recent_count")
-                .and_then(|count| usize::try_from(count).ok())
-                .ok_or(WmError::MissingRice("launchpad.recent_count"))?,
             wheel_line_px: number("input.wheel_line_px")?,
             language: schema
                 .get_str(crate::LANGUAGE_KEY)
@@ -368,7 +270,6 @@ mod tests {
     fn the_config_reads_every_declaration() {
         let config = WmConfig::from_rice(&schema()).unwrap();
         assert_eq!(config.metrics.bar_height, 28.0);
-        assert_eq!(config.recent_count, 8);
         assert_eq!(
             config.keymap.command_palette.to_string(),
             "Ctrl+Enter or Tab"

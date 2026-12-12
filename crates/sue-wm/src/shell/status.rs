@@ -41,9 +41,11 @@ impl Shell {
     pub fn notify_undoable(&mut self, text: impl Into<String>, undo: ShellRequest) {
         let text = text.into();
         let stay = self.config.message_duration.max(Duration::from_secs(10));
-        let id = self
-            .toasts
-            .push(Toast::info(&text).action(tr!("undo")).seconds(stay.as_secs_f32()));
+        let id = self.toasts.push(
+            Toast::info(&text)
+                .action(tr!("undo"))
+                .seconds(stay.as_secs_f32()),
+        );
         self.undoable.retain(|(shown, _)| *shown != id);
         self.undoable.push((id, undo));
         self.message = Some((text, false, Instant::now() + stay));

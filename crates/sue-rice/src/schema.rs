@@ -704,9 +704,8 @@ accent = \"#c9a227\" # Focus ring
         );
         assert!(schema.len() >= 20);
         assert_eq!(schema.sections()[0], "general");
-        assert_eq!(schema.get_i64("typography.ui_size"), Some(13));
-        assert_eq!(schema.get_i64("motion.caret_blink_ms"), Some(530));
-        assert_eq!(schema.get_str("profile.hardware"), Some("auto"));
+        assert_eq!(schema.get_i64("input.wheel_line_px"), Some(48));
+        assert_eq!(schema.get_str("display.interface"), Some("auto"));
         assert_eq!(
             schema.get_keybind("keys.redo").unwrap().to_string(),
             "Ctrl+Shift+Z"
@@ -719,7 +718,7 @@ accent = \"#c9a227\" # Focus ring
             "Ctrl+,"
         );
         assert!(matches!(
-            schema.parameter("audio.sample_rate"),
+            schema.parameter("display.gpu_preference"),
             Some(RiceParameter::EnumChoice { options, .. }) if options.len() == 3
         ));
     }

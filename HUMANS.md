@@ -121,18 +121,12 @@ On Sue START the button opens the **Sue menu** with exactly four things:
 In the workspace the Sue menu also has:
 
 - **Sue START**: back to Sue START;
-- what the workspace adds to it;
-- **Interface**: Automatic (what your device is), Desktop, Tablet or Phone,
-  for the whole of Sue at once. On a computer, Tablet and Phone show the
-  same buttons, bars and sheets as on a tablet or phone, in your window;
-  **Phone Shaped** keeps the phone layout to a phone-wide column in the
-  middle. Phones and tablets switch between their two layouts. It works in
-  the browser too, and Sue remembers it.
+- what the workspace adds to it.
 
 Where the workspace keeps a key for itself, the menu shows none beside
 that item. Files and projects are the workspace's own File menu's. The
-language Sue speaks and what Sue opens at launch are chosen in Settings
-(General, and Language).
+language Sue speaks, the interface and what Sue opens at launch are
+chosen in Settings (General, Language, and Display).
 
 When you quit with work not saved, Sue asks in a dialog: **Save** (or
 `Enter`), **Do Not Save**, or **Cancel** (or `Escape`), which keeps Sue
@@ -286,11 +280,10 @@ shrinks into a small one.
 
 Under General, **Open At Launch** is Sue START (Sue opens there when you
 have recent projects, else in the workspace) or the workspace every time.
-**Recent Files on Sue START** says how many Sue START lists (0 hides
-them), and **Autosave Every** how soon after a change Sue keeps unsaved
-work that Sue START can bring back (0 turns it off). Under Display & Graphics, **Performance
-Preference** sets how smooth and how frugal Sue is (Auto picks for your
-machine). **GPU preference** chooses which graphics card draws the window:
+Sue START lists your 12 most recent projects. **Autosave Every** says how
+soon after a change Sue keeps unsaved work that Sue START can bring back
+(0 turns it off). Sue picks how smooth and how frugal to be for your
+machine by itself. Under Display & Graphics, **GPU preference** chooses which graphics card draws the window:
 Auto uses the one your screen is plugged into, Integrated the power-saving
 one and Discrete the fast one. Sue shows which card it is drawing on and
 every card it found; the choice takes effect when Sue starts, so press
@@ -1291,9 +1284,8 @@ Paint. A pinch never paints and never undoes: if one finger began a line
 before the second came down, that line is taken back, and a tap counts only
 when the fingers stay still and the view does not move.
 
-**Switching layouts.** The Sue menu's **Layout** (or Settings, Display,
-**Interface**) chooses Automatic (the device decides), Desktop, Tablet or
-Phone. Sue Paint's Window, Interface menu does the same, and on a phone the
+**Switching layouts.** Settings, Display, **Interface** chooses Automatic
+(the device decides), Desktop, Tablet or Phone. Sue Paint's Window, Interface menu does the same, and on a phone the
 row at the top of the menus does too. So a phone can use the full desktop
 layout, and a computer can try the touch ones. With a mouse, the wheel
 zooms, `Shift` and the wheel turn the canvas, and the middle button or
@@ -1379,8 +1371,8 @@ checked to make sure it hasn't been tampered with before it is installed.
 ## Interactive ricing (`.suerice`)
 
 "Ricing" is the hobby of customizing exactly how your setup looks and feels.
-In Sue you can change **colors, fonts, text sizes and every keyboard
-shortcut**.
+In Sue you can change **colors, the font, the interface scale and every
+keyboard shortcut**.
 
 All of it lives in a plain text file ending in **`.suerice`**. You can edit it in
 any text editor, but you never have to. Sue reads the file and builds the

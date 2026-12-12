@@ -253,7 +253,11 @@ fn a_fourth_notice_sends_the_oldest_away_and_all_held_show() {
         .iter()
         .map(|id| toasts.rects(*id).expect("shown").toast)
         .collect();
-    assert!(shown.windows(2).all(|pair| pair[0].bottom() < pair[1].top()));
+    assert!(
+        shown
+            .windows(2)
+            .all(|pair| pair[0].bottom() < pair[1].top())
+    );
     // Closing one leaves the other two; nothing comes back.
     let close = toasts.rects(ids[4]).expect("shown").close.center();
     assert_eq!(

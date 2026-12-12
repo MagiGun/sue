@@ -23,7 +23,7 @@ use sue_platform::{
     EguiPainter, FramePacing, GpuContext, HeadlessHost, NoTextures, PlatformHost, SurfaceDescriptor,
 };
 use sue_rice::{DEFAULT_RICE, RiceSchema, RiceValue, SetRiceValue, SettingsTree};
-use sue_wm::{AppletRole, RiceEdit, ShellRequest, Theme};
+use sue_wm::{AppletRole, RiceEdit, ShellRequest, WmConfig};
 
 use crate::runtime::Runtime;
 use crate::snapshot;
@@ -171,16 +171,16 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let size = engine
         .world
         .rice
-        .get_i64("typography.ui_size")
-        .ok_or("typography.ui_size is missing")?;
-    let edited = (size + 4).min(32);
+        .get_i64("input.wheel_line_px")
+        .ok_or("input.wheel_line_px is missing")?;
+    let edited = (size + 4).min(200);
 
     engine
         .history
         .apply(
             &mut engine.world,
             RiceEdit(SetRiceValue::new(
-                "typography.ui_size",
+                "input.wheel_line_px",
                 RiceValue::Int(edited),
             )),
         )
@@ -192,17 +192,20 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let written = engine.world.rice.to_suerice();
     let reparsed = RiceSchema::parse(&written).map_err(text)?;
     ensure(
-        reparsed.get_i64("typography.ui_size") == Some(edited),
+        reparsed.get_i64("input.wheel_line_px") == Some(edited),
         "the edit was not written back",
     )?;
     ensure(
-        Theme::from_rice(&engine.world.rice).ui_size == edited as f32,
-        "the live theme did not follow the edit",
+        WmConfig::from_rice(&engine.world.rice)
+            .map_err(text)?
+            .wheel_line_px
+            == edited as f32,
+        "the live config did not follow the edit",
     )?;
     engine.history.undo(&mut engine.world).map_err(text)?;
     ensure(
-        engine.world.rice.get_i64("typography.ui_size") == Some(size),
-        "undo did not restore the text size",
+        engine.world.rice.get_i64("input.wheel_line_px") == Some(size),
+        "undo did not restore the wheel step",
     )?;
     ensure(
         RiceSchema::parse(DEFAULT_RICE).map_err(text)?.to_suerice()
@@ -211,7 +214,7 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     )?;
 
     Ok(format!(
-        "{} params, {} widgets in {} sections; text size {size} to {edited} and back via global undo; {}; profile {}",
+        "{} params, {} widgets in {} sections; wheel step {size} to {edited} and back via global undo; {}; profile {}",
         engine.world.rice.len(),
         tree.widget_count(),
         tree.sections.len(),
@@ -881,8 +884,8 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     runtime.request(ShellRequest::Open(paint.clone()), &mut tex, clock);
     run_frames(runtime, &ctx, &mut clock, Vec::new());
 
-    // In the workspace the Sue menu leads back to Sue START and keeps
-    // the interface; no studios, no New. Files and projects are the
+    // In the workspace the Sue menu leads back to Sue START; no studios,
+    // no New, no interface (Settings has it). Files and projects are the
     // workspace's own File menu's.
     click_at(runtime, &ctx, &mut clock, sue.center());
     ensure(
@@ -890,13 +893,13 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the Sue button did not open the Sue menu",
     )?;
     let labels = runtime.shell.sue_menu_labels(&[]);
-    for wanted in ["Sue START", "Interface", "Settings", "Quit Sue"] {
+    for wanted in ["Sue START", "Settings", "Quit Sue"] {
         ensure(
             labels.iter().any(|label| label == wanted),
             &format!("the Sue menu has no {wanted}"),
         )?;
     }
-    for gone in ["Studios", "Tools", "New", "File", "Project"] {
+    for gone in ["Studios", "Tools", "New", "File", "Project", "Interface"] {
         ensure(
             !labels.iter().any(|label| label == gone),
             &format!("the Sue menu over the workspace still has {gone}"),

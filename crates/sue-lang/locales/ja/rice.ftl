@@ -2,8 +2,6 @@
 
 ## [general]
 
-general-confirm_on_exit = 終了時に確認
-    .description = ウィンドウを閉じる前に確認する
 general-language = 言語
     .description = Sue の言語。独自の言語を設定したもの以外、すべてのスタジオとツールがこれに合わせます (「システム」はシステムの言語に合わせます)
 
@@ -12,23 +10,8 @@ general-autosave_seconds = 自動保存の間隔
 
 ## [launchpad]
 
-launchpad-recent_count = ハブの最近使ったファイル
-    .description = ハブに表示する最近のファイルとプロジェクトの数 (0 で一覧を隠す)
-
-## [profile]
-
-profile-hardware = パフォーマンス設定
-    .description = フレームの間隔と効果の予算
-    .auto = 自動
-    .high-refresh = 高リフレッシュレート
-    .balanced = バランス
-    .legacy-low-spec = 古い低スペック機
-    .mobile-battery-saver = モバイル省電力
-
 ## [display]
 
-display-frame_rate_cap = フレームレート上限
-    .description = アニメーション中の最大フレームレート (0 はパフォーマンス設定に従う)
 display-ui_scale = UI の拡大率
     .description = システムの拡大率に加えるインターフェースの拡大率
 display-interface = インターフェース
@@ -37,22 +20,11 @@ display-interface = インターフェース
     .desktop = デスクトップ
     .tablet = タブレット
     .phone = スマートフォン
-display-phone_frame = スマートフォンの形
-    .description = コンピューターでは、スマートフォンのレイアウトをウィンドウ中央のスマートフォン幅の列に描きます
 display-gpu_preference = 使う GPU
     .description = ウィンドウを描画する GPU。自動はディスプレイの GPU を使います (再起動後に反映)
     .auto = 自動
     .integrated = 内蔵
     .discrete = 専用
-
-## [motion]
-
-motion-settle_grace_ms = 落ち着くまでの猶予 (ms)
-    .description = 最後の変化のあと、この時間だけ描画を続ける (ms)
-motion-caret_blink_ms = キャレットの点滅 (ms)
-    .description = キャレットの点滅間隔 (0 で点滅しない)
-motion-message_seconds = メッセージの表示時間
-    .description = ステータスバーにメッセージを表示する時間 (秒)
 
 ## [colors]
 
@@ -87,16 +59,6 @@ colors-shadow = 影
 
 typography-ui_font = UI フォント
     .description = インターフェースのフォント (内蔵)
-typography-ui_size = UI の文字サイズ
-    .description = インターフェースの文字サイズ (px)
-typography-small_size = 小さい文字サイズ
-    .description = キャプションとステータスバーの文字サイズ (px)
-typography-title_size = タイトルのサイズ
-    .description = カード、ダイアログ、セクションのタイトルのサイズ (px)
-typography-heading_size = 見出しのサイズ
-    .description = 見出しのサイズ (px)
-typography-mono_size = 等幅のサイズ
-    .description = 等幅テキストのサイズ (px)
 
 ## [input]
 
@@ -105,16 +67,8 @@ input-wheel_line_px = ホイール 1 行 (px)
 
 ## [io]
 
-io-jxl_effort = JPEG XL の処理量
-    .description = 書き出し時の JPEG XL の処理量 (高いほど小さく、遅くなります)
-io-jpeg_lossless_transcode = JPEG のロスレス変換
-    .description = 再圧縮コーデックがある場合、JPEG をビット単位で JPEG XL に再圧縮する
 io-jpeg_quality = JPEG の画質
     .description = .jpg への書き出し時の JPEG の画質
-io-byte_map_width = バイトマップの幅
-    .description = 不明なファイルのバイトマップの列数
-io-max_ingest_mib = 最大サイズ (MiB)
-    .description = Sue が開く最大のファイルサイズ (MiB)
 io-convert_dir = 変換先フォルダー
     .description = 書き出したファイルと一括変換したファイルのフォルダー (空なら元のファイルの隣に保存)
 
@@ -122,12 +76,6 @@ io-convert_dir = 変換先フォルダー
 
 audio-output_device = 出力デバイス
     .description = 出力デバイス (空ならシステムの既定)
-audio-sample_rate = サンプリングレート
-    .description = サンプリングレート (Hz)
-audio-buffer_frames = バッファーサイズ
-    .description = バッファーサイズ (1 回のコールバックあたりのフレーム数)
-audio-realtime_priority = リアルタイム優先度
-    .description = オーディオスレッドをリアルタイムで実行するよう OS に求める
 audio-volume = 音量
     .description = Sue が再生するすべての音量
 
@@ -146,8 +94,6 @@ sue_paint-dpi = 解像度
     .description = 新しいイラストの解像度 (dpi)
 
 ## [sue_paint_colors]
-
-
 
 ## [keys]
 

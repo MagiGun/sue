@@ -22,11 +22,6 @@ quit-sue = Quitter Sue
 language-system = Système ({ $language })
 language-follow-sue = Suivre Sue ({ $language })
 could-not-change-language = Impossible de changer de langue : { $error }
-layout-automatic = Automatique ({ $layout })
-layout-desktop = Bureau
-layout-tablet = Tablette
-layout-phone = Téléphone
-layout-phone-shaped = Format téléphone
 
 ## Hub
 sue-hub-every-studio-tool-files = Sue : le Hub, les ateliers, les outils, les fichiers, les projets et les paramètres

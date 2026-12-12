@@ -278,12 +278,6 @@ pub enum ShellRequest {
     SueMenu,
     /// Set Sue's language: a language tag, or `system` for the system's.
     Language(String),
-    /// Set the layout the whole app uses (`display.interface`): `auto`,
-    /// `desktop`, `tablet` or `phone`.
-    Interface(String),
-    /// Keep the phone layout on a computer to a phone-wide column, or let
-    /// it fill the window.
-    PhoneFrame(bool),
     /// Hand a file to an applet, as if it had picked it.
     SendFile {
         /// Who gets it.

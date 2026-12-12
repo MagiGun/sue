@@ -22,11 +22,6 @@ quit-sue = Sue を終了
 language-system = システム ({ $language })
 language-follow-sue = Sue に合わせる ({ $language })
 could-not-change-language = 言語を変更できませんでした: { $error }
-layout-automatic = 自動 ({ $layout })
-layout-desktop = デスクトップ
-layout-tablet = タブレット
-layout-phone = スマートフォン
-layout-phone-shaped = スマートフォンの形
 
 ## ハブとピン
 

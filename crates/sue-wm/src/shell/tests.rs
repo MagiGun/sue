@@ -216,8 +216,22 @@ impl Rig {
     }
 }
 
+/// Sets `display.interface` to `value` as Settings does, and draws.
+fn set_interface(rig: &mut Rig, shell: &mut Shell, value: &str) {
+    rig.world
+        .rice
+        .set(INTERFACE_KEY, sue_rice::RiceValue::Text(value.to_owned()))
+        .unwrap();
+    shell.apply_config(
+        WmConfig::from_rice(&rig.world.rice).unwrap(),
+        Theme::from_rice(&rig.world.rice),
+        HardwareProfile::Balanced,
+    );
+    rig.frames(shell);
+}
+
 #[test]
-fn the_sue_menus_interface_changes_what_every_studio_draws() {
+fn the_interface_setting_changes_what_every_studio_draws() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut launchpad = Launchpad::new();
     let probe = Arc::clone(&seen);
@@ -237,37 +251,22 @@ fn the_sue_menus_interface_changes_what_every_studio_draws() {
     rig.frames(&mut shell);
     assert_eq!(last(&seen), (FormFactor::Desktop, 1440.0));
 
-    // A computer offers every layout, Automatic naming its own.
+    // The Sue menu leaves the interface to Settings.
     rig.with(|io| shell.open_sue_menu(io));
-    assert_eq!(
-        shell.sue_menu_labels(&["Interface"]),
-        ["Automatic (Desktop)", "Desktop", "Tablet", "Phone"]
-    );
-    rig.pick(&mut shell, &["Interface", "Phone"]);
-    assert_eq!(rig.world.rice.get_str(INTERFACE_KEY), Some("phone"));
+    assert!(shell.sue_menu_labels(&["Interface"]).is_empty());
+    shell.dismiss_overlays();
+
+    set_interface(&mut rig, &mut shell, "phone");
     assert_eq!(shell.form_factor(), FormFactor::Mobile);
     assert_eq!(shell.device_form_factor(), FormFactor::Desktop);
     assert_eq!(last(&seen), (FormFactor::Mobile, 1440.0));
-
-    // Phone shaped keeps the whole app to a phone-wide column.
-    rig.pick(&mut shell, &["Interface", "Phone Shaped"]);
-    assert_eq!(last(&seen), (FormFactor::Mobile, PHONE_FRAME_WIDTH));
-    assert!(
-        shell.sue_button().left() > 500.0,
-        "{:?}",
-        shell.sue_button()
-    );
-    rig.pick(&mut shell, &["Interface", "Tablet"]);
+    set_interface(&mut rig, &mut shell, "tablet");
     assert_eq!(last(&seen), (FormFactor::Tablet, 1440.0));
-
-    // One undo step each, like any other change.
-    rig.with(|io| shell.undo(io, false));
-    rig.frames(&mut shell);
-    assert_eq!(rig.world.rice.get_str(INTERFACE_KEY), Some("phone"));
-    rig.pick(&mut shell, &["Interface", "Automatic (Desktop)"]);
+    set_interface(&mut rig, &mut shell, "auto");
     assert_eq!(last(&seen), (FormFactor::Desktop, 1440.0));
 
-    // A phone or tablet switches only between its two.
+    // A phone leaves Sue like any other app: no Quit there, while a
+    // computer keeps it.
     let mut phone = Shell::new(
         WmConfig::from_rice(&rig.world.rice).unwrap(),
         Theme::from_rice(&rig.world.rice),
@@ -277,12 +276,6 @@ fn the_sue_menus_interface_changes_what_every_studio_draws() {
     );
     phone.open(AppletId::new("layouts").unwrap(), &rig.applets);
     rig.with(|io| phone.open_sue_menu(io));
-    assert_eq!(
-        phone.sue_menu_labels(&["Interface"]),
-        ["Automatic (Phone)", "Tablet", "Phone"]
-    );
-    // A phone leaves Sue like any other app: no Quit there, while a
-    // computer keeps it.
     assert!(!phone.sue_menu_labels(&[]).iter().any(|l| l == "Quit Sue"));
     rig.with(|io| shell.open_sue_menu(io));
     assert!(shell.sue_menu_labels(&[]).iter().any(|l| l == "Quit Sue"));
@@ -321,17 +314,13 @@ fn sue_start_has_only_four_items_in_the_sue_menu_and_the_workspace_more() {
             "Quit Sue"
         ]
     );
-    // In the workspace the menu leads back to Sue START and keeps the
-    // interface; it lists no studios and no New of its own.
+    // In the workspace the menu leads back to Sue START; it lists no
+    // studios, no New and no interface of its own.
     shell.open(AppletId::new("layouts").unwrap(), &rig.applets);
     rig.with(|io| shell.open_sue_menu(io));
     let labels = shell.sue_menu_labels(&[]);
     assert_eq!(labels.first().map(String::as_str), Some("Sue START"));
-    assert!(
-        labels.iter().any(|label| label == "Interface"),
-        "{labels:?}"
-    );
-    for gone in ["Studios", "Tools", "New"] {
+    for gone in ["Studios", "Tools", "New", "Interface"] {
         assert!(!labels.iter().any(|label| label == gone), "{labels:?}");
     }
     assert!(labels.ends_with(&[

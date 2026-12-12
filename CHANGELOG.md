@@ -45,8 +45,9 @@ follow [Semantic Versioning](https://semver.org/).
   page offers New and Open. On Sue START, `Ctrl+N` and `Ctrl+O` still make
   and open files.
 - On Sue START the Sue menu holds only Command Palette, Check for Updates,
-  Settings and Quit Sue. In the workspace it starts with Sue START and
-  keeps the Interface; Studios, Tools and New are gone from it.
+  Settings and Quit Sue. In the workspace it starts with Sue START;
+  Studios, Tools, New and the Interface submenu are gone from it (the
+  interface is chosen in Settings, Display).
 - The window's title ends in "Sue" instead of "Sue Paint". Menus, Settings
   and the guides say Sue START where they said the Hub.
 - Sue ships two themes, **Gray** (the default, also for Sue's own colors)
@@ -72,6 +73,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Settings that tuned what Sue now decides itself: Confirm on exit (Sue
+  asks only about unsaved work), Recent Files on Sue START (it lists 12),
+  Phone Shaped, Performance Preference and the frame-rate limit (Sue
+  picks for your machine), the five text sizes (Interface scale stays),
+  the byte map width, the largest file to open (512 MiB), JPEG XL effort
+  and bit-exact JPEG recompression (the export dialog still has effort),
+  the sound sample rate, buffer size and real-time priority (48 kHz, 512
+  frames, real time), and the settle, caret blink and notice times.
 - The thin status bar along the bottom of the window (with its entity
   count, undo depth and frame rate) and its setting: every message is a
   notice.

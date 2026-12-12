@@ -2,8 +2,6 @@
 
 could-not-save-the-rice = Impossibile salvare le impostazioni: { $error }
 quit-sue = Uscire da Sue?
-your-settings-are-saved-first = Le impostazioni verranno prima salvate.
-quit = Esci
 cancel = Annulla
 settings-error = Impostazioni: { $error }
 unknown-command = Comando sconosciuto { $other }

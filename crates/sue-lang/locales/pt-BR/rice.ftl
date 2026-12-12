@@ -2,8 +2,6 @@
 
 ## [general]
 
-general-confirm_on_exit = Confirmar ao sair
-    .description = Perguntar antes de fechar a janela
 general-language = Idioma
     .description = O idioma do Sue, seguido por todos os estudios e ferramentas salvo configuracao propria (sistema segue o idioma do sistema)
 general-autosave_seconds = Salvamento automatico a cada
@@ -11,23 +9,8 @@ general-autosave_seconds = Salvamento automatico a cada
 
 ## [launchpad]
 
-launchpad-recent_count = Arquivos recentes no Hub
-    .description = Quantos arquivos e projetos recentes o Hub lista (0 oculta a lista)
-
-## [profile]
-
-profile-hardware = Preferencia de desempenho
-    .description = Ritmo de quadros e consumo de efeitos
-    .auto = Automatico
-    .high-refresh = Alta taxa de atualizacao
-    .balanced = Equilibrado
-    .legacy-low-spec = Dispositivo antigo
-    .mobile-battery-saver = Economia de bateria
-
 ## [display]
 
-display-frame_rate_cap = Limite de taxa de quadros
-    .description = Taxa maxima de quadros durante animacoes (0 segue a preferencia de desempenho)
 display-ui_scale = Escala da interface
     .description = Escala da interface sobre a escala do sistema
 display-interface = Interface
@@ -36,23 +19,11 @@ display-interface = Interface
     .desktop = Computador
     .tablet = Tablet
     .phone = Celular
-display-phone_frame = Formato de celular
-    .description = No computador, exibe a interface de celular em uma coluna central com largura de telefone
 display-gpu_preference = Preferencia de GPU
     .description = GPU que desenha a janela; automatico usa a GPU da tela (aplica apos reiniciar)
     .auto = Automatico
     .integrated = Integrada
     .discrete = Dedicada
-
-## [motion]
-
-motion-settle_grace_ms = Tolerancia de estabilizacao (ms)
-    .description = Continua desenhando por este tempo apos a ultima mudanca (ms)
-motion-caret_blink_ms = Piscar do cursor (ms)
-    .description = Intervalo de intermitencia do cursor de texto (0 mantem solido)
-motion-message_seconds = Duracao das mensagens
-    .description = Quanto tempo as mensagens permanecem na barra de status (s)
-
 
 ## [colors]
 colors-void = Vazio
@@ -84,16 +55,6 @@ colors-shadow = Sombra
 
 typography-ui_font = Fonte da interface
     .description = Fonte integrada da interface
-typography-ui_size = Tamanho da interface
-    .description = Tamanho do texto da interface (px)
-typography-small_size = Tamanho do texto pequeno
-    .description = Tamanho do texto de legendas e barra de status (px)
-typography-title_size = Tamanho dos cabecalhos
-    .description = Tamanho dos cabecalhos de cartoes, dialogos e secoes (px)
-typography-heading_size = Tamanho dos titulos
-    .description = Tamanho do texto dos titulos (px)
-typography-mono_size = Tamanho monoespacado
-    .description = Tamanho do texto monoespacado (px)
 
 ## [input]
 
@@ -101,10 +62,6 @@ typography-mono_size = Tamanho monoespacado
 
 ## [audio]
 
-audio-buffer_frames = Quadros do buffer de audio
-    .description = Amostras enviadas a placa de som por vez (0 usa o padrao da placa)
-audio-sample_rate = Taxa de amostragem de audio
-    .description = Taxa interna de processamento de som (Hz; 0 segue a placa)
 ## [packages]
 ## [updates]
 updates-check_automatically = Verificar automaticamente
@@ -372,36 +329,20 @@ sue_paint_keys-brush_smaller = Pincel menor
 sue_paint_keys-brush_bigger = Pincel maior
     .description = Aumentar tamanho do pincel
 
-
 colors-grid = Grade
     .description = Linhas de grade em editores de curvas
 
 input-wheel_line_px = Linha da roda (px)
     .description = Pixels rolados por entalhe da roda do mouse em listas
 
-io-jxl_effort = Esforco JPEG XL
-    .description = Esforco de JPEG XL para exportacoes (maior e menor e mais lento)
-
-io-jpeg_lossless_transcode = Transcodificacao JPEG sem perdas
-    .description = Recomprimir JPEG para JPEG XL bit a bit quando houver codec instalado
-
 io-jpeg_quality = Qualidade JPEG
     .description = Qualidade JPEG para exportacoes para .jpg
-
-io-byte_map_width = Largura do mapa de bytes
-    .description = Colunas no mapa de bytes de arquivos desconhecidos
-
-io-max_ingest_mib = Ingestao maxima (MiB)
-    .description = Maior arquivo que o Sue abre (MiB)
 
 io-convert_dir = Pasta de conversao
     .description = Pasta para arquivos exportados e convertidos em lote (vazio salva ao lado da fonte)
 
 audio-output_device = Dispositivo de saida
     .description = Dispositivo de saida (vazio usa o padrao do sistema)
-
-audio-realtime_priority = Prioridade em tempo real
-    .description = Solicitar ao SO o agendamento da thread de audio em tempo real
 
 audio-volume = Volume
     .description = Volume de reproducao geral do Sue

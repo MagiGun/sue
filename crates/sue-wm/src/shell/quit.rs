@@ -102,17 +102,17 @@ impl Shell {
             .alternate(tr!("do-not-save"))
             .cancel();
         let names: Vec<&str> = unsaved.iter().map(|(.., name)| name.as_str()).collect();
-        let message = format!(
-            "{}\n\n{}",
-            tr!("unsaved-save-them"),
-            names.join("\n")
-        );
+        let message = format!("{}\n\n{}", tr!("unsaved-save-them"), names.join("\n"));
         let answer = confirm(ctx, dialog, Tone::Warning, &message);
         match answer {
             Some(Answer::Cancel) => self.quitting = None,
             Some(Answer::Alternate) => {
                 if let Some(skipped) = self.quitting.as_mut() {
-                    skipped.extend(unsaved.iter().map(|(id, _, key, _)| (id.clone(), key.clone())));
+                    skipped.extend(
+                        unsaved
+                            .iter()
+                            .map(|(id, _, key, _)| (id.clone(), key.clone())),
+                    );
                 }
             }
             Some(Answer::Accept) => {

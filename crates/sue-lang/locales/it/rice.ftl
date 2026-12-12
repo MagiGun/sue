@@ -2,8 +2,6 @@
 
 ## [general]
 
-general-confirm_on_exit = Conferma all'uscita
-    .description = Chiedi prima di chiudere la finestra
 general-language = Lingua
     .description = La lingua di Sue, seguita da ogni studio e strumento salvo impostazioni specifiche (sistema segue la lingua del sistema)
 general-autosave_seconds = Salvataggio automatico ogni
@@ -11,23 +9,8 @@ general-autosave_seconds = Salvataggio automatico ogni
 
 ## [launchpad]
 
-launchpad-recent_count = File recenti sull'Hub
-    .description = Quanti file e progetti recenti visualizza l'Hub (0 nasconde l'elenco)
-
-## [profile]
-
-profile-hardware = Preferenza di prestazioni
-    .description = Frequenza dei fotogrammi e budget degli effetti
-    .auto = Automatico
-    .high-refresh = Frequenza elevata
-    .balanced = Bilanciato
-    .legacy-low-spec = Dispositivo meno recente
-    .mobile-battery-saver = Risparmio energetico
-
 ## [display]
 
-display-frame_rate_cap = Limite frequenza fotogrammi
-    .description = Massima frequenza fotogrammi durante le animazioni (0 segue la preferenza di prestazioni)
 display-ui_scale = Scala interfaccia
     .description = Scala dell'interfaccia aggiuntiva rispetto alla scala del sistema
 display-interface = Interfaccia
@@ -36,23 +19,11 @@ display-interface = Interfaccia
     .desktop = Desktop
     .tablet = Tablet
     .phone = Telefono
-display-phone_frame = A forma di telefono
-    .description = Su computer, disegna il layout del telefono in una colonna centrale larga quanto uno schermo telefonico
 display-gpu_preference = Preferenza GPU
     .description = GPU che disegna la finestra; automatico usa la GPU dello schermo (richiede riavvio)
     .auto = Automatico
     .integrated = Integrata
     .discrete = Dedicata
-
-## [motion]
-
-motion-settle_grace_ms = Tolleranza assestamento (ms)
-    .description = Continua a ridisegnare per questo tempo dopo l'ultima modifica (ms)
-motion-caret_blink_ms = Lampeggio cursore (ms)
-    .description = Intervallo di lampeggio del cursore di testo (0 mantiene il cursore fisso)
-motion-message_seconds = Durata messaggi
-    .description = Durata di permanenza dei messaggi nella barra di stato (s)
-
 
 ## [colors]
 colors-void = Vuoto
@@ -84,16 +55,6 @@ colors-shadow = Ombra
 
 typography-ui_font = Carattere interfaccia
     .description = Carattere dell'interfaccia (integrato)
-typography-ui_size = Dimensione interfaccia
-    .description = Dimensione del testo dell'interfaccia (px)
-typography-small_size = Dimensione testo piccolo
-    .description = Dimensione del testo per didascalie e barra di stato (px)
-typography-title_size = Dimensione titoli
-    .description = Dimensione dei titoli di schede, finestre di dialogo e sezioni (px)
-typography-heading_size = Dimensione intestazioni
-    .description = Dimensione del testo per le intestazioni (px)
-typography-mono_size = Dimensione testo a spaziatura fissa
-    .description = Dimensione del testo a spaziatura fissa (px)
 
 ## [input]
 
@@ -101,10 +62,6 @@ typography-mono_size = Dimensione testo a spaziatura fissa
 
 ## [audio]
 
-audio-buffer_frames = Fotogrammi buffer audio
-    .description = Campioni inviati alla scheda audio a ogni passaggio (0 per l'impostazione predefinita della scheda)
-audio-sample_rate = Frequenza di campionamento
-    .description = Frequenza interna dell'elaborazione audio (Hz; 0 per l'impostazione predefinita)
 ## [packages]
 ## [updates]
 updates-check_automatically = Controlla automaticamente
@@ -372,36 +329,20 @@ sue_paint_keys-brush_smaller = Pennello piu piccolo
 sue_paint_keys-brush_bigger = Pennello piu grande
     .description = Pennello piu grande
 
-
 colors-grid = Griglia
     .description = Linee della griglia negli editor di curve
 
 input-wheel_line_px = Linea rotellina (px)
     .description = Pixel scorsi per scatto della rotellina del mouse negli elenchi
 
-io-jxl_effort = Sforzo JPEG XL
-    .description = Sforzo JPEG XL nelle esportazioni (piu alto e piu piccolo e lento)
-
-io-jpeg_lossless_transcode = Transcodifica lossless JPEG
-    .description = Ricomprimi JPEG in JPEG XL bit per bit se e installato un codec di ricompressione
-
 io-jpeg_quality = Qualita JPEG
     .description = Qualita JPEG per le esportazioni in .jpg
-
-io-byte_map_width = Larghezza mappa di byte
-    .description = Colonne nella mappa di byte dei file sconosciuti
-
-io-max_ingest_mib = Dimensione massima apertura (MiB)
-    .description = Dimensione massima del file aperto da Sue (MiB)
 
 io-convert_dir = Cartella di conversione
     .description = Cartella per i file esportati e convertiti in blocco (vuoto salva accanto all'originale)
 
 audio-output_device = Dispositivo di uscita
     .description = Dispositivo di uscita (vuoto per il predefinito del sistema)
-
-audio-realtime_priority = Priorita in tempo reale
-    .description = Chiedi al sistema operativo di pianificare il thread audio in tempo reale
 
 audio-volume = Volume
     .description = Volume di riproduzione di Sue

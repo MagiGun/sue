@@ -10,29 +10,17 @@
 # Text after the metadata becomes the description shown in Settings.
 
 [general]
-confirm_on_exit = false        # Ask before closing the window
 language = "system"            # @text Sue's language, which every studio and tool follows unless set apart (system follows the system's language)
 autosave_seconds = 60          # [0..3600] Keep unsaved work this often, so Sue START can bring it back (s; 0 turns autosave off)
 
 [launchpad]
 open_at_launch = "start"       # {start|workspace} Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace
-recent_count = 8               # [0..50] How many recent files and projects Sue START lists (0 hides the list)
-
-[profile]
-hardware = "auto"              # {auto|high-refresh|balanced|legacy-low-spec|mobile-battery-saver} Frame pacing and effect budget
 
 [display]
-frame_rate_cap = 0             # [0..360] Highest frame rate while animating (0 follows the performance preference)
 ui_scale = 1.0                 # [0.75..2.0] Interface scale on top of the system scale
 interface = "auto"             # {auto|desktop|tablet|phone} Layout: auto follows the device (touch layouts on tablets and phones); pick one to switch
-phone_frame = false            # On a computer, draw the phone layout in a phone-wide column in the middle of the window
 gpu_preference = "auto"        # {auto|integrated|discrete} GPU that draws the window; auto uses the display's GPU (applies after a restart)
 dialog_places = ""             # @text Where each dialog was last put and the size it was made; Sue keeps this itself (empty opens every dialog in the middle again)
-
-[motion]
-settle_grace_ms = 300          # [0..2000] Keep drawing this long after the last change (ms)
-caret_blink_ms = 530           # [0..2000] Caret blink interval (0 keeps the caret solid)
-message_seconds = 4            # [1..30] How long messages stay in the status bar (s)
 
 [colors]
 void = "#2b2b2b"               # Page background
@@ -51,28 +39,16 @@ shadow = "#141414"             # Shadow under floating surfaces
 
 [typography]
 ui_font = "Ubuntu Light"       # {Ubuntu Light|Hack} Interface font (bundled)
-ui_size = 13                   # [8..32] Interface text size (px)
-small_size = 11                # [8..24] Caption and status bar text size (px)
-title_size = 15                # [10..40] Title size of cards, dialogs and sections (px)
-heading_size = 18              # [12..48] Heading size (px)
-mono_size = 12                 # [8..32] Monospace text size (px)
 
 [input]
 wheel_line_px = 48             # [8..200] Pixels scrolled per mouse-wheel notch in lists
 
 [io]
-jxl_effort = 7                 # [1..9] JPEG XL effort for exports (higher is smaller and slower)
-jpeg_lossless_transcode = true # Recompress JPEG to JPEG XL bit for bit when a recompression codec is installed
 jpeg_quality = 90              # [10..100] JPEG quality for exports to .jpg
-byte_map_width = 64            # [16..1024] Columns in the byte map of unknown files
-max_ingest_mib = 512           # [1..4096] Largest file Sue opens (MiB)
 convert_dir = ""               # @text Folder for exported and batch converted files (empty saves next to the source)
 
 [audio]
 output_device = ""             # @text Output device (empty for the system default)
-sample_rate = "48000"          # {44100|48000|96000} Sample rate (Hz)
-buffer_frames = "512"          # {128|256|512|1024|2048} Buffer size (frames per callback)
-realtime_priority = true       # Ask the OS to schedule the audio thread in real time
 volume = 0.8                   # [0.0..1.0] Volume of everything Sue plays
 
 [packages]

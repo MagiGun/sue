@@ -166,12 +166,15 @@ fn on_a_phone_new_opens_the_new_canvas_page_and_back_opens_the_hub() {
     let size = vec2(430.0, 932.0);
     let start = Instant::now();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    runtime.request(ShellRequest::SueMenu, &mut NoTextures, start);
-    assert!(
-        runtime.with_shell(&mut NoTextures, start, |shell, io, now| {
-            shell.sue_menu_pick(&["Interface", "Phone"], io, now)
-        })
-    );
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            sue_wm::INTERFACE_KEY,
+            sue_rice::RiceValue::Text("phone".to_owned()),
+        )
+        .unwrap();
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert_eq!(runtime.shell.form_factor(), FormFactor::Mobile);
     runtime.request(ShellRequest::Open(paint_id()), &mut NoTextures, start);
