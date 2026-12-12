@@ -2,7 +2,7 @@
 
 use egui::Ui;
 use sue_wm::Theme;
-use sue_wm::ui::{Space, checkbox, form_grid, segmented, slider};
+use sue_wm::ui::{Space, checkbox, form_grid, picker_box, popover, segmented, slider};
 
 use super::{Outcome, bare, note, tip};
 
@@ -43,7 +43,7 @@ pub(super) fn text_ui(
     if ui.ctx().memory(|memory| memory.focused().is_none()) {
         edit.request_focus();
     }
-    let default_font = tr!("default-font-ubuntu-light");
+    let default_font = tr!("default-font-inter");
     form_grid(ui, "sue-paint-text", theme, |form| {
         let name = bare(tr!("font"));
         form.row(&name, |ui| {
@@ -52,18 +52,53 @@ pub(super) fn text_ui(
             } else {
                 lettering.font.clone()
             };
-            let response = egui::ComboBox::from_id_salt("sue-paint-text-font")
-                .selected_text(shown)
-                .width(ui.available_width())
-                .height(theme.space(Space::P48) * 8.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut lettering.font, String::new(), &default_font);
-                    let selected = lettering.font.clone();
-                    if let Some(family) = sue_wm::fonts::list_ui(ui, &selected, "") {
-                        lettering.font = family;
-                    }
-                })
-                .response;
+            // The font list in a popover under a box that looks like a
+            // dropdown, as the Text tool's own font row.
+            let id = egui::Id::unique("sue-paint-text-font-open");
+            let mut open = ui.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+            let response = picker_box(
+                ui,
+                "sue-paint-text-font",
+                &shown,
+                &name,
+                open,
+                ui.available_width(),
+                theme,
+            );
+            if response.clicked() {
+                open = !open;
+            }
+            let width = response.rect.width();
+            let height = theme.space(Space::P48) * 6.0;
+            let mut picked = false;
+            popover(
+                ui.ctx(),
+                id.with("list"),
+                response.rect,
+                &mut open,
+                theme,
+                |ui| {
+                    ui.set_width(width);
+                    egui::ScrollArea::vertical()
+                        .max_height(height)
+                        .show(ui, |ui| {
+                            if ui
+                                .selectable_label(lettering.font.is_empty(), &default_font)
+                                .clicked()
+                            {
+                                lettering.font.clear();
+                                picked = true;
+                            }
+                            let selected = lettering.font.clone();
+                            if let Some(family) = sue_wm::fonts::list_ui(ui, &selected, "") {
+                                lettering.font = family;
+                                picked = true;
+                            }
+                        });
+                },
+            );
+            open &= !picked;
+            ui.data_mut(|data| data.insert_temp(id, open));
             tip(response, &name, "", theme);
         });
         let name = bare(tr!("size"));

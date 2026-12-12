@@ -503,7 +503,7 @@ impl SuePaint {
         let density = Density::of(ui);
         let row_size = density.row();
         let pad = theme.space(Space::P8);
-        let half_pad = theme.space(Space::P4) * 0.75;
+        let half_pad = theme.space(Space::P2);
         let quarter_row = density.row() / 4.0;
         let line_width = theme.hairline().width;
         let thick = line_width * 2.0;
@@ -642,7 +642,8 @@ impl SuePaint {
         let last_seen = first + shown + 1;
         let column = |at: u32| frames_area.left() + (at as f32 - origin) * step;
         let at_pointer = |pos: Pos2| (origin + (pos.x - frames_area.left()) / step).max(0.0) as u32;
-        let font = theme.text_font(TextRole::Caption);
+        // Names in the body size, numbers in the caption size.
+        let font = theme.text_font(TextRole::Body);
         let micro = theme.text_font(TextRole::Caption);
         let painter = ui.painter().with_clip_rect(frames_area);
         let ruler_rect = Rect::from_min_max(
@@ -1631,7 +1632,7 @@ impl SuePaint {
                     pos2(x + pad / 2.0, below.top() + pad),
                     Align2::LEFT_TOP,
                     self.anim_ui.unit.show(to, fps),
-                    font.clone(),
+                    micro.clone(),
                     theme.text,
                 );
                 if !held {
@@ -1651,7 +1652,7 @@ impl SuePaint {
                     pos2(x + pad / 2.0, below.top() + pad),
                     Align2::LEFT_TOP,
                     self.anim_ui.unit.show(to, fps),
-                    font.clone(),
+                    micro.clone(),
                     theme.text,
                 );
                 if !held {
@@ -1674,7 +1675,7 @@ impl SuePaint {
                         pos2(x + pad / 2.0, below.top() + pad),
                         Align2::LEFT_TOP,
                         self.anim_ui.unit.show(to, fps),
-                        font.clone(),
+                        micro.clone(),
                         theme.text,
                     );
                     if !held {

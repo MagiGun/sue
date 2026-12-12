@@ -215,7 +215,7 @@ pub(super) fn story_editor_ui(
 ) -> Outcome {
     let mut outcome = Outcome::Open;
     // Room under the pages for OK and Cancel.
-    let footer = theme.space(sue_wm::ui::Space::P48) * 2.0;
+    let footer = theme.space(sue_wm::ui::Space::P8) * 10.0;
     egui::ScrollArea::vertical()
         .max_height(size.y - footer)
         .show(ui, |ui| {

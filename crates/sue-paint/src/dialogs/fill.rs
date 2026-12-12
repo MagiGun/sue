@@ -185,6 +185,24 @@ pub(super) fn check(
     false
 }
 
+/// A checkbox with no text beside it, for a form row whose label names
+/// it: read out and tipped by `name`. Returns whether it flipped.
+pub(super) fn bare_check(
+    ui: &mut Ui,
+    salt: &str,
+    on: &mut bool,
+    name: &str,
+    theme: &Theme,
+) -> bool {
+    let response = checkbox(salt, "", *on).bare().show(ui, theme);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, name));
+    if tooltip(response, &Tip::new(name), theme).clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
 /// Advanced Fill's dialog, laid out as Clip Studio Paint's: the color and
 /// how it lays down, then what it fills, then what it refers to.
 #[expect(clippy::too_many_lines, reason = "the whole Advanced Fill dialog")]

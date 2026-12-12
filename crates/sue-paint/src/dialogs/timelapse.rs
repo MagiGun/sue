@@ -28,8 +28,8 @@ const PREVIEW_SIDE: u32 = 360;
 /// The most frames the preview reads, spread over the recording.
 const PREVIEW_FRAMES: usize = 90;
 
-/// The tallest the preview gets, in units of the largest spacing token.
-const PREVIEW_ROOM: f32 = 7.0;
+/// The tallest the preview gets, in steps of 8 points (280).
+const PREVIEW_ROOM: f32 = 35.0;
 
 /// The video's long sides offered.
 const SIDES: [u32; 5] = [480, 720, 1080, 1280, 1920];
@@ -239,7 +239,7 @@ impl TimelapseDialog {
     /// The picture box: the video's shape, the drawing in it.
     fn preview(&self, ui: &mut Ui, theme: &Theme) {
         let width = ui.available_width();
-        let room = theme.space(Space::P48) * PREVIEW_ROOM;
+        let room = theme.space(Space::P8) * PREVIEW_ROOM;
         let video = self.export.size(self.shape.unwrap_or([16, 9]));
         let ratio = video[0] as f32 / video[1].max(1) as f32;
         let height = (width / ratio).min(room);
@@ -339,7 +339,7 @@ impl TimelapseDialog {
         let lengths = [tr!("fit-to-specified-length"), tr!("export-all-frames")];
         let aspects: Vec<String> = Aspect::ALL.iter().map(|aspect| aspect.label()).collect();
         wm_ui::form_grid(ui, "anim-timelapse-form", theme, |grid| {
-            grid.row(&tr!("long-side"), |ui| {
+            grid.row(&super::bare(tr!("long-side")), |ui| {
                 let mut chosen = SIDES
                     .iter()
                     .position(|side| *side == export.side)
@@ -351,7 +351,7 @@ impl TimelapseDialog {
                     export.side = SIDES[chosen];
                 }
             });
-            grid.row(&tr!("timelapse-aspect-ratio"), |ui| {
+            grid.row(&super::bare(tr!("timelapse-aspect-ratio")), |ui| {
                 let mut chosen = Aspect::ALL
                     .iter()
                     .position(|aspect| *aspect == export.aspect)
@@ -363,7 +363,7 @@ impl TimelapseDialog {
                     export.aspect = Aspect::ALL[chosen];
                 }
             });
-            grid.row(&tr!("length"), |ui| {
+            grid.row(&super::bare(tr!("length")), |ui| {
                 let mut chosen = usize::from(export.seconds.is_none());
                 if wm_ui::dropdown("anim-timelapse-length", &mut chosen, &lengths)
                     .show(ui, theme)

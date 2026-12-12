@@ -318,6 +318,19 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        // A palette: Compact rows and controls.
+        sue_wm::ui::Density::Compact.scope(ui, |ui| {
+            self.material_panel_body(ui, body, cx, theme);
+        });
+    }
+
+    fn material_panel_body(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
         let all = self.material_entries(cx);
         // Edit, Register Material picks the material it made.
         if let Some(name) = self.material_pick.take()
@@ -392,8 +405,9 @@ impl SuePaint {
             pos2(body.left(), folders.bottom() + gap),
             pos2(body.right(), bottom.top() - gap),
         );
-        // The tree of folders, at the left when there is room.
-        let tree_width = if middle.width() >= control * 9.0 {
+        // The tree of folders, at the left when there is room for its
+        // names (400) beside the materials.
+        let tree_width = if middle.width() >= theme.space(Space::P8) * 50.0 {
             (middle.width() * 0.38).round()
         } else {
             0.0

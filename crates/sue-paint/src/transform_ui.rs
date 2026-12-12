@@ -1456,7 +1456,7 @@ impl SuePaint {
         let mut action = None;
         let gap = theme.space(Space::P4);
         // Wide enough for "-2000.0 %", no wider.
-        let field_width = theme.space(Space::P48) + theme.space(Space::P24);
+        let field_width = sue_wm::ui::Density::Compact.number_box();
         let frame = egui::Frame::new()
             .fill(theme.surface(2))
             .stroke(theme.hairline())

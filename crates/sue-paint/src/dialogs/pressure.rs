@@ -131,7 +131,7 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
     });
 
     // The pad: lines as wide as the adjusted pressure makes them.
-    let height = theme.space(Space::P48) * 3.75;
+    let height = theme.space(Space::P8) * 19.0;
     let (pad, response) =
         ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), height), Sense::drag());
     let touch = ui.input(|input| {

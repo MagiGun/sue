@@ -198,8 +198,8 @@ enum Width {
     Form,
     /// A form with a picture, a list or two columns.
     Wide,
-    /// Two columns of settings side by side.
-    Double,
+    /// Room for the New dialog's six kinds of work, as named tabs.
+    Kinds,
     /// Two whole forms side by side, each with its labels and fields.
     Forms,
     /// As wide as a shared component asks.
@@ -207,16 +207,16 @@ enum Width {
 }
 
 impl Width {
-    /// The width in points, from the spacing scale so a denser or looser
-    /// theme scales every dialog alike.
+    /// The width in points, in steps of the spacing scale: 320, 400,
+    /// 520, 560 and 880.
     fn points(self, theme: &Theme) -> f32 {
-        let unit = theme.space(Space::P48);
+        let unit = theme.space(Space::P8);
         match self {
-            Self::Narrow => unit * 8.0,
-            Self::Form => unit * 10.0,
-            Self::Wide => unit * 13.0,
-            Self::Double => unit * 18.0,
-            Self::Forms => unit * 22.0,
+            Self::Narrow => unit * 40.0,
+            Self::Form => unit * 50.0,
+            Self::Wide => unit * 65.0,
+            Self::Kinds => unit * 70.0,
+            Self::Forms => unit * 110.0,
             Self::Points(points) => points,
         }
     }
@@ -230,6 +230,8 @@ const BINDING_SIZE: egui::Vec2 = vec2(820.0, 560.0);
 const MODIFIERS_SIZE: egui::Vec2 = vec2(600.0, 540.0);
 const COMMAND_BAR_SIZE: egui::Vec2 = vec2(780.0, 540.0);
 const COMMAND_BAR_ROOM: f32 = 13.0;
+/// A unit of [`Look::room`], in steps of 8 points: 40.
+const ROOM_UNIT: f32 = 5.0;
 /// What a dialog's title and frame took of the fixed sizes dialogs had
 /// before the host sized them by what they hold.
 const TITLE_ROOM: f32 = 64.0;
@@ -314,7 +316,7 @@ impl Look {
         self
     }
 
-    /// `units` of the spacing scale's largest step.
+    /// `units` of 40 points.
     fn room(mut self, units: f32) -> Self {
         self.room = Some(units);
         self
@@ -325,17 +327,15 @@ impl Dialog {
     /// The dialog's title, width and footer.
     #[expect(clippy::too_many_lines, reason = "one arm per dialog")]
     fn look(&self) -> Look {
-        use Width::{Double, Form, Narrow, Wide};
+        use Width::{Form, Narrow, Wide};
         let ok = Footer::ok_cancel;
         match self {
             Dialog::New(new) => Look::new(
                 tr!("new-2"),
-                if new.project.is_comic() {
+                if new.project.is_comic() || new.project == Project::Animation {
                     Width::Forms
-                } else if new.project == Project::Animation {
-                    Double
                 } else {
-                    Wide
+                    Width::Kinds
                 },
                 ok().with_extra(tr!("register-preset")),
             ),
@@ -504,8 +504,9 @@ impl SuePaint {
         let width = look.width.points(theme);
         let room = vec2(
             width,
-            look.room
-                .map_or(f32::INFINITY, |units| units * theme.space(Space::P48)),
+            look.room.map_or(f32::INFINITY, |units| {
+                units * ROOM_UNIT * theme.space(Space::P8)
+            }),
         );
         let mut change_keys = false;
         // A window of its own where the system gives Sue more than one,

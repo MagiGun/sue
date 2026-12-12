@@ -910,6 +910,19 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        // A palette: Compact rows and controls.
+        sue_wm::ui::Density::Compact.scope(ui, |ui| {
+            self.auto_tab_body(ui, body, cx, theme);
+        });
+    }
+
+    fn auto_tab_body(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
         let density = Density::of(ui);
         let pad = theme.space(Space::P8);
         let gap = theme.space(Space::P4);

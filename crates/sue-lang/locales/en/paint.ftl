@@ -4131,3 +4131,7 @@ hand-scanner-camera-denied = Windows does not let Sue use the camera. Turn on "L
 hand-scanner-camera-gone = The camera stopped sending pictures. Plug it in again, then choose Try Again.
 hand-scanner-camera-failed = The camera could not be started: { $why }
 canvas-no-memory = There is not enough memory to show this canvas. Close other canvases, or make it smaller with Edit, Change Image Resolution.
+new-more = More
+new-kind-fanzine = Fanzine
+new-kind-comic-all = Full comic
+default-font-inter = Default (Inter)
