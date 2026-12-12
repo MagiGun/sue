@@ -564,7 +564,7 @@ const fn c(
 
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     // Not in the command palette: Sue's own "Sue START" is there.
-    on("file.start_page", "back-to-the-hub", "home", start_page),
+    on("file.start_page", "back-to-the-hub", "home", start_page).with(Flags::HIDDEN),
     on("file.new", "new-ellipsis", "file-new", new)
         .keys("Ctrl+N")
         .with(Flags::PALETTE),

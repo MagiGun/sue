@@ -114,6 +114,21 @@ pub(crate) fn slot_tip(slot: &ToolSlot) -> String {
     }
 }
 
+/// The line a tooltip ends with that names the keys stepping to the
+/// previous and the next (`name` says what they step), or nothing when
+/// neither has a key.
+pub(crate) fn step_keys(previous: &str, next: &str, name: &str) -> String {
+    if previous.is_empty() && next.is_empty() {
+        return String::new();
+    }
+    let keys = [previous, next]
+        .into_iter()
+        .filter(|keys| !keys.is_empty())
+        .collect::<Vec<_>>()
+        .join(" / ");
+    format!("\n{name}: {keys}")
+}
+
 /// Where a drag over the tool palette would land: onto button `.0`
 /// (`true`), or before it (`false`). Past the last button it lands
 /// before `buttons.len()`.
@@ -177,9 +192,14 @@ impl SuePaint {
         let horizontal = grid.columns > 1;
         let places: Vec<(usize, Rect)> = grid.buttons.clone();
         let dragging = egui::DragAndDrop::payload::<ToolDrag>(ui.ctx()).map(|drag| *drag);
+        let steps = step_keys(
+            &self.command_keys("tool.previous", cx.rice()),
+            &self.command_keys("tool.next", cx.rice()),
+            &tr!("previous-and-next-tool"),
+        );
         for (index, rect) in &places {
             let slot = &self.toolbox.slots()[*index];
-            let tip = slot_tip(slot);
+            let tip = format!("{}{steps}", slot_tip(slot));
             // Under the button, a sense of drags only: the button above
             // takes the clicks (egui finds the topmost of each kind).
             let grip = ui.interact(

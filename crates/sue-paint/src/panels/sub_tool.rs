@@ -249,6 +249,11 @@ impl SuePaint {
         let mut action: Option<(String, usize)> = None;
         let mut add_row = None;
         let keys = subtool::keys(cx.rice());
+        let steps = super::tool::step_keys(
+            &self.command_keys("tool.previous_sub", cx.rice()),
+            &self.command_keys("tool.next_sub", cx.rice()),
+            &tr!("previous-and-next-sub-tool"),
+        );
         // Solid bars: the list says when it holds more than shows. (They
         // are the area's own style, so it is set before the area.)
         inner.spacing_mut().scroll = egui::style::ScrollStyle::solid();
@@ -288,8 +293,8 @@ impl SuePaint {
                     let command = subtool::command_name(sub.tool, &sub.name);
                     let key = subtool::key_text(&keys, &command);
                     let tip = match &key {
-                        Some(key) => format!("{name} ({key})"),
-                        None => name.clone(),
+                        Some(key) => format!("{name} ({key}){steps}"),
+                        None => format!("{name}{steps}"),
                     };
                     let response = response.on_hover_text(&tip);
                     response.widget_info(|| {
