@@ -4,13 +4,12 @@ use std::sync::{Arc, Mutex};
 
 use sue_core::Arena;
 use sue_platform::NoTextures;
-use sue_rice::{RiceDeclaration, RiceParameter};
 
 use super::*;
 use crate::{AppletManifest, Launchpad, SueApplet};
 
-/// A studio that wears Paper and notes the widget fill its page and its
-/// menus are drawn with.
+/// A studio that notes the widget fill its page and its menus are drawn
+/// with.
 struct Probe(Arc<Mutex<Vec<egui::Color32>>>);
 
 impl SueApplet for Probe {
@@ -21,16 +20,6 @@ impl SueApplet for Probe {
             AppletRole::Studio,
             crate::icons::Icon::AppGeneric,
         )
-    }
-
-    fn rice_declarations(&self) -> Vec<RiceDeclaration> {
-        vec![RiceDeclaration::new(
-            "probe.theme",
-            RiceParameter::Text {
-                value: "dark-gray".to_owned(),
-            },
-            "The probe's colors",
-        )]
     }
 
     fn page_ui(&mut self, ui: &mut Ui, _cx: &mut AppletContext<'_>) {
@@ -49,7 +38,7 @@ impl SueApplet for Probe {
 }
 
 #[test]
-fn a_page_and_its_menus_wear_their_own_theme() {
+fn a_page_and_its_menus_wear_sues_theme() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let mut launchpad = Launchpad::new();
     let probe = Arc::clone(&seen);
@@ -101,17 +90,11 @@ fn a_page_and_its_menus_wear_their_own_theme() {
         })
         .drop_without_applying_deltas();
     }
-    // Sue wears its Gray default; the page and its menus wear Dark Gray.
-    let paper = sue_rice::builtin_presets()
-        .into_iter()
-        .find(|preset| preset.id == "dark-gray")
-        .map(|preset| theme.with_preset(&preset))
-        .unwrap();
-    assert_ne!(paper.pill, theme.pill);
+    // There is one theme: the page and its menus wear Sue's, as the
+    // Hub, the status bar and windows do.
     let seen = seen.lock().unwrap();
     assert!(seen.len() >= 4, "{seen:?}");
-    assert!(seen.iter().all(|fill| *fill == paper.pill), "{seen:?}");
-    // Sue's own style is back for the Hub, the status bar and windows.
+    assert!(seen.iter().all(|fill| *fill == theme.pill), "{seen:?}");
     assert_eq!(
         ctx.global_style().visuals.widgets.inactive.bg_fill,
         theme.pill

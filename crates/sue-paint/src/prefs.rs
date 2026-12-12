@@ -52,7 +52,6 @@ const CLIP_NAMES: &[(&str, &str, &str)] = &[
         "pref-three-finger-tap",
         "sue_paint.three_finger_tap",
     ),
-    ("pref-interface", "pref-interface-color", "sue_paint.theme"),
     (
         "pref-interface",
         "pref-adjust-density",
@@ -178,17 +177,8 @@ pub(crate) fn page(title: &str) -> SettingsPage {
             ),
             group(
                 tr!("settings-group-colors"),
-                vec![
-                    SettingsItem::Note(tr!("settings-theme-note")),
-                    param("sue_paint.theme"),
-                    param(crate::studio::THEME_DENSITY),
-                ],
+                params(&[crate::studio::THEME_DENSITY]),
             ),
-            group(
-                tr!("settings-group-custom-colors"),
-                vec![SettingsItem::Section("sue_paint_colors".to_owned())],
-            )
-            .when("sue_paint.theme", sue_wm::STUDIO_THEME_CUSTOM),
             group(
                 tr!("settings-group-advanced"),
                 params(&[crate::dialogs::PEN_PRESSURE]),

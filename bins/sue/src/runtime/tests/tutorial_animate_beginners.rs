@@ -165,7 +165,7 @@ impl Grid {
                 .filter(|(text, rect)| {
                     text == name
                         && rect.top() > head.bottom() + 20.0
-                        && rect.left() > 560.0
+                        && rect.left() > 530.0
                         && rect.left() < 1150.0
                 })
                 .map(|(_, rect)| *rect)
@@ -173,32 +173,37 @@ impl Grid {
                 .unwrap_or_else(|| panic!("frame {name} on the ruler: {texts:?}"))
         };
         let one = ruler("1");
-        // The farthest frame numbered: the labels stand over their frames'
-        // middles.
-        let (far, number) = ["25", "19", "13", "7"]
+        // The frames numbered: each label starts a little right of its
+        // frame's left edge, the same way for every frame but the first
+        // (which stands clear of the playback range's handle), so the
+        // step is measured between the two farthest apart after it.
+        let numbered: Vec<(egui::Rect, f32)> = ["7", "13", "19", "25"]
             .into_iter()
-            .find_map(|name| {
-                texts
-                    .iter()
-                    .any(|(text, rect)| {
-                        text == name
-                            && rect.top() > head.bottom() + 20.0
-                            && rect.left() > 560.0
-                            && rect.left() < 1150.0
-                    })
-                    .then(|| (ruler(name), name.parse::<f32>().unwrap_or(7.0)))
+            .filter(|name| {
+                texts.iter().any(|(text, rect)| {
+                    text == name
+                        && rect.top() > head.bottom() + 20.0
+                        && rect.left() > 530.0
+                        && rect.left() < 1150.0
+                })
             })
-            .unwrap_or_else(|| panic!("frames numbered on the ruler: {texts:?}"));
+            .map(|name| (ruler(name), name.parse::<f32>().unwrap_or(7.0)))
+            .collect();
+        let step = match numbered.as_slice() {
+            [(near, low), .., (far, high)] => (far.left() - near.left()) / (high - low),
+            [(far, number)] => (far.center().x - one.center().x) / (number - 1.0),
+            [] => panic!("frames numbered on the ruler: {texts:?}"),
+        };
         let rows = texts
             .iter()
             .filter(|(_, rect)| {
-                rect.top() > one.bottom() && rect.left() < 560.0 && rect.left() > 300.0
+                rect.top() > one.bottom() && rect.left() < 530.0 && rect.left() > 300.0
             })
             .map(|(text, rect)| (text.clone(), rect.center().y))
             .collect();
         Self {
             one: one.center().x,
-            step: (far.center().x - one.center().x) / (number - 1.0),
+            step,
             rows,
         }
     }
@@ -699,7 +704,7 @@ fn step_08_new_animation_folder_shows_in_the_timeline_and_the_layer_palette() {
     assert!(
         drawn
             .iter()
-            .any(|rect| rect.left() < 560.0 && rect.top() > 700.0),
+            .any(|rect| rect.left() < 530.0 && rect.top() > 700.0),
         "on the timeline: {texts:?}"
     );
 }
@@ -2621,6 +2626,9 @@ fn step_77_a_new_animation_folder_under_the_cleanup_renamed_color() {
         modifiers: egui::Modifiers::NONE,
     };
     paint.step(vec![egui::Event::PointerMoved(at)]);
+    // Long enough after the click on Layer 1 that the two clicks are a
+    // double click, not the end of a triple one.
+    paint.settle(40);
     paint.step(vec![button(true)]);
     paint.step(vec![button(false)]);
     paint.step(vec![button(true)]);

@@ -110,6 +110,8 @@ follow [Semantic Versioning](https://semver.org/).
 - Sue ships two themes, **Gray** (the default, also for Sue's own colors)
   and **Dark Gray** (the old Graphite). Void and Paper are gone; a setting
   that named them falls back to Sue's theme.
+- In Settings, the line that tells what a setting does runs under its
+  name and its control across the whole row, so it wraps less.
 
 ### Fixed
 
@@ -173,6 +175,9 @@ follow [Semantic Versioning](https://semver.org/).
   Springiness, Bounce, Smooth Caret, Caret Glide Time, and the sizes of
   padding, borders, corners, buttons, the top bar, the status bar, the
   Settings list and shadows. The Status bar switch stays.
+- Sue Paint's own Theme setting and its Custom Colors: there are two
+  themes, Gray and Dark Gray, for all of Sue, and Sue Paint wears the
+  one Sue wears.
 
 ## [0.0.83] - 2026-11-18
 

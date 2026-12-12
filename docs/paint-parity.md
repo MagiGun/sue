@@ -108,7 +108,7 @@ The order of work is the plan at the end.
 
 | Feature | Clip Studio | Sue | Notes |
 | --- | --- | --- | --- |
-| New canvas with its six projects (Illustration, Webtoon, Comic, Printing of fanzine, Show all comic settings, Animation) | File > New | done | New is laid out as Clip Studio's, each project at its usual size |
+| New canvas with its six projects (Illustration, Webtoon, Comic, Fanzine, Full comic, Animation) | File > New | done | New is laid out as Clip Studio's, each project at its usual size |
 | Register and Delete canvas presets | File > New | done | Kept with your other Sue Paint settings |
 | Create New from Clipboard | File > Create New from Clipboard | done | A new canvas from the picture on the clipboard |
 | Create new from movie | File > Create new from movie | missing | An animation project from a video |

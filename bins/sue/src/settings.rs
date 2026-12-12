@@ -772,11 +772,12 @@ impl Settings {
         }
     }
 
-    /// One row: the name (and the line under it, when it says more than
-    /// the name) at the left, its first line on the control's baseline;
-    /// the control right aligned in a column [`CONTROL_COLUMN`] wide; the
+    /// One row: the name at the left on the control's baseline; the
+    /// control right aligned in a column [`CONTROL_COLUMN`] wide; the
     /// reset button, when the setting differs from how Sue ships it, just
-    /// left of that column.
+    /// left of that column; and under them, when it says more than the
+    /// name, the line that tells what it does, across the row's whole
+    /// width.
     fn side_by_side(
         &mut self,
         ui: &mut Ui,
@@ -803,22 +804,8 @@ impl Settings {
             label_width,
         );
         let name_top = ui::cap_centered_top(top + line / 2.0, TextRole::Body.size());
-        let mut text_bottom = top + line;
-        let description = description_of(entry).map(|text| {
-            painter.layout(
-                text,
-                theme.text_font(TextRole::Caption),
-                theme.text_muted(),
-                label_width,
-            )
-        });
-        let name_height = name.size().y;
+        let name_bottom = name_top + name.size().y;
         painter.galley(egui::pos2(left, name_top), name, theme.text);
-        if let Some(description) = description {
-            let at = egui::pos2(left, name_top + name_height);
-            text_bottom = text_bottom.max(at.y + description.size().y + theme.space(Space::P4));
-            painter.galley(at, description, theme.text_muted());
-        }
         // The control: right aligned in its column, centered on the
         // first line. The reset button stands just left of the column.
         let right = left + width;
@@ -847,7 +834,22 @@ impl Settings {
         if let Some(back) = Self::reset_button(&mut reset, entry, cx) {
             *edit = Some(back);
         }
-        let bottom = text_bottom.max(control.min_rect().bottom());
+        // What it does: under the name and the control, as wide as the
+        // row.
+        let mut bottom = (top + line)
+            .max(name_bottom)
+            .max(control.min_rect().bottom());
+        if let Some(text) = description_of(entry) {
+            let description = painter.layout(
+                text,
+                theme.text_font(TextRole::Caption),
+                theme.text_muted(),
+                width,
+            );
+            let at = egui::pos2(left, bottom);
+            bottom = at.y + description.size().y + theme.space(Space::P4);
+            painter.galley(at, description, theme.text_muted());
+        }
         ui.allocate_rect(
             egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom)),
             Sense::hover(),
@@ -1623,17 +1625,6 @@ mod tests {
         ("rice", "sue_paint-selection_layer_opacity"),
         ("rice", "sue_paint-rotate_step"),
         ("rice", "sue_paint-language"),
-        ("rice", "sue_paint_colors-void"),
-        ("rice", "sue_paint_colors-panel"),
-        ("rice", "sue_paint_colors-pill"),
-        ("rice", "sue_paint_colors-hover"),
-        ("rice", "sue_paint_colors-active"),
-        ("rice", "sue_paint_colors-border"),
-        ("rice", "sue_paint_colors-border_active"),
-        ("rice", "sue_paint_colors-muted"),
-        ("rice", "sue_paint_colors-selection"),
-        ("rice", "sue_paint_colors-selection_text"),
-        ("rice", "sue_paint_colors-grid"),
         ("rice", "sue_paint-custom_key_1"),
         ("rice", "sue_paint-custom_key_2"),
         ("rice", "sue_paint-custom_key_3"),

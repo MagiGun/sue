@@ -93,12 +93,6 @@ sue_paint-custom_key_6 = مفتاح مخصص 6
     .description = الأمر الذي ينفذه المفتاح T6 في وضع الاستوديو
 sue_paint-custom_key_7 = مفتاح مخصص 7
     .description = الأمر الذي ينفذه المفتاح T7 في وضع الاستوديو
-sue_paint-theme = السمة
-    .description = ألوان Sue Paint: رمادي، سمة Sue، مسبق الضبط أو مخصص
-    .gray = رمادي
-    .sue-theme = سمة Sue
-    .dark-gray = Dark Gray
-    .custom = مخصص
 sue_paint-pen_pressure = ضغط القلم
     .description = منحنى ضغط القلم لكل أداة (ملف -> ضبط مستوى ضغط القلم)
 sue_paint-shift_line = Shift للخطوط المستقيمة
@@ -122,35 +116,6 @@ sue_paint-rotate_step = خطوة التدوير
     .description = مقدار دوران العرض عند التدوير لليسار أو اليمين (درجات؛ تفضيلات -> لوحة الرسم)
 sue_paint-language = اللغة
     .description = اللغة: sue تتبع لغة Sue، أو علامة لغة لتمييز هذا الاستوديو
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = فراغ
-    .description = حول الصورة
-sue_paint_colors-panel = لوحة
-    .description = اللوحات والقوائم
-sue_paint_colors-pill = عنصر بيضاوي
-    .description = الحقول والرقاقات والبطاقات
-sue_paint_colors-hover = عند التمرير
-    .description = عناصر التحكم تحت المؤشر
-sue_paint_colors-active = نشط
-    .description = عناصر التحكم المضغوطة والمحددة
-sue_paint_colors-border = حد
-    .description = الحدود الرفيعة
-sue_paint_colors-border_active = حد نشط
-    .description = حدود عناصر التحكم المحددة والمفعلة
-sue_paint_colors-text = نص
-    .description = النص الأساسي والأيقونات النشطة
-sue_paint_colors-muted = خافت
-    .description = النص الثانوي
-sue_paint_colors-selection = تحديد
-    .description = تمييز تحديد النص
-sue_paint_colors-selection_text = نص التحديد
-    .description = النص داخل التحديد
-sue_paint_colors-grid = شبكة
-    .description = الشبكات والمساطر
-sue_paint_colors-shadow = ظل
-    .description = الظل أسفل الأسطح العائمة
 
 ## [keys]
 

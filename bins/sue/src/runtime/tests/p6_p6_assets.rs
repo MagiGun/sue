@@ -751,8 +751,7 @@ fn step_00_38_57_fg_16_adjust_density_of_the_interface_color() {
     let mut paint = PaintDriver::new("p6-density");
     let rice = &paint.runtime.engine.world.rice;
     assert_eq!(rice.get_i64("sue_paint.theme_density"), Some(0));
-    let base =
-        sue_wm::Theme::from_rice(rice).for_studio(rice, "sue_paint", &sue_rice::builtin_presets());
+    let base = sue_wm::Theme::from_rice(rice);
     // Settings finds it by Clip Studio's name.
     let page = paint
         .runtime

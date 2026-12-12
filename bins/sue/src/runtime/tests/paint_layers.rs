@@ -681,6 +681,19 @@ impl PaintDriver {
         self.press(at, egui::PointerButton::Primary, egui::Modifiers::NONE);
     }
 
+    /// A click on the button named `name` that is on or off (an
+    /// effect's own heading has the same name).
+    fn click_toggle(&mut self, name: &str) {
+        let told = self.look_with(Vec::new(), egui::Modifiers::NONE);
+        let at = told
+            .iter()
+            .find(|told| told.name == name && told.on.is_some())
+            .unwrap_or_else(|| panic!("{name:?} is a toggle"))
+            .rect
+            .center();
+        self.press(at, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    }
+
     fn picture(&self) -> sue_core::EntityId {
         self.runtime
             .applets
@@ -1462,7 +1475,7 @@ fn layer_property_sets_border_aliasing_monochrome_inks_and_tone_options() {
     let layer = *driver.stack().last().unwrap();
     driver.command("layer.properties");
     driver.settle(3);
-    driver.click_control("Border effect");
+    driver.click_toggle("Border effect");
     undo_pair(&mut driver, |driver| {
         driver.click_control("Anti-aliasing on border effect");
     });
@@ -1470,7 +1483,7 @@ fn layer_property_sets_border_aliasing_monochrome_inks_and_tone_options() {
         driver.flag(layer, sue_paint::effects::BORDER_AA),
         Some(false)
     );
-    driver.click_control("Tone");
+    driver.click_toggle("Tone");
     undo_pair(&mut driver, |driver| {
         driver.click_control("Reflect layer opacity");
     });
@@ -1479,8 +1492,8 @@ fn layer_property_sets_border_aliasing_monochrome_inks_and_tone_options() {
         Some(true)
     );
     // The two effects off again, so the expression color is in sight.
-    driver.click_control("Tone");
-    driver.click_control("Border effect");
+    driver.click_toggle("Tone");
+    driver.click_toggle("Border effect");
     let choice = driver.control("Expression color");
     driver.press(
         choice.rect.center(),

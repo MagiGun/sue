@@ -18,48 +18,7 @@ use super::{
     to_rgba,
 };
 use crate::dialogs::{Dialog, NewDialog, PressureDialog};
-
-/// Sue Paint's own colors, the Gray scheme it ships wearing, as Clip
-/// Studio Paint does; [`sue_wm::STUDIO_THEME_SUE`] follows Sue's theme.
-pub const STUDIO_THEME_GRAY: &str = "gray";
 use crate::doc::{self, NewPicture};
-
-impl SuePaint {
-    /// Sue Paint's own colors, used when `sue_paint.theme` is Custom; they
-    /// start as the Gray theme.
-    pub(super) fn custom_colors() -> Vec<RiceDeclaration> {
-        let color = |key: &str, hex: &str, description: &str| {
-            RiceDeclaration::new(
-                format!("sue_paint_colors.{key}"),
-                RiceParameter::ColorHex {
-                    value: hex
-                        .parse()
-                        .unwrap_or_else(|error| panic!("built-in color {hex}: {error}")),
-                },
-                description,
-            )
-        };
-        vec![
-            color("void", "#2b2b2b", "Around the picture"),
-            color("panel", "#3a3a3a", "Palettes and menus"),
-            color("pill", "#444444", "Fields, chips and cards"),
-            color("hover", "#505050", "Hovered controls"),
-            color("active", "#5e5e5e", "Pressed and chosen controls"),
-            color("border", "#161616", "Hairline borders"),
-            color(
-                "border_active",
-                "#d8d8d8",
-                "Borders of chosen and focused controls",
-            ),
-            color("text", "#e6e6e6", "Primary text and active icons"),
-            color("muted", "#c4c4c4", "Secondary text"),
-            color("selection", "#6a6a6a", "Text selection highlight"),
-            color("selection_text", "#ffffff", "Text inside a selection"),
-            color("grid", "#474747", "Grids and rulers"),
-            color("shadow", "#141414", "Shadow under floating surfaces"),
-        ]
-    }
-}
 
 impl SueApplet for SuePaint {
     fn manifest(&self) -> AppletManifest {
@@ -104,21 +63,6 @@ impl SueApplet for SuePaint {
                     options: vec!["simple".to_owned(), "studio".to_owned()],
                 },
                 "Sue Paint on phones and tablets: Simple Mode or Studio Mode",
-            ),
-            RiceDeclaration::new(
-                "sue_paint.theme",
-                RiceParameter::EnumChoice {
-                    value: STUDIO_THEME_GRAY.to_owned(),
-                    options: [
-                        STUDIO_THEME_GRAY,
-                        sue_wm::STUDIO_THEME_SUE,
-                        "dark-gray",
-                        sue_wm::STUDIO_THEME_CUSTOM,
-                    ]
-                    .map(String::from)
-                    .to_vec(),
-                },
-                "Sue Paint's colors: its own Gray, Sue's theme (follows it), Dark Gray, or Custom (below)",
             ),
             RiceDeclaration::new(
                 crate::dialogs::PEN_PRESSURE,
@@ -230,7 +174,6 @@ impl SueApplet for SuePaint {
         ));
         declarations.extend(crate::studio_mode::declarations());
         declarations.extend(Self::asset_declarations());
-        declarations.extend(Self::custom_colors());
         declarations.extend(sue_wm::shortcuts::declarations(
             KEYS_SECTION,
             shortcut_table(),

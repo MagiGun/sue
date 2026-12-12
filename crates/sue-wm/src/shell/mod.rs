@@ -170,7 +170,6 @@ pub struct Shell {
     /// What each of its items (`sue:<index>`) runs, and whether it shows a
     /// check mark.
     sue_runs: Vec<(ShellRequest, bool)>,
-    presets: Vec<sue_rice::ThemePreset>,
     interactive: bool,
     message: Option<(String, bool, Instant)>,
     message_path: Option<PathBuf>,
@@ -271,7 +270,6 @@ impl Shell {
             sue_menu: MenuBar::new(),
             sue_items: Vec::new(),
             sue_runs: Vec::new(),
-            presets: sue_rice::builtin_presets(),
             interactive: false,
             message: None,
             message_path: None,
@@ -981,7 +979,7 @@ impl Shell {
         let page = self
             .page
             .clone()
-            .map(|id| (id.clone(), self.page_theme(&id, &io.world.rice, &theme)));
+            .map(|id| (id.clone(), Self::page_theme(&id, &io.world.rice, &theme)));
         if let Some((id, page_theme)) = &page {
             self.with_theme(&ctx, page_theme, |shell| {
                 shell.page_layer(root, id, layout.page, io, page_theme, now, dt);
@@ -1029,13 +1027,11 @@ impl Shell {
         crate::theme::reshape_handles(&ctx);
     }
 
-    /// The theme a page wears: its own (its rice section's `theme`), or
-    /// Sue's.
-    fn page_theme(&self, id: &AppletId, rice: &RiceSchema, theme: &Theme) -> Theme {
+    /// The theme a page wears: Sue's, shaded as its rice section says
+    /// (Sue Paint's Adjust density).
+    fn page_theme(id: &AppletId, rice: &RiceSchema, theme: &Theme) -> Theme {
         let section = id.as_str().replace('-', "_");
-        theme
-            .for_studio(rice, &section, &self.presets)
-            .with_density_from(rice, &section)
+        theme.with_density_from(rice, &section)
     }
 
     /// Runs `draw` with `theme` as egui's style, so menus and popups wear it

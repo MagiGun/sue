@@ -680,7 +680,7 @@ fn sue_paint_timeline_zooms_and_pans_with_the_wheel_and_the_middle_button() {
     let name = texts
         .iter()
         .find(|(text, rect)| {
-            text.starts_with("Folder") && rect.top() > ten_dragged.bottom() && rect.left() < 560.0
+            text.starts_with("Folder") && rect.top() > ten_dragged.bottom() && rect.left() < 530.0
         })
         .map(|(_, rect)| *rect)
         .unwrap_or_else(|| panic!("the animation folder's name beside its track: {texts:?}"));
@@ -1269,7 +1269,7 @@ fn sue_paint_timeline_holds_runs_double_clicks_and_thumbnails_by_hand() {
             .filter(|(text, rect)| {
                 text == name
                     && rect.top() > header.bottom()
-                    && rect.left() > 560.0
+                    && rect.left() > 530.0
                     && timeline.contains(rect.center())
             })
             .map(|(_, rect)| *rect)
@@ -1280,7 +1280,7 @@ fn sue_paint_timeline_holds_runs_double_clicks_and_thumbnails_by_hand() {
         texts
             .iter()
             .find(|(text, rect)| {
-                text.starts_with(start) && rect.top() > header.bottom() && rect.left() < 560.0
+                text.starts_with(start) && rect.top() > header.bottom() && rect.left() < 530.0
             })
             .map(|(_, rect)| *rect)
             .unwrap_or_else(|| panic!("{start}'s track: {texts:?}"))
@@ -1432,7 +1432,7 @@ fn sue_paint_timeline_holds_runs_double_clicks_and_thumbnails_by_hand() {
         texts
             .iter()
             .find(|(text, rect)| {
-                text.starts_with("Layer 1") && rect.top() > folder && rect.left() < 560.0
+                text.starts_with("Layer 1") && rect.top() > folder && rect.left() < 530.0
             })
             .map(|(_, rect)| rect.top() - folder)
     };
@@ -1711,7 +1711,7 @@ fn sue_paint_timeline_bar_ruler_and_names_read_as_they_should() {
     let texts = paint.settle(3);
     let ruler: Vec<&String> = texts
         .iter()
-        .filter(|(_, rect)| rect.top() > header.bottom() && rect.left() > 560.0)
+        .filter(|(_, rect)| rect.top() > header.bottom() && rect.left() > 530.0)
         .map(|(text, _)| text)
         .collect();
     for name in ["0s", "1s", "25", "4"] {
@@ -1727,7 +1727,7 @@ fn sue_paint_timeline_bar_ruler_and_names_read_as_they_should() {
         texts
             .iter()
             .find(|(text, rect)| {
-                text == name && rect.top() > header.bottom() + 30.0 && rect.left() > 560.0
+                text == name && rect.top() > header.bottom() + 30.0 && rect.left() > 530.0
             })
             .map(|(_, rect)| *rect)
     };
@@ -1968,13 +1968,13 @@ fn sue_paint_timeline_menus_insert_frames_and_timelapse_ask_first() {
     let layer_row = texts
         .iter()
         .find(|(text, rect)| {
-            text.starts_with("Layer 1") && rect.top() > header.bottom() && rect.left() < 560.0
+            text.starts_with("Layer 1") && rect.top() > header.bottom() && rect.left() < 530.0
         })
         .map(|(_, rect)| *rect)
         .unwrap_or_else(|| panic!("Layer 1's track: {texts:?}"));
     let one = texts
         .iter()
-        .find(|(text, rect)| text == "1" && rect.top() > header.bottom() && rect.left() > 560.0)
+        .find(|(text, rect)| text == "1" && rect.top() > header.bottom() && rect.left() > 530.0)
         .map(|(_, rect)| *rect)
         .expect("frame 1 on the ruler");
     let at = Pos2::new(one.center().x, layer_row.center().y);
@@ -2027,7 +2027,7 @@ fn sue_paint_timeline_menus_insert_frames_and_timelapse_ask_first() {
         texts
             .iter()
             .filter(|(text, rect)| {
-                text.starts_with(name) && rect.top() > header.bottom() + 20.0 && rect.left() < 560.0
+                text.starts_with(name) && rect.top() > header.bottom() + 20.0 && rect.left() < 530.0
             })
             .map(|(_, rect)| rect.top())
             .next()
@@ -2103,7 +2103,7 @@ fn track_name(
     texts
         .iter()
         .filter(|(text, rect)| {
-            text.starts_with(name) && rect.top() > header.bottom() + 20.0 && rect.left() < 580.0
+            text.starts_with(name) && rect.top() > header.bottom() + 20.0 && rect.left() < 530.0
         })
         .map(|(_, rect)| *rect)
         .next()
@@ -2130,26 +2130,45 @@ fn sue_paint_narrow_timeline_bar_keeps_every_button_under_more() {
     );
     let more = tip(&found, "More buttons");
     let texts = click_at(&mut paint, more);
+    // Each button is on the bar or under More: none is dropped.
+    let specify_name = "Specify cels: pick a cel of this folder";
     for name in [
         "Insert Frame",
         "Delete Frame",
         "Add Keyframe to Layer",
         "Enable Keyframes on This Layer",
         "Enable Onion Skin",
-        "Specify cels: pick a cel of this folder",
+        specify_name,
     ] {
         assert!(
-            texts.iter().any(|(text, _)| text == name),
-            "{name} under More: {texts:?}"
+            texts.iter().any(|(text, _)| text == name)
+                || found.iter().any(|(text, _)| text.starts_with(name)),
+            "{name} on the bar or under More: {texts:?} {found:?}"
         );
     }
-    // Specify Cels opens the folder's cels; Blank from here blanks the
-    // frame shown, as one step.
-    let specify = paint
-        .rect_of("Specify cels: pick a cel of this folder")
-        .expect("Specify Cels");
-    paint.step(vec![egui::Event::PointerMoved(specify.center())]);
-    let texts = paint.settle(30);
+    // The bar ends in More: what follows the room is under it.
+    assert!(
+        texts.iter().any(|(text, _)| text == "Enable Onion Skin"),
+        "Enable Onion Skin under More: {texts:?}"
+    );
+    // Specify Cels opens the folder's cels (a submenu under More, a
+    // button's list on the bar); Blank from here blanks the frame shown,
+    // as one step.
+    let texts = if texts.iter().any(|(text, _)| text == specify_name) {
+        let specify = paint.rect_of(specify_name).expect("Specify Cels");
+        paint.step(vec![egui::Event::PointerMoved(specify.center())]);
+        paint.settle(30)
+    } else {
+        paint.step(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        paint.settle(4);
+        click_at(&mut paint, tip(&found, specify_name))
+    };
     assert!(
         texts.iter().any(|(text, _)| text == "Blank from here"),
         "the folder's cels and a blank: {texts:?}"
@@ -2280,7 +2299,7 @@ fn sue_paint_timeline_nests_folders_and_shows_folder_keys_over_the_cels() {
         .iter()
         .filter(|(text, rect)| {
             text == "1"
-                && rect.left() > 580.0
+                && rect.left() > 530.0
                 && rect.top() >= title.top()
                 && rect.top() < title.top() + 60.0
         })
@@ -2317,7 +2336,7 @@ fn sue_paint_timeline_frames_take_the_keyboard_and_scrub_their_sound() {
     let header = timeline_header(&texts);
     let one = texts
         .iter()
-        .find(|(text, rect)| text == "1" && rect.top() > header.bottom() && rect.left() > 560.0)
+        .find(|(text, rect)| text == "1" && rect.top() > header.bottom() && rect.left() > 530.0)
         .map(|(_, rect)| *rect)
         .expect("frame 1 on the ruler");
     let folder = track_name(&texts, header, "Folder 1").expect("the folder's row");

@@ -87,9 +87,6 @@ packages-require_signatures = Exigir firmas
 
 ## [sue_paint]
 
-
-## [sue_paint_colors]
-
 ## [keys]
 
 keys-command_palette = Paleta de comandos
@@ -142,12 +139,6 @@ sue_paint-custom_key_6 = Tecla personalizada 6
     .description = Comando que ejecuta la tecla T6 del Modo Estudio
 sue_paint-custom_key_7 = Tecla personalizada 7
     .description = Comando que ejecuta la tecla T7 del Modo Estudio
-sue_paint-theme = Tema
-    .description = Colores de Sue Paint: Gris, tema de Sue (lo sigue), ajuste predeterminado o Personalizado
-    .gray = Gris
-    .sue-theme = Tema de Sue
-    .dark-gray = Dark Gray
-    .custom = Personalizado
 sue_paint-pen_pressure = Presion del lapiz
     .description = Curva de presion del lapiz para cada herramienta, como puntos de presion y salida
 sue_paint-shift_line = Mayus para lineas rectas
@@ -171,35 +162,6 @@ sue_paint-rotate_step = Paso de rotacion
     .description = Cuanto giran la vista Girar a la izquierda y Girar a la derecha (grados)
 sue_paint-language = Idioma
     .description = Idioma: sue sigue el idioma de Sue, una etiqueta de idioma distingue este
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = Vacio
-    .description = Alrededor de la imagen
-sue_paint_colors-panel = Panel
-    .description = Paletas y menus
-sue_paint_colors-pill = Pildora
-    .description = Campos, fichas y tarjetas
-sue_paint_colors-hover = Al pasar el cursor
-    .description = Controles senalados
-sue_paint_colors-active = Activo
-    .description = Controles pulsados y seleccionados
-sue_paint_colors-border = Borde
-    .description = Bordes finos
-sue_paint_colors-border_active = Borde activo
-    .description = Bordes de controles seleccionados y enfocados
-sue_paint_colors-text = Texto
-    .description = Texto principal e iconos activos
-sue_paint_colors-muted = Atenuado
-    .description = Texto secundario
-sue_paint_colors-selection = Seleccion
-    .description = Resalte de seleccion de texto
-sue_paint_colors-selection_text = Texto de seleccion
-    .description = Texto dentro de una seleccion
-sue_paint_colors-grid = Cuadricula
-    .description = Cuadriculas y reglas
-sue_paint_colors-shadow = Sombra
-    .description = Sombra bajo superficies flotantes
 
 ## [sue_paint_keys]
 

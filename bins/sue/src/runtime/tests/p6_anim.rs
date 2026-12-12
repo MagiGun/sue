@@ -336,7 +336,7 @@ fn ruler_numbers(paint: &mut PaintDriver) -> Vec<(i64, egui::Rect)> {
     // text under the palette's tab that holds numbers only.
     let mut numbers: Vec<(i64, egui::Rect)> = texts
         .iter()
-        .filter(|(_, rect)| rect.left() > 560.0 && rect.top() > header.bottom())
+        .filter(|(_, rect)| rect.left() > 530.0 && rect.top() > header.bottom())
         .filter_map(|(text, rect)| Some((text.parse::<i64>().ok()?, *rect)))
         .collect();
     let row = numbers
@@ -550,7 +550,7 @@ fn trv_8_assign_multiple_cels_then_create_all_supported_cels() {
     for name in ["3", "4"] {
         assert!(
             texts.iter().any(|(text, rect)| text == name
-                && rect.left() > 560.0
+                && rect.left() > 530.0
                 && rect.top() > header.bottom() + 40.0),
             "{name} on the folder's track: {texts:?}"
         );
@@ -777,7 +777,7 @@ fn trv_6_label_strip_holds_the_in_between_marks_over_the_cels() {
     // (cel 1 named on its clip), at the same height.
     let cel_name = texts
         .iter()
-        .filter(|(text, rect)| text == "1" && rect.left() > 560.0 && rect.top() > 780.0)
+        .filter(|(text, rect)| text == "1" && rect.left() > 530.0 && rect.top() > 750.0)
         .map(|(_, rect)| *rect)
         .min_by(|a, b| a.top().total_cmp(&b.top()))
         .unwrap_or_else(|| panic!("cel 1 on its track: {texts:?}"));

@@ -93,12 +93,6 @@ sue_paint-custom_key_6 = Tasto personalizzato 6
     .description = Il comando eseguito dal tasto T6 in Modalita Studio
 sue_paint-custom_key_7 = Tasto personalizzato 7
     .description = Il comando eseguito dal tasto T7 in Modalita Studio
-sue_paint-theme = Tema
-    .description = Colori di Sue Paint: Grigio, tema di Sue (lo segue), un preset o Personalizzato
-    .gray = Grigio
-    .sue-theme = Tema di Sue
-    .dark-gray = Dark Gray
-    .custom = Personalizzato
 sue_paint-pen_pressure = Pressione penna
     .description = Curva di pressione della penna per ogni strumento (regolabile da File, Regolazione pressione penna)
 sue_paint-shift_line = Shift per linee rette
@@ -122,35 +116,6 @@ sue_paint-rotate_step = Passo di rotazione
     .description = Di quanto Ruota a sinistra e Ruota a destra ruotano la vista (gradi; Preferenze, Tela)
 sue_paint-language = Lingua
     .description = Lingua: sue segue la lingua di Sue, oppure impostane una dedicata
-
-## [sue_paint_colors]
-
-sue_paint_colors-void = Vuoto
-    .description = Attorno all'immagine
-sue_paint_colors-panel = Pannello
-    .description = Tavolozze e menu
-sue_paint_colors-pill = Pillola
-    .description = Campi, chip e schede
-sue_paint_colors-hover = Al passaggio
-    .description = Controlli sotto il puntatore
-sue_paint_colors-active = Attivo
-    .description = Controlli premuti e selezionati
-sue_paint_colors-border = Bordo
-    .description = Linee di contorno sottili
-sue_paint_colors-border_active = Bordo attivo
-    .description = Bordi dei controlli scelti e a fuoco
-sue_paint_colors-text = Testo
-    .description = Testo principale e icone attive
-sue_paint_colors-muted = Attenuato
-    .description = Testo secondario
-sue_paint_colors-selection = Selezione
-    .description = Evidenziazione della selezione di testo
-sue_paint_colors-selection_text = Testo selezionato
-    .description = Testo all'interno di una selezione
-sue_paint_colors-grid = Griglia
-    .description = Griglie e righelli
-sue_paint_colors-shadow = Ombra
-    .description = Ombra sotto le superfici mobili
 
 ## [keys]
 
