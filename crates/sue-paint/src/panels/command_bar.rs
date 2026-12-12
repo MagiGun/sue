@@ -121,6 +121,14 @@ pub(crate) fn draw_slot(
         Item::Separator => {
             if named {
                 painter.hline(rect.x_range(), rect.center().y, theme.hairline());
+            } else if rect.width() > rect.height() {
+                // Across a column of buttons.
+                let inset = theme.space(Space::P4);
+                painter.hline(
+                    (rect.left() + inset)..=(rect.right() - inset),
+                    rect.center().y,
+                    theme.hairline(),
+                );
             } else {
                 let inset = theme.space(Space::P8);
                 painter.vline(
@@ -221,20 +229,33 @@ impl SuePaint {
     ) {
         ui.painter()
             .rect_filled(strip, egui::CornerRadius::ZERO, theme.panel);
-        ui.painter()
-            .hline(strip.x_range(), strip.bottom(), theme.hairline());
+        let sideways = crate::dock::Palette::CommandBar.sideways(strip);
+        if sideways {
+            ui.painter()
+                .hline(strip.x_range(), strip.bottom(), theme.hairline());
+        }
         let holder = Holder::CommandBar;
         let density = Density::of(ui);
         let side = density
             .icon_button()
             .min(strip.height() - theme.space(Space::P4));
         let gap = theme.space(Space::P2);
-        // The palette's menu button sits at the right end, drawn by the
-        // dock: the buttons stop before it.
-        let area = Rect::from_min_max(
-            strip.min + Vec2::splat(theme.space(Space::P2)),
-            pos2(strip.right() - side - gap, strip.bottom()),
-        );
+        // The palette's menu button, drawn by the dock, sits at the right
+        // end of a row and at the foot of a column: the buttons stop
+        // before it.
+        let area = if sideways {
+            Rect::from_min_max(
+                strip.min + Vec2::splat(theme.space(Space::P2)),
+                pos2(strip.right() - side - gap, strip.bottom()),
+            )
+        } else {
+            // A column as narrow as the tool column: its buttons centered.
+            let inset = ((strip.width() - side) / 2.0).max(theme.space(Space::P2));
+            Rect::from_min_max(
+                pos2(strip.left() + inset, strip.top() + theme.space(Space::P2)),
+                pos2(strip.right() - inset, strip.bottom() - side - gap),
+            )
+        };
         let background = ui.interact(strip, Id::unique("sue-paint-bar-ground"), Sense::click());
         let looks: Vec<Look> = self
             .bar
@@ -247,7 +268,13 @@ impl SuePaint {
             .items
             .iter()
             .zip(&looks)
-            .map(|(slot, look)| bar_size(ui, slot, &look.name, side, theme))
+            .map(|(slot, look)| {
+                // Down a column a separator lies across it.
+                if !sideways && face(slot).item == Item::Separator {
+                    return vec2(area.width(), theme.space(Space::P8));
+                }
+                bar_size(ui, slot, &look.name, side, theme)
+            })
             .collect();
         let rects = bar_flow(area, &sizes, side, gap);
         let (clicked, menu) =
@@ -257,11 +284,17 @@ impl SuePaint {
         }
         // What does not fit waits behind a "more" button at the end.
         if rects.len() < sizes.len() {
-            let more = rects.last().map_or(area.left(), |rect| rect.right() + gap);
-            let at = Rect::from_min_size(
-                pos2(more, area.top() + (rows_height(&rects, side) - side) / 2.0),
-                Vec2::splat(side),
-            );
+            let at = if sideways {
+                let more = rects.last().map_or(area.left(), |rect| rect.right() + gap);
+                Rect::from_min_size(
+                    pos2(more, area.top() + (rows_height(&rects, side) - side) / 2.0),
+                    Vec2::splat(side),
+                )
+            } else {
+                // Down a column: under the last button that fit.
+                let below = rects.last().map_or(area.top(), |rect| rect.bottom() + gap);
+                Rect::from_min_size(pos2(area.left(), below), Vec2::splat(side))
+            };
             self.more_buttons(ui, at, rects.len(), &looks, &sizes, cx, theme);
         }
         self.bar_menu(ui, holder, &menu, cx, theme);
@@ -798,15 +831,29 @@ fn bar_flow(area: Rect, sizes: &[Vec2], side: f32, gap: f32) -> Vec<Rect> {
     let one_row = area.height() < side * 2.0 + gap;
     let mut rects = Vec::with_capacity(sizes.len());
     let mut at = area.min;
+    // The row's height: its tallest button (a separator across a column
+    // is lower than a button).
+    let mut tall: f32 = 0.0;
+    let mut full = false;
     for size in sizes {
         if at.x + size.x > area.right() && at.x > area.left() {
             if one_row {
                 break;
             }
-            at = pos2(area.left(), at.y + side + gap);
+            at = pos2(area.left(), at.y + tall + gap);
+            tall = 0.0;
+        }
+        if !one_row && at.y + size.y > area.bottom() {
+            full = true;
+            break;
         }
         rects.push(Rect::from_min_size(at, *size));
+        tall = tall.max(size.y);
         at.x += size.x + gap;
+    }
+    if full {
+        // The last place goes to the "more" button.
+        rects.pop();
     }
     if one_row && rects.len() < sizes.len() {
         // Give back buttons until the "more" button fits after them.
@@ -971,6 +1018,12 @@ mod tests {
             super::bar_flow(column, &sizes, 24.0, 2.0).len(),
             sizes.len()
         );
+        // A column too short: the buttons stop above its foot, the last
+        // place left for "more".
+        let short = Rect::from_min_size(Pos2::ZERO, vec2(36.0, 260.0));
+        let rects = super::bar_flow(short, &sizes, 24.0, 2.0);
+        assert_eq!(rects.len(), 9);
+        assert!(rects.last().unwrap().bottom() + 2.0 + 24.0 <= short.bottom());
     }
 
     #[test]

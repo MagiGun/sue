@@ -139,10 +139,10 @@ pub(crate) fn classic_layout() -> Dock {
                 // 1080 one, nearer the seven Clip Studio Paint lists; Tool
                 // Property its first rows, Opacity among them; Brush Size
                 // two rows of sizes; the color wheel the rest.
-                Group::one(Palette::SubTool, 0.36),
-                Group::one(Palette::ToolProperty, 0.28),
+                Group::one(Palette::SubTool, 0.26),
+                Group::one(Palette::ToolProperty, 0.3),
                 Group::one(Palette::BrushGrid, 0.165),
-                tabs(&COLOR_PALETTES, 0.195),
+                tabs(&COLOR_PALETTES, 0.275),
             ],
             // Wide enough for the six color tabs; the canvas starts where
             // it did before the styles.
@@ -359,10 +359,11 @@ impl Palette {
     }
 
     /// A palette laid out along a row rather than down a column: the
-    /// command bar, or the tool palette in the top or bottom row.
+    /// command bar or the tool palette, in the top or bottom row (wider
+    /// than tall).
     pub(crate) fn sideways(self, body: Rect) -> bool {
-        self == Self::CommandBar
-            || (self.fixed_width().is_some() && body.width() > body.height() * 1.3)
+        (self == Self::CommandBar || self.fixed_width().is_some())
+            && body.width() > body.height() * 1.3
     }
 }
 
@@ -423,6 +424,15 @@ impl DockPanel for Palette {
         self == Self::SubToolDetail
     }
 
+    /// The command bar in a column of its own is as narrow as the tool
+    /// column, its buttons one under another.
+    fn column_width(self) -> f32 {
+        match self {
+            Self::CommandBar => sue_wm::ui::TOOL_COLUMN_WIDTH,
+            _ => self.fixed_width().unwrap_or(260.0),
+        }
+    }
+
     fn min_width(self) -> f32 {
         match self {
             Self::Tools => sue_wm::ui::TOOL_COLUMN_WIDTH,
@@ -449,6 +459,21 @@ impl DockPanel for Palette {
         }
     }
 
+    /// The tool palette takes the room its buttons need along a row or
+    /// a column; the others share theirs.
+    fn snug(self, across: f32) -> Option<f32> {
+        if self != Self::Tools {
+            return None;
+        }
+        // Along a row it lies on its side; in a column as narrow as the
+        // tool column it is the column's height, as it always was.
+        let sideways = across < sue_wm::ui::TOOL_BUTTON * 2.0;
+        if !sideways && across <= sue_wm::ui::TOOL_COLUMN_WIDTH + 1.0 {
+            return None;
+        }
+        crate::panels::tool::snug(across, sideways)
+    }
+
     fn float_size(self) -> Vec2 {
         match self {
             Self::CommandBar => vec2(620.0, 44.0),
@@ -470,7 +495,9 @@ impl DockPanel for Palette {
     /// The menu button's room, at the header's left; a palette as narrow
     /// as Tool Sliders has its menu button under it instead.
     fn header_inset(self) -> f32 {
-        if self.fixed_width().is_some() {
+        // The tool palette has a header only among tabs, and its menu
+        // button is there then, as every palette's.
+        if self.fixed_width().is_some() && self != Self::Tools {
             0.0
         } else {
             TAB_STRIP
@@ -564,17 +591,21 @@ fn title_bar(palette: Palette, rect: Rect, above: Option<Rect>) -> Rect {
     }
 }
 
-/// Where a palette laid in `rect` has its menu button: at the left end of
-/// its header, at the right end of a palette along a row, under a palette
-/// as narrow as the tool palette.
-fn menu_button(palette: Palette, rect: Rect) -> Rect {
+/// Where the active palette of `group` has its menu button: at the left
+/// end of its header (the tool palette's too, among tabs), at the right
+/// end of a palette along a row, under a palette as narrow as the tool
+/// palette.
+fn menu_button(group: &LaidGroup<Palette>) -> Rect {
+    let palette = group.active;
+    let rect = chrome_rect(group);
+    let tabbed = !group.tab_rects.is_empty() && palette.header_inset() > 0.0;
     let side = Density::Compact.icon_button();
     let at = if palette.sideways(rect) {
         pos2(
             rect.right() - side,
             rect.top() + (rect.height().min(STRIP) - side) / 2.0,
         )
-    } else if palette.fixed_width().is_some() {
+    } else if (palette.fixed_width().is_some() || palette == Palette::CommandBar) && !tabbed {
         pos2(rect.center().x - side / 2.0, rect.bottom() - side)
     } else {
         rect.min + Vec2::splat((TAB_STRIP - side) / 2.0)
@@ -587,7 +618,7 @@ fn menu_button(palette: Palette, rect: Rect) -> Rect {
 const PLACE: &str = "sue-paint-palette-place:";
 
 /// The width of the grip at the left of a palette laid along a row.
-const GRIP: f32 = 14.0;
+pub(crate) const GRIP: f32 = 14.0;
 
 /// The grip's dots, for a palette whose grip is at its left end.
 fn grip_dots(ui: &Ui, palette: Palette, body: Rect, theme: &Theme) {
@@ -732,12 +763,12 @@ impl SuePaint {
     fn palette_menu(
         &mut self,
         ui: &mut Ui,
-        palette: Palette,
-        rect: Rect,
+        group: &LaidGroup<Palette>,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let button = menu_button(palette, rect);
+        let palette = group.active;
+        let button = menu_button(group);
         let open = self.dock.menu == Some(palette);
         let name = tr!("palette-menu-of", title = palette.title());
         let clicked = Density::Compact.scope(ui, |ui| {
@@ -801,7 +832,7 @@ impl SuePaint {
             MenuEvent::Picked(command) => {
                 self.dock.menu = None;
                 match command.strip_prefix(PLACE) {
-                    Some(word) => self.place_palette(palette, word, rect),
+                    Some(word) => self.place_palette(palette, word, chrome_rect(group)),
                     None => self.run(&command, cx),
                 }
             }
@@ -1218,7 +1249,7 @@ impl SuePaint {
         }
         if self.ready {
             for group in &laid.groups {
-                self.palette_menu(ui, group.active, chrome_rect(group), cx, theme);
+                self.palette_menu(ui, group, cx, theme);
             }
             self.dock.splitters(ui, &laid, theme);
         }
@@ -1479,7 +1510,7 @@ impl SuePaint {
                     .rect_filled(rect.expand(1.0), 0.0, theme.border);
                 let group = lone_group(palette, rect, rect.width());
                 self.group_ui(ui, &group, None, "popped", cx, theme);
-                self.palette_menu(ui, palette, chrome_rect(&group), cx, theme);
+                self.palette_menu(ui, &group, cx, theme);
                 rect
             });
         let inside = area.inner;
@@ -1732,7 +1763,11 @@ impl SuePaint {
                 }
                 ui.allocate_rect(area, Sense::hover());
                 ui.spacing_mut().item_spacing = spacing;
-                self.floating_palette(ui, palette, area, rolled, cx, theme)
+                // Drawn in a child of its own: the palette's scopes stand
+                // at the area's top, never past its bottom, so the window
+                // keeps its size instead of growing every frame.
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
+                self.floating_palette(&mut inner, palette, area, rolled, cx, theme)
             });
             let action = shown_window
                 .as_ref()
@@ -1835,7 +1870,7 @@ impl SuePaint {
             area.top() + TAB_STRIP - theme.border_width / 2.0,
             theme.hairline(),
         );
-        self.palette_menu(ui, palette, chrome_rect(&group), cx, theme);
+        self.palette_menu(ui, &group, cx, theme);
         let mut action = FloatAction::None;
         Density::Compact.scope(ui, |ui| {
             for (index, (what, icon, name)) in buttons.iter().enumerate() {
@@ -1867,7 +1902,7 @@ impl SuePaint {
         // buttons left out).
         let title =
             Rect::from_min_max(area.min, pos2(area.left() + header, area.top() + TAB_STRIP));
-        let menu = menu_button(palette, chrome_rect(&group));
+        let menu = menu_button(&group);
         let double = ui.input(|input| {
             input
                 .pointer

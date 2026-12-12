@@ -66,6 +66,11 @@ pub trait DockPanel: Copy + Eq + std::fmt::Debug + 'static {
         None
     }
 
+    /// The width a column made for it alone starts at.
+    fn column_width(self) -> f32 {
+        self.fixed_width().unwrap_or(260.0)
+    }
+
     /// Whether it may be a tab in another palette's group, and others
     /// tabs in its own. A palette of fixed width keeps a group of its own
     /// unless it says otherwise (a tool strip that reflows to any shape).
@@ -88,6 +93,14 @@ pub trait DockPanel: Copy + Eq + std::fmt::Debug + 'static {
     /// The least height it is usable at.
     fn min_height(self) -> f32 {
         90.0
+    }
+
+    /// The length along its row or column it needs when it is `across`
+    /// thick (a tool palette: the room its buttons take), when alone in
+    /// its group. `None` shares the room by weight, as most palettes do.
+    fn snug(self, across: f32) -> Option<f32> {
+        let _ = across;
+        None
     }
 
     /// The size of its window when it floats.
@@ -599,6 +612,48 @@ fn share(length: f32, entries: &[(f32, f32)]) -> Vec<f32> {
         deficit -= given;
     }
     sizes
+}
+
+/// Shares `length` as [`share`] does, but a group with a `snug` length
+/// gets just that, when the others still get their least: the rest is
+/// theirs by weight, the snug group's weight going to the group after it
+/// (else before it), the one it was most likely split from. Snug groups
+/// alone share the room by weight.
+fn share_snug(length: f32, entries: &[(f32, f32, Option<f32>)]) -> Vec<f32> {
+    let plain: Vec<(f32, f32)> = entries
+        .iter()
+        .map(|(weight, least, _)| (*weight, *least))
+        .collect();
+    let snug: f32 = entries.iter().filter_map(|(_, _, snug)| *snug).sum();
+    let mut weights: Vec<f32> = entries.iter().map(|(weight, _, _)| *weight).collect();
+    for (at, (weight, _, snug)) in entries.iter().enumerate() {
+        if snug.is_none() {
+            continue;
+        }
+        let free = |index: &usize| entries[*index].2.is_none();
+        let heir = (at + 1..entries.len())
+            .find(free)
+            .or_else(|| (0..at).rev().find(free));
+        if let Some(heir) = heir {
+            weights[heir] += weight;
+        }
+    }
+    let others: Vec<(f32, f32)> = entries
+        .iter()
+        .zip(&weights)
+        .filter(|((_, _, snug), _)| snug.is_none())
+        .map(|((_, least, _), weight)| (*weight, *least))
+        .collect();
+    let rest = length - snug;
+    let needed: f32 = others.iter().map(|(_, least)| least.max(0.0)).sum();
+    if snug <= 0.0 || others.is_empty() || rest < needed {
+        return share(length, &plain);
+    }
+    let mut shared = share(rest, &others).into_iter();
+    entries
+        .iter()
+        .map(|(_, _, snug)| snug.unwrap_or_else(|| shared.next().unwrap_or(0.0)))
+        .collect()
 }
 
 /// Equal tabs across a group's tab strip: where the tabs are until the
@@ -1144,7 +1199,7 @@ impl<P: DockPanel> DockLayout<P> {
                     }
                     _ => None,
                 });
-                let width = panel.fixed_width().unwrap_or(260.0);
+                let width = panel.column_width();
                 let columns = self.columns_mut(side);
                 let at = at.unwrap_or(columns.len()).min(columns.len());
                 columns.insert(at, Column::of(&[(panel, 1.0)], width));
@@ -1659,17 +1714,22 @@ impl<P: DockPanel> DockLayout<P> {
             laid.columns.push((side, index, rect));
             let rect = Rect::from_min_max(pos2(rect.left(), rect.top() + COLUMN_BAR), rect.max);
             let groups = open_groups(column);
-            let entries: Vec<(f32, f32)> = groups
+            let entries: Vec<(f32, f32, Option<f32>)> = groups
                 .iter()
                 .map(|at| {
                     let group = &column.groups[*at];
                     let tabs = group.visible(shown);
-                    let least = tabs.iter().map(|tab| tab.min_height()).fold(0.0, f32::max)
-                        + if has_header(&tabs) { TAB_STRIP } else { 0.0 };
-                    (group.weight, least)
+                    let header = if has_header(&tabs) { TAB_STRIP } else { 0.0 };
+                    let least =
+                        tabs.iter().map(|tab| tab.min_height()).fold(0.0, f32::max) + header;
+                    let snug = match tabs.as_slice() {
+                        [lone] => lone.snug(rect.width()).map(|length| length + header),
+                        _ => None,
+                    };
+                    (group.weight, least, snug)
                 })
                 .collect();
-            let heights = share(rect.height(), &entries);
+            let heights = share_snug(rect.height(), &entries);
             let holder = Holder::Column(side, index);
             let mut top = rect.top();
             for (at, (group, height)) in groups.iter().zip(&heights).enumerate() {
@@ -1793,7 +1853,7 @@ impl<P: DockPanel> DockLayout<P> {
             Holder::Top => &self.top,
             _ => &self.bottom,
         };
-        let entries: Vec<(f32, f32)> = open
+        let entries: Vec<(f32, f32, Option<f32>)> = open
             .iter()
             .map(|at| {
                 let least = groups[*at]
@@ -1802,10 +1862,14 @@ impl<P: DockPanel> DockLayout<P> {
                     .map(|tab| tab.min_width())
                     .fold(46.0, f32::max)
                     .min(120.0);
-                (groups[*at].weight, least)
+                let snug = match groups[*at].visible(shown).as_slice() {
+                    [lone] => lone.snug(row.height()),
+                    _ => None,
+                };
+                (groups[*at].weight, least, snug)
             })
             .collect();
-        let widths = share(row.width(), &entries);
+        let widths = share_snug(row.width(), &entries);
         let mut left = row.left();
         for (at, (group, width)) in open.iter().zip(&widths).enumerate() {
             let piece = Rect::from_min_size(pos2(left, row.top()), vec2(*width, row.height()));
@@ -2377,6 +2441,22 @@ mod tests {
         // Plenty: by weight.
         let sizes = super::share(1000.0, &[(0.3, 114.0), (0.2, 114.0), (0.5, 250.0)]);
         assert!((sizes[2] - 500.0).abs() < 0.01, "{sizes:?}");
+    }
+
+    #[test]
+    fn a_snug_group_takes_what_it_needs_and_the_others_the_rest() {
+        // The tool palette above Sub Tool: 140 for its buttons, Sub Tool
+        // the rest of 600.
+        let sizes = super::share_snug(600.0, &[(0.5, 44.0, Some(140.0)), (0.5, 90.0, None)]);
+        assert!((sizes[0] - 140.0).abs() < 0.01, "{sizes:?}");
+        assert!((sizes[1] - 460.0).abs() < 0.01, "{sizes:?}");
+        // No room for the others' least: shared as without it.
+        let sizes = super::share_snug(200.0, &[(0.5, 44.0, Some(140.0)), (0.5, 90.0, None)]);
+        assert_eq!(
+            sizes,
+            super::share(200.0, &[(0.5, 44.0), (0.5, 90.0)]),
+            "{sizes:?}"
+        );
     }
 
     use super::*;

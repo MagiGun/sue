@@ -116,6 +116,11 @@ fn one_size(tour: &mut Tour<'_>, name: &str, places_only: bool) -> Result<(), St
         tour.settle();
         tour.shoot(&format!("{name}-tool-palette-{place}"))?;
     }
+    // The command bar docked as a column at a side.
+    super::paint_at_rest(tour);
+    tour.paint_go(&["dock/put/command_bar/left"]);
+    tour.settle();
+    tour.shoot(&format!("{name}-command-bar-left"))?;
     super::paint_at_rest(tour);
     Ok(())
 }
