@@ -272,7 +272,7 @@ fn line_fit(ink: &[(usize, usize)]) -> (f64, f64) {
 /// so both cases are read after lifting: held then lifted, and held,
 /// dragged down, then lifted.
 #[test]
-fn sue_paint_a_corrected_line_follows_the_pen_until_it_lifts() {
+fn sue_paint_smart_shape_line_can_be_reshaped_before_the_pen_lifts() {
     // A slightly wavering pen line, held for well over the hold time,
     // then pulled `pulls` times six points downward and lifted.
     let draw = |tag: &str, pulls: usize| -> Vec<(usize, usize)> {

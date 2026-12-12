@@ -159,10 +159,10 @@ where
     F: Fn([f32; 2], f32) -> G,
     G: Fn(&[f32; 2]) -> bool,
 {
-    let (rough_center, rough_radius) = circle_fit(points)?;
+    let (rough_center, rough_radius) = least_squares_circle(points)?;
     let belongs = near(rough_center, rough_radius);
     let inliers: Vec<[f32; 2]> = points.iter().filter(|p| belongs(p)).copied().collect();
-    Some(circle_fit(&inliers).unwrap_or((rough_center, rough_radius)))
+    Some(least_squares_circle(&inliers).unwrap_or((rough_center, rough_radius)))
 }
 
 /// Least-squares circle through `points`: the coefficients d, e, f of
@@ -170,7 +170,7 @@ where
 /// from the 3 by 3 normal equations solved with Cramer's rule. Coordinates
 /// are taken relative to the centroid first so the sums stay well scaled.
 /// Gives `None` for under three points or for points along one line.
-fn circle_fit(points: &[[f32; 2]]) -> Option<([f32; 2], f32)> {
+fn least_squares_circle(points: &[[f32; 2]]) -> Option<([f32; 2], f32)> {
     let n = points.len();
     if n < 3 {
         return None;
@@ -232,38 +232,38 @@ fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
 /// resizes on the spot. This mirrors how Clip Studio Paint lets a freshly
 /// corrected line be stretched by its end and a figure be turned and sized.
 #[must_use]
-pub fn pivot(path: &[[f32; 2]]) -> [f32; 2] {
-    match path {
+pub fn pivot(figure: &[[f32; 2]]) -> [f32; 2] {
+    match figure {
         [] => [0.0, 0.0],
         [start, .., end] if distance(*start, *end) > 1.0 => *start,
         [start] => *start,
         _ => {
-            let [left, top, right, bottom] = bounds(path);
+            let [left, top, right, bottom] = bounds(figure);
             [left + (right - left) * 0.5, top + (bottom - top) * 0.5]
         }
     }
 }
 
-/// `path` moved so that its point `reference` lands on `to`, by spinning
-/// and resizing it about `pivot`. It always starts from the shape as first
+/// `figure` moved so that its point `grip` lands on `pen`, by spinning
+/// and resizing it about `anchor`. It always starts from the shape as first
 /// corrected (never from a previous drag), so going back and forth is
 /// exact. The resize is held to the range 1/20 .. 20 so the shape can never
-/// collapse to a dot when the pen crosses the pivot.
+/// collapse to a dot when the pen crosses the anchor.
 #[must_use]
 pub fn dragged(
-    path: &[[f32; 2]],
-    pivot: [f32; 2],
-    reference: [f32; 2],
-    to: [f32; 2],
+    figure: &[[f32; 2]],
+    anchor: [f32; 2],
+    grip: [f32; 2],
+    pen: [f32; 2],
 ) -> Vec<[f32; 2]> {
     // Treat offsets from the pivot as complex numbers: the map is a single
-    // multiplication by k = (to - pivot) / (reference - pivot).
-    let (gx, gy) = (reference[0] - pivot[0], reference[1] - pivot[1]);
+    // multiplication by k = (pen - anchor) / (grip - anchor).
+    let (gx, gy) = (grip[0] - anchor[0], grip[1] - anchor[1]);
     let grip_sq = gx * gx + gy * gy;
     if grip_sq < 1e-6 {
-        return path.to_vec();
+        return figure.to_vec();
     }
-    let (wx, wy) = (to[0] - pivot[0], to[1] - pivot[1]);
+    let (wx, wy) = (pen[0] - anchor[0], pen[1] - anchor[1]);
     let mut kr = (wx * gx + wy * gy) / grip_sq;
     let mut ki = (wy * gx - wx * gy) / grip_sq;
     let size = kr.hypot(ki);
@@ -274,12 +274,13 @@ pub fn dragged(
         kr *= held / size;
         ki *= held / size;
     }
-    let mut out = Vec::with_capacity(path.len());
-    for p in path {
-        let (dx, dy) = (p[0] - pivot[0], p[1] - pivot[1]);
-        out.push([pivot[0] + dx * kr - dy * ki, pivot[1] + dx * ki + dy * kr]);
-    }
-    out
+    figure
+        .iter()
+        .map(|&[x, y]| {
+            let (dx, dy) = (x - anchor[0], y - anchor[1]);
+            [anchor[0] + dx * kr - dy * ki, anchor[1] + dx * ki + dy * kr]
+        })
+        .collect()
 }
 
 fn bounds(points: &[[f32; 2]]) -> [f32; 4] {
@@ -484,10 +485,10 @@ mod tests {
                 [40.0 + 25.0 * a.cos(), -10.0 + 25.0 * a.sin()]
             })
             .collect();
-        let (center, radius) = circle_fit(&circle).expect("a circle");
+        let (center, radius) = least_squares_circle(&circle).expect("a circle");
         assert!(distance(center, [40.0, -10.0]) < 0.05 && (radius - 25.0).abs() < 0.05);
         let line: Vec<[f32; 2]> = (0..30).map(|i| [i as f32, i as f32 * 2.0]).collect();
-        assert_eq!(circle_fit(&line), None);
+        assert_eq!(least_squares_circle(&line), None);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use super::*;
 /// drag-only widget is on top (`hit_test_on_close`), and that once made
 /// every strip icon ignore clicks.
 #[test]
-fn sue_paint_strip_icons_open_their_palettes() {
+fn sue_paint_strip_icons_toggle_and_float_their_palettes() {
     let mut paint = PaintDriver::new("paint-strip");
     let page = paint.runtime.shell.page_rect();
     let strip_left = page.right() - sue_wm::dock::STRIP;

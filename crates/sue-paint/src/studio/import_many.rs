@@ -207,7 +207,11 @@ impl SuePaint {
         if !Self::apply(cx, edit) {
             return;
         }
-        self.panels.timeline = true;
+        // The new frames should be seen: open the timeline on their track.
+        self.panels = super::Panels {
+            timeline: true,
+            ..self.panels
+        };
         self.focus_track(row, None);
         self.last_dir = many
             .paths
@@ -328,9 +332,10 @@ impl SuePaint {
         } else {
             anim::set(picture, keyed, &label)
         };
-        if Self::apply(cx, edit) {
-            fold_since(cx, mark, label);
+        if !Self::apply(cx, edit) {
+            return;
         }
+        fold_since(cx, mark, label);
     }
 
     /// Place Layer Here: `layer` shows on `track` from `frame` on. A
@@ -343,11 +348,10 @@ impl SuePaint {
         frame: u32,
         placed: EntityId,
     ) {
-        let Some(picture) = self.picture() else {
+        let mark: NodeId = cx.history.cursor();
+        let (Some(picture), label) = (self.picture(), tr!("place-layer-here")) else {
             return;
         };
-        let label = tr!("place-layer-here");
-        let mark: NodeId = cx.history.cursor();
         let Some(sequence) = anim::timeline(&cx.world.arena, picture) else {
             return;
         };

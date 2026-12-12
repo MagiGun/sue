@@ -409,12 +409,10 @@ impl TransformSession {
             .or_else(|| self.shown.as_ref().map(|shown| shown.2));
         if self.mesh.is_some() || kept_before != Some(keep) {
             // A full redraw: the bend or the base under the piece changed.
-            match target {
-                Some(&(_, _, keep_now, sampling)) => {
-                    let drawn = self.render(index, keep_now, sampling);
-                    bytes.copy_from_slice(&drawn);
-                }
-                None => bytes.copy_from_slice(part.base(keep)),
+            if let Some(&(_, _, keep_now, sampling)) = target {
+                bytes.copy_from_slice(&self.render(index, keep_now, sampling));
+            } else {
+                bytes.copy_from_slice(part.base(keep));
             }
             return Some([0, 0, layer[0], layer[1]]);
         }
@@ -452,7 +450,7 @@ impl TransformSession {
             .map(|part| part.piece_size().into_iter().max().unwrap_or(0))
             .max()
             .unwrap_or(0);
-        let mut lod = scale_to_lod(device_scale, 4);
+        let mut lod = lod_for_scale(device_scale, 4);
         while lod < 12 && longest.div_ceil(1 << lod) > limit {
             lod += 1;
         }
@@ -468,10 +466,11 @@ impl TransformSession {
         {
             return;
         }
+        use egui::TextureOptions as Sampling;
         let filter = if nearest {
-            egui::TextureOptions::NEAREST
+            Sampling::NEAREST
         } else {
-            egui::TextureOptions::LINEAR
+            Sampling::LINEAR
         };
         let mut textures = Vec::with_capacity(self.parts.len());
         for (index, part) in self.parts.iter().enumerate() {
@@ -601,7 +600,7 @@ fn grid_triangles(across: u32, down: u32, indices: &mut Vec<u32>) {
 /// pixels per picture pixel before it would look coarser than the screen,
 /// at most `most`. Each halving is allowed while the halved piece would
 /// still have at least one texel per screen pixel.
-fn scale_to_lod(scale: f32, most: u32) -> u32 {
+fn lod_for_scale(scale: f32, most: u32) -> u32 {
     if scale.is_nan() || scale <= 0.0 {
         return 0;
     }
@@ -962,10 +961,10 @@ impl SuePaint {
         let Some(ghost) = &session.ghost else {
             return;
         };
-        let quad = session.quad();
+        let box_quad = session.quad();
         for (index, (texture, inner)) in ghost.textures.iter().enumerate().take(session.parts.len())
         {
-            let mesh = session.ghost_mesh(index, texture.id(), *inner, &quad, to_screen);
+            let mesh = session.ghost_mesh(index, texture.id(), *inner, &box_quad, to_screen);
             painter.add(egui::Shape::mesh(mesh));
         }
     }

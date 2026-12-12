@@ -3202,6 +3202,14 @@ mod tests {
         assert!(alpha(14, 14) < 30, "but not into the corner");
     }
 
+    impl Tip {
+        /// This tip with Turn with pen tilt switched on.
+        fn with_tilt_turning(mut self) -> Self {
+            self.follow_tilt = true;
+            self
+        }
+    }
+
     /// Tilt vectors give the angle they point in, short or broken ones give
     /// nothing, and symmetry copies carry the tilt along with the position.
     #[test]
@@ -3245,10 +3253,10 @@ mod tests {
 
         // The setting is saved, and older text without it reads as off.
         let on = Tip {
-            follow_tilt: true,
             size: 33.0,
             ..Tip::default()
-        };
+        }
+        .with_tilt_turning();
         let text = on.to_text();
         assert!(Tip::from_text(&text).follow_tilt);
         let pairs: Vec<&str> = text.split(';').collect();
@@ -3282,7 +3290,7 @@ mod tests {
                 spacing: 2.0,
                 size_by: Dynamics::NONE,
                 follow_tilt,
-                ..Tip::default()
+                ..Default::default()
             };
             let mut layer = RasterTile2D::new(40, 40, PixelFormat::Rgba8).unwrap();
             let mut stroke = Stroke::new(EntityId::NIL, tip, [0.0; 3], false);
