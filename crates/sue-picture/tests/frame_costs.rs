@@ -806,27 +806,13 @@ fn view_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
 // 3D
 // ---------------------------------------------------------------------
 
-/// Copies the rows of `from` that differ into `into` (both `width`
-/// pixels wide, RGBA8) and answers the rectangle that changed, as Sue
-/// Paint's 3D drag does.
-fn copy_changed(into: &mut [u8], from: &[u8], width: usize) -> Option<[u32; 4]> {
-    let stride = width * 4;
-    let mut rect: Option<[u32; 4]> = None;
-    for (y, (row, new)) in into.chunks_mut(stride).zip(from.chunks(stride)).enumerate() {
-        if row == new {
-            continue;
-        }
-        let first = row.iter().zip(new).position(|(a, b)| a != b).unwrap_or(0) / 4;
-        let last = row.iter().zip(new).rposition(|(a, b)| a != b).unwrap_or(0) / 4 + 1;
-        row.copy_from_slice(new);
-        let y = y as u32;
-        rect = Some(rect.map_or([first as u32, y, last as u32, y + 1], |r| {
-            [r[0].min(first as u32), r[1], r[2].max(last as u32), y + 1]
-        }));
-    }
-    rect
-}
-
+/// A figure dragged on a 3D layer, a joint posed or the camera turned,
+/// as Sue Paint previews it: the quick drawing (drawn smaller on a big
+/// canvas and brought up, `three::Quick`), put into the layer's pixels
+/// and composited (`other`, `composite`, `upload`, `gpu`); and in the
+/// `gpu ui` and `gpu wait` columns the GPU compositor showing the layer
+/// drawn on the GPU at full size in its place (`three::gpu`), the model
+/// made ready on the interface thread included.
 fn three_case(size: [u32; 2], gpu: &mut Option<Gpu>) {
     use sue_picture::{figure, three};
     let mut scene = scene(size, 1);
@@ -842,12 +828,29 @@ fn three_case(size: [u32; 2], gpu: &mut Option<Gpu>) {
     .expect("a 3D layer");
     apply(&mut scene.arena, edit);
     let (mut compositor, _) = compositor(&scene, gpu);
-    let entity = scene.arena.get_by_id(model_id).expect("the model");
-    let body = figure::Body {
-        place: three::Placement::of(entity),
-        ..figure::Body::of(entity)
+    // The GPU's own picture, whose layer keeps its pixels as Sue Paint
+    // keeps them while the GPU shows the drag.
+    let gpu_scene = Scene {
+        arena: scene.arena.clone(),
+        ..scene
     };
-    let start_pose = figure::Pose::of(entity);
+    let (mut gpu_compositor, _) = gpu_path(&gpu_scene, gpu);
+    if let (Some(gpu), Some(_)) = (gpu.as_mut(), gpu_compositor.as_ref())
+        && let Some(canvas) = gpu.painter.canvas_gpu()
+    {
+        while !canvas
+            .mesh_ready(three::gpu::PROGRAM_KEY, three::gpu::PROGRAM, 16)
+            .expect("the mesh program")
+        {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let entity = scene.arena.get_by_id(model_id).expect("the model").clone();
+    let body = figure::Body {
+        place: three::Placement::of(&entity),
+        ..figure::Body::of(&entity)
+    };
+    let start_pose = figure::Pose::of(&entity);
     let joints = body.joints();
     let elbow = joints
         .iter()
@@ -859,51 +862,65 @@ fn three_case(size: [u32; 2], gpu: &mut Option<Gpu>) {
         })
         .unwrap_or(joints.len() / 2);
     let view = three::View3D::of(scene.arena.get_by_id(layer).expect("the layer"));
-    let quick = three::View3D { fast: true, ..view };
-    let width = size[0] as usize;
+    let mut shown = None;
     for (case, orbit) in [("pose one joint", false), ("orbit the camera", true)] {
         let mut frames = Vec::new();
         let mut render_ms = Vec::new();
-        let mut draw_ms = Vec::new();
+        let mut mesh_ms = Vec::new();
         for frame in 0..40 {
             let mut parts = Parts::default();
             let mut pose = start_pose.clone();
-            let mut seen = quick;
+            let mut seen = view;
             if orbit {
                 seen.yaw += frame as f32 * 2.0;
             } else if let Some(turn) = pose.0.get_mut(elbow) {
                 turn[0] += frame as f32 * 2.0;
             }
+            // Today: the quick drawing into the layer's pixels.
             let start = Instant::now();
-            let buffers = figure::render(&pose, &body, &seen, size);
-            let rendered = ms(start);
-            let start = Instant::now();
-            let drawn = three::draw(&buffers, &seen).expect("drawn");
-            let drew = ms(start);
-            let start = Instant::now();
+            let quick = three::Quick::view(&seen, size);
+            let buffers = figure::render(&pose, &body, &quick, size);
+            render_ms.push(ms(start));
+            let drawn = three::Quick::draw(&buffers, &quick, size).expect("drawn");
             let changed = doc::raster_mut(&mut scene.arena, layer)
                 .and_then(sue_core::RasterTile2D::bytes_mut)
-                .zip(drawn.bytes())
-                .and_then(|(into, from)| copy_changed(into, from, width));
-            parts.other = rendered + drew + ms(start);
-            render_ms.push(rendered);
-            draw_ms.push(drew);
+                .and_then(|into| drawn.put(into, shown));
+            shown = Some(drawn.rect());
+            parts.other = ms(start);
             let start = Instant::now();
             if let Some(changed) = changed {
                 compositor.refresh_rects(&scene.arena, &[changed], Some(layer));
             }
             parts.composite = ms(start);
             upload(gpu, &compositor, &mut parts);
+            // On the GPU: the layer drawn there in place of its pixels.
+            if let (Some(gpu), Some(gpu_compositor)) = (gpu.as_mut(), gpu_compositor.as_mut()) {
+                let start = Instant::now();
+                let mut posed = entity.clone();
+                posed.properties_mut().set(figure::POSE, pose.to_text());
+                let mesh = three::gpu::layer_mesh(layer, &posed, &seen, size, &body.place)
+                    .expect("a mesh");
+                gpu_compositor.set_preview(Some(Arc::new(mesh)));
+                let made = ms(start);
+                mesh_ms.push(made);
+                parts.gpu_ui += made;
+                gpu_frame(gpu, gpu_compositor, &gpu_scene, &mut parts);
+                assert!(gpu_compositor.preview_shown(), "the GPU shows the preview");
+            }
             frames.push(parts);
         }
         report(&format!("3D {}x{}: {case}", size[0], size[1]), &frames);
         println!(
-            "{:<44} of other: render {:.2} ms, draw {:.2} ms (medians)",
+            "{:<44} quick render {:.2} ms; on the GPU the model made ready {:.2} ms (medians)",
             "",
             median(&mut render_ms),
-            median(&mut draw_ms)
+            median(&mut mesh_ms)
         );
     }
+    if let Some(gpu_compositor) = gpu_compositor.as_mut() {
+        gpu_compositor.set_preview(None);
+    }
+    gpu_done(gpu, gpu_compositor, size);
     // The fine render when the drag is let go.
     let start = Instant::now();
     let buffers = figure::render(&start_pose, &body, &view, size);

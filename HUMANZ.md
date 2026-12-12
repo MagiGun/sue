@@ -2799,6 +2799,38 @@ saved, exported or undone into. At 4000 by 3000 a drag frame costs about
 11 to 13 ms instead of about 50 (`crates/sue-picture/tests/
 figure_drag_costs.rs`).
 
+When the GPU compositor shows the picture, the drag is drawn on the GPU
+instead, at the canvas's full size, and the layer's pixels are left
+alone (`SuePaint::show_on_gpu`): `three::gpu::layer_mesh` turns the
+layer's model (`three::shape_of`, which the software renderer draws
+from too) into a `composite::gpu::LayerMesh` of plain data (points in
+the world the camera orbits, normals, colors, relief, guide lines, the
+camera, light and shadow map's frame), and
+`GpuCompositor::set_preview` shows it in place of the layer: the
+platform's mesh passes (`CanvasGpu::draw_mesh`, in
+`sue-platform/src/gpu_canvas/mesh.rs`: a shadow map, the surface into
+half float, float and byte targets, guide lines, edges, finish) draw
+`three/mesh.wgsl` into pages of the layer's own squares with nothing
+read back, and the composite program reads them as any layer's. The
+shader draws what the quick drawing draws, as it draws it (the same
+perspective, both light models, self shadows from the 512 cell map,
+fog, own colors, pictures read at each point, relief, guide lines,
+outline and fold lines grown by the exact distance, the floor shadow
+softened from nine points), plus the fine drawing's shading in hollows,
+so letting go changes little: inside a figure the shading differs from
+the fine render by about 1.6 of 255 on average, where the quick drawing
+differs by 17. Left out: the fine drawing's soft edges (four samples a
+pixel), which the outline covers when lines are on. `three::gpu_tests`
+holds it to the quick drawing (alpha in one only at most 0.5 percent of
+either's, the silhouettes' middles within 0.25 px, the shading inside
+within 1 of 255 on average and at most 0.2 percent of pixels off by
+more than 24); `p9_figure_drag_gpu` runs the drag proofs again with the
+canvas on a headless GPU. Until the GPU has shown the drag once (its
+program is made beside the interface) the quick drawing goes on. A drag
+frame costs the interface about 2.2 ms at 1600 by 1200 and 3 ms at 4000
+by 3000 on an RTX 5070, the GPU's own part under 0.3 ms (`frame_costs`,
+`3d`), against 6.5 and 11 ms for the quick drawing.
+
 **Figure skinning, whole body moves, faces and model looks (0.0.82).**
 `figure::skin` bends the skin: the joints' moves are blended as dual
 quaternions (a per joint share in `Shaped::dual` keeps the plain blend

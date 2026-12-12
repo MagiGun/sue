@@ -533,7 +533,7 @@ impl SueApplet for SuePaint {
     }
 
     fn holds_preview(&self) -> bool {
-        self.dragging_3d() || self.quick_shown.is_some()
+        self.dragging_3d() || self.quick_shown.is_some() || self.gpu_preview.is_some()
     }
 
     fn settle(&mut self, cx: &mut AppletContext<'_>) {

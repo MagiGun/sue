@@ -62,6 +62,8 @@ struct Show {
     /// The canvas rectangles drawn since its smaller levels were last
     /// made (`None`: all of it).
     mips: Option<Vec<[u32; 4]>>,
+    /// The layer shown from the GPU's 3D preview.
+    preview: Option<sue_core::EntityId>,
 }
 
 impl GpuShows {
@@ -70,9 +72,43 @@ impl GpuShows {
         self.shows.get(&doc.gpu_key).is_some_and(|show| show.shown)
     }
 
+    /// Whether the tab with GPU canvas `key` was drawn by the GPU in the
+    /// last frame.
+    pub(crate) fn shows_key(&self, key: u64) -> bool {
+        self.shows.get(&key).is_some_and(|show| show.shown)
+    }
+
     /// Whether a tab waited for the GPU program since the last ask.
     pub(crate) fn take_waiting(&mut self) -> bool {
         std::mem::take(&mut self.waiting)
+    }
+
+    /// Shows `mesh` in place of its layer in tab `key` from the next
+    /// frame on, when the GPU shows that tab; `true` when the last frame
+    /// already showed this layer from the GPU (so its pixels need no
+    /// quick drawing).
+    pub(crate) fn preview(
+        &mut self,
+        key: u64,
+        mesh: std::sync::Arc<crate::composite::gpu::LayerMesh>,
+    ) -> bool {
+        let Some(show) = self.shows.get_mut(&key).filter(|show| show.shown) else {
+            return false;
+        };
+        let layer = mesh.layer;
+        let was = show.compositor.preview_shown() && show.preview == Some(layer);
+        show.compositor.set_preview(Some(mesh));
+        show.preview = Some(layer);
+        was
+    }
+
+    /// Every tab shows its layers' own pixels again.
+    pub(crate) fn end_previews(&mut self) {
+        for show in self.shows.values_mut() {
+            if show.preview.take().is_some() {
+                show.compositor.set_preview(None);
+            }
+        }
     }
 
     /// Writes `what` to the log, once a run.
@@ -275,6 +311,7 @@ impl SuePaint {
                     shown: false,
                     failed: false,
                     mips: None,
+                    preview: None,
                 });
                 show.compositor.set_live(doc.compositor.live().cloned());
                 let changed = doc.compositor.take_parked_changes();

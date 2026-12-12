@@ -864,3 +864,118 @@ fn a_compositor_given_a_new_device_sends_everything_again_by_itself() {
         compositor.release(canvas);
     });
 }
+
+/// A mesh program drawing each vertex where it says (canvas pixels of
+/// the drawn rectangle, `params[0].xy` its size), in its own color.
+const FLAT_MESH: &str = r"
+struct Seen {
+    @builtin(position) at: vec4<f32>,
+    @location(0) tint: vec4<f32>,
+}
+
+fn clip(place: vec4<f32>) -> vec4<f32> {
+    let size = params[0].xy;
+    return vec4<f32>(place.x / size.x * 2.0 - 1.0, 1.0 - place.y / size.y * 2.0, place.z, 1.0);
+}
+
+@vertex
+fn mesh_vertex(@location(0) place: vec4<f32>, @location(1) tint: vec4<f32>) -> Seen {
+    return Seen(clip(place), tint);
+}
+
+@fragment
+fn mesh_fragment(seen: Seen) -> SurfaceOut {
+    return SurfaceOut(vec4<f32>(0.0), vec4<f32>(0.0), seen.tint);
+}
+
+@vertex
+fn shadow_vertex(@location(0) place: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return clip(place);
+}
+
+@fragment
+fn shadow_fragment() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
+@vertex
+fn guide_vertex(@location(0) start: vec4<f32>, @location(1) end: vec4<f32>) -> @builtin(position) vec4<f32> {
+    return clip(start);
+}
+
+@fragment
+fn guide_fragment() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn edge_fragment() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
+@fragment
+fn finish_fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(g_color, vec2<i32>(at.xy), 0);
+}
+";
+
+#[test]
+fn a_layer_shows_its_preview_in_place_of_its_pixels_and_then_itself_again() {
+    let (mut arena, picture, mut history) = picture(600, 300, None);
+    let layer = noise(&mut arena, &mut history, picture, 45, |_, _| true);
+    let mut compositor = GpuCompositor::new(5);
+    with_own_canvas(|canvas| {
+        let own = |compositor: &mut GpuCompositor, canvas: &mut GpuCanvas| {
+            compositor
+                .render(canvas, &arena, picture, RenderOptions::default(), None)
+                .expect("the GPU draws it");
+            canvas.read(5, [0, 0, 600, 300]).expect("read")
+        };
+        let plain = own(&mut compositor, canvas);
+        // A green rectangle from (100, 50) to (400, 250), as two
+        // triangles in the drawn rectangle's pixels.
+        let rect = [100, 50, 400, 250];
+        let corner = |x: f32, y: f32| [x, y, 0.5, 1.0, 0.0, 1.0, 0.0, 1.0];
+        let mesh = super::gpu::LayerMesh {
+            layer,
+            program: (0x7e57, FLAT_MESH),
+            rect,
+            stride: 8,
+            vertices: [
+                corner(0.0, 0.0),
+                corner(300.0, 0.0),
+                corner(0.0, 200.0),
+                corner(300.0, 200.0),
+            ]
+            .concat(),
+            indices: vec![0, 1, 2, 1, 3, 2],
+            params: vec![[300.0, 200.0, 0.0, 0.0]],
+            ..super::gpu::LayerMesh::default()
+        };
+        compositor.set_preview(Some(std::sync::Arc::new(mesh)));
+        let mut shown = own(&mut compositor, canvas);
+        for _ in 0..1000 {
+            if compositor.preview_shown() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            compositor.invalidate();
+            shown = own(&mut compositor, canvas);
+        }
+        assert!(compositor.preview_shown(), "the mesh program was made");
+        for y in (0..300).step_by(7) {
+            for x in (0..600).step_by(7) {
+                let i = ((y * 600 + x) * 4) as usize;
+                let inside = (100..400).contains(&x) && (50..250).contains(&y);
+                let want: [u8; 4] = if inside { [0, 255, 0, 255] } else { [0; 4] };
+                assert_eq!(shown[i..i + 4], want, "at ({x}, {y})");
+            }
+        }
+        compositor.set_preview(None);
+        let again = own(&mut compositor, canvas);
+        assert!(!compositor.preview_shown());
+        assert!(again == plain, "the layer shows itself again");
+        compositor.release(canvas);
+        assert_eq!(canvas.pages_used(sue_platform::PageKind::Color), 0);
+    });
+}

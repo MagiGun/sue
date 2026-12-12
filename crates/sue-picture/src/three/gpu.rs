@@ -1,0 +1,259 @@
+//! A 3D layer drawn on the GPU while something on it is dragged: the
+//! model as plain data for the compositor's mesh passes
+//! ([`LayerMesh`]), drawn by [`PROGRAM`] (`mesh.wgsl`) as the software
+//! renderer's quick drawing draws it, at the canvas's full size. The
+//! layer's own pixels are never made this way: letting go draws them in
+//! software as before.
+
+use sue_core::{Entity, EntityId};
+
+use super::{
+    Camera, Placement, ShadowMap, Shape, Surface, View3D, cross, dot, light_of, normalized,
+    shape_of, sub,
+};
+use crate::composite::gpu::LayerMesh;
+
+/// The mesh program (after [`sue_platform::MESH_PRELUDE`]).
+pub const PROGRAM: &str = include_str!("mesh.wgsl");
+
+/// The mesh program's number.
+pub const PROGRAM_KEY: u64 = 0x5375_655f_3364_6d73;
+
+/// Floats a vertex takes: the point, its normal and relief amount, its
+/// color and relief axes, where it lies on the relief.
+const STRIDE: u32 = 16;
+
+/// The first parameter of the relief axes.
+const AXES: usize = 16;
+
+/// How many parameters the program reads.
+const PARAMS: usize = sue_platform::MESH_PARAMS;
+
+/// Model `model` of 3D layer `layer`, placed as `place`, as `view` sees
+/// it on a `size` canvas, ready for the GPU; `None` when the model has
+/// no shape.
+#[must_use]
+pub fn layer_mesh(
+    layer: EntityId,
+    model: &Entity,
+    view: &View3D,
+    size: [u32; 2],
+    place: &Placement,
+) -> Option<LayerMesh> {
+    let view = View3D {
+        shrink: 1,
+        fast: true,
+        ..*view
+    };
+    Some(match shape_of(model, place)? {
+        Shape::Surface(surface, frame) => of_surface(layer, &surface, &view, size, frame),
+        Shape::Flat(mesh, frame) => {
+            // Flat faces: each triangle its own three points, with the
+            // face's normal.
+            let positions = mesh.positions();
+            let mut surface = Surface::default();
+            for t in mesh.indices().as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| positions[i as usize]);
+                let normal = normalized(cross(sub(b, a), sub(c, a)));
+                for p in [a, b, c] {
+                    surface.indices.push(surface.positions.len() as u32);
+                    surface.positions.push(p);
+                    surface.normals.push(normal);
+                }
+            }
+            let mut out = of_surface(layer, &surface, &view, size, frame);
+            out.params[2][3] = 0.0;
+            if !view.shadows {
+                out.shadow = None;
+                out.params[5][3] = 0.0;
+            }
+            // The flat renderer draws no floor shadow and no shading in
+            // hollows.
+            out.params[7][3] = 0.0;
+            out.params[15][0] = 0.0;
+            out.rect = bounds(&out, &view, size, false);
+            out
+        }
+    })
+    .map(|mut out| {
+        let [x0, y0, x1, y1] = out.rect;
+        out.params[0] = [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32];
+        out
+    })
+}
+
+/// `surface` framed by `frame` as `view` sees it on a `size` canvas.
+#[allow(clippy::too_many_lines)]
+fn of_surface(
+    layer: EntityId,
+    surface: &Surface,
+    view: &View3D,
+    size: [u32; 2],
+    frame: ([f32; 3], f32),
+) -> LayerMesh {
+    let lens = Camera::new(view, size, frame);
+    let light = light_of(view);
+    let worlds: Vec<[f32; 3]> = surface.positions.iter().map(|p| lens.see(*p).0).collect();
+    let (low, high) = worlds
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), p| {
+            (low.min(p[1]), high.max(p[1]))
+        });
+    let tinted = surface.colors.len() == surface.positions.len();
+    let pictured = surface.uvs.len() == surface.positions.len() && !surface.textures.is_empty();
+    // A picture laid over the surface: its color at each point (the
+    // software reads it at each pixel), from the first triangle the
+    // point is in.
+    let mut skin_of = vec![u32::MAX; if pictured { worlds.len() } else { 0 }];
+    if pictured {
+        for (face, t) in surface.indices.as_chunks::<3>().0.iter().enumerate() {
+            let skin = surface
+                .skins
+                .get(face)
+                .copied()
+                .unwrap_or(if surface.skins.is_empty() {
+                    0
+                } else {
+                    u32::MAX
+                });
+            for &i in t {
+                if skin_of[i as usize] == u32::MAX {
+                    skin_of[i as usize] = skin;
+                }
+            }
+        }
+    }
+    let relief = surface
+        .relief
+        .as_deref()
+        .filter(|relief| !surface.detail.is_empty() && relief.size[0] > 0 && relief.size[1] > 0);
+    let mut vertices = Vec::with_capacity(worlds.len() * STRIDE as usize);
+    for (i, world) in worlds.iter().enumerate() {
+        let normal = surface.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
+        let mut color = if tinted { surface.colors[i] } else { [1.0; 3] };
+        if pictured && let Some(texture) = surface.textures.get(skin_of[i] as usize) {
+            let [u, v] = surface.uvs[i];
+            let seen = texture.at(u, v);
+            color = [0, 1, 2].map(|k| color[k] * seen[k]);
+        }
+        let detail = if relief.is_some() {
+            surface.detail.get(i).copied().unwrap_or_default()
+        } else {
+            [0.0; 4]
+        };
+        vertices.extend_from_slice(&[
+            world[0], world[1], world[2], 1.0, normal[0], normal[1], normal[2], detail[2],
+            color[0], color[1], color[2], detail[3], detail[0], detail[1], 0.0, 0.0,
+        ]);
+    }
+    let guides: Vec<[f32; 8]> = surface
+        .guides
+        .iter()
+        .map(|[a, b]| {
+            let (a, b) = (lens.see(*a).0, lens.see(*b).0);
+            [a[0], a[1], a[2], 1.0, b[0], b[1], b[2], 1.0]
+        })
+        .collect();
+    let shadowed = view.shadows || view.floor;
+    let (map, [near, far]) = ShadowMap::frame(&worlds, light);
+    let mut params = vec![[0.0_f32; 4]; AXES];
+    let with = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
+    let on = |flag: bool| if flag { 1.0 } else { 0.0 };
+    params[1] = [lens.size[0] / 2.0, lens.size[1] / 2.0, lens.focal, 0.05];
+    params[2] = with(lens.eye, 1.0);
+    params[3] = with(lens.right, view.ambient);
+    params[4] = with(lens.up, view.intensity);
+    params[5] = with(lens.forward, on(view.shadows));
+    params[6] = with(light, f32::from(view.style));
+    params[7] = [
+        view.fog,
+        low,
+        low + (high - low) * view.fog_height,
+        on(view.floor),
+    ];
+    params[8] = with(
+        view.line_color.map(|c| f32::from(c) / 255.0),
+        view.line_opacity,
+    );
+    params[9] = [view.line_width, view.crease.to_radians().cos(), 0.55, low];
+    params[10] = with(map.across, map.min[0]);
+    params[11] = with(map.up, map.min[1]);
+    params[12] = with(map.toward, map.cell);
+    params[13] = [map.bias, ShadowMap::SIZE as f32, far, near - far];
+    // Shading in hollows, as the fine drawing has it (not the quick).
+    params[15] = [1.0, 0.05, 0.0, 0.0];
+    let relief_table = relief.map(|relief| {
+        params[14] = [
+            1.0,
+            relief.cell,
+            relief.size[0] as f32,
+            relief.size[1] as f32,
+        ];
+        for [across, up] in surface.axes.iter().take((PARAMS - AXES) / 2) {
+            params.push(with(*across, 0.0));
+            params.push(with(*up, 0.0));
+        }
+        (
+            [relief.size[0] as u32, relief.size[1] as u32],
+            std::sync::Arc::new(relief.heights.clone()),
+        )
+    });
+    let mut out = LayerMesh {
+        layer,
+        program: (PROGRAM_KEY, PROGRAM),
+        rect: [0; 4],
+        stride: STRIDE,
+        vertices,
+        indices: surface.indices.clone(),
+        guides,
+        params,
+        shadow: shadowed.then_some(ShadowMap::SIZE as u32),
+        relief: relief_table,
+    };
+    out.rect = bounds(&out, view, size, view.floor);
+    out
+}
+
+/// The canvas pixels `mesh` may draw on: where its points fall and the
+/// lines' reach round them, or the whole canvas with a floor shadow.
+fn bounds(mesh: &LayerMesh, view: &View3D, size: [u32; 2], floor: bool) -> [u32; 4] {
+    if floor {
+        return [0, 0, size[0], size[1]];
+    }
+    let p = &mesh.params;
+    let (eye, right, up, forward) = (
+        [p[2][0], p[2][1], p[2][2]],
+        [p[3][0], p[3][1], p[3][2]],
+        [p[4][0], p[4][1], p[4][2]],
+        [p[5][0], p[5][1], p[5][2]],
+    );
+    let (half, focal) = ([p[1][0], p[1][1]], p[1][2]);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, 0.0_f32, 0.0_f32);
+    for vertex in mesh.vertices.chunks(STRIDE as usize) {
+        let rel = sub([vertex[0], vertex[1], vertex[2]], eye);
+        let c = [dot(rel, right), dot(rel, up), dot(rel, forward)];
+        if c[2] <= 0.05 {
+            continue;
+        }
+        let (sx, sy) = (half[0] + c[0] / c[2] * focal, half[1] - c[1] / c[2] * focal);
+        x0 = x0.min(sx);
+        y0 = y0.min(sy);
+        x1 = x1.max(sx);
+        y1 = y1.max(sy);
+    }
+    if !x0.is_finite() {
+        return [0; 4];
+    }
+    let reach = if view.style > 0 {
+        view.line_width.ceil().max(0.0) + 3.0
+    } else {
+        2.0
+    };
+    let clamp = |v: f32, side: u32| (v.max(0.0) as u32).min(side);
+    [
+        clamp((x0 - reach).floor(), size[0]),
+        clamp((y0 - reach).floor(), size[1]),
+        clamp((x1 + reach).ceil() + 1.0, size[0]),
+        clamp((y1 + reach).ceil() + 1.0, size[1]),
+    ]
+}

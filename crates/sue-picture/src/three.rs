@@ -17,6 +17,9 @@ use sue_model::{Geometry, PrimKind};
 
 use crate::doc::Edit;
 
+pub mod gpu;
+#[cfg(test)]
+mod gpu_tests;
 mod quick;
 mod surface;
 pub use quick::Quick;
@@ -947,34 +950,10 @@ impl ShadowMap {
     /// The map of triangles `indices` over `worlds` (points in the world
     /// the camera orbits), seen from the light at `toward`.
     fn from_points(worlds: &[[f32; 3]], indices: &[u32], toward: [f32; 3]) -> Self {
-        let mut across = cross(toward, [0.0, 1.0, 0.0]);
-        if dot(across, across) < 1e-6 {
-            across = [1.0, 0.0, 0.0];
-        }
-        let across = normalized(across);
-        let up = cross(across, toward);
+        let (mut map, _) = Self::frame(worlds, toward);
+        let (across, up, min, cell) = (map.across, map.up, map.min, map.cell);
+        map.nearest = vec![f32::NEG_INFINITY; Self::SIZE * Self::SIZE];
         let flat = |p: [f32; 3]| [dot(p, across), dot(p, up), dot(p, toward)];
-        let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
-        let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
-        for p in worlds {
-            let q = flat(*p);
-            for axis in 0..2 {
-                min[axis] = min[axis].min(q[axis]);
-                max[axis] = max[axis].max(q[axis]);
-            }
-            near = near.max(q[2]);
-            far = far.min(q[2]);
-        }
-        let cell = ((max[0] - min[0]).max(max[1] - min[1]) / (Self::SIZE - 1) as f32).max(1e-6);
-        let mut map = Self {
-            across,
-            up,
-            toward,
-            min,
-            cell,
-            nearest: vec![f32::NEG_INFINITY; Self::SIZE * Self::SIZE],
-            bias: (near - far).max(1e-3) * 0.01 + cell * 1.5,
-        };
         let n = Self::SIZE as f32;
         // Each triangle on the map's grid, with the cells it may cover.
         let flats: Vec<([[f32; 3]; 3], f32, [usize; 4])> = indices
@@ -1018,6 +997,43 @@ impl ShadowMap {
             }
         });
         map
+    }
+
+    /// The map's frame over `worlds` from the light at `toward`, with
+    /// nothing on it yet, and the nearest and farthest the points lie
+    /// toward the light.
+    fn frame(worlds: &[[f32; 3]], toward: [f32; 3]) -> (Self, [f32; 2]) {
+        let mut across = cross(toward, [0.0, 1.0, 0.0]);
+        if dot(across, across) < 1e-6 {
+            across = [1.0, 0.0, 0.0];
+        }
+        let across = normalized(across);
+        let up = cross(across, toward);
+        let flat = |p: [f32; 3]| [dot(p, across), dot(p, up), dot(p, toward)];
+        let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+        let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
+        for p in worlds {
+            let q = flat(*p);
+            for axis in 0..2 {
+                min[axis] = min[axis].min(q[axis]);
+                max[axis] = max[axis].max(q[axis]);
+            }
+            near = near.max(q[2]);
+            far = far.min(q[2]);
+        }
+        let cell = ((max[0] - min[0]).max(max[1] - min[1]) / (Self::SIZE - 1) as f32).max(1e-6);
+        (
+            Self {
+                across,
+                up,
+                toward,
+                min,
+                cell,
+                nearest: Vec::new(),
+                bias: (near - far).max(1e-3) * 0.01 + cell * 1.5,
+            },
+            [near, far],
+        )
     }
 
     /// 1 where the light reaches world point `p`, 0 in shadow, softened
@@ -1225,15 +1241,38 @@ pub fn render_model(
     size: [u32; 2],
     place: &Placement,
 ) -> Option<Buffers> {
+    Some(match shape_of(model, place)? {
+        Shape::Surface(surface, frame) => render_surface(&surface, view, size, frame),
+        Shape::Flat(mesh, frame) => render_framed(&mesh, view, size, Some(frame)),
+    })
+}
+
+/// What a model is drawn from, placed, with the middle and size that
+/// frame it.
+pub(crate) enum Shape {
+    /// A smooth surface (a figure, a model from a file).
+    Surface(Surface, ([f32; 3], f32)),
+    /// Flat faces (a shape made in Sue).
+    Flat(MeshBuffer3D, ([f32; 3], f32)),
+}
+
+/// What [`render_model`] draws model `model` placed as `place` from. A
+/// figure is framed by its body; any other shape by its own bounds as
+/// made.
+pub(crate) fn shape_of(model: &Entity, place: &Placement) -> Option<Shape> {
     if crate::figure::is_figure(model) {
         let pose = crate::figure::Pose::of(model);
         let body = crate::figure::Body {
             place: *place,
             ..crate::figure::Body::of(model)
         };
-        return Some(crate::figure::render(&pose, &body, view, size));
+        return Some(Shape::Surface(
+            crate::figure::surface(&pose, &body),
+            body.frame(),
+        ));
     }
     let mesh = model.ext::<Geometry>()?.to_mesh();
+    let frame = frame_of(&mesh);
     // A model from a file is drawn smooth, its folds kept.
     if model
         .property(crate::model3d::SMOOTH)
@@ -1243,25 +1282,20 @@ pub fn render_model(
         // A model from a glTF: with its own colors and pictures and
         // its morph targets.
         if let Some((surface, frame)) = crate::model3d::surface_of(model, place) {
-            return Some(render_surface(&surface, view, size, frame));
+            return Some(Shape::Surface(surface, frame));
         }
         let placed = if place.is_identity() {
-            mesh.clone()
+            mesh
         } else {
             place.mesh(&mesh)
         };
         let surface = Surface::creased(placed.positions(), placed.indices(), 50.0);
-        return Some(render_surface(&surface, view, size, frame_of(&mesh)));
+        return Some(Shape::Surface(surface, frame));
     }
     if place.is_identity() {
-        return Some(render_buffers(&mesh, view, size));
+        return Some(Shape::Flat(mesh, frame));
     }
-    Some(render_framed(
-        &place.mesh(&mesh),
-        view,
-        size,
-        Some(frame_of(&mesh)),
-    ))
+    Some(Shape::Flat(place.mesh(&mesh), frame))
 }
 
 /// How far below the ground (height 0) the lowest point of model `model`
