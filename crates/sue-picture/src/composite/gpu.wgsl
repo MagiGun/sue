@@ -1,0 +1,368 @@
+// The layer stack on the GPU: the same steps as `rows::fold` and
+// `BlendMode::composite`, pixel by pixel, from the words `gpu.rs` writes
+// for each tile. The executor's prelude (sue_platform::PRELUDE) comes
+// first and gives `word`, `color_texel` and `gray_texel`.
+//
+// A tile's words are records, bottom layer first. A record's first word
+// is [kind | mode << 8 | flags << 16, opacity bits, outer masks, 0];
+// after it come, in this order and only when present: the source word
+// (raster pages, a flat color or a correction's table), the mask word,
+// one word a Through folder mask, the tint word, and two effect words.
+
+const RASTER: u32 = 1u;
+const FLAT: u32 = 2u;
+const CORRECTION: u32 = 3u;
+const GROUP_BEGIN: u32 = 4u;
+const GROUP_END: u32 = 5u;
+
+const CLIP: u32 = 1u;
+const MASK: u32 = 4u;
+const TINT: u32 = 8u;
+const EFFECT: u32 = 16u;
+
+const NO_PAGE: u32 = 0xffffu;
+const DEPTH: u32 = 8u;
+
+// A paged picture: [origin x, origin y, pages 0 and 1, pages 2 and 3],
+// the origin the canvas pixel of the top left of page 0, the pages the
+// 2 by 2 around the tile, 16 bits each.
+fn page_at(w: vec4<u32>, pixel: vec2<i32>) -> vec3<u32> {
+    let local = pixel - vec2<i32>(bitcast<i32>(w.x), bitcast<i32>(w.y));
+    let k = vec2<u32>(local) >> vec2<u32>(8u);
+    let pair = select(w.z, w.w, k.y == 1u);
+    let page = (pair >> (16u * k.x)) & 0xffffu;
+    let at = vec2<u32>(local) & vec2<u32>(255u);
+    return vec3<u32>(page, at);
+}
+
+fn paged_color(w: vec4<u32>, pixel: vec2<i32>) -> vec4<f32> {
+    let p = page_at(w, pixel);
+    if (p.x == NO_PAGE) {
+        return vec4<f32>(0.0);
+    }
+    return color_texel(p.x, vec2<i32>(p.yz));
+}
+
+fn paged_gray(w: vec4<u32>, pixel: vec2<i32>) -> f32 {
+    let p = page_at(w, pixel);
+    if (p.x == NO_PAGE) {
+        return 0.0;
+    }
+    return gray_texel(p.x, vec2<i32>(p.yz));
+}
+
+fn floats(w: vec4<u32>) -> vec4<f32> {
+    return bitcast<vec4<f32>>(w);
+}
+
+// The CPU's straight colors come out of `premultiplied / alpha`, which
+// gives exactly 1 back for a color of 1; a GPU may divide less exactly
+// and give 1 less a hair. Where a mode jumps at exactly 0 or 1 (Color
+// Burn, Color Dodge, Vivid Light, Divide) that hair would turn white
+// into black, so values this near 0 or 1 count as 0 or 1 there. No color
+// from 8 bit pixels lies that near without being 0 or 1.
+const EDGE: f32 = 0.00001;
+
+fn screen(b: f32, s: f32) -> f32 {
+    return b + s - b * s;
+}
+
+fn color_burn(b: f32, s: f32) -> f32 {
+    if (b >= 1.0 - EDGE) {
+        return 1.0;
+    }
+    if (s <= EDGE) {
+        return 0.0;
+    }
+    return 1.0 - min((1.0 - b) / s, 1.0);
+}
+
+fn color_dodge(b: f32, s: f32) -> f32 {
+    if (b <= EDGE) {
+        return 0.0;
+    }
+    if (s >= 1.0 - EDGE) {
+        return 1.0;
+    }
+    return min(b / (1.0 - s), 1.0);
+}
+
+fn hard_light(b: f32, s: f32) -> f32 {
+    if (s <= 0.5) {
+        return b * 2.0 * s;
+    }
+    return screen(b, 2.0 * s - 1.0);
+}
+
+fn soft_light(b: f32, s: f32) -> f32 {
+    if (s <= 0.5) {
+        return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+    }
+    var d: f32;
+    if (b <= 0.25) {
+        d = ((16.0 * b - 12.0) * b + 4.0) * b;
+    } else {
+        d = sqrt(b);
+    }
+    return b + (2.0 * s - 1.0) * (d - b);
+}
+
+fn vivid_light(b: f32, s: f32) -> f32 {
+    if (s <= 0.5) {
+        return color_burn(b, 2.0 * s);
+    }
+    return color_dodge(b, 2.0 * (s - 0.5));
+}
+
+fn pin_light(b: f32, s: f32) -> f32 {
+    if (s <= 0.5) {
+        return min(b, 2.0 * s);
+    }
+    return max(b, 2.0 * s - 1.0);
+}
+
+fn hard_mix(b: f32, s: f32) -> f32 {
+    return select(0.0, 1.0, b + s >= 1.0 - EDGE);
+}
+
+fn divide(b: f32, s: f32) -> f32 {
+    if (s <= EDGE) {
+        return select(1.0, 0.0, b <= EDGE);
+    }
+    return min(b / s, 1.0);
+}
+
+fn lum(c: vec3<f32>) -> f32 {
+    return 0.3 * c.x + 0.59 * c.y + 0.11 * c.z;
+}
+
+fn clip_color(c: vec3<f32>) -> vec3<f32> {
+    let l = lum(c);
+    let n = min(min(c.x, c.y), c.z);
+    let x = max(max(c.x, c.y), c.z);
+    var out = c;
+    if (n < 0.0) {
+        out = vec3<f32>(l) + (out - vec3<f32>(l)) * l / (l - n);
+    }
+    if (x > 1.0) {
+        out = vec3<f32>(l) + (out - vec3<f32>(l)) * (1.0 - l) / (x - l);
+    }
+    return clamp(out, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn set_lum(c: vec3<f32>, l: f32) -> vec3<f32> {
+    let d = l - lum(c);
+    return clip_color(c + vec3<f32>(d));
+}
+
+fn sat(c: vec3<f32>) -> f32 {
+    return max(max(c.x, c.y), c.z) - min(min(c.x, c.y), c.z);
+}
+
+fn set_sat(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let hi = max(max(c.x, c.y), c.z);
+    let lo = min(min(c.x, c.y), c.z);
+    if (hi - lo <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    return (c - vec3<f32>(lo)) * s / (hi - lo);
+}
+
+// The mode numbers are `gpu::mode_code`'s.
+fn mix_mode(mode: u32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
+    switch mode {
+        case 1u: { return min(b, s); }
+        case 2u: { return b * s; }
+        case 3u: { return vec3<f32>(color_burn(b.x, s.x), color_burn(b.y, s.y), color_burn(b.z, s.z)); }
+        case 4u: { return max(b + s - vec3<f32>(1.0), vec3<f32>(0.0)); }
+        case 5u: { return max(b - s, vec3<f32>(0.0)); }
+        case 6u: { return select(b, s, lum(s) < lum(b)); }
+        case 7u: { return max(b, s); }
+        case 8u: { return vec3<f32>(screen(b.x, s.x), screen(b.y, s.y), screen(b.z, s.z)); }
+        case 9u, 10u: { return vec3<f32>(color_dodge(b.x, s.x), color_dodge(b.y, s.y), color_dodge(b.z, s.z)); }
+        case 11u, 12u: { return min(b + s, vec3<f32>(1.0)); }
+        case 13u: { return select(b, s, lum(s) > lum(b)); }
+        case 14u: { return vec3<f32>(hard_light(s.x, b.x), hard_light(s.y, b.y), hard_light(s.z, b.z)); }
+        case 15u: { return vec3<f32>(soft_light(b.x, s.x), soft_light(b.y, s.y), soft_light(b.z, s.z)); }
+        case 16u: { return vec3<f32>(hard_light(b.x, s.x), hard_light(b.y, s.y), hard_light(b.z, s.z)); }
+        case 17u: { return vec3<f32>(vivid_light(b.x, s.x), vivid_light(b.y, s.y), vivid_light(b.z, s.z)); }
+        case 18u: { return clamp(b + 2.0 * s - vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(1.0)); }
+        case 19u: { return vec3<f32>(pin_light(b.x, s.x), pin_light(b.y, s.y), pin_light(b.z, s.z)); }
+        case 20u: { return vec3<f32>(hard_mix(b.x, s.x), hard_mix(b.y, s.y), hard_mix(b.z, s.z)); }
+        case 21u: { return abs(b - s); }
+        case 22u: { return b + s - 2.0 * b * s; }
+        case 23u: { return vec3<f32>(divide(b.x, s.x), divide(b.y, s.y), divide(b.z, s.z)); }
+        case 24u: { return set_lum(set_sat(s, sat(b)), lum(b)); }
+        case 25u: { return set_lum(set_sat(b, sat(s)), lum(b)); }
+        case 26u: { return set_lum(s, lum(b)); }
+        case 27u: { return set_lum(b, lum(s)); }
+        default: { return s; }
+    }
+}
+
+fn glows(mode: u32) -> bool {
+    return mode == 10u || mode == 12u;
+}
+
+// `BlendMode::composite`: straight `source` over straight `backdrop`.
+fn blend(mode: u32, backdrop: vec4<f32>, source: vec4<f32>) -> vec4<f32> {
+    let alpha_b = backdrop.w;
+    let alpha_s = source.w;
+    if (alpha_s <= 0.0) {
+        return backdrop;
+    }
+    let alpha = alpha_s + alpha_b * (1.0 - alpha_s);
+    if (alpha <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    let back = backdrop.xyz;
+    let front = source.xyz;
+    if (glows(mode)) {
+        let lit = mix_mode(mode, back, front * alpha_s);
+        let premultiplied = alpha_s * (1.0 - alpha_b) * front + alpha_b * lit;
+        return vec4<f32>(clamp(premultiplied / alpha, vec3<f32>(0.0), vec3<f32>(1.0)), min(alpha, 1.0));
+    }
+    var mixed = front;
+    if (mode != 0u && alpha_b > 0.0) {
+        mixed = mix_mode(mode, back, front);
+    }
+    let shown = (1.0 - alpha_b) * front + alpha_b * mixed;
+    let premultiplied = alpha_s * shown + alpha_b * back * (1.0 - alpha_s);
+    return vec4<f32>(clamp(premultiplied / alpha, vec3<f32>(0.0), vec3<f32>(1.0)), min(alpha, 1.0));
+}
+
+// A byte as `Correction::apply` rounds it (half away from zero, which
+// WGSL's `round` is not).
+fn to_byte(v: f32) -> u32 {
+    return u32(floor(clamp(v, 0.0, 1.0) * 255.0 + 0.5));
+}
+
+// `Effects::apply` for the effects the GPU takes: the expression (color,
+// gray, two colors) and the layer color with its sub color.
+fn effect(c: vec4<f32>, e1: vec4<u32>, e2: vec4<u32>) -> vec4<f32> {
+    let bits = e1.w;
+    let luma = 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
+    var out = c;
+    let expression = (bits >> 2u) & 3u;
+    if (expression == 1u) {
+        out = vec4<f32>(luma, luma, luma, c.w);
+    } else if (expression == 2u) {
+        let white = luma >= bitcast<f32>(e2.w);
+        let ink = select(0.0, 1.0, white);
+        let kept = select((bits & 16u) != 0u, (bits & 32u) != 0u, white);
+        out = vec4<f32>(ink, ink, ink, select(0.0, c.w, kept));
+    }
+    if ((bits & 1u) != 0u) {
+        let color = bitcast<vec3<f32>>(e1.xyz);
+        if ((bits & 2u) != 0u) {
+            let sub = bitcast<vec3<f32>>(e2.xyz);
+            let light = clamp(0.2126 * out.x + 0.7152 * out.y + 0.0722 * out.z, 0.0, 1.0);
+            out = vec4<f32>(color + (sub - color) * light, out.w);
+        } else {
+            out = vec4<f32>(color, out.w);
+        }
+    }
+    return out;
+}
+
+fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
+    var color = vec4<f32>(0.0);
+    var base_alpha = 1.0;
+    // The folders composited on their own that are open: what was under
+    // each, and its clipping base.
+    var under: array<vec4<f32>, DEPTH>;
+    var bases: array<f32, DEPTH>;
+    var depth = 0u;
+    var i = first;
+    let end = first + count;
+    loop {
+        if (i >= end) {
+            break;
+        }
+        let head = word(i);
+        i = i + 1u;
+        let kind = head.x & 0xffu;
+        let mode = (head.x >> 8u) & 0xffu;
+        let flags = head.x >> 16u;
+        let opacity = bitcast<f32>(head.y);
+        if (kind == GROUP_BEGIN) {
+            under[depth] = color;
+            bases[depth] = base_alpha;
+            depth = depth + 1u;
+            color = vec4<f32>(0.0);
+            base_alpha = 1.0;
+            continue;
+        }
+        var source = vec4<f32>(0.0);
+        var lut = 0u;
+        if (kind == RASTER) {
+            source = paged_color(word(i), pixel);
+            i = i + 1u;
+        } else if (kind == FLAT) {
+            source = floats(word(i));
+            i = i + 1u;
+        } else if (kind == CORRECTION) {
+            lut = word(i).x;
+            i = i + 1u;
+        } else if (kind == GROUP_END) {
+            source = color;
+            depth = depth - 1u;
+            color = under[depth];
+            base_alpha = bases[depth];
+        }
+        var cover = 1.0;
+        if ((flags & MASK) != 0u) {
+            cover = paged_gray(word(i), pixel);
+            i = i + 1u;
+        }
+        var outer = 1.0;
+        for (var n = 0u; n < head.z; n = n + 1u) {
+            outer = outer * paged_gray(word(i), pixel);
+            i = i + 1u;
+        }
+        var tint = vec4<f32>(0.0);
+        if ((flags & TINT) != 0u) {
+            tint = floats(word(i));
+            i = i + 1u;
+        }
+        var e1 = vec4<u32>(0u);
+        var e2 = vec4<u32>(0u);
+        if ((flags & EFFECT) != 0u) {
+            e1 = word(i);
+            e2 = word(i + 1u);
+            i = i + 2u;
+        }
+        if (kind == CORRECTION) {
+            let strength = opacity * cover * outer;
+            if (color.w > 0.0 && strength > 0.0) {
+                let rgb = color.xyz;
+                let fixed_by = vec3<f32>(
+                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.x)), 0)),
+                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.y)), 1)),
+                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.z)), 2)),
+                );
+                let fixed = mix_mode(mode, rgb, fixed_by);
+                color = vec4<f32>(rgb + (fixed - rgb) * strength, color.w);
+            }
+            continue;
+        }
+        source.w = source.w * cover;
+        if (head.z > 0u) {
+            source.w = source.w * outer;
+        }
+        if ((flags & TINT) != 0u) {
+            source = vec4<f32>(source.xyz + (tint.xyz - source.xyz) * tint.w, source.w);
+        }
+        if ((flags & EFFECT) != 0u) {
+            source = effect(source, e1, e2);
+        }
+        source.w = source.w * opacity;
+        if ((flags & CLIP) != 0u) {
+            source.w = source.w * base_alpha;
+        } else {
+            base_alpha = source.w;
+        }
+        color = blend(mode, color, source);
+    }
+    return color;
+}

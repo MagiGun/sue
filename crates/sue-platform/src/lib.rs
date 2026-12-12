@@ -30,6 +30,9 @@ mod desktop;
 mod device;
 pub mod fs;
 mod gpu;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_bench;
+mod gpu_canvas;
 mod host;
 #[cfg(target_os = "windows")]
 mod ink_pen;
@@ -113,6 +116,7 @@ pub use device::{
 };
 pub use fs::{DirEntryInfo, hidden_by_os, list_dir, write_atomic, write_atomic_with};
 pub use gpu::{GpuContext, GpuPreference, WindowSurface, describe_adapter, device_kind};
+pub use gpu_canvas::{CanvasGpu, CanvasGpuError, GpuCanvas, PAGE, PRELUDE, Page, PageKind, Tile};
 pub use host::{
     HeadlessHost, PlatformError, PlatformHost, SafeAreaInsets, SurfaceDescriptor, SurfaceId,
     SurfaceInfo,

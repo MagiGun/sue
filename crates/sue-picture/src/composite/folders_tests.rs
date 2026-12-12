@@ -78,7 +78,10 @@ fn set(
     history.apply(arena, doc::set(id, key, value)).unwrap();
 }
 
+/// The picture as the CPU composites it, checked against the GPU's
+/// where there is one.
 fn shown(arena: &Arena, picture: EntityId, width: u32) -> Vec<[u8; 4]> {
+    super::gpu_tests::agrees(arena, picture, [0, 0, width, 1]);
     render(arena, picture, [0, 0, width, 1], RenderOptions::default())
         .as_chunks::<4>()
         .0
