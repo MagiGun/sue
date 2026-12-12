@@ -20,6 +20,10 @@ follow [Semantic Versioning](https://semver.org/).
   smooth, with tones, gradients, borders, materials and every
   correction layer. When the graphics driver resets, Sue draws again
   on its own.
+- While a drawing figure, a model or the 3D camera is dragged on a
+  canvas the graphics card shows, the 3D layer is drawn there at full
+  size and with the fine drawing's shading, so it keeps up with the pen
+  on big pictures and letting go hardly changes it.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.
