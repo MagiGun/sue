@@ -50,7 +50,7 @@ impl SuePaint {
         // Mode and Adjust line thickness when scaling: how the box works.
         let modes = [tr!("scale"), tr!("free-transform")];
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(tr!("mode")).color(theme.muted));
+            super::name_cell(ui, &tr!("mode"), theme);
             let strip = segmented(
                 "sue-paint-lines-mode",
                 &modes,
@@ -87,15 +87,15 @@ impl SuePaint {
         let Some(first) = shown.first() else {
             ui.label(
                 egui::RichText::new(tr!("pick-lines-hint"))
-                    .size(theme.small_size)
-                    .color(theme.muted),
+                    .font(theme.text_font(sue_wm::ui::TextRole::Caption))
+                    .color(theme.text_muted()),
             );
             return true;
         };
         ui.label(
             egui::RichText::new(tr!("lines-picked", count = shown.len()))
-                .size(theme.small_size)
-                .color(theme.muted),
+                .font(theme.text_font(sue_wm::ui::TextRole::Caption))
+                .color(theme.text_muted()),
         );
         let mut change: Option<LineChange> = None;
         // Main and sub color: a swatch with the wheel, and the hex code.
@@ -321,10 +321,6 @@ fn label_width(ui: &Ui, names: &[String], theme: &Theme) -> f32 {
 
 /// A row's label, muted, then room up to `width`, so the row's
 /// controls start where the other rows' do.
-fn row_label(ui: &mut Ui, text: &str, width: f32, theme: &Theme) {
-    let label = ui.label(egui::RichText::new(text).color(theme.muted));
-    let rest = width - label.rect.width();
-    if rest > 0.0 {
-        ui.add_space(rest);
-    }
+fn row_label(ui: &mut Ui, text: &str, _width: f32, theme: &Theme) {
+    super::name_cell(ui, text, theme);
 }

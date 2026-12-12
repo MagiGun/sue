@@ -161,7 +161,7 @@ fn color_pick_row(ui: &mut Ui, rows: &mut Rows<'_>, id: &str, label: &str, pick:
             Category::Ink,
             |ui, theme, enabled| {
                 ui.horizontal(|ui| {
-                    super::name_cell(ui, &tr!("own-color"), super::name_width(theme), theme);
+                    super::name_cell(ui, &tr!("own-color"), theme);
                     ui.add_enabled_ui(enabled, |ui| {
                         ui.color_edit_button_srgb(&mut rgb)
                             .on_hover_text(tr!("own-color"));

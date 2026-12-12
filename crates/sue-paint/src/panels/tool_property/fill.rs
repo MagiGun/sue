@@ -221,7 +221,7 @@ pub(super) fn exclude_row(
     ];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
-        super::name_cell(ui, &tr!("exclude"), super::name_width(theme), theme);
+        super::name_cell(ui, &tr!("exclude"), theme);
         for (salt, icon, name, on) in toggles {
             if salt == "editing" && !offers_editing {
                 continue;

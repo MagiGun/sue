@@ -129,9 +129,9 @@ fn tabs(tabs: &[Palette], weight: f32) -> Group<Palette> {
 pub(crate) fn classic_layout() -> Dock {
     let mut dock = Dock::empty();
     dock.top = vec![Group::one(Palette::CommandBar, 1.0)];
-    dock.top_height = 38.0;
+    dock.top_height = sue_wm::ui::COMMAND_BAR_HEIGHT;
     dock.left = vec![
-        Column::of(&[(Palette::Tools, 1.0)], 46.0),
+        Column::of(&[(Palette::Tools, 1.0)], sue_wm::ui::TOOL_COLUMN_WIDTH),
         Column {
             groups: vec![
                 // Sub Tool tall enough for five sub tools with their
@@ -411,7 +411,7 @@ impl DockPanel for Palette {
 
     fn fixed_width(self) -> Option<f32> {
         match self {
-            Self::Tools => Some(46.0),
+            Self::Tools => Some(sue_wm::ui::TOOL_COLUMN_WIDTH),
             Self::BrushSize => Some(86.0),
             _ => None,
         }
@@ -425,7 +425,7 @@ impl DockPanel for Palette {
 
     fn min_width(self) -> f32 {
         match self {
-            Self::Tools => 38.0,
+            Self::Tools => sue_wm::ui::TOOL_COLUMN_WIDTH,
             Self::CommandBar => 46.0,
             Self::BrushSize => 56.0,
             _ => 170.0,
@@ -434,7 +434,7 @@ impl DockPanel for Palette {
 
     fn min_height(self) -> f32 {
         match self {
-            Self::CommandBar => 34.0,
+            Self::CommandBar => sue_wm::ui::COMMAND_BAR_HEIGHT,
             Self::Tools | Self::BrushSize => 120.0,
             Self::Color => 150.0,
             // Its blend mode, opacity and tools, and three layers: in a
@@ -701,7 +701,8 @@ impl SuePaint {
         ui.painter().rect_filled(rect, 0.0, theme.panel);
         let flag = Id::unique(crate::panels::HEADED);
         ui.ctx().data_mut(|data| data.insert_temp(flag, headed));
-        match palette {
+        // Palettes are Compact: 24 high rows and controls, 4 apart.
+        sue_wm::ui::Density::Compact.scope(ui, |ui| match palette {
             Palette::CommandBar => self.command_bar(ui, rect, cx, theme),
             Palette::QuickAccess => self.quick_access_panel(ui, rect, cx, theme),
             Palette::Tools => self.tool_strip(ui, rect, cx, theme),
@@ -713,7 +714,7 @@ impl SuePaint {
             Palette::Layer => self.layer_panel(ui, rect, cx, theme),
             Palette::Timeline => self.timeline_panel(ui, rect, cx, theme),
             other => self.single_palette(ui, other, rect, cx, theme),
-        }
+        });
         ui.ctx().data_mut(|data| data.remove::<bool>(flag));
     }
 

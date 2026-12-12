@@ -2,7 +2,7 @@
 
 use egui::Ui;
 use sue_wm::Theme;
-use sue_wm::ui::TextRole;
+use sue_wm::ui::{Space, TextRole};
 
 use super::{Category, Rows};
 use crate::lettering::Typing;
@@ -100,7 +100,7 @@ fn style_row(ui: &mut Ui, bits: &mut u8, theme: &Theme, enabled: bool) {
     use crate::tools::{STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE};
     use sue_wm::icons::Icon;
     ui.horizontal(|ui| {
-        super::name_cell(ui, &tr!("text-style"), super::name_width(theme), theme);
+        super::name_cell(ui, &tr!("text-style"), theme);
         let side = sue_wm::ui::Density::of(ui).icon_button();
         for (bit, icon, name) in [
             (STYLE_BOLD, Icon::Bold, tr!("bold")),
@@ -122,33 +122,65 @@ fn style_row(ui: &mut Ui, bits: &mut u8, theme: &Theme, enabled: bool) {
     });
 }
 
-/// The font: Sue's own, or any installed family from Sue's font list.
+/// The font: Sue's own, or any installed family from Sue's font list,
+/// in a popover under the box.
 fn font_row(ui: &mut Ui, sub: &mut SubTool, theme: &Theme) {
-    ui.horizontal(|ui| {
-        ui.label(super::small_text(theme)(&tr!("font")));
-        let shown = if sub.font.is_empty() {
-            tr!("default-font-ubuntu-light")
-        } else {
-            sub.font.clone()
-        };
-        egui::ComboBox::from_id_salt("sue-paint-text-tool-font")
-            .selected_text(shown)
-            .width(ui.available_width())
-            .height(theme.text_size(TextRole::Body) * 24.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut sub.font,
-                    String::new(),
-                    tr!("default-font-ubuntu-light"),
-                );
-                let selected = sub.font.clone();
-                if let Some(family) = sue_wm::fonts::list_ui(ui, &selected, "") {
-                    sub.font = family;
-                }
-            })
-            .response
-            .on_hover_text(tr!("font"));
-    });
+    let label = tr!("font");
+    let row = super::grid_row(ui, theme, &label);
+    let shown = if sub.font.is_empty() {
+        tr!("default-font-inter")
+    } else {
+        sub.font.clone()
+    };
+    let open_id = egui::Id::unique("sue-paint-text-tool-font-open");
+    let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+    let field = row.field();
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
+            sue_wm::ui::picker_box(
+                ui,
+                "sue-paint-text-tool-font",
+                &shown,
+                &label,
+                open,
+                field.width(),
+                theme,
+            )
+        })
+        .inner;
+    if response.clicked() {
+        open = !open;
+    }
+    sue_wm::ui::popover(
+        ui.ctx(),
+        egui::Id::unique("sue-paint-text-tool-font-list"),
+        field,
+        &mut open,
+        theme,
+        |ui| {
+            ui.set_width(field.width().max(theme.space(Space::P48) * 4.0));
+            egui::ScrollArea::vertical()
+                .max_height(theme.line_height(TextRole::Body) * 16.0)
+                .show(ui, |ui| {
+                    if sue_wm::ui::list_row(
+                        "sue-paint-text-font-default",
+                        &tr!("default-font-inter"),
+                    )
+                    .selected(sub.font.is_empty())
+                    .show(ui, theme)
+                    .response
+                    .clicked()
+                    {
+                        sub.font = String::new();
+                    }
+                    let selected = sub.font.clone();
+                    if let Some(family) = sue_wm::fonts::list_ui(ui, &selected, "") {
+                        sub.font = family;
+                    }
+                });
+        },
+    );
+    ui.data_mut(|data| data.insert_temp(open_id, open));
 }
 
 /// The reading of the words picked, and the buttons that set and remove

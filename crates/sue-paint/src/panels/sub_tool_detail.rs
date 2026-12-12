@@ -177,9 +177,10 @@ impl SuePaint {
         let mut inner = child(ui, body.shrink(pad), "sub-tool-detail");
         // The sub tool's name, and a sample stroke for the painting tools.
         let name = crate::localize(&self.toolbox.current().name);
+        inner.spacing_mut().item_spacing.y = pad;
         inner.label(
             RichText::new(&name)
-                .size(theme.text_size(TextRole::Title))
+                .font(theme.text_font(TextRole::BodyStrong))
                 .color(theme.text),
         );
         if tool.paints() {
@@ -196,7 +197,7 @@ impl SuePaint {
         if found.is_empty() {
             inner.label(
                 RichText::new(tr!("sub-tool-has-no-settings"))
-                    .size(theme.text_size(TextRole::Caption))
+                    .font(theme.text_font(TextRole::Caption))
                     .color(theme.text_muted()),
             );
             return;
@@ -247,7 +248,7 @@ impl SuePaint {
         let command = egui::ScrollArea::vertical()
             .id_salt("sue-paint-detail-rows")
             .show(&mut rows_ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
+                ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
                 let mut rows = Rows::detail(chosen, &mut hidden, enabled, theme);
                 let command = self.sub_tool_rows(ui, &mut rows, tool, theme);
                 ui.add_space(pad);
@@ -260,7 +261,7 @@ impl SuePaint {
                         ui.set_width(ui.available_width());
                         ui.label(
                             RichText::new(chosen.help())
-                                .size(theme.text_size(TextRole::Caption))
+                                .font(theme.text_font(TextRole::Caption))
                                 .color(theme.text_muted()),
                         );
                     });

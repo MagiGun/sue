@@ -207,50 +207,6 @@ fn header_tearing(
     )
 }
 
-/// Buttons laid out left to right in `area`, wrapping to the next line
-/// when one would pass the right edge and stopping when no line is left:
-/// how the command bar and the tool palette fill whatever shape people
-/// give them.
-pub(crate) struct Flow {
-    area: Rect,
-    left: f32,
-    right: f32,
-    line: f32,
-    x: f32,
-    pub y: f32,
-}
-
-impl Flow {
-    /// Lines `line` tall in `area`, starting `inset` in from its left and
-    /// keeping `reserve` clear at its right (a menu button).
-    pub(crate) fn new(area: Rect, inset: f32, reserve: f32, line: f32) -> Self {
-        let left = area.left() + inset;
-        Self {
-            area,
-            left,
-            right: (area.right() - reserve).max(left + line),
-            line,
-            x: left,
-            y: area.top(),
-        }
-    }
-
-    /// The rect of the next button of `size`, `advance` wide in the line,
-    /// or `None` when it has no room.
-    pub(crate) fn next(&mut self, size: egui::Vec2, advance: f32) -> Option<Rect> {
-        if self.x + size.x > self.right && self.x > self.left {
-            self.x = self.left;
-            self.y += self.line;
-        }
-        if self.y + size.y > self.area.bottom() + 0.5 {
-            return None;
-        }
-        let rect = Rect::from_min_size(pos2(self.x, self.y), size);
-        self.x += advance;
-        Some(rect)
-    }
-}
-
 /// A tall slider down `lane` below its `label` space, as Clip Studio
 /// Paint's Tool Sliders draw them, the top being 1. The size slider is a
 /// thin dark line, lit from the bottom up to its knob; `fading` (opacity)
@@ -350,16 +306,17 @@ impl SuePaint {
             0,
             theme,
         );
+        let pad = theme.space(sue_wm::ui::Space::P8);
         match palette {
             Palette::Material => self.material_panel(ui, body, cx, theme),
             Palette::LayerProperty => {
                 let current = self.layer_info(&cx.world.arena);
-                let mut inner = child(ui, body.shrink(8.0), "layer-property-palette");
+                let mut inner = child(ui, body.shrink(pad), "layer-property-palette");
                 self.layer_property(&mut inner, current.as_ref(), cx, theme);
             }
             Palette::History => self.history_tab(ui, body, cx, theme),
             Palette::Cels => self.cels_tab(ui, body, cx, theme),
-            Palette::SubView => self.sub_view(ui, body.shrink(6.0), cx, theme),
+            Palette::SubView => self.sub_view(ui, body.shrink(pad), cx, theme),
             Palette::AutoAction => self.auto_tab(ui, body, cx, theme),
             Palette::ItemBank => self.item_bank_tab(ui, body, cx, theme),
             Palette::Info => self.info_tab(ui, body, cx, theme),
@@ -370,14 +327,14 @@ impl SuePaint {
                 self.tool_panel_body(ui, body, cx, theme);
                 self.tool_tab = was;
             }
-            Palette::BrushGrid => self.brush_size_grid(ui, body.shrink2(vec2(6.0, 6.0)), theme),
+            Palette::BrushGrid => self.brush_size_grid(ui, body.shrink(pad), theme),
             Palette::SubToolDetail => self.sub_tool_detail(ui, body, cx, theme),
             Palette::ColorSlider => {
-                let mut inner = child(ui, body.shrink(8.0), "color-slider-palette");
+                let mut inner = child(ui, body.shrink(pad), "color-slider-palette");
                 self.color_sliders(&mut inner, theme);
             }
-            Palette::Intermediate => self.intermediate_colors(ui, body.shrink(8.0), theme),
-            Palette::Approximate => self.approximate_colors(ui, body.shrink(8.0), theme),
+            Palette::Intermediate => self.intermediate_colors(ui, body.shrink(pad), theme),
+            Palette::Approximate => self.approximate_colors(ui, body.shrink(pad), theme),
             Palette::ColorHistory => {
                 let was = self.set_tab;
                 self.set_tab = 1;

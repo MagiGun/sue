@@ -4,7 +4,7 @@
 
 use egui::Ui;
 
-use super::{Category, Rows, fill, name_cell, name_width};
+use super::{Category, Rows, fill, name_cell};
 use crate::tools::{
     OPERATION_EDIT_TIMELINE, OPERATION_LIGHT_TABLE, PICKS_3D, PICKS_CAMERA, PICKS_COMIC,
     PICKS_RASTER, PICKS_VECTOR, SubTool,
@@ -118,7 +118,7 @@ fn object_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         Category::Operation,
         |ui, theme, enabled| {
             ui.horizontal_top(|ui| {
-                name_cell(ui, &tr!("tp-selectable"), name_width(theme), theme);
+                name_cell(ui, &tr!("tp-selectable"), theme);
                 ui.vertical(|ui| {
                     for (bit, name) in [
                         (PICKS_VECTOR, tr!("tp-picks-vector")),

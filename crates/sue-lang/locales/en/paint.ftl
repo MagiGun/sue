@@ -288,6 +288,7 @@ keep-the-shape = Keep the shape
 type-here = Type here
 font = Font:
 default-font-ubuntu-light = Default (Ubuntu Light)
+default-font-inter = Default (Inter)
 color = Color:
 centered = Centered
 vertical-columns-right-to-left = Vertical (columns, right to left)

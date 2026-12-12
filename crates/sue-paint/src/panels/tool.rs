@@ -15,7 +15,6 @@ use sue_wm::ui::{Density, Radius, Space};
 use sue_wm::{AppletContext, Theme};
 
 use crate::color;
-use crate::panels::Flow;
 use crate::panels::tool_property::is_liquify_mode;
 use crate::studio::SuePaint;
 use crate::tools::layout::ToolLayout;
@@ -155,8 +154,11 @@ fn landing(buttons: &[(usize, Rect)], pointer: Pos2, horizontal: bool) -> Option
 impl SuePaint {
     /// Clip Studio Paint's tool palette: a button for each entry of the
     /// toolbox in its order (lit while it is out; a click takes it out),
-    /// then the main and sub colors as overlapping circles with their
-    /// swap, and the transparent color.
+    /// then the main, sub and transparent color chips. The buttons flow
+    /// as a wrapped grid into whatever shape the palette has: one column
+    /// at [`TOOL_COLUMN_WIDTH`](sue_wm::ui::TOOL_COLUMN_WIDTH), two a
+    /// button wider, a row when it lies sideways. Buttons that find no
+    /// room go behind a "more" button at the flow's end.
     pub(crate) fn tool_strip(
         &mut self,
         ui: &mut Ui,
@@ -164,82 +166,16 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        ui.painter()
-            .rect_filled(strip, egui::CornerRadius::ZERO, theme.panel);
-        ui.painter()
-            .vline(strip.right(), strip.y_range(), theme.hairline());
+        ui.painter().rect_filled(strip, 0.0, theme.panel);
         let count = self.toolbox.slots().len();
         let current = self.toolbox.current_slot();
-        // Where each button goes: in a line along a row (the top or the
-        // bottom), in one column, or in several once people widen the
-        // palette's column, as Clip Studio Paint's tool palette does.
-        let horizontal = strip.width() > strip.height() * 1.3;
         let show_colors = cx
             .rice()
             .get_bool(crate::panels::TOOL_COLOR_ICON)
             .unwrap_or(true);
-        let colors = show_colors
-            && if horizontal {
-                strip.width() >= theme.space(Space::P48) * 5.5
-                    && strip.height() >= theme.space(Space::P32) * 2.0
-            } else {
-                strip.height() >= theme.space(Space::P48) * 5.0
-            };
-        let cell = Density::Compact.icon_button() + theme.space(Space::P2) * 3.0;
-        let gap = theme.space(Space::P2);
-        let mut places: Vec<(usize, Rect)> = Vec::with_capacity(count);
-        if horizontal {
-            let reserve = if colors {
-                theme.space(Space::P48) * 1.5
-            } else {
-                theme.space(Space::P24)
-            };
-            let mut flow = Flow::new(
-                strip.shrink2(egui::Vec2::Y * theme.space(Space::P4)),
-                theme.space(Space::P16),
-                reserve,
-                cell + gap,
-            );
-            for index in 0..count {
-                if let Some(rect) = flow.next(vec2(cell, cell), cell + gap) {
-                    places.push((index, rect));
-                }
-            }
-        } else {
-            let colors_room = if colors {
-                theme.space(Space::P48) * 2.4
-            } else {
-                theme.space(Space::P8)
-            };
-            let top = strip.top() + theme.space(Space::P8);
-            let bottom = strip.bottom() - colors_room;
-            let columns = ((strip.width() - theme.space(Space::P8)) / (cell + gap))
-                .floor()
-                .max(1.0) as usize;
-            // One column shrinks its buttons a little before any is cut
-            // off; several keep them square.
-            let step = if columns == 1 {
-                ((bottom - top) / count.max(1) as f32).clamp(cell * 0.7, cell + gap)
-            } else {
-                cell + gap
-            };
-            let width = cell.min(strip.width() - theme.space(Space::P4));
-            let left = strip.center().x - (columns as f32 * (width + gap) - gap) / 2.0;
-            for index in 0..count {
-                let (row, column) = (index / columns, index % columns);
-                let y = top + row as f32 * step;
-                if y + step - gap > bottom {
-                    break;
-                }
-                places.push((
-                    index,
-                    Rect::from_min_size(
-                        pos2(left + column as f32 * (width + gap), y),
-                        vec2(width, step - gap),
-                    ),
-                ));
-            }
-        }
+        let grid = ToolGrid::new(strip, count, show_colors);
+        let horizontal = grid.columns > 1;
+        let places: Vec<(usize, Rect)> = grid.buttons.clone();
         let dragging = egui::DragAndDrop::payload::<ToolDrag>(ui.ctx()).map(|drag| *drag);
         for (index, rect) in &places {
             let slot = &self.toolbox.slots()[*index];
@@ -251,11 +187,15 @@ impl SuePaint {
                 Id::unique(("sue-paint-tool-drag", *index)),
                 Sense::drag(),
             );
-            let response =
-                sue_wm::ui::icon_button(("sue-paint-tool", *index), slot_wm_icon(slot), &tip)
-                    .selected(*index == current)
-                    .quiet()
-                    .show_at(ui, *rect, theme);
+            let response = tool_button(
+                ui,
+                ("sue-paint-tool", *index),
+                *rect,
+                slot_wm_icon(slot),
+                *index == current,
+                theme,
+            );
+            let response = response.on_hover_text(&tip);
             if response.clicked() {
                 self.toolbox.pick_slot(*index);
             }
@@ -263,8 +203,36 @@ impl SuePaint {
                 egui::DragAndDrop::set_payload(ui.ctx(), ToolDrag::Slot(*index));
             }
         }
+        if let Some(more) = grid.more {
+            self.more_tools(ui, more, places.len(), theme);
+        }
+        // The mouse wheel over the palette steps through the tools.
+        if ui.rect_contains_pointer(strip) && dragging.is_none() {
+            let delta = ui.input(|input| input.smooth_scroll_delta);
+            let along = if delta.y.abs() >= delta.x.abs() {
+                delta.y
+            } else {
+                delta.x
+            };
+            let step = ui.data_mut(|data| {
+                let kept = data.get_temp_mut_or_default::<f32>(Id::unique("sue-paint-tool-wheel"));
+                *kept += along;
+                let notch = theme.space(Space::P24);
+                if kept.abs() >= notch {
+                    let step = -kept.signum();
+                    *kept = 0.0;
+                    step
+                } else {
+                    0.0
+                }
+            });
+            if step != 0.0 {
+                self.step_tool(step > 0.0);
+            }
+        }
         // A drag over the palette: where it would land, and the landing.
         let pointer = ui.ctx().pointer_latest_pos();
+        let gap = theme.space(Space::P2);
         if let (Some(drag), Some(pointer)) = (dragging, pointer)
             && strip.contains(pointer)
             && let Some((at, onto)) = landing(&places, pointer, horizontal)
@@ -278,29 +246,23 @@ impl SuePaint {
                         *rect,
                         theme.radius(Radius::Md),
                         mark,
-                        StrokeKind::Outside,
+                        StrokeKind::Inside,
                     );
                 }
             } else {
                 let edge = places
                     .iter()
                     .find(|(index, _)| *index == at)
-                    .map(|(_, rect)| if horizontal { rect.left() } else { rect.top() })
-                    .or_else(|| {
-                        places.last().map(|(_, rect)| {
-                            if horizontal {
-                                rect.right()
-                            } else {
-                                rect.bottom()
-                            }
-                        })
-                    });
-                if let Some(edge) = edge {
+                    .map(|(_, rect)| (*rect, false))
+                    .or_else(|| places.last().map(|(_, rect)| (*rect, true)));
+                if let Some((rect, after)) = edge {
                     let painter = ui.painter();
                     if horizontal {
-                        painter.vline(edge - gap / 2.0, strip.shrink(gap * 2.0).y_range(), mark);
+                        let x = if after { rect.right() } else { rect.left() };
+                        painter.vline(x, rect.y_range(), mark);
                     } else {
-                        painter.hline(strip.shrink(gap * 2.0).x_range(), edge - gap / 2.0, mark);
+                        let y = if after { rect.bottom() } else { rect.top() };
+                        painter.hline(rect.x_range(), y, mark);
                     }
                 }
             }
@@ -323,29 +285,78 @@ impl SuePaint {
                 }
             }
         }
+        let _ = gap;
         // What is being dragged follows the pointer.
         if let (Some(drag), Some(pointer)) = (dragging, pointer) {
             self.drag_ghost(ui, drag, pointer, theme);
         }
-        if colors && horizontal {
-            self.color_circles(
-                ui,
-                pos2(
-                    strip.right() - theme.space(Space::P48) * 1.25,
-                    strip.center().y - theme.space(Space::P12),
-                ),
-                theme,
-            );
-        } else if colors {
-            self.color_circles(
-                ui,
-                pos2(
-                    strip.center().x - theme.space(Space::P8),
-                    strip.bottom() - theme.space(Space::P48) * 1.7,
-                ),
-                theme,
-            );
+        if let Some(chips) = grid.chips {
+            self.color_chips(ui, chips, theme);
         }
+    }
+
+    /// The "more" button at the end of a Tool palette too small for all
+    /// its buttons: the tools from `first` on, in a popover.
+    fn more_tools(&mut self, ui: &mut Ui, rect: Rect, first: usize, theme: &Theme) {
+        let response = tool_button(
+            ui,
+            "sue-paint-tool-more",
+            rect,
+            WmIcon::More,
+            self.toolbox.current_slot() >= first,
+            theme,
+        )
+        .on_hover_text(tr!("more-tools"));
+        let open_id = Id::unique("sue-paint-tool-more-open");
+        let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
+        if response.clicked() {
+            open = !open;
+        }
+        let count = self.toolbox.slots().len();
+        let mut picked = None;
+        sue_wm::ui::popover(
+            ui.ctx(),
+            Id::unique("sue-paint-tool-more-list"),
+            rect,
+            &mut open,
+            theme,
+            |ui| {
+                let side = sue_wm::ui::TOOL_BUTTON;
+                let columns = 4.min(count - first).max(1);
+                let rows = (count - first).div_ceil(columns);
+                let (area, _) = ui.allocate_exact_size(
+                    vec2(columns as f32 * side, rows as f32 * side),
+                    Sense::hover(),
+                );
+                for index in first..count {
+                    let at = index - first;
+                    let cell = Rect::from_min_size(
+                        area.min + vec2((at % columns) as f32 * side, (at / columns) as f32 * side),
+                        egui::Vec2::splat(side),
+                    );
+                    let slot = &self.toolbox.slots()[index];
+                    let tip = slot_tip(slot);
+                    if tool_button(
+                        ui,
+                        ("sue-paint-tool-more", index),
+                        cell,
+                        slot_wm_icon(slot),
+                        index == self.toolbox.current_slot(),
+                        theme,
+                    )
+                    .on_hover_text(tip)
+                    .clicked()
+                    {
+                        picked = Some(index);
+                    }
+                }
+            },
+        );
+        if let Some(index) = picked {
+            self.toolbox.pick_slot(index);
+            open = false;
+        }
+        ui.data_mut(|data| data.insert_temp(open_id, open));
     }
 
     /// What a drag between the tool palettes carries, drawn at the pointer
@@ -446,77 +457,89 @@ impl SuePaint {
         self.tool_palettes.kept = Some(now);
     }
 
-    /// The main and sub colors as Clip Studio Paint shows them, in the tool
-    /// strip and under the color wheel alike: overlapping circles with the
-    /// main one at `main_at` and the sub behind it, the swap arrow, and the
-    /// transparent color as a checkered pill below. A click picks which
-    /// one brushes use.
-    pub(super) fn color_circles(&mut self, ui: &mut Ui, main_at: Pos2, theme: &Theme) {
-        let radius = theme.space(Space::P12);
-        let diameter = theme.space(Space::P24);
-        let sub_at = main_at + egui::Vec2::splat(radius);
-        let disc = |ui: &mut Ui, at: Pos2, rgb: [u8; 3], chosen: bool, tip: &str| {
-            let rect = Rect::from_center_size(at, egui::Vec2::splat(diameter));
+    /// The color chips in `rect` ([`TOOL_BUTTON`](sue_wm::ui::TOOL_BUTTON)
+    /// square): the main color's square at the top left over the sub
+    /// color's at the bottom right, the swap in the top right corner and
+    /// the transparent color's checker in the bottom left. A click picks
+    /// which one brushes use, a double click opens Color Settings on it.
+    pub(super) fn color_chips(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
+        let rect = sue_wm::ui::snap_rect(rect);
+        let side = theme.space(Space::P16) + theme.space(Space::P4);
+        let corner = rect.width() - side;
+        let edge = |chosen: bool| {
+            if chosen {
+                theme.selected_stroke()
+            } else {
+                Stroke::new(sue_wm::ui::hairline_width(), theme.border)
+            }
+        };
+        let main_rect = Rect::from_min_size(rect.min, egui::Vec2::splat(side));
+        let sub_rect = Rect::from_min_size(
+            rect.min + egui::Vec2::splat(corner),
+            egui::Vec2::splat(side),
+        );
+        let chip = |ui: &mut Ui, at: Rect, rgb: [u8; 3], chosen: bool, tip: &str| {
             let response = ui.interact(
-                rect,
+                at,
                 Id::unique((
-                    "sue-paint-color-circle",
+                    "sue-paint-color-chip",
                     tip,
-                    main_at.x as i32,
-                    main_at.y as i32,
+                    rect.min.x as i32,
+                    rect.min.y as i32,
                 )),
                 Sense::click(),
             );
             let [r, g, b] = rgb;
-            ui.painter()
-                .circle_filled(at, radius, Color32::from_rgb(r, g, b));
-            ui.painter().circle_stroke(
+            ui.painter().rect(
                 at,
-                radius,
-                if chosen {
-                    theme.selected_stroke()
-                } else {
-                    Stroke::new(theme.hairline().width, theme.border)
-                },
+                theme.radius(Radius::Xs),
+                Color32::from_rgb(r, g, b),
+                edge(chosen),
+                StrokeKind::Inside,
             );
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, tip)
             });
-            sue_wm::ui::focus_ring(ui, &response, radius, theme);
-            response.on_hover_text(tip).clicked()
+            sue_wm::ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
+            response.on_hover_text(tip)
         };
-        if disc(
+        let sub = chip(
             ui,
-            sub_at,
+            sub_rect,
             self.sub,
             self.sub_active && !self.transparent,
             &tr!("sub-color"),
-        ) {
+        );
+        let main = chip(
+            ui,
+            main_rect,
+            self.main,
+            !self.sub_active && !self.transparent,
+            &tr!("main-color"),
+        );
+        if sub.clicked() {
             self.sub_active = true;
             self.transparent = false;
             self.hex = color::hex(self.sub);
         }
-        if disc(
-            ui,
-            main_at,
-            self.main,
-            !self.sub_active && !self.transparent,
-            &tr!("main-color"),
-        ) {
+        if main.clicked() {
             self.sub_active = false;
             self.transparent = false;
             self.hex = color::hex(self.main);
         }
-        let swap_side = theme.space(Space::P12) + theme.space(Space::P2);
+        if main.double_clicked() || sub.double_clicked() {
+            self.open_color_settings(if sub.double_clicked() {
+                crate::dialogs::ColorTarget::Sub
+            } else {
+                crate::dialogs::ColorTarget::Main
+            });
+        }
         let swap = Rect::from_min_size(
-            pos2(
-                main_at.x + radius + theme.space(Space::P2) / 2.0,
-                main_at.y - radius - swap_side * 0.85,
-            ),
-            egui::Vec2::splat(swap_side),
+            pos2(rect.left() + side, rect.top()),
+            egui::Vec2::splat(corner),
         );
         if sue_wm::ui::icon_button(
-            ("sue-paint-color-swap", main_at.x as i32, main_at.y as i32),
+            ("sue-paint-color-swap", rect.min.x as i32, rect.min.y as i32),
             WmIcon::ColorSwap,
             &tr!("swap-main-and-sub-color-values"),
         )
@@ -528,19 +551,18 @@ impl SuePaint {
             self.hex = color::hex(self.drawing_color());
         }
         // The transparent color: a checker; brushes erase with it on.
-        // Under the circles, as wide as both together: its left edge a
-        // little in from the main circle's, its top below the sub circle.
-        const PILL_INSET: f32 = 0.85;
-        const PILL_DROP: f32 = 3.2;
-        const PILL_WIDTH: f32 = 2.7;
         let clear = Rect::from_min_size(
-            main_at + vec2(-radius * PILL_INSET, radius * PILL_DROP),
-            vec2(radius * PILL_WIDTH, swap_side),
+            pos2(rect.left(), rect.top() + side),
+            egui::Vec2::splat(corner),
         );
         let response = ui
             .interact(
                 clear,
-                Id::unique(("sue-paint-transparent", main_at.x as i32, main_at.y as i32)),
+                Id::unique((
+                    "sue-paint-transparent",
+                    rect.min.x as i32,
+                    rect.min.y as i32,
+                )),
                 Sense::click(),
             )
             .on_hover_text(tr!("transparent-color"));
@@ -553,23 +575,170 @@ impl SuePaint {
                 tr!("transparent-color"),
             )
         });
-        let round = clear.height() / 2.0;
-        sue_wm::checker_fill(ui.painter(), clear, round, theme.space(Space::P2) * 1.75);
-        ui.painter().rect_stroke(
-            clear,
-            round,
-            if self.transparent {
-                theme.selected_stroke()
-            } else {
-                Stroke::new(theme.hairline().width, theme.border)
-            },
-            StrokeKind::Outside,
-        );
+        let round = theme.radius(Radius::Xs);
+        sue_wm::checker_fill(ui.painter(), clear, round, theme.space(Space::P2) * 1.5);
+        ui.painter()
+            .rect_stroke(clear, round, edge(self.transparent), StrokeKind::Inside);
         sue_wm::ui::focus_ring(ui, &response, round, theme);
         if response.clicked() {
             self.transparent = !self.transparent;
         }
-        self.color_circles_double_click(ui, main_at);
+    }
+}
+
+/// The tool after (`forward`) or before tool `current` of `count` in
+/// the Tool palette's order, wrapping round at the ends.
+pub(crate) fn stepped_slot(current: usize, count: usize, forward: bool) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let current = current.min(count - 1);
+    if forward {
+        (current + 1) % count
+    } else {
+        (current + count - 1) % count
+    }
+}
+
+impl SuePaint {
+    /// Takes out the next tool of the Tool palette (`forward`) or the
+    /// one before it, wrapping round.
+    pub(crate) fn step_tool(&mut self, forward: bool) {
+        let count = self.toolbox.slots().len();
+        let next = stepped_slot(self.toolbox.current_slot(), count, forward);
+        self.toolbox.pick_slot(next);
+    }
+}
+
+/// A tool button: [`TOOL_BUTTON`](sue_wm::ui::TOOL_BUTTON) square with a
+/// [`TOOL_ICON`](sue_wm::ui::TOOL_ICON) icon, the chosen one in the
+/// `active` fill.
+fn tool_button(
+    ui: &Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    rect: Rect,
+    icon: WmIcon,
+    chosen: bool,
+    theme: &Theme,
+) -> egui::Response {
+    let rect = sue_wm::ui::snap_rect(rect);
+    let response = ui.interact(rect, Id::unique(salt), Sense::click());
+    let fill = if chosen {
+        theme.fill_selected()
+    } else if response.hovered() {
+        theme.fill_hover()
+    } else {
+        Color32::TRANSPARENT
+    };
+    let radius = theme.radius(Radius::Md);
+    ui.painter().rect_filled(rect, radius, fill);
+    let side = sue_wm::ui::TOOL_ICON;
+    let ink = if chosen || response.hovered() {
+        theme.text
+    } else {
+        theme.text_muted()
+    };
+    sue_wm::icons::paint(
+        ui.painter(),
+        sue_wm::ui::snap_rect(Rect::from_center_size(
+            rect.center(),
+            egui::Vec2::splat(side),
+        )),
+        icon,
+        ink,
+    );
+    sue_wm::ui::focus_ring(ui, &response, radius, theme);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, ""));
+    response
+}
+
+/// Where the Tool palette's buttons, its "more" button and its color
+/// chips go in a palette of some shape: a grid of
+/// [`TOOL_BUTTON`](sue_wm::ui::TOOL_BUTTON) cells, as many columns as fit
+/// with [`Space::P4`] around, filled row by row; the chips follow the last
+/// button, a space on (in their own row unless the grid is one row).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ToolGrid {
+    /// The columns of the grid.
+    pub columns: usize,
+    /// Each button shown: its place in the toolbox and its rect.
+    pub buttons: Vec<(usize, Rect)>,
+    /// The "more" button, when some buttons found no room.
+    pub more: Option<Rect>,
+    /// The color chips, when they are on and found room.
+    pub chips: Option<Rect>,
+}
+
+impl ToolGrid {
+    pub(crate) fn new(strip: Rect, count: usize, chips: bool) -> Self {
+        let side = sue_wm::ui::TOOL_BUTTON;
+        let area = strip.shrink(Space::P4.pt());
+        let columns = ((area.width() / side).floor() as usize).max(1);
+        let rows = ((area.height() / side).floor() as usize).max(1);
+        let left = area.left() + (area.width() - columns as f32 * side).max(0.0) / 2.0;
+        let top = if rows == 1 {
+            area.top() + (area.height() - side).max(0.0) / 2.0
+        } else {
+            area.top()
+        };
+        let cell = |at: usize| {
+            Rect::from_min_size(
+                pos2(
+                    left + (at % columns) as f32 * side,
+                    top + (at / columns) as f32 * side,
+                ),
+                egui::Vec2::splat(side),
+            )
+        };
+        let gap = Space::P8.pt();
+        // The chips' place after `used` cells: in the same row when the
+        // grid is one row, else at the start of the next row.
+        let chips_after = |used: usize| -> Option<Rect> {
+            if rows == 1 {
+                let at = cell(used.max(1) - 1);
+                let rect = Rect::from_min_size(pos2(at.right() + gap, at.top()), at.size());
+                (rect.right() <= area.right() + 0.5).then_some(rect)
+            } else {
+                let last_row = (used.max(1) - 1) / columns;
+                let rect = Rect::from_min_size(
+                    pos2(left, top + (last_row + 1) as f32 * side + gap),
+                    egui::Vec2::splat(side),
+                );
+                (rect.bottom() <= area.bottom() + 0.5).then_some(rect)
+            }
+        };
+        let fits = |at: usize| {
+            cell(at).bottom() <= area.bottom() + 0.5 && cell(at).right() <= area.right() + 0.5
+        };
+        let all = (0..count).all(fits);
+        if all {
+            return Self {
+                columns,
+                buttons: (0..count).map(|at| (at, cell(at))).collect(),
+                more: None,
+                chips: if chips { chips_after(count) } else { None },
+            };
+        }
+        // Not all fit: the chips keep their place first, then as many
+        // buttons as fit before a "more" button.
+        let mut room = (0..count).take_while(|at| fits(*at)).count();
+        let mut chip_rect = None;
+        if chips {
+            while room > 1 {
+                if let Some(rect) = chips_after(room) {
+                    chip_rect = Some(rect);
+                    break;
+                }
+                room -= 1;
+            }
+        }
+        let shown = room.saturating_sub(1);
+        Self {
+            columns,
+            buttons: (0..shown).map(|at| (at, cell(at))).collect(),
+            more: (room > 0).then(|| cell(shown)),
+            chips: chip_rect,
+        }
     }
 }
 
@@ -602,6 +771,46 @@ mod tests {
             Some((4, false))
         );
         assert_eq!(landing(&[], pos2(0.0, 0.0), false), None);
+    }
+
+    #[test]
+    fn stepping_through_the_tools_wraps_round() {
+        assert_eq!(stepped_slot(0, 3, true), 1);
+        assert_eq!(stepped_slot(2, 3, true), 0);
+        assert_eq!(stepped_slot(0, 3, false), 2);
+        assert_eq!(stepped_slot(1, 3, false), 0);
+        assert_eq!(stepped_slot(0, 0, true), 0);
+    }
+
+    #[test]
+    fn the_tool_grid_reflows_to_its_shape() {
+        let column = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, vec2(40.0, 900.0)), 20, true);
+        assert_eq!(column.columns, 1);
+        assert_eq!(column.buttons.len(), 20);
+        let two = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, vec2(72.0, 900.0)), 20, true);
+        assert_eq!(two.columns, 2);
+        let row = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 40.0)), 20, true);
+        assert_eq!(row.buttons.len(), 20);
+        assert!(
+            row.buttons
+                .iter()
+                .all(|(_, rect)| rect.top() == row.buttons[0].1.top())
+        );
+        // The chips never lie over a button, and a short palette shows a
+        // "more" button instead of cutting one off.
+        for grid in [&column, &two, &row] {
+            let chips = grid.chips.expect("room for the chips");
+            assert!(
+                grid.buttons
+                    .iter()
+                    .all(|(_, rect)| !rect.intersects(chips.shrink(0.5)))
+            );
+        }
+        let short = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, vec2(40.0, 300.0)), 20, true);
+        assert!(short.more.is_some());
+        let chips = short.chips.expect("the chips keep their place");
+        assert!(chips.bottom() <= 300.0);
+        assert!(short.buttons.iter().all(|(_, rect)| rect.bottom() <= 300.0));
     }
 
     #[test]

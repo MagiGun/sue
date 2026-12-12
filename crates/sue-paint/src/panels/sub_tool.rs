@@ -12,13 +12,18 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Radius, Space, TextRole};
 use sue_wm::{AppletContext, ItemState, MenuItem, ShellRequest, Theme};
 
-use crate::color;
 use crate::commands::subtool;
 use crate::panels::child;
 use crate::panels::sub_tool_detail::NamingKind;
 use crate::panels::tool::ToolDrag;
 use crate::studio::SuePaint;
 use crate::tools::SubTool;
+
+/// The height of Tool Property's sample stroke.
+const STROKE_PREVIEW: f32 = 48.0;
+
+/// The width of a sub tool's sample stroke in the Sub Tool list.
+const SAMPLE_WIDTH: f32 = 88.0;
 
 /// How tall the Sub Tool palette's list shows in `room`: all of it when
 /// its `count` rows of `tall` points (and the Add Sub Tool row of `add`
@@ -130,21 +135,86 @@ impl SuePaint {
         let pointer = inner.ctx().pointer_latest_pos();
         let released = inner.ctx().input(|input| input.pointer.any_released());
         let dragging = egui::DragAndDrop::payload::<ToolDrag>(inner.ctx()).map(|drag| *drag);
-        // The group tabs, as chips that wrap.
+        // The group tabs: flat tabs on a bar, the shown group's in the
+        // panel's fill.
         let mut chips: Vec<(usize, Rect)> = Vec::new();
         let mut menu_on_group = None;
-        inner.horizontal_wrapped(|ui| {
-            for (group, found) in entry.groups().iter().enumerate() {
-                let name = crate::localize(&found.name);
-                let chip = sue_wm::ui::chip(
-                    ("sue-paint-sub-group", slot, group),
-                    &name,
-                    group == shown_group,
-                )
-                .show(ui, theme);
-                let response = chip.response.on_hover_text(&name);
-                chips.push((group, response.rect));
-                if response.clicked() && group != shown_group {
+        let groups = entry.groups();
+        if !groups.is_empty() {
+            let (strip, _) = inner
+                .allocate_exact_size(vec2(inner.available_width(), density.row()), Sense::hover());
+            let painter = inner.painter().clone();
+            painter.rect_filled(strip, 0.0, theme.pill);
+            painter.hline(
+                strip.x_range(),
+                sue_wm::ui::snap_line(strip.bottom() - sue_wm::ui::hairline_width()),
+                theme.hairline(),
+            );
+            let names: Vec<String> = groups
+                .iter()
+                .map(|found| crate::localize(&found.name))
+                .collect();
+            let strong = theme.text_font(TextRole::BodyStrong);
+            let wants: Vec<f32> = names
+                .iter()
+                .map(|name| {
+                    painter
+                        .layout_no_wrap(name.clone(), strong.clone(), Color32::PLACEHOLDER)
+                        .size()
+                        .x
+                        + pad * 2.0
+                })
+                .collect();
+            // Tabs too wide for the bar share it evenly, their names cut.
+            let total: f32 = wants.iter().sum();
+            let share = strip.width() / names.len() as f32;
+            let mut left = strip.left();
+            for (group, name) in names.iter().enumerate() {
+                let width = if total <= strip.width() {
+                    wants[group]
+                } else {
+                    share
+                };
+                let tab = Rect::from_min_size(pos2(left, strip.top()), vec2(width, strip.height()));
+                left += width;
+                let chosen = group == shown_group;
+                let response = inner.interact(
+                    tab,
+                    Id::unique(("sue-paint-sub-group", slot, group)),
+                    Sense::click(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Tab, true, chosen, name)
+                });
+                let fill = if chosen {
+                    theme.panel
+                } else if response.hovered() {
+                    theme.fill_hover()
+                } else {
+                    Color32::TRANSPARENT
+                };
+                painter.rect_filled(sue_wm::ui::snap_rect(tab), 0.0, fill);
+                let (font, ink) = if chosen {
+                    (strong.clone(), theme.text)
+                } else {
+                    (theme.text_font(TextRole::Body), theme.text_muted())
+                };
+                let mut job =
+                    egui::text::LayoutJob::simple_singleline(name.clone(), font.clone(), ink);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(width - pad * 2.0);
+                let galley = painter.layout_job(job);
+                painter.galley(
+                    pos2(
+                        sue_wm::ui::snap(tab.left() + pad),
+                        sue_wm::ui::cap_centered_top(tab.center().y, font.size),
+                    ),
+                    galley,
+                    ink,
+                );
+                sue_wm::ui::focus_ring(&inner, &response, 0.0, theme);
+                let response = response.on_hover_text(name);
+                chips.push((group, tab));
+                if response.clicked() && !chosen {
                     let first = entry.group_range(group).start;
                     subtool::pick(&mut self.toolbox, slot, first);
                 }
@@ -154,13 +224,13 @@ impl SuePaint {
                     shortcut: String::new(),
                     note: String::new(),
                 }];
-                if sue_wm::ui::context_menu(ui, &response, &items, &|_| ItemState::on(), theme)
+                if sue_wm::ui::context_menu(&inner, &response, &items, &|_| ItemState::on(), theme)
                     .is_some()
                 {
                     menu_on_group = Some(group);
                 }
             }
-        });
+        }
         if let Some(group) = menu_on_group {
             self.open_naming(NamingKind::RenameGroup { slot, group });
         }
@@ -187,10 +257,9 @@ impl SuePaint {
         // so it can still be scrolled away by hand.
         let followed = Id::unique(("sue-paint-subs-followed", slot, shown_group));
         let follow = inner.ctx().data(|data| data.get_temp::<usize>(followed)) != Some(picked);
-        // A painting tool's row holds its sample stroke and its name on
-        // one line, as tall as a plain row, so a palette of ordinary
-        // height lists five or six of them.
-        let tall = line;
+        // A row holds the sub tool's sample stroke at its left (a painting
+        // tool's) and its name after it, left aligned.
+        let tall = Density::Regular.row();
         let height = list_height(
             names.len(),
             tall,
@@ -226,7 +295,7 @@ impl SuePaint {
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::ListItem, true, chosen, &tip)
                     });
-                    let radius = theme.radius(Radius::Sm);
+                    let radius = 0.0;
                     let fill = if chosen {
                         theme.fill_selected()
                     } else if response.hovered() {
@@ -234,47 +303,31 @@ impl SuePaint {
                     } else {
                         Color32::TRANSPARENT
                     };
-                    ui.painter().rect_filled(
-                        row.shrink2(egui::Vec2::Y * (theme.space(Space::P2) / 2.0)),
-                        radius,
-                        fill,
-                    );
-                    // The key that picks it, at the row's end, then the
-                    // name before it.
-                    let mut end = row.right() - pad;
+                    ui.painter()
+                        .rect_filled(sue_wm::ui::snap_rect(row), radius, fill);
+                    let muted = if fill == Color32::TRANSPARENT {
+                        theme.text_muted()
+                    } else {
+                        theme.text_muted_on(fill)
+                    };
+                    // The key that picks it, at the row's end.
+                    let mut end = row.right() - half_pad;
                     if let Some(key) = &key {
                         let shown = ui.painter().text(
                             pos2(end, row.center().y),
                             Align2::RIGHT_CENTER,
                             key,
                             theme.text_font(TextRole::Caption),
-                            // Readable on the chosen row's fill too.
-                            if fill == Color32::TRANSPARENT {
-                                theme.text_muted()
-                            } else {
-                                theme.text_muted_on(fill)
-                            },
+                            muted,
                         );
-                        end = shown.left() - theme.space(Space::P4);
+                        end = shown.left() - half_pad;
                     }
+                    let mut name_left = row.left() + half_pad;
                     if paints {
-                        let named = ui.painter().text(
-                            pos2(end, row.center().y),
-                            Align2::RIGHT_CENTER,
-                            name,
-                            theme.text_font(TextRole::Body),
-                            theme.text,
-                        );
-                        // Every row's stroke is as long, so they line up,
-                        // and stops before a long name.
-                        let room = (row.width() * 0.58)
-                            .min(named.left() - row.left() - pad)
-                            .max(row.width() * 0.3);
                         // Drawn at the display's own pixels, so the
                         // stroke is as sharp at 2.0 scale as at 1.0.
                         let scale = ui.ctx().pixels_per_point();
-                        let high = tall - half_pad * 2.0;
-                        let points = vec2(room, high);
+                        let points = vec2(SAMPLE_WIDTH, tall - half_pad * 2.0);
                         let size = [
                             ((points.x * scale).round() as u32).clamp(40, 1800),
                             ((points.y * scale).round() as u32).max(8),
@@ -284,24 +337,37 @@ impl SuePaint {
                         {
                             ui.painter().image(
                                 texture,
-                                Rect::from_min_size(row.min + vec2(half_pad, half_pad), points),
+                                sue_wm::ui::snap_rect(Rect::from_min_size(
+                                    row.min + vec2(half_pad, half_pad),
+                                    points,
+                                )),
                                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                                if chosen {
-                                    theme.text
-                                } else {
-                                    theme.text_muted()
-                                },
+                                if chosen { theme.text } else { muted },
                             );
                         }
-                    } else {
-                        ui.painter().text(
-                            row.left_center() + egui::Vec2::X * pad,
-                            Align2::LEFT_CENTER,
-                            name,
-                            theme.text_font(TextRole::Body),
-                            theme.text,
-                        );
+                        name_left += SAMPLE_WIDTH + pad;
                     }
+                    let font = if chosen {
+                        theme.text_font(TextRole::BodyStrong)
+                    } else {
+                        theme.text_font(TextRole::Body)
+                    };
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        name.clone(),
+                        font.clone(),
+                        theme.text,
+                    );
+                    job.wrap =
+                        egui::text::TextWrapping::truncate_at_width((end - name_left).max(0.0));
+                    let galley = ui.painter().layout_job(job);
+                    ui.painter().galley(
+                        pos2(
+                            sue_wm::ui::snap(name_left),
+                            sue_wm::ui::cap_centered_top(row.center().y, font.size),
+                        ),
+                        galley,
+                        theme.text,
+                    );
                     sue_wm::ui::focus_ring(ui, &response, radius, theme);
                     if response.clicked() {
                         subtool::pick(&mut self.toolbox, slot, index);
@@ -500,11 +566,8 @@ impl SuePaint {
     ) {
         let tool = self.toolbox.tool();
         let pad = theme.space(Space::P8);
-        let mut inner = child(
-            ui,
-            body.shrink2(vec2(pad, theme.space(Space::P8))),
-            "tool-panel",
-        );
+        let mut inner = child(ui, body.shrink(pad), "tool-panel");
+        inner.spacing_mut().item_spacing.y = theme.space(Space::P8);
         // A gradient layer edited from Tool Property, or an open
         // transform, is named in the title, since the rows below are the
         // layer's or the transform's, not the sub tool's.
@@ -518,11 +581,13 @@ impl SuePaint {
             (None, None) => crate::localize(&self.toolbox.current().name),
         };
         inner.horizontal(|ui| {
-            ui.label(
-                RichText::new(&sub_name)
-                    .size(theme.text_size(TextRole::Body))
-                    .strong()
-                    .color(theme.text),
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&sub_name)
+                        .font(theme.text_font(TextRole::BodyStrong))
+                        .color(theme.text),
+                )
+                .truncate(),
             );
             if transforming.is_some() {
                 return;
@@ -621,7 +686,7 @@ impl SuePaint {
             if cache.len() > 256 {
                 cache.clear();
             }
-            cache.insert(key, Self::render_stroke(&sub, size)?);
+            cache.insert(key, Self::render_stroke(&sub, size, false)?);
         }
         let pixels = cache.get(&key)?;
         cx.textures
@@ -639,15 +704,22 @@ impl SuePaint {
         sub
     }
 
-    /// A sample stroke of `sub` in white over nothing, `size` pixels.
-    fn render_stroke(sub: &SubTool, [width, height]: [u32; 2]) -> Option<Vec<u8>> {
+    /// A sample stroke of `sub` in white over nothing, `size` pixels:
+    /// across the whole width when `across` (Tool Property's), else
+    /// across most of it (the Sub Tool list's).
+    fn render_stroke(sub: &SubTool, [width, height]: [u32; 2], across: bool) -> Option<Vec<u8>> {
+        let (start, reach) = if across {
+            (width as f32 * 0.06, 0.88)
+        } else {
+            (10.0, 0.62)
+        };
         let mut raster =
             sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
         let points: Vec<[f32; 2]> = (0..=48)
             .map(|step| {
                 let t = step as f32 / 48.0;
                 [
-                    10.0 + t * (width as f32 * 0.62),
+                    start + t * (width as f32 * reach),
                     height as f32 * (0.42 - 0.2 * (t * std::f32::consts::TAU * 0.8).sin()),
                 ]
             })
@@ -668,30 +740,31 @@ impl SuePaint {
         )
     }
 
-    /// A sample stroke drawn with the current brush, over the light
-    /// ground strokes are judged on (the picture's paper, not the theme).
+    /// A sample stroke drawn with the current brush: [`STROKE_PREVIEW`]
+    /// high and the palette's width, in `text` on `void`.
     pub(crate) fn stroke_preview(
         &mut self,
         ui: &mut Ui,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let height = theme.space(Space::P48) + theme.space(Space::P4);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), STROKE_PREVIEW), Sense::hover());
+        let rect = sue_wm::ui::snap_rect(rect);
+        ui.painter().rect_filled(rect, 0.0, theme.void);
+        let scale = ui.ctx().pixels_per_point();
+        let size = [
+            ((rect.width() * scale).round() as u32).clamp(40, 1800),
+            ((rect.height() * scale).round() as u32).max(8),
+        ];
         let mut sub = self.toolbox.current().clone();
-        let (width, pixels_high) = (200_u32, 44_u32);
-        sub.tip.size = sub.tip.size.clamp(1.0, 30.0);
+        sub.tip.size = (sub.tip.size * scale).clamp(scale, size[1] as f32 * 0.4);
+        // An eraser's sample is drawn as ink, so it shows.
+        sub.tip.eraser = false;
         let key = {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            format!(
-                "{:?}{}{:?}{:?}",
-                sub.tool,
-                sub.name,
-                sub.tip,
-                self.drawing_color()
-            )
-            .hash(&mut hasher);
+            format!("{:?}{}{:?}{size:?}", sub.tool, sub.name, sub.tip).hash(&mut hasher);
             hasher.finish()
         };
         if self
@@ -699,75 +772,22 @@ impl SuePaint {
             .as_ref()
             .is_none_or(|(cached, _)| *cached != key)
         {
-            self.preview = Self::render_preview(
-                &sub,
-                color::unit(self.drawing_color()),
-                [width, pixels_high],
-            )
-            .map(|pixels| (key, pixels));
+            self.preview = Self::render_stroke(&sub, size, true).map(|pixels| (key, pixels));
         }
         let Some((_, shown)) = &self.preview else {
             return;
         };
-        if let Some(texture) = cx.textures.texture(
-            0x5355_4550_5245_5649,
-            key,
-            [width, pixels_high],
-            4,
-            shown,
-            false,
-        ) {
-            let image = Rect::from_center_size(
-                rect.center(),
-                vec2(
-                    rect.width(),
-                    rect.width() * pixels_high as f32 / width as f32,
-                )
-                .min(rect.size()),
-            );
-            // Untinted: the sample is drawn on its own ground.
-            egui::Image::from_texture((texture, image.size())).paint_at(ui, image);
-            ui.painter().rect_stroke(
-                image,
-                theme.radius(Radius::Sm),
-                theme.hairline(),
-                egui::StrokeKind::Inside,
-            );
-        }
-    }
-
-    /// A sample stroke of `sub` in `rgb` over the light preview ground.
-    fn render_preview(sub: &SubTool, rgb: [f32; 3], [width, height]: [u32; 2]) -> Option<Vec<u8>> {
-        let mut raster =
-            sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
-        // An eraser shows what it takes out of a dark ground.
-        if sub.tip.eraser
-            && let Some(bytes) = raster.bytes_mut()
+        if let Some(texture) =
+            cx.textures
+                .texture(0x5355_4550_5245_5649, key, size, 4, shown, false)
         {
-            for pixel in bytes.as_chunks_mut::<4>().0 {
-                *pixel = [40, 40, 40, 255];
-            }
+            ui.painter().image(
+                texture,
+                rect,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                theme.text,
+            );
         }
-        let points: Vec<[f32; 2]> = (0..=40)
-            .map(|step| {
-                let t = step as f32 / 40.0;
-                [
-                    12.0 + t * (width as f32 - 24.0),
-                    height as f32 * (0.5 - 0.28 * (t * std::f32::consts::TAU).sin()),
-                ]
-            })
-            .collect();
-        sample_stroke(sub, rgb, &points, &mut raster)?;
-        let bytes = raster.bytes()?;
-        let mut shown = Vec::with_capacity(bytes.len());
-        for pixel in bytes.as_chunks::<4>().0 {
-            let alpha = f32::from(pixel[3]) / 255.0;
-            for value in &pixel[..3] {
-                shown.push((f32::from(*value) * alpha + 236.0 * (1.0 - alpha)).round() as u8);
-            }
-            shown.push(255);
-        }
-        Some(shown)
     }
 }
 
@@ -887,7 +907,7 @@ mod tests {
                     ([40, 8], 1.0),
                 ] {
                     let sample = SuePaint::list_sample(sub, size, scale);
-                    let pixels = SuePaint::render_stroke(&sample, size).expect("a sample");
+                    let pixels = SuePaint::render_stroke(&sample, size, false).expect("a sample");
                     // Nothing shows where the stroke is not: no color
                     // without cover.
                     assert!(
@@ -944,21 +964,13 @@ mod tests {
             for sub in toolbox.subs(tool) {
                 let mut sub = sub.clone();
                 sub.tip.eraser = false;
-                let pixels = SuePaint::render_stroke(&sub, [160, 40]).expect("a sample");
+                let pixels = SuePaint::render_stroke(&sub, [160, 40], false).expect("a sample");
                 let inked = pixels.chunks(4).filter(|pixel| pixel[3] > 0).count();
                 assert!(inked > 40, "{}: the sample shows ({inked})", sub.name);
                 seen.insert(pixels);
             }
         }
         assert!(seen.len() > 40, "the samples differ: {}", seen.len());
-        // The current brush's sample: an eraser takes from a dark ground.
-        let eraser = toolbox.subs(Tool::Eraser)[0].clone();
-        assert!(eraser.tip.eraser);
-        let shown = SuePaint::render_preview(&eraser, [0.0; 3], [200, 44]).expect("a sample");
-        assert!(
-            shown.chunks(4).any(|pixel| pixel[0] > 200),
-            "the eraser shows the light ground through the dark"
-        );
     }
 
     /// Writes every brush sub tool's sample (as the Sub Tool list tints
@@ -971,8 +983,8 @@ mod tests {
             return;
         };
         let toolbox = Toolbox::default();
-        let (cell, preview) = ([240_u32, 34_u32], [200_u32, 44_u32]);
-        let width = cell[0] * 2 + preview[0];
+        let cell = [240_u32, 34_u32];
+        let width = cell[0] * 2;
         let mut rows: Vec<Vec<u8>> = Vec::new();
         for tool in [
             Tool::Pen,
@@ -986,11 +998,8 @@ mod tests {
                 let mut sample = sub.clone();
                 sample.tip.size = (sample.tip.size * 0.7).clamp(1.0, cell[1] as f32 * 0.4);
                 sample.tip.eraser = false;
-                let white = SuePaint::render_stroke(&sample, cell).unwrap();
-                let mut current = sub.clone();
-                current.tip.size = current.tip.size.clamp(1.0, 30.0);
-                let shown = SuePaint::render_preview(&current, [0.1, 0.1, 0.12], preview).unwrap();
-                for y in 0..preview[1] as usize {
+                let white = SuePaint::render_stroke(&sample, cell, false).unwrap();
+                for y in 0..cell[1] as usize {
                     let mut row = Vec::with_capacity(width as usize * 4);
                     for (ground, ink) in [
                         ([24_u8, 24, 26], [230_u8, 230, 230]),
@@ -1009,8 +1018,6 @@ mod tests {
                             row.push(255);
                         }
                     }
-                    let i = y * preview[0] as usize * 4;
-                    row.extend_from_slice(&shown[i..i + preview[0] as usize * 4]);
                     rows.push(row);
                 }
             }

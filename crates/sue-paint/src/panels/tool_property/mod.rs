@@ -29,7 +29,7 @@ use std::ops::RangeInclusive;
 use egui::{RichText, Ui};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
-use sue_wm::ui::{Density, Space, TextRole};
+use sue_wm::ui::{Density, PropertyGrid, PropertyRow, Space, TextRole, property_grid};
 
 pub(crate) use figure3d::MODELS;
 
@@ -289,6 +289,8 @@ pub(crate) struct Rows<'h> {
     /// The category of the row drawn last (for Tool Property's headings).
     last: Option<Category>,
     theme: &'h Theme,
+    /// The grid every row is laid on.
+    grid: PropertyGrid,
 }
 
 impl<'h> Rows<'h> {
@@ -304,6 +306,7 @@ impl<'h> Rows<'h> {
             enabled,
             last: None,
             theme,
+            grid: tool_grid(),
         }
     }
 
@@ -320,6 +323,7 @@ impl<'h> Rows<'h> {
             enabled,
             last: None,
             theme,
+            grid: tool_grid(),
         }
     }
 
@@ -330,6 +334,7 @@ impl<'h> Rows<'h> {
             enabled: false,
             last: None,
             theme,
+            grid: tool_grid(),
         }
     }
 
@@ -346,9 +351,10 @@ impl<'h> Rows<'h> {
         }
     }
 
-    /// The width of a row's name, so the controls of a column line up.
-    fn label_width(&self) -> f32 {
-        name_width(self.theme)
+    /// The grid the rows are laid on: the palettes' property grid with
+    /// its icon column, where the dynamics buttons stand.
+    pub(crate) fn grid(&self) -> PropertyGrid {
+        self.grid
     }
 
     /// Draws the row named `id` of `category` with `add` when this view
@@ -375,11 +381,12 @@ impl<'h> Rows<'h> {
                     return None;
                 }
                 if *headings && self.last != Some(category) {
-                    ui.add_space(theme.space(Space::P2));
+                    if self.last.is_some() {
+                        ui.add_space(theme.space(Space::P8));
+                    }
                     ui.label(
                         RichText::new(category.label())
-                            .size(theme.text_size(TextRole::Caption))
-                            .strong()
+                            .font(theme.text_font(TextRole::BodyStrong))
                             .color(theme.text),
                     );
                 }
@@ -434,7 +441,7 @@ impl<'h> Rows<'h> {
         suffix: &str,
         log: bool,
     ) -> bool {
-        let width = self.label_width();
+        let grid = self.grid;
         self.row(ui, id, category, |ui, theme, enabled| {
             let mut shown = f64::from(*value);
             let decimals = if log && *range.start() < 10.0 { 1 } else { 0 };
@@ -443,16 +450,16 @@ impl<'h> Rows<'h> {
                 &mut shown,
                 f64::from(*range.start())..=f64::from(*range.end()),
             )
-            .label(label)
-            .label_width(width)
-            .width(field_room(ui, theme))
             .suffix(suffix)
             .decimals(decimals)
             .enabled(enabled);
             if log {
                 slider = slider.logarithmic();
             }
-            let changed = slider.show(ui, theme).on_hover_text(label).changed();
+            let changed = grid
+                .slider(ui, theme, label, slider)
+                .on_hover_text(label)
+                .changed();
             if changed {
                 *value = shown as f32;
             }
@@ -520,10 +527,12 @@ impl<'h> Rows<'h> {
         hint: Option<&str>,
         value: &mut bool,
     ) -> bool {
+        let grid = self.grid;
         self.row(ui, id, category, |ui, theme, enabled| {
+            let row = grid.row(ui, theme, "");
             let response = sue_wm::ui::checkbox(("sue-paint-tool-check", id), label, *value)
                 .enabled(enabled)
-                .show(ui, theme);
+                .show_at(ui, row.field(), theme);
             let response = response.on_hover_text(hint.unwrap_or(label));
             if response.clicked() {
                 *value = !*value;
@@ -546,37 +555,33 @@ impl<'h> Rows<'h> {
         chosen: &mut usize,
         options: &[String],
     ) -> bool {
-        let width = self.label_width();
+        let grid = self.grid;
         self.row(ui, id, category, |ui, theme, enabled| {
-            ui.horizontal(|ui| {
-                name_cell(ui, label, width, theme);
-                let room = ui.available_width();
-                let strip =
-                    sue_wm::ui::segmented(("sue-paint-tool-choice", id), options, Some(*chosen))
-                        .enabled(enabled);
-                let fits = options.len() <= 4
-                    && strip.size(ui.painter(), theme, Density::of(ui)).x <= room;
-                if fits {
-                    let answer = strip.show(ui, theme);
-                    let _ = answer.response.on_hover_text(label);
-                    match answer.picked {
-                        Some(picked) if picked != *chosen => {
-                            *chosen = picked;
-                            true
-                        }
-                        _ => false,
+            let row = grid.row(ui, theme, label);
+            let room = row.field();
+            let strip =
+                sue_wm::ui::segmented(("sue-paint-tool-choice", id), options, Some(*chosen))
+                    .enabled(enabled);
+            let fits = options.len() <= 4
+                && strip.size(ui.painter(), theme, Density::of(ui)).x <= room.width();
+            if fits {
+                let answer = strip.show_at(ui, room, theme);
+                let _ = answer.response.on_hover_text(label);
+                match answer.picked {
+                    Some(picked) if picked != *chosen => {
+                        *chosen = picked;
+                        true
                     }
-                } else {
-                    sue_wm::ui::input::dropdown(("sue-paint-tool-list", id), chosen, options)
-                        .label(label)
-                        .enabled(enabled)
-                        .width(field_room(ui, theme))
-                        .show(ui, theme)
-                        .on_hover_text(label)
-                        .changed()
+                    _ => false,
                 }
-            })
-            .inner
+            } else {
+                sue_wm::ui::input::dropdown(("sue-paint-tool-list", id), chosen, options)
+                    .label(label)
+                    .enabled(enabled)
+                    .show_at(ui, room, theme)
+                    .on_hover_text(label)
+                    .changed()
+            }
         })
         .unwrap_or(false)
     }
@@ -609,11 +614,16 @@ impl<'h> Rows<'h> {
         label: &str,
     ) -> bool {
         // A button runs a command; a locked sub tool still runs it.
+        let grid = self.grid;
         self.row(ui, id, category, |ui, theme, _| {
-            sue_wm::ui::button(("sue-paint-tool-button", id), label)
-                .show(ui, theme)
-                .on_hover_text(label)
-                .clicked()
+            let row = grid.row(ui, theme, "");
+            let button = sue_wm::ui::button(("sue-paint-tool-button", id), label);
+            let size = button.size(ui.painter(), theme, Density::of(ui));
+            let at = egui::Rect::from_min_size(
+                row.field().min,
+                egui::vec2(size.x.min(row.field().width()), row.rect.height()),
+            );
+            button.show_at(ui, at, theme).on_hover_text(label).clicked()
         })
         .unwrap_or(false)
     }
@@ -628,30 +638,29 @@ impl<'h> Rows<'h> {
     }
 }
 
-/// How wide a row's control may be, so it ends where the number fields
-/// of the rows with a dynamics button end: the room left less that
-/// button and the gap before it.
-pub(crate) fn field_room(ui: &Ui, theme: &Theme) -> f32 {
-    let side = Density::of(ui).icon_button();
-    (ui.available_width() - side - theme.space(Space::P4)).max(side)
+/// The grid of Tool Property's and Sub Tool Detail's rows: the
+/// palettes' property grid with its icon column.
+pub(crate) fn tool_grid() -> PropertyGrid {
+    property_grid().icon_column(true)
 }
 
-/// How wide the names of a palette's rows are, so their controls line up.
-pub(crate) fn name_width(theme: &Theme) -> f32 {
-    theme.space(Space::P48) * 2.0
-}
-
-/// A row's name in the column the names share, `width` wide.
-pub(crate) fn name_cell(ui: &mut Ui, label: &str, width: f32, theme: &Theme) {
-    ui.add_sized(
-        egui::vec2(width, Density::of(ui).control_height()),
-        egui::Label::new(
-            RichText::new(label)
-                .size(theme.text_size(TextRole::Caption))
-                .color(theme.text_muted()),
-        )
-        .truncate(),
+/// A row's name in the label column, for a row of controls laid side
+/// by side: the controls after it start where the grid's controls do.
+pub(crate) fn name_cell(ui: &mut Ui, label: &str, theme: &Theme) {
+    let height = Density::of(ui).row();
+    let width =
+        sue_wm::ui::PROPERTY_LABEL_WIDTH + theme.space(Space::P8) - ui.spacing().item_spacing.x;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let label_rect = egui::Rect::from_min_size(
+        rect.min,
+        egui::vec2(sue_wm::ui::PROPERTY_LABEL_WIDTH, height),
     );
+    sue_wm::ui::property_label(ui, theme, label_rect, label);
+}
+
+/// One row of [`tool_grid`] named `label`, for a row drawn by hand.
+pub(crate) fn grid_row(ui: &mut Ui, theme: &Theme, label: &str) -> PropertyRow {
+    tool_grid().row(ui, theme, label)
 }
 
 /// A Blending mode row over `blend`: how the tool's color mixes with
@@ -814,7 +823,7 @@ impl SuePaint {
         if self.edited_gradient_layer(arena).is_some()
             && let Some((layer, mut gradient)) = self.gradient_layer(arena)
         {
-            ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
+            ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
             let colors = [self.main, self.sub, self.drawing_color()];
             // A locked layer shows its gradient but takes no change.
             let unlocked = self.layer_info(arena).is_none_or(|info| !info.locked);
@@ -832,7 +841,7 @@ impl SuePaint {
             }
             return None;
         }
-        ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
+        ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
         let sub = self.toolbox.current();
         let hidden = sub.hidden.clone();
         let enabled = !sub.locked;
