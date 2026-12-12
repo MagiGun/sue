@@ -1378,15 +1378,15 @@ work goes on, and the canvas following the pen.
 `egui-wgpu`. Images (pictures, Sue Paint's layers) are uploaded from the arena's own bytes into
 native textures by key and version: a layer's version is its `revision`
 metadata, bumped by every stroke and by undo and redo. Textures no frame used
-are freed. An image texture also carries a mip chain, filled by a small blit
-pipeline after each upload and each layer change, so a picture drawn smaller
-than it is (a canvas zoomed out, a thumbnail) is sampled through it: what a
-screen pixel covers is averaged rather than sampled, and thin lines come out
-even instead of ragged. The blits see the texture as sRGB, so the levels
-average in light; on a device with no view formats (the GL and WebGL backends)
-they average in the encoded bytes instead, and the chain is the same either
-way. Magnified pixels still take the base level through the nearest filter, so
-painting at 800% is as crisp as it was.
+are freed. Every image texture has mip levels as well, which a small blit
+pipeline fills again after each upload and each layer change. Whenever a
+picture appears smaller than its size (a zoomed-out canvas, a thumbnail), it
+is read through those levels, so each screen pixel averages the picture
+pixels it covers and thin lines keep an even weight. The blits treat the
+texture as sRGB and so average in linear light; devices without view formats
+(the GL and WebGL backends) average the stored bytes instead, and the levels
+are laid out alike in both cases. Zoomed-in pixels still read the base level
+with the nearest filter, keeping painting at 800% as sharp as before.
 
 **Messages.** There is no status bar: every message is a notice
 (`Shell::notify`), the newest at the bottom of the page.
@@ -2754,12 +2754,12 @@ left out, so a spike does not spoil it), arc (the least-squares circle,
 fitted again over the samples that stayed with it),
 ellipse or polygon (Ramer-Douglas-Peucker corners that every sample lies
 near), densely; `Stroke::reshape` puts the pixels from before back and
-draws the shape, so it is still one stroke to undo. The pen does not have to
-lift for the shape to be right: while it is still down, `smart::pivot` and
-`smart::dragged` carry the shape with it, a line's far end following the pen
-and a closed shape turning and growing about its middle, and every frame
-draws it again from the shape as corrected, so a drag back and forth never
-drifts. APNG export
+draws the shape, which keeps it a single stroke for undo. Lifting is not
+needed to adjust the result: while the pen stays down, `Shaping` (built on
+`smart::pivot` and `smart::dragged`) keeps the figure under the pen, a line
+stretched and swung from its first point, a closed figure rotated and scaled
+about the middle of its box. Each redraw starts from the figure as recognized,
+so dragging back and forth cannot pile up error. APNG export
 (`sue_io::encode_apng`) writes each frame's PNG data as `IDAT` or `fdAT`
 chunks behind `acTL` and `fcTL`.
 

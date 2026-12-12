@@ -21,8 +21,9 @@ use sue_wm::{AppletContext, Facts, Theme};
 use super::search_layer::SearchLayer;
 use crate::anim::DropPlace;
 use crate::doc;
+use crate::dock::Palette;
 use crate::icons::Icon;
-use crate::panels::child;
+use crate::panels::{child, tearable_with};
 use crate::studio::{KEYS_SECTION, SuePaint, texture_key};
 
 /// How strongly a palette color tints its cells of a row: a label that
@@ -463,17 +464,11 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        use crate::dock::Palette;
         let tabs = [
-            (tr!("layer-2"), Icon::Layers, true, None),
-            (
-                tr!("layer-property"),
-                Icon::LayerProperty,
-                true,
-                Some(Palette::LayerProperty),
-            ),
-            (tr!("history"), Icon::History, true, Some(Palette::History)),
-            (tr!("animation-cels"), Icon::Cel, true, Some(Palette::Cels)),
+            (Palette::Layer.title(), Icon::Layers, true, None),
+            tearable_with(Palette::LayerProperty, Icon::LayerProperty),
+            tearable_with(Palette::History, Icon::History),
+            tearable_with(Palette::Cels, Icon::Cel),
         ];
         let (body, tab) = self.torn_header(ui, rect, &tabs, self.layer_tab, theme);
         self.layer_tab = tab;

@@ -159,19 +159,54 @@ impl Doc {
     }
 }
 
-/// A stroke Smart Shape corrected while the pen is still down: the shape it
-/// became, and what a drag does to it.
+/// Smart Shape after it has replaced a stroke but before the pen lifts.
+/// Further pen motion reshapes the figure, always computed afresh from
+/// `corrected` so that moving back and forth cannot accumulate error.
 #[derive(Clone, Debug)]
 pub(crate) struct Shaping {
-    /// The shape as corrected, in layer pixels.
-    pub(crate) path: Vec<[f32; 2]>,
-    /// What a drag turns and scales it about (`smart::pivot`).
-    pub(crate) pivot: [f32; 2],
-    /// The point of the shape the pen was at when it became one, which a
-    /// drag carries to wherever the pen goes.
-    pub(crate) reference: [f32; 2],
-    /// Where the pen was at the last redraw, so a still pen redraws nothing.
-    pub(crate) at: [f32; 2],
+    /// The recognized figure in layer pixels, exactly as recognized.
+    corrected: Vec<[f32; 2]>,
+    /// The fixed point of the reshaping (see `smart::pivot`).
+    anchor: [f32; 2],
+    /// The point on the figure nearest the pen at recognition time; the
+    /// reshaping keeps this point under the pen.
+    grip: [f32; 2],
+    /// The pen position used for the latest redraw.
+    last_pen: [f32; 2],
+}
+
+impl Shaping {
+    /// Starts reshaping `corrected`, recognized while the pen was at `pen`.
+    pub(crate) fn new(corrected: Vec<[f32; 2]>, pen: [f32; 2]) -> Self {
+        let gap = |p: &[f32; 2]| (p[0] - pen[0]).hypot(p[1] - pen[1]);
+        let grip = corrected
+            .iter()
+            .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+            .copied()
+            .unwrap_or(pen);
+        Self {
+            anchor: crate::smart::pivot(&corrected),
+            grip,
+            last_pen: pen,
+            corrected,
+        }
+    }
+
+    /// The figure reshaped for the pen at `pen`, or `None` while the pen
+    /// has moved less than half a pixel since the last redraw.
+    pub(crate) fn follow(&mut self, pen: [f32; 2]) -> Option<Vec<[f32; 2]>> {
+        let still = (pen[0] - self.last_pen[0]).hypot(pen[1] - self.last_pen[1]) < 0.5;
+        if still {
+            return None;
+        }
+        self.last_pen = pen;
+        Some(crate::smart::dragged(
+            &self.corrected,
+            self.anchor,
+            self.grip,
+            pen,
+        ))
+    }
 }
 
 /// What a press on the canvas started.

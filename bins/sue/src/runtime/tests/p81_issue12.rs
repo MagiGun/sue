@@ -4,8 +4,6 @@
 //! existing layer placed on a frame, the timeline's thumbnail sizes and
 //! the shortcuts. Each test drives real frames of the running Sue Paint.
 
-use std::sync::Arc;
-
 use super::paint_anim::{arena_bytes, line_on_canvas, open_picture};
 use super::*;
 
@@ -93,14 +91,11 @@ fn choose(paint: &mut PaintDriver, files: &[PathBuf]) {
         .expect("a file dialog was asked for");
     assert!(pick.many, "the dialog lets several files be chosen");
     pick.also = files[1..].to_vec();
-    paint.runtime.request(
-        ShellRequest::Picked {
-            pick,
-            path: files[0].clone(),
-        },
-        &mut NoTextures,
-        paint.now,
-    );
+    let chosen = ShellRequest::Picked {
+        pick,
+        path: files[0].clone(),
+    };
+    paint.runtime.request(chosen, &mut NoTextures, paint.now);
     paint.settle(6);
 }
 
@@ -278,23 +273,19 @@ impl egui::DroppedFile for Dropped {
 
 /// One frame of Sue's window with `events` and the files `dropped`.
 fn drop_frame(paint: &mut PaintDriver, events: Vec<egui::Event>, dropped: &[PathBuf]) {
-    let raw = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
-        events,
-        dropped_files: dropped
-            .iter()
-            .map(|path| Arc::new(Dropped(path.clone())) as egui::DroppedFileHandle)
-            .collect(),
-        time: Some(paint.ctx.input(|input| input.time) + 0.016),
-        ..egui::RawInput::default()
-    };
+    let mut raw = next_frame_input(&paint.ctx, events);
+    for path in dropped {
+        let handle: egui::DroppedFileHandle = std::sync::Arc::new(Dropped(path.clone()));
+        raw.dropped_files.push(handle);
+    }
     paint.now += Duration::from_millis(16);
-    let (runtime, now) = (&mut paint.runtime, paint.now);
-    let output = paint
+    let now = paint.now;
+    let runtime = &mut paint.runtime;
+    let frame = paint
         .ctx
         .run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
-    paint.texts = text_rects(&output);
-    output.drop_without_applying_deltas();
+    paint.texts = text_rects(&frame);
+    frame.drop_without_applying_deltas();
 }
 
 /// Issue 12, 2: twenty files dropped on the canvas together ask once
@@ -435,8 +426,7 @@ fn a_layer_dragged_onto_a_timeline_frame_is_placed_there() {
     let column = (seven.left() - one.left()) / 6.0;
     let from = texts
         .iter()
-        .find(|(text, rect)| *text == name && rect.left() > 1100.0)
-        .map(|(_, rect)| rect.center())
+        .find_map(|(text, rect)| (*text == name && rect.left() > 1100.0).then(|| rect.center()))
         .unwrap_or_else(|| panic!("the layer's row: {texts:?}"));
     // The middle of frame 6's column.
     let to = egui::pos2(one.left() + column * 5.5, track.center().y);

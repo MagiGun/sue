@@ -137,16 +137,17 @@ impl SuePaint {
         }
     }
 
-    /// Puts the copied pixels on the system clipboard too, for another
-    /// program to paste (a browser, a chat). Sue Paint's own paste keeps
-    /// using its copy, so a clipboard out of reach loses nothing.
-    pub(crate) fn publish_clipboard(&self) {
-        let Some(clip) = &self.clipboard else {
+    /// Offers the copied pixels to other programs as well, through the
+    /// system clipboard. Pasting inside Sue Paint reads its own copy, so
+    /// nothing is lost when the system clipboard cannot be reached.
+    pub(crate) fn share_clipboard(&self) {
+        let Some(raster) = self.clipboard.as_ref().map(|copied| &copied.raster) else {
             return;
         };
-        if let Some(bytes) = clip.raster.bytes() {
-            sue_platform::copy_image(clip.raster.width(), clip.raster.height(), bytes.to_vec());
-        }
+        let Some(pixels) = raster.bytes() else {
+            return;
+        };
+        sue_platform::copy_image(raster.width(), raster.height(), pixels.to_vec());
     }
 
     /// Pastes the copied pixels as a new layer above the current one.

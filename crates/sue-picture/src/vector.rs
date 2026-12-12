@@ -623,8 +623,8 @@ pub fn lines(geometry: &Geometry) -> Vec<Line> {
                         pressure: pressure.map_or(1.0, |values| values[index]),
                         speed: speed.map_or(0.0, |values| values[index]),
                         tilt: tilt.map_or(0.0, |values| values[index]),
-                        lean: lean.map_or([0.0; 2], |values| {
-                            [values[index * 2], values[index * 2 + 1]]
+                        lean: lean.map_or([0.0; 2], |pairs| {
+                            std::array::from_fn(|axis| pairs[2 * index + axis])
                         }),
                         width: width.map_or(1.0, |values| values[index]),
                         alpha: alpha.map_or(1.0, |values| values[index]),
@@ -2644,7 +2644,7 @@ mod tests {
         let tip = Tip {
             size: 6.0,
             taper_end: 10.0,
-            // The pen's lean is kept too, and the way it leans.
+            // Tilt amount and tilt direction must survive the round trip.
             size_by: Dynamics {
                 tilt: true,
                 tilt_min: 0.5,

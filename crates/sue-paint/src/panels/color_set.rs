@@ -17,6 +17,8 @@ use sue_wm::{ItemState, MenuItem};
 
 use crate::colorsets::{self, ClsError, Standard};
 use crate::dialogs::ColorTarget;
+use crate::dock::Palette;
+use crate::panels::tearable;
 use crate::studio::SuePaint;
 
 /// Small swatches, in control heights.
@@ -55,17 +57,14 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        use crate::dock::Palette;
-        // Material is a palette of its own, never a tab here.
-        let tabs = [
-            (tr!("color-set"), Palette::ColorSet.symbol(), true, None),
-            (
-                tr!("color-history"),
-                Palette::ColorHistory.symbol(),
-                true,
-                Some(Palette::ColorHistory),
-            ),
-        ];
+        // Color History tears off; Material is never a tab here at all.
+        let own = (
+            Palette::ColorSet.title(),
+            Palette::ColorSet.symbol(),
+            true,
+            None,
+        );
+        let tabs = [own, tearable(Palette::ColorHistory)];
         let (body, tab) = self.torn_header(ui, rect, &tabs, self.set_tab.min(1), theme);
         self.set_tab = tab;
         self.color_set_body(ui, body, cx, theme);

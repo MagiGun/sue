@@ -227,6 +227,31 @@ pub(crate) fn frame_with(
         .drop_without_applying_deltas();
 }
 
+/// Input for the frame after `ctx`'s last one: 16 ms later, on a 1440 by
+/// 900 point screen, carrying `events`.
+pub(crate) fn next_frame_input(ctx: &egui::Context, events: Vec<egui::Event>) -> egui::RawInput {
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(1440.0, 900.0));
+    egui::RawInput {
+        events,
+        time: Some(ctx.input(|input| input.time + 0.016)),
+        screen_rect: Some(screen),
+        ..Default::default()
+    }
+}
+
+/// The main pointer button going down (`pressed`) or up at `pos`, with
+/// no modifier keys.
+pub(crate) fn primary(pos: Pos2, pressed: bool) -> egui::Event {
+    let button = egui::PointerButton::Primary;
+    let modifiers = egui::Modifiers::NONE;
+    egui::Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers,
+    }
+}
+
 pub(crate) fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key {
         key,
@@ -344,12 +369,7 @@ impl PaintDriver {
     /// One frame with `events`; every piece of text it draws and its
     /// rect.
     pub(crate) fn step(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
-            events,
-            time: Some(self.ctx.input(|input| input.time) + 0.016),
-            ..egui::RawInput::default()
-        };
+        let raw = next_frame_input(&self.ctx, events);
         self.now += Duration::from_millis(16);
         let runtime = &mut self.runtime;
         let now = self.now;
@@ -457,21 +477,25 @@ impl PaintDriver {
         &mut self,
         from: Pos2,
         to: Pos2,
-        button: egui::PointerButton,
+        held: egui::PointerButton,
     ) -> Vec<(String, egui::Rect)> {
-        let press = |pos, pressed| egui::Event::PointerButton {
+        let edge = |pos, pressed| egui::Event::PointerButton {
             pos,
-            button,
+            button: held,
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        self.step(vec![egui::Event::PointerMoved(from)]);
-        self.step(vec![press(from, true)]);
-        for index in 1..=20 {
-            let at = from + (to - from) * (index as f32 / 20.0);
-            self.step(vec![egui::Event::PointerMoved(at)]);
+        let path = (0..=20).map(|step| from.lerp(to, step as f32 / 20.0));
+        for (step, at) in path.enumerate() {
+            let mut events = vec![egui::Event::PointerMoved(at)];
+            if step == 0 {
+                // Arrive first, press on the next frame.
+                self.step(events);
+                events = vec![edge(from, true)];
+            }
+            self.step(events);
         }
-        self.step(vec![press(to, false)]);
+        self.step(vec![edge(to, false)]);
         self.settle(10)
     }
 

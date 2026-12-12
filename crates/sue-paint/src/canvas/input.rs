@@ -172,16 +172,17 @@ impl SuePaint {
             || self.files.dialog_open()
             || self.menubar.is_open()
             || !self.ready;
-        let (events, space, time, dt, held, gone) = ctx.input(|input| {
+        let (events, space, time, dt, held) = ctx.input(|input| {
             (
                 input.events.clone(),
                 input.key_down(Key::Space),
                 input.time,
                 input.unstable_dt,
                 input.modifiers,
-                input.pointer.hover_pos().is_none(),
             )
         });
+        // The pointer left the canvas window (or there is none).
+        let gone = ctx.pointer_hover_pos().is_none();
         // Every packet of the pen, for a stroke of the brush engine.
         self.engine_take_samples();
         // The pen turned over to its eraser end picks the Eraser, and back

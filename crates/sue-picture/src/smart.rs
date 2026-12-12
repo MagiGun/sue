@@ -91,16 +91,7 @@ pub fn recognize(points: &[[f32; 2]], step: f32) -> Option<Vec<[f32; 2]>> {
     let near = |center: [f32; 2], radius: f32| {
         move |p: &[f32; 2]| (distance(*p, center) - radius).abs() < radius.max(1.0) * 0.08
     };
-    let circle = circle_fit(&points)
-        .map(|(center, radius)| {
-            let kept: Vec<[f32; 2]> = points
-                .iter()
-                .copied()
-                .filter(near(center, radius))
-                .collect();
-            circle_fit(&kept).unwrap_or((center, radius))
-        })
-        .or_else(|| circle_through(first, middle, last));
+    let circle = settled_circle(&points, &near).or_else(|| circle_through(first, middle, last));
     if let Some((center, radius)) = circle
         && radius < diagonal * 4.0
     {
@@ -160,92 +151,134 @@ fn most(values: impl Iterator<Item = f32>) -> f32 {
     values.get(kept - 1).copied().unwrap_or(0.0)
 }
 
-/// The circle that lies closest to `points` in the least-squares sense
-/// (the algebraic fit: x^2 + y^2 + a x + b y + c = 0 solved for a, b and
-/// c). `None` for fewer than three points or points on a line.
-fn circle_fit(points: &[[f32; 2]]) -> Option<([f32; 2], f32)> {
-    if points.len() < 3 {
+/// Fits a circle to `points`, then fits once more using only the samples
+/// that `near` says belong to that first circle, so a stray bite cannot
+/// drag the result off. Falls back to the first fit when too few remain.
+fn settled_circle<F, G>(points: &[[f32; 2]], near: &F) -> Option<([f32; 2], f32)>
+where
+    F: Fn([f32; 2], f32) -> G,
+    G: Fn(&[f32; 2]) -> bool,
+{
+    let (rough_center, rough_radius) = least_squares_circle(points)?;
+    let belongs = near(rough_center, rough_radius);
+    let inliers: Vec<[f32; 2]> = points.iter().filter(|p| belongs(p)).copied().collect();
+    Some(least_squares_circle(&inliers).unwrap_or((rough_center, rough_radius)))
+}
+
+/// Least-squares circle through `points`: the coefficients d, e, f of
+/// x^2 + y^2 + d x + e y + f = 0 that leave the smallest summed residual,
+/// from the 3 by 3 normal equations solved with Cramer's rule. Coordinates
+/// are taken relative to the centroid first so the sums stay well scaled.
+/// Gives `None` for under three points or for points along one line.
+fn least_squares_circle(points: &[[f32; 2]]) -> Option<([f32; 2], f32)> {
+    let n = points.len();
+    if n < 3 {
         return None;
     }
-    let count = points.len() as f64;
-    // About the mean, for the sums to stay small.
-    let (mx, my) = points.iter().fold((0.0_f64, 0.0_f64), |(x, y), p| {
-        (x + f64::from(p[0]), y + f64::from(p[1]))
+    let inv_n = 1.0 / n as f64;
+    let centroid = points.iter().fold([0.0_f64; 2], |acc, p| {
+        [
+            acc[0] + f64::from(p[0]) * inv_n,
+            acc[1] + f64::from(p[1]) * inv_n,
+        ]
     });
-    let (mx, my) = (mx / count, my / count);
-    let (mut suu, mut suv, mut svv, mut suuu, mut svvv, mut suvv, mut svuu) = (
-        0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64,
-    );
-    for p in points {
-        let (u, v) = (f64::from(p[0]) - mx, f64::from(p[1]) - my);
-        suu += u * u;
-        suv += u * v;
-        svv += v * v;
-        suuu += u * u * u;
-        svvv += v * v * v;
-        suvv += u * v * v;
-        svuu += v * u * u;
+    // Moments of the centred samples: m[0] = sum x x, m[1] = sum x y,
+    // m[2] = sum y y, then z = x x + y y weighted by x, by y, and alone.
+    let mut m = [0.0_f64; 6];
+    for sample in points {
+        let x = f64::from(sample[0]) - centroid[0];
+        let y = f64::from(sample[1]) - centroid[1];
+        let z = x.mul_add(x, y * y);
+        m[0] += x * x;
+        m[1] += x * y;
+        m[2] += y * y;
+        m[3] += z * x;
+        m[4] += z * y;
+        m[5] += z;
     }
-    let det = suu * svv - suv * suv;
-    if det.abs() < 1e-6 * (suu + svv).max(1.0).powi(2) {
+    let [sxx, sxy, syy, szx, szy, sz] = m;
+    // With centred data the sums of x and of y vanish, so the system
+    //   [sxx sxy 0] [d]   [-szx]
+    //   [sxy syy 0] [e] = [-szy]
+    //   [0   0   n] [f]   [-sz ]
+    // splits into a 2 by 2 block for d, e and a direct f.
+    let det = sxx.mul_add(syy, -(sxy * sxy));
+    let scale = (sxx + syy).max(1.0);
+    if det.abs() < 1e-6 * scale * scale {
         return None;
     }
-    let (right_u, right_v) = ((suuu + suvv) / 2.0, (svvv + svuu) / 2.0);
-    let uc = (right_u * svv - right_v * suv) / det;
-    let vc = (right_v * suu - right_u * suv) / det;
-    let radius = (uc * uc + vc * vc + (suu + svv) / count).sqrt();
-    radius
-        .is_finite()
-        .then_some(([(uc + mx) as f32, (vc + my) as f32], radius as f32))
+    let d = (-szx * syy + szy * sxy) / det;
+    let e = (-szy * sxx + szx * sxy) / det;
+    let f = -sz * inv_n;
+    let (cx, cy) = (-d / 2.0, -e / 2.0);
+    let radius = (cx.mul_add(cx, cy * cy) - f).sqrt();
+    if !radius.is_finite() {
+        return None;
+    }
+    Some((
+        [(cx + centroid[0]) as f32, (cy + centroid[1]) as f32],
+        radius as f32,
+    ))
 }
 
 fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// The point a drag of a corrected shape turns and scales it about: the
-/// first point of an open one (a line, an arc or a polyline), so its far end
-/// follows the pen; the middle of a closed one (an ellipse or a polygon), so
-/// the whole shape turns and grows in place. Clip Studio Paint moves a
-/// corrected line's end point the same way, and a shape's size and angle.
+/// Where a corrected shape is anchored while the pen keeps dragging it.
+/// An open path (line, arc, polyline) is anchored at its start, which
+/// leaves its other end free to chase the pen. A closed path (ellipse,
+/// polygon) is anchored at the centre of its bounding box, so it spins and
+/// resizes on the spot. This mirrors how Clip Studio Paint lets a freshly
+/// corrected line be stretched by its end and a figure be turned and sized.
 #[must_use]
-pub fn pivot(path: &[[f32; 2]]) -> [f32; 2] {
-    let (Some(first), Some(last)) = (path.first(), path.last()) else {
-        return [0.0; 2];
-    };
-    if distance(*first, *last) > 1.0 {
-        return *first;
+pub fn pivot(figure: &[[f32; 2]]) -> [f32; 2] {
+    match figure {
+        [] => [0.0, 0.0],
+        [start, .., end] if distance(*start, *end) > 1.0 => *start,
+        [start] => *start,
+        _ => {
+            let [left, top, right, bottom] = bounds(figure);
+            [left + (right - left) * 0.5, top + (bottom - top) * 0.5]
+        }
     }
-    let [x0, y0, x1, y1] = bounds(path);
-    [(x0 + x1) / 2.0, (y0 + y1) / 2.0]
 }
 
-/// The shape `path` as a drag that carries its `reference` point to `to`
-/// leaves it: turned and scaled about `pivot`, from the shape as it was
-/// corrected, so dragging back and forth never drifts. The size stays
-/// between a twentieth and twenty times the corrected one, so a pen
-/// dragged onto the pivot leaves a shape rather than a point.
+/// `figure` moved so that its point `grip` lands on `pen`, by spinning
+/// and resizing it about `anchor`. It always starts from the shape as first
+/// corrected (never from a previous drag), so going back and forth is
+/// exact. The resize is held to the range 1/20 .. 20 so the shape can never
+/// collapse to a dot when the pen crosses the anchor.
 #[must_use]
 pub fn dragged(
-    path: &[[f32; 2]],
-    pivot: [f32; 2],
-    reference: [f32; 2],
-    to: [f32; 2],
+    figure: &[[f32; 2]],
+    anchor: [f32; 2],
+    grip: [f32; 2],
+    pen: [f32; 2],
 ) -> Vec<[f32; 2]> {
-    let arm = |point: [f32; 2]| [point[0] - pivot[0], point[1] - pivot[1]];
-    let (from, now) = (arm(reference), arm(to));
-    let length = from[0].hypot(from[1]);
-    if length < 1e-3 {
-        return path.to_vec();
+    // Treat offsets from the pivot as complex numbers: the map is a single
+    // multiplication by k = (pen - anchor) / (grip - anchor).
+    let (gx, gy) = (grip[0] - anchor[0], grip[1] - anchor[1]);
+    let grip_sq = gx * gx + gy * gy;
+    if grip_sq < 1e-6 {
+        return figure.to_vec();
     }
-    let scale = (now[0].hypot(now[1]) / length).clamp(0.05, 20.0);
-    let turn = wrap(now[1].atan2(now[0]) - from[1].atan2(from[0]));
-    let (sin, cos) = turn.sin_cos();
-    path.iter()
-        .map(|point| {
-            let [x, y] = arm(*point);
-            let (x, y) = (x * scale, y * scale);
-            [pivot[0] + x * cos - y * sin, pivot[1] + x * sin + y * cos]
+    let (wx, wy) = (pen[0] - anchor[0], pen[1] - anchor[1]);
+    let mut kr = (wx * gx + wy * gy) / grip_sq;
+    let mut ki = (wy * gx - wx * gy) / grip_sq;
+    let size = kr.hypot(ki);
+    let held = size.clamp(0.05, 20.0);
+    if size == 0.0 {
+        (kr, ki) = (held, 0.0);
+    } else if held != size {
+        kr *= held / size;
+        ki *= held / size;
+    }
+    figure
+        .iter()
+        .map(|&[x, y]| {
+            let (dx, dy) = (x - anchor[0], y - anchor[1]);
+            [anchor[0] + dx * kr - dy * ki, anchor[1] + dx * ki + dy * kr]
         })
         .collect()
 }
@@ -452,10 +485,10 @@ mod tests {
                 [40.0 + 25.0 * a.cos(), -10.0 + 25.0 * a.sin()]
             })
             .collect();
-        let (center, radius) = circle_fit(&circle).expect("a circle");
+        let (center, radius) = least_squares_circle(&circle).expect("a circle");
         assert!(distance(center, [40.0, -10.0]) < 0.05 && (radius - 25.0).abs() < 0.05);
         let line: Vec<[f32; 2]> = (0..30).map(|i| [i as f32, i as f32 * 2.0]).collect();
-        assert_eq!(circle_fit(&line), None);
+        assert_eq!(least_squares_circle(&line), None);
     }
 
     #[test]
@@ -517,62 +550,85 @@ mod tests {
         assert_eq!(*shape.last().unwrap(), [200.0, 0.0]);
     }
 
-    /// A drag while the pen is still down, after the correction: a line's
-    /// far end follows the pen, and a shape turns and grows about its
-    /// middle, the way Clip Studio Paint does it.
-    #[test]
-    fn a_drag_after_the_correction_moves_the_end_or_whole_shape() {
-        // A corrected line: its far end is what a drag carries.
-        let line = vec![[0.0, 0.0], [25.0, 0.0], [50.0, 0.0], [100.0, 0.0]];
-        assert_eq!(pivot(&line), [0.0, 0.0]);
-        let far = dragged(&line, pivot(&line), [100.0, 0.0], [200.0, 0.0]);
-        assert_eq!(
-            far,
-            vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0], [200.0, 0.0]]
-        );
-        // Pulled the same distance up, it stands on end.
-        let up = dragged(&line, pivot(&line), [100.0, 0.0], [0.0, 100.0]);
-        assert!(distance(up[0], [0.0, 0.0]) < 0.01, "{:?}", up[0]);
-        assert!(distance(up[3], [0.0, 100.0]) < 0.01, "{:?}", up[3]);
-        assert!(
-            distance(up[1], [0.0, 25.0]) < 0.01,
-            "the line stays straight"
-        );
-        // Dragging back to where it was leaves the line as corrected.
-        let back = dragged(&line, pivot(&line), [100.0, 0.0], [100.0, 0.0]);
-        assert!(back.iter().zip(&line).all(|(a, b)| distance(*a, *b) < 0.01));
+    fn close(a: [f32; 2], b: [f32; 2], within: f32) -> bool {
+        distance(a, b) < within
+    }
 
-        // A corrected circle: the whole shape turns and grows about its
-        // middle, and stays a circle.
-        let round: Vec<[f32; 2]> = (0..=32)
+    /// Open paths hang from their first point; closed ones from the middle
+    /// of their box, including shapes that came out of `recognize`.
+    #[test]
+    fn pivots_sit_at_the_start_or_the_middle() {
+        let diagonal = [[10.0, 10.0], [20.0, 20.0], [40.0, 40.0]];
+        assert_eq!(pivot(&diagonal), [10.0, 10.0]);
+        let square = [
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 40.0],
+            [0.0, 40.0],
+            [0.0, 0.0],
+        ];
+        assert_eq!(pivot(&square), [30.0, 20.0]);
+        assert_eq!(pivot(&[]), [0.0, 0.0]);
+
+        let stroke: Vec<[f32; 2]> = (0..=30).map(|i| [3.0 * i as f32, 2.0 * i as f32]).collect();
+        let line = recognize(&wobbly(&stroke), 2.0).expect("reads as a line");
+        assert!(close(pivot(&line), line[0], 0.01));
+
+        let oval: Vec<[f32; 2]> = (0..=72)
             .map(|i| {
-                let a = i as f32 / 32.0 * std::f32::consts::TAU;
-                [100.0 + 50.0 * a.cos(), 100.0 + 50.0 * a.sin()]
+                let t = std::f32::consts::TAU * i as f32 / 72.0;
+                [200.0 + 70.0 * t.cos(), 150.0 + 45.0 * t.sin()]
             })
             .collect();
-        let middle = pivot(&round);
-        assert!(distance(middle, [100.0, 100.0]) < 0.01, "{middle:?}");
-        let grabbed = round[8];
-        let twice = dragged(&round, middle, grabbed, [middle[0] + 100.0, middle[1]]);
-        for point in &twice {
-            assert!(
-                (distance(*point, middle) - 100.0).abs() < 0.5,
-                "not twice as far: {:?}",
-                distance(*point, middle)
-            );
+        let ellipse = recognize(&wobbly(&oval), 2.0).expect("reads as an ellipse");
+        assert!(close(pivot(&ellipse), [200.0, 150.0], 2.0));
+    }
+
+    /// Dragging an open line stretches and swings it about its start; it
+    /// stays straight, and a drag back to the grip gives the original.
+    #[test]
+    fn dragging_a_line_moves_its_far_end() {
+        let line = [[0.0, 0.0], [0.0, 30.0], [0.0, 60.0]];
+        let anchor = pivot(&line);
+        let longer = dragged(&line, anchor, [0.0, 60.0], [0.0, 90.0]);
+        assert_eq!(longer, vec![[0.0, 0.0], [0.0, 45.0], [0.0, 90.0]]);
+
+        let swung = dragged(&line, anchor, [0.0, 60.0], [-60.0, 0.0]);
+        let expect = [[0.0, 0.0], [-30.0, 0.0], [-60.0, 0.0]];
+        for (got, want) in swung.iter().zip(expect) {
+            assert!(close(*got, want, 0.01), "{got:?} vs {want:?}");
         }
-        // And the same shape read off a stroke as people draw it: a rough
-        // line's pivot is its first point, a rough circle's its middle.
-        let rough: Vec<[f32; 2]> = (0..=20).map(|i| [i as f32 * 5.0, 0.0]).collect();
-        let corrected = recognize(&wobbly(&rough), 2.0).expect("a corrected line");
-        assert!(distance(pivot(&corrected), corrected[0]) < 0.01);
-        let drawn: Vec<[f32; 2]> = (0..=60)
+
+        let home = dragged(&line, anchor, [0.0, 60.0], [0.0, 60.0]);
+        for (got, want) in home.iter().zip(line) {
+            assert!(close(*got, want, 0.01));
+        }
+    }
+
+    /// A closed shape turns and grows about its middle and keeps its form;
+    /// pulling the pen right onto the pivot still leaves a small shape.
+    #[test]
+    fn dragging_a_closed_shape_turns_and_scales_it() {
+        let ring: Vec<[f32; 2]> = (0..=40)
             .map(|i| {
-                let a = i as f32 / 60.0 * std::f32::consts::TAU;
-                [100.0 + 60.0 * a.cos(), 100.0 + 40.0 * a.sin()]
+                let t = std::f32::consts::TAU * i as f32 / 40.0;
+                [-20.0 + 30.0 * t.cos(), 5.0 + 30.0 * t.sin()]
             })
             .collect();
-        let corrected = recognize(&wobbly(&drawn), 2.0).expect("a corrected ellipse");
-        assert!(distance(pivot(&corrected), [100.0, 100.0]) < 2.0);
+        let centre = pivot(&ring);
+        assert!(close(centre, [-20.0, 5.0], 0.01), "{centre:?}");
+        let grip = ring[10];
+        let bigger = dragged(&ring, centre, grip, [centre[0] - 90.0, centre[1]]);
+        for p in &bigger {
+            let r = distance(*p, centre);
+            assert!((r - 90.0).abs() < 0.5, "radius {r}");
+        }
+        assert!(close(bigger[10], [centre[0] - 90.0, centre[1]], 0.01));
+
+        let squeezed = dragged(&ring, centre, grip, centre);
+        for p in &squeezed {
+            let r = distance(*p, centre);
+            assert!((r - 1.5).abs() < 0.01, "kept at a twentieth: {r}");
+        }
     }
 }

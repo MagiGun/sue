@@ -13,6 +13,7 @@ use sue_wm::ui::{Density, Radius, Space, TextRole};
 use sue_wm::{AppletContext, ItemState, MenuItem, ShellRequest, Theme};
 
 use crate::commands::subtool;
+use crate::dock::Palette;
 use crate::panels::child;
 use crate::panels::sub_tool_detail::NamingKind;
 use crate::panels::tool::ToolDrag;
@@ -60,7 +61,6 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        use crate::dock::Palette;
         let tabs = [
             (
                 tr!("tool-group"),

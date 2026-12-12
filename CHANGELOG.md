@@ -1864,25 +1864,25 @@ follow [Semantic Versioning](https://semver.org/).
   pen had as it lifted instead of taking full pressure, and letting go
   no longer paints one more point. A big brush lifted with a hook no
   longer leaves a scrap of the hook behind.
-- Sue Paint's palette icons in the strips beside the canvas answer clicks
-  again: the grip that drags an icon out of the strip was sitting over the
-  icon and taking its clicks, so a collapsed palette could not be opened
-  from its icon at all.
-- Sue Paint's color wheel is smooth at every size: the hue ring's two
-  circular edges are feathered, since egui antialiases no mesh, and the
-  saturation and value square's mesh follows the wheel's size. It used to
-  draw a stair-stepped circle over a gradient with a visible grid in it.
-- A picture drawn smaller than it is stays smooth: Sue Paint's canvas now
-  samples the mip chain of the picture's texture, so what a screen pixel
-  covers is averaged instead of sampled. Thin lines used to come out ragged,
-  of a weight that wandered along them, and places where lines met went
-  solid. Magnified pixels are untouched: the nearest filter is still what
+- Clicking a palette icon in the strips beside Sue Paint's canvas works
+  again. The handle for dragging an icon out of the strip lay on top of
+  the icon and swallowed the click, so a collapsed palette could not be
+  opened that way.
+- The color wheel in Sue Paint looks clean at any size. egui does not
+  antialias meshes, so the hue ring now fades out over its inner and outer
+  edges, and the saturation and value square gets a mesh as fine as the
+  wheel is large. Before, the ring was jagged and the square showed a grid.
+- Pictures shown smaller than their real size stay smooth. Sue Paint's
+  canvas reads the picture's texture through its mip levels, so each screen
+  pixel shows the average of the picture pixels under it, not one sample.
+  Thin lines used to look broken and uneven in weight, and crossings filled
+  in. Zoomed-in pixels look as before: the nearest filter still
   draws them.
-- A Smart Shape line or shape can still be adjusted while the pen is down:
-  after a stroke corrects itself, dragging before you lift still moves it, the
-  way Clip Studio Paint does. A line's far end follows the pen, a shape turns
-  and grows around its middle, and what the drag leaves is what lifting the
-  pen keeps, still one stroke to undo.
+- Smart Shape figures can be reshaped before the pen comes up. Once a
+  stroke has turned into a clean line or shape, keep dragging and it moves
+  along, as in Clip Studio Paint: a line stretches and swings from its start
+  and a closed shape rotates and scales about its middle. Lifting keeps the
+  result, and undo still takes it back in one step.
 - Undo, Redo, Open, Save and Quit show in a studio's menus the keys they
   really have: change one in Settings (Keymaps) and the menu follows, as
   it already did for the studio's own commands.

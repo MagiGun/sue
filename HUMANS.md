@@ -741,8 +741,8 @@ Once a canvas is open:
 - **Smart Shape:** hold the pen still for a moment at the end of a stroke
   and it becomes the clean shape you meant: a straight line, an arc, an
   ellipse or circle, or a polygon such as a rectangle or triangle. Lift the
-  pen to keep it. Before you lift, a drag still adjusts it, as in Clip Studio
-  Paint: a line's far end follows the pen, and a shape turns and grows around
+  pen to keep it. Until then, moving the pen reshapes it the way Clip Studio
+  Paint does: a line swings on its start, a shape spins and scales about
   its middle. Each pen and brush has it on or off in Tool Property. A slip
   of the hand (a spike in a line, a bite out of an arc) is read past.
   Settings, Sue Paint, Pen and tools has **Hold to create figures** (off:

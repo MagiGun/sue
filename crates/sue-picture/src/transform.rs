@@ -545,19 +545,20 @@ pub fn place_with(
     piece: &[u8],
     size: [u32; 2],
     quad: &Quad,
-    interpolation: Interpolation,
+    sampling: Interpolation,
 ) -> Vec<u8> {
-    let mut out = rest.to_vec();
+    let whole_layer = [0, 0, width, height];
+    let mut layer = rest.to_vec();
     place_into(
-        &mut out,
+        &mut layer,
         [width, height],
         piece,
         size,
         quad,
-        interpolation,
-        [0, 0, width, height],
+        sampling,
+        whole_layer,
     );
-    out
+    layer
 }
 
 /// The pixels [`place_with`] could change for `quad` on a layer of
@@ -590,91 +591,129 @@ pub fn place_into(
     interpolation: Interpolation,
     clip: [u32; 4],
 ) {
-    let [width, height] = layer;
-    let Some(back) = invert(&square_to_quad(quad)) else {
+    let Some(lookup) = PieceLookup::new(quad, size) else {
         return;
     };
-    let Some([x0, y0, x1, y1]) = reach(quad, layer) else {
+    let Some(bounds) = reach(quad, layer) else {
         return;
     };
-    let (x0, y0) = (x0.max(clip[0]), y0.max(clip[1]));
-    let (x1, y1) = (x1.min(clip[2]).min(width), y1.min(clip[3]).min(height));
-    if x0 >= x1 || y0 >= y1 {
+    let left = bounds[0].max(clip[0]);
+    let top = bounds[1].max(clip[1]);
+    let right = bounds[2].min(clip[2]).min(layer[0]);
+    let bottom = bounds[3].min(clip[3]).min(layer[1]);
+    if right <= left || bottom <= top {
         return;
     }
-    let stride = width as usize * 4;
-    // Which side of the horizon the quad is on: a pixel on the other
-    // side maps backwards (a perspective quad's mirror image) and must
-    // not draw.
-    let w_of = |x: f64, y: f64| back[6] * x + back[7] * y + back[8];
-    let mid = middle(quad);
-    let side = w_of(f64::from(mid[0]), f64::from(mid[1])).signum();
-    // One source pixel of margin, so the edge fades instead of cutting.
-    let (mu, mv) = (
-        1.0 / f64::from(size[0].max(1)),
-        1.0 / f64::from(size[1].max(1)),
-    );
-    // One row of the result: every pixel of it inside the quad samples
-    // the piece and is laid over what is there.
-    let row = |y: u32, line: &mut [u8]| {
-        for x in x0..x1 {
-            let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-            if w_of(px, py) * side <= 0.0 {
+    let stride = layer[0] as usize * 4;
+    let paint_row = |y: u32, row: &mut [u8]| {
+        let cy = f64::from(y) + 0.5;
+        for x in left..right {
+            let Some([u, v]) = lookup.uv(f64::from(x) + 0.5, cy) else {
                 continue;
-            }
-            let [u, v] = apply(&back, [px, py]);
-            if !(-mu..=1.0 + mu).contains(&u) || !(-mv..=1.0 + mv).contains(&v) {
-                continue;
-            }
-            let source = interpolation.sample(
+            };
+            let colour = interpolation.sample(
                 piece,
                 size[0],
                 size[1],
                 (u * f64::from(size[0])) as f32,
                 (v * f64::from(size[1])) as f32,
             );
-            let a = f32::from(source[3]) / 255.0;
-            if a <= 0.0 {
-                continue;
-            }
-            let at = x as usize * 4;
-            let under = f32::from(line[at + 3]) / 255.0;
-            let alpha = a + under * (1.0 - a);
-            for channel in 0..3 {
-                let mixed = f32::from(source[channel]) * a
-                    + f32::from(line[at + channel]) * under * (1.0 - a);
-                line[at + channel] = (mixed / alpha).round().clamp(0.0, 255.0) as u8;
-            }
-            line[at + 3] = (alpha * 255.0).round() as u8;
+            let start = x as usize * 4;
+            lay_over(&mut row[start..start + 4], colour);
         }
     };
-    let band = &mut out[y0 as usize * stride..y1 as usize * stride];
-    let count = (y1 - y0) as usize;
-    // A big piece is shared out over the cores, a band of rows each.
-    let threads = if (x1 - x0) as usize * count < 1 << 16 {
+    let rows = &mut out[top as usize * stride..bottom as usize * stride];
+    let tall = (bottom - top) as usize;
+    let small = (right - left) as usize * tall < 1 << 16;
+    let workers = if small {
         1
     } else {
-        std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .clamp(1, 32)
+        crate::composite::workers().clamp(1, 32)
     };
-    if threads <= 1 {
-        for (index, line) in band.chunks_mut(stride).enumerate() {
-            row(y0 + index as u32, line);
+    if workers == 1 {
+        for (y, row) in (top..).zip(rows.chunks_mut(stride)) {
+            paint_row(y, row);
         }
         return;
     }
-    let per = count.div_ceil(threads);
-    std::thread::scope(|scope| {
-        for (part, chunk) in band.chunks_mut(per * stride).enumerate() {
-            let row = &row;
-            scope.spawn(move || {
-                for (index, line) in chunk.chunks_mut(stride).enumerate() {
-                    row(y0 + (part * per + index) as u32, line);
+    // Hand each thread one contiguous band of whole rows.
+    let band_rows = tall.div_ceil(workers);
+    std::thread::scope(|threads| {
+        let mut first_row = top;
+        for band in rows.chunks_mut(band_rows * stride) {
+            let paint_row = &paint_row;
+            let band_top = first_row;
+            threads.spawn(move || {
+                for (offset, row) in band.chunks_mut(stride).enumerate() {
+                    paint_row(band_top + offset as u32, row);
                 }
             });
+            first_row += band_rows as u32;
         }
     });
+}
+
+/// Maps layer positions back onto the piece's unit square for one quad.
+struct PieceLookup {
+    /// The layer-to-square projective matrix.
+    back: Matrix,
+    /// The sign the homogeneous w takes on the quad's own side of its
+    /// horizon. Points where w has the other sign are the quad's mirror
+    /// image under the projection and are never drawn.
+    facing: f64,
+    /// How far outside the unit square still samples, one source pixel
+    /// along each axis, so the edge feathers out rather than clipping.
+    slack: [f64; 2],
+}
+
+impl PieceLookup {
+    fn new(quad: &Quad, size: [u32; 2]) -> Option<Self> {
+        let back = invert(&square_to_quad(quad))?;
+        let centre = middle(quad);
+        let facing = homogeneous_w(&back, f64::from(centre[0]), f64::from(centre[1])).signum();
+        let slack = [
+            f64::from(size[0].max(1)).recip(),
+            f64::from(size[1].max(1)).recip(),
+        ];
+        Some(Self {
+            back,
+            facing,
+            slack,
+        })
+    }
+
+    /// The square coordinates for the layer point, or `None` when it lies
+    /// past the horizon or outside the square plus its slack.
+    fn uv(&self, x: f64, y: f64) -> Option<[f64; 2]> {
+        if homogeneous_w(&self.back, x, y) * self.facing <= 0.0 {
+            return None;
+        }
+        let [u, v] = apply(&self.back, [x, y]);
+        let inside = |t: f64, pad: f64| t >= -pad && t <= 1.0 + pad;
+        (inside(u, self.slack[0]) && inside(v, self.slack[1])).then_some([u, v])
+    }
+}
+
+/// The third homogeneous coordinate `m` gives the point, whose sign says
+/// which side of the projective horizon it falls on.
+fn homogeneous_w(m: &Matrix, x: f64, y: f64) -> f64 {
+    m[6] * x + m[7] * y + m[8]
+}
+
+/// Source-over: `top` (straight alpha) composited onto the pixel `dst`.
+fn lay_over(dst: &mut [u8], top: [u8; 4]) {
+    let cover = f32::from(top[3]) / 255.0;
+    if cover <= 0.0 {
+        return;
+    }
+    let below = f32::from(dst[3]) / 255.0;
+    let through = 1.0 - cover;
+    let result = cover + below * through;
+    for (value, fresh) in dst.iter_mut().zip(top).take(3) {
+        let blend = f32::from(fresh) * cover + f32::from(*value) * below * through;
+        *value = (blend / result).round().clamp(0.0, 255.0) as u8;
+    }
+    dst[3] = (result * 255.0).round() as u8;
 }
 
 #[cfg(test)]
@@ -745,95 +784,88 @@ mod tests {
         assert!(lift(&[0; 64], 4, 4, None).is_none(), "nothing to lift");
     }
 
+    /// A square piece turned by half a radian and doubled still fills its
+    /// middle solidly, and the layer corners it does not cover stay empty.
     #[test]
-    fn a_turned_piece_keeps_its_edge_and_stays_inside_its_quad() {
-        let (width, height) = (24, 24);
-        let piece = vec![255_u8; 6 * 6 * 4];
-        let rest = vec![0_u8; (width * height * 4) as usize];
-        let quad = rotated([12.0, 12.0], 6.0, 6.0, [2.0, 2.0], 0.5);
-        let out = place(&rest, width, height, &piece, [6, 6], &quad);
-        let alpha = |x: u32, y: u32| out[((y * width + x) * 4 + 3) as usize];
-        assert_eq!(alpha(12, 12), 255);
-        assert_eq!(alpha(0, 0), 0);
-        assert_eq!(alpha(23, 0), 0);
+    fn turning_a_piece_keeps_it_within_its_quad() {
+        const SIDE: u32 = 24;
+        let solid = [255_u8; 6 * 6 * 4];
+        let empty = vec![0_u8; (SIDE * SIDE * 4) as usize];
+        let turned = rotated([12.0, 12.0], 6.0, 6.0, [2.0, 2.0], 0.5);
+        let placed = place(&empty, SIDE, SIDE, &solid, [6, 6], &turned);
+        let cover = |x: u32, y: u32| placed[(4 * (x + y * SIDE) + 3) as usize];
+        assert_eq!(cover(12, 12), 255, "the middle is covered");
+        for (x, y) in [(0, 0), (SIDE - 1, 0)] {
+            assert_eq!(cover(x, y), 0, "corner {x}, {y} stays clear");
+        }
     }
 
+    /// One corner pulled across its neighbour folds the quad; the layer
+    /// pixels on the far side of its horizon would map back onto the piece
+    /// as a mirror image, and none of them may be drawn.
     #[test]
     fn a_folded_quad_draws_nothing_past_its_horizon() {
-        // A corner dragged past its neighbour: the quad's horizon cuts
-        // through its bounds, and the pixels past it map backwards onto
-        // the piece, a mirror image that must not draw.
-        let (width, height) = (64_u32, 64_u32);
-        let piece = vec![255_u8; 8 * 8 * 4];
-        let rest = vec![0_u8; (width * height * 4) as usize];
-        let quad: Quad = [[17.0, 8.0], [32.0, 15.0], [63.0, 57.0], [60.0, 48.0]];
-        let out = place(&rest, width, height, &piece, [8, 8], &quad);
-        let back = invert(&square_to_quad(&quad)).unwrap();
-        let w_of = |x: f64, y: f64| back[6] * x + back[7] * y + back[8];
-        let mid = middle(&quad);
-        let side = w_of(f64::from(mid[0]), f64::from(mid[1])).signum();
-        let mut past = 0;
-        for y in 0..height {
-            for x in 0..width {
-                let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-                let [u, v] = apply(&back, [px, py]);
-                if w_of(px, py) * side <= 0.0
-                    && (0.0..=1.0).contains(&u)
-                    && (0.0..=1.0).contains(&v)
-                {
-                    past += 1;
-                    assert_eq!(out[((y * width + x) * 4 + 3) as usize], 0, "{x}, {y}");
-                }
+        const SIDE: u32 = 64;
+        let solid = [255_u8; 8 * 8 * 4];
+        let empty = vec![0_u8; (SIDE * SIDE * 4) as usize];
+        let folded: Quad = [[17.0, 8.0], [32.0, 15.0], [63.0, 57.0], [60.0, 48.0]];
+        let placed = place(&empty, SIDE, SIDE, &solid, [8, 8], &folded);
+        let to_square = invert(&square_to_quad(&folded)).unwrap();
+        let centre = middle(&folded);
+        let own_side = homogeneous_w(&to_square, centre[0].into(), centre[1].into()) > 0.0;
+        let mut mirrored = 0_usize;
+        for index in 0..SIDE * SIDE {
+            let (cx, cy) = (f64::from(index % SIDE) + 0.5, f64::from(index / SIDE) + 0.5);
+            if (homogeneous_w(&to_square, cx, cy) > 0.0) == own_side {
+                continue;
+            }
+            let uv = apply(&to_square, [cx, cy]);
+            if uv.iter().all(|t| (0.0..=1.0).contains(t)) {
+                mirrored += 1;
+                assert_eq!(placed[(index * 4 + 3) as usize], 0, "pixel {index}");
             }
         }
-        assert!(past > 0, "the mirror image falls in the bounds");
+        assert!(mirrored > 0, "some mirror pixels fall inside the bounds");
     }
 
+    /// Placing with a clip changes exactly the clipped pixels, and they
+    /// come out as the unclipped placement has them, for every sampling
+    /// mode and on a piece large enough to use several threads.
     #[test]
     fn a_piece_placed_in_part_matches_the_whole_and_spares_the_rest() {
-        // Big enough to be shared out over the cores.
-        let (width, height) = (400_u32, 300_u32);
-        let piece: Vec<u8> = (0..120 * 80)
-            .flat_map(|at: u32| [(at % 251) as u8, (at / 7 % 256) as u8, 90, 255])
+        let layer = [400_u32, 300_u32];
+        let piece_size = [120_u32, 80_u32];
+        let piece: Vec<u8> = (0..piece_size[0] * piece_size[1])
+            .flat_map(|n: u32| [(n % 251) as u8, (n / 7 % 256) as u8, 90, 255])
             .collect();
-        let under = vec![10_u8; (width * height * 4) as usize];
+        let base = vec![10_u8; (layer[0] * layer[1] * 4) as usize];
         let quad: Quad = [[20.0, 30.0], [380.0, 10.0], [360.0, 290.0], [5.0, 250.0]];
-        for interpolation in Interpolation::ALL {
-            let whole = place_with(
-                &under,
-                width,
-                height,
-                &piece,
-                [120, 80],
-                &quad,
-                interpolation,
-            );
-            let mut out = under.clone();
-            let clip = [100, 50, 250, 200];
-            place_into(
-                &mut out,
-                [width, height],
-                &piece,
-                [120, 80],
-                &quad,
-                interpolation,
-                clip,
-            );
-            for y in 0..height {
-                for x in 0..width {
-                    let at = ((y * width + x) * 4) as usize;
-                    let inside = (clip[0]..clip[2]).contains(&x) && (clip[1]..clip[3]).contains(&y);
-                    let want = if inside {
-                        &whole[at..at + 4]
-                    } else {
-                        &under[at..at + 4]
-                    };
-                    assert_eq!(&out[at..at + 4], want, "{interpolation:?} at {x}, {y}");
-                }
+        let clip = [100, 50, 250, 200];
+        for mode in Interpolation::ALL {
+            let full = place_with(&base, layer[0], layer[1], &piece, piece_size, &quad, mode);
+            let mut part = base.clone();
+            place_into(&mut part, layer, &piece, piece_size, &quad, mode, clip);
+            let width = layer[0] as usize;
+            for (index, (got, (whole, before))) in part
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(
+                    full.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(base.as_chunks::<4>().0.iter()),
+                )
+                .enumerate()
+            {
+                let (x, y) = ((index % width) as u32, (index / width) as u32);
+                let clipped = x >= clip[0] && x < clip[2] && y >= clip[1] && y < clip[3];
+                let want = if clipped { whole } else { before };
+                assert_eq!(got, want, "{mode:?} at {x}, {y}");
             }
         }
-        assert_eq!(reach(&quad, [width, height]), Some([5, 10, 381, 291]));
-        assert_eq!(reach(&[[-9.0, -9.0]; 4], [width, height]), None);
+        assert_eq!(reach(&quad, layer), Some([5, 10, 381, 291]));
+        assert_eq!(reach(&[[-9.0, -9.0]; 4], layer), None);
     }
 
     fn near(a: [f32; 2], b: [f32; 2]) -> bool {

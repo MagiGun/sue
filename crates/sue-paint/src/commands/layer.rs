@@ -593,17 +593,17 @@ fn duplicate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     // Every picked layer is copied, as one step; the copies are picked.
     let picked = paint.picked_layers(&cx.world.arena);
     if picked.len() > 1 {
-        match doc::duplicate_layers(&cx.world.arena, picture, &picked) {
-            Ok((edit, copies)) => {
-                if SuePaint::apply(cx, edit)
-                    && let Some(doc) = paint.doc_mut()
-                    && let Some((top, rest)) = copies.split_last()
-                {
-                    doc.layer = Some(*top);
-                    doc.picked = rest.to_vec();
-                }
-            }
-            Err(error) => cx.fail(error),
+        let (edit, copies) = match doc::duplicate_layers(&cx.world.arena, picture, &picked) {
+            Ok(made) => made,
+            Err(why) => return cx.fail(why),
+        };
+        if !SuePaint::apply(cx, edit) {
+            return;
+        }
+        // The topmost copy becomes current, the others stay picked.
+        if let (Some(doc), Some((topmost, others))) = (paint.doc_mut(), copies.split_last()) {
+            doc.layer = Some(*topmost);
+            doc.picked = others.to_vec();
         }
         return;
     }

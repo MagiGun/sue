@@ -34,8 +34,20 @@ mod tool_property;
 use egui::{Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use sue_wm::{AppletContext, Theme};
 
+use crate::dock::Palette;
 use crate::studio::SuePaint;
 use sue_wm::icons::{self, Icon};
+
+/// A header tab for a palette that also lives on its own, so it can be
+/// torn off: named and drawn as that palette, and always offered.
+pub(crate) fn tearable(palette: Palette) -> (String, Icon, bool, Option<Palette>) {
+    tearable_with(palette, palette.symbol())
+}
+
+/// [`tearable`] with an icon of the caller's choosing.
+pub(crate) fn tearable_with<I>(palette: Palette, icon: I) -> (String, I, bool, Option<Palette>) {
+    (palette.title(), icon, true, Some(palette))
+}
 
 pub(crate) use auto_action::MENU_COMMANDS as AUTO_ACTION_COMMANDS;
 pub(crate) use command_bar::icon_picker;
@@ -287,18 +299,31 @@ fn tall_slider(
 }
 
 impl SuePaint {
+    /// Runs `draw` with the tab number `slot` points at set to `tab`, and
+    /// puts the tab people chose back afterwards: a torn-off tab draws the
+    /// body of the palette it came from without changing that palette.
+    fn drawn_as_tab(
+        &mut self,
+        slot: fn(&mut Self) -> &mut u8,
+        tab: u8,
+        draw: impl FnOnce(&mut Self),
+    ) {
+        let chosen = std::mem::replace(slot(self), tab);
+        draw(self);
+        *slot(self) = chosen;
+    }
+
     /// A palette of its own for what is also a tab elsewhere (Clip Studio
     /// Paint's Material, Layer Property, History, Animation Cels, Sub
     /// View, Auto Action, Item Bank and Info palettes).
     pub(crate) fn single_palette(
         &mut self,
         ui: &mut Ui,
-        palette: crate::dock::Palette,
+        palette: Palette,
         rect: Rect,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        use crate::dock::Palette;
         let (body, _) = header(
             ui,
             rect,
@@ -321,12 +346,11 @@ impl SuePaint {
             Palette::ItemBank => self.item_bank_tab(ui, body, cx, theme),
             Palette::Info => self.info_tab(ui, body, cx, theme),
             // Torn off their palettes' tabs.
-            Palette::ToolProperty => {
-                let was = self.tool_tab;
-                self.tool_tab = 1;
-                self.tool_panel_body(ui, body, cx, theme);
-                self.tool_tab = was;
-            }
+            Palette::ToolProperty => self.drawn_as_tab(
+                |paint| &mut paint.tool_tab,
+                1,
+                |paint| paint.tool_panel_body(ui, body, cx, theme),
+            ),
             Palette::BrushGrid => self.brush_size_grid(ui, body.shrink(pad), theme),
             Palette::SubToolDetail => self.sub_tool_detail(ui, body, cx, theme),
             Palette::ColorSlider => {
@@ -335,12 +359,11 @@ impl SuePaint {
             }
             Palette::Intermediate => self.intermediate_colors(ui, body.shrink(pad), theme),
             Palette::Approximate => self.approximate_colors(ui, body.shrink(pad), theme),
-            Palette::ColorHistory => {
-                let was = self.set_tab;
-                self.set_tab = 1;
-                self.color_set_body(ui, body, cx, theme);
-                self.set_tab = was;
-            }
+            Palette::ColorHistory => self.drawn_as_tab(
+                |paint| &mut paint.set_tab,
+                1,
+                |paint| paint.color_set_body(ui, body, cx, theme),
+            ),
             _ => {}
         }
     }
@@ -355,7 +378,7 @@ impl SuePaint {
         &mut self,
         ui: &mut Ui,
         rect: Rect,
-        tabs: &[(String, I, bool, Option<crate::dock::Palette>)],
+        tabs: &[(String, I, bool, Option<Palette>)],
         selected: u8,
         theme: &Theme,
     ) -> (Rect, u8) {

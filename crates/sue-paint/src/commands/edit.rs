@@ -83,9 +83,10 @@ pub(crate) fn history_label(
 
 /// Edit, Undo and Edit, Redo: the words being typed are kept first.
 fn step_history(cx: &mut AppletContext<'_>, redo: bool) {
-    if let Err(error) = cx.undo(redo) {
-        cx.fail(tr!("undo-failed", error = crate::why(&error)));
-    }
+    let Err(problem) = cx.undo(redo) else {
+        return;
+    };
+    cx.fail(tr!("undo-failed", error = crate::why(&problem)));
 }
 
 fn undo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -96,16 +97,24 @@ fn redo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     step_history(cx, true);
 }
 
+/// Cut and Copy both take Sue Paint's own copy and then hand the same
+/// pixels to the system clipboard; `false` when nothing was copied.
+fn copy_for_everyone(paint: &mut SuePaint, cx: &mut AppletContext<'_>) -> bool {
+    let copied = paint.copy(cx);
+    if copied {
+        paint.share_clipboard();
+    }
+    copied
+}
+
 fn cut(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.copy(cx) {
-        paint.publish_clipboard();
+    if copy_for_everyone(paint, cx) {
         paint.run_clear(cx, false, &tr!("cut"));
     }
 }
 
 fn copy(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.copy(cx) {
-        paint.publish_clipboard();
+    if copy_for_everyone(paint, cx) {
         cx.notify(tr!("copied"));
     }
 }

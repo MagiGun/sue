@@ -405,16 +405,19 @@ impl SuePaint {
                 // Place Layer Here: a layer from outside the folder
                 // becomes its cel, shown from this frame on.
                 let folder = anim::track_folder(&sequence.tracks[row.track]);
+                // Not the folder itself, not already a cel in it, and not
+                // a folder that holds it.
+                let holders =
+                    folder.map_or_else(Vec::new, |own| crate::doc::folders_around(arena, own));
+                let placeable = |layer: EntityId| {
+                    folder != Some(layer)
+                        && crate::doc::folder_of(arena, layer) != folder
+                        && !holders.contains(&layer)
+                };
                 let outside: Vec<MenuItem> = crate::doc::layers(arena, picture)
                     .into_iter()
                     .rev()
-                    .filter(|info| {
-                        Some(info.id) != folder
-                            && crate::doc::folder_of(arena, info.id) != folder
-                            && folder.is_none_or(|folder| {
-                                !crate::doc::folders_around(arena, folder).contains(&info.id)
-                            })
-                    })
+                    .filter(|layer| placeable(layer.id))
                     .take(40)
                     .map(|info| MenuItem::action(info.name, format!("anim.cel.place.{}", info.id)))
                     .collect();
@@ -596,28 +599,27 @@ impl SuePaint {
         // Over the frames, as Clip Studio Paint: the wheel zooms around the
         // pointer, Shift and the wheel pan, Alt and the wheel scroll the
         // tracks, Space and a drag or the middle button pan.
-        let (hover, wheel, shift, alt, space, middle, primary, motion) = ui.input(|input| {
-            (
-                input.pointer.hover_pos(),
-                input.smooth_scroll_delta,
-                input.modifiers.shift,
-                input.modifiers.alt,
-                input.key_down(egui::Key::Space),
-                input.pointer.middle_down(),
-                input.pointer.primary_down(),
-                input.pointer.delta(),
-            )
-        });
+        let hover = ui.ctx().pointer_hover_pos();
         let over = hover.filter(|_| ui.rect_contains_pointer(frames_area));
-        let panning = over.is_some() && (middle || (space && primary));
+        let (space_held, middle, primary, drag) = ui.input(|input| {
+            let pen = &input.pointer;
+            let space = input.key_down(egui::Key::Space);
+            (space, pen.middle_down(), pen.primary_down(), pen.delta())
+        });
+        let panning = over.is_some() && (middle || (space_held && primary));
         if let Some(pos) = over {
-            if panning {
-                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                self.timeline_view.pan(motion.x, step);
-                self.timeline_view.scroll(motion.y);
-            } else if space {
-                ui.ctx().set_cursor_icon(CursorIcon::Grab);
+            let cursor = if panning {
+                self.timeline_view.pan(drag.x, step);
+                self.timeline_view.scroll(drag.y);
+                Some(CursorIcon::Grabbing)
+            } else {
+                space_held.then_some(CursorIcon::Grab)
+            };
+            if let Some(cursor) = cursor {
+                ui.ctx().set_cursor_icon(cursor);
             }
+            let (wheel, held) = ui.input(|input| (input.smooth_scroll_delta, input.modifiers));
+            let (shift, alt) = (held.shift, held.alt);
             if wheel != egui::Vec2::ZERO {
                 step =
                     self.timeline_view
@@ -974,11 +976,11 @@ impl SuePaint {
                         .and_then(sue_core::Value::as_bool)
                         .unwrap_or(false)
                 });
-            let visible = target
-                .and_then(|layer| cx.world.arena.get_by_id(layer).ok())
-                .map_or(!track.muted, |entity| {
-                    sue_model::picture::LayerStyle::of(entity).visible
-                });
+            // A track's eye follows its layer, or its own mute without one.
+            let visible = match target.and_then(|layer| cx.world.arena.get_by_id(layer).ok()) {
+                Some(layer) => sue_model::picture::LayerStyle::of(layer).visible,
+                None => !track.muted,
+            };
             // The layer's palette color, as a strip at the left of its
             // name and the line of what each cel holds.
             let tint = target

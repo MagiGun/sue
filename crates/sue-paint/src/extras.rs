@@ -554,19 +554,21 @@ impl SuePaint {
     /// Use Current Workspace as Default: the palettes as they are now are
     /// where Reset to Default goes back to, kept in the data folder.
     pub(crate) fn set_default_workspace(&mut self, cx: &mut AppletContext<'_>) {
-        let space = self.workspace_now(&tr!("workspace"));
-        let text = workspaces_text(std::slice::from_ref(&space));
-        let folder = crate::colorsets::folder(cx);
-        let file = crate::layout_style::file_for(self.layout_style, DEFAULT_FILE);
-        match write(folder.as_deref(), &file, &text) {
-            Ok(()) => cx.notify(tr!("default-workspace-saved")),
-            Err(error) => cx.fail(tr!(
-                "cannot-keep-the-palettes-settings",
-                error = crate::why(&error)
-            )),
+        let current = self.workspace_now(&tr!("workspace"));
+        let target = crate::layout_style::file_for(self.layout_style, DEFAULT_FILE);
+        let written = write(
+            crate::colorsets::folder(cx).as_deref(),
+            &target,
+            &workspaces_text(std::slice::from_ref(&current)),
+        );
+        // This run uses the new default whether or not the file was saved.
+        self.default_workspace.replace(current);
+        if let Err(problem) = written {
+            let why = crate::why(&problem);
+            cx.fail(tr!("cannot-keep-the-palettes-settings", error = why));
+        } else {
+            cx.notify(tr!("default-workspace-saved"));
         }
-        // Kept for this run even when the folder cannot be written.
-        self.default_workspace = Some(space);
     }
 
     /// Lays the palettes out as workspace `index` says; it becomes the one

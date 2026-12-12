@@ -667,12 +667,7 @@ fn sue_paint_timeline_zooms_and_pans_with_the_wheel_and_the_middle_button() {
             .world
             .arena
             .iter()
-            .filter(|(_, entity)| {
-                entity
-                    .property("folder.animation")
-                    .and_then(sue_core::Value::as_bool)
-                    == Some(true)
-            })
+            .filter(|(_, entity)| animation_folder(entity))
             .map(|(_, entity)| sue_model::picture::LayerStyle::of(entity).visible)
             .collect::<Vec<bool>>()
     };
@@ -737,6 +732,13 @@ fn timeline_of(paint: &PaintDriver) -> sue_model::Sequence {
     sue_paint::anim::timeline(&paint.runtime.engine.world.arena, open_picture(paint))
         .expect("a timeline")
         .clone()
+}
+
+/// Whether `entity` carries the animation folder flag set to on.
+fn animation_folder(entity: &sue_core::Entity) -> bool {
+    entity
+        .property("folder.animation")
+        .is_some_and(|flag| flag.as_bool() == Some(true))
 }
 
 /// One press of `key` with no modifier.
@@ -1641,12 +1643,7 @@ fn sue_paint_timeline_bar_ruler_and_names_read_as_they_should() {
         .world
         .arena
         .iter()
-        .filter(|(_, entity)| {
-            entity
-                .property("folder.animation")
-                .and_then(sue_core::Value::as_bool)
-                == Some(true)
-        })
+        .filter(|(_, entity)| animation_folder(entity))
         .count();
     assert_eq!(made, 1, "the button made an animation folder: {found:?}");
     let picture = open_picture(&paint);
@@ -2238,12 +2235,7 @@ fn sue_paint_timeline_nests_folders_and_shows_folder_keys_over_the_cels() {
     let arena = &paint.runtime.engine.world.arena;
     let animation = arena
         .iter()
-        .find(|(_, entity)| {
-            entity
-                .property("folder.animation")
-                .and_then(sue_core::Value::as_bool)
-                == Some(true)
-        })
+        .find(|(_, entity)| animation_folder(entity))
         .map(|(_, entity)| entity.id())
         .expect("the animation folder");
     paint.command("layer.folder_insert");
