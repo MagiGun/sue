@@ -702,7 +702,7 @@ fn sue_paint_opens_a_menu_by_a_click_on_its_title() {
     let title = paint.rect_of("File").unwrap();
     assert!(item.top() > title.bottom(), "{item:?} under {title:?}");
     // A click on one of its items runs it and closes the menu.
-    paint.click_text("Back to Sue START");
+    paint.click_text("Sue START");
     assert!(paint.rect_of("Save As...").is_none(), "the menu closed");
     assert!(paint.runtime.shell.page().is_none(), "{:?}", paint.texts);
 }

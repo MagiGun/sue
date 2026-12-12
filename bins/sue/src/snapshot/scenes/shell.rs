@@ -39,7 +39,7 @@ pub(super) fn sue_menu_in_paint(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// 12 and 13. Back to Sue START, then into Sue Paint again: the page
+/// 12 and 13. Sue START, then into Sue Paint again: the page
 /// covers Sue START with its palettes.
 pub(super) fn entering(tour: &mut Tour<'_>) -> Result<(), String> {
     to_the_hub(tour);

@@ -166,7 +166,7 @@ fn sue_paint_menus_answer_the_keyboard() {
 
     // Enter runs the row the typing found.
     paint.click_text("File");
-    for letter in ["b", "a", "c", "k"] {
+    for letter in ["s", "u", "e", " ", "s"] {
         paint.step(vec![typed(letter)]);
     }
     paint.step(vec![plain(egui::Key::Enter)]);
@@ -174,7 +174,7 @@ fn sue_paint_menus_answer_the_keyboard() {
     assert!(paint.rect_of("Save As...").is_none(), "Enter closed File");
     assert!(
         paint.runtime.shell.page().is_none(),
-        "Enter ran Back to Sue START: {:?}",
+        "Enter ran Sue START: {:?}",
         paint.texts
     );
 }

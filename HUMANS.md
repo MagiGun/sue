@@ -333,7 +333,7 @@ with percentages and how to check and update it.
 bar, the palettes and, where the canvas goes, **New...** and **Open...**.
 Close the last canvas and nothing else moves; the Window menu still opens
 any palette. Your recent pictures and projects are on Sue START, and
-File, **Back to Sue START** goes there (the command palette finds it too).
+File, **Sue START** goes there (the command palette finds it too).
 Materials are in the Material palette.
 
 **Help** in Sue Paint's menu bar links to the basic tips, this guide
@@ -407,7 +407,7 @@ which makes room for it; swipe it back out, or tap its arrow, to put it
 away. On it, Esc, Ctrl, Shift, Alt and Space stay down until you tap them
 again, and T1 to T7 run commands you choose in Settings (Sue Paint, Phones
 and Tablets, Studio Mode key T1 and on); its last button opens that
-page. The menu button opens Return to Home, Switch to Simple Mode, App
+page. The menu button opens Sue START, Switch to Simple Mode, App
 Settings and every menu. Settings, Sue Paint, Touch mode switches between
 the two modes too.
 
@@ -1148,7 +1148,7 @@ lists every shortcut as you have set it, and **Change Shortcuts** takes you
 to Settings to set them.
 
 Your pictures are part of your project: `Ctrl+S` saves them with everything
-else, and every stroke can be undone with `Ctrl+Z`. File, **Back to Sue START**
+else, and every stroke can be undone with `Ctrl+Z`. File, **Sue START**
 (or the Sue menu's Sue START) leaves Sue Paint; your pictures wait for you there
 the next time you open it.
 

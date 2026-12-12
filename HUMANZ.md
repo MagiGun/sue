@@ -1518,7 +1518,7 @@ starts with more:
 
 | Item | What it does |
 | --- | --- |
-| Sue START | Back to Sue START (`ShellRequest::Hub`) |
+| Sue START | Sue START (`ShellRequest::Hub`) |
 | File | In a tool only (a studio has its own File menu): Open File (`Ctrl+O`), Open Recent (the `WorkList`'s ten newest), and what applets add there |
 | Project | In a tool only: Open Project, Save Project (`Ctrl+S`), Save Project As |
 | Send To | What the page works on (`focus`), into every other studio or tool whose `accepts` takes it (`ShellRequest::OpenIn`); empty, so hidden, while the workspace is the only page |
@@ -1913,7 +1913,7 @@ Cargo's target variables, no resource compiler).
 **Going in and out of a page.** Opening a studio or tool from Sue START
 puts it in place at once (`ShellView::reveal` is 1), and Sue START is not
 drawn under it. Going back to Sue START (`ShellRequest::Hub`, the Sue
-menu's Sue START, or a studio's Back to Sue START) shows Sue START at
+menu's Sue START, or a studio's File, Sue START) shows Sue START at
 once. Opening one page from another switches straight to it.
 
 Nothing in the shell names an applet: where Sue opens comes from the
@@ -1970,7 +1970,7 @@ out the way painting apps usually are. It fills the window with:
 
 | Part | What it holds |
 | --- | --- |
-| Menus | File, Edit, Story, Animation, Layer, Select, View, Filter, Window, Help, in Sue's top bar after the Sue button (`SueApplet::bar_ui`); about 230 items, the unbuilt ones grayed out; File, Back to Sue START; hidden with `Shift+Tab` |
+| Menus | File, Edit, Story, Animation, Layer, Select, View, Filter, Window, Help, in Sue's top bar after the Sue button (`SueApplet::bar_ui`); about 230 items, the unbuilt ones grayed out; File, Sue START; hidden with `Shift+Tab` |
 | Command bar | New, Open, Save (with a menu for Save As and the exports); Undo, Redo; Clear, Clear Outside, Fill, Deselect, Transform; view flip, rotate and fit; snapping; shortcuts, about, and search (the command palette) |
 | Tool strip | Zoom, Hand, Operation, Move Layer, Selection, Auto Select, Eyedropper, Pen, Pencil, Brush, Airbrush, Decoration, Eraser, Blend, Fill, Gradient, Figure, Frame Border, Ruler, Text, Balloon, Correct Line; main and sub color chips |
 | Sub Tool and Tool Property | The sub tools of the tool (G-Pen, Mapping Pen, Turnip Pen, Marker; Pencil, Mechanical, Rough; Watercolor, Opaque Watercolor, Gouache, Ink Brush; Soft, Strong, Fine airbrushes; Hard, Soft, Rough erasers; fill, gradient, figure, selection modes) and their settings, with a live stroke preview |
@@ -2496,7 +2496,7 @@ launcher of its own (removed in 0.0.8, owner note 11). With no canvas
 open it draws its workspace as with one: the menu bar, the dock and, in
 the canvas area, `sue_wm::ui::empty_state` with New and Open (New is the
 New dialog on the desktop, the New canvas page on a touch screen). File,
-Back to Sue START is `file.leave`; `file.start_page`, the name shortcuts
+Sue START is `file.leave`; `file.start_page`, the name shortcuts
 saved for the old Start Page, now does the same and is the palette's
 entry. The Hub's Materials place went with the Hub in 0.0.9; `hub.rs`
 keeps the material `Library` the Material palette reads
@@ -2549,7 +2549,7 @@ command bar running `file.save`, `edit.undo`, `edit.redo`,
 Shift, Alt and Space latch and are ORed into the canvas's modifiers and
 Space (`canvas_input`), Esc lets go of them and deselects, and T1 to T7
 run `touch.custom.<n>`, the command in `sue_paint.custom_key_<n>`. The
-Menu sheet (`studio_menu`) has Return to Home, Switch to Simple Mode, App
+Menu sheet (`studio_menu`) has Sue START, Switch to Simple Mode, App
 Settings and Sue Paint's menus (`menu_list`). Studio Mode replaces the
 earlier phone layout and the tablet's docked palettes. Pictures may be up to 20000 pixels a side
 (`doc::MAX_SIDE`), for webtoons.
@@ -3830,7 +3830,7 @@ separators are measured against, and it exercises the full zero-copy path.
 | §3.7 Sue Paint: Polyline, Selection pen and Erase selection; expand, shrink and blur selections; Select Color Gamut; selection layers; Quick Mask; the Selection Launcher | **Implemented**; a unit test for growing, shrinking, blurring, painting and picking colors, and an end-to-end run that shrinks a full selection, keeps it as a layer and turns Quick Mask on and off | `sue-paint/src/select.rs`, `canvas.rs`, `studio.rs`, `bins/sue/src/runtime.rs` |
 | §3.7 Sue Paint: 3D layers (shapes and OBJ models), their camera and look, and lines and tones from them | **Implemented**; unit tests for the renderer's coverage, outlines and folds (a sphere smooth inside), each look, and a layer turned and undone; an end-to-end run makes a cube, turns it with the Object tool, undoes, converts it to lines and tones and imports an OBJ model | `sue-paint/src/three.rs`, `canvas.rs`, `panels.rs`, `bins/sue/src/runtime.rs` |
 | §3.7 Sue Paint: audio tracks on the animation timeline, played in step | **Implemented**; a unit test for a sound imported, mixed from its frame, moved, removed and undone; the animation end-to-end run imports a WAV and plays and stops it with the animation | `sue-paint/src/anim.rs`, `anim_ui.rs`, `bins/sue/src/runtime.rs` |
-| §3.7 Sue Paint: no launcher (0.0.8); with no canvas the workspace with New and Open; Back to Sue START; the launcher's Help in the Help menu (the Hub's Materials place went with the Hub in 0.0.9) | **Implemented**; runtime tests for the empty workspace and the Window menu (tutorial step B1), Back to Sue START, the phone's New canvas page and back to Sue START, and the Help menu's pages; unit tests for the thumbnails and the old cache; the snapshot run shoots no canvas and the Help menu | `sue-paint/src/hub.rs`, `mobile.rs`, `materials.rs`, `sue-wm/src/start.rs`, `work.rs`, `transfers.rs`, `bins/sue/src/runtime.rs` |
+| §3.7 Sue Paint: no launcher (0.0.8); with no canvas the workspace with New and Open; File, Sue START; the launcher's Help in the Help menu (the Hub's Materials place went with the Hub in 0.0.9) | **Implemented**; runtime tests for the empty workspace and the Window menu (tutorial step B1), File, Sue START, the phone's New canvas page and back to Sue START, and the Help menu's pages; unit tests for the thumbnails and the old cache; the snapshot run shoots no canvas and the Help menu | `sue-paint/src/hub.rs`, `mobile.rs`, `materials.rs`, `sue-wm/src/start.rs`, `work.rs`, `transfers.rs`, `bins/sue/src/runtime.rs` |
 | §3.7 Sue Paint: brush tip materials | Partly; brush tips made from pictures list as materials and can be added from PNG files; the Edit menu item is grayed out | `sue-paint/src/materials.rs` |
 | §3.6 Embedded web view | Planned (a Browser drawer of earlier builds was retired) | n/a |
 | §3.6 A bold typeface for documents | Planned; the bundled fonts have no bold weight, so bold spans show in full white with wider spacing | `bins/sue/src/document.rs` |

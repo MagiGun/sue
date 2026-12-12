@@ -46,7 +46,7 @@ could-not-pin-it = Could not pin it: { $error }
 
 type-command-mode-entity-action = Type a command, mode or entity action
 nothing-matches = Nothing matches
-go-to-the-hub = Go to Sue START
+go-to-the-hub = Sue START
 open = Open { $name }
 pin-open-it-at-launch = Pin { $name }: Open It at Launch
 unpin-open-hub-launch = Unpin: Open Sue START at Launch
@@ -207,7 +207,7 @@ menu-save-as = Save As...
 menu-export = Export...
 menu-print = Print...
 menu-settings = Settings...
-menu-back-to-hub = Back to Sue START
+menu-back-to-hub = Sue START
 menu-quit = Quit Sue
 menu-undo = Undo
 menu-redo = Redo

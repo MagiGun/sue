@@ -19,6 +19,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Sue START has one name everywhere: the Sue menu, File, the command
+  palette and the touch menu all say **Sue START** (no more "Back to",
+  "Go to" or "Return to Home").
 - `Ctrl+Enter` opens the command palette everywhere, also in the
   workspace, where Tab hides the palettes and `/` is the Zoom tool.
 - Sue is one application now, with different layouts to come, instead of

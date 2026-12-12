@@ -1560,6 +1560,8 @@ mod tests {
         ("settings", "hub-tools"),
         ("settings", "sue-keeps-work-you-have-not"),
         ("paint", "back-to-the-hub"),
+        // One name for Sue START everywhere (0.0.9).
+        ("paint", "studio-return-home"),
         (
             "paint",
             "pref-sue-keeps-unsaved-work-this-often-and-the-hub-of",

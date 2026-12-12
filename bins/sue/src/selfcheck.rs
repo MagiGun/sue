@@ -998,7 +998,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     // project; its file is gone now, so its card is greyed, opens
     // nothing, and its Remove takes it off the list at once.
     runtime.shell.open_palette();
-    runtime.shell.palette_query("go to sue start");
+    runtime.shell.palette_query("sue start");
     run_frames(runtime, &ctx, &mut clock, Vec::new());
     ensure(runtime.shell.palette_open(), "the palette did not open")?;
     run_frames(
@@ -1009,7 +1009,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     );
     ensure(
         runtime.shell.hub_open(),
-        "the palette's Go to Sue START did not run",
+        "the palette's Sue START did not run",
     )?;
     let card = start_row(runtime, &sue_wm::HubRow::Open(png.clone()))
         .ok_or("Sue START does not list the picture just opened")?;
