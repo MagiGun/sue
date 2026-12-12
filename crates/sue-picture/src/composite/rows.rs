@@ -126,6 +126,24 @@ fn lay(
     state: &mut Stack,
     group: impl FnOnce(&[Layer<'_>]) -> [f32; 4],
 ) {
+    if let Some(source) = laid(layer, x, y, state, group) {
+        state.color = layer.style.blend.composite(state.color, source);
+    }
+}
+
+/// What [`lay`] lays of `layer` at `(x, y)`: its straight color with
+/// every mask, effect, opacity and clipping applied, `None` when it shows
+/// nothing at all (hidden, or clipped to a hidden layer). `state` takes
+/// the layer as the base the next clipped layers clip to; its color is
+/// left to the caller.
+#[inline]
+pub(super) fn laid(
+    layer: &Layer<'_>,
+    x: u32,
+    y: u32,
+    state: &mut Stack,
+    group: impl FnOnce(&[Layer<'_>]) -> [f32; 4],
+) -> Option<[f32; 4]> {
     if !layer.style.clip {
         state.base_visible = layer.style.visible;
     }
@@ -133,7 +151,7 @@ fn lay(
         if !layer.style.clip {
             state.base_alpha = 0.0;
         }
-        return;
+        return None;
     }
     let mut source = match &layer.source {
         Source::Group(members) => group(members),
@@ -183,7 +201,7 @@ fn lay(
     } else {
         state.base_alpha = source[3];
     }
-    state.color = layer.style.blend.composite(state.color, source);
+    Some(source)
 }
 
 /// A layer a tile composites, by its place among `layers`, and for a
