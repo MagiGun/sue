@@ -1174,17 +1174,17 @@ mod tests {
             set_wheel_shape(&ctx, shape);
             let mut sizes = [0_usize; 2];
             for (slot, side) in [(0, 150.0_f32), (1, 320.0)] {
-                let mut rgba = [0, 0, 255, 255];
+                let mut blue = [0, 0, 255, 255];
                 let room = Rect::from_min_max(Pos2::ZERO, pos2(side + 24.0, side + 24.0));
-                let raw = egui::RawInput {
+                let input = egui::RawInput {
                     screen_rect: Some(room),
                     ..Default::default()
                 };
-                let output = ctx.run_ui(raw, |ui| {
+                let frame = ctx.run_ui(input, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    color_wheel(ui, Id::unique("test"), &mut rgba, side);
+                    color_wheel(ui, Id::unique("test"), &mut blue, side);
                 });
-                let meshes = meshes_in(&output.shapes);
+                let meshes = meshes_in(&frame.shapes);
                 let clear = |at: usize| {
                     meshes.get(at).map_or(0, |mesh| {
                         mesh.vertices.iter().filter(|v| v.color.a() == 0).count()
@@ -1203,7 +1203,7 @@ mod tests {
                     .map(|mesh| mesh.vertices.len())
                     .max()
                     .unwrap_or(0);
-                output.drop_without_applying_deltas();
+                frame.drop_without_applying_deltas();
             }
             assert!(
                 sizes[0] < sizes[1],
