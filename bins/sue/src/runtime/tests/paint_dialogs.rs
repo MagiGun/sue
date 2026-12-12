@@ -67,6 +67,8 @@ fn told(driver: &mut PaintDriver, events: Vec<egui::Event>) -> Vec<(String, egui
         .accesskit_update
         .iter()
         .flat_map(|update| update.nodes.iter())
+        // A form's own label names its row, not a control.
+        .filter(|(_, node)| node.role() != egui::accesskit::Role::Label)
         .filter_map(|(_, node)| {
             let label = node.label()?.to_owned();
             let bounds = node.bounds()?;
@@ -96,9 +98,12 @@ fn click_named(driver: &mut PaintDriver, name: &str) {
         .map(|(_, rect)| *rect)
         .collect();
     // Below the menu bar first: Sue Paint's menus have an Animation of
-    // their own, as New's kinds of work do.
+    // their own, as New's kinds of work do. Of those, the one drawn last:
+    // a dialog draws over the palettes, and the Layer palette has a
+    // Blending mode of its own.
     let at = named
         .iter()
+        .rev()
         .find(|rect| rect.top() > MENU_BAR)
         .or_else(|| named.first())
         .map(egui::Rect::center)

@@ -422,13 +422,13 @@ fn a_layer_dragged_onto_a_timeline_frame_is_placed_there() {
         .unwrap_or_else(|| panic!("the folder's track: {texts:?}"));
     let seven = texts
         .iter()
-        .find(|(text, rect)| text == "7" && rect.top() > header.bottom() && rect.left() > 560.0)
+        .find(|(text, rect)| text == "7" && rect.top() > header.bottom() && rect.left() > 530.0)
         .map(|(_, rect)| *rect)
         .unwrap_or_else(|| panic!("frame 7 on the ruler: {texts:?}"));
     let one = texts
         .iter()
         .find(|(text, rect)| {
-            text == "1" && (rect.top() - seven.top()).abs() < 1.0 && rect.left() > 560.0
+            text == "1" && (rect.top() - seven.top()).abs() < 1.0 && rect.left() > 530.0
         })
         .map(|(_, rect)| *rect)
         .unwrap_or_else(|| panic!("frame 1 on the ruler: {texts:?}"));
@@ -458,7 +458,7 @@ fn a_layer_dragged_onto_a_timeline_frame_is_placed_there() {
 /// `true` for the text of the timeline's row of the track named `name`
 /// (it reads the name and the cel shown), under the palette's `header`.
 fn on_timeline(text: &str, name: &str, rect: &egui::Rect, header: &egui::Rect) -> bool {
-    text.starts_with(name) && rect.top() > header.bottom() && rect.left() < 560.0
+    text.starts_with(name) && rect.top() > header.bottom() && rect.left() < 530.0
 }
 
 // ----- (6) and (7): what Sue Paint already had ------------------------------

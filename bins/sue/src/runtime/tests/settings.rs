@@ -137,15 +137,15 @@ fn preferences_open_sue_paints_page_of_settings() {
     let mut paint = PaintDriver::new("settings-preferences");
     paint.command("file.preferences");
     paint.settle(8);
-    for title in ["Sue Paint", "LAYOUT", "SAVING", "Save format"] {
+    for title in ["Sue Paint", "Layout", "Saving", "Save format"] {
         assert!(paint.shows(title), "{title}: {:?}", paint.texts);
     }
     // The New dialog remembers the last canvas: no size settings.
-    assert!(!paint.shows("NEW CANVAS"), "{:?}", paint.texts);
+    assert!(!paint.shows("New Canvas"), "{:?}", paint.texts);
     // The rows of Sue's shared controls are taller: the next group waits
     // a little further down.
     paint.scroll_settings(300.0);
-    assert!(paint.shows("PEN AND TOOLS"), "{:?}", paint.texts);
+    assert!(paint.shows("Pen and Tools"), "{:?}", paint.texts);
     // Clip Studio's name for the cursor option finds Sue's.
     paint.filter("", "Brush-type cursor");
     assert!(paint.shows("Brush cursor"), "{:?}", paint.texts);

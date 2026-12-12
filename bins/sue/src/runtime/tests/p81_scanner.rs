@@ -544,7 +544,7 @@ fn settings_packages_installs_cancels_and_uninstalls() {
     open_settings(&mut paint, "packages");
     for text in [
         "Packages",
-        "OPTIONAL DOWNLOADS",
+        "Optional Downloads",
         "Hand tracking",
         "Finds your hand in the camera's picture.",
         "Not installed",

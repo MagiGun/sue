@@ -1404,9 +1404,13 @@ impl SuePaint {
                         CursorIcon::Grab
                     });
                 }
+                // Measured from where the press began, not from where the
+                // pointer was once it had moved far enough to drag.
                 if response.drag_started()
                     && !panning
-                    && let Some(pos) = response.interact_pointer_pos()
+                    && let Some(pos) = ui
+                        .input(|input| input.pointer.press_origin())
+                        .or_else(|| response.interact_pointer_pos())
                 {
                     self.audio_drag = Some((
                         row.track,
