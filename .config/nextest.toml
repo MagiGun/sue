@@ -22,3 +22,9 @@ test(every_control_of_settings_shows_a_focus_ring_and_a_tooltip)
 | test(every_picture_file_opens_as_a_canvas_in_sue_paint)
 '''
 priority = 50
+
+# This one compares timings of the start and the end of a long stroke,
+# so it takes every core: beside other tests it has failed on noise.
+[[profile.default.overrides]]
+filter = 'package(sue-brush) & test(a_minute_of_dense_input_costs_no_more_at_its_end_than_at_its_start)'
+threads-required = "num-cpus"
