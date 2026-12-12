@@ -450,6 +450,7 @@ impl Engine {
                         vec![
                             param("display.gpu_preference"),
                             param("display.gpu_compositing"),
+                            fact("display.canvas"),
                             fact("display.gpu"),
                             fact("display.gpus"),
                             SettingsItem::Actions(vec![CommandButton::new(
@@ -656,6 +657,11 @@ impl Engine {
             }
         };
         facts("display.gpu", &tr!("drawing-on"), drawing);
+        facts(
+            "display.canvas",
+            &tr!("canvas-composited-on"),
+            sue_paint::canvas_compositing(),
+        );
         facts(
             "display.gpus",
             &tr!("gpus-here"),

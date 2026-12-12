@@ -3,6 +3,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::GpuContext;
 use crate::gpu_canvas::{CanvasGpu, GpuCanvas};
@@ -55,10 +57,16 @@ pub trait TextureUpload {
         None
     }
 
-    /// Whether compositing on the GPU suits the device: `Some(true)` where
-    /// it beats the CPU ([`canvas_suits`]), `Some(false)` where it does
-    /// not (OpenGL, WebGL, small integrated GPUs), `None` without a GPU.
+    /// Whether compositing on the GPU may suit the device, so it is worth
+    /// measuring ([`canvas_suits`]): `Some(false)` where it never does
+    /// (OpenGL, WebGL), `None` without a GPU.
     fn canvas_gpu_suits(&self) -> Option<bool> {
+        None
+    }
+
+    /// A GPU canvas of its own on the device [`Self::canvas_gpu`] uses,
+    /// for measuring it on another thread; `None` without a GPU.
+    fn canvas_gpu_probe(&self) -> Option<Box<dyn CanvasGpu + Send>> {
         None
     }
 
@@ -76,21 +84,17 @@ pub trait TextureUpload {
     }
 }
 
-/// Whether compositing pictures on the GPU described by `info` beats the
-/// CPU: Vulkan, Direct3D 12 or Metal, on a discrete GPU or Apple's own.
-/// The small integrated GPUs of PC processors composite a picture of
-/// many layers slower than the processor's cores do (measured: a 20
-/// layer 4000 by 3000 picture, 170 ms against 70 ms), so painting would
-/// get worse there; `display.gpu_compositing` set to on still uses them.
+/// Whether compositing pictures on the GPU described by `info` may beat
+/// the CPU, so it is worth measuring: through Vulkan, Direct3D 12 or
+/// Metal. Through OpenGL it never does. Whether it really does is for a
+/// measurement to say: a laptop's integrated GPU may, the smallest of a
+/// desktop processor does not.
 #[must_use]
 pub fn canvas_suits(info: &wgpu::AdapterInfo) -> bool {
-    match info.backend {
-        wgpu::Backend::Metal => true,
-        wgpu::Backend::Vulkan | wgpu::Backend::Dx12 => {
-            info.device_type == wgpu::DeviceType::DiscreteGpu
-        }
-        _ => false,
-    }
+    matches!(
+        info.backend,
+        wgpu::Backend::Metal | wgpu::Backend::Vulkan | wgpu::Backend::Dx12
+    )
 }
 
 /// How many bytes of pages one picture may keep on the GPU `info`
@@ -547,9 +551,11 @@ pub struct EguiPainter {
     /// The GPU compositor's executor, made when first asked for.
     canvas: Option<GpuCanvas>,
     canvas_images: HashMap<u64, CanvasImage>,
-    /// Compositing pictures on this GPU is the better way (see
+    /// Compositing pictures on this GPU is worth measuring (see
     /// [`canvas_suits`]).
     suits: bool,
+    /// Set when the device is lost.
+    lost: Arc<AtomicBool>,
     /// How many bytes of pages one picture may keep on it.
     budget: u64,
 }
@@ -584,6 +590,13 @@ impl EguiPainter {
             canvas_images: HashMap::new(),
             suits: canvas_suits(&gpu.adapter.get_info()),
             budget: canvas_budget(&gpu.adapter.get_info()),
+            lost: {
+                let lost = Arc::new(AtomicBool::new(false));
+                let flag = Arc::clone(&lost);
+                gpu.device
+                    .set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
+                lost
+            },
         }
     }
 
@@ -803,7 +816,12 @@ impl TextureUpload for EguiPainter {
     fn canvas_gpu(&mut self) -> Option<&mut dyn CanvasGpu> {
         let budget = self.budget;
         let canvas = self.canvas.get_or_insert_with(|| {
-            let mut canvas = GpuCanvas::on(&self.device, &self.queue, self.mips.view_formats());
+            let mut canvas = GpuCanvas::on(
+                &self.device,
+                &self.queue,
+                self.mips.view_formats(),
+                Arc::clone(&self.lost),
+            );
             canvas.set_budget(budget);
             canvas
         });
@@ -812,6 +830,12 @@ impl TextureUpload for EguiPainter {
 
     fn canvas_gpu_suits(&self) -> Option<bool> {
         Some(self.suits)
+    }
+
+    fn canvas_gpu_probe(&self) -> Option<Box<dyn CanvasGpu + Send>> {
+        let mut canvas = GpuCanvas::on(&self.device, &self.queue, &[], Arc::clone(&self.lost));
+        canvas.set_budget(self.budget);
+        Some(Box::new(canvas))
     }
 
     fn canvas_texture(

@@ -104,6 +104,19 @@ use sue_wm::{AppletContext, ArenaEdit};
 /// `on` or `off`).
 pub const GPU_COMPOSITING: &str = "display.gpu_compositing";
 
+/// What Sue Paint's canvas is composited on now and why, in a few words
+/// (Settings, Display, graphics card).
+#[must_use]
+pub fn canvas_compositing() -> String {
+    canvas::gpu::status()
+}
+
+/// A number that changes whenever [`canvas_compositing`] does.
+#[must_use]
+pub fn canvas_compositing_revision() -> u64 {
+    canvas::gpu::status_revision()
+}
+
 use crate::brush::Tip;
 use crate::doc::NewPicture;
 

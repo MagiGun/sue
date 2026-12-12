@@ -169,7 +169,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     let gpu = tour.camera.painter.canvas_gpu_suits();
     let _ = writeln!(
         report,
-        "GPU compositing suits this device: {gpu:?}; the integrated GPU, WGPU_BACKEND {}",
+        "GPU compositing worth measuring here: {gpu:?}; the integrated GPU, WGPU_BACKEND {}",
         std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "unset".to_owned())
     );
     let make = |tour: &mut Tour<'_>,

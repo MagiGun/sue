@@ -119,6 +119,9 @@ pub struct Runtime {
     applied_revision: u64,
     saved_revision: u64,
     catalog_fingerprint: String,
+    /// The revision of where Sue Paint's canvas is composited, as the
+    /// catalog shows it.
+    canvas_status: u64,
     audio_config: Option<AudioConfig>,
     next_feed: Option<Instant>,
     next_tick: Option<Instant>,
@@ -221,6 +224,7 @@ impl Runtime {
             applied_revision: revision,
             saved_revision: revision,
             catalog_fingerprint: fingerprint,
+            canvas_status: sue_paint::canvas_compositing_revision(),
             audio_config: None,
             next_feed: None,
             next_tick: None,
@@ -436,6 +440,12 @@ impl Runtime {
             self.next_tick = Some(self.next_tick.map_or(now, |due| due.min(now)));
         }
         self.refresh_rice();
+        // Where the canvas is composited is decided after start.
+        let canvas = sue_paint::canvas_compositing_revision();
+        if canvas != self.canvas_status {
+            self.canvas_status = canvas;
+            self.engine.rebuild_catalog();
+        }
         // Sue START's list is read again each time it opens.
         let hub = self.shell.hub_open();
         if hub && !self.hub_was_open {

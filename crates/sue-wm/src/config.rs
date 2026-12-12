@@ -72,7 +72,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         declare(
             "display.gpu_compositing",
             choice("auto", &["auto", "on", "off"]),
-            "Composite pictures on the graphics card; auto does on a discrete or Apple GPU with Vulkan, Direct3D 12 or Metal unless the device is low spec",
+            "Composite pictures on the graphics card; auto does where a short measurement at start finds it clearly faster than the processor (Vulkan, Direct3D 12 or Metal, unless the device is low spec)",
         ),
         declare("colors.void", color("#2b2b2b"), "Page background"),
         declare("colors.panel", color("#3a3a3a"), "Bars and panels"),
