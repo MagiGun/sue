@@ -63,12 +63,25 @@ fn word(index: u32) -> vec4<u32> {
     return textureLoad(words, vec2<i32>(i32(index % width), i32(index / width)), 0);
 }
 
+// Where a page is: 256 pages a layer, in Morton order (see `place`).
+fn page_spread(bits: u32) -> u32 {
+    return (bits & 1u) | ((bits >> 1u) & 2u) | ((bits >> 2u) & 4u) | ((bits >> 3u) & 8u);
+}
+
+fn page_texel(page: u32, at: vec2<i32>) -> vec3<i32> {
+    let cell = page & 255u;
+    let corner = vec2<i32>(i32(page_spread(cell)), i32(page_spread(cell >> 1u))) * 256;
+    return vec3<i32>(corner + at, i32(page >> 8u));
+}
+
 fn color_texel(page: u32, at: vec2<i32>) -> vec4<f32> {
-    return textureLoad(color_pages, at, i32(page), 0);
+    let p = page_texel(page, at);
+    return textureLoad(color_pages, p.xy, p.z, 0);
 }
 
 fn gray_texel(page: u32, at: vec2<i32>) -> f32 {
-    return textureLoad(gray_pages, at, i32(page), 0).r;
+    let p = page_texel(page, at);
+    return textureLoad(gray_pages, p.xy, p.z, 0).r;
 }
 
 struct TileOut {
@@ -241,38 +254,89 @@ pub trait CanvasGpu {
     fn is_lost(&self) -> bool;
 }
 
-/// The pages of one kind: a texture array that grows as pages are taken.
+/// Pages a layer of the page texture holds at most: 16 by 16.
+const PAGES_A_LAYER: u32 = 256;
+
+/// Where page `page` is: its top left pixel and its layer. A layer's
+/// pages go in Morton order, so the first 4, 16 and 64 pages fill the top
+/// left 2, 4 and 8 pages square and a texture can grow without moving
+/// any page.
+fn place(page: u32) -> ([u32; 2], u32) {
+    let cell = page % PAGES_A_LAYER;
+    let spread = |bits: u32| (bits & 1) | ((bits >> 1) & 2) | ((bits >> 2) & 4) | ((bits >> 3) & 8);
+    (
+        [spread(cell) * PAGE, spread(cell >> 1) * PAGE],
+        page / PAGES_A_LAYER,
+    )
+}
+
+/// The pages of one kind: a texture array of square layers that grows,
+/// first in size and then in layers, as pages are taken.
 struct Pages {
     texture: wgpu::Texture,
-    capacity: u32,
-    most: u32,
+    side: u32,
+    layers: u32,
+    /// Pages a layer may hold (fewer than [`PAGES_A_LAYER`] on a GPU
+    /// whose textures are smaller than 4096 pixels).
+    per_layer: u32,
+    max_side: u32,
+    max_layers: u32,
     free: Vec<u32>,
+    taken: Vec<bool>,
     next: u32,
+    used: u32,
 }
 
 impl Pages {
-    fn new(device: &wgpu::Device, kind: PageKind, most: u32) -> Self {
-        let capacity = 4.min(most);
+    fn new(device: &wgpu::Device, kind: PageKind, limits: &wgpu::Limits) -> Self {
+        let max_side = (limits.max_texture_dimension_2d / PAGE)
+            .clamp(1, 16)
+            .next_power_of_two()
+            .min(16)
+            * PAGE;
+        let max_side = if max_side > limits.max_texture_dimension_2d {
+            max_side / 2
+        } else {
+            max_side
+        };
+        let across = max_side / PAGE;
+        // Two layers from the start: OpenGL takes a texture of one layer
+        // for a plain 2D one, and an array view of it then reads zeros.
+        let layers = limits.max_texture_array_layers.clamp(1, 2);
         Self {
-            texture: page_texture(device, kind, capacity),
-            capacity,
-            most,
+            texture: page_texture(device, kind, PAGE, layers),
+            side: PAGE,
+            layers,
+            per_layer: across * across,
+            max_side,
+            max_layers: limits.max_texture_array_layers.max(1),
             free: Vec::new(),
+            taken: Vec::new(),
             next: 0,
+            used: 0,
         }
     }
 
-    fn used(&self) -> u32 {
-        self.next - self.free.len() as u32
+    /// The next page never taken, if there is room for it.
+    fn fresh(&mut self) -> Option<u32> {
+        if self.next % PAGES_A_LAYER >= self.per_layer {
+            self.next = (self.next / PAGES_A_LAYER + 1) * PAGES_A_LAYER;
+        }
+        let page = self.next;
+        if page >= 0xffff || page / PAGES_A_LAYER >= self.max_layers {
+            return None;
+        }
+        self.next += 1;
+        Some(page)
     }
 }
 
-fn page_texture(device: &wgpu::Device, kind: PageKind, layers: u32) -> wgpu::Texture {
+fn page_texture(device: &wgpu::Device, kind: PageKind, side: u32, layers: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("sue-canvas-pages"),
         size: wgpu::Extent3d {
-            width: PAGE,
-            height: PAGE,
+            width: side,
+            height: side,
             depth_or_array_layers: layers,
         },
         mip_level_count: 1,
@@ -326,8 +390,8 @@ pub struct GpuCanvas {
 impl std::fmt::Debug for GpuCanvas {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GpuCanvas")
-            .field("color_pages", &self.color.used())
-            .field("gray_pages", &self.gray.used())
+            .field("color_pages", &self.color.used)
+            .field("gray_pages", &self.gray.used)
             .field("canvases", &self.canvases.len())
             .finish_non_exhaustive()
     }
@@ -360,7 +424,6 @@ impl GpuCanvas {
         let flag = Arc::clone(&lost);
         device.set_device_lost_callback(move |_, _| flag.store(true, Ordering::Relaxed));
         let limits = device.limits();
-        let most = limits.max_texture_array_layers;
         let texture = |binding, sample_type, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -400,8 +463,8 @@ impl GpuCanvas {
             immediate_size: 0,
         });
         Self {
-            color: Pages::new(&device, PageKind::Color, most),
-            gray: Pages::new(&device, PageKind::Gray, most),
+            color: Pages::new(&device, PageKind::Color, &limits),
+            gray: Pages::new(&device, PageKind::Gray, &limits),
             words: words_texture(&device, 1),
             word_rows: 1,
             max_rows: limits.max_texture_dimension_2d,
@@ -424,6 +487,14 @@ impl GpuCanvas {
         self.batch_cost = cost.max(1);
     }
 
+    /// Lets a layer of the page textures hold only `count` pages, so a
+    /// test sees them grow in layers.
+    #[cfg(test)]
+    fn limit_pages_per_layer(&mut self, count: u32) {
+        self.color.per_layer = count.clamp(1, self.color.per_layer);
+        self.gray.per_layer = count.clamp(1, self.gray.per_layer);
+    }
+
     fn pages_mut(&mut self, kind: PageKind) -> &mut Pages {
         match kind {
             PageKind::Color => &mut self.color,
@@ -439,16 +510,26 @@ impl GpuCanvas {
         }
     }
 
-    /// Makes room for `layers` pages of `kind`: a larger texture with the
+    /// Makes room for page `page` of `kind`: a larger texture with the
     /// old pages copied into it.
-    fn grow(&mut self, kind: PageKind, layers: u32) {
+    fn grow(&mut self, kind: PageKind, page: u32) {
         let device = self.device.clone();
         let pages = self.pages_mut(kind);
-        if layers <= pages.capacity {
+        let ([x, y], layer) = place(page);
+        let mut side = pages.side;
+        while side < x.max(y) + PAGE {
+            side *= 2;
+        }
+        let side = side.min(pages.max_side);
+        let layers = if layer < pages.layers {
+            pages.layers
+        } else {
+            (layer + 1).max(pages.layers * 2).min(pages.max_layers)
+        };
+        if side == pages.side && layers == pages.layers {
             return;
         }
-        let capacity = layers.max(pages.capacity * 2).min(pages.most);
-        let texture = page_texture(&device, kind, capacity);
+        let texture = page_texture(&device, kind, side, layers);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("sue-canvas-grow"),
         });
@@ -456,15 +537,16 @@ impl GpuCanvas {
             pages.texture.as_image_copy(),
             texture.as_image_copy(),
             wgpu::Extent3d {
-                width: PAGE,
-                height: PAGE,
-                depth_or_array_layers: pages.capacity,
+                width: pages.side,
+                height: pages.side,
+                depth_or_array_layers: pages.layers,
             },
         );
         self.queue.submit([encoder.finish()]);
         let pages = self.pages_mut(kind);
         pages.texture = texture;
-        pages.capacity = capacity;
+        pages.side = side;
+        pages.layers = layers;
     }
 
     /// Sends the page writes waiting, all from one staging buffer.
@@ -501,10 +583,13 @@ impl GpuCanvas {
                 wgpu::TexelCopyTextureInfo {
                     texture,
                     mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: write.at[0],
-                        y: write.at[1],
-                        z: write.page,
+                    origin: {
+                        let ([x, y], layer) = place(write.page);
+                        wgpu::Origin3d {
+                            x: x + write.at[0],
+                            y: y + write.at[1],
+                            z: layer,
+                        }
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
@@ -626,34 +711,44 @@ impl GpuCanvas {
 impl CanvasGpu for GpuCanvas {
     fn alloc_page(&mut self, kind: PageKind) -> Result<Page, CanvasGpuError> {
         self.check()?;
-        if let Some(page) = self.pages_mut(kind).free.pop() {
-            return Ok(Page(page));
-        }
         let pages = self.pages_mut(kind);
-        if pages.next >= pages.most {
-            return Err(CanvasGpuError::Full);
+        let page = match pages.free.pop() {
+            Some(page) => page,
+            None => {
+                let page = pages.fresh().ok_or(CanvasGpuError::Full)?;
+                let ([x, y], layer) = place(page);
+                if x.max(y) + PAGE > pages.side || layer >= pages.layers {
+                    // Writes waiting for the old texture land there first.
+                    self.flush();
+                    self.grow(kind, page);
+                }
+                page
+            }
+        };
+        let pages = self.pages_mut(kind);
+        if pages.taken.len() <= page as usize {
+            pages.taken.resize(page as usize + 1, false);
         }
-        let page = pages.next;
-        // Writes waiting for the old texture must land there first.
-        if page >= pages.capacity {
-            self.flush();
-            self.grow(kind, page + 1);
-        }
-        self.pages_mut(kind).next += 1;
+        pages.taken[page as usize] = true;
+        pages.used += 1;
         Ok(Page(page))
     }
 
     fn free_page(&mut self, kind: PageKind, page: Page) {
         let pages = self.pages_mut(kind);
-        if page.0 < pages.next && !pages.free.contains(&page.0) {
+        if let Some(taken) = pages.taken.get_mut(page.0 as usize)
+            && *taken
+        {
+            *taken = false;
             pages.free.push(page.0);
+            pages.used -= 1;
         }
     }
 
     fn pages_used(&self, kind: PageKind) -> u32 {
         match kind {
-            PageKind::Color => self.color.used(),
-            PageKind::Gray => self.gray.used(),
+            PageKind::Color => self.color.used,
+            PageKind::Gray => self.gray.used,
         }
     }
 
@@ -674,7 +769,8 @@ impl CanvasGpu for GpuCanvas {
             PageKind::Color => &self.color,
             PageKind::Gray => &self.gray,
         };
-        if width == 0 || height == 0 || page.0 >= pages.next {
+        if width == 0 || height == 0 || !pages.taken.get(page.0 as usize).copied().unwrap_or(false)
+        {
             return;
         }
         let line = (width * kind.bytes()) as usize;
@@ -975,8 +1071,9 @@ fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             return;
         };
         let mut canvas = GpuCanvas::new(&gpu);
-        // More pages than the first texture holds: it grows, and what
-        // was written before the growth stays.
+        // More pages than the first texture holds: it grows in size and
+        // in layers, and what was written before the growth stays.
+        canvas.limit_pages_per_layer(4);
         let mut pages = Vec::new();
         let mut contents = Vec::new();
         for index in 0..7_u32 {
@@ -1049,6 +1146,17 @@ fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         canvas.free_page(PageKind::Color, pages[3]);
         assert_eq!(canvas.pages_used(PageKind::Color), 6);
         assert_eq!(canvas.alloc_page(PageKind::Color), Ok(pages[3]));
+    }
+
+    #[test]
+    fn pages_go_in_morton_order_a_layer_at_a_time() {
+        assert_eq!(place(0), ([0, 0], 0));
+        assert_eq!(place(1), ([PAGE, 0], 0));
+        assert_eq!(place(2), ([0, PAGE], 0));
+        assert_eq!(place(3), ([PAGE, PAGE], 0));
+        assert_eq!(place(4), ([2 * PAGE, 0], 0));
+        assert_eq!(place(255), ([15 * PAGE, 15 * PAGE], 0));
+        assert_eq!(place(256 + 6), ([2 * PAGE, PAGE], 1));
     }
 
     #[test]
