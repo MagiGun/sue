@@ -48,6 +48,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Pictures with layers seen through an animation camera stay on the
+  graphics card while the camera moves, at a few milliseconds a frame
+  instead of more than a second.
+- Big pictures open on the graphics card up to 2.5 times as fast,
+  and on Direct3D 12 the seconds its shader compiler takes are spent
+  while Sue starts.
 - **License:** Sue is now under the GNU Affero General Public License,
   version 3 or later (`LICENSE`), in place of the Sayn License. One
   additional term (`NOTICE`) keeps the attribution "Sayn was here" in
@@ -140,6 +146,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A graphics card busy when Sue started (a game, a render) no longer
+  leaves the canvas on the processor for the whole session: Sue
+  measures it again a few times and moves pictures over once it is
+  free.
+- Phones, tablets and the browser draw again by themselves when the
+  graphics driver resets, as computers do.
 - Posing a drawing figure or turning its camera on a big picture keeps
   up with the pen: while it is dragged the 3D layer is drawn smaller and
   brought up smoothly (at 4000 by 3000 about four times faster), and
