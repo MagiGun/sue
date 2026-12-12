@@ -20,6 +20,7 @@ use sue_platform::FormFactor;
 use super::{Shell, ShellIo};
 use crate::files::{Thumbs, texture_key};
 use crate::icons::Icon;
+use crate::menubar::{ItemState, MenuItem};
 use crate::ui::{
     Density, FocusScope, ListRow, Roving, RowAction, Space, TextRole, Thumbnail, ThumbnailCard,
 };
@@ -42,6 +43,8 @@ pub enum HubRow {
     Remove(PathBuf),
     /// The card of work Sue kept that was never saved: brings it back.
     Recover(String),
+    /// The card's Show in Folder: the file selected in the file manager.
+    Reveal(PathBuf),
 }
 
 /// Sue START's state between frames.
@@ -386,6 +389,19 @@ impl Shell {
                     if !item.gone {
                         self.hub.walk.push(response.clone());
                     }
+                    // A gone file's card is disabled and takes no clicks, so
+                    // its right-click menu listens over the card's picture
+                    // (above the footer, which keeps its Remove button).
+                    let menu_on = if item.gone {
+                        let picture =
+                            Rect::from_min_max(card.min, pos2(card.max.x, card.max.y - footer));
+                        ui.interact(picture, response.id.with("gone-menu"), egui::Sense::click())
+                    } else {
+                        response.clone()
+                    };
+                    if let Some(act) = Self::start_card_menu(ui, &menu_on, item, theme) {
+                        acts.push(act);
+                    }
                     if out.action == Some(0)
                         && let Some(remove) = remove
                     {
@@ -396,6 +412,47 @@ impl Shell {
                 }
             });
         }
+    }
+
+    /// A card's right-click menu: Open, Show in Folder, Copy Path and
+    /// Remove from the List; Recover for work Sue kept. Returns what was
+    /// picked as an act; Copy Path is done here.
+    fn start_card_menu(
+        ui: &Ui,
+        response: &egui::Response,
+        item: &Recent,
+        theme: &Theme,
+    ) -> Option<HubRow> {
+        let items = Self::start_card_items(item);
+        let picked = crate::ui::context_menu(ui, response, &items, &|_| ItemState::on(), theme)?;
+        match picked.as_str() {
+            "open" => Some(HubRow::Open(item.path.clone())),
+            "reveal" => Some(HubRow::Reveal(item.path.clone())),
+            "copy-path" => {
+                ui.ctx().copy_text(item.path.display().to_string());
+                None
+            }
+            "remove" => Some(HubRow::Remove(item.path.clone())),
+            "recover" => item.kept.clone().map(HubRow::Recover),
+            _ => None,
+        }
+    }
+
+    /// The rows of a card's right-click menu.
+    fn start_card_items(item: &Recent) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        if item.kept.is_some() {
+            items.push(MenuItem::action(tr!("start-recover"), "recover"));
+        } else {
+            if !item.gone {
+                items.push(MenuItem::action(tr!("start-open"), "open"));
+                items.push(MenuItem::action(tr!("start-show-in-folder"), "reveal"));
+            }
+            items.push(MenuItem::action(tr!("start-copy-path"), "copy-path"));
+            items.push(MenuItem::Separator);
+            items.push(MenuItem::action(tr!("start-remove"), "remove"));
+        }
+        items
     }
 
     /// Does what Sue START was asked to.
@@ -409,6 +466,10 @@ impl Shell {
             // Off the list at once: no question, and no file is touched.
             HubRow::Remove(path) => io.requests.push(ShellRequest::Forget(path)),
             HubRow::Recover(id) => io.requests.push(ShellRequest::Recover(id)),
+            HubRow::Reveal(path) => io.requests.push(ShellRequest::Command(format!(
+                "reveal-file:{}",
+                path.display()
+            ))),
         }
         self.touch();
     }
@@ -423,5 +484,50 @@ impl Shell {
     /// starts one in the background if there is none).
     pub fn hub_has_thumbnail(&mut self, path: &std::path::Path) -> bool {
         self.hub.thumbs.get(path).is_some()
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    fn commands(items: &[MenuItem]) -> Vec<String> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { command, .. } => Some(command.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn recent(gone: bool, kept: Option<&str>) -> Recent {
+        Recent {
+            path: PathBuf::from("a.sue"),
+            title: "a".to_owned(),
+            when: 0,
+            page: None,
+            icon: Icon::Projects,
+            gone,
+            kept: kept.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_cards_right_click_menu_fits_what_the_card_is() {
+        assert_eq!(
+            commands(&Shell::start_card_items(&recent(false, None))),
+            ["open", "reveal", "copy-path", "remove"]
+        );
+        // A gone file cannot be opened or shown, only copied or forgotten.
+        assert_eq!(
+            commands(&Shell::start_card_items(&recent(true, None))),
+            ["copy-path", "remove"]
+        );
+        // Work Sue kept is recovered, never removed from here.
+        assert_eq!(
+            commands(&Shell::start_card_items(&recent(false, Some("k")))),
+            ["recover"]
+        );
     }
 }

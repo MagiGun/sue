@@ -476,3 +476,5 @@ start-empty-keys = No recent projects yet. { $new } makes a new one, { $open } o
 start-missing = File not found
 start-not-saved = Not saved, kept { $ago }
 start-remove = Remove from the list
+start-copy-path = Copy Path
+start-recover = Recover
