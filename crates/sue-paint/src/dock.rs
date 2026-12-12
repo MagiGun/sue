@@ -270,35 +270,30 @@ impl Palette {
         }
     }
 
+    /// The Window menu switch that belongs to this palette alone, if it
+    /// has one; the rest are always on in the menu and close by leaving
+    /// the layout instead.
+    fn switch(self, panels: &mut Panels) -> Option<&mut bool> {
+        let flag = match self {
+            Self::CommandBar => &mut panels.command_bar,
+            Self::Tools => &mut panels.tool,
+            Self::SubTool => &mut panels.sub_tool,
+            Self::ToolProperty => &mut panels.tool_property,
+            Self::BrushSize => &mut panels.brush_size,
+            Self::Color => &mut panels.color,
+            Self::ColorSet => &mut panels.color_set,
+            Self::Navigator => &mut panels.navigator,
+            Self::Layer => &mut panels.layer,
+            Self::Timeline => &mut panels.timeline,
+            _ => return None,
+        };
+        Some(flag)
+    }
+
     /// `true` when the Window menu shows it.
     pub fn shown(self, panels: &Panels) -> bool {
-        match self {
-            Self::CommandBar => panels.command_bar,
-            Self::Tools => panels.tool,
-            Self::SubTool => panels.sub_tool,
-            Self::ToolProperty => panels.tool_property,
-            Self::BrushSize => panels.brush_size,
-            Self::Color => panels.color,
-            Self::ColorSet => panels.color_set,
-            Self::Navigator => panels.navigator,
-            Self::Layer => panels.layer,
-            Self::Timeline => panels.timeline,
-            Self::QuickAccess
-            | Self::Material
-            | Self::LayerProperty
-            | Self::History
-            | Self::Cels
-            | Self::SubView
-            | Self::AutoAction
-            | Self::ItemBank
-            | Self::Info
-            | Self::BrushGrid
-            | Self::ColorSlider
-            | Self::Intermediate
-            | Self::Approximate
-            | Self::ColorHistory
-            | Self::SubToolDetail => true,
-        }
+        let mut scratch = *panels;
+        self.switch(&mut scratch).is_none_or(|on| *on)
     }
 
     /// The palette a Window menu command shows, or hides when it shows:
@@ -989,26 +984,17 @@ impl SuePaint {
     /// floating, docked or collapsed: only the Window menu shows it again.
     /// A palette with a switch of its own in [`Panels`] keeps its place;
     /// any other leaves the layout and comes back where the style has it.
-    pub(crate) fn close_palette(&mut self, palette: Palette) {
-        let panels = &mut self.panels;
-        match palette {
-            Palette::CommandBar => panels.command_bar = false,
-            Palette::Tools => panels.tool = false,
-            Palette::SubTool => panels.sub_tool = false,
-            Palette::ToolProperty => panels.tool_property = false,
-            Palette::BrushSize => panels.brush_size = false,
-            Palette::Color => panels.color = false,
-            Palette::ColorSet => panels.color_set = false,
-            Palette::Navigator => panels.navigator = false,
-            Palette::Layer => panels.layer = false,
-            Palette::Timeline => panels.timeline = false,
-            other => self.dock.close(other),
+    pub(crate) fn close_palette(&mut self, closing: Palette) {
+        if let Some(on) = closing.switch(&mut self.panels) {
+            *on = false;
+        } else {
+            self.dock.close(closing);
         }
-        if self.dock.popped == Some(palette) {
-            self.dock.popped = None;
-        }
-        if self.dock.menu == Some(palette) {
-            self.dock.menu = None;
+        // Nothing may stay opened beside the strip or with its menu up.
+        for slot in [&mut self.dock.popped, &mut self.dock.menu] {
+            if *slot == Some(closing) {
+                *slot = None;
+            }
         }
     }
 
@@ -1213,10 +1199,11 @@ impl SuePaint {
             }
         }
         self.panels_seen = panels;
-        // The command bar hides with the menus (Window, Hide Menus).
-        let menus_hidden = self.menus_hidden;
-        let shown = move |palette: Palette| {
-            palette.shown(&panels) && !(palette == Palette::CommandBar && menus_hidden)
+        // Window, Hide Menus takes the command bar away with the menus.
+        let bar_away = self.menus_hidden;
+        let shown = move |candidate: Palette| {
+            let hidden_bar = bar_away && candidate == Palette::CommandBar;
+            !hidden_bar && candidate.shown(&panels)
         };
         let mut laid = self.dock.layout(body, &shown, self.hide);
         for (_, _, rect) in &laid.columns {
@@ -1278,7 +1265,7 @@ impl SuePaint {
             // A palette drawn docked this frame (floated by its menu just
             // now) floats from the next: one widget is never on two layers.
             let docked: Vec<Palette> = laid.groups.iter().map(|group| group.active).collect();
-            self.floating_ui(ui, body, &shown, &docked, cx, theme);
+            self.floating_palettes(ui, body, &shown, &docked, cx, theme);
             self.dock
                 .drop_ui(ui, &laid, &|palette: Palette| palette.title(), theme);
         }
@@ -1439,9 +1426,10 @@ impl SuePaint {
                 }
             }
             let open = self.dock.popped == Some(*palette);
-            // The grip first, so the icon's own click stays on top of it:
-            // egui drops a click when a drag-only widget is above the one
-            // that senses it (`hit_test_on_close`).
+            // Lay the drag grip down before the icon button. Whatever egui
+            // adds later sits above, and a click under a widget that only
+            // senses drags is lost (`hit_test_on_close`), so the button
+            // has to be the top one.
             if self.ready {
                 self.dock.grip(ui, rect, *palette, "icon");
             }
@@ -1503,7 +1491,8 @@ impl SuePaint {
             Side::Left => pos2(strip.right() + 4.0, strip.top() + 4.0),
             Side::Right => pos2(strip.left() - size.x - 4.0, strip.top() + 4.0),
         };
-        let area = egui::Area::new(Id::unique(("sue-paint-popped", palette.key())))
+        let beside_strip = Id::unique("sue-paint-beside-strip").with(palette.key());
+        let area = egui::Area::new(beside_strip)
             .order(Order::Foreground)
             .fade_in(false)
             .fixed_pos(at)
@@ -1665,11 +1654,11 @@ impl SuePaint {
     /// go outside Sue's window; on a phone they float too). A floating
     /// palette drags out of its window by its title bar, onto a column, a
     /// row or the strip.
-    fn floating_ui(
+    fn floating_palettes(
         &mut self,
         ui: &mut Ui,
         body: Rect,
-        shown: &dyn Fn(Palette) -> bool,
+        visible: &dyn Fn(Palette) -> bool,
         docked: &[Palette],
         cx: &mut AppletContext<'_>,
         theme: &Theme,
@@ -1691,7 +1680,7 @@ impl SuePaint {
             .rolled
             .retain(|palette| still.iter().any(|(found, _)| found == palette));
         for (palette, rect, own) in all {
-            if !shown(palette) || docked.contains(&palette) {
+            if !visible(palette) || docked.contains(&palette) {
                 continue;
             }
             if own && !ui.ctx().embed_viewports() {
@@ -1931,30 +1920,31 @@ impl SuePaint {
 
     /// Keeps where a floating or popped-out `palette`'s window is now.
     fn keep_window(&mut self, palette: Palette, rect: Rect) {
-        if let Some(entry) = self
-            .dock
-            .floating
-            .iter_mut()
-            .chain(self.dock.windows.iter_mut())
-            .find(|(found, _)| *found == palette)
-        {
-            entry.1 = rect;
+        let dock = &mut self.dock;
+        for list in [&mut dock.floating, &mut dock.windows] {
+            if let Some(slot) = list.iter_mut().find(|(owner, _)| *owner == palette) {
+                slot.1 = rect;
+                return;
+            }
         }
     }
 
     /// Docks a floating `palette` again on the side its window is nearer
     /// (the command bar at the top, the timeline at the bottom).
     fn redock(&mut self, palette: Palette, rect: Rect, body: Rect) {
-        let side = if rect.center().x < body.center().x {
-            Side::Left
-        } else {
-            Side::Right
-        };
-        match palette {
-            Palette::CommandBar => self.dock.put(palette, Target::Top),
-            Palette::Timeline => self.dock.put(palette, Target::Bottom),
-            _ => self.dock.dock(palette, side),
+        let row = (palette == Palette::CommandBar)
+            .then_some(Target::Top)
+            .or((palette == Palette::Timeline).then_some(Target::Bottom));
+        if let Some(target) = row {
+            self.dock.put(palette, target);
+            return;
         }
+        let nearer = if rect.center().x >= body.center().x {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        self.dock.dock(palette, nearer);
     }
 
     /// A floating palette in a window of its own, as Clip Studio Paint's:
@@ -2002,7 +1992,7 @@ impl SuePaint {
                 .with_inner_size(rect.size() + vec2(0.0, bar));
         }
         let (closed, redock, now) = ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of(("sue-paint-palette", palette.key())),
+            egui::ViewportId::from_hash_of((palette.key(), "sue-paint-own-window")),
             builder,
             |ui, _| {
                 let whole = ui.max_rect();
@@ -2184,33 +2174,39 @@ mod tests {
         assert_ne!(dock, Dock::default());
     }
 
+    /// A tab can be put beside another palette, popped out into its own
+    /// window or closed, and the layout file keeps each of those states.
     #[test]
     fn tabs_tear_off_into_palettes_of_their_own_and_close_for_good() {
+        let reread = |dock: &Dock| Dock::from_lines(&dock.to_lines()).unwrap();
         let mut dock = Dock::default();
+        let torn = Palette::ColorHistory;
         dock.put(
-            Palette::ColorSlider,
+            torn,
             Target::Beside {
                 anchor: Palette::Layer,
-                after: true,
+                after: false,
             },
         );
-        assert!(dock.is_open(Palette::ColorSlider));
-        assert_eq!(dock.side_of(Palette::ColorSlider), Some(Side::Right));
-        let back = Dock::from_lines(&dock.to_lines()).unwrap();
-        assert_eq!(back, dock, "kept by key in the layout");
-        // Popped out into a window of its own, kept too.
-        dock.pop_out(
-            Palette::Intermediate,
-            Rect::from_min_size(pos2(-100.0, 80.0), vec2(260.0, 300.0)),
+        assert!(dock.is_open(torn));
+        assert_eq!(dock.side_of(torn), Some(Side::Right), "beside Layer");
+        assert_eq!(reread(&dock), dock, "the new place is saved by key");
+
+        let window = Rect::from_min_size(pos2(40.0, -60.0), vec2(300.0, 240.0));
+        dock.pop_out(Palette::Approximate, window);
+        assert!(
+            dock.windows
+                .iter()
+                .any(|(p, r)| *p == Palette::Approximate && *r == window)
         );
-        let back = Dock::from_lines(&dock.to_lines()).unwrap();
-        assert_eq!(back.windows, dock.windows);
-        // Closed, it is nowhere, and stays so when the layout is read again.
-        dock.close(Palette::ColorSlider);
+        assert_eq!(reread(&dock).windows, dock.windows, "own windows are saved");
+
+        dock.close(torn);
         dock.fill_missing();
-        assert!(!dock.has(Palette::ColorSlider));
-        let back = Dock::from_lines(&dock.to_lines()).unwrap();
-        assert!(!back.has(Palette::ColorSlider) && back.is_closed(Palette::ColorSlider));
+        assert!(!dock.has(torn), "filling gaps does not bring it back");
+        let after = reread(&dock);
+        assert!(after.is_closed(torn));
+        assert!(!after.has(torn));
     }
 
     #[test]
