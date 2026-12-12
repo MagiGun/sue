@@ -86,21 +86,6 @@ colors-selection_text = 选中文本
 colors-shadow = 阴影
     .description = 浮动表面下方的阴影
 
-## [typography]
-
-typography-ui_font = 界面字体
-    .description = 界面显示的内置字体
-typography-ui_size = 界面字号
-    .description = 界面文本字号 (px)
-typography-small_size = 小号字体
-    .description = 说明文字和状态栏文本字号 (px)
-typography-title_size = 小标题字号
-    .description = 卡片、对话框和分区标题的字号 (px)
-typography-heading_size = 标题字号
-    .description = 标题文本字号 (px)
-typography-mono_size = 等宽字号
-    .description = 等宽代码文本字号 (px)
-
 ## [input]
 
 ## [io]

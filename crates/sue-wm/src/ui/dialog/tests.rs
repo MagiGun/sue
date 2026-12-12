@@ -210,7 +210,7 @@ fn the_footer_stands_in_one_order() {
     assert!(accept.right() < alternate.left());
     assert!(alternate.right() < cancel.left());
     assert!((cancel.right() - (response.rect.right() - margin)).abs() < 1.5);
-    let gap = bench.theme.space(Space::S4);
+    let gap = bench.theme.space(Space::P8);
     assert!((alternate.left() - accept.right() - gap).abs() < 0.5);
     for rect in [extra, accept, alternate] {
         assert_eq!(rect.top(), cancel.top(), "one row");

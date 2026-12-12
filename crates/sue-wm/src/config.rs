@@ -15,11 +15,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         min: Some(min),
         max: Some(max),
     };
-    let float = |value, min, max| RiceParameter::FloatRange {
-        value,
-        min: Some(min),
-        max: Some(max),
-    };
     let chord = |text: &str| RiceParameter::Keybind {
         value: text
             .parse()
@@ -78,10 +73,11 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "Highest frame rate while animating (0 follows the performance preference)",
         ),
         declare(
-            "display.ui_scale",
-            float(1.0, 0.75, 2.0),
-            "Interface scale on top of the system scale",
-        ),
+            crate::scale::UI_SCALE_KEY,
+            choice("auto", &crate::scale::UI_SCALE_CHOICES),
+            "Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to auto)",
+        )
+        .labeled("Interface Scale"),
         declare(
             "display.interface",
             choice("auto", &["auto", "desktop", "tablet", "phone"]),
@@ -140,7 +136,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             color("#5e5e5e"),
             "Pressed and chosen controls",
         ),
-        declare("colors.border", color("#2a2a2a"), "Hairline borders"),
+        declare("colors.border", color("#161616"), "Hairline borders"),
         declare(
             "colors.border_active",
             color("#d8d8d8"),
@@ -171,36 +167,6 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             "colors.shadow",
             color("#141414"),
             "Shadow under floating surfaces",
-        ),
-        declare(
-            "typography.ui_font",
-            choice("Ubuntu Light", &["Ubuntu Light", "Hack"]),
-            "Interface font (bundled)",
-        ),
-        declare(
-            "typography.ui_size",
-            int(13, 8, 32),
-            "Interface text size (px)",
-        ),
-        declare(
-            "typography.small_size",
-            int(11, 8, 24),
-            "Caption and status bar text size (px)",
-        ),
-        declare(
-            "typography.title_size",
-            int(15, 10, 40),
-            "Title size of cards, dialogs and sections (px)",
-        ),
-        declare(
-            "typography.heading_size",
-            int(18, 12, 48),
-            "Heading size (px)",
-        ),
-        declare(
-            "typography.mono_size",
-            int(12, 8, 32),
-            "Monospace text size (px)",
         ),
         declare(
             "input.wheel_line_px",
@@ -272,8 +238,8 @@ pub struct WmConfig {
     pub message_duration: Duration,
     /// Frame cap while animating (0 follows the profile).
     pub frame_rate_cap: u32,
-    /// Interface scale.
-    pub ui_scale: f32,
+    /// `display.ui_scale`: Auto or a fixed percentage.
+    pub ui_scale: crate::scale::UiScale,
     /// `display.interface`: `auto`, `desktop`, `tablet` or `phone`.
     pub interface: String,
     /// `display.phone_frame`: on a computer, the phone layout keeps to a
@@ -336,7 +302,11 @@ impl WmConfig {
                 .get_i64("display.frame_rate_cap")
                 .and_then(|cap| u32::try_from(cap).ok())
                 .ok_or(WmError::MissingRice("display.frame_rate_cap"))?,
-            ui_scale: number("display.ui_scale")?,
+            ui_scale: crate::scale::UiScale::parse(
+                schema
+                    .get_str(crate::scale::UI_SCALE_KEY)
+                    .ok_or(WmError::MissingRice(crate::scale::UI_SCALE_KEY))?,
+            ),
             interface: schema
                 .get_str("display.interface")
                 .unwrap_or("auto")

@@ -772,7 +772,7 @@ fn count_field(
 /// The Project row: one button per kind of work, the chosen one held.
 fn project_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme.space(Space::S1);
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P2);
         for project in Project::ALL {
             let name = project.label();
             let response = icon_button(
@@ -787,7 +787,7 @@ fn project_row(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
             }
         }
         // The kind of work chosen, in words: the icons alone do not say.
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         label(ui, &new.project.label(), theme);
     });
 }
@@ -1431,7 +1431,7 @@ fn output_frame_ui(ui: &mut Ui, new: &mut NewDialog, theme: &Theme) {
 /// output frame inside the blank space or the overflow frame.
 fn preview(ui: &mut Ui, new: &NewDialog, theme: &Theme) {
     let [width, height] = new.canvas_size();
-    let room = theme.space(Space::S9) * 3.0;
+    let room = theme.space(Space::P48) * 3.0;
     let aspect = width.max(1) as f32 / height.max(1) as f32;
     let shape = if aspect >= 1.0 {
         egui::Vec2::new(room, room / aspect)

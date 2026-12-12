@@ -148,7 +148,7 @@ pub fn browse(
     }
 
     // The label column.
-    let inset = theme.space(Space::S5);
+    let inset = theme.space(Space::P12);
     let column = if compact {
         Rect::from_min_max(body.min, pos2(body.left(), body.bottom()))
     } else {
@@ -673,7 +673,7 @@ fn cards(
     let now = unix_now();
     let density = Density::of(ui);
     let width = ui.available_width();
-    let gap = theme.space(Space::S5);
+    let gap = theme.space(Space::P12);
     let (favorite, details, select) = (
         tr!("start-favorite"),
         tr!("start-details"),
@@ -764,7 +764,7 @@ fn cards(
         drawn.push((index, click, response));
     };
     if shape.view == View::List {
-        ui.spacing_mut().item_spacing.y = theme.space(Space::S1);
+        ui.spacing_mut().item_spacing.y = theme.space(Space::P2);
         for index in 0..shown.len() {
             one(ui, index, None);
         }
@@ -773,9 +773,9 @@ fn cards(
     // As many columns as cards of the view's smallest width fit, each
     // stretched so that the rows end flush.
     let least = if shape.view == View::Large {
-        theme.space(Space::S9) * 4.5
+        theme.space(Space::P48) * 4.5
     } else {
-        theme.space(Space::S9) * 3.0
+        theme.space(Space::P48) * 3.0
     };
     let columns = ((width + gap) / (least + gap)).floor().max(1.0) as usize;
     let card_width = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
@@ -810,7 +810,7 @@ fn kept_buttons(ui: &Ui, response: &egui::Response, view: View, theme: &Theme) -
         rect.bottom() - band / 2.0
     };
     let side = density.min_hit().min(band);
-    let right = rect.right() - theme.space(Space::S2);
+    let right = rect.right() - theme.space(Space::P4);
     let at = |from_right: f32| {
         Rect::from_center_size(
             pos2(right - side * from_right - side / 2.0, middle),
@@ -1099,7 +1099,7 @@ pub fn transfers_popup(
 
 /// A toolbar's band, `width` wide.
 pub fn toolbar_frame(ui: &mut Ui, width: f32, theme: &Theme, add: impl FnOnce(&mut Ui)) {
-    let height = Density::of(ui).min_hit() + theme.space(Space::S4);
+    let height = Density::of(ui).min_hit() + theme.space(Space::P8);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     ui.painter()
         .rect_filled(rect, theme.radius(crate::ui::Radius::Lg), theme.panel);

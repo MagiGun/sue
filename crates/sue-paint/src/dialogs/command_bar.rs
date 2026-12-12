@@ -240,23 +240,23 @@ impl SuePaint {
         theme: &Theme,
     ) -> Outcome {
         let mut outcome = Outcome::Open;
-        let gap = theme.space(Space::S5);
+        let gap = theme.space(Space::P12);
         // The body sits in a scroll area that scrolls both ways, so what it
         // has left is unbounded: the dialog's visible part is what counts.
         let visible = ui.clip_rect();
         // Room at the right for the scroll bar, which may show.
-        let width = (visible.right() - ui.cursor().min.x - theme.space(Space::S5))
+        let width = (visible.right() - ui.cursor().min.x - theme.space(Space::P12))
             .min(size.x)
             .max(0.0);
         ui.set_max_width(width);
         if dialog.target == BarTarget::QuickAccess {
             self.quick_set_row(ui, dialog, cx, theme);
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
         }
         let holder = self.dialog_holder(dialog.target);
         // Wide enough for the longest of its buttons, Restore Default
         // Layout.
-        let middle = theme.space(Space::S9) * 5.0;
+        let middle = theme.space(Space::P48) * 5.0;
         let side = ((width - middle - gap * 2.0) / 2.0).max(middle);
         let height =
             (visible.bottom() - ui.cursor().min.y - Density::of(ui).control_height() * 3.0)
@@ -283,7 +283,7 @@ impl SuePaint {
                 self.bar_column(ui, dialog, holder, side, theme);
             });
         });
-        ui.add_space(theme.space(Space::S4));
+        ui.add_space(theme.space(Space::P8));
         ui.horizontal(|ui| {
             ui.label(tr!("change-order"));
             let options = [tr!("drag"), tr!("ctrl-drag")];
@@ -380,7 +380,7 @@ impl SuePaint {
             if let Some(set) = self.quick_access.set_mut() {
                 sue_wm::ui::text_field("sue-paint-quick-set-name", &mut set.name)
                     .label(&tr!("bar-set-name"))
-                    .width(theme.space(Space::S9) * 5.0)
+                    .width(theme.space(Space::P48) * 5.0)
                     .show(ui, theme);
             }
             if sue_wm::ui::button("sue-paint-quick-new", &tr!("new-set"))
@@ -602,7 +602,7 @@ impl SuePaint {
         ) {
             self.add_to_bar(dialog, holder, Slot::of(Item::Separator), cx);
         }
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         if button(
             ui,
             "sue-paint-bar-icon",
@@ -652,7 +652,7 @@ impl SuePaint {
                 .or(index.checked_sub(1));
             self.save_bars(cx);
         }
-        ui.add_space(theme.space(Space::S3));
+        ui.add_space(theme.space(Space::P8));
         if button(
             ui,
             "sue-paint-bar-restore",
@@ -734,7 +734,7 @@ fn swatch(ui: &Ui, row: Rect, item: &Item, theme: &Theme) {
     };
     let side = Density::of(ui).icon();
     let rect = Rect::from_center_size(
-        row.right_center() - egui::Vec2::X * (side / 2.0 + theme.space(Space::S4)),
+        row.right_center() - egui::Vec2::X * (side / 2.0 + theme.space(Space::P8)),
         Vec2::splat(side),
     );
     ui.painter().rect_filled(

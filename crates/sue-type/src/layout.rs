@@ -1133,12 +1133,11 @@ mod tests {
         // A theme whose focus is a hue gets handles of that hue, darkened
         // only as far as white paper needs.
         theme.border_active = Color32::from_rgb(0x30, 0x60, 0xd0);
-        theme.shadow_blur = 0.0;
         let after = PageMarks::resolve(&theme, &ink);
         assert_eq!(after.handle, theme.border_active);
         assert_ne!(after.handle, before.handle);
-        // The page's shadow is the theme's: no blur in the rice, none on
-        // the page.
+        // The page's shadow is the theme's: the interface is flat, so
+        // none on the page.
         assert_eq!(after.page_shadow, theme.elevation(Elevation::Raised));
         assert_eq!(after.page_shadow.blur, 0);
         // The page's edge is the theme's hairline.

@@ -204,8 +204,9 @@ pub(super) fn line(painter: &Painter, text: &str, font: FontId, width: f32) -> A
     painter.layout_job(job)
 }
 
-/// Paints `galley` with its left edge at `left`, centered on the height
-/// `middle`.
+/// Paints `galley` with its left edge at `left`, its capitals centered
+/// on the height `middle` ([`cap_centered_top`](super::cap_centered_top)),
+/// on whole pixels, so text of any size in one row shares a baseline.
 pub(super) fn paint_line(
     painter: &Painter,
     left: f32,
@@ -213,8 +214,13 @@ pub(super) fn paint_line(
     galley: Arc<Galley>,
     ink: Color32,
 ) {
-    let top = middle - galley.size().y / 2.0;
-    painter.galley(pos2(left, top), galley, ink);
+    let size = galley
+        .job
+        .sections
+        .first()
+        .map_or(galley.size().y, |section| section.format.font_id.size);
+    let top = super::cap_centered_top(middle, size);
+    painter.galley(pos2(super::snap(left), top), galley, ink);
 }
 
 /// Paints a chevron `size` wide about `center`, pointing down, or up
@@ -286,7 +292,7 @@ pub(super) struct Skin {
 /// The skin of a button of `kind`, chosen (`on`) or not, in the state
 /// `visual`.
 pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) -> Skin {
-    let hairline = theme.border_width;
+    let hairline = super::hairline_width();
     if !visual.enabled {
         let ink = disabled_ink(theme);
         return match (on, kind) {
@@ -307,7 +313,7 @@ pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) ->
                 }
             }
             (false, ButtonKind::Secondary) => Skin {
-                fill: Color32::TRANSPARENT,
+                fill: theme.pill.gamma_multiply(0.5),
                 stroke: Stroke::new(hairline, theme.border),
                 ink,
             },
@@ -325,9 +331,15 @@ pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) ->
     }
     let hover = visual.hover.clamp(0.0, 1.0);
     if on {
+        // Chosen: the `active` fill. A labelled toggle keeps its frame;
+        // a ghost (an icon button) has none.
         return Skin {
             fill: chosen_fill(theme, visual),
-            stroke: theme.hairline_active(),
+            stroke: if kind == ButtonKind::Ghost {
+                Stroke::NONE
+            } else {
+                Stroke::new(hairline, theme.border)
+            },
             ink: theme.text,
         };
     }
@@ -342,7 +354,7 @@ pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) ->
             };
             Skin {
                 fill: mix(solid, ink, dip),
-                stroke: Stroke::NONE,
+                stroke: Stroke::new(hairline, theme.border),
                 ink,
             }
         }
@@ -350,9 +362,9 @@ pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) ->
             fill: if visual.pressed {
                 theme.fill_pressed()
             } else {
-                mix(theme.surface(2), theme.fill_hover(), hover)
+                mix(theme.pill, theme.fill_hover(), hover)
             },
-            stroke: Stroke::new(hairline, mix(edge(theme), theme.border_strong(), hover)),
+            stroke: Stroke::new(hairline, theme.border),
             ink: theme.text,
         },
         ButtonKind::Ghost => Skin {
@@ -379,7 +391,7 @@ pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) ->
             let seen = theme.surface(1).blend(fill);
             Skin {
                 fill,
-                stroke: Stroke::new(Theme::STRONG_STROKE * 0.75, danger),
+                stroke: Stroke::new(hairline, danger),
                 ink: if contrast(danger, seen) >= contrast(inverse, seen) {
                     danger
                 } else {
@@ -414,27 +426,35 @@ pub(super) fn chosen_fill(theme: &Theme, visual: Visual) -> Color32 {
 /// The contrast text needs on what it lies on.
 const READS: f32 = 4.5;
 
-/// How far a button's body sinks in on every side while it is held down.
-pub(super) const PRESS_SINK: f32 = 1.0;
-
-/// Paints a button's body: its fill and its outline. Held down, the body
-/// sinks in a little, so a press is felt as well as seen.
-fn paint_body(painter: &Painter, rect: Rect, radius: f32, skin: &Skin, visual: Visual) {
-    let (rect, radius) = if visual.pressed && visual.enabled {
-        (rect.shrink(PRESS_SINK), (radius - PRESS_SINK).max(0.0))
-    } else {
-        (rect, radius)
-    };
-    painter.rect(rect, radius, skin.fill, skin.stroke, StrokeKind::Inside);
+/// Paints a button's body: its fill and its one-pixel outline, on whole
+/// pixels. A press shows as the pressed fill; nothing moves.
+fn paint_body(painter: &Painter, rect: Rect, radius: f32, skin: &Skin, _visual: Visual) {
+    painter.rect(
+        super::snap_rect(rect),
+        radius,
+        skin.fill,
+        skin.stroke,
+        StrokeKind::Inside,
+    );
 }
 
-/// The space between a button's edge and what it holds.
+/// The space between a button's edge and what it holds:
+/// [`BUTTON_PADDING`](super::BUTTON_PADDING) in Regular.
 fn side_padding(theme: &Theme, density: Density) -> f32 {
     theme.space(match density {
-        Density::Compact => Space::S4,
-        Density::Regular => Space::S5,
-        Density::Touch => Space::S6,
+        Density::Compact => Space::P8,
+        Density::Regular => Space::P12,
+        Density::Touch => Space::P16,
     })
+}
+
+/// The least width of a labelled button: [`BUTTON_MIN_WIDTH`]
+/// (super::BUTTON_MIN_WIDTH) in Regular and Touch, less in Compact.
+fn least_width(density: Density) -> f32 {
+    match density {
+        Density::Compact => 56.0,
+        Density::Regular | Density::Touch => super::BUTTON_MIN_WIDTH,
+    }
 }
 
 /// What stands before a button's label.
@@ -553,7 +573,7 @@ impl<'a> Button<'a> {
     fn lead_width(&self, theme: &Theme, density: Density) -> f32 {
         match self.lead() {
             Some(_) if self.label.is_empty() => density.icon(),
-            Some(_) => density.icon() + theme.space(Space::S3),
+            Some(_) => density.icon() + theme.space(Space::P8),
             None => 0.0,
         }
     }
@@ -565,12 +585,17 @@ impl<'a> Button<'a> {
         let text = line(
             painter,
             self.label,
-            theme.text_font(TextRole::Body),
+            theme.text_font(TextRole::BodyStrong),
             f32::INFINITY,
         );
         let width =
             side_padding(theme, density) * 2.0 + self.lead_width(theme, density) + text.size().x;
-        vec2(width.max(self.min_width).max(height).ceil(), height)
+        let least = if self.label.is_empty() {
+            height
+        } else {
+            least_width(density)
+        };
+        vec2(width.max(self.min_width).max(least).ceil(), height)
     }
 
     /// Shows it in the layout of `ui`.
@@ -613,11 +638,16 @@ impl<'a> Button<'a> {
         visual: Visual,
     ) {
         let skin = skin(self.kind, self.on == Some(true), theme, visual);
-        let radius = theme.radius(Radius::Md).min(rect.height() / 2.0);
+        let radius = theme.radius(Radius::Md);
         paint_body(painter, rect, radius, &skin, visual);
         let lead_width = self.lead_width(theme, density);
         let room = rect.width() - side_padding(theme, density) * 2.0 - lead_width;
-        let text = line(painter, self.label, theme.text_font(TextRole::Body), room);
+        let text = line(
+            painter,
+            self.label,
+            theme.text_font(TextRole::BodyStrong),
+            room,
+        );
         let mut left = rect.center().x - (lead_width + text.size().x) / 2.0;
         if let Some(lead) = self.lead() {
             let side = density.icon();
@@ -748,7 +778,7 @@ impl<'a> IconButton<'a> {
     ) {
         let on = self.on == Some(true);
         let skin = skin(self.kind, on, theme, visual);
-        let radius = theme.radius(Radius::Md).min(rect.height() / 2.0);
+        let radius = theme.radius(Radius::Md);
         paint_body(painter, rect, radius, &skin, visual);
         let framed = matches!(self.kind, ButtonKind::Primary | ButtonKind::Danger);
         let ink = if self.quiet && visual.enabled && !on && !framed {
@@ -930,7 +960,7 @@ impl SplitButton<'_> {
         turned: f32,
     ) {
         let [label_rect, menu_rect] = Self::halves(rect, density);
-        let radius = theme.radius(Radius::Md).min(rect.height() / 2.0);
+        let radius = theme.radius(Radius::Md);
         let round = radius.round().clamp(0.0, 255.0) as u8;
         let corners = [
             CornerRadius {
@@ -979,7 +1009,12 @@ impl SplitButton<'_> {
         let label = self.label_half();
         let lead_width = label.lead_width(theme, density);
         let room = label_rect.width() - side_padding(theme, density) * 2.0 - lead_width;
-        let text = line(painter, self.label, theme.text_font(TextRole::Body), room);
+        let text = line(
+            painter,
+            self.label,
+            theme.text_font(TextRole::BodyStrong),
+            room,
+        );
         let mut left = label_rect.center().x - (lead_width + text.size().x) / 2.0;
         if let Some(lead) = label.lead() {
             let side = density.icon();
@@ -1159,7 +1194,7 @@ impl Link<'_> {
         // The ring keeps clear of the text and of the line under it.
         focus::paint_focus_ring(
             painter,
-            rect.expand2(vec2(theme.space(Space::S2), theme.space(Space::S1))),
+            rect.expand2(vec2(theme.space(Space::P4), theme.space(Space::P2))),
             theme.radius(Radius::Sm),
             visual.focus,
             theme,
@@ -1217,7 +1252,7 @@ impl Table {
         columns: &[&str],
         rows: usize,
     ) -> Self {
-        let card = rect.shrink(theme.space(Space::S6));
+        let card = rect.shrink(theme.space(Space::P16));
         painter.rect(
             card,
             theme.radius(Radius::Lg),
@@ -1225,7 +1260,7 @@ impl Table {
             theme.hairline(),
             StrokeKind::Inside,
         );
-        let inner = card.shrink(theme.space(Space::S7));
+        let inner = card.shrink(theme.space(Space::P24));
         painter.text(
             inner.left_top(),
             egui::Align2::LEFT_TOP,
@@ -1242,7 +1277,7 @@ impl Table {
             painter.text(
                 pos2(
                     origin.x + cell.x * column as f32,
-                    origin.y - theme.space(Space::S5),
+                    origin.y - theme.space(Space::P12),
                 ),
                 egui::Align2::LEFT_BOTTOM,
                 head,
@@ -1297,8 +1332,8 @@ pub(super) fn density_columns(
         let room = Rect::from_min_max(
             top,
             pos2(
-                top.x + table.cell.x - theme.space(Space::S7),
-                rect.bottom() - theme.space(Space::S9),
+                top.x + table.cell.x - theme.space(Space::P24),
+                rect.bottom() - theme.space(Space::P48),
             ),
         );
         let mut ui = Ui::new(
@@ -1306,7 +1341,7 @@ pub(super) fn density_columns(
             Id::unique(("sue-ui-sheet", title, index)),
             UiBuilder::new().max_rect(room).layer_id(painter.layer_id()),
         );
-        ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::S5));
+        ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::P12));
         density.scope(&mut ui, |ui| column(ui, density));
     }
 }
@@ -1665,7 +1700,7 @@ pub(super) mod testkit {
     pub fn ring_around(output: &FullOutput, around: Rect) -> bool {
         rects(output).into_iter().any(|(drawn, fill, stroke)| {
             fill == egui::Color32::TRANSPARENT
-                && stroke.width == Theme::STRONG_STROKE
+                && stroke.width == super::super::FOCUS_RING_WIDTH
                 && stroke.color.a() > 0
                 && drawn.expand(0.5).contains_rect(around)
         })

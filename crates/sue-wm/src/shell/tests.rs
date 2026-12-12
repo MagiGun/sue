@@ -488,7 +488,7 @@ fn the_interface_scale_applies_at_once_after_the_pointer_lets_go_and_on_start() 
     // still follows (it used to wait for a change of theme).
     rig.world
         .rice
-        .set("display.ui_scale", RiceValue::Float(1.5))
+        .set("display.ui_scale", RiceValue::Text("150".to_owned()))
         .unwrap();
     let theme = Theme::from_rice(&rig.world.rice);
     assert_eq!(&theme, shell.theme(), "only the scale changed");
@@ -522,7 +522,7 @@ fn the_interface_scale_applies_at_once_after_the_pointer_lets_go_and_on_start() 
     let mut next = Rig::new(&launchpad);
     next.world
         .rice
-        .set("display.ui_scale", RiceValue::Float(1.25))
+        .set("display.ui_scale", RiceValue::Text("125".to_owned()))
         .unwrap();
     let mut shell = Shell::new(
         config(&next),

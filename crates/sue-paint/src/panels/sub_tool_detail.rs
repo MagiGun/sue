@@ -173,7 +173,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let tool = self.toolbox.tool();
-        let pad = theme.space(Space::S4);
+        let pad = theme.space(Space::P8);
         let mut inner = child(ui, body.shrink(pad), "sub-tool-detail");
         // The sub tool's name, and a sample stroke for the painting tools.
         let name = crate::localize(&self.toolbox.current().name);
@@ -208,8 +208,8 @@ impl SuePaint {
             .unwrap_or(found[0]);
         let room = inner.available_rect_before_wrap();
         let footer = Density::of(&inner).control_height() + pad;
-        let list_width =
-            (room.width() * 0.34).clamp(theme.space(Space::S9) * 2.0, theme.space(Space::S9) * 4.0);
+        let list_width = (room.width() * 0.34)
+            .clamp(theme.space(Space::P48) * 2.0, theme.space(Space::P48) * 4.0);
         let list = Rect::from_min_max(
             room.min,
             pos2(room.left() + list_width, room.bottom() - footer),
@@ -247,7 +247,7 @@ impl SuePaint {
         let command = egui::ScrollArea::vertical()
             .id_salt("sue-paint-detail-rows")
             .show(&mut rows_ui, |ui| {
-                ui.spacing_mut().item_spacing.y = theme.space(Space::S3);
+                ui.spacing_mut().item_spacing.y = theme.space(Space::P8);
                 let mut rows = Rows::detail(chosen, &mut hidden, enabled, theme);
                 let command = self.sub_tool_rows(ui, &mut rows, tool, theme);
                 ui.add_space(pad);

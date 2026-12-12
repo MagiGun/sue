@@ -45,7 +45,7 @@ impl SuePaint {
             color("pill", "#444444", "Fields, chips and cards"),
             color("hover", "#505050", "Hovered controls"),
             color("active", "#5e5e5e", "Pressed and chosen controls"),
-            color("border", "#2a2a2a", "Hairline borders"),
+            color("border", "#161616", "Hairline borders"),
             color(
                 "border_active",
                 "#d8d8d8",

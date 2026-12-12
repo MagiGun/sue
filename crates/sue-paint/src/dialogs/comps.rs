@@ -68,7 +68,7 @@ impl SuePaint {
         let chosen = comps.get(dialog.chosen).cloned();
         let mut store = None;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = theme.space(Space::S4);
+            ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
             let label = tr!("new-layer-comp");
             let pressed = button("sue-paint-comp-new", &label).show(ui, theme);
             if tip(pressed, &label, "", theme).clicked() {

@@ -498,7 +498,7 @@ impl Shell {
     /// the slider that changes it is not scaled out from under the
     /// pointer; letting go applies it.
     fn apply_scale(&mut self, ctx: &egui::Context) {
-        let scale = self.config.ui_scale.clamp(0.5, 3.0);
+        let scale = crate::scale::zoom_for(ctx, self.config.ui_scale);
         if (ctx.zoom_factor() - scale).abs() < f32::EPSILON {
             return;
         }

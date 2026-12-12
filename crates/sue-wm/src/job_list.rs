@@ -554,9 +554,9 @@ impl JobList {
         let mut requests = Vec::new();
         let busy = self.busy();
         self.files_ui(ui, theme, busy, &mut requests);
-        ui.add_space(theme.space(Space::S5));
+        ui.add_space(theme.space(Space::P12));
         self.output_ui(ui, theme, &mut requests);
-        ui.add_space(theme.space(Space::S5));
+        ui.add_space(theme.space(Space::P12));
         self.changes_ui(ui, theme);
         requests
     }
@@ -594,12 +594,12 @@ impl JobList {
                     self.clear();
                 }
             });
-            ui.add_space(theme.space(Space::S3));
+            ui.add_space(theme.space(Space::P8));
             if self.items.is_empty() {
                 // A bounded room: the empty state centers itself in what
                 // is left, which in a scrolling dialog would push the
                 // output and the changes out of sight.
-                let room = egui::vec2(ui.available_width(), theme.space(Space::S9) * 4.0);
+                let room = egui::vec2(ui.available_width(), theme.space(Space::P48) * 4.0);
                 ui.allocate_ui(room, |ui| {
                     empty_state("sue-batch-empty", &tr!("batch-empty"))
                         .icon(Icon::Picture)
@@ -612,7 +612,7 @@ impl JobList {
                 ProgressBar::new(fraction)
                     .label(&tr!("batch-converting"))
                     .show(ui, theme);
-                ui.add_space(theme.space(Space::S3));
+                ui.add_space(theme.space(Space::P8));
             }
             let remove_label = tr!("batch-remove");
             let actions = [RowAction::new(Icon::Close, &remove_label)];
@@ -827,7 +827,7 @@ impl JobList {
         let label = self.convert_label();
         let can_start = self.waiting() > 0 && !self.running;
         let response = Dialog::new("sue-batch-convert", title, theme)
-            .width(theme.space(Space::S9) * 14.0)
+            .width(theme.space(Space::P48) * 14.0)
             .accept(label)
             .accept_enabled(can_start)
             .cancel_as(tr!("batch-close"))
@@ -836,7 +836,7 @@ impl JobList {
                 section(ui, theme, &tr!("batch-convert-to"), |ui| {
                     picture_page(ui, theme, &mut self.picture, None);
                 });
-                ui.add_space(theme.space(Space::S5));
+                ui.add_space(theme.space(Space::P12));
                 self.show(ui, theme)
             });
         if self.running {

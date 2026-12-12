@@ -118,7 +118,7 @@ pub fn group<R>(
     theme: &Theme,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> InnerResponse<R> {
-    Card::new().padding(Space::S2).show(ui, theme, |ui| {
+    Card::new().padding(Space::P4).show(ui, theme, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         add_contents(ui)
     })
@@ -133,7 +133,7 @@ pub fn section<R>(
 ) -> InnerResponse<R> {
     ui.vertical(|ui| {
         heading(ui, title, theme);
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         add_contents(ui)
     })
 }
@@ -264,7 +264,7 @@ impl<'a> Tile<'a> {
             let faint = theme.text_disabled(fill);
             (faint, faint)
         };
-        let pad = theme.space(Space::S4);
+        let pad = theme.space(Space::P8);
         let room = rect.width() - pad * 2.0;
         let name = one_line(
             painter,
@@ -282,7 +282,7 @@ impl<'a> Tile<'a> {
                 room,
             )
         });
-        let between = theme.space(Space::S2);
+        let between = theme.space(Space::P4);
         let text_height = name.size().y
             + detail
                 .as_ref()
@@ -445,8 +445,8 @@ impl<'a> ThumbnailCard<'a> {
         let (title, selected) = (self.title, self.selected);
         response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, title));
 
-        let pad = theme.space(Space::S4);
-        let gap = theme.space(Space::S2);
+        let pad = theme.space(Space::P8);
+        let gap = theme.space(Space::P4);
         let footer = ListRow::height(theme, density, self.detail.is_some()).min(rect.height());
         let footer_rect = Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer), rect.max);
         let picture = Rect::from_min_max(rect.min, pos2(rect.right(), footer_rect.top()));
@@ -503,7 +503,7 @@ impl<'a> ThumbnailCard<'a> {
                 Some(detail) => {
                     let font = theme.text_font(TextRole::Caption);
                     let detail = one_line(painter, detail, font, soft, room);
-                    let between = theme.space(Space::S1);
+                    let between = theme.space(Space::P2);
                     let block = name.size().y + between + detail.size().y;
                     let top = middle - block / 2.0;
                     let second = top + name.size().y + between + detail.size().y / 2.0;
@@ -541,7 +541,7 @@ impl<'a> ThumbnailCard<'a> {
             return;
         }
         painter.rect_filled(inner, corners, theme.surface(0));
-        let room = inner.shrink(theme.space(Space::S2));
+        let room = inner.shrink(theme.space(Space::P4));
         match self.thumbnail {
             Thumbnail::Picture(texture, [width, height]) if width > 0 && height > 0 => {
                 let (width, height) = (width as f32, height as f32);
@@ -583,7 +583,7 @@ impl<'a> ThumbnailCard<'a> {
             return false;
         };
         let density = Density::of(ui);
-        let gap = theme.space(Space::S3);
+        let gap = theme.space(Space::P8);
         let side = density.icon();
         let reach = density.min_hit().max(side);
         let mark = Rect::from_min_size(picture.min + Vec2::splat(gap), Vec2::splat(side));
@@ -685,12 +685,12 @@ mod tests {
         );
         // The tick box in the top corner.
         let theme = run.theme.clone();
-        let corner = rect.min + Vec2::splat(theme.space(Space::S3) + Density::Regular.icon() / 2.0);
+        let corner = rect.min + Vec2::splat(theme.space(Space::P8) + Density::Regular.icon() / 2.0);
         let seen = run.click(corner, draw);
         assert!(seen.iter().any(|output| output.ticked));
         assert!(seen.iter().all(|output| !output.response.clicked()));
         // The action at the end of the footer.
-        let footer = rect.right_bottom() - vec2(theme.space(Space::S2) + 6.0, 12.0);
+        let footer = rect.right_bottom() - vec2(theme.space(Space::P4) + 6.0, 12.0);
         let seen = run.click(footer, draw);
         assert_eq!(
             seen.iter()
@@ -777,11 +777,11 @@ mod tests {
         let plain = Card::new()
             .plain()
             .surface(3)
-            .padding(Space::S6)
+            .padding(Space::P16)
             .frame(&theme);
         assert_eq!(plain.stroke, Stroke::NONE);
         assert_eq!(plain.fill, theme.surface(3));
-        assert_eq!(f32::from(plain.inner_margin.left), theme.space(Space::S6));
+        assert_eq!(f32::from(plain.inner_margin.left), theme.space(Space::P16));
     }
 
     #[test]

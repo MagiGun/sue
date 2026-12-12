@@ -26,8 +26,8 @@ fn margin(value: f32) -> Margin {
 /// what floats over the page.
 pub fn pill_frame(theme: &Theme) -> Frame {
     // Sized so a pill of pill buttons is `layout.pill_height` tall.
-    let across = theme.space(Space::S2);
-    let down = theme.space(Space::S3) / 2.0;
+    let across = theme.space(Space::P4);
+    let down = theme.space(Space::P8) / 2.0;
     Frame::new()
         .fill(theme.surface(2))
         .stroke(theme.hairline())
@@ -108,7 +108,7 @@ pub fn title_bar(
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
     // The title, in the middle of the whole bar, cut short to fit.
-    let inset = theme.space(Space::S4);
+    let inset = theme.space(Space::P8);
     let room = (buttons_left - rect.left() - 2.0 * inset).max(40.0);
     let galley = painter.layout(
         title.to_owned(),
@@ -326,10 +326,7 @@ pub fn pill_button(ui: &mut Ui, text: &str, chosen: bool, theme: &Theme) -> Resp
         Stroke::NONE
     })
     .corner_radius(radius(corner))
-    .min_size(vec2(
-        0.0,
-        (theme.pill_height - theme.space(Space::S3)).max(18.0),
-    ));
+    .min_size(vec2(0.0, crate::ui::Density::Compact.control_height()));
     let response = ui.add(button);
     focus_ring(ui, &response, corner, theme);
     response
@@ -337,9 +334,9 @@ pub fn pill_button(ui: &mut Ui, text: &str, chosen: bool, theme: &Theme) -> Resp
 
 /// A thin vertical divider between groups in a pill.
 pub fn pill_divider(ui: &mut Ui, theme: &Theme) {
-    let height = (theme.pill_height - theme.space(Space::S5)).max(10.0);
+    let height = Space::P16.pt();
     let (rect, _) =
-        ui.allocate_exact_size(vec2(theme.border_width.max(1.0), height), Sense::hover());
+        ui.allocate_exact_size(vec2(crate::ui::hairline_width(), height), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, theme.border);
 }
 
@@ -355,7 +352,7 @@ pub fn segmented(
     // right-aligned row.
     let font = theme.text_font(TextRole::Body);
     let padding = ui.spacing().button_padding.x;
-    let inset = theme.space(Space::S1);
+    let inset = theme.space(Space::P2);
     let width = options
         .iter()
         .map(|option| {
@@ -392,7 +389,7 @@ fn segment_buttons(
     theme: &Theme,
     picked: &mut Option<usize>,
 ) {
-    let inset = theme.space(Space::S1);
+    let inset = theme.space(Space::P2);
     let corner = nested_radius(theme.radius(Radius::Md), inset);
     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = inset;
@@ -482,7 +479,7 @@ pub fn response_curve(
 ) -> bool {
     let font = theme.text_font(TextRole::Caption);
     let caption = theme.text_size(TextRole::Caption);
-    let gap = theme.space(Space::S2);
+    let gap = theme.space(Space::P4);
     let left = CURVE_LEFT;
     // A small graph puts what goes in on its own line, under the ends.
     let narrow = side < 140.0;
@@ -634,7 +631,7 @@ pub fn response_curve(
         Align2::RIGHT_BOTTOM,
         "0%",
     );
-    let under = theme.space(Space::S1) + 1.0;
+    let under = theme.space(Space::P2) + 1.0;
     label(
         plot.left_bottom() + vec2(0.0, under),
         Align2::LEFT_TOP,
@@ -646,7 +643,7 @@ pub fn response_curve(
         &labels.high,
     );
     let input_at = if narrow {
-        plot.center_bottom() + vec2(0.0, caption + theme.space(Space::S3))
+        plot.center_bottom() + vec2(0.0, caption + theme.space(Space::P8))
     } else {
         plot.center_bottom() + vec2(0.0, under)
     };

@@ -902,7 +902,7 @@ fn stop_timelapse_ui(ui: &mut Ui, delete: &mut bool, frames: usize, theme: &Them
             .color(theme.text),
     );
     help(ui, &tr!("a-kept-timelapse-can-be-exported"), theme);
-    ui.add_space(theme.space(wm_ui::Space::S5));
+    ui.add_space(theme.space(wm_ui::Space::P12));
     crate::dialogs::button_row(ui, |ui| {
         if wm_ui::button("anim-timelapse-keep", &tr!("keep-the-recording"))
             .primary()

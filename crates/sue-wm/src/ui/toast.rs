@@ -546,10 +546,10 @@ impl Toasts {
         let modal = ctx.memory(|memory| memory.top_modal_layer()).is_some();
 
         // Sizes.
-        let margin = theme.space(Space::S6);
-        let gap = theme.space(Space::S4);
-        let pad = vec2(theme.space(Space::S5), theme.space(Space::S3));
-        let tight = theme.space(Space::S2);
+        let margin = theme.space(Space::P16);
+        let gap = theme.space(Space::P8);
+        let pad = vec2(theme.space(Space::P12), theme.space(Space::P8));
+        let tight = theme.space(Space::P4);
         let control = density.min_hit();
         let icon = density.icon();
         let width = MAX_WIDTH
@@ -654,8 +654,6 @@ impl Toasts {
                             fonts.layout_no_wrap(label.clone(), font.clone(), theme.text)
                         });
                     let taken = pad.x
-                        + icon
-                        + gap
                         + action
                             .as_ref()
                             .map_or(0.0, |label| gap + label.size().x + pad.x * 2.0)
@@ -686,7 +684,8 @@ impl Toasts {
                 })
                 .collect()
         });
-        let left = (within.center().x - width / 2.0).round();
+        // At the bottom right of the window.
+        let left = (within.right() - margin - width).round();
         let mut bottom = within.bottom() - margin;
         let mut places = vec![Rect::NOTHING; laid.len()];
         for (index, toast) in laid.iter().enumerate().rev() {
@@ -708,7 +707,7 @@ impl Toasts {
         // The folded ones: the edges of cards behind the oldest shown,
         // and over them a button that says how many; once unfolded, the
         // same button folds them again.
-        let step = theme.space(Space::S3);
+        let step = theme.space(Space::P8);
         let edges: Vec<Rect> = top_card.map_or_else(Vec::new, |card| {
             (1..=self.folded.min(EDGES))
                 .map(|level| {
@@ -783,6 +782,8 @@ impl Toasts {
         let radius = theme.radius(Radius::Lg);
         let surface = theme.surface(3);
         let stack = self.id;
+        // Notices carry no glyph: the words say what happened, in Body,
+        // with no color.
         let mut toggle = false;
         area.show(ctx, |ui| {
             ui.allocate_rect(all, Sense::hover());
@@ -851,15 +852,14 @@ impl Toasts {
                     pos2(place.left() + pad.x, place.top() + pad.y),
                     pos2(place.right() - tight, place.bottom() - pad.y),
                 );
-                let glyph = Rect::from_center_size(
-                    pos2(row.left() + icon / 2.0, row.top() + control / 2.0),
-                    vec2(icon, icon),
-                );
-                entry.toast.tone.paint(&painter, glyph, theme);
                 let lines = toast.text.size().y.max(control);
                 let text_at = pos2(
-                    glyph.right() + gap,
-                    row.top() + (lines - toast.text.size().y) / 2.0,
+                    row.left(),
+                    if toast.text.rows.len() <= 1 {
+                        super::cap_centered_top(row.top() + control / 2.0, font.size)
+                    } else {
+                        row.top() + (lines - toast.text.size().y) / 2.0
+                    },
                 );
                 painter.galley(text_at, toast.text.clone(), theme.text);
                 let close = Rect::from_center_size(
@@ -967,7 +967,7 @@ fn fold_button(
 ) -> Response {
     let response = ui.interact(rect, id, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-    let radius = theme.radius(Radius::Full);
+    let radius = theme.radius(Radius::Md);
     let lit = if response.hovered() { 1.0 } else { 0.0 };
     let fill = if response.is_pointer_button_down_on() {
         theme.fill_pressed()
@@ -979,7 +979,7 @@ fn fold_button(
     painter.rect(rect, radius, fill, theme.hairline(), StrokeKind::Inside);
     let ink = theme.text_muted().lerp_to_gamma(theme.text, lit);
     let side = Density::of(ui).icon().min(rect.height());
-    let pad = (rect.width() - galley.size().x - side - theme.space(Space::S2)) / 2.0;
+    let pad = (rect.width() - galley.size().x - side - theme.space(Space::P4)) / 2.0;
     painter.galley(
         pos2(rect.left() + pad, rect.center().y - galley.size().y / 2.0),
         galley.clone(),

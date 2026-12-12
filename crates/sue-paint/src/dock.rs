@@ -779,7 +779,7 @@ impl SuePaint {
                 ui.ctx(),
                 &MenuRequest {
                     id,
-                    anchor: pos2(button.left(), button.bottom() + theme.space(Space::S1)),
+                    anchor: pos2(button.left(), button.bottom() + theme.space(Space::P2)),
                     owner: button,
                     items: &items,
                     state: &item_state,

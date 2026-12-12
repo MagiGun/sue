@@ -87,21 +87,6 @@ colors-grid = グリッド
 colors-shadow = 影
     .description = 浮かぶ面の下の影
 
-## [typography]
-
-typography-ui_font = UI フォント
-    .description = インターフェースのフォント (内蔵)
-typography-ui_size = UI の文字サイズ
-    .description = インターフェースの文字サイズ (px)
-typography-small_size = 小さい文字サイズ
-    .description = キャプションとステータスバーの文字サイズ (px)
-typography-title_size = タイトルのサイズ
-    .description = カード、ダイアログ、セクションのタイトルのサイズ (px)
-typography-heading_size = 見出しのサイズ
-    .description = 見出しのサイズ (px)
-typography-mono_size = 等幅のサイズ
-    .description = 等幅テキストのサイズ (px)
-
 ## [input]
 
 input-wheel_line_px = ホイール 1 行 (px)

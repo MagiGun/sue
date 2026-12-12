@@ -23,7 +23,7 @@ use sue_platform::{
     EguiPainter, FramePacing, GpuContext, HeadlessHost, NoTextures, PlatformHost, SurfaceDescriptor,
 };
 use sue_rice::{DEFAULT_RICE, RiceSchema, RiceValue, SetRiceValue, SettingsTree};
-use sue_wm::{AppletRole, RiceEdit, ShellRequest, Theme};
+use sue_wm::{AppletRole, RiceEdit, ShellRequest};
 
 use crate::runtime::Runtime;
 use crate::snapshot;
@@ -171,16 +171,16 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let size = engine
         .world
         .rice
-        .get_i64("typography.ui_size")
-        .ok_or("typography.ui_size is missing")?;
-    let edited = (size + 4).min(32);
+        .get_i64("input.wheel_line_px")
+        .ok_or("input.wheel_line_px is missing")?;
+    let edited = (size + 4).min(200);
 
     engine
         .history
         .apply(
             &mut engine.world,
             RiceEdit(SetRiceValue::new(
-                "typography.ui_size",
+                "input.wheel_line_px",
                 RiceValue::Int(edited),
             )),
         )
@@ -192,17 +192,18 @@ fn check_rice(subject: &mut Subject) -> Result<String, String> {
     let written = engine.world.rice.to_suerice();
     let reparsed = RiceSchema::parse(&written).map_err(text)?;
     ensure(
-        reparsed.get_i64("typography.ui_size") == Some(edited),
+        reparsed.get_i64("input.wheel_line_px") == Some(edited),
         "the edit was not written back",
     )?;
     ensure(
-        Theme::from_rice(&engine.world.rice).ui_size == edited as f32,
-        "the live theme did not follow the edit",
+        sue_wm::WmConfig::from_rice(&engine.world.rice)
+            .is_ok_and(|config| config.wheel_line_px == edited as f32),
+        "the live config did not follow the edit",
     )?;
     engine.history.undo(&mut engine.world).map_err(text)?;
     ensure(
-        engine.world.rice.get_i64("typography.ui_size") == Some(size),
-        "undo did not restore the text size",
+        engine.world.rice.get_i64("input.wheel_line_px") == Some(size),
+        "undo did not restore the setting",
     )?;
     ensure(
         RiceSchema::parse(DEFAULT_RICE).map_err(text)?.to_suerice()

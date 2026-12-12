@@ -103,8 +103,8 @@ impl<'a> Splitter<'a> {
     #[must_use]
     pub fn reach(theme: &Theme, density: Density) -> f32 {
         theme.space(match density {
-            Density::Compact | Density::Regular => Space::S3,
-            Density::Touch => Space::S6,
+            Density::Compact | Density::Regular => Space::P8,
+            Density::Touch => Space::P16,
         })
     }
 
@@ -231,7 +231,7 @@ impl<'a> Splitter<'a> {
                 },
             );
         });
-        let step = theme.space(Space::S4);
+        let step = theme.space(Space::P8);
         let mut size = size;
         let (least, most) = (*self.range.start(), *self.range.end());
         ui.input_mut(|input| {

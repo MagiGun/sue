@@ -500,7 +500,7 @@ fn hand_pad(ui: &mut Ui, theme: &Theme, setup: &mut HandSetup) -> Slid {
         .available_width()
         .min(density.control_height() * 5.0)
         .max(density.control_height() * 3.0);
-    let label = theme.text_size(TextRole::Caption) + theme.space(Space::S2);
+    let label = theme.text_size(TextRole::Caption) + theme.space(Space::P4);
     // An even sided triangle is 0.87 of its side tall; a label above
     // and one below.
     let tall = side * 0.87 + label + label;
@@ -551,7 +551,7 @@ fn hand_pad(ui: &mut Ui, theme: &Theme, setup: &mut HandSetup) -> Slid {
         ));
         let font = theme.text_font(TextRole::Caption);
         let ink = theme.text_muted();
-        let gap = theme.space(Space::S1);
+        let gap = theme.space(Space::P2);
         for (text, at, align) in [
             (
                 tr!("hand-open"),
@@ -576,7 +576,7 @@ fn hand_pad(ui: &mut Ui, theme: &Theme, setup: &mut HandSetup) -> Slid {
             top.x * open + left.x * setup.fist + right.x * setup.fold,
             top.y * open + left.y * setup.fist + right.y * setup.fold,
         );
-        painter.circle_filled(dot, theme.space(Space::S3), theme.text);
+        painter.circle_filled(dot, theme.space(Space::P8), theme.text);
     }
     slid
 }

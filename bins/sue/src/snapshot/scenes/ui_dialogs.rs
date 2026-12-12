@@ -142,7 +142,7 @@ pub(super) fn backdrop(ui: &Ui, theme: &Theme) {
     let screen = ui.ctx().content_rect();
     let painter = ui.painter();
     painter.rect_filled(screen, 0.0, theme.void);
-    let bar = theme.space(Space::S8);
+    let bar = theme.space(Space::P32);
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), bar));
     painter.rect_filled(top, 0.0, theme.surface(1));
     painter.hline(screen.x_range(), top.bottom(), theme.hairline());
@@ -156,7 +156,7 @@ pub(super) fn backdrop(ui: &Ui, theme: &Theme) {
         Pos2::new(screen.left(), top.bottom()),
         Pos2::new(screen.right(), status.top()),
     )
-    .shrink(theme.space(Space::S8));
+    .shrink(theme.space(Space::P32));
     let paper = Rect::from_center_size(
         room.center(),
         vec2(room.height() * 0.75, room.height()).min(room.size()),

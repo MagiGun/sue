@@ -211,7 +211,7 @@ impl Width {
     /// The width in points, from the spacing scale so a denser or looser
     /// theme scales every dialog alike.
     fn points(self, theme: &Theme) -> f32 {
-        let unit = theme.space(Space::S9);
+        let unit = theme.space(Space::P48);
         match self {
             Self::Narrow => unit * 8.0,
             Self::Form => unit * 10.0,
@@ -506,7 +506,7 @@ impl SuePaint {
         let room = vec2(
             width,
             look.room
-                .map_or(f32::INFINITY, |units| units * theme.space(Space::S9)),
+                .map_or(f32::INFINITY, |units| units * theme.space(Space::P48)),
         );
         let mut change_keys = false;
         // A window of its own where the system gives Sue more than one,
@@ -533,8 +533,8 @@ impl SuePaint {
         }
         if let Some(points) = look.fixed {
             // Never taller than the window less the dialog's own frame.
-            let room = ctx.content_rect().height() - theme.space(Space::S9) * 4.0;
-            host = host.height(points.min(room).max(theme.space(Space::S9)));
+            let room = ctx.content_rect().height() - theme.space(Space::P48) * 4.0;
+            host = host.height(points.min(room).max(theme.space(Space::P48)));
         }
         if look.enter_is_the_bodys {
             host = host.enter_is_the_bodys();
@@ -877,7 +877,7 @@ pub(super) fn message_ui(
                 if paragraph.starts_with("https://") {
                     ui.hyperlink(paragraph.as_str());
                 } else if let Some(heading) = paragraph.strip_prefix("# ") {
-                    ui.add_space(theme.space(Space::S3));
+                    ui.add_space(theme.space(Space::P8));
                     ui.label(
                         egui::RichText::new(heading)
                             .font(theme.text_font(TextRole::Body))

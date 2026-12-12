@@ -215,7 +215,7 @@ pub(super) fn anchor_ui(ui: &mut Ui, salt: &str, anchor: &mut u8, theme: &Theme)
         tr!("anchor-bottom-right"),
     ];
     let cell = row_height(ui);
-    let gap = theme.space(Space::S1);
+    let gap = theme.space(Space::P2);
     // Three cells a side and the two gaps between them.
     let side = cell * 3.0 + gap * 2.0;
     let (grid, _) = ui.allocate_exact_size(egui::Vec2::splat(side), Sense::hover());

@@ -101,7 +101,6 @@ sue-keeps-work-you-have-not = Sue keeps work you have not saved by itself. Sue S
 appearance = Appearance
 text-and-size = Text and Size
 icons = Icons
-more-text-sizes = More Text Sizes
 status-and-timing = Status Bar and Timing
 display-and-performance = Display and Performance
 interface = Interface

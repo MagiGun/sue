@@ -281,7 +281,7 @@ impl SuePaint {
         if kinds.is_empty() {
             return;
         }
-        let gap = theme.space(Space::S1);
+        let gap = theme.space(Space::P2);
         let count = kinds.len() as f32;
         let side = ((row.width() - gap * (count - 1.0)) / count)
             .min(row.height())
@@ -339,8 +339,8 @@ impl SuePaint {
             .map(|entry| entry.material.key())
             .collect();
         let density = Density::of(ui);
-        let pad = theme.space(Space::S3);
-        let gap = theme.space(Space::S2);
+        let pad = theme.space(Space::P8);
+        let gap = theme.space(Space::P4);
         let control = density.control_height();
         let button = density.icon_button();
         let body = body.shrink(pad);

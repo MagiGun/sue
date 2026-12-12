@@ -107,8 +107,8 @@ impl SuePaint {
         ];
         let density = Density::of(ui);
         let side = density.icon_button();
-        let gap = theme.space(Space::S1);
-        let group = theme.space(Space::S4);
+        let gap = theme.space(Space::P2);
+        let group = theme.space(Space::P8);
         // The readout at the right: the frame shown, then the playback
         // range, in the unit chosen.
         let readout = here.as_ref().map(|(picture, sequence, length)| {
@@ -248,7 +248,7 @@ impl SuePaint {
             ui.ctx(),
             &wm_ui::MenuRequest {
                 id,
-                anchor: rect.left_bottom() + egui::Vec2::Y * theme.space(Space::S1),
+                anchor: rect.left_bottom() + egui::Vec2::Y * theme.space(Space::P2),
                 owner: rect,
                 items: &items,
                 state: &|command: &str| registry.state(self, &facts, command),

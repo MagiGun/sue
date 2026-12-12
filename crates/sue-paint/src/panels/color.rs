@@ -39,8 +39,8 @@ impl WheelLayout {
         // The color circles' reach around the main circle's center, as
         // `color_circles` draws them: the sub circle down and right, the
         // swap button above it, the transparent color under both.
-        let radius = theme.space(Space::S5);
-        let swap = theme.space(Space::S5) + theme.space(Space::S1);
+        let radius = theme.space(Space::P12);
+        let swap = theme.space(Space::P12) + theme.space(Space::P2);
         let above = radius + swap * 0.85;
         let below = radius * 3.2 + swap;
         let reach = radius * 3.25;
@@ -55,10 +55,10 @@ impl WheelLayout {
         };
         let digits = measure("888");
         let letter = measure("G");
-        let gap = theme.space(Space::S4);
+        let gap = theme.space(Space::P8);
         let cell = vec2(
-            letter.x + theme.space(Space::S3) + digits.x,
-            digits.y.max(letter.y) + theme.space(Space::S2),
+            letter.x + theme.space(Space::P8) + digits.x,
+            digits.y.max(letter.y) + theme.space(Space::P4),
         );
         let row = Density::of(ui).control_height().max(cell.y);
         // Beside: circles, wheel, numbers in one band.
@@ -208,7 +208,7 @@ impl SuePaint {
         ];
         let (body, tab) = self.torn_header(ui, rect, &tabs, self.color_tab, theme);
         self.color_tab = tab;
-        let body = body.shrink(theme.space(Space::S4));
+        let body = body.shrink(theme.space(Space::P8));
         match self.color_tab {
             0 => self.color_wheel(ui, body, theme),
             2 => self.intermediate_colors(ui, body, theme),
@@ -276,8 +276,8 @@ impl SuePaint {
         let steps = steps.clamp(2, 24);
         let density = Density::of(ui);
         let corner = density.icon();
-        let gap = theme.space(Space::S2);
-        let footer = density.control_height() + theme.space(Space::S4);
+        let gap = theme.space(Space::P4);
+        let footer = density.control_height() + theme.space(Space::P8);
         let side = (body.width() - corner * 2.0)
             .min(body.height() - corner * 2.0 - footer)
             .max(corner * 2.0);
@@ -352,7 +352,7 @@ impl SuePaint {
         let mut inner = child(
             ui,
             Rect::from_min_max(
-                pos2(body.left(), area.bottom() + corner + theme.space(Space::S2)),
+                pos2(body.left(), area.bottom() + corner + theme.space(Space::P4)),
                 body.max,
             ),
             "intermediate-steps",
@@ -378,7 +378,7 @@ impl SuePaint {
         let base = Hsv::from_rgb(color::unit(self.drawing_color()));
         let steps = 9_u32;
         let density = Density::of(ui);
-        let footer = density.control_height() * 2.0 + theme.space(Space::S5);
+        let footer = density.control_height() * 2.0 + theme.space(Space::P12);
         let side = body
             .width()
             .min(body.height() - footer)
@@ -417,15 +417,15 @@ impl SuePaint {
         let mut inner = child(
             ui,
             Rect::from_min_max(
-                pos2(body.left(), area.bottom() + theme.space(Space::S3)),
+                pos2(body.left(), area.bottom() + theme.space(Space::P8)),
                 body.max,
             ),
             "approximate-axes",
         );
         let names = [tr!("hue"), tr!("saturation"), tr!("brightness")];
         inner.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = theme.space(Space::S2);
-            let half = (ui.available_width() - theme.space(Space::S2)) / 2.0;
+            ui.spacing_mut().item_spacing.x = theme.space(Space::P4);
+            let half = (ui.available_width() - theme.space(Space::P4)) / 2.0;
             for (salt, label, axis) in [
                 ("across", tr!("across"), &mut self.approximate.0),
                 ("down", tr!("down"), &mut self.approximate.1),
@@ -513,7 +513,7 @@ impl SuePaint {
         if let Some(mode) = picked.and_then(|index| SliderMode::ALL.get(index)) {
             self.color_ui.slider_mode = *mode;
         }
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         let rgb = self.drawing_color();
         let mut next = None;
         match self.color_ui.slider_mode {
@@ -632,7 +632,7 @@ impl SuePaint {
                 self.hue = hue;
             }
         }
-        ui.add_space(theme.space(Space::S2));
+        ui.add_space(theme.space(Space::P4));
         let label = Density::of(ui).control_height() * LABEL_ROWS;
         ui::form_row(ui, &tr!("hex"), label, theme, |ui| {
             let response = ui::text_field("sue-paint-color-hex", &mut self.hex)

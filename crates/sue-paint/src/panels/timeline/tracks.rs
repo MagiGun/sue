@@ -244,7 +244,7 @@ impl SuePaint {
         if wm_ui::focus_visible(ui.ctx()) && cell.is_positive() {
             wm_ui::paint_focus_ring(
                 painter,
-                cell.shrink(theme.space(Space::S1)),
+                cell.shrink(theme.space(Space::P2)),
                 theme.radius(wm_ui::Radius::Xs),
                 1.0,
                 theme,
@@ -290,7 +290,7 @@ impl SuePaint {
             egui::Vec2::new(rect.height() * aspect, rect.height())
         };
         let image = Rect::from_min_size(rect.min, fit);
-        let cell = theme.space(Space::S1);
+        let cell = theme.space(Space::P2);
         sue_wm::checker_fill(painter, image, 0.0, cell);
         if let Some(texture) = cx.textures.texture(
             crate::studio::texture_key(id, 0x7448_554d_4253),
@@ -502,8 +502,8 @@ impl SuePaint {
     ) {
         let density = Density::of(ui);
         let row_size = density.row();
-        let pad = theme.space(Space::S3);
-        let half_pad = theme.space(Space::S2) * 0.75;
+        let pad = theme.space(Space::P8);
+        let half_pad = theme.space(Space::P4) * 0.75;
         let quarter_row = density.row() / 4.0;
         let line_width = theme.hairline().width;
         let thick = line_width * 2.0;
@@ -641,7 +641,7 @@ impl SuePaint {
         let column = |at: u32| frames_area.left() + (at as f32 - origin) * step;
         let at_pointer = |pos: Pos2| (origin + (pos.x - frames_area.left()) / step).max(0.0) as u32;
         let font = theme.text_font(TextRole::Caption);
-        let micro = theme.text_font(TextRole::Micro);
+        let micro = theme.text_font(TextRole::Caption);
         let painter = ui.painter().with_clip_rect(frames_area);
         let ruler_rect = Rect::from_min_max(
             frames_area.min,
@@ -985,7 +985,7 @@ impl SuePaint {
                 names_painter.rect_filled(
                     Rect::from_min_max(
                         pos2(names.left(), top),
-                        pos2(names.left() + theme.space(Space::S2), top + row.height),
+                        pos2(names.left() + theme.space(Space::P4), top + row.height),
                     ),
                     CornerRadius::ZERO,
                     tint,

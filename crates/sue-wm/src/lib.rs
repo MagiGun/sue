@@ -48,6 +48,7 @@ mod layout;
 mod menubar;
 pub mod packages;
 mod palette;
+pub mod scale;
 mod scheduler;
 mod shell;
 pub mod shortcuts;

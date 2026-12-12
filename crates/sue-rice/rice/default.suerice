@@ -23,7 +23,7 @@ hardware = "auto"              # {auto|high-refresh|balanced|legacy-low-spec|mob
 
 [display]
 frame_rate_cap = 0             # [0..360] Highest frame rate while animating (0 follows the performance preference)
-ui_scale = 1.0                 # [0.75..2.0] Interface scale on top of the system scale
+ui_scale = "auto"              # {auto|100|125|150|175|200} Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to auto)
 interface = "auto"             # {auto|desktop|tablet|phone} Layout: auto follows the device (touch layouts on tablets and phones); pick one to switch
 phone_frame = false            # On a computer, draw the phone layout in a phone-wide column in the middle of the window
 gpu_preference = "auto"        # {auto|integrated|discrete} GPU that draws the window; auto uses the display's GPU (applies after a restart)
@@ -43,7 +43,7 @@ panel = "#3a3a3a"              # Bars and panels
 pill = "#444444"               # Menus, boxes and floating surfaces
 hover = "#505050"              # Hovered controls
 active = "#5e5e5e"             # Pressed and chosen controls
-border = "#2a2a2a"             # Hairline borders
+border = "#161616"             # Hairline borders
 border_active = "#d8d8d8"      # Borders of hovered boxes and focused controls
 text = "#e6e6e6"               # Primary text and active icons
 muted = "#c4c4c4"              # Secondary text
@@ -51,14 +51,6 @@ selection = "#6a6a6a"          # Text selection highlight
 selection_text = "#ffffff"     # Text inside a selection
 grid = "#474747"               # Grid lines in curve editors
 shadow = "#141414"             # Shadow under floating surfaces
-
-[typography]
-ui_font = "Ubuntu Light"       # {Ubuntu Light|Hack} Interface font (bundled)
-ui_size = 13                   # [8..32] Interface text size (px)
-small_size = 11                # [8..24] Caption and status bar text size (px)
-title_size = 15                # [10..40] Title size of cards, dialogs and sections (px)
-heading_size = 18              # [12..48] Heading size (px)
-mono_size = 12                 # [8..32] Monospace text size (px)
 
 [input]
 wheel_line_px = 48             # [8..200] Pixels scrolled per mouse-wheel notch in lists
@@ -132,7 +124,7 @@ panel = "#3a3a3a"              # Palettes and menus
 pill = "#444444"               # Fields, chips and cards
 hover = "#505050"              # Hovered controls
 active = "#5e5e5e"             # Pressed and chosen controls
-border = "#2a2a2a"             # Hairline borders
+border = "#161616"             # Hairline borders
 border_active = "#d8d8d8"      # Borders of chosen and focused controls
 text = "#e6e6e6"               # Primary text and active icons
 muted = "#c4c4c4"              # Secondary text

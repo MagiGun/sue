@@ -100,7 +100,7 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
     };
     note(ui, &words, theme);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme.space(Space::S4);
+        ui.spacing_mut().item_spacing.x = theme.space(Space::P8);
         if pressure.checked {
             let label = tr!("stronger");
             let pressed = button("sue-paint-pressure-stronger", &label).show(ui, theme);
@@ -131,7 +131,7 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
     });
 
     // The pad: lines as wide as the adjusted pressure makes them.
-    let height = theme.space(Space::S9) * 3.75;
+    let height = theme.space(Space::P48) * 3.75;
     let (pad, response) =
         ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), height), Sense::drag());
     let touch = ui.input(|input| {
@@ -179,7 +179,7 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
     );
     for line in &pressure.lines {
         for pair in line.windows(2) {
-            let width = theme.space(Space::S1) * (0.3 + 4.5 * pressure.curve.eval(pair[1].1));
+            let width = theme.space(Space::P2) * (0.3 + 4.5 * pressure.curve.eval(pair[1].1));
             painter.line_segment(
                 [pad.min + pair[0].0, pad.min + pair[1].0],
                 egui::Stroke {
@@ -191,7 +191,7 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
     }
     if pressure.lines.iter().any(|line| !line.is_empty()) && pressure.raw.is_empty() {
         painter.text(
-            pad.center_bottom() - egui::Vec2::new(0.0, theme.space(Space::S4)),
+            pad.center_bottom() - egui::Vec2::new(0.0, theme.space(Space::P8)),
             egui::Align2::CENTER_BOTTOM,
             tr!("pointer-reports-no-pen-pressure"),
             theme.text_font(TextRole::Caption),

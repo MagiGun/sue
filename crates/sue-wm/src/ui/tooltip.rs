@@ -93,7 +93,8 @@ impl Laid {
     fn new(ctx: &Context, tip: &Tip<'_>, theme: &Theme) -> Self {
         let surface = surface(theme);
         let muted = theme.text_muted_on(surface);
-        let body = theme.text_font(TextRole::Body);
+        // A tip is set in Caption: its name, then its shortcut in muted.
+        let body = theme.text_font(TextRole::Caption);
         let (name, shortcut, help) = ctx.fonts_mut(|fonts| {
             let mut line = |text: &str, color| {
                 (!text.is_empty())
@@ -103,7 +104,7 @@ impl Laid {
             let shortcut = line(tip.shortcut, muted);
             // A help line alone is the tip's whole text and reads as such.
             let (help_role, help_color) = if tip.name.is_empty() {
-                (TextRole::Body, theme.text)
+                (TextRole::Caption, theme.text)
             } else {
                 (TextRole::Caption, muted)
             };
@@ -120,7 +121,7 @@ impl Laid {
         let width = |galley: &Option<Arc<Galley>>| galley.as_ref().map_or(0.0, |g| g.size().x);
         let height = |galley: &Option<Arc<Galley>>| galley.as_ref().map_or(0.0, |g| g.size().y);
         let gap = if name.is_some() && shortcut.is_some() {
-            theme.space(Space::S5)
+            theme.space(Space::P8)
         } else {
             0.0
         };
@@ -129,7 +130,7 @@ impl Laid {
             height(&name).max(height(&shortcut)),
         );
         let lead = if first.y > 0.0 && help.is_some() {
-            theme.space(Space::S1)
+            theme.space(Space::P2)
         } else {
             0.0
         };
@@ -168,11 +169,12 @@ fn surface(theme: &Theme) -> egui::Color32 {
     theme.surface(3)
 }
 
-/// The space between a tip's edge and its text.
+/// The space between a tip's edge and its text: 8 at the sides, 4 above
+/// and below.
 fn margin(theme: &Theme) -> Margin {
     Margin::symmetric(
-        theme.space(Space::S4).round() as i8,
-        theme.space(Space::S3).round() as i8,
+        theme.space(Space::P8).round() as i8,
+        theme.space(Space::P4).round() as i8,
     )
 }
 
@@ -252,7 +254,7 @@ pub fn tooltip(response: Response, tip: &Tip<'_>, theme: &Theme) -> Response {
         tooltip.popup = tooltip
             .popup
             .frame(frame(theme))
-            .gap(theme.space(Space::S2));
+            .gap(theme.space(Space::P4));
         tooltip.show(|ui| tip_ui(ui, tip, theme));
     }
     response
@@ -284,7 +286,7 @@ pub fn tip_beside(
     let laid = Laid::new(ctx, tip, theme);
     let margin = margin(theme);
     let size = laid.size + margin.sum();
-    let gap = theme.space(Space::S2);
+    let gap = theme.space(Space::P4);
     let screen = ctx.content_rect().shrink(gap);
     let fit_x = |x: f32| x.min(screen.right() - size.x).max(screen.left());
     let fit_y = |y: f32| y.min(screen.bottom() - size.y).max(screen.top());

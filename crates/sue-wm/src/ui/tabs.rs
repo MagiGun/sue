@@ -2,12 +2,12 @@
 //! them down the side of a settings page.
 //!
 //! - [`TabStrip`]: tabs side by side, each a name with an optional icon
-//!   and close button. A line marks the chosen tab. When the strip runs out of room, tabs with an icon give up
+//!   and close button. The chosen tab wears the panel's fill. When the strip runs out of room, tabs with an icon give up
 //!   their name (the chosen one last), then the names that are left are
 //!   cut short. A tab can be dragged to another place in the strip, and
 //!   out of it to tear it off.
 //! - [`SidebarTabs`]: tabs one under the other, each an icon and a name,
-//!   the chosen one filled and marked by a bar.
+//!   the chosen one filled full width.
 //!
 //! Both are walked with the arrow keys (Home and End go to the ends), and
 //! a tab chosen by key is shown at once. A tab's identity comes from the
@@ -21,7 +21,7 @@ use egui::{
 
 use super::focus::{Roving, focus_ring};
 use super::list::{blend, ground, one_line, paint_line, salted, scoped, state_fill, under_pointer};
-use super::tokens::{Density, Elevation, Radius, Space, TextRole};
+use super::tokens::{Density, Radius, Space, TextRole};
 use super::tooltip::{Tip, tooltip};
 use crate::Theme;
 use crate::icons::{self, Icon};
@@ -281,8 +281,8 @@ impl<'a> TabStrip<'a> {
     /// The space between a tab's edge and its content at `density`.
     fn padding(theme: &Theme, density: Density) -> f32 {
         theme.space(match density {
-            Density::Compact => Space::S4,
-            Density::Regular | Density::Touch => Space::S5,
+            Density::Compact => Space::P8,
+            Density::Regular | Density::Touch => Space::P12,
         })
     }
 
@@ -294,9 +294,11 @@ impl<'a> TabStrip<'a> {
     /// How wide each tab can be.
     fn widths(&self, ui: &Ui, theme: &Theme, density: Density) -> Vec<Widths> {
         let pad = Self::padding(theme, density);
-        let gap = theme.space(Space::S3);
+        let gap = theme.space(Space::P8);
         let side = density.icon();
-        let font = theme.text_font(TextRole::Body);
+        // Measured in the chosen tab's weight, so a tab keeps its width
+        // when it is chosen.
+        let font = theme.text_font(TextRole::BodyStrong);
         self.tabs
             .iter()
             .map(|tab| {
@@ -339,16 +341,15 @@ impl<'a> TabStrip<'a> {
             places: Vec::new(),
         };
         let widths = self.widths(ui, theme, density);
-        let gaps = theme.space(Space::S1) * self.tabs.len().saturating_sub(1) as f32;
-        let fitted = fit(&widths, self.chosen, strip.width() - gaps);
-        let gap = theme.space(Space::S1);
+        let fitted = fit(&widths, self.chosen, strip.width());
+        let gap = 0.0;
         let enabled = ui.is_enabled();
         let painter = ui.painter().with_clip_rect(strip.intersect(ui.clip_rect()));
         // The hairline under the strip; the tabs and the line under the
         // chosen one lie over it.
         painter.hline(
             strip.x_range(),
-            strip.bottom() - theme.border_width / 2.0,
+            strip.bottom() - super::hairline_width() / 2.0,
             theme.hairline(),
         );
         let mut members = Vec::with_capacity(self.tabs.len());
@@ -466,26 +467,9 @@ impl<'a> TabStrip<'a> {
             );
             shown.filter(|_| Some(index) == self.chosen)
         });
-        // The line under the chosen tab. It is placed along
-        // the strip, not across the window: a strip that moves (a panel
-        // being resized, a page scrolled) takes its line with it.
-        if let Some(rect) = chosen_rect {
-            let inset = theme.radius(Radius::Sm);
-            let from = rect.left() + inset - strip.left();
-            let to = rect.right() - inset - strip.left();
-            let (from, to) = match carried {
-                Some(shown) => (shown.left() + inset, shown.right() - inset),
-                None => (strip.left() + from, strip.left() + to),
-            };
-            let thick = Theme::STRONG_STROKE;
-            let line =
-                Rect::from_min_max(pos2(from, strip.bottom() - thick), pos2(to, strip.bottom()));
-            painter.rect_filled(
-                line,
-                theme.corner(Radius::Full),
-                theme.selected_stroke().color,
-            );
-        }
+        // A dragged chosen tab carries its fill along; nothing else
+        // marks the chosen tab (no line under it, no pill).
+        let _ = (carried, chosen_rect);
         // Arrow keys: the tab they reach is shown.
         if let Some(index) = rove(ui.ctx(), &members, Roving::Horizontal)
             && Some(index) != self.chosen
@@ -506,10 +490,15 @@ impl<'a> TabStrip<'a> {
     ) {
         let density = Density::of(ui);
         let enabled = ui.is_enabled();
-        let inset = theme.space(Space::S2);
-        let body = rect.shrink2(vec2(0.0, inset));
-        let radius = theme.radius(Radius::Sm);
-        let fill = state_fill(response, theme, Color32::TRANSPARENT, false, enabled);
+        // Flat, full height, square: the chosen tab wears the panel's
+        // fill, so it reads as part of the panel under it.
+        let body = super::snap_rect(rect);
+        let radius = 0.0;
+        let fill = if selected {
+            theme.panel
+        } else {
+            state_fill(response, theme, Color32::TRANSPARENT, false, enabled)
+        };
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         if fill != Color32::TRANSPARENT {
             painter.rect_filled(body, radius, fill);
@@ -528,7 +517,7 @@ impl<'a> TabStrip<'a> {
             &painter,
             theme,
             density,
-            (tab, named, ink),
+            (tab, named, ink, selected),
             rect,
             Self::padding(theme, density),
             tab.closable && named,
@@ -585,21 +574,24 @@ impl<'a> TabStrip<'a> {
         }
         // Lifted over the strip.
         let density = Density::of(ui);
-        let body = shown.shrink2(vec2(0.0, theme.space(Space::S2)));
+        let body = super::snap_rect(shown);
         let painter = ui.painter().with_clip_rect(strip.intersect(ui.clip_rect()));
-        let radius = theme.radius(Radius::Sm);
-        painter.add(
-            theme
-                .elevation(Elevation::Raised)
-                .as_shape(body, theme.corner(Radius::Sm)),
+        let chosen = Some(index) == self.chosen;
+        painter.rect_filled(
+            body,
+            0.0,
+            if chosen {
+                theme.panel
+            } else {
+                theme.fill_hover()
+            },
         );
-        painter.rect_filled(body, radius, theme.fill_selected());
         let tab = &self.tabs[index];
         paint_content(
             &painter,
             theme,
             density,
-            (tab, named, theme.text),
+            (tab, named, theme.text, chosen),
             shown,
             Self::padding(theme, density),
             false,
@@ -614,13 +606,13 @@ fn paint_content(
     painter: &egui::Painter,
     theme: &Theme,
     density: Density,
-    (tab, named, ink): (&Tab<'_>, bool, Color32),
+    (tab, named, ink, chosen): (&Tab<'_>, bool, Color32, bool),
     rect: Rect,
     pad: f32,
     close: bool,
 ) {
     let side = density.icon();
-    let gap = theme.space(Space::S3);
+    let gap = theme.space(Space::P8);
     let middle = rect.center().y;
     let mut left = rect.left() + pad;
     if let Some(icon) = tab.icon {
@@ -638,13 +630,12 @@ fn paint_content(
         if close {
             right -= TabStrip::close_side(density) + gap;
         }
-        let galley = one_line(
-            painter,
-            tab.label,
-            theme.text_font(TextRole::Body),
-            ink,
-            right - left,
-        );
+        let role = if chosen {
+            TextRole::BodyStrong
+        } else {
+            TextRole::Body
+        };
+        let galley = one_line(painter, tab.label, theme.text_font(role), ink, right - left);
         paint_line(painter, left, middle, galley);
     }
 }
@@ -761,7 +752,7 @@ impl<'a> SidebarTabs<'a> {
         let density = Density::of(ui);
         let enabled = ui.is_enabled();
         let row = density.row();
-        let gap = theme.space(Space::S1);
+        let gap = 0.0;
         let width = ui.available_width();
         let count = self.tabs.len() as f32;
         let height = (row * count + gap * (count - 1.0)).max(0.0);
@@ -772,11 +763,11 @@ impl<'a> SidebarTabs<'a> {
             response,
             chosen: None,
         };
-        let pad = theme.space(Space::S4);
+        let pad = theme.space(Space::P8);
         let side = density.icon();
-        let radius = theme.radius(Radius::Md);
+        // Rows of a list: square, full width, the chosen one filled.
+        let radius = 0.0;
         let mut members = Vec::with_capacity(self.tabs.len());
-        let mut chosen_rect = None;
         for (index, tab) in self.tabs.iter().enumerate() {
             let top = column.top() + index as f32 * (row + gap);
             let rect = Rect::from_min_size(pos2(column.left(), top), vec2(width, row));
@@ -794,9 +785,6 @@ impl<'a> SidebarTabs<'a> {
             if tab_response.clicked() && !selected {
                 output.chosen = Some(index);
             }
-            if selected {
-                chosen_rect = Some(rect);
-            }
             if !ui.is_rect_visible(rect) {
                 continue;
             }
@@ -809,7 +797,7 @@ impl<'a> SidebarTabs<'a> {
             );
             let painter = ui.painter();
             if fill != Color32::TRANSPARENT {
-                painter.rect_filled(rect, radius, fill);
+                painter.rect_filled(super::snap_rect(rect), radius, fill);
             }
             let ink = if !enabled {
                 theme.text_disabled(ground(ui, theme))
@@ -830,18 +818,23 @@ impl<'a> SidebarTabs<'a> {
                     Vec2::splat(side),
                 );
                 icons::paint(painter, at, icon, ink);
-                left += side + theme.space(Space::S4);
+                left += side + theme.space(Space::P8);
             }
+            let role = if selected {
+                TextRole::BodyStrong
+            } else {
+                TextRole::Body
+            };
             let galley = one_line(
                 painter,
                 tab.label,
-                theme.text_font(TextRole::Body),
+                theme.text_font(role),
                 ink,
                 rect.right() - pad - left,
             );
             let cut = galley.size().x + 0.5
                 < painter
-                    .layout_no_wrap(tab.label.to_owned(), theme.text_font(TextRole::Body), ink)
+                    .layout_no_wrap(tab.label.to_owned(), theme.text_font(role), ink)
                     .size()
                     .x;
             paint_line(painter, left, rect.center().y, galley);
@@ -849,21 +842,6 @@ impl<'a> SidebarTabs<'a> {
             if cut {
                 tab_response.on_hover_text(tab.label);
             }
-        }
-        // The bar at the chosen tab's start.
-        if let Some(rect) = chosen_rect {
-            let reach = rect.height() * 0.25;
-            // Along the column, so a column that moves takes its bar.
-            let top = column.top() + rect.top() + reach - column.top();
-            let bottom = column.top() + rect.bottom() - reach - column.top();
-            let thick = Theme::STRONG_STROKE;
-            let left = rect.left() + theme.space(Space::S1);
-            let bar = Rect::from_min_max(pos2(left, top), pos2(left + thick, bottom));
-            ui.painter().rect_filled(
-                bar,
-                theme.corner(Radius::Full),
-                theme.selected_stroke().color,
-            );
         }
         if let Some(index) = rove(ui.ctx(), &members, Roving::Vertical)
             && Some(index) != self.chosen
@@ -985,7 +963,7 @@ mod tests {
             .collect();
         let widths = strip.widths(ui, theme, Density::of(ui));
         let output = strip.show(ui, theme);
-        let gap = theme.space(Space::S1);
+        let gap = 0.0;
         let mut left = output.response.rect.left();
         let rects = widths
             .iter()

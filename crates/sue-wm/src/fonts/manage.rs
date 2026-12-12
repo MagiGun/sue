@@ -58,7 +58,7 @@ impl FontManager {
 /// Draws the Manage Fonts dialog's body into `ui`. Answers `true` when
 /// Close was pressed.
 pub fn manage_ui(ui: &mut Ui, manager: &mut FontManager, theme: &Theme) -> bool {
-    let gap = theme.space(Space::S4);
+    let gap = theme.space(Space::P8);
     let hint = tr!("search-fonts");
     ui::search_field("sue-manage-fonts-search", &mut manager.filter)
         .hint(&hint)

@@ -187,9 +187,9 @@ impl Look {
 /// The padding at either end of a field, at `density`.
 pub(super) fn side_padding(theme: &Theme, density: Density) -> f32 {
     theme.space(match density {
-        Density::Compact => Space::S3,
-        Density::Regular => Space::S4,
-        Density::Touch => Space::S5,
+        Density::Compact => Space::P8,
+        Density::Regular => Space::P8,
+        Density::Touch => Space::P12,
     })
 }
 
@@ -220,44 +220,43 @@ enum Body {
     Raised,
 }
 
-/// The fill of a field's body in `look`.
+/// The fill of a field's body in `look`: the page's `void`, for what is
+/// typed in and for a dropdown alike (a dropdown looks like an input
+/// with a chevron).
 fn body_fill(theme: &Theme, body: Body, look: Look) -> Color32 {
     match body {
-        Body::Inset => theme.surface(0),
-        Body::Raised if !look.enabled => theme.surface(2),
-        Body::Raised if look.pressed || look.active > 0.5 => theme.fill_pressed(),
+        Body::Inset => theme.void,
+        Body::Raised if !look.enabled => theme.void,
         Body::Raised => mix(
-            theme.surface(2),
+            theme.void,
             theme.fill_hover(),
-            look.hover * RAISED_HOVER,
+            look.hover * RAISED_HOVER * 0.5,
         ),
     }
 }
 
-/// The outline of a field's body in `look`: thicker and in the focus
-/// color while it is typed in or open.
+/// The outline of a field's body in `look`: one pixel of `border`, of
+/// `border_active` while it is typed in or open.
 fn body_edge(theme: &Theme, look: Look) -> Stroke {
+    let width = super::hairline_width();
     if !look.enabled {
-        return Stroke::new(
-            theme.border_width,
-            mix(theme.border, theme.border_strong(), 0.5),
-        );
+        return Stroke::new(width, theme.border);
     }
     if look.invalid {
-        return Stroke::new(Theme::STRONG_STROKE, theme.danger());
+        return Stroke::new(width, theme.danger());
     }
-    let rest = mix(theme.border_strong(), theme.text, look.hover * EDGE_HOVER);
-    let width = theme.border_width + (Theme::STRONG_STROKE - theme.border_width) * look.active;
-    Stroke::new(width, mix(rest, theme.focus(), look.active))
+    let rest = mix(theme.border, theme.border_strong(), look.hover * EDGE_HOVER);
+    Stroke::new(width, mix(rest, theme.border_active, look.active))
 }
 
-/// The radius of a field `rect` high.
-fn field_radius(theme: &Theme, rect: Rect) -> f32 {
-    theme.radius(Radius::Md).min(rect.height() / 2.0)
+/// The radius of a field: [`Radius::Md`] (3).
+fn field_radius(theme: &Theme, _rect: Rect) -> f32 {
+    theme.radius(Radius::Md)
 }
 
 /// The body of a field, as one shape.
 fn body_shape(theme: &Theme, rect: Rect, body: Body, look: Look) -> Shape {
+    let rect = super::snap_rect(rect);
     Shape::Rect(egui::epaint::RectShape::new(
         rect,
         field_radius(theme, rect),
@@ -349,7 +348,7 @@ fn text_margins(
 ) -> (f32, f32) {
     let padding = side_padding(theme, density);
     let left = if leading {
-        padding + density.icon() + theme.space(Space::S3)
+        padding + density.icon() + theme.space(Space::P8)
     } else {
         padding
     };
@@ -824,9 +823,10 @@ impl<'a> NumberField<'a> {
         }
     }
 
-    /// The default width at `density`.
+    /// The default width at `density`: [`Density::number_box`] (64 in
+    /// Compact, 80 in Regular).
     fn default_width(density: Density) -> f32 {
-        (density.control_height() * 2.6).round()
+        density.number_box()
     }
 
     /// Shows it in the layout of `ui`. `changed()` on the response says
@@ -872,7 +872,7 @@ impl<'a> NumberField<'a> {
             line(
                 ui.painter(),
                 self.suffix,
-                theme.text_font(TextRole::Body),
+                theme.text_font(TextRole::Caption),
                 f32::INFINITY,
             )
             .size()
@@ -1043,9 +1043,13 @@ impl<'a> NumberField<'a> {
     }
 }
 
+/// The interface font's ascent as a share of its size (Inter: 1984 of
+/// 2048 units), to set a unit in Caption on the number's baseline.
+const INTER_ASCENT: f32 = 1984.0 / 2048.0;
+
 /// The room between a number and its unit.
 fn unit_gap(theme: &Theme) -> f32 {
-    theme.space(Space::S2)
+    theme.space(Space::P4)
 }
 
 /// `value` as a number field shows it: in the language's way, with
@@ -1078,23 +1082,28 @@ fn paint_number_face(
     let padding = side_padding(theme, density);
     let font = theme.text_font(TextRole::Body);
     let fill = body_fill(theme, Body::Inset, look);
+    let middle = rect.center().y;
     let mut right = rect.right() - padding;
     if !suffix.is_empty() {
-        let unit = line(painter, suffix, font.clone(), f32::INFINITY);
+        // The unit in Caption, muted; its baseline is the number's.
+        let small = theme.text_font(TextRole::Caption);
+        let unit = line(painter, suffix, small.clone(), f32::INFINITY);
         right -= unit.size().x;
+        let baseline = super::cap_centered_baseline(middle, font.size);
+        let top = super::snap(baseline - small.size * INTER_ASCENT);
         painter.galley(
-            pos2(right, rect.center().y - unit.size().y / 2.0),
+            pos2(super::snap(right), top),
             unit,
             quiet_ink(theme, look, fill),
         );
         right -= unit_gap(theme);
     }
     let room = (right - rect.left() - padding).max(0.0);
-    let galley = line(painter, number, font, room);
+    let galley = line(painter, number, font.clone(), room);
     painter.galley(
         pos2(
-            right - galley.size().x,
-            rect.center().y - galley.size().y / 2.0,
+            super::snap(right - galley.size().x),
+            super::cap_centered_top(middle, font.size),
         ),
         galley,
         field_ink(theme, look),
@@ -1154,7 +1163,7 @@ impl ListMetrics {
     fn new(theme: &Theme, density: Density) -> Self {
         Self {
             row: density.row(),
-            padding: theme.space(Space::S2),
+            padding: theme.space(Space::P4),
             radius: theme.radius(Radius::Xl),
         }
     }
@@ -1201,7 +1210,7 @@ fn list_width(painter: &Painter, options: &[&str], theme: &Theme, density: Densi
 
 /// The width of the column the check mark of the chosen row sits in.
 fn check_column(theme: &Theme, density: Density) -> f32 {
-    density.icon() + theme.space(Space::S2)
+    density.icon() + theme.space(Space::P4)
 }
 
 /// Paints the ground of an open list over `rect`: a floating surface
@@ -2121,7 +2130,7 @@ fn paint_combo_button(
     hover: f32,
     flip: f32,
 ) {
-    let inset = theme.space(Space::S1) + Theme::STRONG_STROKE;
+    let inset = theme.space(Space::P2) + Theme::STRONG_STROKE;
     let inner = square.shrink(inset);
     if hover > 0.0 && look.enabled {
         painter.rect_filled(
@@ -2196,7 +2205,7 @@ impl Table {
         rows: usize,
         tallest: f32,
     ) -> Self {
-        let card = rect.shrink(theme.space(Space::S6));
+        let card = rect.shrink(theme.space(Space::P16));
         painter.rect(
             card,
             theme.radius(Radius::Lg),
@@ -2204,7 +2213,7 @@ impl Table {
             theme.hairline(),
             StrokeKind::Inside,
         );
-        let inner = card.shrink(theme.space(Space::S7));
+        let inner = card.shrink(theme.space(Space::P24));
         painter.text(
             inner.left_top(),
             Align2::LEFT_TOP,
@@ -2221,7 +2230,7 @@ impl Table {
             painter.text(
                 pos2(
                     origin.x + cell.x * column as f32,
-                    origin.y - theme.space(Space::S5),
+                    origin.y - theme.space(Space::P12),
                 ),
                 Align2::LEFT_BOTTOM,
                 head,
@@ -2447,10 +2456,10 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
         "Inputs",
         &columns,
         rows.len(),
-        density.control_height() + theme.space(Space::S6),
+        density.control_height() + theme.space(Space::P16),
     );
     let size = vec2(
-        (table.cell(0, 0).width() - theme.space(Space::S6)).min(220.0),
+        (table.cell(0, 0).width() - theme.space(Space::P16)).min(220.0),
         density.control_height(),
     );
     for (row, name) in rows.iter().enumerate() {
@@ -2587,7 +2596,7 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
     );
     for (column, density) in Density::ALL.into_iter().enumerate() {
         let cell = table.cell(0, column);
-        let width = (cell.width() - theme.space(Space::S7)).min(240.0);
+        let width = (cell.width() - theme.space(Space::P24)).min(240.0);
         let mut top = cell.top();
         let at = |top: f32, height: f32| {
             Rect::from_min_size(pos2(cell.left(), top), vec2(width, height))
@@ -2617,7 +2626,7 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             theme,
             density,
         );
-        top = list.bottom() + theme.space(Space::S7);
+        top = list.bottom() + theme.space(Space::P24);
         // A combo being typed in, its list on the first match.
         let anchor = at(top, height);
         let sample = Sample {
@@ -2647,7 +2656,7 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             theme,
             density,
         );
-        top = list.bottom() + theme.space(Space::S7);
+        top = list.bottom() + theme.space(Space::P24);
         // A long list that scrolls, in a short room.
         let anchor = at(top, height);
         paint_dropdown(
@@ -2674,10 +2683,10 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             theme,
             density,
         );
-        top = list.bottom() + theme.space(Space::S7);
+        top = list.bottom() + theme.space(Space::P24);
         // A number being typed: all of it chosen, then a typo.
         let field = at(top, height);
-        top = field.bottom() + theme.space(Space::S6);
+        top = field.bottom() + theme.space(Space::P16);
         let field = Rect::from_min_size(field.min, vec2(width.min(120.0), height));
         paint_number_sample(
             painter,
@@ -2690,7 +2699,7 @@ fn open_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             Some(&plain_number(35.0, 0)),
         );
         let field = at(top, height);
-        top = field.bottom() + theme.space(Space::S6);
+        top = field.bottom() + theme.space(Space::P16);
         let field = Rect::from_min_size(field.min, vec2(width.min(120.0), height));
         paint_number_sample(
             painter,
@@ -2758,8 +2767,8 @@ fn densities_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
         let room = Rect::from_min_max(
             cell.min,
             pos2(
-                cell.right() - theme.space(Space::S7),
-                rect.bottom() - theme.space(Space::S9),
+                cell.right() - theme.space(Space::P24),
+                rect.bottom() - theme.space(Space::P48),
             ),
         );
         let mut ui = Ui::new(
@@ -2767,7 +2776,7 @@ fn densities_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
             Id::unique(("sue-inputs-sheet", column)),
             UiBuilder::new().max_rect(room).layer_id(painter.layer_id()),
         );
-        ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::S5));
+        ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::P12));
         density.scope(&mut ui, |ui| live_column(ui, theme));
     }
 }

@@ -20,7 +20,7 @@ use egui::{
 };
 
 use super::list::{ground, salted};
-use super::tokens::{Density, Radius, Space};
+use super::tokens::{Density, Space};
 use crate::Theme;
 
 /// An area that scrolls what does not fit in it.
@@ -119,7 +119,7 @@ impl ScrollView {
     /// How far from an end the fading reaches, in points.
     #[must_use]
     pub fn fade_reach(theme: &Theme) -> f32 {
-        theme.space(Space::S6)
+        theme.space(Space::P16)
     }
 
     /// How scroll bars are drawn at `density`: thin, over the content,
@@ -128,11 +128,11 @@ impl ScrollView {
     #[must_use]
     pub fn style(theme: &Theme, density: Density, always: bool) -> ScrollStyle {
         let touch = density == Density::Touch;
-        let step = theme.space(Space::S1);
+        let step = theme.space(Space::P2);
         ScrollStyle {
             floating: true,
             content_margin: Margin::ZERO,
-            bar_width: step * 4.0,
+            bar_width: super::SCROLL_BAR_WIDTH,
             handle_min_length: density.min_hit(),
             bar_inner_margin: step,
             bar_outer_margin: step,
@@ -225,8 +225,8 @@ impl ScrollView {
         {
             let style = ui.style_mut();
             style.spacing.scroll = Self::style(theme, density, self.always_bars);
-            // The handle is a pill, whatever buttons look like.
-            let round = theme.corner(Radius::Full);
+            // The handle is a plain square-cornered bar.
+            let round = egui::CornerRadius::ZERO;
             for look in [
                 &mut style.visuals.widgets.inactive,
                 &mut style.visuals.widgets.hovered,

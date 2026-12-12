@@ -690,8 +690,8 @@ pub fn color_button(
     if shown > 0.0 {
         // Below the swatch, right-aligned to it, flipped above when the
         // window has no room; over the window it was opened from.
-        let gap = theme.space(Space::S3);
-        let margin = theme.space(Space::S2);
+        let gap = theme.space(Space::P8);
+        let margin = theme.space(Space::P4);
         let screen = ui.ctx().content_rect();
         let size = ui
             .data(|data| data.get_temp::<Vec2>(size_id))
@@ -749,7 +749,7 @@ const POPUP_WHEEL: f32 = 180.0;
 /// numbers and a row of grays.
 fn color_popup(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], alpha: bool, theme: &Theme) -> ColorPick {
     let mut pick = ColorPick::default();
-    ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::S3));
+    ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::P8));
     pick = pick.merge(color_wheel(ui, id, rgba, POPUP_WHEEL));
     if alpha {
         pick = pick.merge(alpha_bar(ui, rgba, POPUP_WHEEL));
@@ -778,7 +778,7 @@ fn color_popup(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], alpha: bool, theme: &The
     );
     // A row of grays for Sue's monochrome look, as wide as the wheel.
     const GRAYS: [u8; 9] = [0, 32, 64, 96, 128, 160, 192, 224, 255];
-    let gap = theme.space(Space::S1);
+    let gap = theme.space(Space::P2);
     let cell = (POPUP_WHEEL - gap * (GRAYS.len() - 1) as f32) / GRAYS.len() as f32;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;

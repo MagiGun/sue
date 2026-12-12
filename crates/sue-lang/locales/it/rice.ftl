@@ -86,21 +86,6 @@ colors-selection_text = Testo selezionato
 colors-shadow = Ombra
     .description = Ombra sotto le superfici mobili
 
-## [typography]
-
-typography-ui_font = Carattere interfaccia
-    .description = Carattere dell'interfaccia (integrato)
-typography-ui_size = Dimensione interfaccia
-    .description = Dimensione del testo dell'interfaccia (px)
-typography-small_size = Dimensione testo piccolo
-    .description = Dimensione del testo per didascalie e barra di stato (px)
-typography-title_size = Dimensione titoli
-    .description = Dimensione dei titoli di schede, finestre di dialogo e sezioni (px)
-typography-heading_size = Dimensione intestazioni
-    .description = Dimensione del testo per le intestazioni (px)
-typography-mono_size = Dimensione testo a spaziatura fissa
-    .description = Dimensione del testo a spaziatura fissa (px)
-
 ## [input]
 
 ## [io]

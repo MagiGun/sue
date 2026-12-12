@@ -224,14 +224,17 @@ mod tests {
         assert_eq!(tree.widget_count(), schema.len());
         assert_eq!(tree.sections[0].title, "General");
 
-        let size = tree.widget("typography.ui_size").unwrap();
-        assert_eq!(size.tooltip.as_deref(), Some("Interface text size (px)"));
+        let wheel = tree.widget("input.wheel_line_px").unwrap();
         assert_eq!(
-            size.control,
+            wheel.tooltip.as_deref(),
+            Some("Pixels scrolled per mouse-wheel notch in lists")
+        );
+        assert_eq!(
+            wheel.control,
             Control::Slider {
-                value: 13.0,
+                value: 48.0,
                 min: 8.0,
-                max: 32.0,
+                max: 200.0,
                 step: 1.0,
                 integer: true
             }
@@ -293,12 +296,12 @@ mod tests {
         let tree = SettingsTree::build(&schema);
         assert!(!tree.is_stale(&schema));
         schema
-            .set("typography.ui_size", RiceValue::Int(10))
+            .set("input.wheel_line_px", RiceValue::Int(10))
             .unwrap();
         assert!(tree.is_stale(&schema));
         let rebuilt = SettingsTree::build(&schema);
         assert!(
-            matches!(rebuilt.widget("typography.ui_size").unwrap().control, Control::Slider { value, .. } if value == 10.0)
+            matches!(rebuilt.widget("input.wheel_line_px").unwrap().control, Control::Slider { value, .. } if value == 10.0)
         );
     }
 }

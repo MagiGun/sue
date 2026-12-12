@@ -23,8 +23,8 @@
 //! gives it up, and gets it back when the menu closes.
 
 use egui::{
-    Align2, Area, Context, CornerRadius, Event, Id, Key, Modifiers, Pos2, Rect, Response, Sense,
-    Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Area, Context, CornerRadius, Event, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
 use super::tooltip::{Side, Tip, tip_beside};
@@ -32,12 +32,15 @@ use super::{Density, Elevation, Layer, Radius, Space, TextRole, focus};
 use crate::Theme;
 use crate::menubar::{ItemState, MenuItem};
 
-/// Height of a separator.
+/// Height of a separator: a hairline with 4 points above and below.
 const GAP: f32 = 9.0;
 /// The least width of a menu.
 const MIN_WIDTH: f32 = 180.0;
-/// Where a label starts in its row: the room of the check mark.
-const MARK: f32 = 26.0;
+/// The space between a row's edges and what it holds.
+const ROW_PAD: f32 = 8.0;
+/// Where a label starts in its row, in a menu with check marks: the
+/// padding, the 16 point column of the mark and a gap of 8.
+const MARK: f32 = 32.0;
 /// Height of the strip at an end of a menu that scrolls.
 const STRIP: f32 = 16.0;
 /// How far the rows fade out where they pass under a strip.
@@ -634,10 +637,22 @@ impl MenuState {
         theme: &Theme,
     ) -> Drawn {
         let font = theme.text_font(TextRole::Body);
+        let key_font = theme.text_font(TextRole::Caption);
         // For a finger: taller rows, and no keyboard shortcuts to read.
         let touch = request.density == Density::Touch;
-        let row_height = request.density.row();
-        let pad = theme.space(Space::S2);
+        // Labels make room for check marks only in a menu that has them.
+        let marks = items
+            .iter()
+            .any(|item| state_of(item, request.state).checked.is_some());
+        let label_left = if marks { MARK } else { ROW_PAD };
+        // Menus have Regular rows (28) wherever they open, taller for a
+        // finger.
+        let row_height = if touch {
+            request.density.row()
+        } else {
+            Density::Regular.row()
+        };
+        let pad = theme.space(Space::P4);
         let screen = ctx.content_rect().shrink(2.0);
         let width = ctx
             .fonts_mut(|fonts| {
@@ -651,15 +666,15 @@ impl MenuState {
                         let right = match item {
                             MenuItem::Action { shortcut, .. } if !shortcut.is_empty() && !touch => {
                                 fonts
-                                    .layout_no_wrap(shortcut.clone(), font.clone(), theme.text)
+                                    .layout_no_wrap(shortcut.clone(), key_font.clone(), theme.text)
                                     .size()
                                     .x
-                                    + 32.0
+                                    + 24.0
                             }
-                            MenuItem::Sub { .. } => 28.0,
+                            MenuItem::Sub { .. } => 24.0,
                             _ => 0.0,
                         };
-                        label + right + 44.0
+                        label + right + label_left + ROW_PAD + pad * 2.0
                     })
                     .fold(MIN_WIDTH, f32::max)
             })
@@ -737,12 +752,9 @@ impl MenuState {
         }
 
         let surface = theme.surface(3);
-        // The radii of the token table: menus round as dialogs and the
-        // menus egui draws, their rows as chips.
+        // Floating surfaces round by 5, the rows in them by 2.
         let radius = theme.radius(Radius::Xl);
-        let row_radius = theme
-            .radius(Radius::Sm)
-            .min(super::nested_radius(radius, pad));
+        let row_radius = theme.radius(Radius::Xs);
         let disabled = theme.text_disabled(surface);
         let muted = theme.text_muted_on(surface);
         // The row under the pointer or the keyboard. The hover fill is
@@ -824,8 +836,8 @@ impl MenuState {
                 for (index, item) in items.iter().enumerate() {
                     if !selectable(item) {
                         rows.hline(
-                            (area.left() + pad * 2.0)..=(area.right() - pad * 2.0),
-                            y + GAP / 2.0,
+                            (area.left() + pad)..=(area.right() - pad),
+                            super::snap(y + GAP / 2.0),
                             theme.hairline(),
                         );
                         y += GAP;
@@ -931,7 +943,7 @@ impl MenuState {
                         disabled
                     };
                     if item_state.checked == Some(true) {
-                        let mark = row.left_center() + vec2(MARK / 2.0, 0.0);
+                        let mark = row.left_center() + vec2(ROW_PAD + 8.0, 0.0);
                         rows.line(
                             vec![
                                 mark + vec2(-4.0, 0.0),
@@ -941,31 +953,39 @@ impl MenuState {
                             Stroke::new(stroke_width, color),
                         );
                     }
-                    rows.text(
-                        row.left_center() + vec2(MARK, 0.0),
-                        Align2::LEFT_CENTER,
-                        item.label(),
-                        font.clone(),
+                    let middle = row.center().y;
+                    let label = rows.layout_no_wrap(item.label().to_owned(), font.clone(), color);
+                    rows.galley(
+                        pos2(
+                            super::snap(row.left() + label_left),
+                            super::cap_centered_top(middle, font.size),
+                        ),
+                        label,
                         color,
                     );
                     match item {
                         MenuItem::Action { shortcut, .. } => {
                             if !shortcut.is_empty() && !touch {
-                                rows.text(
-                                    row.right_center() - vec2(10.0, 0.0),
-                                    Align2::RIGHT_CENTER,
-                                    shortcut,
-                                    font.clone(),
-                                    match (item_state.enabled, lit) {
-                                        (false, _) => disabled,
-                                        (true, true) => lit_muted,
-                                        (true, false) => muted,
-                                    },
+                                let ink = match (item_state.enabled, lit) {
+                                    (false, _) => disabled,
+                                    (true, true) => lit_muted,
+                                    (true, false) => muted,
+                                };
+                                let keys =
+                                    rows.layout_no_wrap(shortcut.clone(), key_font.clone(), ink);
+                                // Its capitals share the label's middle.
+                                rows.galley(
+                                    pos2(
+                                        super::snap(row.right() - ROW_PAD - keys.size().x),
+                                        super::cap_centered_top(middle, key_font.size),
+                                    ),
+                                    keys,
+                                    ink,
                                 );
                             }
                         }
                         MenuItem::Sub { .. } => {
-                            let tip = row.right_center() - vec2(12.0, 0.0);
+                            let tip = row.right_center() - vec2(ROW_PAD + 4.0, 0.0);
                             rows.line(
                                 vec![tip + vec2(-3.5, -4.0), tip, tip + vec2(-3.5, 4.0)],
                                 Stroke::new(stroke_width, color),
@@ -1121,7 +1141,7 @@ pub fn popover<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
     let layer = Layer::Popover.id(id);
-    let pad = theme.space(Space::S4).round() as i8;
+    let pad = theme.space(Space::P8).round() as i8;
     let frame = egui::Frame::new()
         .fill(theme.surface(3))
         .stroke(theme.hairline())
@@ -1131,7 +1151,7 @@ pub fn popover<R>(
     egui::Popup::new(id, ctx.clone(), anchor, layer)
         .open_bool(open)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .gap(theme.space(Space::S2))
+        .gap(theme.space(Space::P4))
         .frame(frame)
         .show(add_contents)
         .map(|shown| shown.inner)

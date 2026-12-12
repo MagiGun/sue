@@ -7,9 +7,11 @@
 //! because the family lacks that face. [`face_bytes`] hands the font file to
 //! exporters that embed fonts (PDF, e-books).
 //!
-//! Two families are always there, the fonts egui bundles, under their own
-//! names: [`SANS`] (Ubuntu Light) and [`MONO`] (Hack). Older documents name
-//! them "Sue Sans" and "Sue Mono", which still find them.
+//! Two families are always there: [`SANS`] (Inter, the interface font,
+//! which Sue bundles in three weights: Regular, Medium and SemiBold) and
+//! [`MONO`] (Hack, which egui bundles). [`weight_family`] names the egui
+//! family of each interface weight; the type scale
+//! ([`TextRole`](crate::ui::TextRole)) picks them.
 //!
 //! The font menus draw each family's name in that family ([`list_ui`]),
 //! loading only the faces of the rows on screen and keeping a few dozen.
@@ -27,10 +29,96 @@ mod manage;
 
 pub use manage::{FontManager, MANAGE_SIZE, manage_ui};
 
-/// The bundled proportional family.
-pub const SANS: &str = "Ubuntu Light";
+/// The bundled proportional family, the interface font.
+pub const SANS: &str = "Inter";
 /// The bundled monospace family.
 pub const MONO: &str = "Hack";
+
+/// Inter Regular (400), the interface font (SIL OFL 1.1, beside it in
+/// `assets/fonts`).
+const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+/// Inter Medium (500).
+const INTER_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
+/// Inter SemiBold (600).
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+
+/// The weights the interface font comes in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Weight {
+    /// 400: everything by default.
+    #[default]
+    Regular,
+    /// 500: chosen tabs and rows, button labels, titles.
+    Medium,
+    /// 600: headings and the wordmark.
+    SemiBold,
+}
+
+impl Weight {
+    /// The name of the bundled face of this weight, as egui knows it.
+    const fn face(self) -> &'static str {
+        match self {
+            Self::Regular => "Inter-Regular",
+            Self::Medium => "Inter-Medium",
+            Self::SemiBold => "Inter-SemiBold",
+        }
+    }
+
+    /// The bytes of the bundled face of this weight.
+    const fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Regular => INTER_REGULAR,
+            Self::Medium => INTER_MEDIUM,
+            Self::SemiBold => INTER_SEMIBOLD,
+        }
+    }
+}
+
+/// The egui family that draws interface text at `weight`: egui's
+/// proportional family for Regular, a named family for the others. Every
+/// context Sue's theme was applied to has all three.
+#[must_use]
+pub fn weight_family(weight: Weight) -> FontFamily {
+    match weight {
+        Weight::Regular => FontFamily::Proportional,
+        Weight::Medium => FontFamily::Name("Inter Medium".into()),
+        Weight::SemiBold => FontFamily::Name("Inter SemiBold".into()),
+    }
+}
+
+/// egui's bundled fonts without Ubuntu Light, with Inter in its three
+/// weights first in the proportional families and as the fallback of the
+/// monospace one.
+fn bundled() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.remove("Ubuntu-Light");
+    for chain in fonts.families.values_mut() {
+        chain.retain(|name| name != "Ubuntu-Light");
+    }
+    let fallbacks = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    for weight in [Weight::Regular, Weight::Medium, Weight::SemiBold] {
+        fonts.font_data.insert(
+            weight.face().to_owned(),
+            Arc::new(FontData::from_static(weight.bytes())),
+        );
+        let mut chain = vec![weight.face().to_owned()];
+        chain.extend(fallbacks.iter().cloned());
+        fonts.families.insert(weight_family(weight), chain);
+    }
+    if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
+        // Hack first; Inter draws what Hack lacks.
+        let at = mono
+            .iter()
+            .position(|name| name == "Hack")
+            .map_or(0, |at| at + 1);
+        mono.insert(at, Weight::Regular.face().to_owned());
+    }
+    fonts
+}
 
 /// How many faces the font menus keep loaded for their previews.
 const PREVIEW_FACES: usize = 48;
@@ -126,8 +214,6 @@ struct Library {
     previews: VecDeque<(String, Arc<Vec<u8>>, u32)>,
     /// File contents read so far.
     files: HashMap<PathBuf, Arc<Vec<u8>>>,
-    /// The font the interface uses.
-    ui_font: String,
     /// Extra folders to scan (Sue's own fonts).
     extra_dirs: Vec<PathBuf>,
     /// Faces that draw the scripts the bundled fonts lack (Japanese,
@@ -256,7 +342,16 @@ pub fn resolve(ctx: &egui::Context, name: &str, bold: bool, italic: bool) -> Res
         return bundled(FontFamily::Monospace);
     }
     if name.eq_ignore_ascii_case(SANS) || name.is_empty() {
-        return bundled(FontFamily::Proportional);
+        // Inter's SemiBold is its bold.
+        return ResolvedFont {
+            family: weight_family(if bold {
+                Weight::SemiBold
+            } else {
+                Weight::Regular
+            }),
+            fake_bold: false,
+            fake_italic: italic,
+        };
     }
     let Some(info) = find(name) else {
         return bundled(FontFamily::Proportional);
@@ -309,16 +404,18 @@ pub fn resolve(ctx: &egui::Context, name: &str, bold: bool, italic: bool) -> Res
 /// answer with the fonts Sue ships.
 #[must_use]
 pub fn face_bytes(name: &str, bold: bool, italic: bool) -> Option<(Arc<Vec<u8>>, u32)> {
-    let bundled = |font: &str| {
-        let definitions = FontDefinitions::default();
-        let data = definitions.font_data.get(font)?;
-        Some((Arc::new((*data.font).as_ref().to_vec()), data.index))
-    };
     if name.eq_ignore_ascii_case(MONO) {
-        return bundled("Hack");
+        let definitions = FontDefinitions::default();
+        let data = definitions.font_data.get("Hack")?;
+        return Some((Arc::new((*data.font).as_ref().to_vec()), data.index));
     }
     if name.eq_ignore_ascii_case(SANS) || name.is_empty() {
-        return bundled("Ubuntu-Light");
+        let weight = if bold {
+            Weight::SemiBold
+        } else {
+            Weight::Regular
+        };
+        return Some((Arc::new(weight.bytes().to_vec()), 0));
     }
     let face = find(name)?.face(bold, italic)?.clone();
     let mut library = library();
@@ -326,30 +423,27 @@ pub fn face_bytes(name: &str, bold: bool, italic: bool) -> Option<(Arc<Vec<u8>>,
     Some((bytes, face.index))
 }
 
-/// The font definitions egui uses: the bundled fonts with `ui_font` first
-/// for proportional text, and every face a studio has used so far.
+/// The font definitions egui uses: the bundled fonts (Inter in its three
+/// weights, Hack) and every face a studio has used so far.
 #[must_use]
-pub fn definitions(ui_font: &str) -> FontDefinitions {
-    let mut library = library();
-    ui_font.clone_into(&mut library.ui_font);
-    definitions_of(&library)
+pub fn definitions() -> FontDefinitions {
+    definitions_of(&library())
 }
 
 fn definitions_of(library: &Library) -> FontDefinitions {
-    let mut fonts = FontDefinitions::default();
-    if library.ui_font == "Hack"
-        && let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional)
-    {
-        proportional.retain(|name| name != "Hack");
-        proportional.insert(0, "Hack".to_owned());
-    }
+    let mut fonts = bundled();
     // The faces for other scripts come last, after the bundled ones, for
     // every family.
     for (key, bytes, index) in &library.scripts {
         let mut data = FontData::from_owned(bytes.as_ref().clone());
         data.index = *index;
         fonts.font_data.insert(key.clone(), Arc::new(data));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        for family in [
+            FontFamily::Proportional,
+            FontFamily::Monospace,
+            weight_family(Weight::Medium),
+            weight_family(Weight::SemiBold),
+        ] {
             if let Some(chain) = fonts.families.get_mut(&family) {
                 chain.push(key.clone());
             }
@@ -503,7 +597,7 @@ pub fn list_ui(ui: &mut egui::Ui, selected: &str, filter: &str) -> Option<String
 fn bundled_has(ch: char) -> bool {
     static BUNDLED: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
     let fonts = BUNDLED.get_or_init(|| {
-        FontDefinitions::default()
+        bundled()
             .font_data
             .values()
             .map(|data| (*data.font).as_ref().to_vec())
@@ -776,8 +870,8 @@ mod tests {
         // Write the bundled fonts out as files and scan them.
         let dir = std::env::temp_dir().join(format!("sue-fonts-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let definitions = FontDefinitions::default();
-        for name in ["Ubuntu-Light", "Hack"] {
+        let definitions = bundled();
+        for name in ["Inter-Regular", "Inter-SemiBold", "Hack"] {
             let data = &definitions.font_data[name];
             std::fs::write(dir.join(format!("{name}.ttf")), (*data.font).as_ref()).unwrap();
         }
@@ -785,10 +879,13 @@ mod tests {
         let families = scan_dirs(std::slice::from_ref(&dir));
         let names: Vec<&str> = families.iter().map(|family| family.name.as_str()).collect();
         assert!(names.contains(&"Hack"), "{names:?}");
-        assert!(
-            names.iter().any(|name| name.starts_with("Ubuntu")),
-            "{names:?}"
-        );
+        assert!(names.contains(&"Inter"), "{names:?}");
+        let inter = families
+            .iter()
+            .find(|family| family.name == "Inter")
+            .unwrap();
+        assert_eq!(inter.face(true, false).unwrap().weight, 600);
+        assert_eq!(inter.face(false, false).unwrap().weight, 400);
         let hack = families
             .iter()
             .find(|family| family.name == "Hack")
@@ -804,8 +901,12 @@ mod tests {
     fn the_bundled_families_always_resolve() {
         let ctx = egui::Context::default();
         let sans = resolve(&ctx, SANS, true, false);
-        assert_eq!(sans.family, FontFamily::Proportional);
-        assert!(sans.fake_bold && !sans.fake_italic);
+        assert_eq!(sans.family, weight_family(Weight::SemiBold));
+        assert!(!sans.fake_bold && !sans.fake_italic);
+        assert_eq!(
+            resolve(&ctx, SANS, false, false).family,
+            FontFamily::Proportional
+        );
         assert_eq!(
             resolve(&ctx, MONO, false, false).family,
             FontFamily::Monospace
@@ -816,6 +917,40 @@ mod tests {
         );
         assert!(face_bytes(SANS, false, false).is_some_and(|(bytes, _)| bytes.len() > 1000));
         assert_eq!(&families()[..2], &[SANS.to_owned(), MONO.to_owned()]);
+    }
+
+    #[test]
+    fn inter_is_the_interface_font_in_three_weights_and_ubuntu_is_gone() {
+        let fonts = definitions();
+        assert!(!fonts.font_data.contains_key("Ubuntu-Light"));
+        assert!(
+            fonts
+                .families
+                .values()
+                .all(|chain| chain.iter().all(|name| name != "Ubuntu-Light"))
+        );
+        for weight in [Weight::Regular, Weight::Medium, Weight::SemiBold] {
+            let chain = &fonts.families[&weight_family(weight)];
+            assert_eq!(chain[0], weight.face(), "{weight:?}");
+            assert!(chain.iter().any(|name| name == "NotoEmoji-Regular"));
+        }
+        assert_eq!(fonts.families[&FontFamily::Monospace][0], "Hack");
+        // Every weight draws, in a context with Sue's fonts.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        let mut widths = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for weight in [Weight::Regular, Weight::Medium, Weight::SemiBold] {
+                let galley = ui.painter().layout_no_wrap(
+                    "Interface".to_owned(),
+                    egui::FontId::new(13.0, weight_family(weight)),
+                    egui::Color32::WHITE,
+                );
+                widths.push(galley.size().x);
+            }
+        });
+        output.textures_delta.clear();
+        assert!(widths.is_sorted() && widths[0] > 40.0, "{widths:?}");
     }
 
     #[test]

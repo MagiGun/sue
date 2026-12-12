@@ -186,7 +186,7 @@ fn drag_button(ui: &mut Ui, theme: &Theme, rect: Rect, spec: &DragSpec) -> Dragg
 /// it while it has focus. Returns what it did this frame.
 fn shape_chart(ui: &mut Ui, theme: &Theme, salt: usize, value: &mut [f32; 2]) -> Slid {
     let density = Density::of(ui);
-    let label_height = theme.text_size(TextRole::Caption) + theme.space(Space::S2);
+    let label_height = theme.text_size(TextRole::Caption) + theme.space(Space::P4);
     let side = ui
         .available_width()
         .min(density.control_height() * 5.0)
@@ -265,7 +265,7 @@ fn shape_chart(ui: &mut Ui, theme: &Theme, salt: usize, value: &mut [f32; 2]) ->
         );
         let font = theme.text_font(TextRole::Caption);
         let ink = theme.text_muted();
-        let gap = theme.space(Space::S1);
+        let gap = theme.space(Space::P2);
         for (text, at, align) in [
             (
                 tr!("muscle"),
@@ -294,10 +294,10 @@ fn shape_chart(ui: &mut Ui, theme: &Theme, salt: usize, value: &mut [f32; 2]) ->
             rect.center().x + value[0] * side / 2.0,
             rect.center().y - value[1] * side / 2.0,
         );
-        painter.circle_filled(dot, theme.space(Space::S3), theme.text);
+        painter.circle_filled(dot, theme.space(Space::P8), theme.text);
         painter.circle_stroke(
             dot,
-            theme.space(Space::S3),
+            theme.space(Space::P8),
             egui::Stroke::new(theme.border_width, theme.surface(2)),
         );
         ui::focus_ring(ui, &response, radius, theme);
@@ -359,8 +359,8 @@ impl SuePaint {
         let Ok(entity) = arena.get_by_id(layer) else {
             return;
         };
-        let gap = theme.space(Space::S4);
-        ui.spacing_mut().item_spacing.y = theme.space(Space::S2);
+        let gap = theme.space(Space::P8);
+        ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
         let now = crate::three::View3D::of(entity);
         let mut view = now;
         let mut slid = Slid::default();
@@ -597,7 +597,7 @@ impl SuePaint {
                 let mut percent = place.scale * 100.0;
                 let range = crate::three::Placement::SCALES;
                 let room =
-                    ui.available_width() - Density::of(ui).icon_button() - theme.space(Space::S2);
+                    ui.available_width() - Density::of(ui).icon_button() - theme.space(Space::P4);
                 let mut wide = f64::from(percent);
                 let response = ui::slider(
                     "sue-paint-3d-scale",
@@ -1039,7 +1039,7 @@ impl SuePaint {
                 .font(theme.text_font(TextRole::Caption))
                 .color(theme.text_muted())
         };
-        ui.spacing_mut().item_spacing.y = theme.space(Space::S2);
+        ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
         let (frame, time) = self.frame_time(arena);
         let size = self
             .picture()

@@ -247,7 +247,7 @@ impl SuePaint {
         let pins = self.warp.as_ref().map_or(0, |warp| warp.pins.len());
         let settings = &mut self.transform_prefs.puppet;
         let mut action = None;
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let frame = egui::Frame::new()
             .fill(theme.surface(2))
             .stroke(theme.hairline())
@@ -262,7 +262,7 @@ impl SuePaint {
             .constrain_to(viewport)
             .show(ui.ctx(), |ui| {
                 frame.show(ui, |ui| {
-                    ui.set_max_width(viewport.width() - theme.space(Space::S8));
+                    ui.set_max_width(viewport.width() - theme.space(Space::P32));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(gap);
                         ui.label(
@@ -328,7 +328,7 @@ impl SuePaint {
                         crate::transform_ui::caption(ui, &expansion, theme);
                         let field =
                             sue_wm::ui::number_field("sue-paint-puppet-expansion", &mut reach)
-                                .width(theme.space(Space::S9) + theme.space(Space::S7))
+                                .width(theme.space(Space::P48) + theme.space(Space::P24))
                                 .range(0.0..=64.0)
                                 .suffix(&pixels)
                                 .label(&expansion)

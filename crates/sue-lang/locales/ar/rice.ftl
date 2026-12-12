@@ -86,21 +86,6 @@ colors-selection_text = نص التحديد
 colors-shadow = ظل
     .description = الظل أسفل الأسطح العائمة
 
-## [typography]
-
-typography-ui_font = خط الواجهة
-    .description = خط الواجهة المدمج
-typography-ui_size = حجم الواجهة
-    .description = حجم نص الواجهة (بكسل)
-typography-small_size = نص صغير
-    .description = حجم نص التسميات التوضيحية وشريط الحالة (بكسل)
-typography-title_size = حجم العناوين الفرعية
-    .description = حجم عناوين البطاقات ومربعات الحوار والأقسام (بكسل)
-typography-heading_size = حجم العناوين
-    .description = حجم نص العناوين (بكسل)
-typography-mono_size = حجم الخط أحادي المسافة
-    .description = حجم النص أحادي المسافة (بكسل)
-
 ## [input]
 
 ## [io]

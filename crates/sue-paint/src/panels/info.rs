@@ -281,8 +281,8 @@ impl SuePaint {
         });
         let lines = self.info_lines(cx, self.pointer, pressed);
         let font = theme.text_font(TextRole::Caption);
-        let pad = theme.space(Space::S4);
-        let step = theme.text_size(TextRole::Caption) + theme.space(Space::S3);
+        let pad = theme.space(Space::P8);
+        let step = theme.text_size(TextRole::Caption) + theme.space(Space::P8);
         for (row, line) in lines.iter().enumerate() {
             painter.text(
                 pos2(body.left() + pad, body.top() + pad + row as f32 * step),

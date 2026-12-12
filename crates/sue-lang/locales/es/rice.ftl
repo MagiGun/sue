@@ -88,21 +88,6 @@ colors-grid = Cuadrícula
 colors-shadow = Sombra
     .description = Sombra bajo las superficies flotantes
 
-## [typography]
-
-typography-ui_font = Fuente de la interfaz
-    .description = Fuente de la interfaz (incluida)
-typography-ui_size = Tamaño de la interfaz
-    .description = Tamaño del texto de la interfaz (px)
-typography-small_size = Tamaño pequeño
-    .description = Tamaño del texto de leyendas y de la barra de estado (px)
-typography-title_size = Tamaño de los encabezados
-    .description = Tamaño de los encabezados de tarjetas, diálogos y secciones (px)
-typography-heading_size = Tamaño de los títulos
-    .description = Tamaño de los títulos (px)
-typography-mono_size = Tamaño monoespaciado
-    .description = Tamaño del texto monoespaciado (px)
-
 ## [input]
 
 input-wheel_line_px = Línea de rueda (px)

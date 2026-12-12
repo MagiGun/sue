@@ -36,11 +36,11 @@ use super::button::{
     Sheet, Table, Visual, chosen_fill, control_id, density_columns, disabled_ink, edge, ink_on,
     interact, line, mix, paint_inner_ring, paint_line, place,
 };
-use super::{Density, Radius, Roving, Space, TextRole, focus, nested_radius};
+use super::{Density, Radius, Roving, Space, TextRole, focus};
 use crate::Theme;
 use crate::icons::{self, Icon};
 
-/// The width of the outline of an empty box, ring or track.
+/// The width of the pen of a check mark, at least.
 const OUTLINE: f32 = 1.5;
 
 /// How far a solid mark moves toward its ink under the pointer, and
@@ -136,15 +136,16 @@ fn trimmed(points: &[Pos2], share: f32) -> Vec<Pos2> {
 /// Paints the box of a checkbox in `mark`. `on` runs from 0 (empty) to 1
 /// (solid, with its mark drawn).
 fn paint_box(painter: &Painter, mark: Rect, state: Check, theme: &Theme, visual: Visual, on: f32) {
+    let mark = super::snap_rect(mark);
     let side = mark.width();
-    let radius = theme.radius(Radius::Sm).min(side * 0.3);
+    let radius = theme.radius(Radius::Xs);
     let colors = mark_colors(theme, visual);
     if on < 1.0 {
         painter.rect(
             mark,
             radius,
             colors.under,
-            Stroke::new(OUTLINE, colors.edge),
+            Stroke::new(super::hairline_width(), colors.edge),
             StrokeKind::Inside,
         );
     }
@@ -172,9 +173,9 @@ fn paint_ring(painter: &Painter, mark: Rect, theme: &Theme, visual: Visual, on: 
     if on < 1.0 {
         painter.circle(
             center,
-            radius - OUTLINE / 2.0,
+            radius - super::hairline_width() / 2.0,
             colors.under,
-            Stroke::new(OUTLINE, colors.edge),
+            Stroke::new(super::hairline_width(), colors.edge),
         );
     }
     if on > 0.0 {
@@ -184,64 +185,13 @@ fn paint_ring(painter: &Painter, mark: Rect, theme: &Theme, visual: Visual, on: 
     focus::paint_focus_ring(painter, mark, radius, visual.focus, theme);
 }
 
-/// Paints the track and the knob of a switch in `mark`.
-fn paint_track(painter: &Painter, mark: Rect, theme: &Theme, visual: Visual, on: f32) {
-    let radius = mark.height() / 2.0;
-    let colors = mark_colors(theme, visual);
-    if on < 1.0 {
-        painter.rect(
-            mark,
-            radius,
-            colors.under,
-            Stroke::new(OUTLINE, colors.edge),
-            StrokeKind::Inside,
-        );
-    }
-    if on > 0.0 {
-        painter.rect_filled(mark, radius, colors.solid.gamma_multiply(on));
-    }
-    let knob = radius - (mark.height() * 0.16).max(2.5);
-    // Held down, the knob reaches for the other end.
-    let reach = if visual.pressed && visual.enabled {
-        knob * 0.6
-    } else {
-        0.0
-    };
-    let center = egui::lerp((mark.left() + radius)..=(mark.right() - radius), on);
-    let (left, right) = if on < 0.5 {
-        (center - knob, center + knob + reach)
-    } else {
-        (center - knob - reach, center + knob)
-    };
-    let resting = if visual.enabled {
-        mix(theme.text_muted(), theme.text, visual.hover)
-    } else {
-        colors.edge
-    };
-    painter.rect_filled(
-        Rect::from_min_max(
-            pos2(left, mark.center().y - knob),
-            pos2(right, mark.center().y + knob),
-        ),
-        knob,
-        mix(resting, colors.inverse, on),
-    );
-    focus::paint_focus_ring(painter, mark, radius, visual.focus, theme);
-}
-
-/// The size of the box of a checkbox and of the ring of a radio button.
+/// The size of the box of a checkbox and of the ring of a radio button:
+/// [`CHECKBOX`](super::CHECKBOX) square, the icon size on touch.
 fn box_size(density: Density) -> Vec2 {
-    Vec2::splat(density.icon())
-}
-
-/// The size of the track of a switch.
-fn track_size(density: Density) -> Vec2 {
-    let height: f32 = match density {
-        Density::Compact => 16.0,
-        Density::Regular => 20.0,
-        Density::Touch => 28.0,
-    };
-    vec2((height * 1.8).round(), height)
+    Vec2::splat(match density {
+        Density::Touch => density.icon(),
+        Density::Compact | Density::Regular => super::CHECKBOX,
+    })
 }
 
 /// Which mark a [`Marked`] control draws.
@@ -249,22 +199,15 @@ fn track_size(density: Density) -> Vec2 {
 enum Mark {
     Box(Check),
     Ring(bool),
-    Track(bool),
 }
 
 impl Mark {
     fn is_on(self) -> bool {
-        !matches!(
-            self,
-            Self::Box(Check::Off) | Self::Ring(false) | Self::Track(false)
-        )
+        !matches!(self, Self::Box(Check::Off) | Self::Ring(false))
     }
 
     fn size(self, density: Density) -> Vec2 {
-        match self {
-            Self::Box(_) | Self::Ring(_) => box_size(density),
-            Self::Track(_) => track_size(density),
-        }
+        box_size(density)
     }
 
     fn info(self, enabled: bool, label: &str) -> WidgetInfo {
@@ -275,13 +218,12 @@ impl Mark {
                 WidgetInfo::selected(Role::CheckBox, enabled, state == Check::On, label)
             }
             Self::Ring(on) => WidgetInfo::selected(Role::RadioButton, enabled, on, label),
-            Self::Track(on) => WidgetInfo::selected(Role::Switch, enabled, on, label),
         }
     }
 }
 
-/// A mark with its label after it: a checkbox, a radio button or a
-/// switch. Made by [`checkbox`], [`radio`] and [`switch`].
+/// A mark with its label after it: a checkbox or a radio button. Made
+/// by [`checkbox`], [`radio`] and [`switch`].
 #[derive(Clone, Debug)]
 #[must_use = "a control is drawn by `show`"]
 pub struct Marked<'a> {
@@ -305,10 +247,10 @@ pub fn radio(salt: impl AsIdSalt, label: &str, on: bool) -> Marked<'_> {
     marked(salt, label, Mark::Ring(on))
 }
 
-/// A switch that says `label`. A click asks to flip it; what it stands
-/// for takes effect at once, with no button to confirm.
+/// A setting that takes effect at once, with no button to confirm. Sue
+/// has no switches with knobs: it is drawn as a [`checkbox`].
 pub fn switch(salt: impl AsIdSalt, label: &str, on: bool) -> Marked<'_> {
-    marked(salt, label, Mark::Track(on))
+    checkbox(salt, label, on)
 }
 
 fn marked(salt: impl AsIdSalt, label: &str, mark: Mark) -> Marked<'_> {
@@ -349,7 +291,7 @@ impl Marked<'_> {
             f32::INFINITY,
         );
         vec2(
-            (mark.x + theme.space(Space::S4) + text.size().x).ceil(),
+            (mark.x + theme.space(Space::P8) + text.size().x).ceil(),
             density.row().max(mark.y),
         )
     }
@@ -388,12 +330,11 @@ impl Marked<'_> {
         match self.mark {
             Mark::Box(state) => paint_box(painter, mark, state, theme, visual, on),
             Mark::Ring(_) => paint_ring(painter, mark, theme, visual, on),
-            Mark::Track(_) => paint_track(painter, mark, theme, visual, on),
         }
         if self.bare || self.label.is_empty() {
             return;
         }
-        let left = mark.right() + theme.space(Space::S4);
+        let left = mark.right() + theme.space(Space::P8);
         let text = line(
             painter,
             self.label,
@@ -547,16 +488,17 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
         }
     }
 
-    /// The space between the frame and the cells, and between cells.
-    fn inset(theme: &Theme) -> f32 {
-        theme.space(Space::S1)
+    /// The space between the frame and the cells, and between cells:
+    /// none, the cells are joined rectangles.
+    fn inset(_theme: &Theme) -> f32 {
+        0.0
     }
 
     fn cell_padding(theme: &Theme, density: Density) -> f32 {
         theme.space(match density {
-            Density::Compact => Space::S4,
-            Density::Regular => Space::S5,
-            Density::Touch => Space::S6,
+            Density::Compact => Space::P8,
+            Density::Regular => Space::P12,
+            Density::Touch => Space::P16,
         })
     }
 
@@ -567,7 +509,7 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
         if self.icons.get(index).is_some() {
             width += density.icon();
             if !label.is_empty() {
-                width += theme.space(Space::S3);
+                width += theme.space(Space::P8);
             }
         }
         if !label.is_empty() {
@@ -703,28 +645,54 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
         thumb: Option<Rect>,
     ) {
         let enabled = visuals.first().is_none_or(|visual| visual.enabled);
-        let radius = theme.radius(Radius::Md).min(rect.height() / 2.0);
-        let inner = nested_radius(radius, Self::inset(theme));
-        let track = theme.surface(0);
-        painter.rect(
+        let rect = super::snap_rect(rect);
+        let radius = theme.radius(Radius::Md);
+        let round = radius.round().clamp(0.0, 255.0) as u8;
+        let track = theme.pill;
+        painter.rect_filled(
             rect,
             radius,
-            track,
-            Stroke::new(theme.border_width, edge(theme)),
+            if enabled {
+                track
+            } else {
+                track.gamma_multiply(0.5)
+            },
+        );
+        let cells: Vec<Rect> = self
+            .cells(rect, painter, theme, density)
+            .into_iter()
+            .map(super::snap_rect)
+            .collect();
+        let last = cells.len().saturating_sub(1);
+        // The corners a cell has: the outer ones of the strip.
+        let corner_of = |index: usize| CornerRadius {
+            nw: if index == 0 { round } else { 0 },
+            sw: if index == 0 { round } else { 0 },
+            ne: if index == last { round } else { 0 },
+            se: if index == last { round } else { 0 },
+        };
+        if let Some(thumb) = thumb {
+            let index = self.chosen.unwrap_or(0);
+            let fill = if enabled {
+                theme.fill_selected()
+            } else {
+                mix(track, theme.fill_selected(), 0.5)
+            };
+            painter.rect_filled(super::snap_rect(thumb), corner_of(index), fill);
+        }
+        for cell in cells.iter().skip(1) {
+            let x = cell.left();
+            painter.line_segment(
+                [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                Stroke::new(super::hairline_width(), theme.border),
+            );
+        }
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(super::hairline_width(), theme.border),
             StrokeKind::Inside,
         );
-        if let Some(thumb) = thumb {
-            let (fill, stroke) = if enabled {
-                (theme.fill_selected(), theme.hairline_active())
-            } else {
-                (
-                    mix(track, theme.fill_selected(), 0.5),
-                    Stroke::new(theme.border_width, disabled_ink(theme)),
-                )
-            };
-            painter.rect(thumb, inner, fill, stroke, StrokeKind::Inside);
-        }
-        let cells = self.cells(rect, painter, theme, density);
         for (index, (cell, visual)) in cells.iter().zip(visuals).enumerate() {
             let on = self.chosen == Some(index);
             if visual.enabled && !on {
@@ -733,7 +701,7 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
                 } else {
                     theme.fill_hover().gamma_multiply(visual.hover)
                 };
-                painter.rect_filled(*cell, inner, fill);
+                painter.rect_filled(cell.shrink(super::hairline_width()), corner_of(index), fill);
             }
             let ink = if !visual.enabled {
                 disabled_ink(theme)
@@ -746,13 +714,18 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
             let icon = self.icons.get(index).copied();
             let side = density.icon();
             let gap = if icon.is_some() && !label.is_empty() {
-                theme.space(Space::S3)
+                theme.space(Space::P8)
             } else {
                 0.0
             };
             let lead = if icon.is_some() { side + gap } else { 0.0 };
             let room = cell.width() - Self::cell_padding(theme, density) - lead;
-            let text = line(painter, label, theme.text_font(TextRole::Body), room);
+            let role = if on {
+                TextRole::BodyStrong
+            } else {
+                TextRole::Body
+            };
+            let text = line(painter, label, theme.text_font(role), room);
             let width = if label.is_empty() { 0.0 } else { text.size().x };
             let mut left = cell.center().x - (lead + width) / 2.0;
             if let Some(icon) = icon {
@@ -770,8 +743,14 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
             if !label.is_empty() {
                 paint_line(painter, left, cell.center().y, text, ink);
             }
-            let corner = CornerRadius::same(inner.round().clamp(0.0, 255.0) as u8);
-            paint_inner_ring(painter, *cell, corner, theme.focus(), visual.focus, theme);
+            paint_inner_ring(
+                painter,
+                *cell,
+                corner_of(index),
+                theme.focus(),
+                visual.focus,
+                theme,
+            );
         }
     }
 }
@@ -861,7 +840,7 @@ impl<'a> Chip<'a> {
     /// The width its icon takes, with the gap after it.
     fn lead_width(&self, theme: &Theme, density: Density) -> f32 {
         if self.icon.is_some() {
-            Self::icon_side(density) + theme.space(Space::S2)
+            Self::icon_side(density) + theme.space(Space::P4)
         } else {
             0.0
         }
@@ -956,7 +935,7 @@ impl<'a> Chip<'a> {
         let radius = if self.squared {
             theme.radius(Radius::Sm)
         } else {
-            theme.radius(Radius::Full)
+            theme.radius(Radius::Md)
         }
         .min(rect.height() / 2.0);
         let (fill, stroke, ink) = self.skin(theme, visual);
@@ -1346,10 +1325,11 @@ mod tests {
         assert_ne!(node(&output, "All layers").2, Some(Toggled::False));
         assert_eq!(node(&output, "Portrait").0, NodeRole::RadioButton);
         assert_eq!(node(&output, "Landscape").2, Some(Toggled::True));
-        assert_eq!(node(&output, "Autosave").0, NodeRole::Switch);
+        // A switch is a checkbox.
+        assert_eq!(node(&output, "Autosave").0, NodeRole::CheckBox);
         assert_eq!(node(&output, "Autosave").2, Some(Toggled::True));
-        // A bare switch is still named, and says it is disabled.
-        assert_eq!(node(&output, "Sync").0, NodeRole::Switch);
+        // A bare one is still named, and says it is disabled.
+        assert_eq!(node(&output, "Sync").0, NodeRole::CheckBox);
         assert!(node(&output, "Sync").3);
         assert_eq!(node(&output, "Outline").0, NodeRole::RadioButton);
         assert_eq!(node(&output, "Outline").2, Some(Toggled::True));
@@ -1368,7 +1348,7 @@ mod tests {
                 let room = ui.available_width();
                 // Kept off the top edge, where the window would clip
                 // the grown hit area of a chip lower than it.
-                ui.add_space(theme.space(Space::S4));
+                ui.add_space(theme.space(Space::P8));
                 let removable = chip("ink", "ink", false)
                     .removable("Remove the tag")
                     .show(ui, theme);
@@ -1408,10 +1388,10 @@ mod tests {
                 );
             }
         }
-        // The marks grow with the density.
-        let sizes = Density::ALL.map(|density| (box_size(density), track_size(density)));
-        assert!(sizes.windows(2).all(|pair| pair[0].0.x < pair[1].0.x));
-        assert!(sizes.windows(2).all(|pair| pair[0].1.y < pair[1].1.y));
+        // The box is 16 points square, and grows only for touch.
+        assert_eq!(box_size(Density::Compact), Vec2::splat(16.0));
+        assert_eq!(box_size(Density::Regular), Vec2::splat(16.0));
+        assert!(box_size(Density::Touch).x > 16.0);
     }
 
     /// The controls the click test clicks, top to bottom.

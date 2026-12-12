@@ -154,9 +154,9 @@ fn bar_rect(
     theme: &Theme,
 ) -> (Rect, f32, f32) {
     let side = Density::of(ui).icon_button();
-    let gap = theme.space(Space::S1);
-    let pad = theme.space(Space::S1);
-    let line = theme.space(Space::S3);
+    let gap = theme.space(Space::P2);
+    let pad = theme.space(Space::P2);
+    let line = theme.space(Space::P8);
     let bottom = corners
         .iter()
         .map(|corner| corner.y)
@@ -168,10 +168,10 @@ fn bar_rect(
         + 2.0 * pad;
     let height = side + 2.0 * pad;
     let bar = Rect::from_min_size(
-        pos2(middle - width / 2.0, bottom + theme.space(Space::S4)),
+        pos2(middle - width / 2.0, bottom + theme.space(Space::P8)),
         vec2(width, height),
     );
-    let inset = theme.space(Space::S2);
+    let inset = theme.space(Space::P4);
     let bar = bar.translate(vec2(
         (viewport.left() + inset - bar.left()).max(0.0)
             + (viewport.right() - inset - bar.right()).min(0.0),
@@ -203,8 +203,8 @@ pub(crate) fn bar(
     painter.add(theme.elevation(Elevation::Raised).as_shape(bar, radius));
     painter.rect_filled(bar, radius, theme.surface(2));
     painter.rect_stroke(bar, radius, theme.hairline(), egui::StrokeKind::Inside);
-    let gap = theme.space(Space::S1);
-    let pad = theme.space(Space::S1);
+    let gap = theme.space(Space::P2);
+    let pad = theme.space(Space::P2);
     let mut x = bar.left() + pad;
     let mut clicked = None;
     let mut placed = Vec::new();
@@ -546,7 +546,7 @@ impl SuePaint {
         let mut changed = false;
         let menus = self.menus.clone();
         let all = menu_commands(&menus);
-        let width = theme.space(Space::S9) * 12.0;
+        let width = theme.space(Space::P48) * 12.0;
         let row = Density::of(ui).row();
         sue_wm::ui::popover(
             ui.ctx(),
@@ -557,7 +557,7 @@ impl SuePaint {
             |ui| {
                 ui.set_width(width);
                 sue_wm::ui::heading(ui, &tr!("selection-launcher-settings"), theme);
-                ui.add_space(theme.space(Space::S2));
+                ui.add_space(theme.space(Space::P4));
                 let up = tr!("move-up");
                 let down = tr!("move-down");
                 let off = tr!("remove-from-launcher");

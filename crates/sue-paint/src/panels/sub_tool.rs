@@ -96,7 +96,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         if self.tool_tab == 2 {
-            let pad = theme.space(Space::S3);
+            let pad = theme.space(Space::P8);
             self.brush_size_grid(ui, body.shrink(pad), theme);
             return;
         }
@@ -117,7 +117,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let pad = theme.space(Space::S3);
+        let pad = theme.space(Space::P8);
         let half_pad = pad / 2.0;
         let density = Density::of(ui);
         let footer = density.icon_button() + pad;
@@ -164,7 +164,7 @@ impl SuePaint {
         if let Some(group) = menu_on_group {
             self.open_naming(NamingKind::RenameGroup { slot, group });
         }
-        inner.add_space(theme.space(Space::S2));
+        inner.add_space(theme.space(Space::P4));
         // The sub tools of the group shown.
         let range = entry.group_range(shown_group);
         let names: Vec<String> = entry.subs()[range.clone()]
@@ -235,7 +235,7 @@ impl SuePaint {
                         Color32::TRANSPARENT
                     };
                     ui.painter().rect_filled(
-                        row.shrink2(egui::Vec2::Y * (theme.space(Space::S1) / 2.0)),
+                        row.shrink2(egui::Vec2::Y * (theme.space(Space::P2) / 2.0)),
                         radius,
                         fill,
                     );
@@ -247,7 +247,7 @@ impl SuePaint {
                             pos2(end, row.center().y),
                             Align2::RIGHT_CENTER,
                             key,
-                            theme.text_font(TextRole::Micro),
+                            theme.text_font(TextRole::Caption),
                             // Readable on the chosen row's fill too.
                             if fill == Color32::TRANSPARENT {
                                 theme.text_muted()
@@ -255,7 +255,7 @@ impl SuePaint {
                                 theme.text_muted_on(fill)
                             },
                         );
-                        end = shown.left() - theme.space(Space::S2);
+                        end = shown.left() - theme.space(Space::P4);
                     }
                     if paints {
                         let named = ui.painter().text(
@@ -490,10 +490,10 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let tool = self.toolbox.tool();
-        let pad = theme.space(Space::S4);
+        let pad = theme.space(Space::P8);
         let mut inner = child(
             ui,
-            body.shrink2(vec2(pad, theme.space(Space::S3))),
+            body.shrink2(vec2(pad, theme.space(Space::P8))),
             "tool-panel",
         );
         // A gradient layer edited from Tool Property, or an open
@@ -665,7 +665,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let height = theme.space(Space::S9) + theme.space(Space::S2);
+        let height = theme.space(Space::P48) + theme.space(Space::P4);
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let mut sub = self.toolbox.current().clone();
         let (width, pixels_high) = (200_u32, 44_u32);

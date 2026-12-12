@@ -36,7 +36,7 @@ profile-hardware = Performance
 display-frame_rate_cap = Frame rate limit
     .description = Highest frame rate while animating (0 follows the performance preference)
 display-ui_scale = Interface scale
-    .description = Makes everything larger or smaller, on top of the system's scale
+    .description = Makes everything larger or smaller, on top of the system's scale; Auto follows the size of the monitor (Ctrl+Alt+= and Ctrl+Alt+- step it, Ctrl+Alt+0 goes back to Auto)
 display-interface = Interface
     .description = Which layout Sue uses: Automatic follows the device (touch layouts on tablets and phones)
     .auto = Automatic
@@ -95,21 +95,6 @@ colors-grid = Grid lines
     .description = Grid lines in curve editors
 colors-shadow = Shadow
     .description = Shadow under floating surfaces
-
-## [typography]
-
-typography-ui_font = Interface font
-    .description = The font of menus, buttons and Settings (bundled)
-typography-ui_size = Text size
-    .description = Size of the interface's text (px)
-typography-small_size = Small text size
-    .description = Caption and status bar text size (px)
-typography-title_size = Title text size
-    .description = Title size of cards, dialogs and sections (px)
-typography-heading_size = Heading text size
-    .description = Heading size (px)
-typography-mono_size = Code text size
-    .description = Size of text in a fixed-width font (px)
 
 ## [input]
 

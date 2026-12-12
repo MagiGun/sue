@@ -86,21 +86,6 @@ colors-selection_text = Texto selecionado
 colors-shadow = Sombra
     .description = Sombra sob superficies flutuantes
 
-## [typography]
-
-typography-ui_font = Fonte da interface
-    .description = Fonte integrada da interface
-typography-ui_size = Tamanho da interface
-    .description = Tamanho do texto da interface (px)
-typography-small_size = Tamanho do texto pequeno
-    .description = Tamanho do texto de legendas e barra de status (px)
-typography-title_size = Tamanho dos cabecalhos
-    .description = Tamanho dos cabecalhos de cartoes, dialogos e secoes (px)
-typography-heading_size = Tamanho dos titulos
-    .description = Tamanho do texto dos titulos (px)
-typography-mono_size = Tamanho monoespacado
-    .description = Tamanho do texto monoespacado (px)
-
 ## [input]
 
 ## [io]

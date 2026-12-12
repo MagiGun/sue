@@ -141,16 +141,16 @@ impl Palette {
             .interactable(!self.closing)
             .show(ctx, |ui| {
                 let row_height = Density::of(ui).row();
-                let inset = theme.space(Space::S1);
+                let inset = theme.space(Space::P2);
                 // The chosen row's corners follow the window's, inset.
                 let row_corner =
                     nested_radius(theme.radius(Radius::Xl), inset).min(theme.radius(Radius::Sm));
-                let text_inset = theme.space(Space::S5);
+                let text_inset = theme.space(Space::P12);
                 widgets::window_frame(theme).show(ui, |ui| {
                     ui.set_width(width);
                     egui::Frame::new()
                         .inner_margin(egui::Margin::same(
-                            theme.space(Space::S4).clamp(0.0, 127.0) as i8
+                            theme.space(Space::P8).clamp(0.0, 127.0) as i8
                         ))
                         .show(ui, |ui| {
                             let edit = TextEdit::singleline(&mut self.query)
@@ -183,7 +183,7 @@ impl Palette {
                         let fill = theme.fill_hover();
                         if chosen {
                             ui.painter().rect_filled(
-                                rect.shrink2(vec2(theme.space(Space::S2), inset)),
+                                rect.shrink2(vec2(theme.space(Space::P4), inset)),
                                 row_corner,
                                 fill,
                             );
@@ -217,7 +217,7 @@ impl Palette {
                         }
                     }
                     if matches.is_empty() {
-                        ui.add_space(theme.space(Space::S4));
+                        ui.add_space(theme.space(Space::P8));
                         ui.horizontal(|ui| {
                             ui.add_space(text_inset);
                             ui.label(
@@ -226,9 +226,9 @@ impl Palette {
                                     .color(theme.text_muted()),
                             );
                         });
-                        ui.add_space(theme.space(Space::S4));
+                        ui.add_space(theme.space(Space::P8));
                     }
-                    ui.add_space(theme.space(Space::S2));
+                    ui.add_space(theme.space(Space::P4));
                 });
             });
         if !matches!(outcome, PaletteOutcome::Open) {

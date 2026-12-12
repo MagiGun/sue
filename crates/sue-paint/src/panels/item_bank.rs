@@ -312,8 +312,8 @@ impl SuePaint {
         }
         self.extras.bank_drawn = Some(pass);
         let density = Density::of(ui);
-        let pad = theme.space(Space::S3);
-        let gap = theme.space(Space::S2);
+        let pad = theme.space(Space::P8);
+        let gap = theme.space(Space::P4);
         let button = density.icon_button();
         let body = body.shrink(pad);
         let list = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - button - gap));

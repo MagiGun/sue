@@ -112,7 +112,7 @@ impl crate::studio::SuePaint {
             return 0.0;
         };
         let density = Density::Compact;
-        let gap = theme.space(Space::S2);
+        let gap = theme.space(Space::P4);
         let height = density.control_height();
         let kinds = kind_names();
         let split = area.left() + area.width() * 0.55;

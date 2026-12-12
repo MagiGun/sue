@@ -209,8 +209,8 @@ impl Shell {
         narrow: bool,
         acts: &mut Vec<HubRow>,
     ) {
-        let margin = theme.space(if narrow { Space::S6 } else { Space::S9 });
-        let gap = theme.space(if narrow { Space::S4 } else { Space::S5 });
+        let margin = theme.space(if narrow { Space::P16 } else { Space::P48 });
+        let gap = theme.space(if narrow { Space::P8 } else { Space::P12 });
         let recents = self.start_recents(io);
         egui::ScrollArea::vertical()
             .id_salt("sue-hub-start")
@@ -315,7 +315,7 @@ impl Shell {
     ) {
         let density = Density::of(ui);
         let gap = ui.spacing().item_spacing.x;
-        let least = theme.space(Space::S9) * if narrow { 3.5 } else { 4.5 };
+        let least = theme.space(Space::P48) * if narrow { 3.5 } else { 4.5 };
         let columns = ((width + gap) / (least + gap)).floor().max(1.0) as usize;
         let each = ((width - gap * (columns - 1) as f32) / columns as f32).floor();
         let footer = ListRow::height(theme, density, true);
@@ -370,7 +370,7 @@ impl Shell {
                     let side = density.min_hit().min(footer);
                     let remove_at = Rect::from_center_size(
                         pos2(
-                            card.right() - theme.space(Space::S2) - side / 2.0,
+                            card.right() - theme.space(Space::P4) - side / 2.0,
                             card.bottom() - footer / 2.0,
                         ),
                         Vec2::splat(side),

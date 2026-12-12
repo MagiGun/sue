@@ -70,7 +70,7 @@ impl SuePaint {
     ) -> Option<String> {
         let mut run = None;
         let side = Density::Touch.icon_button().min(bar.height());
-        let gap = theme.space(Space::S1);
+        let gap = theme.space(Space::P2);
         let at =
             |x: f32| Rect::from_min_size(pos2(x, bar.center().y - side / 2.0), Vec2::splat(side));
         if ui::icon_button("sue-paint-simple-back", Icon::ArrowLeft, &tr!("start-back"))
@@ -118,7 +118,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let button = Density::Touch.icon_button();
-        let pad = theme.space(Space::S5);
+        let pad = theme.space(Space::P12);
         let bar = Rect::from_min_max(pos2(full.left(), full.bottom() - button - pad), full.max);
         let middle = Rect::from_min_max(full.min, pos2(full.right(), bar.top()));
         self.canvas_area(ui, middle, cx, theme);
@@ -194,8 +194,8 @@ impl SuePaint {
     /// on a tablet.
     fn simple_sliders(&mut self, ui: &mut Ui, middle: Rect, theme: &Theme) {
         let density = Density::Touch;
-        let pad = theme.space(Space::S5);
-        let (gap, inset) = (theme.space(Space::S2), theme.space(Space::S4));
+        let pad = theme.space(Space::P12);
+        let (gap, inset) = (theme.space(Space::P4), theme.space(Space::P8));
         let width = (middle.width() - pad * 2.0).min(ui::Tile::default_size(density).x * 3.0);
         let height = density.control_height() * 2.0 + gap + inset * 2.0;
         let card = Rect::from_center_size(
