@@ -923,6 +923,20 @@ pub trait SueApplet: Send {
         false
     }
 
+    /// `true` while a gesture under way shows a preview in the document's
+    /// own data, in place (a 3D layer drawn quickly while it is dragged):
+    /// the work is not kept by itself until it ends.
+    fn holds_preview(&self) -> bool {
+        false
+    }
+
+    /// Ends whatever is under way that changed the document in place (a
+    /// drag still held), so what is saved or kept is the finished work:
+    /// Sue calls it before it quits.
+    fn settle(&mut self, cx: &mut AppletContext<'_>) {
+        let _ = cx;
+    }
+
     /// Receives the file a [`FilePick`] this applet sent asked for.
     fn picked(&mut self, pick: &FilePick, path: &Path, cx: &mut AppletContext<'_>) {
         let _ = (pick, path, cx);
