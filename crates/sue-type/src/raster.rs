@@ -962,11 +962,15 @@ mod tests {
             );
         }
         // A made bold grows level strokes as well as upright ones: the
-        // letters reach higher than plain ones.
+        // letters reach higher than plain ones. The top is measured to a
+        // fraction of a pixel (the first inked row, less how full it is
+        // at its fullest), as the growth is less than a pixel.
         let top = |pixels: &[u8]| {
-            (0..height)
-                .find(|&y| (0..width).any(|x| alpha(pixels, x, y) > 64))
-                .unwrap()
+            let y = (0..height)
+                .find(|&y| (0..width).any(|x| alpha(pixels, x, y) > 0))
+                .unwrap();
+            let fullest = (0..width).map(|x| alpha(pixels, x, y)).max().unwrap();
+            y as f32 + 1.0 - f32::from(fullest) / 255.0
         };
         let mut bold = vec![0; (width * height * 4) as usize];
         draw_text(

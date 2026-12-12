@@ -4139,4 +4139,4 @@ canvas-no-memory = There is not enough memory to show this canvas. Close other c
 new-more = More
 new-kind-fanzine = Fanzine
 new-kind-comic-all = Full comic
-default-font-inter = Default (Inter)
+more-tools = More tools

@@ -22,6 +22,7 @@ launchpad-open_at_launch = Open At Launch
 
 display-ui_scale = Interface scale
     .description = Makes everything larger or smaller, on top of the system's scale; Auto follows the size of the monitor (Ctrl+Alt+= and Ctrl+Alt+- step it)
+    .auto = Auto
 display-interface = Interface
     .description = Which layout Sue uses: Automatic follows the device (touch layouts on tablets and phones)
     .auto = Automatic
@@ -369,6 +370,10 @@ sue_paint_keys-tool_text = Tool text
     .description = Text and Balloon Tools
 sue_paint_keys-tool_correct_line = Tool correct line
     .description = Correct Line Tool
+sue_paint_keys-tool_previous = Tool previous
+    .description = Previous Tool
+sue_paint_keys-tool_next = Tool next
+    .description = Next Tool
 sue_paint_keys-tool_previous_sub = Tool previous sub
     .description = Previous Sub Tool
 sue_paint_keys-tool_next_sub = Tool next sub
