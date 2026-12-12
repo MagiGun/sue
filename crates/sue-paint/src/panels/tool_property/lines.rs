@@ -6,7 +6,9 @@
 
 use egui::Ui;
 use sue_wm::Theme;
-use sue_wm::ui::{Tip, checkbox, dropdown, heading, segmented, slider, text_field, tooltip};
+use sue_wm::ui::{
+    Density, Tip, checkbox, dropdown, heading, segmented, slider, text_field, tooltip,
+};
 
 use crate::canvas::lines::LineChange;
 use crate::studio::SuePaint;
@@ -67,12 +69,18 @@ impl SuePaint {
             &Tip::new(&tr!("mode")).help(&tr!("lines-mode-hint")),
             theme,
         );
+        // As wide as the palette, its long name cut short in a narrow one
+        // rather than widening every row after it past the scroll area.
+        let (place, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), Density::of(ui).row()),
+            egui::Sense::hover(),
+        );
         let thicken = checkbox(
             "sue-paint-lines-thicken",
             &tr!("adjust-line-thickness-when-scaling"),
             self.line_thicken,
         )
-        .show(ui, theme);
+        .show_at(ui, place, theme);
         if thicken.clicked() {
             self.line_thicken = !self.line_thicken;
         }

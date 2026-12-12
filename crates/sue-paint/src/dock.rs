@@ -139,10 +139,10 @@ pub(crate) fn classic_layout() -> Dock {
                 // 1080 one, nearer the seven Clip Studio Paint lists; Tool
                 // Property its first rows, Opacity among them; Brush Size
                 // two rows of sizes; the color wheel the rest.
-                Group::one(Palette::SubTool, 0.26),
-                Group::one(Palette::ToolProperty, 0.3),
+                Group::one(Palette::SubTool, 0.285),
+                Group::one(Palette::ToolProperty, 0.27),
                 Group::one(Palette::BrushGrid, 0.165),
-                tabs(&COLOR_PALETTES, 0.275),
+                tabs(&COLOR_PALETTES, 0.28),
             ],
             // Wide enough for the six color tabs; the canvas starts where
             // it did before the styles.
@@ -448,6 +448,9 @@ impl DockPanel for Palette {
             Self::CommandBar | Self::Tools => sue_wm::ui::COMMAND_BAR_HEIGHT,
             Self::BrushSize => 120.0,
             Self::Color => 150.0,
+            // Its group tabs, five sub tools and the buttons under them:
+            // the others give up room before it.
+            Self::SubTool => 230.0,
             // Its blend mode, opacity and tools, and three layers: in a
             // crowded column the others give up room before its list.
             Self::Layer => 250.0,

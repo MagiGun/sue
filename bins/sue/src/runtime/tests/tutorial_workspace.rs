@@ -627,7 +627,7 @@ fn a01_the_default_workspace() {
 #[test]
 fn a02_the_tool_palette_widens_and_loses_and_gains_tools() {
     let mut walk = Walk::new("ws-a02");
-    let pen = walk.expect("Pen (P)");
+    walk.expect("Pen (P)");
     let column_x = |walk: &Walk| {
         let mut xs: Vec<i32> = walk
             .tools()
@@ -639,8 +639,10 @@ fn a02_the_tool_palette_widens_and_loses_and_gains_tools() {
         xs.len()
     };
     assert_eq!(column_x(&walk), 1, "one column at first");
-    // Its column's edge dragged to the right.
-    let edge = pos2(46.5, pen.center().y + 200.0);
+    // Its column's edge dragged to the right, beside Tool Property's
+    // body (clear of the lines between the next column's palettes).
+    let tool_property = walk.tab("tool_property").expect("Tool Property");
+    let edge = pos2(46.5, tool_property.bottom() + 60.0);
     walk.drag(edge, pos2(140.0, edge.y));
     assert!(column_x(&walk) > 1, "more columns: {:?}", walk.tools());
     // Delete Tool and Add Tool from Default, from its menu.
