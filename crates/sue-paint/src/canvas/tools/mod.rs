@@ -243,7 +243,7 @@ impl SuePaint {
                 Tool::Ruler => self.ruler_drag(from, to, &sub, cx),
                 Tool::Balloon => self.balloon_drag(from, to, &sub, cx),
                 Tool::CorrectLine => self.remove_dust(from, to, &sub, cx),
-                Tool::Operation => self.select_layers_in(from, to, &sub, cx),
+                Tool::Operation => self.select_layers_in(from, to, &sub, op, cx),
                 Tool::Zoom => self.zoom_area(from, to, &sub, viewport, size),
                 _ => {}
             },

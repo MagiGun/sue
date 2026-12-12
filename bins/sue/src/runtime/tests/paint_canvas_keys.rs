@@ -973,3 +973,238 @@ fn obtain_layer_color_on_an_empty_spot_picks_the_transparent_color() {
     );
     assert!(ink(&driver, layer) < before, "the transparent color erased");
 }
+
+// ----- Select layer, as a selection tool picks -------------------------------
+
+/// The names of the Layer palette's rows shown picked (the current layer
+/// and those picked with it), as assistive technology reads them, sorted.
+fn palette_picked(driver: &mut PaintDriver) -> Vec<String> {
+    let names: Vec<String> = layers(driver).into_iter().map(|info| info.name).collect();
+    driver.ctx.enable_accesskit();
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
+        time: Some(driver.ctx.input(|input| input.time) + 0.016),
+        ..egui::RawInput::default()
+    };
+    driver.now += Duration::from_millis(16);
+    let runtime = &mut driver.runtime;
+    let now = driver.now;
+    let output = driver
+        .ctx
+        .run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
+    let mut picked: Vec<String> = output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|update| update.nodes.iter())
+        .filter(|(_, node)| {
+            node.role() == egui::accesskit::Role::ListItem
+                && (node.toggled() == Some(egui::accesskit::Toggled::True)
+                    || node.is_selected() == Some(true))
+        })
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .filter(|label| names.contains(label))
+        .collect();
+    output.drop_without_applying_deltas();
+    driver.ctx.disable_accesskit();
+    picked.sort();
+    picked.dedup();
+    picked
+}
+
+/// The names of `ids`, sorted, to set beside [`palette_picked`].
+fn names_of(driver: &PaintDriver, ids: &[sue_core::EntityId]) -> Vec<String> {
+    let mut names: Vec<String> = layers(driver)
+        .into_iter()
+        .filter(|info| ids.contains(&info.id))
+        .map(|info| info.name)
+        .collect();
+    names.sort();
+    names
+}
+
+/// The current layer, found the way a person would: a new layer goes
+/// right above it. The new layer stays (and is current after).
+fn current_by_new_layer(driver: &mut PaintDriver) -> sue_core::EntityId {
+    let before: Vec<sue_core::EntityId> = layers(driver).into_iter().map(|info| info.id).collect();
+    driver.command("layer.new");
+    driver.settle(2);
+    let now = layers(driver);
+    let at = now
+        .iter()
+        .position(|info| !before.contains(&info.id))
+        .expect("a new layer");
+    now[at - 1].id
+}
+
+/// A click at `at` (on screen) with `held`.
+fn click_held(driver: &mut PaintDriver, at: Pos2, held: Modifiers) {
+    drag_held(driver, at, at, PointerButton::Primary, held);
+}
+
+/// Three new layers, bottom to top, each with a short line at `xs` from
+/// the canvas middle (on screen); then the Object tool's Select layer
+/// in hand.
+fn lines_at(driver: &mut PaintDriver, xs: [f32; 3]) -> [sue_core::EntityId; 3] {
+    let middle = canvas_middle(driver);
+    tap(driver, Key::P);
+    let made = xs.map(|x| {
+        driver.command("layer.new");
+        driver.settle(2);
+        stroke(
+            driver,
+            middle + vec2(x - 20.0, 0.0),
+            middle + vec2(x + 20.0, 0.0),
+        );
+        top(driver)
+    });
+    tap(driver, Key::O);
+    driver.settle(2);
+    driver.click_text("Select layer");
+    made
+}
+
+#[test]
+fn select_layer_clicks_add_with_shift_and_take_away_with_alt() {
+    let mut driver = PaintDriver::new("paint-keys-select-layer-click");
+    let middle = canvas_middle(&driver);
+    let xs = [-80.0, 0.0, 80.0];
+    let [a, b, c] = lines_at(&mut driver, xs);
+    let on = |index: usize| middle + vec2(xs[index], 0.0);
+    let empty = middle + vec2(0.0, -120.0);
+    click_held(&mut driver, on(0), Modifiers::NONE);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[a]));
+    click_held(&mut driver, on(2), Modifiers::SHIFT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[a, c]));
+    click_held(&mut driver, on(1), Modifiers::SHIFT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[a, b, c]));
+    // Alt takes the current one away: the topmost left takes over.
+    click_held(&mut driver, on(0), Modifiers::ALT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[b, c]));
+    // Alt or a plain click on nothing changes nothing.
+    click_held(&mut driver, empty, Modifiers::ALT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[b, c]));
+    click_held(&mut driver, empty, Modifiers::NONE);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[b, c]));
+    // A plain click replaces.
+    click_held(&mut driver, on(1), Modifiers::NONE);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[b]));
+    // Taking the last one away keeps it: something is always current.
+    click_held(&mut driver, on(1), Modifiers::ALT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[b]));
+    // Ctrl+Shift+click from another tool picks plainly, Shift or not.
+    tap(&mut driver, Key::P);
+    driver.settle(2);
+    click_held(&mut driver, on(2), Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[c]));
+    assert_eq!(current_by_new_layer(&mut driver), c);
+}
+
+#[test]
+fn select_layer_boxes_add_with_shift_and_take_away_with_alt() {
+    let mut driver = PaintDriver::new("paint-keys-select-layer-box");
+    let middle = canvas_middle(&driver);
+    let [a, b, c] = lines_at(&mut driver, [-80.0, 0.0, 80.0]);
+    let around = |driver: &mut PaintDriver, from: f32, to: f32, held: Modifiers| {
+        drag_held(
+            driver,
+            middle + vec2(from, -30.0),
+            middle + vec2(to, 30.0),
+            PointerButton::Primary,
+            held,
+        );
+    };
+    around(&mut driver, -110.0, 30.0, Modifiers::NONE);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[a, b]));
+    around(&mut driver, 50.0, 110.0, Modifiers::SHIFT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[a, b, c]));
+    // Shift and Alt keeps only the picked layers in the box.
+    around(&mut driver, -30.0, 110.0, Modifiers::SHIFT | Modifiers::ALT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[b, c]));
+    around(&mut driver, -110.0, 110.0, Modifiers::SHIFT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[a, b, c]));
+    around(&mut driver, -110.0, 30.0, Modifiers::ALT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[c]));
+    // The last one stays when the box takes it away too.
+    around(&mut driver, -110.0, 110.0, Modifiers::ALT);
+    assert_eq!(palette_picked(&mut driver), names_of(&driver, &[c]));
+    assert_eq!(current_by_new_layer(&mut driver), c);
+}
+
+#[test]
+fn select_layer_passes_over_paint_that_does_not_show() {
+    let mut driver = PaintDriver::new("paint-keys-select-layer-shown");
+    let middle = canvas_middle(&driver);
+    // Two layers painted on the same spot: a click picks the upper one.
+    let [_, low, high] = lines_at(&mut driver, [-80.0, 0.0, 0.0]);
+    let pick = |driver: &mut PaintDriver| {
+        click_held(driver, middle, Modifiers::NONE);
+        palette_picked(driver)
+    };
+    let apply = |driver: &mut PaintDriver, mut edit: sue_paint::doc::Edit| {
+        sue_core::ReversibleTransaction::apply(&mut edit, &mut driver.runtime.engine.world.arena)
+            .unwrap();
+        driver.settle(2);
+    };
+    assert_eq!(pick(&mut driver), names_of(&driver, &[high]));
+    // In a hidden folder, and in a folder inside a hidden one.
+    let picture = picture(&driver);
+    let (edit, inner) = sue_paint::doc::new_folder(
+        &driver.runtime.engine.world.arena,
+        picture,
+        Some(high),
+        true,
+    );
+    apply(&mut driver, edit);
+    let (edit, outer) = sue_paint::doc::new_folder(
+        &driver.runtime.engine.world.arena,
+        picture,
+        Some(inner),
+        true,
+    );
+    apply(&mut driver, edit);
+    assert_eq!(
+        sue_paint::doc::folders_around(&driver.runtime.engine.world.arena, high),
+        vec![inner, outer]
+    );
+    assert_eq!(pick(&mut driver), names_of(&driver, &[high]));
+    apply(
+        &mut driver,
+        sue_paint::doc::set(inner, sue_model::picture::VISIBLE, false),
+    );
+    assert_eq!(pick(&mut driver), names_of(&driver, &[low]));
+    apply(
+        &mut driver,
+        sue_paint::doc::set(inner, sue_model::picture::VISIBLE, true),
+    );
+    apply(
+        &mut driver,
+        sue_paint::doc::set(outer, sue_model::picture::VISIBLE, false),
+    );
+    assert_eq!(pick(&mut driver), names_of(&driver, &[low]));
+    apply(
+        &mut driver,
+        sue_paint::doc::set(outer, sue_model::picture::VISIBLE, true),
+    );
+    assert_eq!(pick(&mut driver), names_of(&driver, &[high]));
+    // At no opacity.
+    apply(
+        &mut driver,
+        sue_paint::doc::set(high, sue_model::picture::OPACITY, 0.0),
+    );
+    assert_eq!(pick(&mut driver), names_of(&driver, &[low]));
+    apply(
+        &mut driver,
+        sue_paint::doc::set(high, sue_model::picture::OPACITY, 1.0),
+    );
+    // Hidden by its mask while the mask is on.
+    let (edit, _) =
+        sue_paint::doc::new_mask(&driver.runtime.engine.world.arena, high, |_, _| 0.0).unwrap();
+    apply(&mut driver, edit);
+    assert_eq!(pick(&mut driver), names_of(&driver, &[low]));
+    apply(
+        &mut driver,
+        sue_paint::doc::set(high, sue_paint::doc::MASK_ON, false),
+    );
+    assert_eq!(pick(&mut driver), names_of(&driver, &[high]));
+}

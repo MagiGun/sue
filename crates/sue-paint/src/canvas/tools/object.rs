@@ -3,7 +3,7 @@
 //! hands frame border and effect line layers, 3D layers and the camera
 //! frame to their own handles, as its Selectable object says. Select layer
 //! picks the layer painted where it is clicked, or every layer painted in
-//! the box it drags out. Light table drags the light table's layers (a
+//! the box it drags out (Shift adds, Alt takes away). Light table drags the light table's layers (a
 //! click can put them back), and Edit timeline steps through the frames
 //! by a click or a drag, as their Tool Property says.
 
@@ -13,6 +13,7 @@ use sue_wm::{AppletContext, ArenaEdit};
 
 use super::Press;
 use crate::doc;
+use crate::select::Op;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{
     OPERATION_EDIT_TIMELINE, OPERATION_LIGHT_TABLE, PICKS_3D, PICKS_CAMERA, PICKS_COMIC,
@@ -48,10 +49,18 @@ impl SuePaint {
         let (zoom, frame) = (doc.view.zoom, doc.frame);
         match sub.mode {
             1 => {
+                // Shift adds and Alt takes away, as on a selection; a
+                // plain press always replaces, whatever the selection's
+                // own mode is.
+                let op = if modifiers.shift || modifiers.alt {
+                    press.op
+                } else {
+                    Op::Replace
+                };
                 self.gesture = Some(Gesture::Shape {
                     tool: Tool::Operation,
                     sub: Box::new(sub.clone()),
-                    op: press.op,
+                    op,
                     from: p,
                     to: p,
                 });
@@ -238,28 +247,30 @@ impl SuePaint {
     }
 
     /// Select layer's click or box let go, from `from` to `to` (picture
-    /// pixels): a click picks the layer painted there; a box picks every
-    /// layer painted in it, the topmost the current one.
+    /// pixels): a click hits the topmost layer painted there, a box every
+    /// layer painted in it. `op` combines them with the layers picked as a
+    /// selection combines areas: plain replaces (the topmost hit the
+    /// current layer), Shift adds, Alt takes away, Shift and Alt keeps
+    /// only the picked ones hit.
     pub(super) fn select_layers_in(
         &mut self,
         from: Pos2,
         to: Pos2,
         sub: &SubTool,
+        op: Op,
         cx: &mut AppletContext<'_>,
     ) {
+        let arena = &cx.world.arena;
         let zoom = self.doc().map_or(1.0, |doc| doc.view.zoom);
-        if from.distance(to) * zoom <= CLICK {
-            self.pick_layer_at(&cx.world.arena, from, sub.exclude);
-            return;
-        }
-        let corner = |p: Pos2| [p.x.floor() as i64, p.y.floor() as i64];
-        let hits = self.layers_painted_in(&cx.world.arena, [corner(from), corner(to)], sub.exclude);
-        if let Some((first, rest)) = hits.split_first()
-            && let Some(doc) = self.doc_mut()
-        {
-            doc.layer = Some(*first);
-            doc.picked = rest.to_vec();
-        }
+        let hits: Vec<EntityId> = if from.distance(to) * zoom <= CLICK {
+            self.layer_painted_at(arena, from, sub.exclude)
+                .into_iter()
+                .collect()
+        } else {
+            let corner = |p: Pos2| [p.x.floor() as i64, p.y.floor() as i64];
+            self.layers_painted_in(arena, [corner(from), corner(to)], sub.exclude)
+        };
+        self.pick_layers(arena, &hits, op);
     }
 
     /// The light table's layers let go. A press that moved nothing is a
