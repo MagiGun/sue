@@ -410,6 +410,14 @@ impl Runtime {
             }
             let mut io = shell_io!(self, textures);
             self.shell.boot(&mut io);
+            // The canvas's GPU program, made beside the interface from the
+            // launch on (seconds through Direct3D 12's compiler), so it is
+            // ready when the first picture opens.
+            if self.interactive
+                && self.engine.world.rice.get_str(sue_paint::GPU_COMPOSITING) != Some("off")
+            {
+                sue_paint::warm_gpu(textures);
+            }
             if self.interactive
                 && self
                     .engine

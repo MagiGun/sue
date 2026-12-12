@@ -83,6 +83,38 @@ pub fn gpu_wins(cpu: Duration, gpu: Duration) -> bool {
     gpu.as_secs_f64() * MARGIN <= cpu.as_secs_f64() && !gpu.is_zero()
 }
 
+/// How many times auto measures a discrete GPU again after it lost (a
+/// card busy at launch, with a game or a render, would otherwise leave
+/// the canvas on the processor for the whole session).
+pub const RETRIES: u32 = 3;
+
+/// How long after the last measurement a discrete GPU that lost is
+/// measured again when a picture opens.
+pub const RETRY_ON_OPEN: Duration = Duration::from_secs(20);
+
+/// How long after the last measurement a discrete GPU that lost is
+/// measured again anyway.
+pub const RETRY_AFTER: Duration = Duration::from_secs(180);
+
+/// Whether auto measures the GPU again now: the last measurement found it
+/// slower than the margin asks (`won` false), it is a discrete card (an
+/// integrated GPU or a software one that loses is not busy, it is that
+/// slow), it was measured again fewer than [`RETRIES`] times (`retries`),
+/// and a picture just opened at least [`RETRY_ON_OPEN`] after the last
+/// measurement (`since`), or [`RETRY_AFTER`] passed.
+#[must_use]
+pub fn measure_again(
+    won: bool,
+    discrete: bool,
+    retries: u32,
+    since: Duration,
+    opened: bool,
+) -> bool {
+    !won && discrete
+        && retries < RETRIES
+        && (since >= RETRY_AFTER || (opened && since >= RETRY_ON_OPEN))
+}
+
 /// Measures compositing on `gpu` against the processor (see the module).
 /// It makes, uses and gives back a canvas and pages of its own on `gpu`.
 ///
@@ -351,6 +383,25 @@ mod tests {
         };
         assert!(measured.gpu_wins());
         assert!((measured.speedup() - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_discrete_gpu_that_lost_is_measured_again_a_few_times() {
+        let s = Duration::from_secs;
+        // Lost on a discrete card: again when a picture opens a while
+        // later, or after some minutes.
+        assert!(measure_again(false, true, 0, s(25), true));
+        assert!(!measure_again(false, true, 0, s(25), false));
+        assert!(measure_again(false, true, 0, s(200), false));
+        // Not right after the last try, even when a picture opens.
+        assert!(!measure_again(false, true, 0, s(5), true));
+        // A few times only.
+        assert!(measure_again(false, true, RETRIES - 1, s(200), true));
+        assert!(!measure_again(false, true, RETRIES, s(10_000), true));
+        // A GPU that won stays; an integrated or software one that lost
+        // is that slow, not busy.
+        assert!(!measure_again(true, true, 0, s(10_000), true));
+        assert!(!measure_again(false, false, 0, s(10_000), true));
     }
 
     #[test]

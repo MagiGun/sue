@@ -70,6 +70,13 @@ pub trait TextureUpload {
         None
     }
 
+    /// The kind of GPU [`Self::canvas_gpu`] is on, as [`crate::device_kind`]
+    /// names it (`discrete`, `integrated`, `software` and so on); `None`
+    /// without a GPU.
+    fn canvas_gpu_kind(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Canvas `canvas` of [`Self::canvas_gpu`] as a texture egui draws,
     /// its smaller levels drawn again where `changed` says (everywhere
     /// with `None`). `nearest` keeps pixels crisp when magnified.
@@ -560,6 +567,11 @@ pub struct EguiPainter {
     managed: HashMap<egui::TextureId, (Arc<egui::ColorImage>, egui::TextureOptions)>,
     /// How many bytes of pages one picture may keep on it.
     budget: u64,
+    /// The kind of GPU it draws on (`discrete`, `integrated` and so on).
+    kind: &'static str,
+    /// The composite programs its GPU canvases share (the screen's and
+    /// the measurement's).
+    programs: crate::gpu_canvas::Programs,
 }
 
 impl std::fmt::Debug for EguiPainter {
@@ -592,6 +604,8 @@ impl EguiPainter {
             canvas_images: HashMap::new(),
             suits: canvas_suits(&gpu.adapter.get_info()),
             budget: canvas_budget(&gpu.adapter.get_info()),
+            kind: crate::device_kind(gpu.adapter.get_info().device_type),
+            programs: crate::gpu_canvas::Programs::new(&gpu.device),
             lost: {
                 let lost = Arc::new(AtomicBool::new(false));
                 let flag = Arc::clone(&lost);
@@ -877,6 +891,7 @@ impl TextureUpload for EguiPainter {
                 &self.queue,
                 self.mips.view_formats(),
                 Arc::clone(&self.lost),
+                self.programs.clone(),
             );
             canvas.set_budget(budget);
             canvas
@@ -889,9 +904,19 @@ impl TextureUpload for EguiPainter {
     }
 
     fn canvas_gpu_probe(&self) -> Option<Box<dyn CanvasGpu + Send>> {
-        let mut canvas = GpuCanvas::on(&self.device, &self.queue, &[], Arc::clone(&self.lost));
+        let mut canvas = GpuCanvas::on(
+            &self.device,
+            &self.queue,
+            &[],
+            Arc::clone(&self.lost),
+            self.programs.clone(),
+        );
         canvas.set_budget(self.budget);
         Some(Box::new(canvas))
+    }
+
+    fn canvas_gpu_kind(&self) -> Option<&'static str> {
+        Some(self.kind)
     }
 
     fn canvas_texture(

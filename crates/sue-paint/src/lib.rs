@@ -104,6 +104,20 @@ use sue_wm::{AppletContext, ArenaEdit};
 /// `on` or `off`).
 pub const GPU_COMPOSITING: &str = "display.gpu_compositing";
 
+/// Starts making the canvas's GPU program beside the interface, where
+/// compositing on the GPU may suit the device: the shell calls it once
+/// at launch, so the program (seconds through Direct3D 12's compiler) is
+/// ready when the first picture opens, for the measurement and the
+/// canvas alike (they share it).
+pub fn warm_gpu(textures: &mut dyn sue_platform::TextureUpload) {
+    if textures.canvas_gpu_suits() != Some(true) {
+        return;
+    }
+    if let Some(gpu) = textures.canvas_gpu() {
+        let _ = composite::gpu::program_ready(gpu);
+    }
+}
+
 /// What Sue Paint's canvas is composited on now and why, in a few words
 /// (Settings, Display, graphics card).
 #[must_use]

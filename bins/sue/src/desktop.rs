@@ -137,7 +137,7 @@ pub fn run() -> Result<(), String> {
 /// `display.gpu_preference` from the live rice file. The GPU is chosen before
 /// the engine boots, so this reads the file itself; a missing file or key
 /// means `auto`.
-fn gpu_preference() -> GpuPreference {
+pub(crate) fn gpu_preference() -> GpuPreference {
     PlatformPaths::detect()
         .ok()
         .and_then(|paths| sue_platform::fs::read_to_string(paths.rice_dir().join(RICE_FILE)).ok())

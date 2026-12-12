@@ -16,6 +16,8 @@ pub mod gpu;
 #[cfg(test)]
 mod gpu_bake_tests;
 #[cfg(test)]
+mod gpu_camera_tests;
+#[cfg(test)]
 mod gpu_filter_tests;
 pub mod gpu_probe;
 #[cfg(test)]

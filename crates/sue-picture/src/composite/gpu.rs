@@ -11,9 +11,14 @@
 //! writes the words `gpu.wgsl` reads: one record a layer that can show
 //! there, bottom first, as [`rows::picks`](super::rows) keeps them.
 //!
-//! A layer the program does not draw itself (gradient and material
-//! layers, layers seen through a camera, tone and the effects that look
-//! at neighbors, float pixels, a stroke only the CPU shows) is baked:
+//! A layer seen through an animation camera keeps its own pages; the
+//! program reads them through the camera (the pages a tile can see go
+//! into its words), so a camera that moves costs words, not pages.
+//!
+//! A layer the program does not draw itself (material layers, a layer
+//! seen through a camera while a stroke is painted on it, tone and the
+//! effects that look at neighbors, float pixels, a stroke only the CPU
+//! shows) is baked:
 //! what it lays before its opacity, clipping and blending is made on the
 //! CPU into pages of the canvas's own squares, again only for the squares
 //! whose rasters or stroke changed, and the program blends those like any
@@ -70,8 +75,14 @@ const EFFECT: u32 = 16;
 const LIVE: u32 = 32;
 const ERASE: u32 = 64;
 const PIXELS: u32 = 128;
+const WARP: u32 = 256;
 
 const NO_PAGE: u32 = 0xffff;
+
+/// A raster seen through a camera with more pages than this is baked: the
+/// pages a tile may read through the camera go into its words, and a
+/// zoomed out camera may read all of them.
+const MOST_WARPED_PAGES: u64 = 4096;
 
 /// Why the GPU did not draw.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,7 +466,9 @@ fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
         }
         _ => None,
     }
-    .or_else(|| layer.warp.map(|_| "layers seen through a camera"))
+    .or_else(|| {
+        (layer.warp.is_some() && !warp_drawn(layer)).then_some("layers seen through a camera")
+    })
     .or_else(|| {
         layer
             .live
@@ -485,6 +498,130 @@ fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
             .then_some("layers this far off the picture")
     })
 }
+
+/// [`bake_reason`] of a layer at the top of the picture, for the tests.
+#[cfg(test)]
+pub(super) fn bake_reason_of(layer: &Layer<'_>) -> Option<&'static str> {
+    bake_reason(layer, 0)
+}
+
+/// Whether the program draws `layer`, seen through a camera, itself: its
+/// pixels read through the camera as `Layer::sample` reads them
+/// (bilinear, premultiplied) and its mask as `Layer::seen` does (the
+/// nearest pixel). Not while a stroke is painted on it (`Layer::sample`
+/// reads the stroke too), for a camera that is not a number, or a raster
+/// with more than [`MOST_WARPED_PAGES`] pages.
+fn warp_drawn(layer: &Layer<'_>) -> bool {
+    let pages = |raster: &RasterTile2D| {
+        u64::from(raster.width().div_ceil(PAGE)) * u64::from(raster.height().div_ceil(PAGE))
+    };
+    let small = |raster: &RasterTile2D| pages(raster) <= MOST_WARPED_PAGES;
+    layer.live.is_none()
+        && layer
+            .warp
+            .is_some_and(|m| m.iter().all(|value| value.is_finite()))
+        && match &layer.source {
+            Source::Raster { raster, .. } => small(raster),
+            _ => true,
+        }
+        && layer.mask.is_none_or(small)
+}
+
+/// The camera the program reads `layer` through: its warp, when it
+/// changes what shows (its pixels, or its mask).
+fn warp_used(layer: &Layer<'_>) -> Option<[f32; 6]> {
+    layer
+        .warp
+        .filter(|_| matches!(layer.source, Source::Raster { .. }) || layer.mask.is_some())
+}
+
+/// The words reading `paged`, placed at `offset`, through the camera `m`
+/// over the canvas tile at `tile` (see `table_page` in `gpu.wgsl`): a
+/// head `[origin x, origin y, columns | rows << 16, table words]`, the
+/// origin the canvas pixel of the top left of the first page, then the
+/// pages of every page square the tile can see, row by row, eight to a
+/// word; with the stamps of those pages summed up. `shift` is what the
+/// sampling takes off the point the camera sees (half a pixel for
+/// bilinear). `None` when none of those pages holds anything.
+fn warped_words(
+    paged: &Paged,
+    offset: [i64; 2],
+    m: [f32; 6],
+    tile: [i64; 2],
+    shift: f32,
+) -> Option<(Vec<[u32; 4]>, u64)> {
+    let size = i64::from(PAGE);
+    let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for (dx, dy) in [(0.5, 0.5), (255.5, 0.5), (0.5, 255.5), (255.5, 255.5)] {
+        let (px, py) = (tile[0] as f32 + dx, tile[1] as f32 + dy);
+        let seen = [
+            m[0] * px + m[1] * py + m[4] - shift,
+            m[2] * px + m[3] * py + m[5] - shift,
+        ];
+        for axis in 0..2 {
+            low[axis] = low[axis].min(seen[axis]);
+            high[axis] = high[axis].max(seen[axis]);
+        }
+    }
+    let down = i64::from(paged.size[1].div_ceil(PAGE));
+    let ends = [i64::from(paged.across), down];
+    let mut first = [0_i64; 2];
+    let mut last = [0_i64; 2];
+    for axis in 0..2 {
+        // A pixel of margin for rounding, and the next pixel bilinear
+        // reads.
+        let from = (low[axis].floor() as i64).saturating_sub(1 + offset[axis]);
+        let to = (high[axis].floor() as i64)
+            .saturating_add(2)
+            .saturating_sub(offset[axis]);
+        first[axis] = from.div_euclid(size).max(0);
+        last[axis] = to.div_euclid(size).min(ends[axis] - 1);
+        if first[axis] > last[axis] {
+            return None;
+        }
+    }
+    let (columns, rows) = (last[0] - first[0] + 1, last[1] - first[1] + 1);
+    let mut pages = Vec::with_capacity((columns * rows) as usize);
+    let mut stamps = 0_u64;
+    let mut any = false;
+    for y in first[1]..=last[1] {
+        for x in first[0]..=last[0] {
+            let (page, stamp) = paged.page(x, y);
+            any |= page != NO_PAGE;
+            stamps = stamps.wrapping_mul(31).wrapping_add(stamp);
+            pages.push(page);
+        }
+    }
+    if !any {
+        return None;
+    }
+    let origin = [offset[0] + first[0] * size, offset[1] + first[1] * size];
+    let table = pages.len().div_ceil(8);
+    let mut words = Vec::with_capacity(table + 1);
+    words.push([
+        origin[0] as i32 as u32,
+        origin[1] as i32 as u32,
+        columns as u32 | ((rows as u32) << 16),
+        table as u32,
+    ]);
+    for eight in pages.chunks(8) {
+        let mut word = [NO_PAGE | (NO_PAGE << 16); 4];
+        for (n, page) in eight.iter().enumerate() {
+            let half = &mut word[n / 2];
+            if n % 2 == 0 {
+                *half = (*half & 0xffff_0000) | page;
+            } else {
+                *half = (*half & 0xffff) | (page << 16);
+            }
+        }
+        words.push(word);
+    }
+    Some((words, stamps))
+}
+
+/// The table words of a warped raster that reads nothing (see
+/// [`warped_words`]): no page squares.
+const WARPED_NOTHING: [u32; 4] = [0, 0, 0, 0];
 
 /// Whether `layer`, member `index` of a list `depth` folders deep, is
 /// baked: by [`bake_reason`], or as the run of the lowest layers made one
@@ -601,14 +738,19 @@ fn content_pages(known: &mut Content, raster: &RasterTile2D) -> u64 {
         };
     }
     let same = TILE_SIZE == PAGE && revisions.len() == count;
-    for (index, (seen, any)) in known.revisions.iter_mut().zip(&mut known.any).enumerate() {
-        let now = revisions.get(index).copied().filter(|_| same);
-        if now.is_some_and(|now| now == *seen) {
-            continue;
-        }
-        let (tx, ty) = (index as u32 % across, index as u32 / across);
-        *any = square_has_pixels(raster, tx, ty);
-        *seen = now.unwrap_or(u64::MAX);
+    let now = |index: usize| revisions.get(index).copied().filter(|_| same);
+    let changed: Vec<usize> = (0..count)
+        .filter(|index| now(*index).is_none_or(|now| now != known.revisions[*index]))
+        .collect();
+    // A picture opened looks at every square, gigabytes for a hundred
+    // layers: on every core.
+    let found = super::tiles::each_index(changed.len(), |n| {
+        let index = changed[n];
+        square_has_pixels(raster, index as u32 % across, index as u32 / across)
+    });
+    for (index, any) in changed.into_iter().zip(found) {
+        known.any[index] = any;
+        known.revisions[index] = now(index).unwrap_or(u64::MAX);
     }
     known.any.iter().filter(|any| **any).count() as u64
 }
@@ -1808,6 +1950,55 @@ impl GpuCompositor {
             let (tx, ty) = (index as u32 % across, index as u32 / across);
             *stamp += 1;
             paged.stamps[index] = *stamp;
+            // A whole square of 8-bit pixels goes up straight from the
+            // raster, without a copy of its own; whether it holds anything
+            // is known from the look at the picture's size this frame.
+            let whole = (tx + 1) * PAGE <= size[0] && (ty + 1) * PAGE <= size[1];
+            let plain = matches!(
+                (raster.format(), kind),
+                (PixelFormat::Rgba8, PageKind::Color) | (PixelFormat::Gray8, PageKind::Gray)
+            );
+            if whole
+                && plain
+                && let Some(bytes) = raster.bytes()
+            {
+                let known = match slot {
+                    Slot::Pixels(id) => self
+                        .content
+                        .get(&id)
+                        .filter(|found| found.any.len() == count && same)
+                        .map(|found| found.any[index]),
+                    _ => None,
+                };
+                let per = kind.bytes() as usize;
+                let stride = size[0] as usize * per;
+                let start = (ty * PAGE) as usize * stride + (tx * PAGE) as usize * per;
+                let any = known.unwrap_or_else(|| {
+                    (0..PAGE as usize).any(|y| {
+                        let row =
+                            &bytes[start + y * stride..start + y * stride + PAGE as usize * per];
+                        match kind {
+                            PageKind::Color => row.as_chunks::<4>().0.iter().any(|p| p[3] != 0),
+                            _ => row.iter().any(|value| *value != 0),
+                        }
+                    })
+                });
+                if any {
+                    let page = match paged.pages[index] {
+                        Some(page) => page,
+                        None => {
+                            let page = gpu.alloc_page(kind)?;
+                            paged.pages[index] = Some(page);
+                            page
+                        }
+                    };
+                    self.sent += 1;
+                    gpu.write_page(kind, page, [0, 0], [PAGE, PAGE], &bytes[start..], stride);
+                } else if let Some(page) = paged.pages[index].take() {
+                    gpu.free_page(kind, page);
+                }
+                continue;
+            }
             match page_bytes(raster, kind, tx, ty) {
                 Some(bytes) => {
                     let page = match paged.pages[index] {
@@ -1932,6 +2123,24 @@ impl GpuCompositor {
         Some(word)
     }
 
+    /// The words of `raster` in `slot`, placed at `offset`, seen through
+    /// the camera `m` over the canvas tile at `tile` (see
+    /// [`warped_words`]). The stamps of the pages they read go into
+    /// `stamps`.
+    fn warped(
+        &self,
+        slot: Slot,
+        offset: [i64; 2],
+        m: [f32; 6],
+        tile: [i64; 2],
+        shift: f32,
+        stamps: &Cell<u64>,
+    ) -> Option<Vec<[u32; 4]>> {
+        let (words, stamp) = warped_words(self.slots.get(&slot)?, offset, m, tile, shift)?;
+        stamps.set(stamps.get().wrapping_mul(31).wrapping_add(stamp));
+        Some(words)
+    }
+
     /// The word of a mask that reads nothing anywhere: no pages.
     const NOTHING: [u32; 4] = [0, 0, NO_PAGE | (NO_PAGE << 16), NO_PAGE | (NO_PAGE << 16)];
 
@@ -1993,6 +2202,16 @@ impl GpuCompositor {
             let mut inner = Vec::new();
             let mut flags = 0;
             let source: Option<(u32, Vec<[u32; 4]>)> = match &layer.source {
+                Source::Raster { raster, offset } if warp_used(layer).is_some() => {
+                    // Seen through a camera (never with a stroke on it:
+                    // that is baked).
+                    let slot = layer
+                        .id
+                        .map_or_else(|| Slot::Content(content(raster)), Slot::Pixels);
+                    warp_used(layer)
+                        .and_then(|m| self.warped(slot, *offset, m, tile, 0.5, stamps))
+                        .map(|words| (RASTER, words))
+                }
                 Source::Raster { raster, offset } => {
                     let slot = layer
                         .id
@@ -2167,21 +2386,36 @@ impl GpuCompositor {
         if !effects.is_plain() {
             flags |= EFFECT;
         }
+        let warp = warp_used(layer);
+        if warp.is_some() {
+            flags |= WARP;
+        }
         out.push([
             kind | (mode_code(style.blend) << 8) | (flags << 16),
             effects.laid_opacity(style.opacity).to_bits(),
             layer.outer.len() as u32,
             0,
         ]);
+        if let Some(m) = warp {
+            out.push(floats([m[0], m[1], m[2], m[3]]));
+            out.push(floats([m[4], m[5], 0.0, 0.0]));
+        }
         out.extend_from_slice(words);
         if let Some(mask) = layer.mask {
             let slot = layer
                 .id
                 .map_or_else(|| Slot::Content(content(mask)), Slot::Mask);
-            out.push(
-                self.word(slot, layer.mask_offset, tile, stamps)
-                    .unwrap_or(Self::NOTHING),
-            );
+            match warp {
+                // Through the camera, to the nearest pixel.
+                Some(m) => out.extend(
+                    self.warped(slot, layer.mask_offset, m, tile, 0.0, stamps)
+                        .unwrap_or_else(|| vec![WARPED_NOTHING]),
+                ),
+                None => out.push(
+                    self.word(slot, layer.mask_offset, tile, stamps)
+                        .unwrap_or(Self::NOTHING),
+                ),
+            }
         }
         for (mask, at) in &layer.outer {
             out.push(

@@ -2291,9 +2291,9 @@ painted shows as `LiveView::over` shows it: its coverage tiles go up as
 coverage pages and the shader lays the ink as `paint_row` does (paint
 or erase); brushes that mix color send their laid RGBA tiles. A layer
 the shader does not draw itself (material and pattern layers, tone and
-the effects that look at neighbors, float pixels, camera folders and
-layers seen through a camera, folders nested deeper than the shader's
-stack) is baked: `rows::unblended`, what it lays before its opacity,
+the effects that look at neighbors, float pixels, camera folders, a
+layer seen through a camera while a stroke is painted on it, folders
+nested deeper than the shader's stack) is baked: `rows::unblended`, what it lays before its opacity,
 clipping and blending, is made on the CPU into pages of the canvas's
 own squares and blended in the shader like any layer, again only in the
 squares whose rasters, masks or stroke changed (with the reach of
@@ -2306,8 +2306,22 @@ that alone passes the budget stays on the CPU. Pages of layers not
 shown are kept while they fit, the longest unused freed first. Pages
 live in texture arrays that never move: chunk 0 grows in size, each
 next chunk holds twice the layers and is made when needed, so the GPU
-never copies all pages at once. The program is made on a thread of
-its own (`program_ready`), the CPU showing the picture meanwhile, and a
+never copies all pages at once. A raster layer seen through an
+animation camera (`Layer::warp`) keeps its own pages: the tile's words
+carry the camera's matrix and a table of the pages the tile can see,
+and the shader reads them bilinear and premultiplied as `Layer::sample`
+does, the mask at the nearest pixel as `Layer::seen` does, both taking
+the nearest pixel 1/1024 past the point seen (`NEAREST_NUDGE`, so round
+camera scales do not leave whole rows to rounding). A moving camera
+then sends words only (`gpu_camera_tests`; 20 layers of 4000 by 3000 on
+the RTX 5070 under Vulkan went from 1.5 s a frame to under 12 ms).
+Pages go up from mapped staging buffers of 32 MiB, sent as each fills,
+whole 8-bit pages straight from the raster, and a picture's squares
+are looked at on every core. The program is made once per device and
+shared by every canvas on it (`gpu_canvas::Programs`), on a thread of
+its own (`program_ready`), the CPU showing the picture meanwhile; the
+shell starts it at launch (`sue_paint::warm_gpu`), as Direct3D 12's
+compiler takes about three seconds for it (Vulkan a few to 400 ms). A
 picture moves to the GPU only between strokes and drags.
 Sue Paint chooses per picture and per frame (`canvas::gpu`): with
 `display.gpu_compositing` allowing it, no color proof and no timelapse
@@ -2327,7 +2341,11 @@ compositors' real code, the GPU's timed until it is done, the best of
 four rounds each. The GPU is used when it is at least
 `gpu_probe::MARGIN` (2) times as fast; the CPU shows the picture until
 the answer comes (a quarter to two and a half seconds, most of it
-making the program). Measured here: an RTX 5070 7 to 11 times as fast
+making the program). A discrete GPU that lost is measured again, at
+most `gpu_probe::RETRIES` (3) times, when a picture opens 20 s or more
+after the last try or after 3 minutes (`gpu_probe::measure_again`), so
+a card busy at launch gets the canvas once it is free; an integrated or
+software one that lost is that slow and is not. Measured here: an RTX 5070 7 to 11 times as fast
 as 8 processor threads, the two-unit Radeon of a Ryzen 7000 1.1 to 1.2
 times. Settings, Display, Graphics card says what the canvas is
 composited on and why. A GPU error sends that picture back to the CPU and says so
@@ -2339,10 +2357,16 @@ it keeps of them (the font atlas, icons), every window's surface is
 made anew, pictures go up again as they are asked for, and a
 `GpuCompositor` given a canvas on another device
 (`CanvasGpu::device`) sends all its pages again by itself. While no
-GPU opens nothing is drawn and it is tried again each second. Phones,
-tablets and the browser do not make a new device yet. `SUE_SNAPSHOT_ONLY=gpu` shoots the
-README pictures both ways and compares them; `frame_costs` has the GPU
-columns.
+GPU opens nothing is drawn and it is tried again each second. Phones
+and tablets open it the same way; the browser, which may not wait,
+opens it on the page's time and takes it up at the next frame (not
+yet tried on a device). `SUE_SNAPSHOT_ONLY=gpu` shoots the README
+pictures both ways and compares them, on the GPU the window would take
+(`GpuContext::headless_as_window`: `display.gpu_preference` or
+`SUE_GPU`, with `WGPU_BACKEND`), and `gpu-report.txt` names the
+adapter, the time to make the program, auto's measurement and answer,
+and each picture's first composite; `frame_costs` has the GPU columns
+and the `first` and `camera` cases.
 
 **Dropping rows in the Layer palette (0.0.82).** A dragged row lands by
 where in the row under the pointer it is let go (`anim::DropPlace`,

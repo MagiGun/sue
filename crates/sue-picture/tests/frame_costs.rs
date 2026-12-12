@@ -9,7 +9,8 @@
 //! ```
 //!
 //! `SUE_FRAMES_CASES` keeps the cases whose name holds the text
-//! (`stroke`, `layer`, `view`, `3d`, `filter`, `transform`),
+//! (`first`, `stroke`, `layer`, `view`, `camera`, `3d`, `filter`,
+//! `transform`),
 //! `SUE_FRAMES_LAYERS` the layer counts (`1,20,20fx,100` by default;
 //! `fx` adds tones, a gradient layer and a hue correction),
 //! `SUE_GPU` picks the GPU the uploads go to (`discrete` by default, or
@@ -803,6 +804,151 @@ fn view_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
 }
 
 // ---------------------------------------------------------------------
+// The first composite
+// ---------------------------------------------------------------------
+
+/// Opening a picture on the GPU, in parts, each on a fresh GPU canvas:
+/// making the program (once a launch; the first try of the run and the
+/// best of three, as the driver keeps programs it made), then the first
+/// composite with the program made: its render on the interface thread
+/// (every page made and sent) and the wait until the GPU is done.
+fn first_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
+    use sue_picture::composite::gpu::{PROGRAM_KEY, program};
+    let Some(gpu) = gpu.as_mut() else {
+        return;
+    };
+    let source = program(true);
+    let (mut made, mut first_made) = (f64::MAX, None);
+    let (mut render, mut wait, mut pages) = (f64::MAX, f64::MAX, 0);
+    for _ in 0..3 {
+        let mut painter = EguiPainter::new(&gpu.context, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let Some(canvas) = painter.canvas_gpu() else {
+            return;
+        };
+        let start = Instant::now();
+        if let Err(error) = canvas.program(PROGRAM_KEY ^ 1, &source) {
+            println!("{name:<44} the program failed: {error}");
+            return;
+        }
+        let took = ms(start);
+        first_made.get_or_insert(took);
+        made = made.min(took);
+        let mut compositor = GpuCompositor::shown(CANVAS);
+        let start = Instant::now();
+        let drawn = compositor.render(
+            canvas,
+            &scene.arena,
+            scene.picture,
+            RenderOptions::default(),
+            None,
+        );
+        let rendered = ms(start);
+        let start = Instant::now();
+        canvas.finish();
+        let waited = ms(start);
+        if let Err(error) = drawn {
+            println!("{name:<44} on the GPU: {error}");
+            return;
+        }
+        if rendered + waited < render + wait {
+            (render, wait) = (rendered, waited);
+        }
+        pages = compositor.pages_sent();
+        compositor.release(canvas);
+        canvas.free_canvas(CANVAS);
+    }
+    println!(
+        "{name:<44} program {:.1} ms (best {made:.1}); first composite {render:.1} ms + wait {wait:.1} ms, {pages} pages",
+        first_made.unwrap_or(0.0)
+    );
+}
+
+// ---------------------------------------------------------------------
+// An animation camera
+// ---------------------------------------------------------------------
+
+/// Playback through a moving camera: every layer of the picture seen
+/// through it, the camera panning, zooming in and turning a little each
+/// frame. `composite` is the CPU compositor's frame with the view set;
+/// `gpu ui` and `gpu wait` the GPU compositor's.
+fn camera_case(name: &str, scene: &Scene, gpu: &mut Option<Gpu>) {
+    use sue_picture::camera::Camera;
+    use sue_picture::composite::FrameView;
+    let layers: Vec<EntityId> = doc::layers(&scene.arena, scene.picture)
+        .into_iter()
+        .filter(|info| info.kind == picture::LayerKind::Raster)
+        .map(|info| info.id)
+        .collect();
+    let size = scene.size;
+    let view = |frame: usize| {
+        let t = frame as f32 / 15.0;
+        let camera = Camera {
+            center: [
+                size[0] as f32 * (0.5 + 0.1 * t),
+                size[1] as f32 * (0.5 - 0.05 * t),
+            ],
+            scale: 1.0 + 0.5 * t,
+            angle: 0.2 * t,
+        };
+        let map = camera.map(size);
+        FrameView {
+            moves: layers.iter().map(|id| (*id, map)).collect(),
+            ..FrameView::default()
+        }
+    };
+    let mut cpu = Compositor::new(scene.picture);
+    cpu.set_tile_memory(TILE_MEMORY);
+    cpu.set_view(Some(view(0)));
+    cpu.sync(&scene.arena);
+    let mut on_gpu = gpu.as_mut().map(|_| GpuCompositor::shown(CANVAS));
+    let mut first = 0.0;
+    let mut frames = Vec::new();
+    for frame in 0..16 {
+        let mut parts = Parts::default();
+        let shown = view(frame);
+        let start = Instant::now();
+        cpu.set_view(Some(shown.clone()));
+        cpu.sync(&scene.arena);
+        parts.composite = ms(start);
+        if let (Some(gpu), Some(compositor)) = (gpu.as_mut(), on_gpu.as_mut()) {
+            let start = Instant::now();
+            let Some(canvas) = gpu.painter.canvas_gpu() else {
+                break;
+            };
+            match compositor.render(
+                canvas,
+                &scene.arena,
+                scene.picture,
+                RenderOptions::default(),
+                Some(&shown),
+            ) {
+                Ok(drawn) => {
+                    let _ = gpu.painter.canvas_texture(CANVAS, Some(&drawn), false);
+                }
+                Err(error) => {
+                    println!("{:<44} on the GPU: {error}", "");
+                    on_gpu = None;
+                }
+            }
+            parts.gpu_ui = ms(start);
+            let start = Instant::now();
+            gpu.finish();
+            parts.gpu_wait = ms(start);
+        }
+        // The first frame sends every page: it is the open, not the
+        // camera moving.
+        if frame == 0 {
+            first = parts.gpu_ui + parts.gpu_wait;
+            continue;
+        }
+        frames.push(parts);
+    }
+    gpu_done(gpu, on_gpu, scene.size);
+    report(name, &frames);
+    println!("{:<44} first frame on the GPU {first:.1} ms", "");
+}
+
+// ---------------------------------------------------------------------
 // 3D
 // ---------------------------------------------------------------------
 
@@ -1234,6 +1380,22 @@ fn frame_costs() {
         gpu.as_ref()
             .map_or("no GPU".to_owned(), |gpu| gpu.context.adapter_label())
     );
+    // The program made the first time in this process, before anything
+    // else asks for it (what a launch pays once).
+    if let Some(gpu) = gpu.as_mut()
+        && let Some(canvas) = gpu.painter.canvas_gpu()
+    {
+        use sue_picture::composite::gpu::{PROGRAM_KEY, program};
+        let start = Instant::now();
+        let made = canvas.program(PROGRAM_KEY ^ 1, &program(true));
+        println!(
+            "program made in {:.0} ms, the first time in this process{}",
+            ms(start),
+            made.err()
+                .map(|error| format!(" (failed: {error})"))
+                .unwrap_or_default()
+        );
+    }
     let size = [4000, 3000];
     for &(count, dressed) in &counts {
         let start = Instant::now();
@@ -1256,6 +1418,9 @@ fn frame_costs() {
             gpu_memory >> 20
         );
         header();
+        if wanted("first") {
+            first_case("first composite on the GPU", &picture, &mut gpu);
+        }
         if wanted("stroke") {
             for (name, id, size) in [
                 ("pen 8", "sue.pen.g_pen", 8.0),
@@ -1317,6 +1482,9 @@ fn frame_costs() {
         }
         if wanted("view") {
             view_case("view pan, zoom, rotate", &picture, &mut gpu);
+        }
+        if wanted("camera") {
+            camera_case("camera moving (playback)", &picture, &mut gpu);
         }
         if wanted("filter") {
             filter_case(&mut picture, &mut gpu);
