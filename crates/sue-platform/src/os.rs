@@ -38,51 +38,56 @@ pub fn copy_text(text: &str) -> Result<(), String> {
 /// thread of its own, so a big picture never holds up a frame; a
 /// clipboard that cannot be reached loses nothing but that.
 pub fn copy_image(width: u32, height: u32, rgba: Vec<u8>) {
-    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     {
-        let (w, h) = (width as usize, height as usize);
-        if w == 0 || h == 0 || rgba.len() != w * h * 4 {
+        let (columns, rows) = (width as usize, height as usize);
+        let needed = columns
+            .checked_mul(rows)
+            .and_then(|pixels| pixels.checked_mul(4));
+        if columns == 0 || rows == 0 || needed != Some(rgba.len()) {
             return;
         }
+        let job = move || {
+            let picture = arboard::ImageData {
+                width: columns,
+                height: rows,
+                bytes: rgba.into(),
+            };
+            if let Ok(mut board) = arboard::Clipboard::new()
+                && board.set_image(picture).is_ok()
+            {
+                keep_serving(board);
+            }
+        };
+        // Should the thread fail to start, this one copy is all that is lost.
         let _ = std::thread::Builder::new()
-            .name("sue-copy-image".to_owned())
-            .spawn(move || {
-                let Ok(mut clipboard) = arboard::Clipboard::new() else {
-                    return;
-                };
-                let image = arboard::ImageData {
-                    width: w,
-                    height: h,
-                    bytes: std::borrow::Cow::Owned(rgba),
-                };
-                if clipboard.set_image(image).is_ok() {
-                    hold_clipboard(clipboard);
-                }
-            });
+            .name("sue-copy-image".into())
+            .spawn(job);
     }
-    #[cfg(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))]
-    {
-        let _ = (width, height, rgba);
-    }
+    #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+    drop((width, height, rgba));
 }
 
-/// On X11 and Wayland the program that copied is the one that hands the
-/// data over when another program pastes, so the clipboard is kept for
-/// as long as the app runs (or until the next copy).
+/// Keeps a clipboard that was just written to. X11 and Wayland have no
+/// clipboard store: the program that copied answers every paste itself,
+/// so the handle lives on here until the next copy takes its place.
 #[cfg(all(
     unix,
     not(any(target_os = "macos", target_os = "android", target_os = "ios"))
 ))]
-fn hold_clipboard(clipboard: arboard::Clipboard) {
-    static HELD: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
-    if let Ok(mut held) = HELD.lock() {
-        *held = Some(clipboard);
-    }
+fn keep_serving(board: arboard::Clipboard) {
+    use std::sync::{Mutex, PoisonError};
+    static SERVING: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+    let mut serving = SERVING.lock().unwrap_or_else(PoisonError::into_inner);
+    *serving = Some(board);
 }
 
-/// Windows and macOS keep what was copied themselves.
+/// On Windows and macOS the system takes the copied data over at once, so
+/// the handle can simply go.
 #[cfg(any(windows, target_os = "macos"))]
-fn hold_clipboard(_: arboard::Clipboard) {}
+fn keep_serving(board: arboard::Clipboard) {
+    drop(board);
+}
 
 /// The text on the system clipboard, if there is any: for a Paste button
 /// (keyboard shortcuts paste through egui on their own). `None` in the
