@@ -36,6 +36,11 @@ display-gpu_preference = Graphics card
     .auto = Automatic
     .integrated = Integrated
     .discrete = Discrete
+display-gpu_compositing = Composite on the graphics card
+    .description = Lays a picture's layers together on the graphics card for the screen (exports and saving always use the processor); Automatic does on Vulkan, Direct3D 12 and Metal unless the computer is low spec
+    .auto = Automatic
+    .on = On
+    .off = Off
 
 ## [colors]
 

@@ -93,6 +93,15 @@ impl SuePaint {
         let viewport = self.viewport;
         let mut zoomed = None;
         let mut turned = None;
+        let on_gpu = self
+            .docs
+            .get(self.active)
+            .is_some_and(|doc| self.gpu.shows(doc));
+        let gpu_texture = if on_gpu {
+            self.gpu_texture(self.active, false, cx)
+        } else {
+            None
+        };
         if let Some(doc) = self.docs.get_mut(self.active) {
             let (pixels, size, version) = doc.compositor.display();
             if size[0] > 0 && thumb_area.width() > 0.0 && thumb_area.height() > 0.0 {
@@ -104,15 +113,17 @@ impl SuePaint {
                 );
                 // The canvas's own texture: only what changed goes up.
                 let compositor = &doc.compositor;
-                if let Some(texture) = cx.textures.texture_changed(
-                    texture_key(doc.picture, 0),
-                    version,
-                    size,
-                    4,
-                    pixels,
-                    doc.view.zoom >= 2.0,
-                    &|since| compositor.changed_since(since),
-                ) {
+                if let Some(texture) = gpu_texture.or_else(|| {
+                    cx.textures.texture_changed(
+                        texture_key(doc.picture, 0),
+                        version,
+                        size,
+                        4,
+                        pixels,
+                        doc.view.zoom >= 2.0,
+                        &|since| compositor.changed_since(since),
+                    )
+                }) {
                     ui.painter().image(
                         texture,
                         thumb,

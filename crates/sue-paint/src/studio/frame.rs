@@ -251,16 +251,16 @@ impl SuePaint {
             doc.compositor
                 .set_tile_memory(if index == active { kept } else { 0 });
         }
+        self.sweep_gpu(cx);
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor.set_palette_colors(palette);
-            if held && doc.playing.is_none() {
-                doc.compositor
-                    .sync_within(&cx.world.arena, visible, step, FRAME_COMPOSITE);
-                if doc.compositor.settling() {
-                    ui.ctx().request_repaint();
-                }
-            } else {
-                doc.compositor.sync(&cx.world.arena);
+            let within =
+                (held && doc.playing.is_none()).then_some((visible, step, FRAME_COMPOSITE));
+            self.bring_screen(self.active, within, cx);
+        }
+        if let Some(doc) = self.docs.get_mut(self.active) {
+            if doc.compositor.settling() {
+                ui.ctx().request_repaint();
             }
             if doc.compositor.take_starved() {
                 cx.fail(tr!("canvas-no-memory"));

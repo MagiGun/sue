@@ -325,7 +325,28 @@ impl SuePaint {
         };
         let painter = ui.painter().with_clip_rect(viewport);
         let corners = doc.view.corners(viewport, size);
-        crate::studio::probe_with(&doc.compositor);
+        crate::studio::probe_with(doc, &cx.world.arena);
+        // Composited on the graphics card: its canvas is the texture,
+        // with what the input of this frame painted.
+        if self.gpu.shows(doc) {
+            self.bring_screen(self.active, None, cx);
+        }
+        let Some(doc) = self.docs.get(self.active) else {
+            return;
+        };
+        if self.gpu.shows(doc)
+            && let Some(texture) = self.gpu_texture(self.active, true, cx)
+        {
+            painter.add(picture_quad(texture, corners, self.cover));
+            painter.add(Shape::closed_line(
+                corners.to_vec(),
+                Stroke::new(1.0, theme.border.gamma_multiply(self.cover)),
+            ));
+            return;
+        }
+        let Some(doc) = self.docs.get(self.active) else {
+            return;
+        };
         let (mut pixels, display_size, mut version) = doc.compositor.display();
         let mut salt = 0;
         if self.proof_on && display_size == size {

@@ -110,9 +110,7 @@ impl SuePaint {
     ) {
         let (active, count) = (self.active, self.docs.len());
         self.active = index;
-        if let Some(doc) = self.docs.get_mut(index) {
-            doc.compositor.sync(&cx.world.arena);
-        }
+        self.bring_screen(index, None, cx);
         f(self, ui, cx);
         let took = pressed_in(ui, area);
         if !took && self.active == index && self.docs.len() == count {

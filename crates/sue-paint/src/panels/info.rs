@@ -230,25 +230,20 @@ impl SuePaint {
                     x = unit.show(f64::from(at.x), dpi),
                     y = unit.show(f64::from(at.y), dpi)
                 ));
-                let (pixels, shown, _) = doc.compositor.display();
-                if at.x >= 0.0
-                    && at.y >= 0.0
-                    && (at.x as u32) < shown[0]
-                    && (at.y as u32) < shown[1]
-                {
-                    let index = ((at.y as u32 * shown[0] + at.x as u32) * 4) as usize;
-                    if let Some(rgba) = pixels.get(index..index + 4) {
-                        lines.push(tr!(
-                            "color-r-g-b-a",
-                            value = rgba[0],
-                            value2 = rgba[1],
-                            value3 = rgba[2],
-                            value4 = rgba[3],
-                            value5 = format!("{:02X}", rgba[0]),
-                            value6 = format!("{:02X}", rgba[1]),
-                            value7 = format!("{:02X}", rgba[2])
-                        ));
-                    }
+                let shown = (at.x >= 0.0 && at.y >= 0.0)
+                    .then(|| doc.screen_pixel(arena, at.x as u32, at.y as u32))
+                    .flatten();
+                if let Some(rgba) = shown {
+                    lines.push(tr!(
+                        "color-r-g-b-a",
+                        value = rgba[0],
+                        value2 = rgba[1],
+                        value3 = rgba[2],
+                        value4 = rgba[3],
+                        value5 = format!("{:02X}", rgba[0]),
+                        value6 = format!("{:02X}", rgba[1]),
+                        value7 = format!("{:02X}", rgba[2])
+                    ));
                 }
             } else {
                 lines.push(tr!("pointer-off-the-canvas"));

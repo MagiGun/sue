@@ -232,7 +232,7 @@ impl SuePaint {
                         .map(|pixel| [pixel[0], pixel[1], pixel[2], pixel[3]])
                         .filter(|pixel| pixel[3] > 0)
                 }
-                None => doc.compositor.pixel(x, y),
+                None => doc.screen_pixel(&cx.world.arena, x, y),
             }
         } else {
             let sub = self.toolbox.of(Tool::Eyedropper);

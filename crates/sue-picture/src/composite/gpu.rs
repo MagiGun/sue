@@ -263,6 +263,9 @@ pub struct GpuCompositor {
     /// Canvas rectangles whose stroke tiles changed since they were
     /// last read.
     live_dirty: Vec<[u32; 4]>,
+    /// Changes whenever a render draws anything, from the count the CPU
+    /// compositor's versions come from.
+    version: u64,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -275,6 +278,29 @@ impl std::fmt::Debug for GpuCompositor {
 
 /// Whether the GPU draws every layer of `layers` that can show, `depth`
 /// folders deep.
+/// The shown layers of `picture` (at its top level) that only the CPU
+/// draws, each with what in it the GPU does not draw: hidden, the rest
+/// of the picture composites on the GPU.
+#[must_use]
+pub fn cpu_only_layers(
+    arena: &Arena,
+    picture: EntityId,
+    options: RenderOptions,
+    view: Option<&FrameView>,
+) -> Vec<(EntityId, &'static str)> {
+    let layers = gather_view(arena, picture, options, view);
+    layers
+        .iter()
+        .filter_map(|layer| {
+            let id = layer.id?;
+            match supported(std::slice::from_ref(layer), 0) {
+                Err(GpuRenderError::Unsupported(what)) => Some((id, what)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 fn supported(layers: &[Layer<'_>], depth: usize) -> Result<(), GpuRenderError> {
     for layer in layers {
         if !layer.style.visible {
@@ -477,7 +503,16 @@ impl GpuCompositor {
             live: None,
             live_pages: LivePages::default(),
             live_dirty: Vec::new(),
+            version: super::next_version(),
         }
+    }
+
+    /// A number that changes whenever a render draws anything (from the
+    /// same count as the CPU compositor's display versions, so the two
+    /// never pass for each other).
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// [`Self::new`] for the screen: the canvas holds the picture over
@@ -641,6 +676,9 @@ impl GpuCompositor {
         gpu.run(key, self.canvas, &tiles)?;
         for (index, plan) in plans {
             self.plans[index] = Some(plan);
+        }
+        if !lists.is_empty() {
+            self.version = super::next_version();
         }
         self.sweep(gpu);
         Ok(lists.into_iter().map(|(rect, _)| rect).collect())

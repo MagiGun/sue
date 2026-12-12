@@ -154,6 +154,28 @@ pub fn render_view(
     out
 }
 
+/// Picture pixel `(x, y)` as the screen shows it: composited as
+/// [`render_view`] does, over the transparency checkerboard, opaque (the
+/// pixel the CPU compositor's display holds there). `None` outside the
+/// picture.
+#[must_use]
+pub fn shown_pixel(
+    arena: &Arena,
+    picture: EntityId,
+    x: u32,
+    y: u32,
+    options: RenderOptions,
+    view: Option<&FrameView>,
+) -> Option<[u8; 4]> {
+    let [width, height] = picture::size(arena.get_by_id(picture).ok()?)?;
+    if x >= width || y >= height {
+        return None;
+    }
+    let mut layers = gather_view(arena, picture, options, view);
+    prepare(&mut layers, [x, y, x + 1, y + 1]);
+    Some(super::rows::shown(pixel(&layers, x, y), x, y))
+}
+
 /// As [`flatten`](super::flatten), for one animation frame's `view` of
 /// the layers.
 #[must_use]

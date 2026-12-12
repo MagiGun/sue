@@ -449,6 +449,7 @@ impl Engine {
                         tr!("graphics-card"),
                         vec![
                             param("display.gpu_preference"),
+                            param("display.gpu_compositing"),
                             fact("display.gpu"),
                             fact("display.gpus"),
                             SettingsItem::Actions(vec![CommandButton::new(

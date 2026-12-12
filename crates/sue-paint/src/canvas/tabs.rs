@@ -271,6 +271,12 @@ impl SuePaint {
                 continue;
             }
             let rect = cell(place);
+            let on_gpu = self.gpu.shows(&self.docs[index]);
+            let gpu_texture = if on_gpu {
+                self.gpu_texture(index, false, cx)
+            } else {
+                None
+            };
             let doc = &self.docs[index];
             let painter = ui.painter().with_clip_rect(rect);
             painter.rect_filled(rect, egui::CornerRadius::ZERO, theme.void);
@@ -286,15 +292,17 @@ impl SuePaint {
                 view.fit(rect, size);
                 let corners = view.corners(rect, size);
                 let compositor = &doc.compositor;
-                if let Some(texture) = cx.textures.texture_changed(
-                    crate::studio::texture_key(doc.picture, 0),
-                    version,
-                    size,
-                    4,
-                    pixels,
-                    false,
-                    &|since| compositor.changed_since(since),
-                ) {
+                if let Some(texture) = gpu_texture.or_else(|| {
+                    cx.textures.texture_changed(
+                        crate::studio::texture_key(doc.picture, 0),
+                        version,
+                        size,
+                        4,
+                        pixels,
+                        false,
+                        &|since| compositor.changed_since(since),
+                    )
+                }) {
                     painter.add(super::view::picture_quad(texture, corners, 1.0));
                 }
             }

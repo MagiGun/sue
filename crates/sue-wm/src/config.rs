@@ -69,6 +69,11 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
             choice("auto", &["auto", "integrated", "discrete"]),
             "GPU that draws the window; auto uses the display's GPU (applies after a restart)",
         ),
+        declare(
+            "display.gpu_compositing",
+            choice("auto", &["auto", "on", "off"]),
+            "Composite pictures on the graphics card; auto does on Vulkan, Direct3D 12 and Metal unless the device is low spec",
+        ),
         declare("colors.void", color("#2b2b2b"), "Page background"),
         declare("colors.panel", color("#3a3a3a"), "Bars and panels"),
         declare(

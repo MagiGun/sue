@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 
 use sue_core::{Arena, Color, EntityId, PixelFormat, RasterTile2D, UndoStack};
 use sue_model::{BlendMode, picture};
-use sue_platform::{CanvasGpu, GpuCanvas, GpuContext, PageKind};
+use sue_platform::{CanvasGpu, GpuCanvas, GpuContext, PAGE};
 
 use super::gpu::{GpuCompositor, GpuRenderError};
 use super::{RenderOptions, render_view};
@@ -379,11 +379,18 @@ fn only_the_tiles_that_changed_go_up_again() {
     let (width, height) = (600, 300);
     let (mut arena, picture, mut history) = picture(width, height, None);
     let layer = noise(&mut arena, &mut history, picture, 9, |x, _| x < 500);
-    let Some(first) = gpu_render(&arena, picture, [0, 0, width, height]) else {
+    // A compositor of its own, so the other tests' pictures do not count.
+    let mut own = GpuCompositor::new(5);
+    let mut pages = |arena: &Arena| {
+        with_gpu(|canvas, _| {
+            own.render(canvas, arena, picture, RenderOptions::default(), None)
+                .expect("the GPU draws it");
+            own.memory() / u64::from(PAGE * PAGE * 4)
+        })
+    };
+    let Some(used) = pages(&arena) else {
         return;
     };
-    first.expect("the GPU draws it");
-    let used = with_gpu(|canvas, _| canvas.pages_used(PageKind::Color)).unwrap();
     // 3 by 2 tiles, the last column empty.
     assert_eq!(used, 4);
     // One pixel painted: one tile changes, and the picture still agrees.
@@ -404,17 +411,15 @@ fn only_the_tiles_that_changed_go_up_again() {
         picture,
         [0, 0, width, height],
     );
-    assert_eq!(
-        with_gpu(|canvas, _| canvas.pages_used(PageKind::Color)),
-        Some(4)
-    );
+    assert_eq!(pages(&arena), Some(4));
     // Hidden, the layer's pages go back.
     set(&mut arena, &mut history, layer, picture::VISIBLE, false);
     agrees(&arena, picture, [0, 0, width, height]);
-    assert_eq!(
-        with_gpu(|canvas, _| canvas.pages_used(PageKind::Color)),
-        Some(0)
-    );
+    assert_eq!(pages(&arena), Some(0));
+    with_gpu(|canvas, _| {
+        own.release(canvas);
+        canvas.free_canvas(5);
+    });
 }
 
 #[test]
@@ -666,4 +671,70 @@ fn an_eraser_stroke_shows_on_the_gpu_as_on_the_cpu() {
 #[test]
 fn a_stroke_on_locked_transparency_shows_on_the_gpu_as_on_the_cpu() {
     live_case("sue.pen.g_pen", 30.0, true);
+}
+
+// ---------------------------------------------------------------------
+// The CPU compositor handing the screen over and taking it back
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_parked_compositor_follows_the_version_and_comes_back_exact() {
+    let (mut arena, picture, mut history) = picture(300, 200, Some(Color::srgb8(240, 240, 240)));
+    let layer = noise(&mut arena, &mut history, picture, 21, |x, _| x % 70 < 40);
+    let mut compositor = super::Compositor::new(picture);
+    compositor.sync(&arena);
+    let (_, _, before) = compositor.display();
+    compositor.park();
+    assert!(compositor.is_parked());
+    // Nothing changed: the version stays.
+    assert!(!compositor.sync(&arena));
+    assert_eq!(compositor.display().2, before);
+    // A change moves the version on without compositing.
+    set(&mut arena, &mut history, layer, picture::OPACITY, 0.3);
+    let stale = compositor.display().0.to_vec();
+    assert!(compositor.sync(&arena));
+    assert_ne!(compositor.display().2, before);
+    assert_eq!(compositor.display().0, &stale[..]);
+    // Refreshes are kept for whoever shows the picture.
+    compositor.refresh(&arena, [1, 2, 3, 4]);
+    assert_eq!(compositor.take_parked_changes(), vec![[1, 2, 3, 4]]);
+    // A new size is followed, blank.
+    let edit = doc::resize_canvas(&arena, picture, [320, 210], [0, 0]).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    compositor.sync(&arena);
+    assert_eq!(compositor.display().1, [320, 210]);
+    // Taken back, the screen image is the picture's, whole.
+    compositor.unpark();
+    compositor.sync(&arena);
+    let fresh = cpu_shown(&arena, picture, None);
+    assert_eq!(compositor.display().0, &fresh[..]);
+    // And a picture shown on the GPU and then the CPU again agrees.
+    history.undo(&mut arena).unwrap();
+    compositor.sync(&arena);
+    assert_eq!(
+        compositor.display().0,
+        &cpu_shown(&arena, picture, None)[..]
+    );
+}
+
+#[test]
+fn shown_pixel_is_the_cpu_screen_pixel() {
+    let (mut arena, picture, mut history) = picture(200, 150, None);
+    let layer = noise(&mut arena, &mut history, picture, 31, |x, y| {
+        (x + y) % 9 < 5
+    });
+    set(&mut arena, &mut history, layer, picture::OPACITY, 0.6);
+    let mut compositor = super::Compositor::new(picture);
+    compositor.sync(&arena);
+    for (x, y) in [(0, 0), (7, 3), (199, 149), (100, 75), (13, 140)] {
+        assert_eq!(
+            super::shown_pixel(&arena, picture, x, y, RenderOptions::default(), None),
+            compositor.pixel(x, y),
+            "at {x}, {y}"
+        );
+    }
+    assert_eq!(
+        super::shown_pixel(&arena, picture, 200, 0, RenderOptions::default(), None),
+        None
+    );
 }
