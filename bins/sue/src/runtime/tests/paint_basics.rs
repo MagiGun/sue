@@ -67,12 +67,7 @@ fn sue_paint_makes_a_picture_draws_with_a_pen_and_undoes() {
         vec![
             touch(egui::TouchPhase::Start, viewport_center),
             egui::Event::PointerMoved(viewport_center),
-            egui::Event::PointerButton {
-                pos: viewport_center,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
+            primary(viewport_center, true),
         ],
     );
     step(
@@ -86,15 +81,7 @@ fn sue_paint_makes_a_picture_draws_with_a_pen_and_undoes() {
     // A pen's touch ends before its button does.
     step(
         &mut runtime,
-        vec![
-            touch(egui::TouchPhase::End, to),
-            egui::Event::PointerButton {
-                pos: to,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
+        vec![touch(egui::TouchPhase::End, to), primary(to, false)],
     );
     assert_eq!(
         runtime.engine.history.depth(),

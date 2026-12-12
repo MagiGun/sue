@@ -2,115 +2,61 @@
 
 use super::*;
 
-/// The icons of the strip beside the canvas open the palette they
-/// stand for. The grip that drags an icon out of the strip senses
-/// drags only, and must be registered under the icon: a drag-only
-/// widget above a click-sensing one makes egui drop the click
-/// (`hit_test_on_close`), which left the whole strip dead to clicks.
+/// Clicking an icon in the strip at the canvas edge opens its palette
+/// next to the strip, and clicking it again closes it; dragging an icon
+/// still floats its palette. The strip's drag grip only senses drags and
+/// has to sit below the icon button: egui throws the click away when a
+/// drag-only widget is on top (`hit_test_on_close`), and that once made
+/// every strip icon ignore clicks.
 #[test]
 fn sue_paint_strip_icons_open_their_palettes() {
-    let (mut runtime, root) = runtime("paint-strip");
-    let ctx = egui::Context::default();
-    let size = vec2(1440.0, 900.0);
-    let start = Instant::now();
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    runtime.request(
-        ShellRequest::Open(AppletId::new(sue_paint::ID).unwrap()),
-        &mut NoTextures,
-        start,
-    );
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    // A picture so the studio has a canvas between its palettes.
-    runtime.with_context(&mut NoTextures, start, |cx| {
-        sue_paint::sample_picture(cx, 320, 240)
-    });
-    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    let page = runtime.shell.page_rect();
-    let mut now = start;
-    let mut step = |runtime: &mut Runtime, events: Vec<egui::Event>| -> Vec<(String, Pos2)> {
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
-            events,
-            time: Some(ctx.input(|input| input.time) + 0.016),
-            ..egui::RawInput::default()
-        };
-        now += Duration::from_millis(16);
-        let output = ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, now));
-        let texts = texts_of(&output);
-        output.drop_without_applying_deltas();
-        texts
-    };
-    // Where a strip icon is: the strip runs down the right edge, its
-    // icons start under the command bar (38 high), inset 4, 26 across
-    // and 32 apart.
-    let icon = |index: usize| {
-        Pos2::new(
-            page.right() - sue_wm::dock::STRIP + 4.0 + 13.0,
-            page.top() + 38.0 + sue_wm::dock::COLUMN_BAR + 6.0 + 13.0 + index as f32 * 32.0,
-        )
-    };
-    // A palette is open when its own title is drawn beside the strip;
-    // the icon's tooltip sits in the strip itself.
-    let open = |texts: &[(String, Pos2)], name: &str| {
-        texts
+    let mut paint = PaintDriver::new("paint-strip");
+    let page = paint.runtime.shell.page_rect();
+    let strip_left = page.right() - sue_wm::dock::STRIP;
+    // Icon centres: 26 point icons inset 4 from the strip's left edge,
+    // stacked 32 apart, starting below the 38 point command bar row and
+    // the column bar.
+    let first_y = page.top() + 38.0 + sue_wm::dock::COLUMN_BAR + 19.0;
+    let icon_at = |slot: usize| Pos2::new(strip_left + 17.0, first_y + 32.0 * slot as f32);
+    // An opened palette draws its title clearly left of the strip, where
+    // an icon's tooltip (drawn inside the strip) cannot be.
+    let opened = |paint: &PaintDriver, title: &str| {
+        paint
+            .texts
             .iter()
-            .any(|(text, at)| text == name && at.x < page.right() - sue_wm::dock::STRIP - 40.0)
+            .any(|(text, rect)| text == title && rect.left() < strip_left - 40.0)
     };
-    let press = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
+    let click = |paint: &mut PaintDriver, at: Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        paint.step(vec![egui::Event::PointerMoved(at)]);
+        paint.step(vec![button(true)]);
+        paint.step(vec![button(false)]);
+        paint.settle(4);
     };
-    let mut texts = step(&mut runtime, Vec::new());
-    for _ in 0..4 {
-        texts = step(&mut runtime, Vec::new());
-    }
-    // Material, then History, each opened by its icon and closed by it again.
-    for (index, name) in [(0_usize, "Material"), (3, "History")] {
+    paint.settle(5);
+    for (slot, title) in [(0, "Material"), (3, "History")] {
+        let at = icon_at(slot);
+        assert!(!opened(&paint, title), "{title} starts closed");
+        click(&mut paint, at);
         assert!(
-            !open(&texts, name),
-            "{name} is open before its icon is clicked"
+            opened(&paint, title),
+            "a click on the icon at {at:?} opens {title}"
         );
-        let at = icon(index);
-        step(&mut runtime, vec![egui::Event::PointerMoved(at)]);
-        step(&mut runtime, vec![press(at, true)]);
-        step(&mut runtime, vec![press(at, false)]);
-        for _ in 0..4 {
-            texts = step(&mut runtime, Vec::new());
-        }
-        assert!(
-            open(&texts, name),
-            "clicking the {name} icon at {at:?} did not open its palette"
-        );
-        step(&mut runtime, vec![press(at, true)]);
-        step(&mut runtime, vec![press(at, false)]);
-        for _ in 0..4 {
-            texts = step(&mut runtime, Vec::new());
-        }
-        assert!(
-            !open(&texts, name),
-            "clicking the {name} icon again did not close its palette"
-        );
+        click(&mut paint, at);
+        assert!(!opened(&paint, title), "a second click closes {title}");
     }
-    // The icon still drags its palette out: a press and a pull.
-    let at = icon(7);
-    step(&mut runtime, vec![egui::Event::PointerMoved(at)]);
-    step(&mut runtime, vec![press(at, true)]);
-    let to = Pos2::new(page.center().x, page.center().y);
-    for index in 1..=20 {
-        let at = at + (to - at) * (index as f32 / 20.0);
-        step(&mut runtime, vec![egui::Event::PointerMoved(at)]);
-    }
-    step(&mut runtime, vec![press(to, false)]);
-    for _ in 0..4 {
-        texts = step(&mut runtime, Vec::new());
-    }
+    // Dragging the Info icon onto the canvas floats its palette there.
+    let middle = page.center();
+    paint.drag(icon_at(7), middle, egui::PointerButton::Primary);
     assert!(
-        open(&texts, "Information"),
-        "dragging the Info icon did not float its palette over the canvas"
+        opened(&paint, "Information"),
+        "the dragged Info icon left its palette floating over the canvas"
     );
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -347,16 +293,14 @@ fn sue_paint_docks_at_the_top_keeps_a_default_workspace_and_resets_to_it() {
 
     // Reset to Default: back as the default says, in the top row.
     paint.command("window.workspace.reset");
-    let texts = paint.settle(10);
-    let reset = title(&texts);
+    let reset = title(&paint.settle(10));
     assert!(
         reset.top() < top + 38.0 + 30.0,
         "back to the default workspace: {moved:?} then {reset:?}"
     );
     // Reset again, already there: Sue Paint's own default layout.
     paint.command("window.workspace.reset");
-    let texts = paint.settle(10);
-    let factory = title(&texts);
+    let factory = title(&paint.settle(10));
     assert!(
         factory.left() > 1000.0 && factory.top() > top + 200.0,
         "back to Sue Paint's own layout: {factory:?}"

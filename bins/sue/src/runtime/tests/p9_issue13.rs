@@ -23,37 +23,29 @@ fn transform_frames(width: u32, height: u32) -> (f64, f64, f64, f64, Option<[u32
         paint.step(events);
         begun.elapsed().as_secs_f64() * 1000.0
     };
-    let press = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
     let corner = |paint: &PaintDriver| {
         sue_paint::shown_buttons(&paint.ctx)
             .into_iter()
-            .find(|(found, _)| found == "mark.transform.corner.0")
-            .map(|(_, rect)| rect.center())
+            .find_map(|(name, rect)| (name == "mark.transform.corner.0").then(|| rect.center()))
     };
     let first = corner(&paint).expect("the transform box is up");
     // Off the rotation centre in the middle, inside the box: it moves.
     let from = paint_middle(&paint.runtime) + vec2(60.0, 40.0);
     timed(&mut paint, vec![egui::Event::PointerMoved(from)]);
-    timed(&mut paint, vec![press(from, true)]);
-    let mut at = from;
-    let mut times = Vec::new();
-    for _ in 0..30 {
-        at += vec2(3.0, 2.0);
-        times.push(timed(&mut paint, vec![egui::Event::PointerMoved(at)]));
-    }
-    let release = timed(&mut paint, vec![press(at, false)]);
+    timed(&mut paint, vec![primary(from, true)]);
+    // Thirty frames of motion, three across and two down each.
+    let path: Vec<Pos2> = (1..=30).map(|n| from + vec2(3.0, 2.0) * n as f32).collect();
+    let times: Vec<f64> = path
+        .iter()
+        .map(|at| timed(&mut paint, vec![egui::Event::PointerMoved(*at)]))
+        .collect();
+    let end = *path.last().unwrap();
+    let release = timed(&mut paint, vec![primary(end, false)]);
     paint.settle(2);
     let moved = corner(&paint).expect("the box is still up") - first;
     assert!(moved.length() > 40.0, "the box was dragged: {moved:?}");
-    let keep = timed(
-        &mut paint,
-        vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
-    );
+    let enter = key(egui::Key::Enter, egui::Modifiers::NONE);
+    let keep = timed(&mut paint, vec![enter]);
     paint.settle(2);
     let applet = paint
         .runtime

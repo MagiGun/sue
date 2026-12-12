@@ -658,10 +658,7 @@ impl Paint {
 
     /// One frame with `events`, 16 thousandths of a second on.
     fn step(&mut self, events: Vec<egui::Event>) {
-        let mut raw = egui::RawInput::default();
-        raw.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0)));
-        raw.time = Some(self.ctx.input(|input| input.time) + 0.016);
-        raw.events = events;
+        let raw = next_frame_input(&self.ctx, events);
         self.now += Duration::from_millis(16);
         let (runtime, now) = (&mut self.runtime, self.now);
         self.ctx
