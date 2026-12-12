@@ -110,6 +110,8 @@ follow [Semantic Versioning](https://semver.org/).
 - Sue ships two themes, **Gray** (the default, also for Sue's own colors)
   and **Dark Gray** (the old Graphite). Void and Paper are gone; a setting
   that named them falls back to Sue's theme.
+- In Settings, the line that tells what a setting does runs under its
+  name and its control across the whole row, so it wraps less.
 
 ### Fixed
 
