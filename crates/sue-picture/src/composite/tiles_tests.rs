@@ -3,7 +3,8 @@
 //! order with undo and redo mixed in, through frames of a slider drag
 //! that each take a small time, and through an animation's frames.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 use sue_core::txn::{Rename, SetProperty};
 use sue_core::{Arena, Color, EntityId, ReversibleTransaction};

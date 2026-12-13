@@ -19,7 +19,8 @@
 //! loops) at the end.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 use sue_core::{EntityId, Time};
 use sue_model::Sequence;

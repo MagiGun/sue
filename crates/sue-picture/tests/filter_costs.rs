@@ -13,7 +13,7 @@
 //! by default) and `SUE_FILTER_ONLY` keeps the filters whose name holds
 //! the text.
 
-use std::time::Instant;
+use sue_core::clock::Instant;
 
 use sue_picture::filters::Filter;
 

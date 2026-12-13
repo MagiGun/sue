@@ -170,7 +170,7 @@ mod tests {
 
         let mut thumbs = Thumbs::new(Some(thumbnailer()));
         assert!(thumbs.get(&project).is_none());
-        let begun = std::time::Instant::now();
+        let begun = sue_core::clock::Instant::now();
         while thumbs.poll() {
             assert!(begun.elapsed().as_secs() < 20);
             std::thread::yield_now();

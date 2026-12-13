@@ -52,6 +52,10 @@ fn res_of(ico: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a build script runs on the build machine, never in the browser"
+)]
 fn main() {
     // When this copy was built, for the update check: a release made
     // after it is newer than it, whatever the version numbers say.

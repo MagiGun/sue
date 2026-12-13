@@ -17,6 +17,11 @@ workspace = true
 miniz_oxide.workspace = true
 sha2.workspace = true
 
+# The clock (src/clock.rs): std's panics in the browser, where the
+# page's clock is read instead.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time.workspace = true
+
 # Only the tile codec benchmark (tests/codec_bench.rs) uses these.
 [dev-dependencies]
 jxl-oxide.workspace = true

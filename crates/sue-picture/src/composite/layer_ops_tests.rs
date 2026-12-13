@@ -3,7 +3,7 @@
 //! from nothing gives, and how long each takes on a picture of many
 //! layers (the benchmark, `--ignored`).
 
-use std::time::Instant;
+use sue_core::clock::Instant;
 
 use sue_core::txn::{Rename, SetProperty};
 use sue_core::{Arena, Color, EntityId, ReversibleTransaction};

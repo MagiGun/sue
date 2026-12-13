@@ -23,7 +23,6 @@ use web_sys::{
 };
 
 use crate::os::{PickNews, Picking};
-use crate::time::SystemTime;
 use crate::web::store;
 
 /// Where picked, dropped and saved files are staged.
@@ -126,7 +125,7 @@ pub(crate) fn written(path: &Path) {
 /// Puts `bytes` in staging without counting it as written by Sue.
 fn stage(path: &Path, bytes: &[u8]) {
     store::with(|vfs| {
-        let _ = vfs.write(path, bytes, SystemTime::now());
+        let _ = vfs.write(path, bytes, crate::time::system_now());
     });
 }
 

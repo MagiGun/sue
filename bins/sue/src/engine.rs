@@ -831,7 +831,7 @@ pub(crate) mod tests {
                 );
             }
         });
-        let unique = std::time::SystemTime::now()
+        let unique = sue_core::clock::system_now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let root = std::env::temp_dir().join(format!("sue-{tag}-{}-{unique}", std::process::id()));

@@ -516,7 +516,7 @@ pub(in crate::canvas) mod tests {
             view: sue_wm::ShellView {
                 form_factor: sue_platform::FormFactor::Desktop,
                 profile: sue_rice::HardwareProfile::Balanced,
-                now: std::time::Instant::now(),
+                now: sue_core::clock::Instant::now(),
                 dt: 0.0,
                 page: None,
                 reveal: 1.0,

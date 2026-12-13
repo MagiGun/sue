@@ -3,7 +3,8 @@
 //! draws the figure anew and is kept in the file; and posing draws each
 //! frame quickly enough to follow the pointer.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 use super::p81_figures::{on_screen, sight};
 use super::paint_3d::{click_control, model, new_3d, one_step, pixels};

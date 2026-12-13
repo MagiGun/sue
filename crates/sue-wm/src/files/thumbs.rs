@@ -276,7 +276,7 @@ mod tests {
 
     /// Waits for the background to finish.
     fn settle(thumbs: &mut Thumbs) {
-        let start = std::time::Instant::now();
+        let start = sue_core::clock::Instant::now();
         while thumbs.poll() {
             assert!(start.elapsed().as_secs() < 20);
             std::thread::yield_now();

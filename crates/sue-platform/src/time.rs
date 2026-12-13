@@ -1,11 +1,9 @@
-//! The clock. Everything above the platform reads the time through these
-//! types: they are std's own on every system but the browser, where std's
-//! clock panics and `web-time` reads the page's clock instead.
+//! The clock: `sue_core::clock`, the one source of the time in Sue,
+//! which reads the page's clock in the browser, where std's panics.
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use std::time::{Instant, SystemTime, UNIX_EPOCH};
-#[cfg(target_arch = "wasm32")]
-pub use web_time::{Instant, SystemTime, UNIX_EPOCH};
+pub use sue_core::clock::{
+    Instant, SystemTime, UNIX_EPOCH, since_epoch, system_elapsed, system_now,
+};
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -27,6 +25,6 @@ mod tests {
         let first = since_start();
         let second = since_start();
         assert!(second >= first);
-        assert!(SystemTime::now().duration_since(UNIX_EPOCH).is_ok());
+        assert!(system_now().duration_since(UNIX_EPOCH).is_ok());
     }
 }

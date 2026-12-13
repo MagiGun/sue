@@ -12,7 +12,8 @@
 //! The benchmark at the end is ignored; run it with
 //! `cargo test -p sue-core --release --test cow -- --ignored --nocapture`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 use sue_core::codec::Writer;
 use sue_core::txn::{RasterEdit, RasterPatch};

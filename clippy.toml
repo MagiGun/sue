@@ -1,0 +1,12 @@
+# std's clock panics in the browser (wasm32-unknown-unknown has none):
+# Sue reads the time through sue_core::clock (sue_platform::time above
+# the platform), which uses the page's clock there.
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "panics in the browser: use sue_core::clock::Instant (sue_platform::time::Instant)" },
+    { path = "std::time::SystemTime::now", reason = "panics in the browser: use sue_core::clock::system_now (sue_platform::time::system_now)" },
+    { path = "std::time::SystemTime::elapsed", reason = "panics in the browser: use sue_core::clock::system_elapsed" },
+    { path = "std::time::Instant::elapsed", reason = "a std Instant only comes from its clock, which panics in the browser: use sue_core::clock::Instant" },
+]
+disallowed-types = [
+    { path = "std::time::Instant", reason = "its clock panics in the browser: use sue_core::clock::Instant (sue_platform::time::Instant)" },
+]

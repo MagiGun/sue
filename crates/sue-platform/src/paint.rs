@@ -557,7 +557,7 @@ struct NativeImage {
     used: bool,
     /// When a painted frame first found it unused; `None` while frames
     /// draw it.
-    idle_since: Option<std::time::Instant>,
+    idle_since: Option<crate::time::Instant>,
 }
 
 /// RGBA pixels for an upload of at most `limit` pixels a side: the borrowed
@@ -768,7 +768,7 @@ impl EguiPainter {
         self.queue.submit(commands);
         self.free_textures(&textures);
         textures.clear();
-        self.sweep(std::time::Instant::now());
+        self.sweep(crate::time::Instant::now());
     }
 
     /// Sends egui's new and changed textures, keeping a copy of each to
@@ -845,7 +845,7 @@ impl EguiPainter {
     /// dialog's frame and uploaded whole again for the window's next
     /// one, every frame the dialog was open; with a comic page that is
     /// over a hundred megabytes a frame.
-    fn sweep(&mut self, now: std::time::Instant) {
+    fn sweep(&mut self, now: crate::time::Instant) {
         let renderer = &mut self.renderer;
         // A canvas the compositor gave back goes from egui too.
         let canvas = self.canvas.as_ref();
@@ -1388,7 +1388,7 @@ mod tests {
             "the same texture, not uploaded again"
         );
         // Unused for longer than it is kept: freed.
-        let now = std::time::Instant::now();
+        let now = crate::time::Instant::now();
         painter.sweep(now);
         painter.sweep(now);
         assert!(painter.images.contains_key(&1));
