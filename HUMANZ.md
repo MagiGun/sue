@@ -2298,8 +2298,16 @@ clipping and blending, is made on the CPU into pages of the canvas's
 own squares and blended in the shader like any layer, again only in the
 squares whose rasters, masks or stroke changed (with the reach of
 borders and edges). That is exact because none of it reads under the
-layer. A picture whose pages pass the GPU's budget (`BUDGET_DISCRETE`
-2 GiB, `BUDGET_INTEGRATED` 512 MiB, `BUDGET_MOBILE` 256 MiB) has its
+layer. The GPU's budget for a picture's pages is sized from what the
+system says of its memory (`paint::canvas_budget_from`, DXGI's figures
+on Windows through `sue_windows::memory`, the physical memory from
+`device::system_memory`): half a card's own memory (what Windows lets
+Sue use of it) between 1 and 6 GiB, a quarter of the memory an
+integrated GPU shares between 512 MiB and 4 GiB, an eighth of a phone's
+memory between 256 MiB and 1 GiB, and `BUDGET_DISCRETE` 2 GiB,
+`BUDGET_INTEGRATED` 512 MiB or `BUDGET_MOBILE` 256 MiB where nothing is
+known (here: the RTX 5070 5.5 GiB, the Radeon of the Ryzen 3.9 GiB). A
+picture whose pages pass it has its
 lowest layers baked into one (`fit_budget`; exact, as they composite
 from nothing either way), as few as leave the rest room; only a canvas
 that alone passes the budget stays on the CPU. Pages of layers not
