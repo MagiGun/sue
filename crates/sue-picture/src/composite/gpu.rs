@@ -1017,12 +1017,20 @@ fn put(out: &mut [u8], rect: [u32; 4], x: u32, y: u32, color: [f32; 4]) -> bool 
 }
 
 /// Whether the program that composites pictures for the screen is made
-/// on `gpu`, starting to make it beside the caller when it is not.
+/// on `gpu`, starting to make it beside the caller when it is not; once
+/// it is, the program with the extras ([`program_with`]) is started
+/// beside the caller too.
 ///
 /// # Errors
 /// When it does not compile.
 pub fn program_ready(gpu: &mut dyn CanvasGpu) -> Result<bool, CanvasGpuError> {
-    gpu.program_ready(program_key(true, false), &program(true))
+    let ready = gpu.program_ready(program_key(true, false), &program(true))?;
+    if ready {
+        // The program with the extras next, beside the interface, so a
+        // picture or a filter's preview that needs it finds it made.
+        gpu.program_soon(program_key(true, true), &program_with(true, true));
+    }
+    Ok(ready)
 }
 
 /// The key of the program [`program_with`] makes.
