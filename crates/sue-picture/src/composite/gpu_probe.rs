@@ -86,22 +86,38 @@ pub fn gpu_wins(cpu: Duration, gpu: Duration) -> bool {
 /// How many times auto measures a discrete GPU again after it lost (a
 /// card busy at launch, with a game or a render, would otherwise leave
 /// the canvas on the processor for the whole session).
-pub const RETRIES: u32 = 3;
+pub const RETRIES: u32 = 6;
 
 /// How long after the last measurement a discrete GPU that lost is
-/// measured again when a picture opens.
+/// measured again when a picture opens, the first time; each try after
+/// waits three times as long, up to [`RETRY_LONGEST`]: 20 s, 1 min,
+/// 3 min, 9 min, then every 10 min, so a load of some minutes (a render,
+/// a game) does not use up every try while it lasts.
 pub const RETRY_ON_OPEN: Duration = Duration::from_secs(20);
 
+/// The longest wait between two tries.
+pub const RETRY_LONGEST: Duration = Duration::from_secs(600);
+
 /// How long after the last measurement a discrete GPU that lost is
-/// measured again anyway.
+/// measured again with no picture opening, at the least.
 pub const RETRY_AFTER: Duration = Duration::from_secs(180);
+
+/// How long after the last measurement try `retries` (from 0) waits for a
+/// picture to open (see [`RETRY_ON_OPEN`]).
+#[must_use]
+pub fn retry_wait(retries: u32) -> Duration {
+    RETRY_ON_OPEN
+        .saturating_mul(3_u32.saturating_pow(retries))
+        .min(RETRY_LONGEST)
+}
 
 /// Whether auto measures the GPU again now: the last measurement found it
 /// slower than the margin asks (`won` false), it is a discrete card (an
 /// integrated GPU or a software one that loses is not busy, it is that
 /// slow), it was measured again fewer than [`RETRIES`] times (`retries`),
-/// and a picture just opened at least [`RETRY_ON_OPEN`] after the last
-/// measurement (`since`), or [`RETRY_AFTER`] passed.
+/// and a picture just opened at least [`retry_wait`] after the last
+/// measurement (`since`), or [`RETRY_AFTER`] (or that wait, if longer)
+/// passed.
 #[must_use]
 pub fn measure_again(
     won: bool,
@@ -110,9 +126,10 @@ pub fn measure_again(
     since: Duration,
     opened: bool,
 ) -> bool {
+    let wait = retry_wait(retries);
     !won && discrete
         && retries < RETRIES
-        && (since >= RETRY_AFTER || (opened && since >= RETRY_ON_OPEN))
+        && (since >= RETRY_AFTER.max(wait) || (opened && since >= wait))
 }
 
 /// Measures compositing on `gpu` against the processor (see the module).
@@ -395,13 +412,108 @@ mod tests {
         assert!(measure_again(false, true, 0, s(200), false));
         // Not right after the last try, even when a picture opens.
         assert!(!measure_again(false, true, 0, s(5), true));
+        // Each try waits three times as long, up to ten minutes.
+        assert!(!measure_again(false, true, 1, s(40), true));
+        assert!(measure_again(false, true, 1, s(60), true));
+        assert!(!measure_again(false, true, 2, s(170), true));
+        assert!(measure_again(false, true, 2, s(180), false));
+        assert!(!measure_again(false, true, 3, s(500), true));
+        assert!(measure_again(false, true, 3, s(540), true));
+        assert_eq!(retry_wait(4), RETRY_LONGEST);
+        assert_eq!(retry_wait(40), RETRY_LONGEST);
         // A few times only.
-        assert!(measure_again(false, true, RETRIES - 1, s(200), true));
+        assert!(measure_again(false, true, RETRIES - 1, s(600), true));
         assert!(!measure_again(false, true, RETRIES, s(10_000), true));
         // A GPU that won stays; an integrated or software one that lost
         // is that slow, not busy.
         assert!(!measure_again(true, true, 0, s(10_000), true));
         assert!(!measure_again(false, false, 0, s(10_000), true));
+    }
+
+    /// Keeps the test GPU busy for `SUE_LOAD_SECONDS` (60): the probe's
+    /// picture composited again and again, a layer's opacity changed each
+    /// frame so every tile is drawn. For trying `measure_again` with a
+    /// busy card from a second process (`busy_card_is_measured_again`).
+    #[test]
+    #[ignore = "loads the GPU for a minute; run by hand"]
+    fn load_the_gpu() {
+        let seconds: u64 = std::env::var("SUE_LOAD_SECONDS")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(60);
+        let _ = super::super::gpu_tests::with_own_canvas(|canvas| {
+            let mut probe = Probe::new();
+            let mut on_gpu = GpuCompositor::shown(CANVAS);
+            let start = Instant::now();
+            let mut frames = 0_u64;
+            while start.elapsed() < Duration::from_secs(seconds) {
+                // Every render redraws the whole picture: a layer's
+                // opacity changes before each, and the queue never runs
+                // dry between rounds.
+                for step in 0..32_u32 {
+                    let opacity = 0.5 + f64::from((frames as u32 * 32 + step) % 64) / 128.0;
+                    apply(
+                        &mut probe.arena,
+                        SetProperty::new(probe.layers[0], picture::OPACITY, opacity),
+                    );
+                    let _ = on_gpu.render(
+                        canvas,
+                        &probe.arena,
+                        probe.picture,
+                        RenderOptions::default(),
+                        None,
+                    );
+                }
+                canvas.finish();
+                frames += 1;
+            }
+            println!("loaded the GPU {seconds} s, {frames} rounds");
+        });
+    }
+
+    /// Auto's measurement and `measure_again` as Sue Paint runs them,
+    /// for `SUE_RETRY_SECONDS` (420), a picture opening every 30 s: run
+    /// it beside `load_the_gpu` to see a busy card win once it is free.
+    #[test]
+    #[ignore = "takes minutes; run by hand beside load_the_gpu"]
+    fn busy_card_is_measured_again() {
+        let seconds: u64 = std::env::var("SUE_RETRY_SECONDS")
+            .ok()
+            .and_then(|text| text.parse().ok())
+            .unwrap_or(420);
+        let _ = super::super::gpu_tests::with_own_canvas(|canvas| {
+            let start = Instant::now();
+            let say = |measured: &Result<Measured, GpuRenderError>| match measured {
+                Ok(m) => println!(
+                    "{:>5.0} s: processor {:.2} ms, GPU {:.2} ms ({:.2} times): {}",
+                    start.elapsed().as_secs_f64(),
+                    m.cpu.as_secs_f64() * 1e3,
+                    m.gpu.as_secs_f64() * 1e3,
+                    m.speedup(),
+                    if m.gpu_wins() { "GPU" } else { "processor" }
+                ),
+                Err(error) => println!("{:>5.0} s: failed {error}", start.elapsed().as_secs_f64()),
+            };
+            let mut last = measure(canvas);
+            say(&last);
+            let mut at = Instant::now();
+            let mut retries = 0;
+            let mut opened_at = Instant::now();
+            while start.elapsed() < Duration::from_secs(seconds) {
+                std::thread::sleep(Duration::from_secs(1));
+                let opened = opened_at.elapsed() >= Duration::from_secs(30);
+                if opened {
+                    opened_at = Instant::now();
+                }
+                let won = last.as_ref().is_ok_and(Measured::gpu_wins);
+                if measure_again(won, true, retries, at.elapsed(), opened) {
+                    retries += 1;
+                    last = measure(canvas);
+                    at = Instant::now();
+                    say(&last);
+                }
+            }
+        });
     }
 
     #[test]

@@ -2353,9 +2353,16 @@ four rounds each. The GPU is used when it is at least
 `gpu_probe::MARGIN` (2) times as fast; the CPU shows the picture until
 the answer comes (a quarter to two and a half seconds, most of it
 making the program). A discrete GPU that lost is measured again, at
-most `gpu_probe::RETRIES` (3) times, when a picture opens 20 s or more
-after the last try or after 3 minutes (`gpu_probe::measure_again`), so
-a card busy at launch gets the canvas once it is free; an integrated or
+most `gpu_probe::RETRIES` (6) times, when a picture opens a while after
+the last try (20 s, then three times as long each time: 1, 3 and 9
+minutes, then every 10, `gpu_probe::retry_wait`) or after 3 minutes or
+that wait (`gpu_probe::measure_again`), so a card busy at launch gets
+the canvas once it is free (tried for real in 0.0.9 with eight processes
+loading the RTX for 150 s and a picture opening every 30 s: the old
+fixed 20 s spent all three tries inside the load, at 33, 64 and 94 s,
+0.15 to 0.21 times the processor each, and never measured again; with
+the growing wait the tries came at 32 and 93 s, inside the load, and
+273 s, after it, where the card was 6 times as fast as under the load); an integrated or
 software one that lost is that slow and is not. Measured here: an RTX 5070 7 to 11 times as fast
 as 8 processor threads, the two-unit Radeon of a Ryzen 7000 0.85 to
 1.0 times under Vulkan and 0.5 to 0.9 under Direct3D 12 (measured again
