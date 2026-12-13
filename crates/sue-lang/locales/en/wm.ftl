@@ -462,6 +462,13 @@ start-count = { $count ->
 start-key-new = New
 start-key-open = Open
 start-key-palette = Command Palette
+# The side bar's buttons reuse the names above (and Settings, About
+# Sue); these are the help lines of their tooltips.
+start-new-hint = Make a new canvas
+start-open-hint = Open a picture or a project from a file
+start-palette-hint = Find any command by its name
+start-settings-hint = Change how Sue looks and works
+start-about-hint = The version, the license and the source code
 # A card's second line: the picture's size in pixels, then when it was
 # last opened.
 start-size-ago = { $width } x { $height }, { $ago }

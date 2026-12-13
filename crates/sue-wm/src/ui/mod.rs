@@ -57,8 +57,8 @@ pub mod tokens;
 pub mod tooltip;
 
 pub use button::{
-    Button, ButtonKind, IconButton, Link, SplitButton, SplitResponse, button, icon_button, link,
-    split_button, toggle_button,
+    Button, ButtonKind, IconButton, Link, SidebarButton, SplitButton, SplitResponse, button,
+    icon_button, link, sidebar_button, split_button, toggle_button,
 };
 pub use card::{
     Card, Thumbnail, ThumbnailCard, ThumbnailOutput, Tile, card, group, section, thumbnail_card,
@@ -101,7 +101,7 @@ pub use tokens::{
     DOCK_TAB_STRIP_HEIGHT, Density, EDGE_CONTRAST, Elevation, FOCUS_RING_WIDTH,
     FORM_LABEL_MAX_WIDTH, HAIRLINE_CONTRAST, Layer, MENU_BAR_HEIGHT, MIN_TEXT_SIZE,
     MUTED_TEXT_CONTRAST, NUMBER_BOX_COMPACT, NUMBER_BOX_REGULAR, PRIMARY_TEXT_CONTRAST, Radius,
-    SCROLL_BAR_WIDTH, SLIDER_THUMB, SLIDER_TRACK, Space, TEXT_CONTRAST, TOOL_BUTTON,
+    SCROLL_BAR_WIDTH, SIDEBAR_WIDTH, SLIDER_THUMB, SLIDER_TRACK, Space, TEXT_CONTRAST, TOOL_BUTTON,
     TOOL_COLUMN_WIDTH, TOOL_ICON, TOOLTIP_DELAY_SECONDS, TextRole, cap_centered_baseline,
     cap_centered_top, contrast, follow_pixels, hairline_width, nested_radius, pixels_per_point,
     set_pixels_per_point, snap, snap_line, snap_rect,

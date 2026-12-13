@@ -24,7 +24,7 @@
 //! - Bars: [`MENU_BAR_HEIGHT`] 28, [`COMMAND_BAR_HEIGHT`] 32,
 //!   [`DOCK_TAB_STRIP_HEIGHT`] 26, [`CANVAS_TAB_STRIP_HEIGHT`] 28,
 //!   [`DIALOG_TITLE_HEIGHT`] 36, [`TOOL_COLUMN_WIDTH`] 40 with
-//!   [`TOOL_BUTTON`] 32 and [`TOOL_ICON`] 20.
+//!   [`TOOL_BUTTON`] 32 and [`TOOL_ICON`] 20, [`SIDEBAR_WIDTH`] 216.
 //! - Lines: a hairline is one physical pixel ([`hairline_width`]); the
 //!   focus ring is [`FOCUS_RING_WIDTH`] (1) of `border_active` inside the
 //!   control's edge; scroll bars are [`SCROLL_BAR_WIDTH`] (8) wide.
@@ -81,6 +81,8 @@ pub const CANVAS_TAB_STRIP_HEIGHT: f32 = 28.0;
 pub const DIALOG_TITLE_HEIGHT: f32 = 36.0;
 /// Width of a tool column.
 pub const TOOL_COLUMN_WIDTH: f32 = 40.0;
+/// Width of a side bar of labelled buttons (Sue START's).
+pub const SIDEBAR_WIDTH: f32 = 216.0;
 /// Side of a button in a tool column.
 pub const TOOL_BUTTON: f32 = 32.0;
 /// Side of the icon of a tool button.
