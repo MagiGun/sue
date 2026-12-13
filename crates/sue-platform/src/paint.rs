@@ -105,17 +105,99 @@ pub fn canvas_suits(info: &wgpu::AdapterInfo) -> bool {
 }
 
 /// How many bytes of pages one picture may keep on the GPU `info`
-/// describes: [`crate::gpu_canvas::BUDGET_DISCRETE`] on a discrete one,
-/// [`crate::gpu_canvas::BUDGET_MOBILE`] on a phone or tablet and
-/// [`crate::gpu_canvas::BUDGET_INTEGRATED`] otherwise.
+/// describes, sized from what the system says of its memory
+/// ([`gpu_memory`], [`canvas_budget_from`]).
 #[must_use]
 pub fn canvas_budget(info: &wgpu::AdapterInfo) -> u64 {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
-        crate::gpu_canvas::BUDGET_MOBILE
+    let kind = if cfg!(any(target_os = "android", target_os = "ios")) {
+        BudgetKind::Mobile
     } else if info.device_type == wgpu::DeviceType::DiscreteGpu {
-        crate::gpu_canvas::BUDGET_DISCRETE
+        BudgetKind::Discrete
     } else {
-        crate::gpu_canvas::BUDGET_INTEGRATED
+        BudgetKind::Integrated
+    };
+    canvas_budget_from(kind, gpu_memory(info))
+}
+
+/// What sizes a GPU canvas's budget (see [`canvas_budget_from`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetKind {
+    /// A graphics card with memory of its own.
+    Discrete,
+    /// A GPU that shares the computer's memory.
+    Integrated,
+    /// A phone's or tablet's GPU.
+    Mobile,
+}
+
+/// What the system says of a GPU's memory and the computer's, in bytes;
+/// `None` where it says nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// The GPU's own memory.
+    pub dedicated: Option<u64>,
+    /// The system memory it may share.
+    pub shared: Option<u64>,
+    /// What the system lets this program use of the GPU's local memory
+    /// now.
+    pub budget: Option<u64>,
+    /// The computer's physical memory.
+    pub system: Option<u64>,
+}
+
+/// What this system says of the memory of the GPU `info` describes:
+/// DXGI's figures on Windows (matched by PCI ids), the physical memory
+/// everywhere it is known.
+#[must_use]
+pub fn gpu_memory(info: &wgpu::AdapterInfo) -> GpuMemory {
+    let system = crate::device::system_memory();
+    #[cfg(target_os = "windows")]
+    if let Some(memory) = sue_windows::memory::adapter_memory(info.vendor, info.device) {
+        return GpuMemory {
+            dedicated: Some(memory.dedicated).filter(|bytes| *bytes > 0),
+            shared: Some(memory.shared).filter(|bytes| *bytes > 0),
+            budget: memory.budget,
+            system,
+        };
+    }
+    let _ = info;
+    GpuMemory {
+        system,
+        ..GpuMemory::default()
+    }
+}
+
+/// The budget of pages one picture may keep on a GPU of `kind` with
+/// `memory`: half of a graphics card's own memory (what the system lets
+/// Sue use of it, where it says) between 1 and 6 GiB; a quarter of the
+/// memory an integrated GPU may share (half the physical memory where
+/// that is not said) between 512 MiB and 4 GiB; an eighth of a phone's or
+/// tablet's memory between 256 MiB and 1 GiB. Where nothing is known,
+/// [`crate::gpu_canvas::BUDGET_DISCRETE`],
+/// [`crate::gpu_canvas::BUDGET_INTEGRATED`] or
+/// [`crate::gpu_canvas::BUDGET_MOBILE`].
+#[must_use]
+pub fn canvas_budget_from(kind: BudgetKind, memory: GpuMemory) -> u64 {
+    const GIB: u64 = 1 << 30;
+    const MIB: u64 = 1 << 20;
+    match kind {
+        BudgetKind::Discrete => memory
+            .budget
+            .or(memory.dedicated)
+            .map_or(crate::gpu_canvas::BUDGET_DISCRETE, |own| {
+                (own / 2).clamp(GIB, 6 * GIB)
+            }),
+        BudgetKind::Integrated => memory
+            .shared
+            .or(memory.system.map(|system| system / 2))
+            .map_or(crate::gpu_canvas::BUDGET_INTEGRATED, |shared| {
+                (shared / 4).clamp(512 * MIB, 4 * GIB)
+            }),
+        BudgetKind::Mobile => memory
+            .system
+            .map_or(crate::gpu_canvas::BUDGET_MOBILE, |system| {
+                (system / 8).clamp(256 * MIB, GIB)
+            }),
     }
 }
 
@@ -1125,6 +1207,102 @@ impl TextureUpload for EguiPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_canvas_budget_follows_the_memory_with_a_floor_and_a_ceiling() {
+        const GIB: u64 = 1 << 30;
+        const MIB: u64 = 1 << 20;
+        let none = GpuMemory::default();
+        // Nothing known: the fixed numbers.
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Discrete, none),
+            crate::gpu_canvas::BUDGET_DISCRETE
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Integrated, none),
+            crate::gpu_canvas::BUDGET_INTEGRATED
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Mobile, none),
+            crate::gpu_canvas::BUDGET_MOBILE
+        );
+        // A 12 GB card: half of what the system lets Sue use, else of
+        // its memory; at most 6 GiB, at least 1.
+        let card = |dedicated, budget| GpuMemory {
+            dedicated: Some(dedicated),
+            budget,
+            ..GpuMemory::default()
+        };
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Discrete, card(12 * GIB, Some(11 * GIB))),
+            11 * GIB / 2
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Discrete, card(8 * GIB, None)),
+            4 * GIB
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Discrete, card(24 * GIB, None)),
+            6 * GIB
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Discrete, card(GIB, None)),
+            GIB
+        );
+        // An integrated GPU: a quarter of the shared memory, else of half
+        // the physical memory; 512 MiB to 4 GiB.
+        let shared = GpuMemory {
+            shared: Some(8 * GIB),
+            system: Some(16 * GIB),
+            ..GpuMemory::default()
+        };
+        assert_eq!(canvas_budget_from(BudgetKind::Integrated, shared), 2 * GIB);
+        let system = |bytes| GpuMemory {
+            system: Some(bytes),
+            ..GpuMemory::default()
+        };
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Integrated, system(8 * GIB)),
+            GIB
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Integrated, system(2 * GIB)),
+            512 * MIB
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Integrated, system(64 * GIB)),
+            4 * GIB
+        );
+        // A phone: an eighth of its memory, 256 MiB to 1 GiB.
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Mobile, system(4 * GIB)),
+            512 * MIB
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Mobile, system(GIB)),
+            256 * MIB
+        );
+        assert_eq!(
+            canvas_budget_from(BudgetKind::Mobile, system(16 * GIB)),
+            GIB
+        );
+    }
+
+    #[test]
+    fn this_machines_gpus_get_a_budget() {
+        let Ok(gpu) = crate::GpuContext::headless_for_tests() else {
+            return;
+        };
+        let info = gpu.adapter.get_info();
+        let memory = gpu_memory(&info);
+        println!(
+            "{} ({:?}): {memory:?}, budget {} MiB",
+            info.name,
+            info.backend,
+            canvas_budget(&info) >> 20
+        );
+        assert!(canvas_budget(&info) >= crate::gpu_canvas::BUDGET_MOBILE);
+    }
 
     #[test]
     fn uploads_borrow_rgba_and_expand_or_shrink_only_when_needed() {

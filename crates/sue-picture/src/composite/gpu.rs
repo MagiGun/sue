@@ -1017,18 +1017,42 @@ fn put(out: &mut [u8], rect: [u32; 4], x: u32, y: u32, color: [f32; 4]) -> bool 
 }
 
 /// Whether the program that composites pictures for the screen is made
-/// on `gpu`, starting to make it beside the caller when it is not.
+/// on `gpu`, starting to make it beside the caller when it is not; once
+/// it is, the program with the extras ([`program_with`]) is started
+/// beside the caller too.
 ///
 /// # Errors
 /// When it does not compile.
 pub fn program_ready(gpu: &mut dyn CanvasGpu) -> Result<bool, CanvasGpuError> {
-    gpu.program_ready(PROGRAM_KEY ^ 1, &program(true))
+    let ready = gpu.program_ready(program_key(true, false), &program(true))?;
+    if ready {
+        // The program with the extras next, beside the interface, so a
+        // picture or a filter's preview that needs it finds it made.
+        gpu.program_soon(program_key(true, true), &program_with(true, true));
+    }
+    Ok(ready)
+}
+
+/// The key of the program [`program_with`] makes.
+#[must_use]
+pub fn program_key(shown: bool, extra: bool) -> u64 {
+    PROGRAM_KEY ^ u64::from(shown) ^ (u64::from(extra) << 1)
 }
 
 /// The program for a canvas over the checkerboard (`shown`) or of
-/// straight RGBA.
+/// straight RGBA, without what few pictures use (see [`program_with`]).
 #[must_use]
 pub fn program(shown: bool) -> String {
+    program_with(shown, false)
+}
+
+/// The program for a canvas over the checkerboard (`shown`) or of
+/// straight RGBA; with `extra`, it also draws layers seen through a
+/// camera, the corrections that mix channels, gradient layers and layer
+/// effects (see [`needs_extra`]). Direct3D's shader compiler takes about
+/// 0.6 s for the plain one and 2.5 s for the other (an RTX 5070).
+#[must_use]
+pub fn program_with(shown: bool, extra: bool) -> String {
     let end = if shown {
         "fn composite(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
     let c = stack(pixel, first, count);
@@ -1042,7 +1066,23 @@ pub fn program(shown: bool) -> String {
 }
 "
     };
-    format!("{PROGRAM}\n{end}")
+    format!("const EXTRA: bool = {extra};\n{PROGRAM}\n{end}")
+}
+
+/// Whether `layers` (folders and all) need the program with the extras:
+/// a layer seen through a camera, a correction that mixes channels, a
+/// gradient layer or layer effects. It may say yes for a layer that ends
+/// up baked; never no for one the shader draws.
+fn needs_extra(layers: &[Layer<'_>]) -> bool {
+    layers.iter().any(|layer| {
+        warp_used(layer).is_some()
+            || !layer.effects.is_plain()
+            || matches!(
+                layer.source,
+                Source::Gradient(_) | Source::Correction(Correction::Pixel(_))
+            )
+            || matches!(&layer.source, Source::Group(members) if needs_extra(members))
+    })
 }
 
 /// Puts `live` on the layer of `layers` it is painted on.
@@ -1353,17 +1393,14 @@ impl GpuCompositor {
         if self.refused == Some(layout) {
             return Err(GpuRenderError::Unsupported(TOO_LARGE));
         }
-        let key = if self.shown {
-            PROGRAM_KEY ^ 1
-        } else {
-            PROGRAM_KEY
-        };
+        let extra = needs_extra(&layers);
+        let key = program_key(self.shown, extra);
         if self.hasty {
-            if !gpu.program_ready(key, &program(self.shown))? {
+            if !gpu.program_ready(key, &program_with(self.shown, extra))? {
                 return Err(GpuRenderError::Waiting);
             }
         } else {
-            gpu.program(key, &program(self.shown))?;
+            gpu.program(key, &program_with(self.shown, extra))?;
         }
         self.budget = gpu.budget();
         let found = &mut self.content;

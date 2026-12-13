@@ -378,3 +378,51 @@ mod tests {
         );
     }
 }
+
+/// The physical memory of this computer in bytes, where the system says:
+/// Windows through `GlobalMemoryStatusEx`, Linux and Android from
+/// `/proc/meminfo`; `None` elsewhere (macOS, iOS, the browser).
+#[must_use]
+pub fn system_memory() -> Option<u64> {
+    #[cfg(target_os = "windows")]
+    {
+        sue_windows::memory::system_memory()
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+        meminfo_total(&text)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
+    {
+        None
+    }
+}
+
+/// `MemTotal` of a `/proc/meminfo` text, in bytes.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "android", test)),
+    allow(dead_code)
+)]
+fn meminfo_total(text: &str) -> Option<u64> {
+    let line = text.lines().find(|line| line.starts_with("MemTotal:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+#[cfg(test)]
+mod memory_tests {
+    #[test]
+    fn meminfo_gives_the_total_in_bytes() {
+        let text = "MemTotal:       16303272 kB\nMemFree:          123456 kB\n";
+        assert_eq!(super::meminfo_total(text), Some(16_303_272 * 1024));
+        assert_eq!(super::meminfo_total("MemFree: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn this_computer_says_its_memory() {
+        if cfg!(any(target_os = "windows", target_os = "linux")) {
+            assert!(super::system_memory().is_some_and(|bytes| bytes >= 1 << 30));
+        }
+    }
+}

@@ -359,6 +359,14 @@ pub trait CanvasGpu {
         self.program(key, source).map(|()| true)
     }
 
+    /// Starts making program `key` from `source` beside the interface,
+    /// for later, where programs are made on a thread of their own; does
+    /// nothing where they are made then and there (the browser), so it
+    /// never makes the interface wait.
+    fn program_soon(&mut self, key: u64, source: &str) {
+        let _ = (key, source);
+    }
+
     /// How many bytes of pages one picture may keep on this GPU; a
     /// picture that needs more is left to the CPU.
     fn budget(&self) -> u64 {
@@ -1506,6 +1514,15 @@ impl CanvasGpu for GpuCanvas {
     fn program_ready(&mut self, key: u64, source: &str) -> Result<bool, CanvasGpuError> {
         self.check()?;
         self.programs.ready(&self.device, key, source)
+    }
+
+    fn program_soon(&mut self, key: u64, source: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.check().is_ok() && !self.programs.made().contains_key(&key) {
+            let _ = self.programs.ready_beside(&self.device, key, source);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (key, source);
     }
 
     fn budget(&self) -> u64 {

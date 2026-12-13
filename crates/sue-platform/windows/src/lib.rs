@@ -19,6 +19,8 @@
 //! - [`decode`]: movies and sound read through the Media Foundation
 //!   Source Reader, on the graphics card where it can, with exact frame
 //!   seeking, for Sue VE.
+//! - [`memory`]: how much memory the computer and its graphics adapters
+//!   have, for the GPU canvas's page budget.
 //! - [`media`]: MP4 movies through the Media Foundation Sink Writer, with
 //!   Windows' own H.264 and AAC encoders, and reading one back.
 //! - [`screen`]: the colour of a pixel on the screen, and a pick that
@@ -32,5 +34,7 @@ pub mod camera;
 pub mod decode;
 #[cfg(target_os = "windows")]
 pub mod media;
+#[cfg(target_os = "windows")]
+pub mod memory;
 #[cfg(target_os = "windows")]
 pub mod screen;

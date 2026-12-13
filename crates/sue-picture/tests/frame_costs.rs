@@ -48,7 +48,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sue_brush::buffer::TILE;
 use sue_brush::input::{Device, Kind, Sample, Settings};
@@ -1523,20 +1523,58 @@ fn frame_costs() {
         gpu.as_ref()
             .map_or("no GPU".to_owned(), |gpu| gpu.context.adapter_label())
     );
-    // The program made the first time in this process, before anything
-    // else asks for it (what a launch pays once).
+    // The programs made the first time in this process, before anything
+    // else asks for them (what a launch pays once): the compositor's
+    // plain one, the one with the extras, the 3D one and the filters'.
     if let Some(gpu) = gpu.as_mut()
         && let Some(canvas) = gpu.painter.canvas_gpu()
     {
-        use sue_picture::composite::gpu::{PROGRAM_KEY, program};
+        use sue_picture::composite::gpu::{program_key, program_with};
+        for (extra, name) in [(false, "plain"), (true, "with the extras")] {
+            let start = Instant::now();
+            let made = canvas.program(program_key(true, extra), &program_with(true, extra));
+            println!(
+                "compositor program ({name}) made in {:.0} ms{}",
+                ms(start),
+                made.err()
+                    .map(|error| format!(" (failed: {error})"))
+                    .unwrap_or_default()
+            );
+        }
         let start = Instant::now();
-        let made = canvas.program(PROGRAM_KEY ^ 1, &program(true));
+        while matches!(
+            canvas.mesh_ready(
+                sue_picture::three::gpu::PROGRAM_KEY,
+                sue_picture::three::gpu::PROGRAM,
+                16
+            ),
+            Ok(false)
+        ) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        println!("3D program made in {:.0} ms", ms(start));
+        // The filter programs as `composite::gpu::filter` makes them.
+        let text = include_str!("../src/filters.wgsl");
+        let mut parts = text.split("\n//// ");
+        let shared = parts.next().unwrap_or_default();
+        let filters: Vec<String> = parts.map(|part| format!("{shared}\n// {part}")).collect();
+        let start = Instant::now();
+        let mut ready = vec![false; filters.len()];
+        while !ready.iter().all(|done| *done) {
+            for (index, text) in filters.iter().enumerate() {
+                if !ready[index] {
+                    ready[index] = !matches!(
+                        canvas.filter_ready(0x5375_655f_6669_6c80 + index as u64, text),
+                        Ok(false)
+                    );
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         println!(
-            "program made in {:.0} ms, the first time in this process{}",
-            ms(start),
-            made.err()
-                .map(|error| format!(" (failed: {error})"))
-                .unwrap_or_default()
+            "{} filter programs made in {:.0} ms",
+            filters.len(),
+            ms(start)
         );
     }
     let size = [4000, 3000];

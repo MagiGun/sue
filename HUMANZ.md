@@ -2314,8 +2314,16 @@ clipping and blending, is made on the CPU into pages of the canvas's
 own squares and blended in the shader like any layer, again only in the
 squares whose rasters, masks or stroke changed (with the reach of
 borders and edges). That is exact because none of it reads under the
-layer. A picture whose pages pass the GPU's budget (`BUDGET_DISCRETE`
-2 GiB, `BUDGET_INTEGRATED` 512 MiB, `BUDGET_MOBILE` 256 MiB) has its
+layer. The GPU's budget for a picture's pages is sized from what the
+system says of its memory (`paint::canvas_budget_from`, DXGI's figures
+on Windows through `sue_windows::memory`, the physical memory from
+`device::system_memory`): half a card's own memory (what Windows lets
+Sue use of it) between 1 and 6 GiB, a quarter of the memory an
+integrated GPU shares between 512 MiB and 4 GiB, an eighth of a phone's
+memory between 256 MiB and 1 GiB, and `BUDGET_DISCRETE` 2 GiB,
+`BUDGET_INTEGRATED` 512 MiB or `BUDGET_MOBILE` 256 MiB where nothing is
+known (here: the RTX 5070 5.5 GiB, the Radeon of the Ryzen 3.9 GiB). A
+picture whose pages pass it has its
 lowest layers baked into one (`fit_budget`; exact, as they composite
 from nothing either way), as few as leave the rest room; only a canvas
 that alone passes the budget stays on the CPU. Pages of layers not
@@ -2339,9 +2347,20 @@ whole 8-bit pages straight from the raster, and a picture's squares
 are looked at on every core. The program is made once per device and
 shared by every canvas on it (`gpu_canvas::Programs`), on a thread of
 its own (`program_ready`), the CPU showing the picture meanwhile; the
-shell starts it at launch (`sue_paint::warm_gpu`), as Direct3D 12's
-compiler takes about three seconds for it (Vulkan a few to 400 ms). A
-picture moves to the GPU only between strokes and drags.
+shell starts it at launch (`sue_paint::warm_gpu`). The program comes
+in two (`composite::gpu::program_with`, a `const EXTRA` put before
+`gpu.wgsl`): the plain one, and one with what few pictures use
+(cameras, corrections that mix channels, gradient layers and layer
+effects, `needs_extra`), started beside the interface once the plain
+one is made (`CanvasGpu::program_soon`). Direct3D 12's compiler (FXC)
+took 3.6 to 4.1 s of processor time for the single program of 0.0.8
+and takes 0.55 to 0.7 s for the plain one: its time grew with the blend
+mode switch, inlined three times a layer before the layer loop called
+`mix_mode` once. Made in (frame_costs, a busy machine): RTX 5070 under
+Direct3D 12 0.7 to 0.9 s plain, 2.3 to 3.0 s with the extras, the 3D
+program 0.27 to 0.6 s and the five filter programs 0.08 to 0.36 s; the
+Radeon 0.5 to 0.8 s, 1.8 to 2.6 s, 0.18 to 0.49 s and 0.07 to 0.17 s.
+Vulkan makes them in a few to 400 ms. A picture moves to the GPU only between strokes and drags.
 Sue Paint chooses per picture and per frame (`canvas::gpu`): with
 `display.gpu_compositing` allowing it, no color proof and no timelapse
 being recorded, the GPU draws the canvas, the navigator and the tiled
@@ -2361,9 +2380,16 @@ four rounds each. The GPU is used when it is at least
 `gpu_probe::MARGIN` (2) times as fast; the CPU shows the picture until
 the answer comes (a quarter to two and a half seconds, most of it
 making the program). A discrete GPU that lost is measured again, at
-most `gpu_probe::RETRIES` (3) times, when a picture opens 20 s or more
-after the last try or after 3 minutes (`gpu_probe::measure_again`), so
-a card busy at launch gets the canvas once it is free; an integrated or
+most `gpu_probe::RETRIES` (6) times, when a picture opens a while after
+the last try (20 s, then three times as long each time: 1, 3 and 9
+minutes, then every 10, `gpu_probe::retry_wait`) or after 3 minutes or
+that wait (`gpu_probe::measure_again`), so a card busy at launch gets
+the canvas once it is free (tried for real in 0.0.9 with eight processes
+loading the RTX for 150 s and a picture opening every 30 s: the old
+fixed 20 s spent all three tries inside the load, at 33, 64 and 94 s,
+0.15 to 0.21 times the processor each, and never measured again; with
+the growing wait the tries came at 32 and 93 s, inside the load, and
+273 s, after it, where the card was 6 times as fast as under the load); an integrated or
 software one that lost is that slow and is not. Measured here: an RTX 5070 7 to 11 times as fast
 as 8 processor threads, the two-unit Radeon of a Ryzen 7000 0.85 to
 1.0 times under Vulkan and 0.5 to 0.9 under Direct3D 12 (measured again

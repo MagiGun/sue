@@ -1,3 +1,9 @@
+// `gpu.rs` puts `const EXTRA: bool` first: whether this is the program
+// with what few pictures use (cameras, the corrections that mix channels,
+// gradient layers and layer effects). Without them the program is half
+// the size, and Direct3D's shader compiler makes it in a fraction of the
+// time.
+//
 // The layer stack on the GPU: the same steps as `rows::fold` and
 // `BlendMode::composite`, pixel by pixel, from the words `gpu.rs` writes
 // for each tile. The executor's prelude (sue_platform::PRELUDE) comes
@@ -346,8 +352,10 @@ fn glows(mode: u32) -> bool {
     return mode == 10u || mode == 12u;
 }
 
-// `BlendMode::composite`: straight `source` over straight `backdrop`.
-fn blend(mode: u32, backdrop: vec4<f32>, source: vec4<f32>) -> vec4<f32> {
+// `BlendMode::composite`: straight `source` over straight `backdrop`,
+// `mixed` the mode's mix of their colors (`mix_mode` of the backdrop and
+// the source, the source premultiplied for the modes that glow).
+fn blend_mixed(mode: u32, backdrop: vec4<f32>, source: vec4<f32>, mixed: vec3<f32>) -> vec4<f32> {
     let alpha_b = backdrop.w;
     let alpha_s = source.w;
     if (alpha_s <= 0.0) {
@@ -360,13 +368,8 @@ fn blend(mode: u32, backdrop: vec4<f32>, source: vec4<f32>) -> vec4<f32> {
     let back = backdrop.xyz;
     let front = source.xyz;
     if (glows(mode)) {
-        let lit = mix_mode(mode, back, front * alpha_s);
-        let premultiplied = alpha_s * (1.0 - alpha_b) * front + alpha_b * lit;
+        let premultiplied = alpha_s * (1.0 - alpha_b) * front + alpha_b * mixed;
         return vec4<f32>(clamp(premultiplied / alpha, vec3<f32>(0.0), vec3<f32>(1.0)), min(alpha, 1.0));
-    }
-    var mixed = front;
-    if (mode != 0u && alpha_b > 0.0) {
-        mixed = mix_mode(mode, back, front);
     }
     let shown = (1.0 - alpha_b) * front + alpha_b * mixed;
     let premultiplied = alpha_s * shown + alpha_b * back * (1.0 - alpha_s);
@@ -594,7 +597,7 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         }
         var m0 = vec4<f32>(0.0);
         var m1 = vec4<f32>(0.0);
-        let warped = (flags & WARP) != 0u;
+        let warped = EXTRA && (flags & WARP) != 0u;
         if (warped) {
             m0 = floats(word(i));
             m1 = floats(word(i + 1u));
@@ -619,7 +622,7 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         } else if (kind == FLAT) {
             source = floats(word(i));
             i = i + 1u;
-        } else if (kind == GRADIENT) {
+        } else if (EXTRA && kind == GRADIENT) {
             source = gradient_at(word(i), bitcast<vec4<f32>>(word(i + 1u)), pixel);
             i = i + 2u;
         } else if (kind == CORRECTION) {
@@ -662,42 +665,50 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             e2 = word(i + 1u);
             i = i + 2u;
         }
-        if (kind == CORRECTION || kind == MIXING) {
-            let strength = opacity * cover * outer;
-            if (color.w > 0.0 && strength > 0.0) {
-                let rgb = color.xyz;
-                var fixed_by = vec3<f32>(0.0);
-                if (kind == MIXING) {
-                    fixed_by = mixing(op, rgb, p0, p1, p2);
-                } else {
-                    fixed_by = vec3<f32>(
-                        gray_texel(lut, vec2<i32>(i32(to_byte(rgb.x)), 0)),
-                        gray_texel(lut, vec2<i32>(i32(to_byte(rgb.y)), 1)),
-                        gray_texel(lut, vec2<i32>(i32(to_byte(rgb.z)), 2)),
-                    );
-                }
-                let fixed = mix_mode(mode, rgb, fixed_by);
-                color = vec4<f32>(rgb + (fixed - rgb) * strength, color.w);
+        // One `mix_mode` a layer, whatever its kind: the shader compiler
+        // inlines its 27 modes once, not three times (Direct3D's takes a
+        // third less time for it).
+        let corrects = kind == CORRECTION || kind == MIXING;
+        let strength = opacity * cover * outer;
+        var front = vec3<f32>(0.0);
+        if (corrects) {
+            let rgb = color.xyz;
+            if (EXTRA && kind == MIXING) {
+                front = mixing(op, rgb, p0, p1, p2);
+            } else {
+                front = vec3<f32>(
+                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.x)), 0)),
+                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.y)), 1)),
+                    gray_texel(lut, vec2<i32>(i32(to_byte(rgb.z)), 2)),
+                );
             }
-            continue;
-        }
-        source.w = source.w * cover;
-        if (head.z > 0u) {
-            source.w = source.w * outer;
-        }
-        if ((flags & TINT) != 0u) {
-            source = vec4<f32>(source.xyz + (tint.xyz - source.xyz) * tint.w, source.w);
-        }
-        if ((flags & EFFECT) != 0u) {
-            source = effect(source, e1, e2);
-        }
-        source.w = source.w * opacity;
-        if ((flags & CLIP) != 0u) {
-            source.w = source.w * base_alpha;
         } else {
-            base_alpha = source.w;
+            source.w = source.w * cover;
+            if (head.z > 0u) {
+                source.w = source.w * outer;
+            }
+            if ((flags & TINT) != 0u) {
+                source = vec4<f32>(source.xyz + (tint.xyz - source.xyz) * tint.w, source.w);
+            }
+            if (EXTRA && (flags & EFFECT) != 0u) {
+                source = effect(source, e1, e2);
+            }
+            source.w = source.w * opacity;
+            if ((flags & CLIP) != 0u) {
+                source.w = source.w * base_alpha;
+            } else {
+                base_alpha = source.w;
+            }
+            front = select(source.xyz, source.xyz * source.w, glows(mode));
         }
-        color = blend(mode, color, source);
+        let mixed = mix_mode(mode, color.xyz, front);
+        if (corrects) {
+            if (color.w > 0.0 && strength > 0.0) {
+                color = vec4<f32>(color.xyz + (mixed - color.xyz) * strength, color.w);
+            }
+        } else {
+            color = blend_mixed(mode, color, source, mixed);
+        }
     }
     return color;
 }
