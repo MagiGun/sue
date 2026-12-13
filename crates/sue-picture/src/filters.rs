@@ -1731,16 +1731,39 @@ fn under(pixel: &mut [u8; 4], rgb: [u8; 3], alpha: f32) {
     pixel[3] = (out * 255.0).round() as u8;
 }
 
+///
+/// The gray blurred as [`blur`] blurs an opaque gray picture, one channel
+/// instead of four alike: opaque, every channel is premultiplied by
+/// exactly 1 and summed alone, so the bytes are the same.
 fn blurred_values(values: &[f32], width: u32, height: u32, radius: f32) -> Vec<f32> {
-    let mut gray: Vec<u8> = values
-        .iter()
-        .flat_map(|value| {
-            let byte = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-            [byte, byte, byte, 255]
-        })
-        .collect();
-    blur(&mut gray, width, height, radius);
-    gray.chunks(4).map(|p| f32::from(p[0]) / 255.0).collect()
+    let (w, h) = (width as usize, height as usize);
+    let mut data = vec![[0.0_f32; 1]; values.len()];
+    by_rows(&mut data, w, |y, row| {
+        let line = &values[y * w..][..w];
+        for (out, value) in row.iter_mut().zip(line) {
+            *out = [f32::from((value.clamp(0.0, 1.0) * 255.0).round() as u8)];
+        }
+    });
+    let mut scratch = vec![[0.0_f32; 1]; data.len()];
+    let box_radius = box_radius_of(radius);
+    for _ in 0..3 {
+        box_pass(&data, &mut scratch, w, h, box_radius, true);
+        box_pass(&scratch, &mut data, w, h, box_radius, false);
+    }
+    let mut out = vec![0.0_f32; values.len()];
+    by_rows(&mut out, w, |y, row| {
+        for (out, [value]) in row.iter_mut().zip(&data[y * w..][..w]) {
+            *out = f32::from(round(*value).clamp(0.0, 255.0) as u8) / 255.0;
+        }
+    });
+    out
+}
+
+/// The radius of the three box blurs [`blur`] makes a Gaussian of.
+fn box_radius_of(radius: f32) -> usize {
+    ((radius * radius * 4.0 / 3.0 + 1.0).sqrt() / 2.0)
+        .round()
+        .max(1.0) as usize
 }
 
 /// Line Extraction: where the picture is darker than its surroundings (a
@@ -1793,9 +1816,7 @@ fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
             }
         });
     }
-    let box_radius = ((radius * radius * 4.0 / 3.0 + 1.0).sqrt() / 2.0)
-        .round()
-        .max(1.0) as usize;
+    let box_radius = box_radius_of(radius);
     let mut scratch = vec![[0.0_f32; 4]; data.len()];
     for _ in 0..3 {
         box_pass(&data, &mut scratch, w, h, box_radius, true);
@@ -1826,9 +1847,9 @@ fn blur(pixels: &mut [u8], width: u32, height: u32, radius: f32) {
 /// through a running sum along each line. Lines are worked alone (rows
 /// spread over the cores, columns in bands of their own), each in the
 /// same order as ever, so the floats are the same however it is split.
-fn box_pass(
-    source: &[[f32; 4]],
-    target: &mut [[f32; 4]],
+fn box_pass<const N: usize>(
+    source: &[[f32; N]],
+    target: &mut [[f32; N]],
     width: usize,
     height: usize,
     radius: usize,
@@ -1838,10 +1859,10 @@ fn box_pass(
     if horizontal {
         by_rows(target, width, |line, row| {
             let source = &source[line * width..][..width];
-            let mut sum = [0.0_f32; 4];
+            let mut sum = [0.0_f32; N];
             for offset in 0..=radius * 2 {
                 let at = offset.saturating_sub(radius).min(width - 1);
-                for channel in 0..4 {
+                for channel in 0..N {
                     sum[channel] += source[at][channel];
                 }
             }
@@ -1849,7 +1870,7 @@ fn box_pass(
                 *out = sum.map(|value| value / span);
                 let leaving = at.saturating_sub(radius);
                 let entering = (at + radius + 1).min(width - 1);
-                for channel in 0..4 {
+                for channel in 0..N {
                     sum[channel] += source[entering][channel] - source[leaving][channel];
                 }
             }
@@ -1867,38 +1888,51 @@ fn box_pass(
         .step_by(per)
         .map(|from| (from, (from + per).min(width)))
         .collect();
-    let done = crate::composite::split(&bands, |&(from, to)| {
+    // Each band writes its own part of every row of `target` straight.
+    let mut parts: Vec<Vec<&mut [[f32; N]]>> = bands.iter().map(|_| Vec::new()).collect();
+    for row in target.chunks_mut(width) {
+        let mut rest = row;
+        for (part, (from, to)) in parts.iter_mut().zip(&bands) {
+            let (mine, after) = rest.split_at_mut(to - from);
+            part.push(mine);
+            rest = after;
+        }
+    }
+    let work = |(from, to): (usize, usize), rows: Vec<&mut [[f32; N]]>| {
         let band = to - from;
-        let mut out = vec![[0.0_f32; 4]; band * height];
-        let mut sums = vec![[0.0_f32; 4]; band];
+        let mut sums = vec![[0.0_f32; N]; band];
         for offset in 0..=radius * 2 {
             let at = offset.saturating_sub(radius).min(height - 1);
             let line = &source[at * width + from..][..band];
             for (sum, value) in sums.iter_mut().zip(line) {
-                for channel in 0..4 {
+                for channel in 0..N {
                     sum[channel] += value[channel];
                 }
             }
         }
-        for at in 0..height {
+        for (at, row) in rows.into_iter().enumerate() {
             let leaving = &source[at.saturating_sub(radius) * width + from..][..band];
             let entering = &source[(at + radius + 1).min(height - 1) * width + from..][..band];
-            let row = &mut out[at * band..][..band];
             for (index, sum) in sums.iter_mut().enumerate() {
                 row[index] = sum.map(|value| value / span);
-                for channel in 0..4 {
+                for channel in 0..N {
                     sum[channel] += entering[index][channel] - leaving[index][channel];
                 }
             }
         }
-        out
-    });
-    for ((from, to), out) in bands.iter().zip(done) {
-        let band = to - from;
-        for (y, row) in out.chunks(band).enumerate() {
-            target[y * width + from..y * width + to].copy_from_slice(row);
+    };
+    if bands.len() <= 1 {
+        for (band, rows) in bands.into_iter().zip(parts) {
+            work(band, rows);
         }
+        return;
     }
+    std::thread::scope(|scope| {
+        for (band, rows) in bands.into_iter().zip(parts) {
+            let work = &work;
+            scope.spawn(move || work(band, rows));
+        }
+    });
 }
 
 /// Averages square blocks.
@@ -1937,25 +1971,27 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
     let sigma = 0.8 + 2.2 * strength.clamp(0.0, 1.0);
     let reach = (sigma * 2.0).ceil() as usize;
     let (w, h) = (width as usize, height as usize);
-    // The largest value within `reach` of each place, rows then columns.
+    // The largest value within `reach` of each place, rows then columns
+    // (rows spread over the cores; the largest is the same in any order).
     let nearby_peak = |field: &[f32]| -> Vec<f32> {
         let mut rows = vec![0.0_f32; field.len()];
-        for y in 0..h {
-            for x in 0..w {
+        by_rows(&mut rows, w, |y, row| {
+            let line = &field[y * w..][..w];
+            for (x, out) in row.iter_mut().enumerate() {
                 let (from, to) = (x.saturating_sub(reach), (x + reach + 1).min(w));
-                rows[y * w + x] = field[y * w + from..y * w + to]
-                    .iter()
-                    .copied()
-                    .fold(0.0, f32::max);
+                *out = line[from..to].iter().copied().fold(0.0, f32::max);
             }
-        }
+        });
         let mut peak = vec![0.0_f32; field.len()];
-        for x in 0..w {
-            for y in 0..h {
-                let (from, to) = (y.saturating_sub(reach), (y + reach + 1).min(h));
-                peak[y * w + x] = (from..to).map(|row| rows[row * w + x]).fold(0.0, f32::max);
+        by_rows(&mut peak, w, |y, row| {
+            let (from, to) = (y.saturating_sub(reach), (y + reach + 1).min(h));
+            for line in from..to {
+                let line = &rows[line * w..][..w];
+                for (out, value) in row.iter_mut().zip(line) {
+                    *out = out.max(*value);
+                }
             }
-        }
+        });
         peak
     };
     // A value field smoothed: blurred, then cut again where the original
@@ -1965,20 +2001,23 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
     let smooth_field = |field: &[f32]| -> Vec<f32> {
         let soft = blurred_values(field, width, height, sigma);
         let (soft_peak, own_peak) = (nearby_peak(&soft), nearby_peak(field));
-        soft.iter()
-            .zip(soft_peak.iter().zip(&own_peak))
-            .map(|(value, (top, own))| {
-                if *top <= 1e-3 || *own <= 1e-3 {
-                    return 0.0;
+        let mut out = vec![0.0_f32; field.len()];
+        by_rows(&mut out, w, |y, row| {
+            let at = y * w;
+            for (x, out) in row.iter_mut().enumerate() {
+                let (value, top, own) = (soft[at + x], soft_peak[at + x], own_peak[at + x]);
+                if top <= 1e-3 || own <= 1e-3 {
+                    continue;
                 }
                 let thin = (top / own).clamp(0.0, 1.0);
                 let level = (-0.785 * thin * thin).exp();
                 // A softer edge where there is room for one.
                 let band = 0.3 * (1.0 - level) + 0.03;
                 let t = ((value / top - level) / band + 0.5).clamp(0.0, 1.0);
-                own * t * t * (3.0 - 2.0 * t)
-            })
-            .collect()
+                *out = own * t * t * (3.0 - 2.0 * t);
+            }
+        });
+        out
     };
     let see_through = pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 250);
     if see_through {
@@ -1991,24 +2030,34 @@ fn smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
         let smoothed = smooth_field(&alpha);
         let mut colors = pixels.to_vec();
         blur(&mut colors, width, height, sigma);
-        for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            if pixel[3] == 0 {
-                pixel[..3].copy_from_slice(&colors[index * 4..index * 4 + 3]);
+        by_rows(pixels, w * 4, |y, row| {
+            for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let index = y * w + x;
+                if pixel[3] == 0 {
+                    pixel[..3].copy_from_slice(&colors[index * 4..index * 4 + 3]);
+                }
+                pixel[3] = (smoothed[index] * 255.0).round() as u8;
             }
-            pixel[3] = (smoothed[index] * 255.0).round() as u8;
-        }
+        });
     } else {
         for channel in 0..3 {
-            let dark: Vec<f32> = pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|pixel| 1.0 - f32::from(pixel[channel]) / 255.0)
-                .collect();
-            let smoothed = smooth_field(&dark);
-            for (pixel, value) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(smoothed) {
-                pixel[channel] = ((1.0 - value) * 255.0).round() as u8;
+            let mut dark = vec![0.0_f32; w * h];
+            {
+                let pixels = &*pixels;
+                by_rows(&mut dark, w, |y, row| {
+                    let line = &pixels[y * w * 4..][..w * 4];
+                    for (value, pixel) in row.iter_mut().zip(line.as_chunks::<4>().0) {
+                        *value = 1.0 - f32::from(pixel[channel]) / 255.0;
+                    }
+                });
             }
+            let smoothed = smooth_field(&dark);
+            by_rows(pixels, w * 4, |y, row| {
+                let line = &smoothed[y * w..][..w];
+                for (pixel, value) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+                    pixel[channel] = ((1.0 - value) * 255.0).round() as u8;
+                }
+            });
         }
     }
 }

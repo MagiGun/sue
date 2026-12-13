@@ -546,6 +546,208 @@ fn a_filter_changed_while_drawn_in_parts_shows_the_new_one() {
     });
 }
 
+/// Unsharp Mask's threshold on the GPU is decided as `apply` decides it:
+/// on the difference of two bytes, the pixel's and its blur's. Wherever
+/// the GPU's blur gives the CPU's byte the preview is what OK keeps; the
+/// pixels it misses are all where the blur itself is a byte off (its
+/// floats summed in another order than the CPU's running sums).
+#[test]
+fn unsharp_mask_on_the_gpu_misses_only_where_its_blur_does() {
+    let size = [700, 500];
+    let (mut arena, picture, mut history) = picture(size[0], size[1], None);
+    let layer = painted(&mut arena, &mut history, picture, size, drawing);
+    let before = doc::raster(&arena, layer)
+        .unwrap()
+        .bytes()
+        .unwrap()
+        .to_vec();
+    let mut compositor = GpuCompositor::new(15);
+    with_own_canvas(|canvas| {
+        let mut drawn = |filter: Filter| {
+            compositor.set_filter_preview(Some(LayerFilter::new(layer, filter)));
+            for _ in 0..4000 {
+                compositor
+                    .render(canvas, &arena, picture, RenderOptions::default(), None)
+                    .expect("the GPU draws it");
+                if compositor.filter_preview_shown() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(compositor.filter_preview_shown(), "{filter:?} shown");
+            canvas.read_filter().expect("the preview's pixels")
+        };
+        for (radius, amount, threshold) in [(5.0, 1.2, 0.02), (3.0, 2.0, 0.05), (12.0, 0.8, 0.01)] {
+            let unsharp = Filter::Unsharp {
+                radius,
+                amount,
+                threshold,
+            };
+            let gpu = drawn(unsharp);
+            let gpu_blur = drawn(Filter::GaussianBlur { radius });
+            let mut cpu_blur = before.clone();
+            Filter::GaussianBlur { radius }.apply(&mut cpu_blur, size[0], size[1], None, [0, 0]);
+            let mut kept = before.clone();
+            unsharp.apply(&mut kept, size[0], size[1], None, [0, 0]);
+            // `apply`'s threshold and push on the GPU's blur.
+            let limit = threshold * 255.0;
+            let mut on_gpu_blur = before.clone();
+            for (index, value) in on_gpu_blur.iter_mut().enumerate() {
+                if index % 4 == 3 {
+                    continue;
+                }
+                let difference = f32::from(*value) - f32::from(gpu_blur[index]);
+                if difference.abs() >= limit {
+                    *value = (f32::from(*value) + difference * amount)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+            let (mut missed, mut blur_off) = (0, 0);
+            for index in 0..gpu.len() {
+                assert_eq!(
+                    gpu[index], on_gpu_blur[index],
+                    "{unsharp:?} at byte {index}"
+                );
+                if gpu[index] != kept[index] {
+                    missed += 1;
+                    assert_ne!(
+                        gpu_blur[index], cpu_blur[index],
+                        "{unsharp:?}: missed where the blur agrees, byte {index}"
+                    );
+                }
+                if gpu_blur[index] != cpu_blur[index] {
+                    blur_off += 1;
+                }
+            }
+            println!(
+                "{unsharp:?}: {missed} bytes missed of {}, the blur a byte off in {blur_off}",
+                gpu.len()
+            );
+        }
+        compositor.set_filter_preview(None);
+        compositor.release(canvas);
+    });
+}
+
+/// The previews drawn strip by strip (each strip's textures kept to
+/// `strip` bytes) over the part of the layer `view` shows (`None`: all
+/// of it): the area drawn, the page squares round the view, is what
+/// `Filter::apply` keeps there, within the same bounds as a whole layer.
+fn check_area(view: Option<[u32; 4]>, strip: u64, filters: &[(Filter, f64, u8, f64)]) {
+    let size = [700, 500];
+    let (mut arena, picture, mut history) = picture(size[0], size[1], None);
+    let layer = painted(&mut arena, &mut history, picture, size, drawing);
+    let before = doc::raster(&arena, layer)
+        .unwrap()
+        .bytes()
+        .unwrap()
+        .to_vec();
+    let page = sue_platform::PAGE;
+    let area = view.map_or([0, 0, size[0], size[1]], |[x0, y0, x1, y1]| {
+        [
+            x0 / page * page,
+            y0 / page * page,
+            (x1.div_ceil(page) * page).min(size[0]),
+            (y1.div_ceil(page) * page).min(size[1]),
+        ]
+    });
+    let mut compositor = GpuCompositor::new(14);
+    with_own_canvas(|canvas| {
+        canvas.set_filter_strip_bytes(Some(strip));
+        for &(filter, mean, worst, over) in filters {
+            compositor.set_filter_preview(Some(LayerFilter {
+                view,
+                ..LayerFilter::new(layer, filter)
+            }));
+            for _ in 0..4000 {
+                compositor
+                    .render(canvas, &arena, picture, RenderOptions::default(), None)
+                    .expect("the GPU draws it");
+                if compositor.filter_preview_shown() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(compositor.filter_preview_shown(), "{filter:?} shown");
+            let shown = canvas.read_filter().expect("the preview's pixels");
+            let mut want = before.clone();
+            filter.apply(&mut want, size[0], size[1], None, [0, 0]);
+            let row = (area[2] - area[0]) as usize * 4;
+            let want: Vec<u8> = (area[1]..area[3])
+                .flat_map(|y| {
+                    let at = (y * size[0] + area[0]) as usize * 4;
+                    want[at..at + row].to_vec()
+                })
+                .collect();
+            assert_eq!(shown.len(), want.len(), "{filter:?}: the area drawn");
+            let got = found(&shown, &want);
+            println!(
+                "{filter:?} over {area:?}, strips of {strip} bytes: {got:?}, {} bytes on the GPU",
+                canvas.filter_bytes()
+            );
+            assert!(
+                got.mean <= mean && got.worst <= worst && got.over <= over,
+                "{filter:?}: {got:?}"
+            );
+            assert!(
+                canvas.filter_bytes() <= strip * 2 + u64::from(size[0] * size[1]) * 4,
+                "{filter:?}: {} bytes",
+                canvas.filter_bytes()
+            );
+        }
+        compositor.set_filter_preview(None);
+        compositor
+            .render(canvas, &arena, picture, RenderOptions::default(), None)
+            .expect("the GPU draws it");
+        compositor.release(canvas);
+        assert_eq!(canvas.pages_used(sue_platform::PageKind::Color), 0);
+    });
+}
+
+fn strip_filters() -> Vec<(Filter, f64, u8, f64)> {
+    let blur = |filter| (filter, 0.01, 1, 0.0);
+    let sharp = |filter| (filter, 0.01, 8, 0.0001);
+    let near = |filter| (filter, 0.05, 2, 0.001);
+    let same = |filter| (filter, 0.0, 0, 0.0);
+    vec![
+        blur(Filter::GaussianBlur { radius: 12.0 }),
+        blur(Filter::GaussianBlur { radius: 40.0 }),
+        sharp(Filter::Sharpen { amount: 1.5 }),
+        sharp(Filter::Unsharp {
+            radius: 5.0,
+            amount: 1.2,
+            threshold: 0.02,
+        }),
+        near(Filter::MotionBlur {
+            angle: 30.0,
+            distance: 60.0,
+        }),
+        same(Filter::LensBlur { radius: 20 }),
+        same(Filter::Mosaic { size: 9 }),
+        same(Filter::Mosaic { size: 120 }),
+        near(Filter::Noise { amount: 0.3 }),
+        near(Filter::Twirl { angle: 250.0 }),
+        near(Filter::ZoomBlur {
+            amount: 0.5,
+            center: [0.5, 0.45],
+        }),
+    ]
+}
+
+/// A whole layer drawn in many strips is what one strip draws.
+#[test]
+fn filters_drawn_in_strips_are_what_they_keep() {
+    check_area(None, 3 << 20, &strip_filters());
+}
+
+/// Zoomed in, only the page squares round the view are drawn, in strips,
+/// and they are what the whole layer's filter keeps there.
+#[test]
+fn filters_drawn_where_the_view_is_are_what_they_keep() {
+    check_area(Some([300, 270, 470, 380]), 3 << 20, &strip_filters());
+}
+
 /// Long directional blurs over large layers stay on the GPU too (drawn
 /// in parts); only a layer past what every GPU takes is left to the
 /// worker.
