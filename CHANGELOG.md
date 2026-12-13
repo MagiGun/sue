@@ -187,6 +187,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sue runs in the browser again: it stopped at once with "Sue cannot
+  go on here" (time not implemented), and opening a filter's dialog
+  stopped it too. Settings, Display now says why the canvas is
+  composited on the processor there.
 - Sharpen and Unsharp Mask previews drawn on the graphics card no
   longer show stray pixels beside clear parts of the layer.
 - A graphics card busy when Sue started (a game, a render) no longer

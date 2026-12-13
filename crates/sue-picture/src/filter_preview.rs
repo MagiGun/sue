@@ -360,7 +360,7 @@ mod tests {
             inline: Some(source.clone()),
         };
         let filter = Filter::GaussianBlur { radius: 3.0 };
-        previewer.want(filter.clone(), Some([0, 0, 8, 8]));
+        previewer.want(filter, Some([0, 0, 8, 8]));
         assert!(!previewer.busy());
         let done = previewer.take().expect("made at once");
         let mut expected = source.before.as_ref().clone();
