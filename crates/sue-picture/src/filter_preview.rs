@@ -40,9 +40,12 @@ struct Shared {
     wake: Condvar,
 }
 
-/// The layer's pixels from before, filtered on a worker thread.
+/// The layer's pixels from before, filtered on a worker thread (or at
+/// once, where no thread can start: the browser).
 pub struct Previewer {
     shared: Arc<Shared>,
+    /// The layer, kept here when there is no worker.
+    inline: Option<Source>,
 }
 
 impl std::fmt::Debug for Previewer {
@@ -66,10 +69,9 @@ pub struct Source {
 }
 
 impl Previewer {
-    /// A worker for `source`, waiting for its first wish.
-    ///
-    /// # Panics
-    /// If the system cannot start a thread.
+    /// A worker for `source`, waiting for its first wish. Where no
+    /// thread can start (the browser) each wish is made at once instead,
+    /// the whole layer, before [`Self::want`] returns.
     #[must_use]
     pub fn new(source: Source) -> Self {
         let shared = Arc::new(Shared {
@@ -77,16 +79,39 @@ impl Previewer {
             wake: Condvar::new(),
         });
         let worker = Arc::clone(&shared);
-        std::thread::Builder::new()
+        let kept = source.clone();
+        let started = std::thread::Builder::new()
             .name("sue-filter-preview".to_owned())
-            .spawn(move || work(&worker, &source))
-            .expect("a thread for the filter preview");
-        Self { shared }
+            .spawn(move || work(&worker, &source));
+        Self {
+            shared,
+            inline: started.is_err().then_some(kept),
+        }
     }
 
     /// Asks for `filter`'s preview, `visible` (in the layer's pixels)
     /// first when given; a wish not started yet is replaced.
     pub fn want(&self, filter: Filter, visible: Option<[u32; 4]>) {
+        if let Some(source) = &self.inline {
+            let [w, h] = source.size;
+            let mut pixels = source.before.as_ref().clone();
+            filter.apply(
+                &mut pixels,
+                w,
+                h,
+                source.selection.as_deref(),
+                source.offset,
+            );
+            let mut state = self.lock();
+            state.asked += 1;
+            state.done = Some(Finished {
+                filter,
+                rect: [0, 0, w, h],
+                pixels,
+                whole: true,
+            });
+            return;
+        }
         let mut state = self.lock();
         state.wanted = Some((filter, visible));
         state.asked += 1;
@@ -317,6 +342,31 @@ pub fn part(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_thread_the_preview_is_made_at_once() {
+        let size = [64, 48];
+        let source = Source {
+            before: Arc::new(layer(size)),
+            size,
+            selection: None,
+            offset: [0, 0],
+        };
+        let previewer = Previewer {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State::default()),
+                wake: Condvar::new(),
+            }),
+            inline: Some(source.clone()),
+        };
+        let filter = Filter::GaussianBlur { radius: 3.0 };
+        previewer.want(filter.clone(), Some([0, 0, 8, 8]));
+        assert!(!previewer.busy());
+        let done = previewer.take().expect("made at once");
+        let mut expected = source.before.as_ref().clone();
+        filter.apply(&mut expected, size[0], size[1], None, [0, 0]);
+        assert!(done.whole && done.rect == [0, 0, 64, 48] && done.pixels == expected);
+    }
 
     /// A layer with something for every filter: colors changing from
     /// pixel to pixel, clear and half clear bands, dark specks.
