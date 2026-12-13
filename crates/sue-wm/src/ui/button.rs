@@ -8,6 +8,8 @@
 //! - [`toggle_button`]: a button that stays lit while something is on.
 //! - [`icon_button`]: a square button that shows only an icon. Its name
 //!   is read out and shown on hover.
+//! - [`sidebar_button`]: a row of a side bar: icon, label and its keys,
+//!   folding to its icon alone where the bar is narrow.
 //! - [`split_button`]: a button with a second, narrow half that opens a
 //!   menu of related actions.
 //! - [`link`]: a line of text that leads somewhere.
@@ -823,6 +825,155 @@ impl<'a> IconButton<'a> {
             style,
             ink,
         );
+        focus::paint_focus_ring(painter, rect, radius, visual.focus, theme);
+    }
+}
+
+/// A button of a side bar. Made by [`sidebar_button`].
+#[derive(Clone, Debug)]
+#[must_use = "a button is drawn by `show`"]
+pub struct SidebarButton<'a> {
+    salt: IdSalt,
+    icon: Icon,
+    label: &'a str,
+    hint: &'a str,
+    shortcut: &'a str,
+    enabled: bool,
+    icon_only: bool,
+}
+
+/// A ghost button as wide as its side bar: `icon`, then `label`, and the
+/// keys that run it dimmed at its right end. Folded to
+/// [`icon_only`](SidebarButton::icon_only) it is a square that shows the
+/// icon alone, for a narrow window. Either way its tooltip names it, with
+/// its keys and its hint.
+pub fn sidebar_button(salt: impl AsIdSalt, icon: Icon, label: &str) -> SidebarButton<'_> {
+    SidebarButton {
+        salt: IdSalt::new(salt),
+        icon,
+        label,
+        hint: "",
+        shortcut: "",
+        enabled: true,
+        icon_only: false,
+    }
+}
+
+impl<'a> SidebarButton<'a> {
+    /// One line of help in its tooltip, under its name.
+    pub fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    /// The keys that run what it does, dimmed at its right end and in
+    /// its tooltip; empty for none.
+    pub fn shortcut(mut self, keys: &'a str) -> Self {
+        self.shortcut = keys;
+        self
+    }
+
+    /// Whether it can be pressed. A button that cannot is grayed and
+    /// takes neither clicks nor focus.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Shows the icon alone in a square (its name stays in the tooltip).
+    pub fn icon_only(mut self, icon_only: bool) -> Self {
+        self.icon_only = icon_only;
+        self
+    }
+
+    /// Its height at `density`: a control's, so a touch layout gets its
+    /// large targets.
+    #[must_use]
+    pub const fn height(density: Density) -> f32 {
+        density.control_height()
+    }
+
+    /// Shows it in the layout of `ui`: as wide as the room there, or a
+    /// square when it shows its icon alone.
+    pub fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
+        let height = Self::height(Density::of(ui));
+        let width = if self.icon_only {
+            height
+        } else {
+            ui.available_width()
+        };
+        let rect = place(ui, vec2(width, height));
+        self.show_at(ui, rect, theme)
+    }
+
+    /// Shows it at `rect`, where the caller lays things out by hand.
+    pub fn show_at(self, ui: &Ui, rect: Rect, theme: &Theme) -> Response {
+        let enabled = self.enabled && ui.is_enabled();
+        let response = interact(ui, rect, control_id(ui, self.salt), enabled);
+        if ui.is_rect_visible(rect) {
+            let visual = Visual::of(ui, &response, enabled);
+            self.paint(ui.painter(), rect, theme, Density::of(ui), visual);
+        }
+        let label = self.label;
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+        super::tooltip::tooltip(
+            response,
+            &super::tooltip::Tip::new(self.label)
+                .shortcut(self.shortcut)
+                .help(self.hint),
+            theme,
+        )
+    }
+
+    fn paint(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        theme: &Theme,
+        density: Density,
+        visual: Visual,
+    ) {
+        let skin = skin(ButtonKind::Ghost, false, theme, visual);
+        let radius = theme.radius(Radius::Md);
+        paint_body(painter, rect, radius, &skin, visual);
+        let side = density.icon();
+        let middle = rect.center().y;
+        if self.icon_only {
+            let place = Rect::from_center_size(rect.center(), Vec2::splat(side));
+            icons::paint(painter, place, self.icon, skin.ink);
+        } else {
+            let pad = theme.space(Space::P8);
+            let place = Rect::from_center_size(
+                pos2(rect.left() + pad + side / 2.0, middle),
+                Vec2::splat(side),
+            );
+            icons::paint(painter, place, self.icon, skin.ink);
+            let left = place.right() + pad;
+            let mut right = rect.right() - pad;
+            if !self.shortcut.is_empty() {
+                let keys = line(
+                    painter,
+                    self.shortcut,
+                    theme.text_font(TextRole::Caption),
+                    ((right - left) / 2.0).max(0.0),
+                );
+                let dim = if visual.enabled {
+                    theme.text_muted()
+                } else {
+                    skin.ink
+                };
+                right -= keys.size().x;
+                paint_line(painter, right, middle, keys, dim);
+                right -= pad;
+            }
+            let text = line(
+                painter,
+                self.label,
+                theme.text_font(TextRole::Body),
+                (right - left).max(0.0),
+            );
+            paint_line(painter, left, middle, text, skin.ink);
+        }
         focus::paint_focus_ring(painter, rect, radius, visual.focus, theme);
     }
 }

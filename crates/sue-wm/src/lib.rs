@@ -96,7 +96,8 @@ pub use plain::plain_error;
 pub use scheduler::{Damage, FrameScheduler, FrameTicket, RenderDemand};
 pub use shell::view_key;
 pub use shell::{
-    HubRow, INTERFACE_KEY, OPEN_AT_LAUNCH_KEY, Shell, ShellIo, opens_in_workspace, profile_label,
+    HubRow, INTERFACE_KEY, OPEN_AT_LAUNCH_KEY, Shell, ShellIo, StartButton, opens_in_workspace,
+    profile_label,
 };
 pub use text::{ArenaText, TYPING_PAUSE, Typing};
 pub use theme::{COLOR_KEYS, Theme};

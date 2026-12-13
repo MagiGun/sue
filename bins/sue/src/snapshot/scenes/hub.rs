@@ -99,7 +99,8 @@ pub(super) fn touch(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
 
 /// `SUE_SNAPSHOT_ONLY=start`: Sue START with nothing recent, with recent
 /// projects (one of them gone), and its Sue menu, at 1366 by 768 and
-/// 1920 by 1080.
+/// 1920 by 1080; then with recent projects in a window 540 wide, where
+/// the side bar shows its icons alone.
 pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
     const SIZES: [[u32; 2]; 2] = [[1366, 768], [1920, 1080]];
     let name = |what: &str, [width, height]: [u32; 2]| format!("start-{what}-{width}x{height}");
@@ -122,6 +123,12 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.shoot(&name("sue-menu", size))?;
         tour.runtime.shell.dismiss_overlays();
     }
+    // A narrow window: the side bar folds to its icons.
+    let narrow = [540, 900];
+    tour.camera.size = narrow;
+    to_the_hub(tour);
+    thumbnails(tour);
+    tour.shoot(&name("recents-narrow", narrow))?;
     tour.camera.size = tour.desktop;
     Ok(())
 }

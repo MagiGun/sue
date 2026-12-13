@@ -1518,7 +1518,21 @@ A file that is gone stays,
 greyed (`ThumbnailCard::enabled(false)` with `actions_always`), and opens
 nothing. Every file card has a Remove action that forgets it at once
 (`ShellRequest::Forget`; no question, no file touched). With nothing to
-show, one muted line names the keys that make and open files.
+show, one muted line says there are no recent projects.
+
+Down the page's left edge runs a side bar of `ui::SidebarButton`s (a
+shared widget: icon, label and keys dimmed at its right; folded to a
+square of its icon alone with `icon_only`), `ui::SIDEBAR_WIDTH` wide
+with a hairline at its right. Each button is a `StartButton` and runs
+the same code as its key or menu item: `New` the workspace's `file.new`
+(`Shell::start_new`, which `Ctrl+N` uses too), `Open` `file.open` as
+`Ctrl+O`, `Palette`, `Settings` and `About` the Sue menu's
+`ShellRequest`s through `Shell::handle`. New shows only when the first
+studio has a `file.new` command and Settings only when a `Window`
+applet is registered. Narrower than `hub::ICONS_ONLY` (720 points) or on
+a `FormFactor::Mobile` layout the bar shows icons only, at the layout's
+`Density` (44 point targets on touch). `Shell::start_buttons` reports
+where the last frame drew each button.
 
 `Shell::boot` decides where Sue opens: the workspace when
 `launchpad.open_at_launch` (Settings' Open At Launch) is `workspace`, else
@@ -1530,7 +1544,9 @@ entry's chord, `Ctrl+N`) opens the workspace and runs it there.
 
 Every card shows its hover at once, so an idle Sue START asks for no
 frame. Tab is the command palette's, so the arrow keys walk the cards
-(`ui::FocusScope`) and `Enter` opens the one in focus. `Shell::hub_rows`
+(`ui::FocusScope`) and `Enter` opens the one in focus; Left from the
+first column enters the side bar (its own vertical roving scope) and
+Right leaves it. `Shell::hub_rows`
 reports where the last frame drew each card and its Remove (`HubRow`),
 for scripted runs and tests.
 

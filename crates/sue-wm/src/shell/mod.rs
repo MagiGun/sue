@@ -44,7 +44,7 @@ mod status;
 mod sue_menu;
 mod window;
 
-pub use hub::HubRow;
+pub use hub::{HubRow, StartButton};
 pub use window::view_key;
 
 /// The rice key of where Sue opens at launch: `start` (Sue START when it
@@ -978,7 +978,7 @@ impl Shell {
         self.hub_rows.clear();
         // Sue START, unless a page covers it.
         if self.page.is_none() {
-            self.hub_ui(root, layout.page, io, &theme);
+            self.hub_ui(root, layout.page, io, &theme, now);
         }
         // The page, wearing its own theme if it has one, with its menus in
         // the bar after the Sue button.

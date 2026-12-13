@@ -55,6 +55,10 @@ follow [Semantic Versioning](https://semver.org/).
   sits in the top row beside the command bar; its buttons reflow to any
   shape. A command bar too long for its row keeps the rest behind a
   "more" button.
+- Sue START has a side bar of buttons on its left: New and Open at the
+  top, Command Palette, Settings and About Sue at the bottom, each with
+  its keys beside it. In a narrow window or on a phone it shows only
+  their icons. The line of keys under the cards is gone.
 
 ### Changed
 

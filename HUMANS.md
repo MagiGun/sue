@@ -92,20 +92,32 @@ pictures, and nothing else. Click a card to open it where it belongs.
   the notice that says so has **Undo**, which brings it back until Sue
   starts again.
 - With nothing on the list, Sue START says so ("No recent projects").
-- A line at the bottom names the keys: `Ctrl+N` New, `Ctrl+O` Open and
-  `Tab` Command Palette.
 
-**How you make and open files.** Sue START has no New or Open buttons on
-purpose. When there is nothing recent, Sue does not open on an empty Sue
-START at all: it opens straight into the workspace, whose empty page
-("No canvas is open") offers **New** and **Open** and says the keys:
-"Ctrl+N new, Ctrl+O open, or drop a picture here". A picture dropped
-there opens as a canvas. The workspace's File
-menu has New, Open and Open Recent as always. On Sue START itself,
-`Ctrl+N` still makes a new file (it goes into the workspace and asks for
-the canvas) and `Ctrl+O` still opens one, and the command palette
-(`Ctrl+Enter`)
-finds everything.
+**The side bar.** Down the left of Sue START runs a plain side bar of
+buttons, each with its icon, its name and its keys dimmed at its right:
+
+- at the top, what makes something: **New** (`Ctrl+N`: it goes into the
+  workspace and opens the New dialog for the canvas) and **Open**
+  (`Ctrl+O`: the system's open dialog);
+- at the bottom, Sue's own: **Command Palette** (`Tab`), **Settings**
+  (`Ctrl+,`) and **About Sue**.
+
+Each does exactly what its key and its menu item do, and its tooltip
+says what that is. In a window narrower than about 720 points, and on a
+phone, the bar shows only the icons (each as large as a finger needs on
+a touch screen), and the tooltips still name them. A button whose
+command is not there (Settings, if nothing provides it) does not show.
+The keys the buttons name are no longer repeated in a line under the
+cards.
+
+**How you make and open files.** When there is nothing recent, Sue does
+not open on an empty Sue START at all: it opens straight into the
+workspace, whose empty page ("No canvas is open") offers **New** and
+**Open** and says the keys: "Ctrl+N new, Ctrl+O open, or drop a picture
+here". A picture dropped there opens as a canvas. The workspace's File
+menu has New, Open and Open Recent as always. On Sue START itself the
+side bar's New and Open (or `Ctrl+N` and `Ctrl+O`) make and open files,
+and the command palette (`Ctrl+Enter`) finds everything.
 
 The Sue menu goes back to Sue START from the workspace. In Settings,
 General, **Open At Launch** can send Sue straight into the workspace
@@ -114,6 +126,9 @@ every time instead; `Ctrl+Z` undoes that like any other change.
 The arrow keys walk the cards (up and down by a row), `Enter` opens the
 one in focus, `Delete` takes it off the list, and the Menu key or
 `Shift+F10` opens its right-click menu.
+Left from the first column goes into the side bar, where Up and Down
+walk the buttons, `Enter` or `Space` presses one and Right goes back to
+the cards. With no cards, focus starts on New.
 
 ### The Sue button and its menu
 

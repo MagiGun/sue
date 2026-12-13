@@ -9,9 +9,11 @@ use crate::{AppletId, AppletRole, ShellRequest, keys};
 const NEW_FILE: &str = "file.new";
 
 impl Shell {
-    /// The workspace (the first studio) and the keys of its New command,
-    /// which work on Sue START too.
-    pub(super) fn start_new_key(io: &ShellIo<'_>) -> Option<(AppletId, sue_rice::Keybinds)> {
+    /// The workspace (the first studio) and the keys its New command
+    /// shows (which may be none), when it has a New command.
+    pub(super) fn start_new_command(
+        io: &ShellIo<'_>,
+    ) -> Option<(AppletId, Option<sue_rice::Keybinds>)> {
         let manifest = io.applets.with_role(AppletRole::Studio).next()?;
         let applet = io.applets.get(&manifest.id)?;
         let hint = applet
@@ -19,8 +21,32 @@ impl Shell {
             .into_iter()
             .find(|entry| entry.command == NEW_FILE)?
             .hint;
-        let keys = hint.parse::<sue_rice::Keybinds>().ok()?;
-        (!keys.chords().is_empty()).then(|| (manifest.id.clone(), keys))
+        let keys = hint
+            .parse::<sue_rice::Keybinds>()
+            .ok()
+            .filter(|keys| !keys.chords().is_empty());
+        Some((manifest.id.clone(), keys))
+    }
+
+    /// The workspace (the first studio) and the keys of its New command,
+    /// which work on Sue START too.
+    pub(super) fn start_new_key(io: &ShellIo<'_>) -> Option<(AppletId, sue_rice::Keybinds)> {
+        let (studio, keys) = Self::start_new_command(io)?;
+        keys.map(|keys| (studio, keys))
+    }
+
+    /// Makes a new file from Sue START: the workspace `studio` runs its
+    /// New command (which asks for the canvas) and opens. `Ctrl+N` and
+    /// Sue START's New button both come here.
+    pub(super) fn start_new(&mut self, studio: AppletId, io: &mut ShellIo<'_>, now: Instant) {
+        let view = self.view(now, 0.0);
+        let theme = self.theme.clone();
+        let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &studio));
+        let (applets, mut cx) = split(io, &theme, view);
+        if let Some(applet) = applets.get_mut(&studio) {
+            applet.command(NEW_FILE, &mut cx);
+        }
+        self.open(studio, io.applets);
     }
 
     /// The chords the open studio or tool uses itself: they stay with it,
@@ -51,7 +77,7 @@ impl Shell {
     /// Offers `command` to the open page first, as if picked from its own
     /// menu. If no page is open or the page does not take it, it goes on
     /// to the engine, which saves or opens the project itself.
-    fn page_command(&mut self, io: &mut ShellIo<'_>, now: Instant, command: &str) {
+    pub(super) fn page_command(&mut self, io: &mut ShellIo<'_>, now: Instant, command: &str) {
         if let Some(page) = self.page.clone() {
             let theme = self.theme.clone();
             let view = self.view(now, 0.0);
@@ -115,14 +141,7 @@ impl Shell {
             && let Some((studio, keys)) = Self::start_new_key(io)
             && ctx.input_mut(|input| keys::consume_except(input, &keys, &[]))
         {
-            let view = self.view(now, 0.0);
-            let theme = self.theme.clone();
-            let _language = sue_lang::scope(&crate::applet_language(&io.world.rice, &studio));
-            let (applets, mut cx) = split(io, &theme, view);
-            if let Some(applet) = applets.get_mut(&studio) {
-                applet.command(NEW_FILE, &mut cx);
-            }
-            self.open(studio, io.applets);
+            self.start_new(studio, io, now);
         }
         if typing || self.palette.is_some() {
             return;
