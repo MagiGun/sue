@@ -2,14 +2,20 @@
 //! It shows the recent projects, newest first, as cards with their
 //! pictures, and nothing else.
 //!
-//! The page (spec section 4, all sizes in points): a column in the middle
-//! of the page, at most [`COLUMN`] wide, [`MARGIN`] from the window's
-//! edges and from the bar. On top the wordmark "Sue START" with the count
-//! of projects at the far right on its baseline, then a hairline the
-//! column's width with [`Space::P24`] above and below it, then the cards
-//! in a grid of whole cards ([`grid`]). A line of keys is pinned under it
-//! all, 24 above the window's bottom, while the window is at least
-//! [`KEY_LINE_LEAST_HEIGHT`] tall; the rest scrolls.
+//! The page (spec section 4, all sizes in points): a side bar of buttons
+//! down the left edge ([`SIDEBAR_WIDTH`] wide, a hairline at its right),
+//! then a column in the middle of what is left, at most [`COLUMN`] wide,
+//! [`MARGIN`] from the edges and from the bar. On top the wordmark "Sue
+//! START" with the count of projects at the far right on its baseline,
+//! then a hairline the column's width with [`Space::P24`] above and below
+//! it, then the cards in a grid of whole cards ([`grid`]); the column
+//! scrolls.
+//!
+//! The side bar runs commands Sue already has, as their keys and menus
+//! do: New and Open at its top (making something), Command Palette,
+//! Settings and About Sue at its bottom. Each shows its keys dimmed at
+//! its right end. Narrower than [`ICONS_ONLY`] (or on a phone) it folds
+//! to a strip of its icons, each named in its tooltip.
 //!
 //! A project whose file is gone stays on the list greyed out: it cannot
 //! be opened, and its Remove takes it off at once (only the list forgets
@@ -19,9 +25,12 @@
 //! With nothing on the list the page says so under the header, and Sue
 //! opens straight into the workspace instead (see [`Shell::boot`]).
 //!
-//! The keyboard: focus starts on the first card; the arrow keys move it
-//! through the grid, Enter opens, Delete takes the card off the list,
-//! and the Menu key or Shift+F10 opens the card's menu.
+//! The keyboard: focus starts on the first card (on New when there is
+//! none); the arrow keys move it through the grid, Enter opens, Delete
+//! takes the card off the list, and the Menu key or Shift+F10 opens the
+//! card's menu. Left from the first column goes into the side bar, whose
+//! buttons Up and Down walk, Enter or Space presses, and Right leaves for
+//! the cards.
 //!
 //! The code keeps the name `hub` (and [`HubRow`], [`Shell::hub_open`])
 //! from the page it replaced, so ids and settings stay stable; people
@@ -37,8 +46,8 @@ use crate::files::{Thumbs, texture_key};
 use crate::icons::Icon;
 use crate::menubar::{ItemState, MenuItem};
 use crate::ui::{
-    Density, FocusScope, RowAction, ScrollView, Space, TextRole, Thumbnail, ThumbnailCard,
-    cap_centered_baseline, cap_centered_top, snap, snap_line,
+    Density, FocusScope, Roving, RowAction, SIDEBAR_WIDTH, ScrollView, SidebarButton, Space,
+    TextRole, Thumbnail, ThumbnailCard, cap_centered_top, sidebar_button, snap, snap_line,
 };
 use crate::{ShellRequest, Theme};
 
@@ -62,11 +71,9 @@ const CARD_WIDTH: std::ops::RangeInclusive<f32> = 232.0..=320.0;
 /// Space between cards, both ways.
 const GAP: f32 = 16.0;
 
-/// Under this many points of window height the key line hides.
-const KEY_LINE_LEAST_HEIGHT: f32 = 480.0;
-
-/// Space between the key line and the window's bottom.
-const KEY_LINE_BOTTOM: f32 = 24.0;
+/// Narrower than this many points, Sue START's side bar shows its
+/// buttons' icons alone.
+pub const ICONS_ONLY: f32 = 720.0;
 
 /// The columns of the grid in a column `width` wide and the width of each
 /// card: as many whole cards of at least 232 as fit with 16 between
@@ -84,7 +91,8 @@ pub fn grid(width: f32) -> (usize, f32) {
     (columns, each.clamp(least, *CARD_WIDTH.end()).floor())
 }
 
-/// What a part of a recent project's card does when clicked.
+/// What a part of Sue START does when clicked: a recent project's card
+/// and its parts, or a button of the side bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HubRow {
     /// The card: opens the project (only while its file is there).
@@ -97,6 +105,23 @@ pub enum HubRow {
     Discard(String),
     /// The card's Show in Folder: the file selected in the file manager.
     Reveal(PathBuf),
+    /// A button of the side bar: runs its command.
+    Button(StartButton),
+}
+
+/// A button of Sue START's side bar, by what it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StartButton {
+    /// The workspace's New: the New dialog, as `Ctrl+N`.
+    New,
+    /// The system's open dialog, as `Ctrl+O`.
+    Open,
+    /// The command palette, as `Tab`.
+    Palette,
+    /// Settings, as `Ctrl+,`.
+    Settings,
+    /// The About Sue dialog.
+    About,
 }
 
 /// Sue START's state between frames.
@@ -105,6 +130,8 @@ pub(super) struct HubState {
     thumbs: Thumbs,
     /// The studios' own thumbnail makers were handed to [`Self::thumbs`].
     makers: bool,
+    /// Where the last frame drew each button of the side bar.
+    buttons: Vec<(StartButton, Rect)>,
 }
 
 impl Default for HubState {
@@ -112,8 +139,18 @@ impl Default for HubState {
         Self {
             thumbs: Thumbs::new(None),
             makers: false,
+            buttons: Vec::new(),
         }
     }
+}
+
+/// A button of the side bar as this frame shows it.
+struct Side {
+    what: StartButton,
+    icon: Icon,
+    label: String,
+    hint: String,
+    keys: String,
 }
 
 /// A recent project as Sue START shows it.
@@ -142,12 +179,6 @@ impl Recent {
     }
 }
 
-/// One key and what it does, for the key line.
-struct KeyHint {
-    keys: String,
-    does: String,
-}
-
 /// Where the parts of the page go this frame.
 struct Plan {
     /// The column's left edge and width.
@@ -156,9 +187,11 @@ struct Plan {
     /// The grid's columns and the width of a card.
     columns: usize,
     card: Vec2,
-    /// The page's scrolled part, and the key line's row under it.
+    /// The page's scrolled part, right of the side bar.
     scroll: Rect,
-    key_line: Option<Rect>,
+    /// The side bar, and whether it shows its icons alone.
+    bar: Rect,
+    icons_only: bool,
 }
 
 impl Shell {
@@ -214,44 +247,100 @@ impl Shell {
             || io.work.unsaved().any(|kept| Self::kept_is_ours(io, kept))
     }
 
-    /// The keys the key line names: New (the first studio's), Open and
-    /// the command palette, each only where Sue knows a key for it.
-    fn start_keys(&self, io: &ShellIo<'_>) -> Vec<KeyHint> {
+    /// The side bar's buttons, those that make something first and
+    /// those about Sue after; each only where its command is here.
+    fn start_side(&self, io: &ShellIo<'_>) -> (Vec<Side>, Vec<Side>) {
         let keymap = &self.config.keymap;
-        let new = Self::start_new_key(io)
-            .and_then(|(_, keys)| keys.chords().first().map(ToString::to_string));
-        let open = Self::shown_key(&[], &[&keymap.open_file]);
-        // The palette's key has two chords; the line names the shorter
+        let side = |what, icon, label: String, hint: String, keys: String| Side {
+            what,
+            icon,
+            label,
+            hint,
+            keys,
+        };
+        let mut make = Vec::new();
+        if let Some((_, keys)) = Self::start_new_command(io) {
+            let keys = keys
+                .and_then(|keys| keys.chords().first().map(ToString::to_string))
+                .unwrap_or_default();
+            make.push(side(
+                StartButton::New,
+                Icon::FileNew,
+                tr!("start-key-new"),
+                tr!("start-new-hint"),
+                keys,
+            ));
+        }
+        make.push(side(
+            StartButton::Open,
+            Icon::FileOpen,
+            tr!("start-key-open"),
+            tr!("start-open-hint"),
+            Self::shown_key(&[], &[&keymap.open_file]),
+        ));
+        // The palette's key has two chords; the bar names the shorter
         // (Tab).
         let palette = keymap
             .command_palette
             .chords()
             .iter()
             .map(ToString::to_string)
-            .min_by_key(String::len);
-        [
-            (new, tr!("start-key-new")),
-            (Some(open), tr!("start-key-open")),
-            (palette, tr!("start-key-palette")),
-        ]
-        .into_iter()
-        .filter_map(|(keys, does)| {
-            keys.filter(|keys| !keys.is_empty())
-                .map(|keys| KeyHint { keys, does })
-        })
-        .collect()
+            .min_by_key(String::len)
+            .unwrap_or_default();
+        let mut about = vec![side(
+            StartButton::Palette,
+            Icon::Search,
+            tr!("start-key-palette"),
+            tr!("start-palette-hint"),
+            palette,
+        )];
+        if io
+            .applets
+            .with_role(crate::AppletRole::Window)
+            .next()
+            .is_some()
+        {
+            about.push(side(
+                StartButton::Settings,
+                Icon::Settings,
+                tr!("settings"),
+                tr!("start-settings-hint"),
+                Self::shown_key(&[], &[&keymap.open_settings]),
+            ));
+        }
+        about.push(side(
+            StartButton::About,
+            Icon::Info,
+            tr!("about-sue"),
+            tr!("start-about-hint"),
+            String::new(),
+        ));
+        (make, about)
     }
 
-    /// Sue START: its name, then the recent projects.
+    /// Where the last frame drew each button of Sue START's side bar
+    /// (none while a page covers it), for scripted runs and tests.
+    #[must_use]
+    pub fn start_buttons(&self) -> &[(StartButton, Rect)] {
+        if self.page.is_some() {
+            &[]
+        } else {
+            &self.hub.buttons
+        }
+    }
+
+    /// Sue START: the side bar, its name, then the recent projects.
     pub(super) fn hub_ui(
         &mut self,
         root: &mut Ui,
         area: Rect,
         io: &mut ShellIo<'_>,
         theme: &Theme,
+        now: sue_platform::time::Instant,
     ) {
         root.painter().rect_filled(area, 0.0, theme.surface(0));
         self.hub_rows.clear();
+        self.hub.buttons.clear();
         if !self.hub.makers {
             for (manifest, applet) in io.applets.iter() {
                 if let Some(maker) = applet.thumbnail() {
@@ -262,7 +351,8 @@ impl Shell {
         }
         // A page on its way in takes no clicks on the page under it.
         let live = self.page.is_none();
-        let touch = self.form_factor() != FormFactor::Desktop;
+        let form = self.form_factor();
+        let touch = form != FormFactor::Desktop;
         let mut ui = root.new_child(
             UiBuilder::new()
                 .max_rect(area)
@@ -278,25 +368,31 @@ impl Shell {
         } else {
             Density::Regular
         };
-        let window_height = root.ctx().content_rect().height();
         let recents = self.start_recents(io);
-        let keys = self.start_keys(io);
-        let plan = Self::start_plan(area, window_height);
+        let (make, about) = self.start_side(io);
+        let icons_only = form == FormFactor::Mobile || area.width() < ICONS_ONLY;
+        let plan = Self::start_plan(area, density, icons_only);
         let mut acts = Vec::new();
         let mut walk = Vec::new();
-        // The page scrolls above the key line, clipped there.
+        let mut side = Vec::new();
+        density.scope(&mut ui, |ui| {
+            Self::start_sidebar(ui, &plan, &make, &about, theme, &mut acts, &mut side);
+        });
         let mut scrolled = ui.new_child(UiBuilder::new().max_rect(plan.scroll));
         scrolled.set_clip_rect(plan.scroll.intersect(area));
         density.scope(&mut scrolled, |ui| {
             ScrollView::vertical("sue-hub-start").show(ui, theme, |ui| {
-                self.start_page(ui, &plan, &recents, &keys, io, theme, &mut acts, &mut walk);
+                self.start_page(ui, &plan, &recents, io, theme, &mut acts, &mut walk);
             });
         });
-        if let Some(line) = plan.key_line.filter(|_| !recents.is_empty()) {
-            Self::start_key_line(&ui, line, &keys, theme);
-        }
+        self.hub.buttons = side
+            .iter()
+            .map(|(what, response): &(StartButton, egui::Response)| (*what, response.rect))
+            .collect();
         if live {
-            Self::start_keyboard(&ui, &walk, &recents, plan.columns, &mut acts);
+            let side: Vec<egui::Response> =
+                side.into_iter().map(|(_, response)| response).collect();
+            Self::start_keyboard(&ui, &walk, &side, &recents, plan.columns, &mut acts);
         }
         if self.hub.thumbs.poll() {
             root.ctx()
@@ -304,38 +400,91 @@ impl Shell {
         }
         if live {
             for act in acts {
-                self.hub_act(act, io);
+                self.hub_act(act, io, now);
             }
         }
     }
 
-    /// Where the column, the grid and the key line go in `area`.
-    fn start_plan(area: Rect, window_height: f32) -> Plan {
-        let margin = if area.width() < NARROW {
+    /// Where the side bar, the column and the grid go in `area`.
+    fn start_plan(area: Rect, density: Density, icons_only: bool) -> Plan {
+        let inset = Space::P8.pt();
+        let bar_width = if icons_only {
+            SidebarButton::height(density) + inset * 2.0
+        } else {
+            SIDEBAR_WIDTH
+        };
+        let bar = Rect::from_min_max(area.min, pos2(snap(area.left() + bar_width), area.bottom()));
+        let rest = Rect::from_min_max(pos2(bar.right(), area.top()), area.max);
+        let margin = if rest.width() < NARROW {
             Space::P16.pt()
         } else {
             MARGIN
         };
-        let width = (area.width() - margin * 2.0).clamp(0.0, COLUMN).floor();
-        let left = snap(area.center().x - width / 2.0);
+        let width = (rest.width() - margin * 2.0).clamp(0.0, COLUMN).floor();
+        let left = snap(rest.center().x - width / 2.0);
         let (columns, card) = grid(width);
-        // The key line: its row is a line of Body text, 24 above the
-        // bottom; the page scrolls above it.
-        let key_line = (window_height >= KEY_LINE_LEAST_HEIGHT).then(|| {
-            let height = TextRole::Body.line_height();
-            Rect::from_min_max(
-                pos2(area.left(), area.bottom() - KEY_LINE_BOTTOM - height),
-                pos2(area.right(), area.bottom() - KEY_LINE_BOTTOM),
-            )
-        });
-        let scroll_bottom = key_line.map_or(area.bottom(), |line| line.top() - Space::P8.pt());
         Plan {
             left,
             width,
             columns,
             card: ThumbnailCard::size_for(card, true),
-            scroll: Rect::from_min_max(area.min, pos2(area.right(), scroll_bottom.max(area.top()))),
-            key_line,
+            scroll: rest,
+            bar,
+            icons_only,
+        }
+    }
+
+    /// The side bar: the buttons that make something from its top (level
+    /// with the wordmark), those about Sue at its bottom, a hairline at
+    /// its right edge. What was pressed goes to `acts`; every button's
+    /// response to `side`, in reading order.
+    fn start_sidebar(
+        ui: &mut Ui,
+        plan: &Plan,
+        make: &[Side],
+        about: &[Side],
+        theme: &Theme,
+        acts: &mut Vec<HubRow>,
+        side: &mut Vec<(StartButton, egui::Response)>,
+    ) {
+        let bar = plan.bar;
+        let x = snap(bar.right()) - 0.5;
+        ui.painter()
+            .vline(x, bar.top()..=bar.bottom(), theme.hairline());
+        let density = Density::of(ui);
+        let height = SidebarButton::height(density);
+        let inset = Space::P8.pt();
+        let gap = Space::P4.pt();
+        let left = bar.left() + inset;
+        let width = bar.width() - inset * 2.0;
+        let group = |count: usize| count as f32 * height + count.saturating_sub(1) as f32 * gap;
+        let top = if plan.icons_only {
+            bar.top() + Space::P16.pt()
+        } else {
+            // Level with the wordmark's row.
+            bar.top() + MARGIN + (TextRole::Display.line_height() - height) / 2.0
+        };
+        // The bottom group sits a margin above the bottom, but never over
+        // the top one in a short window.
+        let below = top + group(make.len()) + Space::P24.pt();
+        let bottom = (bar.bottom() - Space::P16.pt() - group(about.len())).max(below);
+        for (start, buttons) in [(top, make), (bottom, about)] {
+            for (index, button) in buttons.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    pos2(left, snap(start + index as f32 * (height + gap))),
+                    vec2(if plan.icons_only { height } else { width }, height),
+                );
+                let response =
+                    sidebar_button(("sue-hub-side", button.what), button.icon, &button.label)
+                        .hint(&button.hint)
+                        .shortcut(&button.keys)
+                        .icon_only(plan.icons_only)
+                        .show_at(ui, rect, theme);
+                if response.clicked() {
+                    acts.push(HubRow::Button(button.what));
+                }
+                side.push((button.what, response));
+            }
         }
     }
 
@@ -347,7 +496,6 @@ impl Shell {
         ui: &mut Ui,
         plan: &Plan,
         recents: &[Recent],
-        keys: &[KeyHint],
         io: &mut ShellIo<'_>,
         theme: &Theme,
         acts: &mut Vec<HubRow>,
@@ -381,7 +529,7 @@ impl Shell {
             .hline(plan.left..=plan.left + plan.width, rule, theme.hairline());
         if recents.is_empty() {
             let rest = Rect::from_min_max(pos2(content.left(), grid_top), content.max);
-            Self::start_empty(ui, rest, keys, theme);
+            Self::start_empty(ui, rest, theme);
             return;
         }
         for (index, item) in recents.iter().enumerate() {
@@ -437,75 +585,22 @@ impl Shell {
         }
     }
 
-    /// No recent project: "No recent projects" in the middle of `rest`,
-    /// and the key line under it.
-    fn start_empty(ui: &Ui, rest: Rect, keys: &[KeyHint], theme: &Theme) {
+    /// No recent project: "No recent projects" in the middle of `rest`
+    /// (the side bar beside it makes and opens files).
+    fn start_empty(ui: &Ui, rest: Rect, theme: &Theme) {
         let title = ui.painter().layout_no_wrap(
             tr!("start-no-recent"),
             theme.text_font(TextRole::Title),
             theme.text_muted(),
         );
-        let line = TextRole::Body.line_height();
-        let block = TextRole::Title.line_height() + Space::P8.pt() + line;
-        let top = (rest.center().y - block / 2.0).max(rest.top());
-        let center = cap_centered_top(
-            top + TextRole::Title.line_height() / 2.0,
-            TextRole::Title.size(),
-        );
+        let line = TextRole::Title.line_height();
+        let top = (rest.center().y - line / 2.0).max(rest.top());
+        let center = cap_centered_top(top + line / 2.0, TextRole::Title.size());
         ui.painter().galley(
             pos2(snap(rest.center().x - title.size().x / 2.0), center),
             title,
             theme.text_muted(),
         );
-        let row = Rect::from_min_size(
-            pos2(
-                rest.left(),
-                top + TextRole::Title.line_height() + Space::P8.pt(),
-            ),
-            vec2(rest.width(), line),
-        );
-        Self::start_key_line(ui, row, keys, theme);
-    }
-
-    /// The key line in the middle of `row`: each key in BodyStrong in the
-    /// text color, then what it does in Caption muted, all on one
-    /// baseline.
-    fn start_key_line(ui: &Ui, row: Rect, keys: &[KeyHint], theme: &Theme) {
-        let painter = ui.painter();
-        let baseline = cap_centered_baseline(row.center().y, TextRole::Body.size());
-        let pieces: Vec<_> = keys
-            .iter()
-            .map(|hint| {
-                let keys = painter.layout_no_wrap(
-                    hint.keys.clone(),
-                    theme.text_font(TextRole::BodyStrong),
-                    theme.text,
-                );
-                let does = painter.layout_no_wrap(
-                    hint.does.clone(),
-                    theme.text_font(TextRole::Caption),
-                    theme.text_muted(),
-                );
-                (keys, does)
-            })
-            .collect();
-        let between = Space::P8.pt();
-        let apart = Space::P32.pt();
-        let width: f32 = pieces
-            .iter()
-            .map(|(keys, does)| keys.size().x + between + does.size().x)
-            .sum::<f32>()
-            + apart * pieces.len().saturating_sub(1) as f32;
-        let mut x = row.center().x - width / 2.0;
-        for (keys, does) in pieces {
-            let (keys_width, does_width) = (keys.size().x, does.size().x);
-            let keys_top = snap(baseline - baseline_in(&keys));
-            painter.galley(pos2(snap(x), keys_top), keys, theme.text);
-            x += keys_width + between;
-            let does_top = snap(baseline - baseline_in(&does));
-            painter.galley(pos2(snap(x), does_top), does, theme.text_muted());
-            x += does_width + apart;
-        }
     }
 
     /// One card: its picture, name and line, its Remove, its menu.
@@ -609,17 +704,28 @@ impl Shell {
         }
     }
 
-    /// The keyboard on the cards: focus starts on the first; the arrow
-    /// keys move it (Up and Down by a row); Delete takes the focused card
-    /// off the list; the Menu key and Shift+F10 open its menu.
+    /// The keyboard on the page. Focus starts on the first card, or on
+    /// the side bar's first button when there is none. On the cards the
+    /// arrow keys move it (Up and Down by a row, Left from the first
+    /// column into the side bar); Delete takes the focused card off the
+    /// list; the Menu key and Shift+F10 open its menu. In the side bar
+    /// Up and Down walk the buttons and Right goes back to the cards.
     fn start_keyboard(
         ui: &Ui,
         walk: &[egui::Response],
+        side: &[egui::Response],
         recents: &[Recent],
         columns: usize,
         acts: &mut Vec<HubRow>,
     ) {
         let ctx = ui.ctx();
+        // The side bar first: the cards' scope, finished after it, takes
+        // the first focus when there are cards.
+        let mut bar = FocusScope::new("sue-hub-side").roving(Roving::Vertical);
+        for response in side {
+            bar.add(response);
+        }
+        bar.finish(ctx);
         let mut scope = FocusScope::new("sue-hub");
         for (index, response) in walk.iter().enumerate() {
             if index == 0 {
@@ -629,9 +735,32 @@ impl Shell {
             }
         }
         scope.finish(ctx);
+        // Every arrow is the page's own: egui does not also move focus
+        // to whatever lies that way.
+        let lock = |id| {
+            ctx.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                );
+            });
+        };
+        if let Some(button) = side.iter().find(|response| response.has_focus()) {
+            lock(button.id);
+            let right = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowRight));
+            if right && let Some(first) = walk.first() {
+                first.request_focus();
+            }
+            return;
+        }
         let Some(focused) = walk.iter().position(egui::Response::has_focus) else {
             return;
         };
+        lock(walk[focused].id);
         let columns = columns.max(1);
         let last = walk.len() - 1;
         let (left, right, up, down, delete, menu) = ctx.input_mut(|input| {
@@ -645,6 +774,13 @@ impl Shell {
                 input.consume_key(Modifiers::SHIFT, Key::F10) || input.consume_key(none, Key::Menu),
             )
         });
+        if left
+            && focused % columns == 0
+            && let Some(first) = side.first()
+        {
+            first.request_focus();
+            return;
+        }
         let target = if left {
             focused.checked_sub(1)
         } else if right {
@@ -722,8 +858,9 @@ impl Shell {
     }
 
     /// Does what Sue START was asked to.
-    fn hub_act(&mut self, act: HubRow, io: &mut ShellIo<'_>) {
+    fn hub_act(&mut self, act: HubRow, io: &mut ShellIo<'_>, now: sue_platform::time::Instant) {
         match act {
+            HubRow::Button(button) => self.start_press(button, io, now),
             HubRow::Open(path) => {
                 if sue_platform::fs::exists(&path) {
                     io.requests.push(ShellRequest::OpenFile(path));
@@ -739,6 +876,34 @@ impl Shell {
             ))),
         }
         self.touch();
+    }
+
+    /// Runs a button of the side bar: the same code as its key and its
+    /// menu item.
+    fn start_press(
+        &mut self,
+        button: StartButton,
+        io: &mut ShellIo<'_>,
+        now: sue_platform::time::Instant,
+    ) {
+        let request = match button {
+            StartButton::New => {
+                if let Some((studio, _)) = Self::start_new_command(io) {
+                    self.start_new(studio, io, now);
+                }
+                return;
+            }
+            StartButton::Open => {
+                self.page_command(io, now, "file.open");
+                return;
+            }
+            StartButton::Palette => ShellRequest::Palette,
+            StartButton::Settings => ShellRequest::OpenSettings(None),
+            StartButton::About => ShellRequest::About,
+        };
+        if let Some(leftover) = self.handle(request, io, now) {
+            io.requests.push(leftover);
+        }
     }
 
     /// `true` while Sue START's pictures are still being made (it takes

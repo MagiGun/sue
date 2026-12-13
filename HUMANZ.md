@@ -1518,7 +1518,21 @@ A file that is gone stays,
 greyed (`ThumbnailCard::enabled(false)` with `actions_always`), and opens
 nothing. Every file card has a Remove action that forgets it at once
 (`ShellRequest::Forget`; no question, no file touched). With nothing to
-show, one muted line names the keys that make and open files.
+show, one muted line says there are no recent projects.
+
+Down the page's left edge runs a side bar of `ui::SidebarButton`s (a
+shared widget: icon, label and keys dimmed at its right; folded to a
+square of its icon alone with `icon_only`), `ui::SIDEBAR_WIDTH` wide
+with a hairline at its right. Each button is a `StartButton` and runs
+the same code as its key or menu item: `New` the workspace's `file.new`
+(`Shell::start_new`, which `Ctrl+N` uses too), `Open` `file.open` as
+`Ctrl+O`, `Palette`, `Settings` and `About` the Sue menu's
+`ShellRequest`s through `Shell::handle`. New shows only when the first
+studio has a `file.new` command and Settings only when a `Window`
+applet is registered. Narrower than `hub::ICONS_ONLY` (720 points) or on
+a `FormFactor::Mobile` layout the bar shows icons only, at the layout's
+`Density` (44 point targets on touch). `Shell::start_buttons` reports
+where the last frame drew each button.
 
 `Shell::boot` decides where Sue opens: the workspace when
 `launchpad.open_at_launch` (Settings' Open At Launch) is `workspace`, else
@@ -1530,7 +1544,9 @@ entry's chord, `Ctrl+N`) opens the workspace and runs it there.
 
 Every card shows its hover at once, so an idle Sue START asks for no
 frame. Tab is the command palette's, so the arrow keys walk the cards
-(`ui::FocusScope`) and `Enter` opens the one in focus. `Shell::hub_rows`
+(`ui::FocusScope`) and `Enter` opens the one in focus; Left from the
+first column enters the side bar (its own vertical roving scope) and
+Right leaves it. `Shell::hub_rows`
 reports where the last frame drew each card and its Remove (`HubRow`),
 for scripted runs and tests.
 
@@ -2926,9 +2942,9 @@ bytes as `filters.rs` does, sample between pixels as `warp::sample`
 does and are handed what is the same for every pixel (a step's offset
 or turn, Wave's sines) in `weights`; their own sines turn the angle
 back into one round first. The blurs keep floats between their passes
-(`across`, four 32 bit numbers a pixel, two of them, so their dialogs
-keep 40 bytes a pixel of the layer on the GPU, about 480 MB at 4000 by
-3000); the 16 bit fractions they kept before made colors far off where
+(`across`, four 32 bit numbers a pixel, two of them, 36 bytes a pixel
+with the layer's own bytes; see below for how little of the layer they
+hold at a time); the 16 bit fractions they kept before made colors far off where
 the blur's alpha was a hair above nothing, beside clear pixels, and
 half floats (tried for 0.0.9) round values near 255 to an eighth, which
 put the blurs a byte off in about a third of the pixels and Sharpen 2
@@ -2986,6 +3002,64 @@ part is 14 ms for Motion Blur 30 and 87 ms for Motion Blur 200 on an
 RTX 5070, and on the integrated AMD 500 ms for Motion Blur 30, 390 ms
 for Zoom Blur, 240 ms for Lens Blur 20, 107 ms for Mosaic and 47 to 70
 ms for Add Noise, Twirl and Wave (Gaussian Blur 50: 770 ms).
+
+**Filter previews in strips, where the view is (0.0.9).** A
+`FilterJob` names the part of the layer it draws (`area`), how far
+round a pixel its passes read all told (`reach`, across and down) and
+what its strips align to (`align`). The executor works the area in
+strips of rows: a strip's `source` and `across` hold its rows and the
+reach above and below (and the columns within reach), sized so they
+take at most `strip_bytes` (128 MiB; 48 MiB on a phone, a budget of
+`BUDGET_MOBILE` or less), and are given back as soon as the job is
+drawn; `out` holds the area. The programs work in layer pixels:
+`params[60]` says where the strip's textures sit in the layer,
+`params[61]` where the texture drawn into does and the layer's size,
+and every read is clamped to the strip (`kept`), which only pixels
+beyond the reach would notice; `box_step` clamps once, in the strip's
+own pixels, which reads what clamping to the layer and then the strip
+reads (clamping twice made Gaussian Blur 50 four times slower on an
+RTX). Reach: the blurs three box radii and one, Motion Blur half its
+distance and two, Lens Blur whole rows and its radius down, Mosaic
+none but its blocks, Add Noise and the per-pixel programs none; the
+turning and scaling blurs and the distortions read anywhere (one strip,
+the whole layer, 8 bytes a pixel as before). `LayerFilter::view` is
+the part of the layer the canvas shows (`visible_in_layer`); the
+compositor draws the page squares it needs and does not hold yet for
+the filter and the layer's stamps, keeps those it holds while the view
+moves, finishes a drawing under way before starting the next, and
+shows the layer's own pages elsewhere. At 4000 by 3000 the blur,
+Sharpen and Unsharp previews took 445 MiB of textures (40 bytes a
+pixel) while drawing and kept them while the dialog was open; now
+at most 173 MiB while drawing (a fresh Gaussian over the whole layer;
+the result, 46 MiB, stays between changes) besides the 46 MiB of
+preview pages, and about 64 MiB zoomed in to a sixteenth of the layer
+(`frame_costs` with `SUE_FRAMES_GPU_ONLY` prints both). The strips
+read their reach twice, so a whole-layer blur costs about 1.2 times
+the GPU time it did (Gaussian Blur 50 on the integrated AMD 840 ms
+before, 950 to 1020 ms now; on the RTX 5070 about 38 against 46 ms
+back to back), while frames stay shorter (longest 75 against 145 ms
+on the AMD) and a zoomed-in view shows in 30 to 110 ms on the AMD
+instead of 125 to 840. A phone's GPU also gets submits of a quarter
+of `SUBMIT_READS` (`submit_reads`). Unsharp Mask's threshold is
+decided on two bytes, the pixel's and the blur's, as `apply` decides
+it; `gpu_filter_tests` show the preview is exactly `apply`'s
+threshold and push on the GPU's own blur, so it misses only where the
+blur is a byte off (10 to 24 bytes of 1.4 million, against 44000 to
+67000 bytes where the blur is). Making that blur exact would take the
+CPU's running sums in the CPU's order, a sequential sum along every
+row and column that a render pass cannot do. Gaussian Blur 50 reads
+59 pixels a pass, six passes: the box radius is the CPU's, and pairs
+read between pixels cannot halve it (the floats are not filterable,
+and a filtered read rounds its weights). Smart Smoothing runs on every
+core and blurs its gray once instead of in four alike channels (an
+opaque gray is premultiplied by exactly 1, so the bytes are the same),
+and the box blur's columns are written straight into place: Smart
+Smoothing from 773 to 165 ms, Gaussian Blur 12 from 149 to 102 ms,
+Sharpen from 169 to 112 ms, Unsharp Mask from 164 to 111 ms
+(`filter_costs`, back to back, best of 5, same hashes). It has no GPU
+preview: its fields (the blurred gray, the nearby peaks of it and of
+the original, per channel) need more than the two textures of floats
+the passes have.
 
 **Figure skinning, whole body moves, faces and model looks (0.0.82).**
 `figure::skin` bends the skin: the joints' moves are blended as dual
