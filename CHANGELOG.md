@@ -66,6 +66,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Under Direct3D 12 the canvas's graphics card program is ready in
+  under a second instead of about three: what few pictures use
+  (cameras, corrections that mix channels, gradient layers, layer
+  effects) is in a second program, made beside the interface.
+- A picture may keep far more on the graphics card before Sue folds
+  its lowest layers on the processor: the room is sized from the
+  card's own memory (half of it, up to 6 GiB) or, on a laptop's
+  integrated GPU, from the memory it shares (a quarter, up to 4 GiB).
+- A graphics card that was busy when Sue started (a game, a render) is
+  measured again with longer and longer waits, up to six times, so it
+  still gets the canvas when the load lasts some minutes.
+
 - Motion, Radial and Zoom Blur, Lens Blur, the distortions, the blurs,
   Crystallize and the other filters that work pixel by pixel use every
   core: Motion Blur over a 4000 by 3000 layer takes about 2 seconds

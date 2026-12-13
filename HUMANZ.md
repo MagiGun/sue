@@ -2347,9 +2347,20 @@ whole 8-bit pages straight from the raster, and a picture's squares
 are looked at on every core. The program is made once per device and
 shared by every canvas on it (`gpu_canvas::Programs`), on a thread of
 its own (`program_ready`), the CPU showing the picture meanwhile; the
-shell starts it at launch (`sue_paint::warm_gpu`), as Direct3D 12's
-compiler takes about three seconds for it (Vulkan a few to 400 ms). A
-picture moves to the GPU only between strokes and drags.
+shell starts it at launch (`sue_paint::warm_gpu`). The program comes
+in two (`composite::gpu::program_with`, a `const EXTRA` put before
+`gpu.wgsl`): the plain one, and one with what few pictures use
+(cameras, corrections that mix channels, gradient layers and layer
+effects, `needs_extra`), started beside the interface once the plain
+one is made (`CanvasGpu::program_soon`). Direct3D 12's compiler (FXC)
+took 3.6 to 4.1 s of processor time for the single program of 0.0.8
+and takes 0.55 to 0.7 s for the plain one: its time grew with the blend
+mode switch, inlined three times a layer before the layer loop called
+`mix_mode` once. Made in (frame_costs, a busy machine): RTX 5070 under
+Direct3D 12 0.7 to 0.9 s plain, 2.3 to 3.0 s with the extras, the 3D
+program 0.27 to 0.6 s and the five filter programs 0.08 to 0.36 s; the
+Radeon 0.5 to 0.8 s, 1.8 to 2.6 s, 0.18 to 0.49 s and 0.07 to 0.17 s.
+Vulkan makes them in a few to 400 ms. A picture moves to the GPU only between strokes and drags.
 Sue Paint chooses per picture and per frame (`canvas::gpu`): with
 `display.gpu_compositing` allowing it, no color proof and no timelapse
 being recorded, the GPU draws the canvas, the navigator and the tiled
