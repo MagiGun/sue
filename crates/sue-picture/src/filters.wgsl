@@ -33,10 +33,28 @@
 //
 // params[62].x is 1 when `mask` holds the selection (a byte a pixel of
 // the layer): the result is mixed with the layer by it as `apply` does.
-// params[63].x is the step.
+// params[63].x is the step. `source` and `across` hold a strip of the
+// layer only: params[60] its corner (layer pixels) and size; params[61]
+// the corner of what is drawn into and the layer's size. Everything
+// here works in layer pixels (`place`).
 
 fn size() -> vec2<i32> {
-    return vec2<i32>(textureDimensions(source));
+    return vec2<i32>(params[61].zw);
+}
+
+// The layer pixel drawn at `at`.
+fn place(at: vec4<f32>) -> vec2<i32> {
+    return vec2<i32>(at.xy) + vec2<i32>(params[61].xy);
+}
+
+// Where layer pixel `at` is in `source` and `across` (their edge past
+// the strip: only what lies beyond the passes' reach reads it).
+fn kept(at: vec2<i32>) -> vec2<i32> {
+    return clamp(at - vec2<i32>(params[60].xy), vec2<i32>(0), vec2<i32>(params[60].zw) - vec2<i32>(1));
+}
+
+fn across_at(at: vec2<i32>) -> vec4<u32> {
+    return textureLoad(across, kept(at), 0);
 }
 
 fn what() -> u32 {
@@ -54,7 +72,7 @@ fn bytes(v: vec4<f32>) -> vec4<f32> {
 
 // The layer's pixel at `at`, straight, as bytes.
 fn pixel_bytes(at: vec2<i32>) -> vec4<f32> {
-    return bytes(textureLoad(source, at, 0) * 255.0);
+    return bytes(textureLoad(source, kept(at), 0) * 255.0);
 }
 
 // `f32::round`: halves away from nothing, for either sign.
@@ -67,7 +85,7 @@ fn byte4(v: vec4<f32>) -> vec4<f32> {
 }
 
 fn floats(at: vec2<i32>) -> vec4<f32> {
-    return bitcast<vec4<f32>>(textureLoad(across, at, 0));
+    return bitcast<vec4<f32>>(across_at(at));
 }
 
 fn weight(index: i32) -> f32 {
@@ -94,33 +112,37 @@ fn pass_number() -> u32 {
 //// blur
 
 // A pixel premultiplied as `blur` makes it: colors times alpha (of 1),
-// alpha as a byte.
+// alpha as a byte; `at` in the strip's own pixels.
 fn premultiplied(at: vec2<i32>) -> vec4<f32> {
-    let c = pixel_bytes(at);
+    let c = bytes(textureLoad(source, at, 0) * 255.0);
     let alpha = c.a / 255.0;
     return vec4<f32>(c.rgb * alpha, c.a);
 }
 
-// What the step before left at `at` (the layer itself before the first).
+// What the step before left at `at` (the layer itself before the first),
+// in the strip's own pixels.
 fn before(at: vec2<i32>, number: u32) -> vec4<f32> {
     if number == 0u {
         return premultiplied(at);
     }
-    return floats(at);
+    return bitcast<vec4<f32>>(textureLoad(across, at, 0));
 }
 
 // `box_pass`: the mean of the box round the pixel, along rows on even
-// steps and columns on odd ones, the edges clamped.
+// steps and columns on odd ones, the edges clamped. The strip lies within
+// the layer, so clamping to the strip (in its own pixels) reads what
+// clamping to the layer and then to the strip reads.
 fn box_step(pixel: vec2<i32>, number: u32) -> vec4<u32> {
     let radius = i32(params[0].y + 0.5);
-    let last = size() - vec2<i32>(1);
+    let at = pixel - vec2<i32>(params[60].xy);
+    let last = vec2<i32>(params[60].zw) - vec2<i32>(1);
     var way = vec2<i32>(1, 0);
     if (number & 1u) == 1u {
         way = vec2<i32>(0, 1);
     }
     var sum = vec4<f32>(0.0);
     for (var o = -radius; o <= radius; o++) {
-        sum += before(clamp(pixel + way * o, vec2<i32>(0), last), number);
+        sum += before(clamp(at + way * o, vec2<i32>(0), last), number);
     }
     return bitcast<vec4<u32>>(sum / f32(radius * 2 + 1));
 }
@@ -160,12 +182,12 @@ fn after_blur(pixel: vec2<i32>, original: vec4<f32>) -> vec4<f32> {
 
 @fragment
 fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
-    return box_step(vec2<i32>(at.xy), pass_number());
+    return box_step(place(at), pass_number());
 }
 
 @fragment
 fn filter_finish(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(at.xy);
+    let pixel = place(at);
     let original = pixel_bytes(pixel);
     return written(pixel, original, after_blur(pixel, original));
 }
@@ -249,7 +271,7 @@ fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
 
 @fragment
 fn filter_finish(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(at.xy);
+    let pixel = place(at);
     let original = pixel_bytes(pixel);
     return written(pixel, original, along(pixel, original));
 }
@@ -440,7 +462,7 @@ fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
 
 @fragment
 fn filter_finish(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(at.xy);
+    let pixel = place(at);
     let original = pixel_bytes(pixel);
     return written(pixel, original, remap(pixel));
 }
@@ -467,7 +489,7 @@ fn mosaic_step(pixel: vec2<i32>, number: u32) -> vec4<u32> {
     }
     var sum = vec4<u32>(0u);
     for (var y = pixel.y; y < min(pixel.y + block, end.y); y++) {
-        sum += textureLoad(across, vec2<i32>(pixel.x, y), 0);
+        sum += across_at(vec2<i32>(pixel.x, y));
     }
     return sum;
 }
@@ -484,9 +506,9 @@ fn lens_step(pixel: vec2<i32>, number: u32) -> vec4<u32> {
         }
         return sum;
     }
-    sum = textureLoad(across, pixel, 0);
+    sum = across_at(pixel);
     for (var end = RUN - 1; end < pixel.x - pixel.x % RUN; end += RUN) {
-        sum += textureLoad(across, vec2<i32>(end, pixel.y), 0);
+        sum += across_at(vec2<i32>(end, pixel.y));
     }
     return sum;
 }
@@ -506,9 +528,9 @@ fn lens(pixel: vec2<i32>) -> vec4<f32> {
         let span = i32(weight(dy + r) + 0.5);
         let first = max(pixel.x - span, 0);
         let last = min(pixel.x + span, end.x - 1);
-        total += textureLoad(across, vec2<i32>(last, row), 0);
+        total += across_at(vec2<i32>(last, row));
         if first > 0 {
-            total -= textureLoad(across, vec2<i32>(first - 1, row), 0);
+            total -= across_at(vec2<i32>(first - 1, row));
         }
         count += u32(last + 1 - first);
     }
@@ -520,12 +542,12 @@ fn mosaic(pixel: vec2<i32>) -> vec4<f32> {
     let corner = pixel - pixel % block;
     let end = min(corner + vec2<i32>(block), size());
     let count = u32((end.x - corner.x) * (end.y - corner.y));
-    return vec4<f32>(textureLoad(across, corner, 0) / max(count, 1u));
+    return vec4<f32>(across_at(corner) / max(count, 1u));
 }
 
 @fragment
 fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
-    let pixel = vec2<i32>(at.xy);
+    let pixel = place(at);
     if what() == 5u {
         return lens_step(pixel, pass_number());
     }
@@ -534,7 +556,7 @@ fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
 
 @fragment
 fn filter_finish(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(at.xy);
+    let pixel = place(at);
     let original = pixel_bytes(pixel);
     if what() == 5u {
         return written(pixel, original, lens(pixel));
@@ -673,7 +695,7 @@ fn filter_pass(@builtin(position) at: vec4<f32>) -> @location(0) vec4<u32> {
 
 @fragment
 fn filter_finish(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(at.xy);
+    let pixel = place(at);
     let original = pixel_bytes(pixel);
     let what = what();
     if what == 7u {

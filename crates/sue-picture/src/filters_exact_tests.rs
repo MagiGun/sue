@@ -1,7 +1,7 @@
 //! The faster filters against the plain loops they replaced, byte for
 //! byte: the directional blurs, the distortions, Lens Blur, the box
-//! blurs and the per-pixel filters, alone and with a selection, on
-//! layers large enough to be spread over the cores.
+//! blurs, Smart Smoothing and the per-pixel filters, alone and with a
+//! selection, on layers large enough to be spread over the cores.
 
 use super::*;
 use crate::select::{Op, Selection};
@@ -499,4 +499,118 @@ fn rounding_by_a_whole_number_cut_is_what_round_gives() {
         assert_eq!(round(v), v.round(), "{v}");
     }
     assert!(round(f32::NAN).is_nan());
+}
+
+/// Smart Smoothing's gray blurred as it was: four alike channels.
+fn old_blurred_values(values: &[f32], width: u32, height: u32, radius: f32) -> Vec<f32> {
+    let mut gray: Vec<u8> = values
+        .iter()
+        .flat_map(|value| {
+            let byte = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+            [byte, byte, byte, 255]
+        })
+        .collect();
+    old_blur(&mut gray, width, height, radius);
+    gray.chunks(4).map(|p| f32::from(p[0]) / 255.0).collect()
+}
+
+/// Smart Smoothing as it was: one place after another.
+fn old_smart_smooth(pixels: &mut [u8], width: u32, height: u32, strength: f32) {
+    let sigma = 0.8 + 2.2 * strength.clamp(0.0, 1.0);
+    let reach = (sigma * 2.0).ceil() as usize;
+    let (w, h) = (width as usize, height as usize);
+    // The largest value within `reach` of each place, rows then columns.
+    let nearby_peak = |field: &[f32]| -> Vec<f32> {
+        let mut rows = vec![0.0_f32; field.len()];
+        for y in 0..h {
+            for x in 0..w {
+                let (from, to) = (x.saturating_sub(reach), (x + reach + 1).min(w));
+                rows[y * w + x] = field[y * w + from..y * w + to]
+                    .iter()
+                    .copied()
+                    .fold(0.0, f32::max);
+            }
+        }
+        let mut peak = vec![0.0_f32; field.len()];
+        for x in 0..w {
+            for y in 0..h {
+                let (from, to) = (y.saturating_sub(reach), (y + reach + 1).min(h));
+                peak[y * w + x] = (from..to).map(|row| rows[row * w + x]).fold(0.0, f32::max);
+            }
+        }
+        peak
+    };
+    // A value field smoothed: blurred, then cut again where the original
+    // edge was. How thin the line is (its blurred peak against its own)
+    // sets that level, so thin lines keep their width and every line its
+    // darkness.
+    let smooth_field = |field: &[f32]| -> Vec<f32> {
+        let soft = old_blurred_values(field, width, height, sigma);
+        let (soft_peak, own_peak) = (nearby_peak(&soft), nearby_peak(field));
+        soft.iter()
+            .zip(soft_peak.iter().zip(&own_peak))
+            .map(|(value, (top, own))| {
+                if *top <= 1e-3 || *own <= 1e-3 {
+                    return 0.0;
+                }
+                let thin = (top / own).clamp(0.0, 1.0);
+                let level = (-0.785 * thin * thin).exp();
+                // A softer edge where there is room for one.
+                let band = 0.3 * (1.0 - level) + 0.03;
+                let t = ((value / top - level) / band + 0.5).clamp(0.0, 1.0);
+                own * t * t * (3.0 - 2.0 * t)
+            })
+            .collect()
+    };
+    let see_through = pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 250);
+    if see_through {
+        let alpha: Vec<f32> = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| f32::from(pixel[3]) / 255.0)
+            .collect();
+        let smoothed = smooth_field(&alpha);
+        let mut colors = pixels.to_vec();
+        old_blur(&mut colors, width, height, sigma);
+        for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if pixel[3] == 0 {
+                pixel[..3].copy_from_slice(&colors[index * 4..index * 4 + 3]);
+            }
+            pixel[3] = (smoothed[index] * 255.0).round() as u8;
+        }
+    } else {
+        for channel in 0..3 {
+            let dark: Vec<f32> = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| 1.0 - f32::from(pixel[channel]) / 255.0)
+                .collect();
+            let smoothed = smooth_field(&dark);
+            for (pixel, value) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(smoothed) {
+                pixel[channel] = ((1.0 - value) * 255.0).round() as u8;
+            }
+        }
+    }
+}
+
+#[test]
+fn smart_smoothing_gives_the_very_same_bytes() {
+    // Large enough that every part is spread over the cores.
+    let size = [560, 490];
+    for (seed, strength) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+        let see_through = layer(size, seed as u32);
+        let mut opaque = see_through.clone();
+        for pixel in opaque.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+        for before in [see_through, opaque] {
+            let mut new = before.clone();
+            smart_smooth(&mut new, size[0], size[1], strength);
+            let mut old = before;
+            old_smart_smooth(&mut old, size[0], size[1], strength);
+            assert!(new == old, "strength {strength}");
+        }
+    }
 }

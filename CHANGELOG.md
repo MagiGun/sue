@@ -40,6 +40,10 @@ follow [Semantic Versioning](https://semver.org/).
   moving: Motion Blur 200 on a 4000 x 3000 picture in about 3.5 s on
   an integrated graphics card instead of 8 to 14 s, and in a tenth of a
   second on a fast one.
+- Filter previews on the graphics card take far less of its memory: a
+  blur on a 4000 x 3000 picture at most about 230 MB instead of more
+  than 500 MB, and much less when zoomed in, where only the part on
+  screen is drawn, so it shows sooner too.
 - About Sue, in the Sue menu, in Help and in the command palette, shows
   Sue's version, copyright, license and source, and the full license
   text offline.
@@ -63,6 +67,9 @@ follow [Semantic Versioning](https://semver.org/).
   core: Motion Blur over a 4000 by 3000 layer takes about 2 seconds
   instead of 15, Lens Blur well under a second instead of 9. What they
   give is exactly the same.
+- Smart Smoothing is about four times as fast, and Gaussian Blur,
+  Sharpen and Unsharp Mask a third faster. What they give is exactly
+  the same.
 - A filter's dialog shows its preview from the start while the
   graphics card gets ready to draw it, instead of nothing for up to
   two seconds.

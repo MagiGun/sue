@@ -1788,6 +1788,7 @@ impl SuePaint {
             filter: dialog.filter,
             mask: dialog.gpu_mask(),
             warm: !dialog.gpu_ready,
+            view: self.visible_in_layer(&cx.world.arena, dialog.offset),
         };
         dialog.on_gpu = Some(dialog.filter);
         if wanted.warm {

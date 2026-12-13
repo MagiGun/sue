@@ -496,6 +496,12 @@ pub trait CanvasGpu {
     /// Gives back the memory filter jobs keep from one to the next (a
     /// filter's dialog closed).
     fn filter_done(&mut self) {}
+
+    /// The most bytes filter jobs kept on the GPU (their textures) since
+    /// the last [`Self::filter_done`].
+    fn filter_bytes(&self) -> u64 {
+        0
+    }
 }
 
 /// What one picture's pages may take on a discrete GPU.
@@ -1680,6 +1686,10 @@ impl CanvasGpu for GpuCanvas {
 
     fn filter_done(&mut self) {
         self.filter_targets_done();
+    }
+
+    fn filter_bytes(&self) -> u64 {
+        self.filter_memory()
     }
 
     fn is_lost(&self) -> bool {

@@ -20,7 +20,7 @@
 //! [`Filter::apply`], as before.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -65,6 +65,10 @@ pub struct LayerFilter {
     /// layer as it is meanwhile: [`GpuCompositor::filter_preview_shown`]
     /// then says whether the GPU is ready to show it.
     pub warm: bool,
+    /// The part of the layer the screen shows, `[left, top, right,
+    /// bottom]` in its pixels (`None`: all of it): the filter is drawn
+    /// there first, and elsewhere as the view moves there.
+    pub view: Option<[u32; 4]>,
 }
 
 /// The masks lent to the GPU's previews, by number, while their owner
@@ -81,6 +85,16 @@ impl LayerFilter {
             filter,
             mask: None,
             warm: false,
+            view: None,
+        }
+    }
+
+    /// The filter as drawn anywhere: without the view or getting ready.
+    fn drawn(self) -> Self {
+        Self {
+            warm: false,
+            view: None,
+            ..self
         }
     }
 
@@ -204,7 +218,14 @@ struct Job {
     /// About how many pixels a pass reads for a pixel it writes.
     reads: u32,
     weights: Vec<f32>,
+    /// How far round a pixel all its passes read, across and down
+    /// (`ANYWHERE`: anywhere), and what its strips align to.
+    reach: [u32; 2],
+    align: u32,
 }
+
+/// A reach past any layer.
+const ANYWHERE: u32 = u32::MAX;
 
 #[expect(
     clippy::too_many_lines,
@@ -232,6 +253,8 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
             } else {
                 weights
             },
+            reach: [ANYWHERE; 2],
+            align: 1,
         })
     };
     let blur = |what: f32, radius: f32, amount: f32, threshold: f32| {
@@ -411,6 +434,30 @@ fn job(filter: &Filter, [width, height]: [u32; 2]) -> Option<Job> {
             run(params, 0, 1, colors)
         }
     }?;
+    // What the passes read round a pixel: the blurs three box radii each
+    // way, Motion Blur half its distance (and the pixel beyond, sampled
+    // between), Lens Blur whole rows (their running sums) and its radius
+    // down, Mosaic its blocks; the turning and scaling blurs and the
+    // distortions anywhere.
+    let mut job = job;
+    (job.reach, job.align) = match *filter {
+        Filter::GaussianBlur { .. }
+        | Filter::Smooth
+        | Filter::Sharpen { .. }
+        | Filter::Unsharp { .. } => {
+            let reach = job.params[0][1] as u32 * 3 + 1;
+            ([reach; 2], 1)
+        }
+        Filter::MotionBlur { distance, .. } => {
+            let reach = (distance.abs() / 2.0).ceil() as u32 + 2;
+            ([reach; 2], 1)
+        }
+        Filter::LensBlur { .. } => ([ANYWHERE, job.params[0][1] as u32 + 1], 1),
+        Filter::Mosaic { size } => ([0, 0], size.max(1)),
+        Filter::Noise { .. } => ([0, 0], 1),
+        _ if job.program == 4 => ([0, 0], 1),
+        _ => ([ANYWHERE; 2], 1),
+    };
     (width <= LARGEST && height <= LARGEST && job.weights.len() <= LARGEST as usize).then_some(job)
 }
 
@@ -425,11 +472,19 @@ fn along_reads(steps: i32) -> u32 {
 #[derive(Default)]
 pub(super) struct FilterPreview {
     wanted: Option<LayerFilter>,
-    /// What the pages hold: the filter and the layer's page stamps.
+    /// What the pages of `covered` hold: the filter (see
+    /// [`LayerFilter::drawn`]) and the layer's page stamps.
     drawn: Option<(LayerFilter, u64)>,
-    /// What is being drawn in parts (the pages keep what they held until
-    /// it is all drawn).
-    drawing: Option<(LayerFilter, u64)>,
+    /// The page squares that hold `drawn`.
+    covered: HashSet<[u32; 2]>,
+    /// The page squares whose pages show, in place of the layer's own
+    /// (`covered`, or what an earlier filter left until the new one is
+    /// drawn).
+    showing: HashSet<[u32; 2]>,
+    /// What is being drawn in parts, and the page squares it covers
+    /// (`[left, top, right, bottom]`); the pages keep what they held
+    /// until it is all drawn.
+    drawing: Option<(LayerFilter, u64, [u32; 4])>,
     /// The pages hold the filter wanted now.
     current: bool,
     /// Make the filter programs once a picture shows (see
@@ -452,7 +507,13 @@ impl FilterPreview {
         for (_, (page, _)) in self.pages.drain() {
             gpu.free_page(PageKind::Color, page);
         }
+        self.forget_drawn();
+    }
+
+    fn forget_drawn(&mut self) {
         self.drawn = None;
+        self.covered.clear();
+        self.showing.clear();
         self.drawing = None;
         self.ready = false;
         self.current = false;
@@ -461,10 +522,7 @@ impl FilterPreview {
     pub(super) fn forget(&mut self) {
         self.started = false;
         self.pages.clear();
-        self.drawn = None;
-        self.drawing = None;
-        self.ready = false;
-        self.current = false;
+        self.forget_drawn();
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -517,6 +575,12 @@ impl GpuCompositor {
     pub fn making_filter_programs(mut self) -> Self {
         self.filter_preview.early = true;
         self
+    }
+
+    /// The bytes of the pages the filter's preview is drawn in.
+    #[must_use]
+    pub fn filter_preview_bytes(&self) -> u64 {
+        self.filter_preview.bytes()
     }
 
     /// A filter is being drawn in parts (for tests).
@@ -595,19 +659,39 @@ impl GpuCompositor {
                 sources.push(([index % across, index / across], *page));
             }
         }
-        if self.filter_preview.drawn == Some((wanted, stamp)) {
-            self.filter_preview.ready = true;
-            self.filter_preview.current = true;
+        let preview = &mut self.filter_preview;
+        if preview
+            .drawn
+            .is_some_and(|(drawn, _)| drawn.layer != wanted.layer)
+        {
+            preview.showing.clear();
+        }
+        let key = (wanted.drawn(), stamp);
+        // The page squares the view needs, and those of them not drawn
+        // with this filter yet.
+        let needed = match wanted.view {
+            Some([x0, y0, x1, y1]) => {
+                let (x1, y1) = (x1.min(size[0]), y1.min(size[1]));
+                if x0 >= x1 || y0 >= y1 {
+                    [0, 0, 0, 0]
+                } else {
+                    [x0 / PAGE, y0 / PAGE, x1.div_ceil(PAGE), y1.div_ceil(PAGE)]
+                }
+            }
+            None => [0, 0, across, down],
+        };
+        let same = preview.drawn == Some(key);
+        let missing: Vec<[u32; 2]> = (needed[1]..needed[3])
+            .flat_map(|sy| (needed[0]..needed[2]).map(move |sx| [sx, sy]))
+            .filter(|square| !same || !preview.covered.contains(square))
+            .collect();
+        // What an earlier filter left shows until the new one is drawn.
+        preview.ready = !preview.showing.is_empty();
+        if missing.is_empty() {
+            preview.ready = true;
+            preview.current = true;
             return Ok(());
         }
-        // The layer's preview as it was shows until the new one is drawn
-        // (in parts, a frame or more), when there is one of the layer's
-        // whole size.
-        self.filter_preview.ready = self
-            .filter_preview
-            .drawn
-            .is_some_and(|(drawn, _)| drawn.layer == wanted.layer)
-            && self.filter_preview.pages.len() == (across * down) as usize;
         if wanted.warm {
             // Every program made beside the interface, so the filter
             // shows at once whatever the dialog is set to next.
@@ -615,35 +699,52 @@ impl GpuCompositor {
             for (index, text) in programs().iter().enumerate() {
                 ready &= gpu.filter_ready(PROGRAM_KEY + index as u64, text)?;
             }
-            self.filter_preview.warmed.set(ready);
+            preview.warmed.set(ready);
             return Ok(());
         }
-        let key = PROGRAM_KEY + job.program as u64;
-        if !gpu.filter_ready(key, &programs()[job.program])? {
+        let program = PROGRAM_KEY + job.program as u64;
+        if !gpu.filter_ready(program, &programs()[job.program])? {
             return Ok(());
         }
+        // A drawing under way for this filter is finished first, wherever
+        // the view went meanwhile.
+        let squares = match preview.drawing {
+            Some((filter, had, squares)) if (filter, had) == key => squares,
+            _ => missing
+                .iter()
+                .fold([u32::MAX, u32::MAX, 0, 0], |[x0, y0, x1, y1], &[x, y]| {
+                    [x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1)]
+                }),
+        };
+        let start = preview.drawing != Some((key.0, key.1, squares));
+        preview.drawing = Some((key.0, key.1, squares));
         let mut pages = Vec::new();
-        for sy in 0..down {
-            for sx in 0..across {
+        for sy in squares[1]..squares[3] {
+            for sx in squares[0]..squares[2] {
                 let square = [sx, sy];
-                let page = match self.filter_preview.pages.get(&square) {
+                let page = match preview.pages.get(&square) {
                     Some((page, _)) => *page,
                     None => {
                         let page = gpu.alloc_page(PageKind::Color)?;
-                        self.filter_preview.ready = false;
-                        self.stamp += 1;
-                        self.filter_preview.pages.insert(square, (page, self.stamp));
+                        preview.pages.insert(square, (page, 0));
                         page
                     }
                 };
                 pages.push((square, page));
             }
         }
-        let start = self.filter_preview.drawing != Some((wanted, stamp));
-        self.filter_preview.drawing = Some((wanted, stamp));
+        let area = [
+            squares[0] * PAGE,
+            squares[1] * PAGE,
+            (squares[2] * PAGE).min(size[0]),
+            (squares[3] * PAGE).min(size[1]),
+        ];
         let done = gpu.draw_filter_part(
-            key,
+            program,
             &FilterJob {
+                area,
+                reach: job.reach,
+                align: job.align,
                 size,
                 sources: &sources,
                 params: &job.params,
@@ -658,14 +759,33 @@ impl GpuCompositor {
         if !done {
             return Ok(());
         }
+        if !same {
+            preview.covered.clear();
+            preview.showing.clear();
+        }
         for (square, page) in pages {
             self.stamp += 1;
-            self.filter_preview.pages.insert(square, (page, self.stamp));
+            preview.pages.insert(square, (page, self.stamp));
+            preview.covered.insert(square);
+            preview.showing.insert(square);
         }
-        self.filter_preview.drawing = None;
-        self.filter_preview.drawn = Some((wanted, stamp));
-        self.filter_preview.ready = true;
-        self.filter_preview.current = true;
+        // Pages that show nothing now go back.
+        let unused: Vec<[u32; 2]> = preview
+            .pages
+            .keys()
+            .filter(|square| !preview.showing.contains(*square))
+            .copied()
+            .collect();
+        for square in unused {
+            if let Some((page, _)) = preview.pages.remove(&square) {
+                gpu.free_page(PageKind::Color, page);
+            }
+        }
+        preview.drawing = None;
+        preview.drawn = Some(key);
+        preview.ready = true;
+        preview.current = (needed[1]..needed[3])
+            .all(|sy| (needed[0]..needed[2]).all(|sx| preview.covered.contains(&[sx, sy])));
         Ok(())
     }
 
@@ -686,15 +806,19 @@ impl GpuCompositor {
         if self.filter_preview.current {
             self.filter_preview.shown.set(true);
         }
-        let pages = &self.filter_preview.pages;
+        // The preview's pages where they show, the layer's own elsewhere.
+        let (pages, showing) = (&self.filter_preview.pages, &self.filter_preview.showing);
+        let own = self.slots.get(&Slot::Pixels(wanted.layer));
         Some(
             paged_word(offset, tile, |x, y| {
                 if x < 0 || y < 0 {
                     return (super::NO_PAGE, 0);
                 }
-                pages
-                    .get(&[x as u32, y as u32])
-                    .map_or((super::NO_PAGE, 0), |(page, stamp)| (page.0, *stamp))
+                let square = [x as u32, y as u32];
+                match pages.get(&square) {
+                    Some((page, stamp)) if showing.contains(&square) => (page.0, *stamp),
+                    _ => own.map_or((super::NO_PAGE, 0), |own| own.page(x, y)),
+                }
             })
             .map(|(word, stamp)| {
                 stamps.set(stamps.get().wrapping_mul(31).wrapping_add(stamp));
