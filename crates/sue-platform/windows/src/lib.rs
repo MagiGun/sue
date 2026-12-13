@@ -28,6 +28,14 @@
 //!
 //! On every other system this library is empty.
 
+// std's clock is refused workspace-wide because it panics in the
+// browser (clippy.toml); this crate is built for Windows only.
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Windows only, never built for the browser"
+)]
+
 #[cfg(target_os = "windows")]
 pub mod camera;
 #[cfg(target_os = "windows")]

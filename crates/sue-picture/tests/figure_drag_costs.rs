@@ -13,7 +13,7 @@
 //! `SUE_DRAG_SIZES` picks the picture sizes (`1600x1200,4000x3000` by
 //! default) and `SUE_DRAG_FRAMES` the frames timed per case (60).
 
-use std::time::Instant;
+use sue_core::clock::Instant;
 
 use sue_core::{Arena, Color, EntityId, JobPool, ReversibleTransaction};
 use sue_picture::composite::{Compositor, share_pool};

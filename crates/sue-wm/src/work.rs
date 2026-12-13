@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 use sue_core::SueFile;
 use sue_core::file::Chunk;
-use sue_platform::time::{SystemTime, UNIX_EPOCH};
+use sue_platform::time::UNIX_EPOCH;
 
 use crate::AppletId;
 
@@ -41,7 +41,7 @@ const LABELS_HEADER: &str = "# Sue labels, format 1";
 /// Seconds since 1970, as the list keeps times.
 #[must_use]
 pub fn unix_now() -> u64 {
-    SystemTime::now()
+    sue_core::clock::system_now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
 }
@@ -1017,7 +1017,7 @@ mod tests {
     use super::*;
 
     fn temp(tag: &str) -> PathBuf {
-        let unique = SystemTime::now()
+        let unique = sue_core::clock::system_now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let dir = std::env::temp_dir().join(format!(

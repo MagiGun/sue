@@ -403,7 +403,7 @@ impl CameraSource for FakeCamera {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use crate::time::Instant;
 
     use super::*;
 

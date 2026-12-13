@@ -915,7 +915,7 @@ fn sue_paint_pick_screen_color_sets_the_drawing_color() {
         .unwrap()
         .id;
     // The pick reads the patch and ends; the next frames take its color.
-    let start = std::time::Instant::now();
+    let start = sue_core::clock::Instant::now();
     while sue_platform::screen::latest_waiting() && start.elapsed() < Duration::from_secs(10) {
         driver.step(Vec::new());
         std::thread::sleep(Duration::from_millis(5));

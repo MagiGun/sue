@@ -6,7 +6,8 @@
 //! strokes drawn there as PNG pictures, for looking at by eye.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 use sue_brush::buffer::TILE;
 use sue_brush::input::{Device, Kind, Sample, Settings};

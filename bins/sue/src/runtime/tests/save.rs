@@ -365,7 +365,7 @@ fn an_empty_a4_of_twenty_layers_is_small_and_a_keep_costs_the_interface_little()
     drop(empty);
     let path = root.join("a4.sue");
     std::fs::create_dir_all(&root).unwrap();
-    let started = std::time::Instant::now();
+    let started = sue_core::clock::Instant::now();
     runtime.save_project_to(&path).unwrap();
     let full = started.elapsed();
     let size = std::fs::metadata(&path).unwrap().len();
@@ -387,7 +387,7 @@ fn an_empty_a4_of_twenty_layers_is_small_and_a_keep_costs_the_interface_little()
     {
         raster.bytes_mut_in([1000, 1000, 40, 40]).unwrap()[1000 * 2894 * 4 + 4000] = 9;
     }
-    let started = std::time::Instant::now();
+    let started = sue_core::clock::Instant::now();
     runtime.autosave();
     let on_the_interface = started.elapsed();
     assert!(runtime.keeping.is_some(), "the keep runs on a job");

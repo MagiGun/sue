@@ -820,7 +820,7 @@ impl StrokeWorker {
             // laid, so a worker that is behind the pen still shows the
             // stroke growing, and a stroke given up stops at once.
             while !queue.is_empty() {
-                let began = std::time::Instant::now();
+                let began = sue_core::clock::Instant::now();
                 let stop = || job.is_cancelled() || began.elapsed() >= SLICE;
                 stroke.update_until(&mut queue, None, Some(&pool), &stop)?;
                 if job.is_cancelled() {

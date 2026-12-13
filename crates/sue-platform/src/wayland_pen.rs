@@ -779,8 +779,9 @@ mod tests {
 
     #[test]
     fn the_waker_wakes_once_per_sleep_and_ends_when_dropped() {
+        use crate::time::Instant;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         // A socket pair stands in for the Wayland socket.
         let (display, compositor) = UnixStream::pair().unwrap();
         // A read is begun only when bytes wait.

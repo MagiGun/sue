@@ -4710,7 +4710,7 @@ mod sheet {
 #[cfg(test)]
 mod speed {
     use super::*;
-    use std::time::Instant;
+    use sue_core::clock::Instant;
 
     fn run(name: &str, tip: Tip, samples: usize, step: f32) {
         run_with(name, tip, samples, step, |_| {}, None);

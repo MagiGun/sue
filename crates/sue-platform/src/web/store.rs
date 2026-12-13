@@ -13,7 +13,6 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{IdbDatabase, IdbOpenDbRequest, IdbRequest, IdbTransactionMode};
 
-use crate::time::SystemTime;
 use crate::vfs::Vfs;
 
 /// The folders kept across reloads (`PlatformPaths` puts everything
@@ -38,7 +37,7 @@ pub(crate) fn with<T>(work: impl FnOnce(&mut Vfs) -> T) -> T {
 
 /// Writes a file, and keeps it if it is in a kept folder.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let path = with(|vfs| vfs.write(path, bytes, SystemTime::now()))?;
+    let path = with(|vfs| vfs.write(path, bytes, crate::time::system_now()))?;
     if kept(&path) {
         put(&path, bytes);
     }
@@ -153,7 +152,11 @@ pub(crate) async fn load() -> Result<usize, String> {
     with(|vfs| {
         for (key, value) in keys.iter().zip(values.iter()) {
             if let (Some(path), Ok(bytes)) = (key.as_string(), value.dyn_into::<Uint8Array>()) {
-                let _ = vfs.write(&PathBuf::from(path), &bytes.to_vec(), SystemTime::now());
+                let _ = vfs.write(
+                    &PathBuf::from(path),
+                    &bytes.to_vec(),
+                    crate::time::system_now(),
+                );
                 count += 1;
             }
         }

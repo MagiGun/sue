@@ -86,7 +86,7 @@ fn until(
     what: &str,
     mut done: impl FnMut(&mut Tour<'_>) -> bool,
 ) -> Result<(), String> {
-    let started = std::time::Instant::now();
+    let started = sue_core::clock::Instant::now();
     loop {
         let _ = texts(tour);
         if done(tour) {

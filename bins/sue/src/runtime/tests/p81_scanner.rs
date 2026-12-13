@@ -50,7 +50,7 @@ fn figure(paint: &PaintDriver) -> (Pose, Body) {
 /// Frames, with real time between them (the camera and the tracker run
 /// on threads of their own), until `done` or ten seconds.
 fn until(paint: &mut PaintDriver, what: &str, mut done: impl FnMut(&mut PaintDriver) -> bool) {
-    let started = std::time::Instant::now();
+    let started = sue_core::clock::Instant::now();
     loop {
         paint.settle(1);
         if done(paint) {

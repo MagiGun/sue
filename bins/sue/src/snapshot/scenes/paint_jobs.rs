@@ -21,7 +21,7 @@ pub(super) fn exports(tour: &mut Tour<'_>) -> Result<(), String> {
         path: gif.clone(),
     });
     // How far it got: the desktop's timer reads it; here the tour does.
-    let start = std::time::Instant::now();
+    let start = sue_core::clock::Instant::now();
     while tour
         .runtime
         .transfers

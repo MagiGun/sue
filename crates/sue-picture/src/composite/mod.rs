@@ -996,7 +996,7 @@ mod tests {
 mod speed {
     use super::*;
     use crate::doc::{self, NewPicture};
-    use std::time::Instant;
+    use sue_core::clock::Instant;
     use sue_core::{Color, ReversibleTransaction};
 
     #[test]

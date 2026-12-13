@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use sue_core::clock::Instant;
 
 use sue_core::{Arena, EntityId, JobContext, PCMFloat1D, PixelFormat, RasterTile2D, Rate, Time};
 use sue_model::Sequence;

@@ -20,6 +20,7 @@
 //! The full specification is in `HUMANZ.md` §1.
 
 mod arena;
+pub mod clock;
 pub mod codec;
 mod color;
 mod component;

@@ -35,7 +35,8 @@
 
 use std::fmt::Write as _;
 use std::io::Cursor;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 use jxl_oxide::{JxlImage, JxlThreadPool};
 use miniz_oxide::deflate::compress_to_vec;

@@ -466,6 +466,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test, never built for the browser"
+    )]
     fn active_pointer_persists_atomically() {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

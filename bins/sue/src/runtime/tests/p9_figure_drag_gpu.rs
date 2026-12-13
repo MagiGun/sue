@@ -99,7 +99,7 @@ fn big_figure_on_gpu(tag: &str) -> Option<(PaintDriver, sue_core::EntityId, u64)
         sue_paint::three::gpu::PROGRAM_KEY,
         sue_paint::three::gpu::PROGRAM,
     );
-    let started = std::time::Instant::now();
+    let started = sue_core::clock::Instant::now();
     while !(gpu(&mut paint)
         .mesh_ready(key, source, 16)
         .expect("the mesh program")

@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn the_portable_calls_reach_the_files() {
-        let unique = std::time::SystemTime::now()
+        let unique = crate::time::system_now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let dir = std::env::temp_dir().join(format!("sue-io-test-{}-{unique}", std::process::id()));
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn writes_replace_files_atomically() {
-        let unique = std::time::SystemTime::now()
+        let unique = crate::time::system_now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let dir = std::env::temp_dir().join(format!("sue-fs-test-{}-{unique}", std::process::id()));
@@ -529,7 +529,7 @@ mod tests {
 
     #[test]
     fn a_failed_streamed_write_leaves_the_old_file_and_appends_add() {
-        let unique = std::time::SystemTime::now()
+        let unique = crate::time::system_now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let dir = std::env::temp_dir().join(format!("sue-fs-with-{}-{unique}", std::process::id()));
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn listings_put_folders_first_and_hide_dotfiles() {
-        let unique = std::time::SystemTime::now()
+        let unique = crate::time::system_now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos());
         let dir = std::env::temp_dir().join(format!("sue-ls-test-{}-{unique}", std::process::id()));

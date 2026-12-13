@@ -55,7 +55,7 @@ fn composite_both(tour: &mut Tour<'_>, picture: EntityId) -> String {
         return "no GPU canvas".to_owned();
     };
     let mut shown = GpuCompositor::shown(CANVAS);
-    let start = std::time::Instant::now();
+    let start = sue_core::clock::Instant::now();
     let rendered = shown.render(gpu, arena, picture, RenderOptions::default(), None);
     gpu.finish();
     let first = start.elapsed().as_secs_f64() * 1e3;
@@ -87,7 +87,7 @@ fn probe_line(tour: &mut Tour<'_>) -> String {
     let Some(gpu) = tour.camera.painter.canvas_gpu() else {
         return "no GPU canvas to measure".to_owned();
     };
-    let start = std::time::Instant::now();
+    let start = sue_core::clock::Instant::now();
     let made = gpu.program(
         sue_paint::composite::gpu::PROGRAM_KEY ^ 1,
         &sue_paint::composite::gpu::program(true),

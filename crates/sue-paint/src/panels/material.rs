@@ -213,7 +213,7 @@ impl SuePaint {
         } else {
             self.paste_material(cx, material);
         }
-        let now = sue_platform::time::SystemTime::now()
+        let now = sue_core::clock::system_now()
             .duration_since(sue_platform::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         let folder = crate::materials::location(cx);

@@ -832,8 +832,9 @@ type Native = crate::ios::Files;
 
 #[cfg(test)]
 mod tests {
+    use crate::time::Instant;
     use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
 
@@ -940,7 +941,7 @@ mod tests {
     stand!(Ios, false, true, false);
 
     fn scratch(tag: &str) -> PathBuf {
-        let unique = SystemTime::now()
+        let unique = crate::time::system_now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .unwrap()
             .as_nanos();

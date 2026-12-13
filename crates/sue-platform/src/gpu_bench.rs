@@ -14,7 +14,7 @@
 //! is the CPU compositor's formula for Normal, with every fifth layer
 //! laid by Overlay, in straight alpha.
 
-use std::time::Instant;
+use crate::time::Instant;
 
 use crate::gpu::{GpuContext, GpuPreference, device_kind};
 

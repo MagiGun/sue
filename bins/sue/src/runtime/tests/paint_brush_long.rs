@@ -8,7 +8,8 @@
 
 use super::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, vec2};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use sue_core::clock::Instant;
 
 /// The top layer's bytes.
 fn top(driver: &PaintDriver) -> Vec<u8> {

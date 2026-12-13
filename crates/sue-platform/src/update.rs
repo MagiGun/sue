@@ -1044,7 +1044,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sue-update-cancel-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let download = download(&release, &asset, &dir, "Sue/test");
-        let started = std::time::Instant::now();
+        let started = crate::time::Instant::now();
         while download.progress().0 == 0 {
             assert!(download.take().is_none(), "ended before anything arrived");
             assert!(started.elapsed().as_secs() < 20, "nothing arrived");

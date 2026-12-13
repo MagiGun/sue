@@ -771,7 +771,7 @@ pub fn history_with(entity: &Entity, day: &str, words: i64) -> Value {
 /// Today's date, `YYYY-MM-DD` (UTC).
 #[must_use]
 pub fn today() -> String {
-    let days = sue_platform::time::SystemTime::now()
+    let days = sue_core::clock::system_now()
         .duration_since(sue_platform::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() / 86_400) as i64;
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).

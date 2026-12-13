@@ -350,7 +350,7 @@ fn a_snapshot_keeps_its_revisions_and_writes_mark_only_their_tiles() {
 #[test]
 #[ignore = "a benchmark; run it in a release build"]
 fn benchmark_full_and_incremental_saves() {
-    use std::time::Instant;
+    use sue_core::clock::Instant;
     let (width, height) = (2894, 4093);
     let mut random = Seeded(99);
     let mut arena = Arena::new();

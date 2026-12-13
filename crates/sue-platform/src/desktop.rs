@@ -2049,7 +2049,7 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
         }
         match step {
             Step::Wait => event_loop.set_control_flow(ControlFlow::Wait),
-            Step::WaitUntil(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+            Step::WaitUntil(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at.raw())),
             Step::Redraw => {
                 host.window.request_redraw();
                 event_loop.set_control_flow(ControlFlow::Wait);

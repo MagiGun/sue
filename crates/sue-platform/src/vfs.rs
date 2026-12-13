@@ -235,7 +235,7 @@ mod tests {
     use super::*;
 
     fn now() -> SystemTime {
-        SystemTime::now()
+        crate::time::system_now()
     }
 
     #[test]

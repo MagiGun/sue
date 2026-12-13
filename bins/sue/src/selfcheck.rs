@@ -988,7 +988,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
     // of the saved file has its ten seconds and fades out). The cards'
     // pictures are made on background threads in real time, so they are
     // waited for first (on a busy machine they take a while).
-    let begun = std::time::Instant::now();
+    let begun = sue_core::clock::Instant::now();
     while runtime.shell.hub_working() {
         ensure(
             begun.elapsed() < Duration::from_secs(60),

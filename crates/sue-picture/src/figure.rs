@@ -3173,7 +3173,7 @@ mod preview {
             return;
         };
         let save = |name: &str, body: &Body, pose: &Pose, view: &View3D, size: [u32; 2]| {
-            let started = std::time::Instant::now();
+            let started = sue_core::clock::Instant::now();
             let buffers = render(pose, body, view, size);
             let took = started.elapsed();
             let tile = crate::three::draw(&buffers, view).unwrap();
@@ -3710,7 +3710,8 @@ mod preview {
 mod speed {
     use super::*;
     use crate::three::{View3D, figure_view};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use sue_core::clock::Instant;
 
     /// What the benchmark draws: a name, the figure, how it is seen and
     /// on how large a canvas.

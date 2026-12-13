@@ -300,7 +300,7 @@ mod tests {
         let failing = transfers.spawn(TransferKind::Copy, "gone.png", None, |_| {
             Err("missing".to_owned())
         });
-        let start = std::time::Instant::now();
+        let start = sue_core::clock::Instant::now();
         while transfers.poll() {
             assert!(start.elapsed().as_secs() < 10, "the jobs finish");
             std::thread::yield_now();

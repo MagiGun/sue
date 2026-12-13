@@ -383,7 +383,7 @@ fn run(
             continue;
         };
         busy.store(true, Ordering::Relaxed);
-        let started = std::time::Instant::now();
+        let started = sue_core::clock::Instant::now();
         let size = drawer.size();
         let rgba = drawer.frame_with(want.time, want.options);
         last_ms.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);

@@ -86,7 +86,7 @@ fn studio(tag: &str, on_gpu: bool) -> Option<(PaintDriver, sue_core::EntityId, O
     paint.settle(4);
     let mut key = None;
     if on_gpu {
-        let started = std::time::Instant::now();
+        let started = sue_core::clock::Instant::now();
         while !sue_paint::composite::gpu::program_ready(gpu(&mut paint)).expect("the program") {
             assert!(started.elapsed().as_secs() < 120, "the program is made");
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -173,7 +173,7 @@ fn drag_and_end(
         Some(key) => {
             // The CPU's preview shows until the GPU's filter programs are
             // made beside the interface (longer on a busy machine).
-            let started = std::time::Instant::now();
+            let started = sue_core::clock::Instant::now();
             while pixels(paint, layer) != before && started.elapsed().as_secs() < 60 {
                 paint.step(Vec::new());
                 std::thread::sleep(std::time::Duration::from_millis(5));

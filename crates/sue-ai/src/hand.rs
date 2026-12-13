@@ -611,11 +611,11 @@ mod tests {
         };
         let mut tracker =
             OnnxHandTracker::from_folder(std::path::Path::new(&folder)).expect("the models");
-        let started = std::time::Instant::now();
+        let started = sue_core::clock::Instant::now();
         let first = tracker.track(&frame).expect("runs").expect("a hand");
         let searched = started.elapsed();
         let settled = tracker.track(&frame).expect("runs").expect("a hand");
-        let started = std::time::Instant::now();
+        let started = sue_core::clock::Instant::now();
         let runs = 20;
         for _ in 0..runs {
             tracker.track(&frame).expect("runs").expect("a hand");
