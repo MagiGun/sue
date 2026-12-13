@@ -2315,9 +2315,10 @@ the nearest pixel 1/1024 past the point seen (`NEAREST_NUDGE`, so round
 camera scales do not leave whole rows to rounding). A moving camera
 then sends words only (`gpu_camera_tests`; 20 layers of 4000 by 3000 on
 the RTX 5070 under Vulkan went from 1.5 s a frame to under 12 ms).
-Pages go up from mapped staging buffers sent as each fills, the first
-of a frame 256 KiB and each next twice as big up to 32 MiB (a stroke's
-tile must not pay for making 32 MiB),
+A write of 64 KiB or less with nothing staged (a stroke's tile) goes
+through `Queue::write_texture`; larger uploads go from mapped staging
+buffers sent as each fills, the first of a frame 256 KiB and each next
+twice as big up to 32 MiB (a frame must not pay for making 32 MiB),
 whole 8-bit pages straight from the raster, and a picture's squares
 are looked at on every core. The program is made once per device and
 shared by every canvas on it (`gpu_canvas::Programs`), on a thread of
@@ -2348,8 +2349,10 @@ most `gpu_probe::RETRIES` (3) times, when a picture opens 20 s or more
 after the last try or after 3 minutes (`gpu_probe::measure_again`), so
 a card busy at launch gets the canvas once it is free; an integrated or
 software one that lost is that slow and is not. Measured here: an RTX 5070 7 to 11 times as fast
-as 8 processor threads, the two-unit Radeon of a Ryzen 7000 1.1 to 1.2
-times. Settings, Display, Graphics card says what the canvas is
+as 8 processor threads, the two-unit Radeon of a Ryzen 7000 0.85 to
+1.0 times under Vulkan and 0.5 to 0.9 under Direct3D 12 (measured again
+in 0.0.9 at the commit that first said 1.1 to 1.2, with the same
+answer: the driver, not the code). Settings, Display, Graphics card says what the canvas is
 composited on and why. A GPU error sends that picture back to the CPU and says so
 once in the log; a lost device makes every tab forget its pages and
 show from the CPU. On the desktop the window loop then opens a GPU
