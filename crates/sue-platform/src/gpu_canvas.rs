@@ -46,6 +46,10 @@ const WORDS_WIDTH: u32 = 2048;
 /// gets one of its own size): sent when full.
 const STAGING_BYTES: u64 = 32 << 20;
 
+/// The largest write sent through the queue directly when nothing is
+/// staged (see `write_page`).
+const DIRECT_BYTES: u64 = 64 << 10;
+
 /// The size of the first staging buffer of a frame: each next one is
 /// twice as big, up to [`STAGING_BYTES`], so a frame that sends one tile
 /// does not make (and clear) 32 MiB for it.
@@ -1409,6 +1413,40 @@ impl CanvasGpu for GpuCanvas {
         let row = (line as u32).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
             * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let need = u64::from(row) * u64::from(height);
+        // A small write with nothing staged (a stroke's tile, the
+        // measurement's square) goes through the queue, which keeps its
+        // own staging memory: no buffer made for it. It lands before any
+        // staged copy sent later, so the order of writes holds.
+        if self.staging.is_none()
+            && need <= DIRECT_BYTES
+            && let Some((texture, layer)) = pages.texture_of(page.0)
+        {
+            let ([x, y], _) = place(page.0);
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: x + at[0],
+                        y: y + at[1],
+                        z: layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &bytes[..stride * (height as usize - 1) + line],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride as u32),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            return;
+        }
         let mut offset = self.staged.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         if self
             .staging
