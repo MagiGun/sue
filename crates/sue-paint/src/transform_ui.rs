@@ -1700,7 +1700,44 @@ impl SuePaint {
                                         ])
                                         .enumerate()
                                 {
+                                    // The angle has a small dial between
+                                    // its caption and its field; the three
+                                    // go to the next row together.
+                                    let side = (sue_wm::ui::Density::of(ui).row() - 4.0).max(12.0);
+                                    if index == 2 {
+                                        let words = ui
+                                            .painter()
+                                            .layout_no_wrap(
+                                                names[index].clone(),
+                                                theme.text_font(sue_wm::ui::TextRole::Caption),
+                                                theme.text_muted(),
+                                            )
+                                            .size()
+                                            .x;
+                                        if ui.available_width()
+                                            < words + side + field_width + 2.0 * gap
+                                        {
+                                            ui.end_row();
+                                        }
+                                    }
                                     caption(ui, &names[index], theme);
+                                    if index == 2 {
+                                        let place = ui
+                                            .allocate_exact_size(
+                                                egui::vec2(side, side),
+                                                egui::Sense::hover(),
+                                            )
+                                            .0;
+                                        typed |= sue_wm::ui::angle_dial(
+                                            "sue-paint-transform-angle-dial",
+                                            value,
+                                        )
+                                        .range(range.clone())
+                                        .label(&names[index])
+                                        .show_at(ui, place, theme)
+                                        .response
+                                        .changed();
+                                    }
                                     let field = sue_wm::ui::number_field(
                                         ("sue-paint-transform-number", index),
                                         value,
