@@ -9,6 +9,7 @@
 //! after every picture (`Tour::shoot`), and Sue Paint's palettes are put
 //! at rest ([`paint_at_rest`]) where a run of scenes moved them.
 
+mod dials;
 mod fit;
 mod gallery;
 mod gpu_compare;
@@ -173,6 +174,11 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
             });
         return shell::only(tour, &only);
     }
+    // `SUE_SNAPSHOT_ONLY=dials` runs the zoom and rotation dials'
+    // scenes alone, on a sample canvas.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("dials") {
+        return dials::only(tour);
+    }
     // `SUE_SNAPSHOT_ONLY=start` runs Sue START's scenes alone, at 1366 by
     // 768 and 1920 by 1080.
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("start") {
@@ -279,6 +285,8 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     ui_buttons::sheets(tour)?;
     // 28c to 28g. The inputs and sliders of the component library.
     ui_inputs::sheets(tour)?;
+    // 28s and 28t. The dials.
+    dials::sheets(tour)?;
     // 29a to 29e. Menus walked with the keyboard, a menu taller than the
     // window, the note of a row and tooltips.
     menus::scenes(tour)?;
@@ -326,6 +334,7 @@ fn widgets_in_every_preset(tour: &mut Tour<'_>) -> Result<(), String> {
         let from = tour.written.len();
         ui_buttons::sheets(tour)?;
         ui_inputs::sheets(tour)?;
+        dials::sheets(tour)?;
         ui_dialogs::gallery(tour)?;
         menus::scenes(tour)?;
         for path in &mut tour.written[from..] {

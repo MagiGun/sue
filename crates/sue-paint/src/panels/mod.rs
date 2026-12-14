@@ -57,6 +57,7 @@ pub(crate) use layer::{DELETE_FOLDERS_SIZE, LayerPalette};
 pub(crate) use layer_property::{SIMPLE_TONE_SIZE, SimpleTone};
 pub(crate) use material::{MENU_COMMANDS as MATERIAL_COMMANDS, MaterialView, ThumbSize};
 pub(crate) use navigator::MENU_COMMANDS as NAVIGATOR_COMMANDS;
+pub(crate) use navigator::ZOOM_STOPS;
 pub(crate) use quick_access::MENU_COMMANDS as QUICK_ACCESS_COMMANDS;
 pub(crate) use sub_tool_detail::ToolPalettes;
 pub(crate) use sub_view::MENU_COMMANDS as SUB_VIEW_COMMANDS;

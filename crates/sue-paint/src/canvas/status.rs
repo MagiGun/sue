@@ -1,10 +1,11 @@
 //! The status strip below the canvas: the zoom and the turn of the view,
-//! each a field, a wedge and its buttons, then the horizontal scroll bar,
+//! each a field, a dial as small as the strip (dragged as the Navigator's
+//! are) and its buttons, then the horizontal scroll bar,
 //! and at the end the button that moves the canvas into a window of its
 //! own (or, in that window, back into the tabs).
 
 use egui::{Rect, Ui, Vec2, pos2};
-use sue_wm::ui::{Space, Tip, number_field, tooltip, wedge};
+use sue_wm::ui::{Space, Tip, angle_dial, knob, number_field, tooltip};
 use sue_wm::{AppletContext, Theme};
 
 use super::tabs::keyed_icon_button;
@@ -53,7 +54,8 @@ impl SuePaint {
         let side = density.icon_button().min(strip.height());
         let height = density.control_height().min(strip.height());
         let field = density.number_box();
-        let reach = density.number_box();
+        // The dials: as tall as the strip leaves room for.
+        let dial = (height - theme.space(Space::P4)).max(12.0);
         let mut inner = crate::panels::child(ui, strip, "status-strip");
         let mut x = strip.left() + theme.space(Space::P8);
         let mut next = |width: f32, tall: f32| {
@@ -73,6 +75,8 @@ impl SuePaint {
             doc.view.flip_h,
         );
         let (zoom_name, turn_name) = (tr!("zoom"), tr!("rotation"));
+        // The canvas's own window has a strip of its own.
+        let window = matches!(column, Column::Window);
         let mut run = None;
         let (zoomed, turned) = density.scope(&mut inner, |ui| {
             let mut zoomed = number_field("sue-paint-status-zoom", &mut percent)
@@ -82,11 +86,15 @@ impl SuePaint {
                 .label(&zoom_name)
                 .show_at(ui, next(field, height), theme)
                 .changed();
-            let response = wedge("sue-paint-status-zoom-wedge", &mut percent, 1.0..=6400.0)
+            zoomed |= knob("sue-paint-status-zoom-dial", &mut percent, 1.0..=6400.0)
+                .id(egui::Id::unique(("sue-paint-status-zoom-dial", window)))
                 .logarithmic()
+                .stops(&crate::panels::ZOOM_STOPS)
+                .decimals(1)
                 .label(&zoom_name)
-                .show_at(ui, next(reach, height), theme);
-            zoomed |= tooltip(response, &Tip::new(&zoom_name), theme).changed();
+                .show_at(ui, next(dial, dial), theme)
+                .response
+                .changed();
             for (command, icon) in ZOOM_BUTTONS {
                 if self.status_button(ui, next(side, side), command, icon, None, theme) {
                     run = Some(command);
@@ -100,10 +108,12 @@ impl SuePaint {
                 .label(&turn_name)
                 .show_at(ui, next(field, height), theme)
                 .changed();
-            let response = wedge("sue-paint-status-turn-wedge", &mut rotation, -180.0..=180.0)
+            turned |= angle_dial("sue-paint-status-turn-dial", &mut rotation)
+                .id(egui::Id::unique(("sue-paint-status-turn-dial", window)))
                 .label(&turn_name)
-                .show_at(ui, next(reach, height), theme);
-            turned |= tooltip(response, &Tip::new(&turn_name), theme).changed();
+                .show_at(ui, next(dial, dial), theme)
+                .response
+                .changed();
             for (command, icon) in TURN_BUTTONS {
                 let on = (command == "view.flip_h").then_some(flipped);
                 if self.status_button(ui, next(side, side), command, icon, on, theme) {
