@@ -627,7 +627,9 @@ impl<'a> Button<'a> {
         let response = interact(ui, rect, control_id(ui, self.salt), enabled);
         if ui.is_rect_visible(rect) {
             let visual = Visual::of(ui, &response, enabled);
-            self.paint(ui.painter(), rect, theme, Density::of(ui), visual);
+            if self.paint(ui.painter(), rect, theme, Density::of(ui), visual) {
+                super::tooltip::tip_cut_label(&response, self.label, theme);
+            }
         }
         let (label, on) = (self.label, self.on);
         response.widget_info(|| match on {
@@ -652,6 +654,7 @@ impl<'a> Button<'a> {
         }
     }
 
+    /// Paints it; `true` when its label was cut short.
     fn paint(
         &self,
         painter: &Painter,
@@ -659,7 +662,7 @@ impl<'a> Button<'a> {
         theme: &Theme,
         density: Density,
         visual: Visual,
-    ) {
+    ) -> bool {
         let skin = skin(self.kind, self.on == Some(true), theme, visual);
         let radius = theme.radius(Radius::Md);
         paint_body(painter, rect, radius, &skin, visual);
@@ -682,8 +685,10 @@ impl<'a> Button<'a> {
             }
             left += lead_width;
         }
+        let cut = text.elided;
         paint_line(painter, left, rect.center().y, text, skin.ink);
         focus::paint_focus_ring(painter, rect, radius, visual.focus, theme);
+        cut
     }
 }
 
@@ -912,7 +917,9 @@ impl<'a> SidebarButton<'a> {
         let response = interact(ui, rect, control_id(ui, self.salt), enabled);
         if ui.is_rect_visible(rect) {
             let visual = Visual::of(ui, &response, enabled);
-            self.paint(ui.painter(), rect, theme, Density::of(ui), visual);
+            if self.paint(ui.painter(), rect, theme, Density::of(ui), visual) {
+                super::tooltip::tip_cut_label(&response, self.label, theme);
+            }
         }
         let label = self.label;
         response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
@@ -932,12 +939,13 @@ impl<'a> SidebarButton<'a> {
         theme: &Theme,
         density: Density,
         visual: Visual,
-    ) {
+    ) -> bool {
         let skin = skin(ButtonKind::Ghost, false, theme, visual);
         let radius = theme.radius(Radius::Md);
         paint_body(painter, rect, radius, &skin, visual);
         let side = density.icon();
         let middle = rect.center().y;
+        let mut cut = false;
         if self.icon_only {
             let place = Rect::from_center_size(rect.center(), Vec2::splat(side));
             icons::paint(painter, place, self.icon, skin.ink);
@@ -972,9 +980,11 @@ impl<'a> SidebarButton<'a> {
                 theme.text_font(TextRole::Body),
                 (right - left).max(0.0),
             );
+            cut = text.elided;
             paint_line(painter, left, middle, text, skin.ink);
         }
         focus::paint_focus_ring(painter, rect, radius, visual.focus, theme);
+        cut
     }
 }
 
@@ -1102,7 +1112,7 @@ impl SplitButton<'_> {
             let turned = if self.open { 1.0 } else { 0.0 };
             let mut menu_visual = Visual::of(ui, &menu, enabled);
             menu_visual.pressed |= enabled && self.open;
-            self.paint(
+            let cut = self.paint(
                 ui.painter(),
                 rect,
                 theme,
@@ -1110,6 +1120,9 @@ impl SplitButton<'_> {
                 [Visual::of(ui, &main, enabled), menu_visual],
                 turned,
             );
+            if cut {
+                super::tooltip::tip_cut_label(&main, self.label, theme);
+            }
         }
         let (label, menu_name) = (self.label, self.menu_name);
         main.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
@@ -1130,7 +1143,7 @@ impl SplitButton<'_> {
         density: Density,
         visuals: [Visual; 2],
         turned: f32,
-    ) {
+    ) -> bool {
         let [label_rect, menu_rect] = Self::halves(rect, density);
         let radius = theme.radius(Radius::Md);
         let round = radius.round().clamp(0.0, 255.0) as u8;
@@ -1198,6 +1211,7 @@ impl SplitButton<'_> {
             }
             left += lead_width;
         }
+        let cut = text.elided;
         paint_line(painter, left, rect.center().y, text, skins[0].ink);
         paint_chevron(
             painter,
@@ -1214,6 +1228,7 @@ impl SplitButton<'_> {
         {
             paint_inner_ring(painter, half, corner, skin.ink, visual.focus, theme);
         }
+        cut
     }
 }
 
@@ -1322,13 +1337,15 @@ impl Link<'_> {
     pub fn show_at(self, ui: &Ui, rect: Rect, theme: &Theme) -> Response {
         let enabled = self.enabled && ui.is_enabled();
         let response = interact(ui, rect, control_id(ui, self.salt), enabled);
-        if ui.is_rect_visible(rect) {
-            self.paint(
+        if ui.is_rect_visible(rect)
+            && self.paint(
                 ui.painter(),
                 rect,
                 theme,
                 Visual::of(ui, &response, enabled),
-            );
+            )
+        {
+            super::tooltip::tip_cut_label(&response, self.text, theme);
         }
         let text = self.text;
         response.widget_info(|| WidgetInfo::labeled(Role::Link, enabled, text));
@@ -1339,10 +1356,12 @@ impl Link<'_> {
         }
     }
 
-    fn paint(&self, painter: &Painter, rect: Rect, theme: &Theme, visual: Visual) {
+    /// Paints it; `true` when its text was cut short.
+    fn paint(&self, painter: &Painter, rect: Rect, theme: &Theme, visual: Visual) -> bool {
         let font = theme.text_font(self.role);
         let size = font.size;
         let text = line(painter, self.text, font, rect.width());
+        let cut = text.elided;
         let ink = if !visual.enabled {
             disabled_ink(theme)
         } else if visual.pressed {
@@ -1371,6 +1390,7 @@ impl Link<'_> {
             visual.focus,
             theme,
         );
+        cut
     }
 }
 

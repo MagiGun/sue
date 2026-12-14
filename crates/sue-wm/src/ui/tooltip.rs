@@ -244,20 +244,72 @@ fn held_open(response: &Response) -> bool {
 /// pointer rests on it, and on a touch screen when it is pressed and held
 /// (the control has to sense clicks for that). What screen readers say
 /// stays the control's own `widget_info`.
+///
+/// Where the control drew its label cut short and already shows it in
+/// full ([`tip_cut_label`]), a `tip` that names it by that label leaves
+/// the name out, so nothing is said twice.
 pub fn tooltip(response: Response, tip: &Tip<'_>, theme: &Theme) -> Response {
+    let cut = shown_in_full(&response);
+    let tip = match cut {
+        Some(text) if text == tip.name => Tip { name: "", ..*tip },
+        _ => *tip,
+    };
+    show_tip(&response, &tip, theme);
+    response
+}
+
+/// Shows the bubble of `tip` for `response` when it is due.
+fn show_tip(response: &Response, tip: &Tip<'_>, theme: &Theme) {
     if tip.is_empty() {
-        return response;
+        return;
     }
-    let held = held_open(&response);
-    if held || egui::Tooltip::should_show_tooltip(&response, false) {
-        let mut tooltip = egui::Tooltip::for_widget(&response);
+    let held = held_open(response);
+    if held || egui::Tooltip::should_show_tooltip(response, false) {
+        let mut tooltip = egui::Tooltip::for_widget(response);
         tooltip.popup = tooltip
             .popup
             .frame(frame(theme))
             .gap(theme.space(Space::P4));
         tooltip.show(|ui| tip_ui(ui, tip, theme));
     }
-    response
+}
+
+/// A label a control drew cut short, and the frame it was drawn in.
+#[derive(Clone)]
+struct Cut {
+    frame: u64,
+    text: String,
+}
+
+/// Where [`tip_cut_label`] keeps what it showed for the control `widget`.
+fn cut_id(widget: Id) -> Id {
+    widget.with("sue-tooltip-cut")
+}
+
+/// The label the control behind `response` drew cut short in this frame
+/// and shows in full in its tip, if it did.
+pub(super) fn shown_in_full(response: &Response) -> Option<String> {
+    let ctx = &response.ctx;
+    let cut: Option<Cut> = ctx.data(|data| data.get_temp(cut_id(response.id)));
+    cut.filter(|cut| cut.frame == ctx.cumulative_frame_nr())
+        .map(|cut| cut.text)
+}
+
+/// Gives the control behind `response`, which drew its label `full` cut
+/// short for want of room, a tip that says the label in full: text cut
+/// with an ellipsis can always be read. Call it from the control's
+/// `show_at`; what screen readers say is the control's full label anyway.
+pub fn tip_cut_label(response: &Response, full: &str, theme: &Theme) {
+    if full.is_empty() {
+        return;
+    }
+    let ctx = &response.ctx;
+    let cut = Cut {
+        frame: ctx.cumulative_frame_nr(),
+        text: full.to_owned(),
+    };
+    ctx.data_mut(|data| data.insert_temp(cut_id(response.id), cut));
+    show_tip(response, &Tip::new(full), theme);
 }
 
 /// Where [`tip_beside`] puts its bubble.
