@@ -52,7 +52,7 @@ mod select;
 mod text;
 mod three;
 mod vector;
-mod view;
+pub(super) mod view;
 
 pub(in crate::canvas) use select::{turn_angle, turn_outline};
 

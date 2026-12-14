@@ -835,11 +835,17 @@ impl SuePaint {
                 }
                 ui.ctx()
                     .request_repaint_after_secs((Readout::STAYS - gone) as f32);
+                if readout.of == ReadoutOf::Turn {
+                    if let Some(doc) = self.docs.get(self.active) {
+                        super::tools::view::compass(painter, viewport, doc.view.rotation, theme);
+                    }
+                    return;
+                }
                 let at = self.pointer.unwrap_or_else(|| viewport.center());
                 let tip = &self.toolbox.current().tip;
                 let text = match readout.of {
                     ReadoutOf::Size => size_text(tip.size),
-                    ReadoutOf::Opacity => opacity_text(tip.opacity),
+                    ReadoutOf::Opacity | ReadoutOf::Turn => opacity_text(tip.opacity),
                 };
                 readout_at(painter, at, tip.size * 0.5 * zoom, &text, viewport, theme);
             }

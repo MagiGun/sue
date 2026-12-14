@@ -20,7 +20,7 @@ use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState, Theme};
 use super::{flag, when};
 use crate::dialogs::Dialog;
 use crate::doc;
-use crate::studio::SuePaint;
+use crate::studio::{Readout, ReadoutOf, SuePaint};
 
 // ----- What the View menu shows on the canvas ------------------------------
 
@@ -406,6 +406,12 @@ fn special_snap_on(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemStat
 
 fn rotate_to(paint: &mut SuePaint, cx: &mut AppletContext<'_>, angle: f32) {
     paint.with_view(cx, |view, rect, size| view.set_rotation(rect, size, angle));
+    turn_shown(paint);
+}
+
+/// The compass, for a moment, after a key or a button turned the view.
+fn turn_shown(paint: &mut SuePaint) {
+    paint.readout = Some(Readout::of(ReadoutOf::Turn));
 }
 
 fn rotate_90(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -434,6 +440,7 @@ fn reset_view(paint: &mut SuePaint, cx: &mut AppletContext<'_>, fit: bool) {
             view.fit(rect, size);
         }
     });
+    turn_shown(paint);
 }
 
 fn reset_turn(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -463,6 +470,7 @@ fn rotate_step(paint: &mut SuePaint, cx: &mut AppletContext<'_>, left: bool) {
         .clamp(1, 90) as f32;
     let step = if left { -step } else { step };
     paint.with_view(cx, |view, rect, size| view.rotate_by(rect, size, step));
+    turn_shown(paint);
 }
 
 fn rotate_left(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {

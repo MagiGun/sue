@@ -41,6 +41,43 @@ const UPRIGHT_PULL: f32 = 2.0;
 /// The radius of the compass that shows a turn while it is dragged.
 const COMPASS: f32 = 28.0;
 
+/// A compass in the middle of `viewport` pointing where the picture's
+/// top is at `rotation` degrees, with the angle on a plate under it.
+pub(crate) fn compass(
+    painter: &egui::Painter,
+    viewport: Rect,
+    rotation: f32,
+    theme: &sue_wm::Theme,
+) {
+    let center = viewport.center();
+    let rotation = f64::from(rotation);
+    let space = theme.space(sue_wm::ui::Space::P4);
+    painter.circle_filled(center, COMPASS + space, theme.shadow.gamma_multiply(0.5));
+    sue_wm::ui::paint_compass(
+        painter,
+        center,
+        COMPASS,
+        rotation,
+        sue_wm::ui::Zero::Up,
+        theme,
+    );
+    let text = format!("{}\u{b0}", sue_lang::number(rotation, 1));
+    let galley = painter.layout_no_wrap(
+        text,
+        theme.text_font(sue_wm::ui::TextRole::Body),
+        theme.text,
+    );
+    let pill = Rect::from_center_size(
+        egui::pos2(
+            center.x,
+            center.y + COMPASS + space * 3.0 + galley.size().y / 2.0,
+        ),
+        galley.size() + egui::vec2(space * 4.0, space * 2.0),
+    );
+    painter.rect_filled(pill, theme.radius(sue_wm::ui::Radius::Sm), theme.surface(1));
+    painter.galley(pill.center() - galley.size() / 2.0, galley, theme.text);
+}
+
 /// `rotation` pulled to upright when within [`UPRIGHT_PULL`] of it.
 fn pulled_upright(rotation: f32) -> f32 {
     let wrapped = (rotation + 180.0).rem_euclid(360.0) - 180.0;
@@ -199,9 +236,9 @@ impl SuePaint {
         doc.view.set_rotation(viewport, size, turned);
     }
 
-    /// While a turn of the view is dragged: a compass in the middle of the
-    /// canvas pointing where the picture's top now is, with the angle
-    /// under it. It goes when the drag ends.
+    /// While a turn of the view is dragged: the compass. It goes when
+    /// the drag ends. (A turn by a key or a button shows it for a moment
+    /// through the canvas's readout.)
     pub(crate) fn turn_readout(&self, ui: &egui::Ui, viewport: Rect, theme: &sue_wm::Theme) {
         let (Some(Gesture::Rotate { .. }), Some(doc)) =
             (self.gesture.as_ref(), self.docs.get(self.active))
@@ -209,33 +246,7 @@ impl SuePaint {
             return;
         };
         let painter = ui.painter().with_clip_rect(viewport);
-        let center = viewport.center();
-        let rotation = f64::from(doc.view.rotation);
-        let space = theme.space(sue_wm::ui::Space::P4);
-        painter.circle_filled(center, COMPASS + space, theme.shadow.gamma_multiply(0.5));
-        sue_wm::ui::paint_compass(
-            &painter,
-            center,
-            COMPASS,
-            rotation,
-            sue_wm::ui::Zero::Up,
-            theme,
-        );
-        let text = format!("{}\u{b0}", sue_lang::number(rotation, 1));
-        let galley = painter.layout_no_wrap(
-            text,
-            theme.text_font(sue_wm::ui::TextRole::Body),
-            theme.text,
-        );
-        let pill = Rect::from_center_size(
-            egui::pos2(
-                center.x,
-                center.y + COMPASS + space * 3.0 + galley.size().y / 2.0,
-            ),
-            galley.size() + egui::vec2(space * 4.0, space * 2.0),
-        );
-        painter.rect_filled(pill, theme.radius(sue_wm::ui::Radius::Sm), theme.surface(1));
-        painter.galley(pill.center() - galley.size() / 2.0, galley, theme.text);
+        compass(&painter, viewport, doc.view.rotation, theme);
     }
 
     /// A scrub carried on to `pos`: the Zoom tool zooms around where it

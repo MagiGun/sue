@@ -35,6 +35,10 @@ const TURN_BUTTONS: [Option<(&str, Icon)>; 4] = [
 pub(crate) const ZOOM_STOPS: [f64; 9] =
     [12.5, 25.0, 50.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0];
 
+/// The most a Navigator dial grows to across, in points, when the
+/// palette is wide.
+const MOST_SIDE: f32 = 72.0;
+
 /// Where one dial's parts lie.
 #[derive(Clone, Copy, Debug)]
 struct DialGroup {
@@ -65,17 +69,25 @@ impl DialLayout {
         let between = theme.space(Space::P12);
         let width = |side: f32| 2.0 * (button + gap) + side;
         let stacked = 2.0 * width(full) + between > body.width();
-        // Too narrow even for one: the dial shrinks, the buttons do not.
-        let side = full
-            .min(body.width() - 2.0 * (button + gap))
-            .max(density.row());
-        let field = vec2(density.number_box().min(width(side)), density.row());
+        let field = |side: f32| vec2(density.number_box().min(width(side)), density.row());
+        let side = if stacked {
+            // Too narrow even for one: the dial shrinks, the buttons do not.
+            full.min(body.width() - 2.0 * (button + gap))
+                .max(density.row())
+        } else {
+            // Side by side, each dial grows with its half of the width up
+            // to MOST_SIDE, while the picture keeps at least half the
+            // height.
+            let room = (body.width() - between) / 2.0 - 2.0 * (button + gap);
+            let tall = body.height() / 2.0 - gap - density.row();
+            room.min(tall).min(MOST_SIDE).max(full).round()
+        };
         Self {
             body,
             side,
             button,
             gap,
-            field,
+            field: field(side),
             stacked,
         }
     }
@@ -381,5 +393,44 @@ impl SuePaint {
                 doc.view.set_rotation(viewport, size, degrees);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout(width: f32, height: f32) -> DialLayout {
+        let theme = Theme::from_rice(&sue_rice::RiceSchema::new());
+        let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
+        DialLayout::new(Density::Compact, body, &theme)
+    }
+
+    #[test]
+    fn the_dials_grow_with_the_palette_and_stack_when_narrow() {
+        let full = sue_wm::ui::dial_side(Density::Compact);
+        // A wide, tall palette: both side by side at the most.
+        let wide = layout(290.0, 400.0);
+        assert!(!wide.stacked);
+        assert_eq!(wide.side, MOST_SIDE);
+        // Their numbers line up, and nothing spills out of the palette.
+        let [zoom, turn] = wide.groups(200.0);
+        assert_eq!(zoom.field.center().y, turn.field.center().y);
+        assert!(zoom.corners[0].left() >= 0.0 && turn.corners[1].right() <= 290.0);
+        // In between, they grow only as far as the width allows.
+        let middle = layout(240.0, 400.0);
+        assert!(!middle.stacked);
+        assert!(
+            middle.side > full && middle.side < MOST_SIDE,
+            "{}",
+            middle.side
+        );
+        // A short palette keeps the picture: the dials stay small.
+        assert_eq!(layout(290.0, 160.0).side, full);
+        // Narrow: one above the other, as small as before, then smaller.
+        let narrow = layout(150.0, 400.0);
+        assert!(narrow.stacked);
+        assert_eq!(narrow.side, full);
+        assert!(layout(100.0, 400.0).side < full);
     }
 }

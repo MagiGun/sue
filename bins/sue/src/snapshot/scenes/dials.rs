@@ -2,11 +2,12 @@
 //! sheets, then Sue Paint with a turned and zoomed view at several window
 //! sizes (the Navigator's dials and the status strip's small ones), the
 //! Navigator's turn dial under the pointer and dragged, the dials with no
-//! canvas (disabled), the compass while the Hand tool's Rotate turns
-//! the canvas, and the small angle dials of a brush's texture, Sub
-//! View and Motion Blur rows. The touch layouts show neither
-//! zoom nor rotation controls; the Touch column of the densities sheet
-//! shows the dials at touch size.
+//! canvas (disabled), the compass while the Hand tool's Rotate turns the
+//! canvas and for a moment after a button turns it, and the small angle
+//! dials of a brush's texture, the Sub View, Motion Blur, Scale/Rotate
+//! (its bar and Tool Property) and the animation camera. The touch
+//! layouts show neither zoom nor rotation controls; the Touch column of
+//! the densities sheet shows the dials at touch size.
 
 use sue_wm::ui::dial;
 
@@ -154,6 +155,13 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.settle();
     tour.paint_command("tool.pick.pen");
     tour.settle();
+    // A turn by a button: the compass for a moment.
+    tour.paint_command("view.rotate_right");
+    let path = tour.dir.join("dials-canvas-compass-button.png");
+    // A few frames in, before the moment is over.
+    tour.camera.shoot_after(&mut tour.runtime, &path, 3)?;
+    tour.taken(path);
+    tour.settle();
     // The small angle dials of other rows: a brush texture's turn, the
     // Sub View's turn, and Motion Blur's direction.
     tour.paint_command("tool.pick.brush");
@@ -167,9 +175,55 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
     tour.shoot("dials-row-sub-view")?;
     tour.paint_go(&["tab/navigator/0"]);
     tour.paint_command("filter.motion_blur");
+    tour.camera.input.push(vec![egui::Event::PointerGone]);
     tour.settle();
     tour.shoot("dials-row-motion-blur")?;
     tour.paint_go(&["dialog/close"]);
+    // Scale/Rotate: the angle on the bar over the canvas and in Tool
+    // Property.
+    tour.paint_command("edit.transform.rotate");
+    tour.paint_go(&["tab/tool/1"]);
+    tour.settle();
+    tool_property_scroll(tour, -400.0);
+    tour.shoot("dials-row-transform")?;
+    tour.paint_command("edit.transform.cancel");
+    tour.settle();
+    // The animation camera's turn, in Tool Property with the Object
+    // tool. New Timeline's dialog takes what it offers with Enter.
+    tour.paint_command("anim.timeline.new");
+    tour.settle();
+    tour.camera.input.push(vec![egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    tour.settle();
+    tour.paint_command("anim.layer.camera");
+    tour.paint_command("tool.operation");
+    tour.paint_go(&["tab/tool/1"]);
+    tour.settle();
+    tool_property_scroll(tour, -360.0);
+    tour.shoot("dials-row-camera")?;
     tour.camera.size = size;
     Ok(())
+}
+
+/// The wheel over Tool Property (by points, down when negative), then
+/// the pointer away.
+fn tool_property_scroll(tour: &mut Tour<'_>, by: f32) {
+    // Tool Property in the default layout's left column.
+    tour.camera
+        .input
+        .push(vec![egui::Event::PointerMoved(egui::pos2(200.0, 450.0))]);
+    tour.camera.input.push(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, by),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    tour.camera.input.push(vec![egui::Event::PointerGone]);
+    tour.settle();
 }
