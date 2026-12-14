@@ -1,10 +1,12 @@
 //! `SUE_SNAPSHOT_ONLY=dials`: the zoom and rotation dials. Their review
 //! sheets, then Sue Paint with a turned and zoomed view at several window
 //! sizes (the Navigator's dials and the status strip's small ones), the
-//! Navigator's turn dial under the pointer and holding focus, the dials
-//! with no canvas (disabled). The touch layouts show neither zoom nor
-//! rotation controls; the Touch column of the densities sheet shows the
-//! dials at touch size.
+//! Navigator's turn dial under the pointer and dragged, the dials with no
+//! canvas (disabled), the compass while the Hand tool's Rotate turns
+//! the canvas, and the small angle dials of a brush's texture, Sub
+//! View and Motion Blur rows. The touch layouts show neither
+//! zoom nor rotation controls; the Touch column of the densities sheet
+//! shows the dials at touch size.
 
 use sue_wm::ui::dial;
 
@@ -114,9 +116,60 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
         tour.camera.input.push(vec![press(to, false)]);
         tour.camera
             .input
-            .push(vec![egui::Event::PointerMoved(egui::pos2(4.0, 400.0))]);
+            .push(vec![egui::Event::PointerMoved(egui::pos2(
+                tour.camera.size[0] as f32 - 2.0,
+                tour.camera.size[1] as f32 - 2.0,
+            ))]);
         tour.settle();
     }
+    // The Hand tool's Rotate turning the canvas: the compass and the
+    // angle in the canvas's middle while the drag is held.
+    tour.paint_command("tool.pick.hand");
+    tour.paint_command("subtool.hand.Rotate");
+    tour.settle();
+    let middle = egui::pos2(
+        tour.camera.size[0] as f32 * 0.5,
+        tour.camera.size[1] as f32 * 0.5,
+    );
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let start = middle + egui::vec2(160.0, 0.0);
+    tour.camera
+        .input
+        .push(vec![egui::Event::PointerMoved(start)]);
+    tour.camera.input.push(vec![button(start, true)]);
+    for step in 1..=6 {
+        let turn = 0.6 * step as f32 / 6.0;
+        let at = middle + egui::vec2(turn.cos(), turn.sin()) * 160.0;
+        tour.camera.input.push(vec![egui::Event::PointerMoved(at)]);
+    }
+    tour.settle();
+    tour.shoot("dials-canvas-compass")?;
+    let end = middle + egui::vec2(0.6f32.cos(), 0.6f32.sin()) * 160.0;
+    tour.camera.input.push(vec![button(end, false)]);
+    tour.settle();
+    tour.paint_command("tool.pick.pen");
+    tour.settle();
+    // The small angle dials of other rows: a brush texture's turn, the
+    // Sub View's turn, and Motion Blur's direction.
+    tour.paint_command("tool.pick.brush");
+    tour.paint_command("subtool.brush.Oil_paint");
+    tour.paint_command("sub_tool.detail");
+    tour.paint_go(&["detail/7"]);
+    tour.shoot("dials-row-texture")?;
+    tour.paint_command("window.sub_tool_detail");
+    tour.paint_go(&["tab/navigator/1"]);
+    tour.settle();
+    tour.shoot("dials-row-sub-view")?;
+    tour.paint_go(&["tab/navigator/0"]);
+    tour.paint_command("filter.motion_blur");
+    tour.settle();
+    tour.shoot("dials-row-motion-blur")?;
+    tour.paint_go(&["dialog/close"]);
     tour.camera.size = size;
     Ok(())
 }
