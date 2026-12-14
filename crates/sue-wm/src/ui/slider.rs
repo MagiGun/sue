@@ -1039,7 +1039,7 @@ fn paint_bar(
     let inner_radius = (radius - pixel).max(0.0);
     let gradient = face.gradient.len() >= 2;
     let lit = if look.enabled {
-        theme.fill_selected()
+        theme.fill_value()
     } else {
         mix(theme.void, disabled_ink(theme), 0.25)
     };
@@ -1106,7 +1106,8 @@ fn paint_bar(
         );
     }
     let under_number = !gradient && line_x >= number_left - padding / 2.0;
-    if (gradient || x > inner.left() || t > 0.0) && !under_number {
+    // Drawn at every value, 0 included (on the bar's left end then).
+    if !under_number {
         painter.line_segment(
             [pos2(line_x, inner.top()), pos2(line_x, inner.bottom())],
             Stroke::new(width, ink),

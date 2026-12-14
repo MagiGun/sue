@@ -851,3 +851,44 @@ fn every_slider_fits_its_density_and_the_review_sheets_draw() {
         assert!(!page.name().is_empty());
     }
 }
+
+#[test]
+fn the_value_edge_never_runs_through_the_number_at_any_value() {
+    let mut harness = Harness::new();
+    for step in 0..=200 {
+        let mut value = f64::from(step);
+        let (_, output) = harness.frame_output(Vec::new(), |ui, theme| {
+            slider("edge", &mut value, 0.0..=200.0)
+                .decimals(1)
+                .suffix(" px")
+                .show_at(ui, place(), theme)
+        });
+        let mut words = Vec::new();
+        let mut lines = Vec::new();
+        let mut look = |shape: &egui::Shape| match shape {
+            egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                words.push(rect);
+            }
+            egui::Shape::LineSegment { points, .. } if (points[0].x - points[1].x).abs() < 0.01 => {
+                lines.push(points[0].x);
+            }
+            _ => {}
+        };
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(&mut look),
+                shape => look(shape),
+            }
+        }
+        assert!(!words.is_empty(), "{value}: the number is drawn");
+        for x in &lines {
+            for rect in &words {
+                assert!(
+                    *x < rect.left() - 1.0 || *x > rect.right() + 1.0,
+                    "{value}: a line at {x} runs through the number at {rect:?}"
+                );
+            }
+        }
+    }
+}

@@ -56,6 +56,13 @@ pub const MUTED_TEXT_CONTRAST: f32 = 5.0;
 /// The least contrast of disabled text on a panel.
 pub const DISABLED_TEXT_CONTRAST: f32 = 3.0;
 
+/// The least contrast of a value bar's lit part against the page beside
+/// it, so how full a bar is reads at a glance.
+pub const VALUE_FILL_CONTRAST: f32 = 2.5;
+
+/// The least contrast of a number on a value bar's lit part.
+pub const VALUE_TEXT_CONTRAST: f32 = 4.5;
+
 /// The least contrast of a hairline against each surface beside it.
 pub const HAIRLINE_CONTRAST: f32 = 1.25;
 
@@ -784,6 +791,19 @@ impl Theme {
         self.active
     }
 
+    /// The lit part of a value bar: the selected fill moved toward the
+    /// text until it stands apart from the page
+    /// ([`VALUE_FILL_CONTRAST`]), short of where the number would stop
+    /// reading on it ([`VALUE_TEXT_CONTRAST`]).
+    #[must_use]
+    pub fn fill_value(&self) -> Color32 {
+        toward(self.active, self.text, 0.0, |color| {
+            contrast(color, self.void) >= VALUE_FILL_CONTRAST
+                || contrast(mix(color, self.text, 1.0 / f32::from(MIX_STEPS)), self.text)
+                    < VALUE_TEXT_CONTRAST
+        })
+    }
+
     /// Secondary text. It reads (4.5 to 1) on every surface and on a
     /// hovered control.
     #[must_use]
@@ -1031,6 +1051,19 @@ mod tests {
                 chosen >= CHOSEN_FILL_CONTRAST,
                 "{id}: chosen fill on panel {chosen}"
             );
+        }
+    }
+
+    #[test]
+    fn a_value_bar_lit_part_stands_apart_and_its_number_reads() {
+        for (id, theme) in &presets() {
+            let lit = theme.fill_value();
+            let apart = contrast(lit, theme.void);
+            assert!(apart >= VALUE_FILL_CONTRAST, "{id}: lit on void {apart}");
+            let reads = contrast(theme.text, lit);
+            assert!(reads >= VALUE_TEXT_CONTRAST, "{id}: number on lit {reads}");
+            let page = contrast(theme.text, theme.void);
+            assert!(page >= VALUE_TEXT_CONTRAST, "{id}: number on void {page}");
         }
     }
 
