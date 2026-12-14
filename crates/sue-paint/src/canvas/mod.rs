@@ -180,6 +180,7 @@ impl SuePaint {
         self.canvas_size_marks(ui, viewport, size, theme);
         self.comic_overlay(ui, viewport, size, cx, theme);
         self.view_marks(ui, viewport, size, cx, theme);
+        self.turn_readout(ui, viewport, theme);
         self.typing_ui(ui, viewport, size, cx);
         self.warp_ui(ui, viewport, size, cx, theme);
         self.selection_launcher(ui, viewport, size, cx, theme);

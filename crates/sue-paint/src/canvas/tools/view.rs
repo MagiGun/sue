@@ -34,6 +34,23 @@ pub(crate) const ZOOM_DRAG_NONE: u8 = 2;
 /// The Shift step of a turn when the Rotate sub tool has no Snap angle.
 const SHIFT_STEP: f32 = 45.0;
 
+/// How near upright, in degrees, a free turn is pulled to upright, so
+/// the canvas can be put back straight by hand.
+const UPRIGHT_PULL: f32 = 2.0;
+
+/// The radius of the compass that shows a turn while it is dragged.
+const COMPASS: f32 = 28.0;
+
+/// `rotation` pulled to upright when within [`UPRIGHT_PULL`] of it.
+fn pulled_upright(rotation: f32) -> f32 {
+    let wrapped = (rotation + 180.0).rem_euclid(360.0) - 180.0;
+    if wrapped.abs() < UPRIGHT_PULL {
+        0.0
+    } else {
+        rotation
+    }
+}
+
 /// `rotation` snapped to `step` degrees (0: as it is).
 pub(crate) fn snapped(rotation: f32, step: f32) -> f32 {
     if step > 0.0 {
@@ -178,8 +195,47 @@ impl SuePaint {
             return;
         };
         let now = angle(pos - viewport.center());
-        doc.view
-            .set_rotation(viewport, size, snapped(*rotation + (now - *start), step));
+        let turned = pulled_upright(snapped(*rotation + (now - *start), step));
+        doc.view.set_rotation(viewport, size, turned);
+    }
+
+    /// While a turn of the view is dragged: a compass in the middle of the
+    /// canvas pointing where the picture's top now is, with the angle
+    /// under it. It goes when the drag ends.
+    pub(crate) fn turn_readout(&self, ui: &egui::Ui, viewport: Rect, theme: &sue_wm::Theme) {
+        let (Some(Gesture::Rotate { .. }), Some(doc)) =
+            (self.gesture.as_ref(), self.docs.get(self.active))
+        else {
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(viewport);
+        let center = viewport.center();
+        let rotation = f64::from(doc.view.rotation);
+        let space = theme.space(sue_wm::ui::Space::P4);
+        painter.circle_filled(center, COMPASS + space, theme.shadow.gamma_multiply(0.5));
+        sue_wm::ui::paint_compass(
+            &painter,
+            center,
+            COMPASS,
+            rotation,
+            sue_wm::ui::Zero::Up,
+            theme,
+        );
+        let text = format!("{}\u{b0}", sue_lang::number(rotation, 1));
+        let galley = painter.layout_no_wrap(
+            text,
+            theme.text_font(sue_wm::ui::TextRole::Body),
+            theme.text,
+        );
+        let pill = Rect::from_center_size(
+            egui::pos2(
+                center.x,
+                center.y + COMPASS + space * 3.0 + galley.size().y / 2.0,
+            ),
+            galley.size() + egui::vec2(space * 4.0, space * 2.0),
+        );
+        painter.rect_filled(pill, theme.radius(sue_wm::ui::Radius::Sm), theme.surface(1));
+        painter.galley(pill.center() - galley.size() / 2.0, galley, theme.text);
     }
 
     /// A scrub carried on to `pos`: the Zoom tool zooms around where it
@@ -267,5 +323,14 @@ mod tests {
         assert_eq!(snapped(-100.0, 45.0), -90.0);
         assert_eq!(snapped(13.0, 15.0), 15.0);
         assert_eq!(snapped(13.5, 0.0), 13.5);
+    }
+
+    #[test]
+    fn a_free_turn_near_upright_settles_on_it() {
+        assert_eq!(pulled_upright(1.5), 0.0);
+        assert_eq!(pulled_upright(-1.9), 0.0);
+        assert_eq!(pulled_upright(359.0), 0.0);
+        assert_eq!(pulled_upright(2.5), 2.5);
+        assert_eq!(pulled_upright(178.0), 178.0);
     }
 }
