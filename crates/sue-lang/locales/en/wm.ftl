@@ -144,8 +144,6 @@ start-no-projects = No projects yet. Click Draw to start one; pictures and proje
 start-no-transfers = Nothing has been brought in, written out or copied yet. Files Sue Paint opens, saves, exports and copies show here.
 start-none-match = Nothing here matches.
 start-open = Open
-start-really-discard = Really discard
-start-really-remove = Really remove
 start-remove-from-list = Remove from list
 start-remove-hint = The files stay where they are; only the list forgets them
 start-rename-label = Rename the label
@@ -480,6 +478,7 @@ start-discard-menu = Discard
 start-missing = File not found
 start-not-saved = Not saved, kept { $ago }
 start-remove = Remove from the List
+start-removed-from-list = Removed { $name } from the list
 start-copy-path = Copy Path
 start-recover = Recover
 

@@ -163,7 +163,6 @@ pub(crate) fn page(title: &str) -> SettingsPage {
                 tr!("settings-group-layers"),
                 params(&[
                     "sue_paint.selection_layer_opacity",
-                    crate::studio::ASK_DELETE_FOLDERS,
                     crate::commands::PALETTE_IN_FOLDER,
                     crate::commands::PALETTE_ON_CANVAS,
                 ]),

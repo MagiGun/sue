@@ -200,29 +200,6 @@ impl ColorDialog {
     }
 }
 
-/// OK (or the label `accept`) and Cancel at the bottom right; what was
-/// pressed.
-fn accept_cancel(ui: &mut Ui, accept: &str, theme: &Theme) -> Outcome {
-    let mut outcome = Outcome::Open;
-    ui.add_space(theme.space(Space::P8));
-    crate::dialogs::button_row(ui, |ui| {
-        if ui::button("sue-paint-color-accept", accept)
-            .primary()
-            .show(ui, theme)
-            .clicked()
-        {
-            outcome = Outcome::Ok;
-        }
-        if ui::button("sue-paint-color-cancel", &tr!("cancel"))
-            .show(ui, theme)
-            .clicked()
-        {
-            outcome = Outcome::Cancel;
-        }
-    });
-    outcome
-}
-
 /// A muted caption.
 fn caption(ui: &mut Ui, text: &str, theme: &Theme) {
     ui.label(
@@ -686,21 +663,12 @@ impl SuePaint {
                 set.name.clone_into(name);
             }
         }
-        let mut outcome = if *deleting {
+        // Close stands in the shared footer.
+        if *deleting {
             Outcome::Ok
         } else {
             Outcome::Open
-        };
-        crate::dialogs::button_row(ui, |ui| {
-            if ui::button("sue-paint-edit-sets-close", &tr!("close"))
-                .primary()
-                .show(ui, theme)
-                .clicked()
-            {
-                outcome = Outcome::Ok;
-            }
-        });
-        outcome
+        }
     }
 }
 
@@ -718,31 +686,14 @@ fn moved_index(index: usize, from: usize, to: usize) -> usize {
 }
 
 /// Asks whether to delete the set `name` of `count` colors: Delete, or
-/// Cancel to keep it.
+/// Cancel to keep it (the shared footer holds both).
 fn delete_ui(ui: &mut Ui, name: &str, count: usize, theme: &Theme) -> Outcome {
     ui.label(
         egui::RichText::new(tr!("delete-color-set-ask", name = name, count = count))
             .font(theme.text_font(TextRole::Body))
             .color(theme.text),
     );
-    let mut outcome = Outcome::Open;
-    ui.add_space(theme.space(Space::P8));
-    crate::dialogs::button_row(ui, |ui| {
-        if ui::button("sue-paint-delete-set-accept", &tr!("delete"))
-            .danger()
-            .show(ui, theme)
-            .clicked()
-        {
-            outcome = Outcome::Ok;
-        }
-        if ui::button("sue-paint-delete-set-cancel", &tr!("cancel"))
-            .show(ui, theme)
-            .clicked()
-        {
-            outcome = Outcome::Cancel;
-        }
-    });
-    outcome
+    Outcome::Open
 }
 
 /// A dialog that asks for a name.
@@ -759,8 +710,7 @@ fn name_ui(ui: &mut Ui, salt: &str, name: &mut String, theme: &Theme) -> Outcome
     // takes the key, so either may be seen this frame).
     let entered = (field.lost_focus() || field.has_focus())
         && ui.input(|input| input.key_pressed(Key::Enter));
-    let outcome = accept_cancel(ui, &tr!("ok"), theme);
-    if entered { Outcome::Ok } else { outcome }
+    if entered { Outcome::Ok } else { Outcome::Open }
 }
 
 /// Color Settings: the wheel, the color before and now, the hex code, and
@@ -943,7 +893,7 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
             }
         }
     });
-    accept_cancel(ui, &tr!("ok"), theme)
+    Outcome::Open
 }
 
 #[cfg(test)]

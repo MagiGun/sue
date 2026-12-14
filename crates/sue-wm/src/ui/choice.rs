@@ -296,26 +296,49 @@ impl Marked<'_> {
         )
     }
 
-    /// Shows it in the layout of `ui`.
+    /// Shows it in the layout of `ui`. A label wider than the room there
+    /// wraps onto more lines and the control grows to hold them, so the
+    /// whole label can be read.
     pub fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
-        let rect = place(ui, self.size(ui.painter(), theme, Density::of(ui)));
+        let density = Density::of(ui);
+        let mut size = self.size(ui.painter(), theme, density);
+        let room = ui.available_width();
+        if room.is_finite() && size.x > room && !self.bare && !self.label.is_empty() {
+            let mark = self.mark.size(density);
+            let width = room - mark.x - theme.space(Space::P8);
+            let text = label_galley(
+                ui.painter(),
+                self.label,
+                theme.text_font(TextRole::Body),
+                width,
+                f32::INFINITY,
+            );
+            let pad = theme.space(Space::P4);
+            size = vec2(room, size.y.max((text.size().y + pad * 2.0).ceil()));
+        }
+        let rect = place(ui, size);
         self.show_at(ui, rect, theme)
     }
 
-    /// Shows it at `rect`, where the caller lays things out by hand.
+    /// Shows it at `rect`, where the caller lays things out by hand. The
+    /// label wraps where `rect` is tall enough for more lines; one cut
+    /// short shows in full in a tip.
     pub fn show_at(self, ui: &Ui, rect: Rect, theme: &Theme) -> Response {
         let enabled = self.enabled && ui.is_enabled();
         let response = interact(ui, rect, control_id(ui, self.salt), enabled);
         let on = if self.mark.is_on() { 1.0 } else { 0.0 };
         if ui.is_rect_visible(rect) {
             let visual = Visual::of(ui, &response, enabled);
-            self.paint(ui.painter(), rect, theme, Density::of(ui), visual, on);
+            if self.paint(ui.painter(), rect, theme, Density::of(ui), visual, on) {
+                super::tooltip::tip_cut_label(&response, self.label, theme);
+            }
         }
         let (mark, label) = (self.mark, self.label);
         response.widget_info(|| mark.info(enabled, label));
         response
     }
 
+    /// Paints it; `true` when its label was cut short.
     fn paint(
         &self,
         painter: &Painter,
@@ -324,7 +347,7 @@ impl Marked<'_> {
         density: Density,
         visual: Visual,
         on: f32,
-    ) {
+    ) -> bool {
         let size = self.mark.size(density);
         let mark = Rect::from_min_size(pos2(rect.left(), rect.center().y - size.y / 2.0), size);
         match self.mark {
@@ -332,22 +355,56 @@ impl Marked<'_> {
             Mark::Ring(_) => paint_ring(painter, mark, theme, visual, on),
         }
         if self.bare || self.label.is_empty() {
-            return;
+            return false;
         }
         let left = mark.right() + theme.space(Space::P8);
-        let text = line(
+        let text = label_galley(
             painter,
             self.label,
             theme.text_font(TextRole::Body),
             rect.right() - left,
+            rect.height(),
         );
         let ink = if visual.enabled {
             theme.text
         } else {
             disabled_ink(theme)
         };
-        paint_line(painter, left, rect.center().y, text, ink);
+        let cut = text.elided;
+        if text.rows.len() > 1 {
+            let top = super::snap(rect.center().y - text.size().y / 2.0);
+            painter.galley(pos2(super::snap(left), top), text, ink);
+        } else {
+            paint_line(painter, left, rect.center().y, text, ink);
+        }
+        cut
     }
+}
+
+/// A label `width` wide at most: one line when it fits or `height` has
+/// room for one line only, else wrapped onto as many lines as `height`
+/// holds. Whatever still does not fit ends in an ellipsis.
+fn label_galley(
+    painter: &Painter,
+    label: &str,
+    font: egui::FontId,
+    width: f32,
+    height: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let one = line(painter, label, font.clone(), width);
+    let row = one.size().y.max(1.0);
+    if !one.elided || height < row * 2.0 {
+        return one;
+    }
+    let mut job =
+        egui::text::LayoutJob::simple(label.to_owned(), font, Color32::PLACEHOLDER, width.max(0.0));
+    job.wrap.max_rows = if height.is_finite() {
+        (height / row).floor() as usize
+    } else {
+        usize::MAX
+    };
+    job.wrap.overflow_character = Some('\u{2026}');
+    painter.layout_job(job)
 }
 
 /// Lets the arrow keys of `axis` walk a group of controls, as the
@@ -630,11 +687,17 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
                 .iter()
                 .map(|member| Visual::of(ui, member, enabled))
                 .collect();
-            self.paint(ui.painter(), rect, theme, density, &visuals, thumb);
+            let cut = self.paint(ui.painter(), rect, theme, density, &visuals, thumb);
+            for (index, member) in members.iter().enumerate() {
+                if cut.get(index).copied().unwrap_or(false) {
+                    super::tooltip::tip_cut_label(member, self.options[index].as_ref(), theme);
+                }
+            }
         }
         SegmentedResponse { response, picked }
     }
 
+    /// Paints it; for each cell, `true` when its label was cut short.
     fn paint(
         &self,
         painter: &Painter,
@@ -643,7 +706,8 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
         density: Density,
         visuals: &[Visual],
         thumb: Option<Rect>,
-    ) {
+    ) -> Vec<bool> {
+        let mut cut = vec![false; visuals.len()];
         let enabled = visuals.first().is_none_or(|visual| visual.enabled);
         let rect = super::snap_rect(rect);
         let radius = theme.radius(Radius::Md);
@@ -741,6 +805,7 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
                 left += lead;
             }
             if !label.is_empty() {
+                cut[index] = text.elided;
                 paint_line(painter, left, cell.center().y, text, ink);
             }
             paint_inner_ring(
@@ -752,6 +817,7 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
                 theme,
             );
         }
+        cut
     }
 }
 
@@ -1559,6 +1625,63 @@ mod tests {
             },
         );
         assert_eq!(off.picked, None);
+    }
+
+    /// Every text a frame drew.
+    fn texts(output: &FullOutput) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, out)),
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn a_long_checkbox_label_wraps_or_shows_in_full_in_its_tip() {
+        const LONG: &str = "Apply to connected lines and every frame border";
+        let mut bench = Bench::new();
+        // In the layout, 80 points wide: it wraps and grows, nothing cut.
+        let (rect, output) = bench.frame(Density::Compact, Vec::new(), |ui, theme| {
+            ui.allocate_ui(vec2(80.0, 400.0), |ui| {
+                checkbox("long", LONG, true).show(ui, theme).rect
+            })
+            .inner
+        });
+        assert!(rect.width() <= 80.0, "{rect:?}");
+        assert!(rect.height() > Density::Compact.row(), "it grew: {rect:?}");
+        assert_eq!(node(&output, LONG).1, LONG);
+        assert!(!texts(&output).iter().any(|text| text.contains('\u{2026}')));
+        // At a fixed rectangle one row high: cut, so it shows a tip that
+        // says the label in full when the pointer rests on it, and tells
+        // assistive technology the full label.
+        let at = Rect::from_min_size(pos2(20.0, 20.0), vec2(80.0, Density::Compact.row()));
+        let show = |ui: &mut Ui, theme: &Theme| {
+            let response = checkbox("cut", LONG, false).show_at(ui, at, theme);
+            super::super::tooltip::shown_in_full(&response)
+        };
+        let (shown, output) = bench.frame(Density::Compact, Vec::new(), show);
+        assert_eq!(node(&output, LONG).1, LONG);
+        assert_eq!(shown.as_deref(), Some(LONG));
+        let mut events = vec![Event::PointerMoved(at.center())];
+        let mut tipped = false;
+        for _ in 0..90 {
+            let (_, output) = bench.frame(Density::Compact, std::mem::take(&mut events), show);
+            tipped |= texts(&output).iter().any(|text| text == LONG);
+        }
+        assert!(tipped, "the tip says the label in full");
+        // A label that fits has no tip.
+        let (shown, _) = bench.frame(Density::Compact, Vec::new(), |ui, theme| {
+            let response = checkbox("short", "Grid", false).show_at(ui, at, theme);
+            super::super::tooltip::shown_in_full(&response)
+        });
+        assert_eq!(shown, None);
     }
 
     #[test]

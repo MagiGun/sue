@@ -1528,7 +1528,7 @@ fn step_040_every_drawing_of_the_track_moved_at_once() {
 }
 
 #[test]
-fn step_042_seen_v10_picked_folders_deleted_with_the_trash_after_asking() {
+fn step_042_seen_v10_picked_folders_deleted_with_the_trash_at_once() {
     let mut paint = tutorial("tut25-042");
     paint.command("anim.layer.folder");
     paint.settle(2);
@@ -1540,17 +1540,10 @@ fn step_042_seen_v10_picked_folders_deleted_with_the_trash_after_asking() {
     let at = row(&mut paint, &b).center();
     click_with(&mut paint, at, PointerButton::Primary, Modifiers::SHIFT);
     click_named(&mut paint, "Delete Layer");
-    assert!(
-        shows_part(&paint, "Delete the picked layer folders"),
-        "it asks first: {:?}",
-        paint.texts
-    );
-    assert!(shows(&paint, "Do not show again"));
-    paint.click_text("Delete");
     paint.settle(3);
     assert!(
         animation_folders(&paint).is_empty(),
-        "both went with their tracks"
+        "both went with their tracks, without a question"
     );
 }
 

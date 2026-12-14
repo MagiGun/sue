@@ -372,6 +372,9 @@ pub struct WorkList {
     /// Kept work thrown away in this run that can still come back
     /// ([`Self::set_aside`], [`Self::restore`]).
     aside: Vec<Autosave>,
+    /// Files taken off the list in this run, with where each stood, so
+    /// [`Self::put_back`] can bring one back to its place.
+    forgotten: Vec<(usize, RecentFile)>,
     /// How many ids this run made, so each is new.
     made: u32,
     /// The labels people sort their work into, and what wears them.
@@ -733,13 +736,38 @@ impl WorkList {
     /// # Errors
     /// If the list cannot be written.
     pub fn forget(&mut self, path: &Path) -> std::io::Result<()> {
-        let before = self.files.len();
-        self.files.retain(|file| file.path != path);
-        if self.files.len() == before {
+        let Some(index) = self.files.iter().position(|file| file.path == path) else {
             return Ok(());
-        }
+        };
+        let file = self.files.remove(index);
+        self.forgotten.retain(|(_, kept)| kept.path != path);
+        self.forgotten.push((index, file));
         self.revision += 1;
         self.write_recent()
+    }
+
+    /// Brings `path` back to the place it had before [`Self::forget`]
+    /// took it off in this run, with its times and page. Returns `false`
+    /// when there is nothing to bring back, or it is on the list again.
+    ///
+    /// # Errors
+    /// If the list cannot be written.
+    pub fn put_back(&mut self, path: &Path) -> std::io::Result<bool> {
+        let Some(at) = self
+            .forgotten
+            .iter()
+            .position(|(_, file)| file.path == path)
+        else {
+            return Ok(false);
+        };
+        let (index, file) = self.forgotten.remove(at);
+        if self.files.iter().any(|file| file.path == path) {
+            return Ok(false);
+        }
+        self.files.insert(index.min(self.files.len()), file);
+        self.revision += 1;
+        self.write_recent()?;
+        Ok(true)
     }
 
     fn write_recent(&self) -> std::io::Result<()> {
@@ -1069,6 +1097,16 @@ mod tests {
         again.forget(&album).unwrap();
         again.forget(&picture).unwrap();
         assert_eq!(WorkList::open(root.join("work")).recent().count(), 1);
+        // Put back, a file stands where it stood, with its times and page;
+        // once only.
+        assert!(again.put_back(&picture).unwrap());
+        assert!(!again.put_back(&picture).unwrap());
+        let read = WorkList::open(root.join("work"));
+        let back: Vec<&RecentFile> = read.recent().collect();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1].path, picture);
+        assert_eq!(back[1].page, Some(AppletId::new("sue-paint").unwrap()));
+        assert_eq!(back[1].last(), 200);
         let _ = sue_platform::fs::remove_dir_all(&root);
     }
 

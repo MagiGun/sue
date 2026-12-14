@@ -616,7 +616,7 @@ fn duplicate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 /// Deletes the current layer and every picked one, a folder with what it
 /// holds (asking first for folders, see `SuePaint::delete_layers`).
 fn delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.delete_layers(cx, false);
+    paint.delete_layers(cx);
 }
 
 fn toggle_visible(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {

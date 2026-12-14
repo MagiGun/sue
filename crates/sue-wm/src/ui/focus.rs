@@ -80,8 +80,9 @@ pub fn watch_focus(ctx: &Context) {
 }
 
 /// Paints the focus ring of `rect`, whose corners have `radius`, at
-/// `opacity`: one point of `border_active` just inside the control's
-/// edge, on whole pixels, with no glow.
+/// `opacity`: [`FOCUS_RING_WIDTH`](crate::ui::FOCUS_RING_WIDTH) points of
+/// `border_active` just inside the control's edge, on whole pixels, with
+/// no glow. Inside, so the ring never changes the layout.
 pub fn paint_focus_ring(painter: &Painter, rect: Rect, radius: f32, opacity: f32, theme: &Theme) {
     if opacity <= 0.0 {
         return;
