@@ -239,6 +239,8 @@ struct Footer {
     accept: Option<String>,
     cancel: Option<String>,
     extra: Option<String>,
+    /// Accepting destroys something: focus starts on Cancel.
+    danger: bool,
 }
 
 impl Footer {
@@ -247,7 +249,25 @@ impl Footer {
         Self {
             accept: Some(tr!("ok")),
             cancel: Some(tr!("cancel")),
-            extra: None,
+            ..Self::default()
+        }
+    }
+
+    /// `label` accepts, alone (Escape and the close button still cancel).
+    fn accept_only(label: String) -> Self {
+        Self {
+            accept: Some(label),
+            ..Self::default()
+        }
+    }
+
+    /// `label` accepts and destroys something; Cancel keeps it.
+    fn destroy_cancel(label: String) -> Self {
+        Self {
+            accept: Some(label),
+            cancel: Some(tr!("cancel")),
+            danger: true,
+            ..Self::default()
         }
     }
 
@@ -432,7 +452,14 @@ impl Dialog {
             }
             Dialog::Color(color) => {
                 let (title, size) = color.title_and_size();
-                let look = Look::new(title, Width::Points(size.x), Footer::none());
+                let footer = match color {
+                    // Its changes are made as they happen: Close keeps
+                    // the name typed too.
+                    ColorDialog::EditSets(..) => Footer::accept_only(tr!("close")),
+                    ColorDialog::DeleteSet(..) => Footer::destroy_cancel(tr!("delete")),
+                    _ => ok(),
+                };
+                let look = Look::new(title, Width::Points(size.x), footer);
                 // Edit Color Sets lays its list out in the room it is
                 // given: it gets its old height, less the title.
                 if matches!(color, ColorDialog::EditSets(..)) {
@@ -530,6 +557,9 @@ impl SuePaint {
         }
         if look.enter_is_the_bodys {
             host = host.enter_is_the_bodys();
+        }
+        if look.footer.danger {
+            host = host.danger();
         }
         if matches!(dialog, Dialog::Canvas(_)) {
             // Change Canvas Size's box is dragged on the canvas while it
