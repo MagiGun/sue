@@ -201,3 +201,4 @@ unit-ms = {" "}ms
 unit-seconds = {" "}s
 unit-mib = {" "}MiB
 unit-hz = {" "}Hz
+unit-percent = {" "}%

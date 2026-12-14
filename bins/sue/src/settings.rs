@@ -329,15 +329,19 @@ pub struct Settings {
 
 /// The unit after a number setting's value, read from the end of its key
 /// as the settings file names it (`_px`, `_ms`, `_seconds`, `_mib`,
-/// `_hz`), so its name needs none.
-fn unit_of(path: &str) -> String {
-    let last = path.rsplit(['_', '.']).next().unwrap_or("");
+/// `_hz`), or percent when its declaration says "(%", so its name needs
+/// none.
+fn unit_of(entry: &RiceEntry) -> String {
+    let last = entry.path().rsplit(['_', '.']).next().unwrap_or("");
     match last {
         "px" => tr!("unit-px"),
         "ms" => tr!("unit-ms"),
         "seconds" => tr!("unit-seconds"),
         "mib" => tr!("unit-mib"),
         "hz" => tr!("unit-hz"),
+        _ if entry.description().is_some_and(|said| said.contains("(%")) => {
+            tr!("unit-percent")
+        }
         _ => String::new(),
     }
 }
@@ -607,7 +611,7 @@ impl Settings {
             ))
             .1;
         let mut number = value;
-        let unit = unit_of(entry.path());
+        let unit = unit_of(entry);
         let mut bar = ui::slider(("sue-slider", entry.path()), &mut number, range)
             .name(tip.name)
             .suffix(&unit)
