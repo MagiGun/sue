@@ -3583,9 +3583,13 @@ fn t50_46_units_and_paper_sizes_in_new() {
     click(&mut driver, pt.center());
     driver.settle(4);
     // At 72 dpi a point is a pixel; at 144 dpi the 1,600 pixel width is
-    // 800 points.
+    // 800 points. A field too narrow for the decimals drops them (it
+    // never cuts the number), so either face counts.
+    let reads = |driver: &PaintDriver, whole: &str| {
+        shows(driver, whole) || shows(driver, &format!("{whole}.00"))
+    };
     assert!(shows(&driver, " pt"), "the fields read in pt");
-    assert!(shows(&driver, "1,600.00"), "{:?}", driver.texts);
+    assert!(reads(&driver, "1,600"), "{:?}", driver.texts);
     let dpi = driver
         .texts
         .iter()
@@ -3597,7 +3601,7 @@ fn t50_46_units_and_paper_sizes_in_new() {
     type_over(&mut driver, "144");
     tap(&mut driver, Key::Tab);
     driver.settle(4);
-    assert!(shows(&driver, "800.00"), "800 pt: {:?}", driver.texts);
+    assert!(reads(&driver, "800"), "800 pt: {:?}", driver.texts);
     // A4 is among the paper sizes.
     let sizes = driver
         .texts

@@ -157,6 +157,30 @@ pub(in crate::ui) fn wheel(lines: f32) -> Event {
     }
 }
 
+/// A wheel turned `lines` notches with `modifiers` held.
+pub(in crate::ui) fn ctrl_wheel(lines: f32, modifiers: Modifiers) -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, -lines),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers,
+    }
+}
+
+/// Clicks at `at` holding `modifiers`, over three frames.
+pub(in crate::ui) fn click_with<R>(
+    harness: &mut Harness,
+    at: Pos2,
+    modifiers: Modifiers,
+    mut draw: impl FnMut(&mut Ui, &Theme) -> R,
+) -> R {
+    let held = |event: Event| vec![Event::ModifiersChanged(modifiers), event];
+    harness.frame(held(moved(at)), &mut draw);
+    harness.frame(held(button_with(at, true, modifiers)), &mut draw);
+    harness.frame(held(button_with(at, false, modifiers)), &mut draw)
+}
+
 /// Every widget event egui put out in `output`.
 pub(in crate::ui) fn widget_events(output: &FullOutput) -> Vec<&WidgetInfo> {
     output
@@ -180,18 +204,18 @@ fn place() -> Rect {
 #[test]
 fn numbers_are_read_the_way_english_writes_them() {
     let _english = sue_lang::scope("en");
-    assert_eq!(parse_number("12", ""), Some(12.0));
-    assert_eq!(parse_number(" 1.5 ", ""), Some(1.5));
-    assert_eq!(parse_number("1,200", ""), Some(1200.0));
-    assert_eq!(parse_number("1,200.25", ""), Some(1200.25));
-    assert_eq!(parse_number("-3", ""), Some(-3.0));
-    assert_eq!(parse_number("\u{2212}3", ""), Some(-3.0));
-    assert_eq!(parse_number("30 px", "px"), Some(30.0));
-    assert_eq!(parse_number("30px", "px"), Some(30.0));
+    assert_eq!(parse_number("12", "", 0.0), Some(12.0));
+    assert_eq!(parse_number(" 1.5 ", "", 0.0), Some(1.5));
+    assert_eq!(parse_number("1,200", "", 0.0), Some(1200.0));
+    assert_eq!(parse_number("1,200.25", "", 0.0), Some(1200.25));
+    assert_eq!(parse_number("-3", "", 0.0), Some(-3.0));
+    assert_eq!(parse_number("\u{2212}3", "", 0.0), Some(-3.0));
+    assert_eq!(parse_number("30 px", "px", 0.0), Some(30.0));
+    assert_eq!(parse_number("30px", "px", 0.0), Some(30.0));
     // A comma that cannot be a group separator is no number.
-    assert_eq!(parse_number("1,5", ""), None);
+    assert_eq!(parse_number("1,5", "", 0.0), None);
     for typo in ["", " ", "x", "12x", "1.2.3", "px", "inf", "NaN", "--1"] {
-        assert_eq!(parse_number(typo, "px"), None, "{typo:?}");
+        assert_eq!(parse_number(typo, "px", 0.0), None, "{typo:?}");
     }
 }
 
@@ -203,16 +227,19 @@ fn numbers_are_read_the_way_german_and_french_write_them() {
     let _ = sue_lang::current();
     let _german = sue_lang::scope("de");
     assert_eq!(decimal_separator(), ",");
-    assert_eq!(parse_number("1,5", ""), Some(1.5));
-    assert_eq!(parse_number("1.200", ""), Some(1200.0));
-    assert_eq!(parse_number("1.200,5", ""), Some(1200.5));
+    assert_eq!(parse_number("1,5", "", 0.0), Some(1.5));
+    assert_eq!(parse_number("1.200", "", 0.0), Some(1200.0));
+    assert_eq!(parse_number("1.200,5", "", 0.0), Some(1200.5));
     // A point that cannot be a group separator is a decimal point.
-    assert_eq!(parse_number("1.5", ""), Some(1.5));
+    assert_eq!(parse_number("1.5", "", 0.0), Some(1.5));
     assert_eq!(plain_number(2.5, 1), "2,5");
     drop(_german);
     let _french = sue_lang::scope("fr");
-    assert_eq!(parse_number("1 200,5", ""), Some(1200.5));
-    assert_eq!(parse_number(&sue_lang::number(1200.5, 1), ""), Some(1200.5));
+    assert_eq!(parse_number("1 200,5", "", 0.0), Some(1200.5));
+    assert_eq!(
+        parse_number(&sue_lang::number(1200.5, 1), "", 0.0),
+        Some(1200.5)
+    );
 }
 
 #[test]
@@ -224,8 +251,44 @@ fn a_number_given_to_be_typed_over_has_no_groups_and_no_negative_zero() {
     assert_eq!(plain_number(-2.0, 0), "-2");
     for value in [0.0, 7.0, -12.5, 1234.5678, 1e6] {
         let text = plain_number(value, 4);
-        assert_eq!(parse_number(&text, ""), Some((value * 1e4).round() / 1e4));
+        assert_eq!(
+            parse_number(&text, "", 0.0),
+            Some((value * 1e4).round() / 1e4)
+        );
     }
+}
+
+#[test]
+fn a_typed_sum_is_worked_out_and_a_leading_sign_works_on_the_value() {
+    let _english = sue_lang::scope("en");
+    assert_eq!(parse_number("1920/2", "", 0.0), Some(960.0));
+    assert_eq!(parse_number("*2", "", 10.0), Some(20.0));
+    assert_eq!(parse_number("+10", "px", 24.0), Some(34.0));
+    assert_eq!(parse_number("/2", "", 1600.0), Some(800.0));
+    assert_eq!(parse_number("(10+5)*2px", "px", 0.0), Some(30.0));
+    assert_eq!(parse_number("10px + 5px", "px", 0.0), Some(15.0));
+    assert_eq!(
+        parse_number("-3", "", 50.0),
+        Some(-3.0),
+        "a minus is a number"
+    );
+    assert_eq!(parse_number("2*-3", "", 0.0), Some(-6.0));
+    assert_eq!(parse_number("1,200/2", "", 0.0), Some(600.0));
+    assert_eq!(parse_number("3\u{d7}4", "", 0.0), Some(12.0));
+    for broken in ["2/0", "/0", "(1+2", "1+", "*", "2^3", "1..2", "((1)"] {
+        assert_eq!(parse_number(broken, "", 5.0), None, "{broken:?}");
+    }
+    // Brackets nest only so deep: no typing runs out the stack.
+    let deep = format!("{}1{}", "(".repeat(100), ")".repeat(100));
+    assert_eq!(parse_number(&deep, "", 0.0), None);
+}
+
+#[test]
+fn a_sum_typed_in_german_keeps_its_decimal_comma() {
+    let _ = sue_lang::current();
+    let _german = sue_lang::scope("de");
+    assert_eq!(parse_number("1,5*2", "", 0.0), Some(3.0));
+    assert_eq!(parse_number("1.200/2", "", 0.0), Some(600.0));
 }
 
 // ----- Lists -------------------------------------------------------------------
@@ -403,10 +466,10 @@ fn dragging_a_number_field_to_the_right_adds_and_shift_slows_it() {
     let mut harness = Harness::new();
     let mut value = 50.0;
     let from = place().center();
-    // 200 points cover the range of 100: 40 points add 20.
+    // 300 points cover the range of 100: 60 points add 20.
     let response = harness.drag(
         from,
-        from + vec2(40.0, 0.0),
+        from + vec2(60.0, 0.0),
         Modifiers::NONE,
         |ui, theme| percent(ui, theme, &mut value),
     );
@@ -415,7 +478,7 @@ fn dragging_a_number_field_to_the_right_adds_and_shift_slows_it() {
     // Up adds too, and Shift goes ten times slower.
     harness.drag(
         from,
-        from - vec2(0.0, 40.0),
+        from - vec2(0.0, 60.0),
         Modifiers::SHIFT,
         |ui, theme| percent(ui, theme, &mut value),
     );
@@ -534,6 +597,126 @@ fn a_disabled_number_field_neither_drags_nor_types() {
     let response = harness.frame(vec![typed("1")], |ui, theme| draw(ui, theme, &mut value));
     assert_eq!(value, 50.0);
     assert!(!response.has_focus());
+}
+
+#[test]
+fn a_long_number_drops_its_decimals_then_its_unit_and_is_never_cut() {
+    let _english = sue_lang::scope("en");
+    let mut harness = Harness::new();
+    harness.frame(vec![], |ui, theme| {
+        let painter = ui.painter();
+        let room = 64.0 - 2.0 * side_padding(theme, Density::Compact);
+        let face = number_face(painter, theme, (1500.0, 1), "px", room);
+        assert!(face.number == "1500" || face.number == "1,500", "{face:?}");
+        assert!(!face.number.contains('\u{2026}'));
+        // A short one keeps everything.
+        let face = number_face(painter, theme, (15.5, 1), "px", room);
+        assert_eq!(face.number, "15.5");
+        assert!(face.unit && !face.small);
+        // Far too little room: the number in Caption, still whole.
+        let face = number_face(painter, theme, (123_456.7, 1), "px", 10.0);
+        assert!(face.small && !face.unit);
+        assert_eq!(face.number.replace(',', ""), "123457");
+    });
+}
+
+#[test]
+fn a_logarithmic_field_drags_by_its_scale_not_by_its_span() {
+    let mut harness = Harness::new();
+    let mut value = 10.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        number_field("size", value)
+            .range(0.5..=2000.0)
+            .decimals(1)
+            .logarithmic()
+            .show_at(ui, place(), theme)
+    };
+    let from = place().center();
+    harness.drag(
+        from,
+        from + vec2(30.0, 0.0),
+        Modifiers::NONE,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
+    // 30 points are a tenth of the scale: a factor of 4000 to the tenth
+    // power, not 30 times a 300th of the span (which would give 210).
+    let expected = 10.0 * 4000_f64.powf(0.1);
+    assert!((value - expected).abs() < 0.1, "{value}, not {expected}");
+}
+
+#[test]
+fn ctrl_snaps_a_dragged_field_to_round_values() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let from = place().center();
+    harness.drag(
+        from,
+        from + vec2(23.0, 0.0),
+        Modifiers::CTRL,
+        |ui, theme| percent(ui, theme, &mut value),
+    );
+    assert!(value > 50.0 && value % 5.0 == 0.0, "{value}");
+    // Shift and Ctrl snap ten times closer.
+    assert_eq!(snapped(53.4, (0.0, 100.0), false, None, 1, true), 53.5);
+    // A step is what Ctrl snaps to; a size snaps to round sizes.
+    assert_eq!(
+        snapped(53.4, (0.0, 100.0), false, Some(4.0), 0, false),
+        52.0
+    );
+    assert_eq!(snapped(13.0, (0.5, 2000.0), true, None, 1, false), 15.0);
+    assert_eq!(snapped(260.0, (0.5, 2000.0), true, None, 1, false), 300.0);
+}
+
+#[test]
+fn typing_a_sum_into_a_field_works_on_its_value() {
+    let _english = sue_lang::scope("en");
+    let mut harness = Harness::new();
+    let mut value = 20.0;
+    harness.click(place().center(), |ui, theme| percent(ui, theme, &mut value));
+    harness.frame(vec![], |ui, theme| percent(ui, theme, &mut value));
+    harness.frame(vec![typed("*2")], |ui, theme| {
+        percent(ui, theme, &mut value)
+    });
+    harness.key(Key::Enter, |ui, theme| percent(ui, theme, &mut value));
+    assert_eq!(value, 40.0);
+}
+
+#[test]
+fn ctrl_and_the_wheel_step_a_field_and_the_wheel_alone_scrolls() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let over = place().center();
+    harness.frame(vec![moved(over)], |ui, theme| {
+        percent(ui, theme, &mut value)
+    });
+    harness.frame(vec![ctrl_wheel(-1.0, Modifiers::CTRL)], |ui, theme| {
+        percent(ui, theme, &mut value)
+    });
+    assert_eq!(value, 51.0, "one notch up, one step");
+    harness.frame(vec![wheel(1.0)], |ui, theme| percent(ui, theme, &mut value));
+    assert_eq!(value, 51.0, "the wheel alone is the page's");
+}
+
+#[test]
+fn ctrl_click_puts_a_field_back_to_its_default() {
+    let mut harness = Harness::new();
+    let mut value = 80.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        number_field("reset", value)
+            .range(0.0..=100.0)
+            .default_value(100.0)
+            .show_at(ui, place(), theme)
+    };
+    let response = click_with(
+        &mut harness,
+        place().center(),
+        Modifiers::CTRL,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
+    assert_eq!(value, 100.0);
+    assert!(response.changed());
+    let response = harness.frame(vec![], |ui, theme| draw(ui, theme, &mut value));
+    assert!(!response.has_focus(), "a Ctrl+click does not start typing");
 }
 
 // ----- The dropdown ------------------------------------------------------------

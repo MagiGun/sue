@@ -874,6 +874,14 @@ Once a canvas is open:
   they pick up: white dragged out of black goes gray and takes the black
   along. A quick mouse draws smooth curves, and every stroke ends in a
   clean point or a clean round end.
+- **Values you drag or type:** every number with a range is one bar
+  with its number inside: drag it sideways and it moves from where it
+  was (Shift for fine steps, Ctrl for round ones), click it to type, or
+  type a small sum (`1920/2`, `*2` to double, `+10` to add). Ctrl+click
+  or its right-click menu puts it back to its default, marked by a tick,
+  and Ctrl with the wheel steps the value under the pointer while the
+  wheel alone keeps scrolling. A number never shows cut off: it drops
+  its decimals or its unit first.
 - **Every brush setting, in its place:** Sub Tool Detail sorts a brush's
   settings into Brush Size, Ink, Anti-aliasing, Brush Shape, Brush Tip,
   Spraying Effect, Stroke, Texture, Watercolor edge, Dual brush,
@@ -1485,7 +1493,7 @@ any text editor, but you never have to. Sue reads the file and builds the
 controls for it in **Settings**:
 
 - on/off options become **switches**,
-- numbers with a range become **sliders** with their value beside them,
+- numbers with a range become **value bars**, the number inside the bar,
 - colors become **swatches**: click one and a color wheel opens next to it.
   Turn the ring for the hue, pick in the square for how strong and how light,
   (the small button at the wheel's corner turns the square into a triangle

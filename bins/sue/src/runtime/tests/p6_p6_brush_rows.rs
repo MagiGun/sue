@@ -1167,3 +1167,61 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+/// Value controls A5: the Brush Size row is one value bar. A
+/// drag along it scales the size from where it was, and a short click
+/// on it types a new size.
+#[test]
+fn a5_brush_size_drags_and_types_in_one_value_bar() {
+    let mut driver = open("value-bar");
+    pick(&mut driver, "pen", "G-pen");
+    let brush_size = |driver: &PaintDriver| -> f32 {
+        driver
+            .texts
+            .iter()
+            .find_map(|(text, _)| text.strip_suffix("\npx")?.parse::<f32>().ok())
+            .unwrap_or_else(|| panic!("the command bar's size: {:?}", driver.texts))
+    };
+    let before = brush_size(&driver);
+    // The Brush Size row of Sub Tool Detail (the same row Tool Property
+    // shows): its label, then the bar with its number at the bar's right
+    // end, on one line. The category list's Brush Size is further left.
+    detail(&mut driver, "Brush Size");
+    let label = driver
+        .texts
+        .iter()
+        .filter(|(text, _)| text == "Brush Size")
+        .map(|(_, rect)| *rect)
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap_or_else(|| panic!("the Brush Size row: {:?}", driver.texts));
+    let number = driver
+        .texts
+        .iter()
+        .filter(|(text, rect)| {
+            text.parse::<f32>().is_ok()
+                && (rect.center().y - label.center().y).abs() < 4.0
+                && rect.left() > label.right()
+        })
+        .map(|(_, rect)| *rect)
+        .next()
+        .expect("the size inside the bar");
+    // A press left of the number, well inside the bar.
+    let from = number.left_center() - vec2(80.0, 0.0);
+    stroke(&mut driver, from, from + vec2(40.0, 0.0));
+    let dragged = brush_size(&driver);
+    assert!(
+        dragged > before * 1.2,
+        "a drag to the right made it bigger by a factor: {before} to {dragged}"
+    );
+    click(&mut driver, from);
+    driver.step(vec![Event::Text("20".to_owned())]);
+    driver.step(vec![Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    driver.settle(4);
+    assert_eq!(brush_size(&driver), 20.0, "typed: {:?}", driver.texts);
+}

@@ -371,12 +371,13 @@ fn ok_and_undo_pair(
     result
 }
 
-/// On an open Level Correction: Red, then a click near the start of
-/// the output Highlight's track, which pulls red's white far down.
+/// On an open Level Correction: Red, then the output Highlight typed
+/// far down (0.3), which pulls red's white far down.
 fn pull_red_highlight_down(driver: &mut PaintDriver) {
     driver.click_text("Red");
-    // The output's Highlight is the lower of the two: a click near the
-    // start of its track pulls red's white far down.
+    // The output's Highlight is the lower of the two; its number ("1.00",
+    // on the same row) sits inside its value bar, and a click there
+    // types.
     let lowest = driver
         .texts
         .iter()
@@ -384,17 +385,14 @@ fn pull_red_highlight_down(driver: &mut PaintDriver) {
         .map(|(_, rect)| *rect)
         .max_by(|a, b| a.top().total_cmp(&b.top()))
         .expect("the output highlight");
-    // Its track lies between its name and its number field ("1.00",
-    // on the same row): a click a third of the way along it.
     let field = driver
         .texts
         .iter()
         .filter(|(text, rect)| text == "1.00" && (rect.center().y - lowest.center().y).abs() < 4.0)
         .map(|(_, rect)| *rect)
         .next()
-        .expect("the output highlight's field");
-    let span = field.left() - lowest.left();
-    let at = lowest.left_center() + vec2(span * 0.7, 0.0);
+        .expect("the output highlight's number");
+    let at = field.center();
     let press = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
@@ -404,6 +402,9 @@ fn pull_red_highlight_down(driver: &mut PaintDriver) {
     driver.step(vec![egui::Event::PointerMoved(at)]);
     driver.step(vec![press(true)]);
     driver.step(vec![press(false)]);
+    driver.settle(4);
+    driver.step(vec![egui::Event::Text("0.3".to_owned())]);
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
     driver.settle(4);
 }
 

@@ -9,8 +9,9 @@
 //!
 //! The label is Body in `muted`, its capitals centered on the row like
 //! the value's, so both share a baseline. The control and the value are
-//! 8 apart, as a [`Slider`]'s track and number field are, so a slider
-//! shown at [`PropertyRow::field`] lands its field in the value column.
+//! 8 apart. A [`Slider`] shown at [`PropertyRow::field`] is one value
+//! bar over both columns, its number at the right end where the value
+//! column's numbers stand.
 //! A grid with an icon column keeps it on every row (empty where a row
 //! has no icon), so the value boxes of a palette line up.
 //!
@@ -23,7 +24,7 @@
 //! });
 //! ```
 
-use egui::{Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Color32, Painter, Rect, Response, Sense, Ui, pos2, vec2};
 
 use super::{Density, Slider, Space, TextRole};
 use crate::Theme;
@@ -64,8 +65,8 @@ pub struct PropertyRow {
 }
 
 impl PropertyRow {
-    /// The control and the value columns together: where a slider with
-    /// its number field, a dropdown or any control as wide as the row's
+    /// The control and the value columns together: where a slider's
+    /// value bar, a dropdown or any control as wide as the row's
     /// controls goes.
     #[must_use]
     pub fn field(&self) -> Rect {
@@ -151,8 +152,9 @@ impl PropertyGrid {
         row
     }
 
-    /// A row of `label` holding `slider`, its number field in the value
-    /// column. The slider is named `label` for assistive technology.
+    /// A row of `label` holding `slider`, its value bar over the control
+    /// and the value columns. The slider is named `label` for assistive
+    /// technology.
     pub fn slider(&self, ui: &mut Ui, theme: &Theme, label: &str, slider: Slider<'_>) -> Response {
         let row = self.row(ui, theme, label);
         slider.name(label).show_at(ui, row.field(), theme)
@@ -163,27 +165,43 @@ impl PropertyGrid {
 /// centered on the rect, cut short with an ellipsis (the whole of it in a
 /// tooltip then): the label of a row laid out by hand.
 pub fn property_label(ui: &Ui, theme: &Theme, rect: Rect, label: &str) {
-    if label.is_empty() || rect.width() <= 0.0 {
-        return;
-    }
-    let galley = super::button::line(
-        ui.painter(),
-        label,
-        theme.text_font(TextRole::Body),
-        rect.width(),
-    );
-    let cut = galley.elided;
-    super::button::paint_line(
-        ui.painter(),
-        rect.left(),
-        rect.center().y,
-        galley,
-        theme.text_muted(),
-    );
-    if cut {
+    row_label(ui, theme, rect, label, theme.text_muted());
+}
+
+/// Writes a row's `label` in `ink` as [`property_label`] does: the one
+/// label of every value row, the sliders' included.
+pub(super) fn row_label(ui: &Ui, theme: &Theme, rect: Rect, label: &str, ink: Color32) {
+    if paint_row_label(ui.painter(), theme, rect, label, ink) {
         let id = ui.make_persistent_id(("sue-property-label", label));
         let _ = ui.interact(rect, id, Sense::hover()).on_hover_text(label);
     }
+}
+
+/// Paints a row's `label` in Body, in `ink`, its capitals centered on
+/// `rect` and cut short with an ellipsis where it is wider. `true` when
+/// it was cut.
+pub(super) fn paint_row_label(
+    painter: &Painter,
+    theme: &Theme,
+    rect: Rect,
+    label: &str,
+    ink: Color32,
+) -> bool {
+    if label.is_empty() || rect.width() <= 0.0 {
+        return false;
+    }
+    let font = theme.text_font(TextRole::Body);
+    let galley = super::input::line(painter, label, font.clone(), rect.width());
+    let cut = galley.elided;
+    painter.galley(
+        pos2(
+            super::snap(rect.left()),
+            super::cap_centered_top(rect.center().y, font.size),
+        ),
+        galley,
+        ink,
+    );
+    cut
 }
 
 #[cfg(test)]
