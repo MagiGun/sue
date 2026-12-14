@@ -67,18 +67,22 @@ pub(super) fn slide(
     decimals: usize,
 ) -> Slid {
     let mut wide = f64::from(*value);
-    let response = ui::slider(
-        salt,
-        &mut wide,
-        f64::from(*range.start())..=f64::from(*range.end()),
-    )
-    .label(name)
-    // The grid's label column, so "Head width" and the like fit and
-    // the tracks line up with Brush Size.
-    .label_width(ui::PROPERTY_LABEL_WIDTH)
-    .suffix(suffix)
-    .decimals(decimals)
-    .show(ui, theme);
+    let range = f64::from(*range.start())..=f64::from(*range.end());
+    // An angle a whole turn wide (a turn, a direction) shows a small
+    // dial before the track, its zero up.
+    let angle = ui::whole_turn(&range);
+    let mut slider = ui::slider(salt, &mut wide, range);
+    if angle {
+        slider = slider.angle(ui::Zero::Up);
+    }
+    let response = slider
+        .label(name)
+        // The grid's label column, so "Head width" and the like fit and
+        // the tracks line up with Brush Size.
+        .label_width(ui::PROPERTY_LABEL_WIDTH)
+        .suffix(suffix)
+        .decimals(decimals)
+        .show(ui, theme);
     let response = ui::tooltip(response, &Tip::new(name), theme);
     if response.changed() {
         *value = wide as f32;
@@ -1183,6 +1187,17 @@ impl SuePaint {
                 } = row;
                 grid.row(name, |ui| {
                     let mut shown = values[index] * times;
+                    // The turn has a small angle dial before its field.
+                    let turned = (*channel == crate::camera::ANGLE).then(|| {
+                        let side = (Density::of(ui).row() - 4.0).max(12.0);
+                        let place = ui.allocate_exact_size(vec2(side, side), Sense::hover()).0;
+                        ui::angle_dial(("sue-paint-camera-dial", *channel), &mut shown)
+                            .wheel(false)
+                            .range(range.clone())
+                            .label(name)
+                            .show_at(ui, place, theme)
+                            .response
+                    });
                     let response = ui::number_field(("sue-paint-camera", *channel), &mut shown)
                         .label(name)
                         .suffix(suffix)
@@ -1190,6 +1205,10 @@ impl SuePaint {
                         .decimals(1)
                         .show(ui, theme);
                     let response = ui::tooltip(response, &Tip::new(name), theme);
+                    let response = match turned {
+                        Some(dial) => response.union(dial),
+                        None => response,
+                    };
                     // A drag of the field shows at once and is keyed once,
                     // when the pointer lets go; typing is keyed on Enter
                     // or when the field is left.
