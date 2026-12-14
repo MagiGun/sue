@@ -735,8 +735,8 @@ impl SuePaint {
                 .rice()
                 .get_str("sue_paint.brush_cursor")
                 .unwrap_or("brush");
-            let dark = Stroke::new(marks::bold(theme), Color32::from_black_alpha(140));
-            let light = Stroke::new(marks::hair(theme), Color32::from_white_alpha(220));
+            let [dark, light] = marks::outline_strokes(theme);
+            let [_, _, speck] = marks::outline_tones();
             match shape {
                 "crosshair" => {
                     for stroke in [dark, light] {
@@ -762,12 +762,12 @@ impl SuePaint {
                         marks::speck_big(theme),
                         Color32::from_black_alpha(160),
                     );
-                    painter.circle_filled(pointer, marks::speck_mid(theme), Color32::WHITE);
+                    painter.circle_filled(pointer, marks::speck_mid(theme), speck);
                 }
                 _ => {
                     painter.circle_stroke(pointer, radius, dark);
                     painter.circle_stroke(pointer, radius, light);
-                    painter.circle_filled(pointer, marks::speck(theme), Color32::WHITE);
+                    painter.circle_filled(pointer, marks::speck(theme), speck);
                 }
             }
         }
@@ -882,11 +882,10 @@ fn readout_at(
     theme: &Theme,
 ) {
     let radius = radius.max(marks::speck_mid(theme));
-    let dark = Stroke::new(marks::bold(theme), Color32::from_black_alpha(140));
-    let light = Stroke::new(marks::hair(theme), Color32::from_white_alpha(220));
+    let [dark, light] = marks::outline_strokes(theme);
     painter.circle_stroke(at, radius, dark);
     painter.circle_stroke(at, radius, light);
-    painter.circle_filled(at, marks::speck(theme), Color32::WHITE);
+    painter.circle_filled(at, marks::speck(theme), marks::outline_tones()[2]);
     let galley = painter.layout_no_wrap(
         text.to_owned(),
         theme.text_font(sue_wm::ui::TextRole::Body),
@@ -944,8 +943,7 @@ fn loupe(
         half_ring(&mut mesh, at, upper, color);
     }
     painter.add(Shape::mesh(mesh));
-    let dark = Stroke::new(marks::bold(theme), Color32::from_black_alpha(140));
-    let light = Stroke::new(marks::hair(theme), Color32::from_white_alpha(220));
+    let [dark, light] = marks::outline_strokes(theme);
     for radius in [LOUPE_INNER, LOUPE_OUTER] {
         painter.circle_stroke(at, radius, dark);
         painter.circle_stroke(at, radius, light);
@@ -972,8 +970,7 @@ fn half_ring(mesh: &mut egui::Mesh, at: Pos2, upper: bool, color: Option<[u8; 3]
     for piece in 0..LOUPE_PIECES {
         let fill = match color {
             Some([r, g, b]) => Color32::from_rgb(r, g, b),
-            None if piece % 2 == 0 => Color32::from_gray(204),
-            None => Color32::from_gray(140),
+            None => marks::checker_tones()[piece % 2],
         };
         let a = start + std::f32::consts::PI * piece as f32 / LOUPE_PIECES as f32;
         let b = start + std::f32::consts::PI * (piece + 1) as f32 / LOUPE_PIECES as f32;

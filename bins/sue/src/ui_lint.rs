@@ -149,7 +149,7 @@ const AREAS: [Area; 10] = [
     },
     Area {
         folder: "crates/sue-paint/src/dialogs",
-        baseline: Counts::new([0, 0, 0, 2, 3, 0, 0]),
+        baseline: Counts::new([0, 0, 0, 0, 3, 0, 0]),
     },
     Area {
         folder: "crates/sue-paint/src/studio",
@@ -157,7 +157,7 @@ const AREAS: [Area; 10] = [
     },
     Area {
         folder: "crates/sue-wm/src/shell",
-        baseline: Counts::new([0, 1, 9, 0, 13, 0, 2]),
+        baseline: Counts::new([0, 0, 6, 0, 7, 0, 1]),
     },
     // Phase 4's touch modes (P4-10), each a file of its own, held at
     // zero from the start.
@@ -224,6 +224,19 @@ const PICTURE: &[(&str, &str, Exempt)] = &[
     // A selection path's black and white: it lies on the picture, which
     // can be any color, so it is not the theme's.
     ("crates/sue-paint/src/canvas", "path_tones", Exempt::Colors),
+    // The black and white of an outline over the picture (the brush's
+    // outline, its readout, the loupe) and the checker that stands for
+    // the transparent color in the loupe, for the same reason.
+    (
+        "crates/sue-paint/src/canvas",
+        "outline_tones",
+        Exempt::Colors,
+    ),
+    (
+        "crates/sue-paint/src/canvas",
+        "checker_tones",
+        Exempt::Colors,
+    ),
     // Color fields, and small copies of the picture.
     ("crates/sue-paint/src/panels", "color_wheel", Exempt::All),
     (

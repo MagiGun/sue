@@ -52,7 +52,7 @@ pub(crate) fn compass(
     let center = viewport.center();
     let rotation = f64::from(rotation);
     let space = theme.space(sue_wm::ui::Space::P4);
-    painter.circle_filled(center, COMPASS + space, theme.shadow.gamma_multiply(0.5));
+    painter.circle_filled(center, COMPASS + space, theme.scrim());
     sue_wm::ui::paint_compass(
         painter,
         center,
@@ -72,7 +72,11 @@ pub(crate) fn compass(
             center.x,
             center.y + COMPASS + space * 3.0 + galley.size().y / 2.0,
         ),
-        galley.size() + egui::vec2(space * 4.0, space * 2.0),
+        galley.size()
+            + egui::vec2(
+                theme.space(sue_wm::ui::Space::P16),
+                theme.space(sue_wm::ui::Space::P8),
+            ),
     );
     painter.rect_filled(pill, theme.radius(sue_wm::ui::Radius::Sm), theme.surface(1));
     painter.galley(pill.center() - galley.size() / 2.0, galley, theme.text);

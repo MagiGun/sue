@@ -129,6 +129,34 @@ pub(crate) fn path_tones() -> [egui::Color32; 2] {
     ]
 }
 
+/// The two strokes of an outline over the picture (the brush's outline,
+/// its size readout, the eyedropper's loupe): a wide dark one under a
+/// thin light one, so it reads on any color of picture. Black and white,
+/// not the theme's, for the same reason as [`path_tones`].
+pub(crate) fn outline_strokes(theme: &Theme) -> [Stroke; 2] {
+    let [dark, light, _] = outline_tones();
+    [
+        Stroke::new(bold(theme), dark),
+        Stroke::new(hair(theme), light),
+    ]
+}
+
+/// The tones of an outline over the picture: its dark edge, its light
+/// line and the light speck at its middle.
+pub(crate) fn outline_tones() -> [egui::Color32; 3] {
+    [
+        egui::Color32::from_black_alpha(140),
+        egui::Color32::from_white_alpha(220),
+        egui::Color32::WHITE,
+    ]
+}
+
+/// The light and dark squares that stand for the transparent color in a
+/// swatch drawn over the picture (the loupe's halves).
+pub(crate) fn checker_tones() -> [egui::Color32; 2] {
+    [egui::Color32::from_gray(204), egui::Color32::from_gray(140)]
+}
+
 /// The path of a selection being drawn (lasso, lasso fill, Shrink
 /// selection, a polyline selection) through `points` (screen), closed
 /// when `closed`: a dark core on a light rim on both sides. It is not the
