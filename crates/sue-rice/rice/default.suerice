@@ -83,7 +83,6 @@ layout_style = "classic"       # {classic|sue_paint} How Sue Paint's workspace i
 remember_layout = true         # Sue Paint opens with its palettes where they were left (Window, Workspace)
 tool_color_icon = true         # The Tool palette shows the main and sub colors under its tools (Tool palette menu, Show Color Icon)
 language = "sue"              # @text Language: sue follows Sue's language, a language tag sets this one apart
-ask_delete_folders = true      # Ask before deleting picked layer folders (the question's "Do not show again" turns it off)
 palette_in_folder = false      # A folder's row shows the palette colors of the layers in it (Layer, Layer Settings)
 palette_on_canvas = false      # Each layer with a palette color shows its drawing in that color on the canvas; the picture itself is unchanged (Layer, Layer Settings)
 webtoon_guides = false         # The canvas shows where each screen of a reader's device ends (View, Webtoon Display Settings)
