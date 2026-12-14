@@ -122,6 +122,7 @@ default key, and neither does its opposite number in Sue.
 | Previous canvas | Ctrl+Shift+Tab | Ctrl+Shift+Tab | yes |
 | Show or Hide All Palettes | Tab | Tab | yes, in Sue Paint the shell's Tab for the command palette steps aside (`Ctrl+Enter` opens the command palette there) |
 | Hide Menu Bar | Shift+Tab | Shift+Tab | yes |
+| Quick Access at Pointer (hold: the set's first eight buttons in a ring at the pointer; let go over one to run it) | none | Q | Sue adds it; Q is free in Clip Studio's defaults and in Sue's |
 
 ## Help
 
@@ -226,6 +227,7 @@ default key, and neither does its opposite number in Sue.
 12. F1 opens Sue's shortcut list, not a training page; Ctrl+Shift+Alt+K
     opens Shortcut Settings, as in Clip Studio.
 13. Sue adds: Alt+I for the shortcut list, Ctrl+Shift+2 for Reset
-    Rotation, and the Studio Mode keys T1 to T7.
+    Rotation, the Studio Mode keys T1 to T7, and Q held for Quick
+    Access at the pointer.
 14. Holding a tool's key to borrow the tool temporarily works in Clip
     Studio and has no equivalent in Sue.

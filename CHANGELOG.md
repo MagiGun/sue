@@ -13,6 +13,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Quick Access at the pointer: hold `Q` over the canvas and the first
+  eight buttons of the Quick Access set showing open in a ring around
+  the pointer; flick toward one and let go to run it, let go in the
+  middle or press Esc to close, `1` to `8` pick by number.
+- Palettes with nothing for the tool give their room away: Brush Size
+  with the Operation tool (or any tool without a brush size) keeps only
+  its header and Tool Property above it takes the height until a pen
+  comes back.
+
 - Sue Paint shows a value where you change it: Ctrl, Alt and drag keeps
   the brush outline and its size where the drag began (Shift sizes
   finer); `[`, `]` and the wheel show the size at the pointer for a

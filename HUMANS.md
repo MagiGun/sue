@@ -545,9 +545,17 @@ Once a canvas is open:
 - **Tools as in Clip Studio Paint:** the tool palette at the left has
   Clip Studio's tools in its order; Comic holds the frame border and
   balloon tools and Move the hand, zoom and move layer tools (click again
-  for the next). Below them are the main and sub colors, their swap, and
-  the transparent color. A tap with a pen leaves a dot the size of the
+  for the next). Below them are the main and sub colors, the transparent
+  color and the swap, each big enough to hit with a pen (the main and
+  sub squares 24 points, the transparent color and the swap a whole
+  cell each, apart). A tap with a pen leaves a dot the size of the
   brush.
+- **Palettes give their room away:** Brush Size (and Tool Sliders) with
+  a tool that has no brush size (Operation, Hand, Text and the rest)
+  keeps only its header, and the palette above it takes the height for
+  as long as that tool is out; pick a pen again and both come back. A
+  row's tip only says what its name does not, and a percent or pixel
+  value carries its unit after the number, never in its name.
 - **Layout Styles:** a layout style is which design Sue Paint's
   workspace follows: which palettes there are and where they sit until
   you move them. Choose it in Window, Layout Style (or Settings, Sue
@@ -656,6 +664,16 @@ Once a canvas is open:
   tool from the Sub Tool palette, or a color from a color set or Color
   History straight onto the command bar or Quick Access, and it becomes
   a button there that picks it (Command Bar Settings adds the rest).
+- **Quick Access at the pointer:** hold `Q` over the canvas and the
+  first eight buttons of the Quick Access set showing open in a ring
+  around the pointer, each the same short way off. Move (or flick)
+  toward one and let go of `Q` to run it; let go in the middle, or press
+  Esc, to close it. While it is open a click or a pen tap on a button
+  runs it, `1` to `8` run the button of that number, and a click away
+  closes it. Near an edge the ring moves in so all of it shows. Run
+  from the command palette it stays open until you click. Shortcut
+  Settings gives it another key; a pen's side switch can be set to that
+  key in the tablet driver.
 - **Notices** (Copied, a file saved, an export running) stand in the
   canvas's view, never over a palette or the Timeline, and never take a
   click from what lies under them: only their own buttons can be

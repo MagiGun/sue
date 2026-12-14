@@ -21,7 +21,7 @@ mod layer;
 mod layer_property;
 mod material;
 mod navigator;
-mod quick_access;
+pub(crate) mod quick_access;
 pub(crate) mod run_button;
 mod search_layer;
 mod sub_tool;

@@ -731,6 +731,17 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         crate::bar_items::quick_access_settings,
         doc_any,
     ),
+    // Quick Access at the pointer: the set's first eight buttons in a
+    // pie around the pointer while Q is held (free in Clip Studio Paint's
+    // defaults and in Sue's).
+    c(
+        crate::panels::quick_access::AT_POINTER,
+        "quick-access-at-pointer",
+        "star",
+        |paint, _, _| paint.open_quick_pie(),
+        doc_any,
+    )
+    .keys("Q"),
     c(
         "window.sub_tool_detail",
         "sub-tool-detail",
@@ -875,6 +886,7 @@ mod tests {
                 ("window.prev_tab", "Ctrl+Shift+Tab"),
                 ("window.hide_all", "Tab"),
                 ("window.hide_menus", "Shift+Tab"),
+                ("window.quick_access.at_pointer", "Q"),
             ]
         );
     }

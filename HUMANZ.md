@@ -1822,6 +1822,20 @@ says whether it was pressed. `paint_compass` draws the face alone, for
 a turn something else makes. `dial::sheet` draws them in every state
 (scenes 28s and 28t).
 
+**Pie** (`sue_wm::ui::pie`): up to eight items in a ring of radius 72
+around a point, each a 40 point round target with its icon (or swatch,
+or first letter) and its name in Caption under it. `pie_pick` gives the
+item a pointer points toward from the middle at any distance (each owns
+the slice around its direction, the first at the top), none inside the
+24 point dead zone; `pie_press` only on the ring; `pie_center` moves
+the ring in from an edge so all of it shows. `pie` draws it in a
+foreground area over the whole window (so nothing under it takes a
+press), takes Esc and 1 to 8, and says what was hovered, picked or
+closed; the caller owns whether it is open and which key holds it.
+Sue Paint's Quick Access at the pointer (`window.quick_access.at_pointer`,
+Q held) feeds it the first eight buttons of the Quick Access set
+showing and runs the one let go over.
+
 **Export settings and the batch list** (`sue_wm::export`,
 `sue_wm::job_list`). Every export of a picture or a sound goes through
 one dialog, `ExportDialog`, with a picture page (`PictureSettings`: the
