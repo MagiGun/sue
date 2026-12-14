@@ -1,5 +1,6 @@
 //! What is drawn over the picture: selections, shape previews, the
-//! brush outline, grids and rulers.
+//! brush outline, grids and rulers, and the feedback of a value being
+//! changed (the brush size and opacity readouts, the eyedropper's loupe).
 
 use egui::{Color32, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2, pos2};
 
@@ -8,7 +9,7 @@ use sue_wm::{AppletContext, Theme};
 
 use super::shape::ellipse_points;
 use crate::doc;
-use crate::studio::{Gesture, SuePaint};
+use crate::studio::{Gesture, Readout, ReadoutOf, SuePaint};
 use crate::tools::Tool;
 
 /// How much of the output frame the title-safe area takes, per side (as
@@ -536,8 +537,16 @@ impl SuePaint {
                 Some((pending, at, camera)) if pending == folder && at == frame => camera,
                 _ => crate::camera::Camera::of(arena, folder, Some(time), size),
             };
-            let grip = match &self.gesture {
-                Some(Gesture::Camera { grip, .. }) => Some(*grip),
+            // The handle dragged, or else the one under the pointer.
+            let grip = match (&self.gesture, self.hovered) {
+                (Some(Gesture::Camera { grip, .. }), _) => Some(*grip),
+                (
+                    None,
+                    Some(crate::transform_ui::Hovered::Frame(
+                        crate::transform_ui::FrameOf::Camera,
+                        grip,
+                    )),
+                ) => Some(grip),
                 _ => None,
             };
             let name = doc::layers(arena, doc.picture)
@@ -703,7 +712,17 @@ impl SuePaint {
             // The picked vector lines, their box and the loop being drawn.
             self.lines_overlay(&painter, &screen, &cx.world.arena, theme);
         }
+        // While the brush is sized or a color picked, their own marks
+        // stand in for the outline (`brush_feedback`).
+        let own_marks = matches!(
+            self.gesture,
+            Some(Gesture::BrushSize { .. } | Gesture::Pick { .. })
+        );
+        // Over a handle or a box (`hover_cursor`), a press grabs it, not
+        // the brush: its cursor shows instead of the outline.
         if response.hovered()
+            && !own_marks
+            && self.hover_cursor.is_none()
             && (tool.paints()
                 || tool == Tool::Blend
                 || (tool == Tool::CorrectLine && matches!(mode, 2 | 3 | 4 | 6)))
@@ -753,6 +772,216 @@ impl SuePaint {
             }
         }
         let _ = cx;
+        self.brush_feedback(ui, &painter, viewport, view.zoom, theme);
+    }
+}
+
+/// How far a readout's plate sits from the outline it names, in points.
+const READOUT_GAP: f32 = 8.0;
+/// The loupe round the pointer while a color is picked: its inner and
+/// outer radius, in points.
+const LOUPE_INNER: f32 = 24.0;
+const LOUPE_OUTER: f32 = 36.0;
+/// How many pieces each half of the loupe is drawn in.
+const LOUPE_PIECES: usize = 24;
+
+impl SuePaint {
+    /// What the canvas shows of a value while it changes: the brush
+    /// outline and its size where a Ctrl and Alt drag began, the outline
+    /// and the size (or the opacity) at the pointer for a moment after a
+    /// key or the wheel changed it, and the loupe while a color is picked.
+    /// Nothing is drawn, and nothing is read, unless one of them is live;
+    /// none of them shows during a stroke.
+    fn brush_feedback(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        viewport: Rect,
+        zoom: f32,
+        theme: &Theme,
+    ) {
+        match self.gesture {
+            Some(Gesture::BrushSize { anchor, .. }) => {
+                let size = self.toolbox.current().tip.size;
+                readout_at(
+                    painter,
+                    anchor,
+                    size * 0.5 * zoom,
+                    &size_text(size),
+                    viewport,
+                    theme,
+                );
+            }
+            Some(Gesture::Pick { before, clear, .. }) => {
+                if let Some(pointer) = self.pointer {
+                    let now = (!self.transparent).then(|| self.drawing_color());
+                    loupe(painter, pointer, now, (!clear).then_some(before), theme);
+                }
+            }
+            Some(_) => self.readout = None,
+            None => {
+                let Some(readout) = self.readout else {
+                    return;
+                };
+                let now = ui.input(|input| input.time);
+                let gone = if readout.since.is_nan() {
+                    0.0
+                } else {
+                    now - readout.since
+                };
+                if gone >= Readout::STAYS {
+                    self.readout = None;
+                    return;
+                }
+                ui.ctx()
+                    .request_repaint_after_secs((Readout::STAYS - gone) as f32);
+                let at = self.pointer.unwrap_or_else(|| viewport.center());
+                let tip = &self.toolbox.current().tip;
+                let text = match readout.of {
+                    ReadoutOf::Size => size_text(tip.size),
+                    ReadoutOf::Opacity => opacity_text(tip.opacity),
+                };
+                readout_at(painter, at, tip.size * 0.5 * zoom, &text, viewport, theme);
+            }
+        }
+    }
+}
+
+/// The brush size as a readout shows it: one decimal under 100 pixels,
+/// none from 100 up (`"24.0 px"`, `"150 px"`).
+pub(super) fn size_text(size: f32) -> String {
+    let value = if size < 100.0 {
+        format!("{size:.1}")
+    } else {
+        format!("{size:.0}")
+    };
+    tr!("info-px", value = value)
+}
+
+/// An opacity (0 to 1) as a readout shows it, in whole percents
+/// (`"80 %"`).
+pub(super) fn opacity_text(opacity: f32) -> String {
+    tr!("readout-percent", value = format!("{:.0}", opacity * 100.0))
+}
+
+/// A brush outline of `radius` points at `at` with `text` beside it on a
+/// plate, to its right (or its left where the right runs out of
+/// `viewport`), kept inside `viewport`.
+fn readout_at(
+    painter: &egui::Painter,
+    at: Pos2,
+    radius: f32,
+    text: &str,
+    viewport: Rect,
+    theme: &Theme,
+) {
+    let radius = radius.max(marks::speck_mid(theme));
+    let dark = Stroke::new(marks::bold(theme), Color32::from_black_alpha(140));
+    let light = Stroke::new(marks::hair(theme), Color32::from_white_alpha(220));
+    painter.circle_stroke(at, radius, dark);
+    painter.circle_stroke(at, radius, light);
+    painter.circle_filled(at, marks::speck(theme), Color32::WHITE);
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        theme.text_font(sue_wm::ui::TextRole::Body),
+        theme.text,
+    );
+    let pad = Vec2::new(
+        theme.space(sue_wm::ui::Space::P8),
+        theme.space(sue_wm::ui::Space::P4),
+    );
+    let plate = galley.size() + pad * 2.0;
+    // Beside the outline, or over the pointer when the outline is
+    // larger than the view.
+    let reach = (radius + READOUT_GAP).min(viewport.width() / 2.0);
+    let right = at.x + reach;
+    let left = if right + plate.x <= viewport.right() {
+        right
+    } else {
+        at.x - reach - plate.x
+    };
+    let min = pos2(
+        left.clamp(
+            viewport.left(),
+            (viewport.right() - plate.x).max(viewport.left()),
+        ),
+        (at.y - plate.y / 2.0).clamp(
+            viewport.top(),
+            (viewport.bottom() - plate.y).max(viewport.top()),
+        ),
+    );
+    let rect = Rect::from_min_size(min, plate);
+    let corner = theme.radius(sue_wm::ui::Radius::Sm);
+    painter.rect_filled(rect, corner, theme.panel);
+    painter.rect_stroke(
+        rect,
+        corner,
+        Stroke::new(theme.border_width.max(1.0), theme.border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + pad, galley, theme.text);
+}
+
+/// The loupe round `at` while a color is picked: the color picked now in
+/// its upper half, the one from before the press in its lower half
+/// (`None`, the transparent color, as a checker), each ring edged dark
+/// and light as the brush outline is.
+fn loupe(
+    painter: &egui::Painter,
+    at: Pos2,
+    now: Option<[u8; 3]>,
+    before: Option<[u8; 3]>,
+    theme: &Theme,
+) {
+    let mut mesh = egui::Mesh::default();
+    for (upper, color) in [(true, now), (false, before)] {
+        half_ring(&mut mesh, at, upper, color);
+    }
+    painter.add(Shape::mesh(mesh));
+    let dark = Stroke::new(marks::bold(theme), Color32::from_black_alpha(140));
+    let light = Stroke::new(marks::hair(theme), Color32::from_white_alpha(220));
+    for radius in [LOUPE_INNER, LOUPE_OUTER] {
+        painter.circle_stroke(at, radius, dark);
+        painter.circle_stroke(at, radius, light);
+    }
+    // The line between the two halves.
+    for stroke in [dark, light] {
+        for side in [-1.0, 1.0] {
+            painter.line_segment(
+                [
+                    at + Vec2::new(side * LOUPE_INNER, 0.0),
+                    at + Vec2::new(side * LOUPE_OUTER, 0.0),
+                ],
+                stroke,
+            );
+        }
+    }
+}
+
+/// The upper (or lower) half of the loupe's ring round `at` in `color`
+/// (`None`, a light and dark checker), added to `mesh`.
+fn half_ring(mesh: &mut egui::Mesh, at: Pos2, upper: bool, color: Option<[u8; 3]>) {
+    let start = if upper { std::f32::consts::PI } else { 0.0 };
+    let point = |angle: f32, radius: f32| at + Vec2::angled(angle) * radius;
+    for piece in 0..LOUPE_PIECES {
+        let fill = match color {
+            Some([r, g, b]) => Color32::from_rgb(r, g, b),
+            None if piece % 2 == 0 => Color32::from_gray(204),
+            None => Color32::from_gray(140),
+        };
+        let a = start + std::f32::consts::PI * piece as f32 / LOUPE_PIECES as f32;
+        let b = start + std::f32::consts::PI * (piece + 1) as f32 / LOUPE_PIECES as f32;
+        let first = mesh.vertices.len() as u32;
+        for corner in [
+            point(a, LOUPE_INNER),
+            point(a, LOUPE_OUTER),
+            point(b, LOUPE_OUTER),
+            point(b, LOUPE_INNER),
+        ] {
+            mesh.colored_vertex(corner, fill);
+        }
+        mesh.add_triangle(first, first + 1, first + 2);
+        mesh.add_triangle(first, first + 2, first + 3);
     }
 }
 
@@ -1132,4 +1361,20 @@ fn gradient_marks(
     marks::guide(painter, vec![screen(from), screen(to)], false, theme);
     marks::pivot(painter, screen(from), false, theme);
     marks::handle(painter, screen(to), false, theme);
+}
+
+#[cfg(test)]
+mod readout_tests {
+    use super::{opacity_text, size_text};
+
+    #[test]
+    fn a_readout_shows_one_decimal_under_100_pixels_and_whole_percents() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        assert_eq!(size_text(24.0), "24.0 px");
+        assert_eq!(size_text(99.94), "99.9 px");
+        assert_eq!(size_text(150.0), "150 px");
+        assert_eq!(size_text(2000.0), "2000 px");
+        assert_eq!(opacity_text(0.8), "80 %");
+        assert_eq!(opacity_text(0.01), "1 %");
+    }
 }

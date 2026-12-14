@@ -655,11 +655,23 @@ Once a canvas is open:
   letters (`P`, `B`, `E`, `G`, `M`, `W`, `I`, `K`, `H`, `R`, `/` and the
   rest), `,` and `.` for the previous and next sub tool, `[` and `]` for the
   brush size, Shift and drag for a straight line, Ctrl, Alt and drag to size
-  the brush, Shift and Space to turn the view, Ctrl and Space or Alt and Space
+  the brush (the outline and its size stay where the drag began; Shift
+  sizes ten times finer), Shift and Space to turn the view, Ctrl and Space or Alt and Space
   to click-zoom, Ctrl, Shift and click to pick the layer under the pointer,
   and the usual menu keys (`Ctrl+T`, `Ctrl+U`, `Ctrl+G`, `Ctrl+E`,
   `Shift+Del` to fill and so on). Keys for things Sue Paint cannot do yet say
-  so. `F1` or `Alt+I` lists them all. In Sue Paint `Tab` belongs to the
+  so. `F1` or `Alt+I` lists them all. After `[`, `]` or the wheel changes
+  the brush size, the outline and the size show at the pointer for a
+  moment. Reduce Opacity and Increase Opacity step the tool's opacity by
+  5 percent and show it there too; in Clip Studio they are `Ctrl+[` and
+  `Ctrl+]`, which move layers in Sue, so they have no key until you give
+  them one in Shortcut Settings (the command palette runs them). Picking a
+  color (the Eyedropper, Alt and click, a right-click) shows a ring round
+  the pointer: the color under it above, the one you had below; Esc
+  before letting go keeps the one you had. Over a handle of the transform
+  box, the camera frame, the light table's box or a puppet pin, the
+  handle lights up and the cursor says what a drag does; a pen reaches a
+  handle within 12 points of it, a finger within 22. In Sue Paint `Tab` belongs to the
   palettes, so `Ctrl+Enter` (or the search button on the command bar) opens
   the command palette.
 - **Tabs** show a dot when a picture changed since it was opened or saved.

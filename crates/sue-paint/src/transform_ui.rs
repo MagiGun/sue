@@ -1133,22 +1133,28 @@ impl SuePaint {
         Self::apply(cx, edit)
     }
 
-    /// A press while transforming: grabs the rotation centre, a lattice
-    /// point, a handle, the inside or the outside.
-    pub(crate) fn transform_press(
-        &mut self,
+    /// What a press at `pos` (on screen) on the transform under way
+    /// grabs: the rotation centre, a lattice point, a handle, the inside
+    /// or the outside. `None` while nothing is transformed.
+    pub(crate) fn transform_handle_at(
+        &self,
         pos: Pos2,
         view: View,
         viewport: Rect,
         size: [u32; 2],
-    ) {
-        let Some(session) = self.transform.as_ref() else {
-            return;
-        };
-        let reach = crate::canvas::marks::GRAB_REACH;
+    ) -> Option<Handle> {
+        let session = self.transform.as_ref()?;
+        let reach = self.grab_reach;
         let quad = session.quad();
         let screen = |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0], p[1]));
-        let near = |p: [f32; 2]| screen(p).distance(pos) <= reach;
+        // A handle grabs within reach, and only when the press is nearer
+        // it than the box's middle: a box smaller than the reach on screen
+        // still moves from its middle.
+        let middle = screen(transform::middle(&quad));
+        let near = |p: [f32; 2]| {
+            let away = screen(p).distance(pos);
+            away <= reach && away < middle.distance(pos)
+        };
         let p = view.to_picture(viewport, size, pos);
         let at = [p.x, p.y];
         let pivot = session.pivot_point();
@@ -1173,6 +1179,28 @@ impl SuePaint {
         } else {
             Handle::Rotate
         };
+        Some(handle)
+    }
+
+    /// A press while transforming: grabs the rotation centre, a lattice
+    /// point, a handle, the inside or the outside.
+    pub(crate) fn transform_press(
+        &mut self,
+        pos: Pos2,
+        view: View,
+        viewport: Rect,
+        size: [u32; 2],
+    ) {
+        let Some(handle) = self.transform_handle_at(pos, view, viewport, size) else {
+            return;
+        };
+        let Some(session) = self.transform.as_ref() else {
+            return;
+        };
+        let quad = session.quad();
+        let p = view.to_picture(viewport, size, pos);
+        let at = [p.x, p.y];
+        let pivot = session.pivot_point();
         let grab = match handle {
             Handle::Pivot => pivot,
             Handle::Point(index) => session.mesh.as_ref().map_or(at, |mesh| mesh.to[index]),
@@ -1355,8 +1383,10 @@ impl SuePaint {
         };
         let quad = session.quad();
         let corners: Vec<Pos2> = quad.iter().map(|p| screen(*p)).collect();
-        let held = match &self.gesture {
-            Some(Gesture::Transform { handle, .. }) => Some(*handle),
+        // The handle dragged, or else the one under the pointer.
+        let held = match (&self.gesture, self.hovered) {
+            (Some(Gesture::Transform { handle, .. }), _) => Some(*handle),
+            (None, Some(Hovered::Transform(handle))) => Some(handle),
             _ => None,
         };
         if let Some(mesh) = &session.mesh {
@@ -1784,6 +1814,89 @@ pub(crate) enum FrameGrip {
     Centre,
 }
 
+/// Whose frame a [`FrameGrip`] under the pointer belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameOf {
+    /// The camera folder's frame (the Object tool).
+    Camera,
+    /// The box of a layer whose keyframes are on (the Object tool).
+    Keyed,
+    /// The light table's box (the Light table tool).
+    LightTable,
+}
+
+/// The handle on the canvas under the pointer while nothing is dragged:
+/// what a press there would grab, lit as a dragged handle is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hovered {
+    /// A handle of the transform box.
+    Transform(Handle),
+    /// A handle of a frame.
+    Frame(FrameOf, FrameGrip),
+    /// A puppet warp pin, by its place in the list.
+    Pin(usize),
+}
+
+/// The cursor over a handle at `at` of a box whose middle is `middle`
+/// (both on screen): a corner the diagonal resize along the line to the
+/// middle, an edge the resize across it, as the box lies on screen
+/// (turned or not).
+#[must_use]
+pub(crate) fn resize_cursor(middle: Pos2, at: Pos2, corner: bool) -> egui::CursorIcon {
+    let out = at - middle;
+    if corner {
+        // Screen y grows downward: down and right (or up and left) is
+        // the north west to south east diagonal.
+        if out.x * out.y >= 0.0 {
+            egui::CursorIcon::ResizeNwSe
+        } else {
+            egui::CursorIcon::ResizeNeSw
+        }
+    } else if out.x.abs() >= out.y.abs() {
+        egui::CursorIcon::ResizeHorizontal
+    } else {
+        egui::CursorIcon::ResizeVertical
+    }
+}
+
+/// The cursor over what `grip` grabs of `quad` (screen points).
+#[must_use]
+pub(crate) fn frame_cursor(quad: &[Pos2; 4], grip: FrameGrip) -> egui::CursorIcon {
+    let middle = middle_of(quad);
+    match grip {
+        FrameGrip::Corner(corner) => resize_cursor(middle, quad[corner % 4], true),
+        FrameGrip::Edge(edge) => {
+            let (a, b) = (quad[edge % 4], quad[(edge + 1) % 4]);
+            resize_cursor(middle, pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0), false)
+        }
+        FrameGrip::Turn => egui::CursorIcon::Grab,
+        FrameGrip::Inside | FrameGrip::Centre => egui::CursorIcon::Move,
+    }
+}
+
+/// The cursor over what `handle` grabs of the transform box whose
+/// corners are `quad` (screen points).
+#[must_use]
+pub(crate) fn handle_cursor(quad: &[Pos2; 4], handle: Handle) -> egui::CursorIcon {
+    frame_cursor(
+        quad,
+        match handle {
+            Handle::Corner(corner) => FrameGrip::Corner(corner),
+            Handle::Edge(edge) => FrameGrip::Edge(edge),
+            Handle::Rotate => FrameGrip::Turn,
+            Handle::Move | Handle::Pivot | Handle::Point(_) => FrameGrip::Inside,
+        },
+    )
+}
+
+/// The middle of `quad` (screen points).
+fn middle_of(quad: &[Pos2; 4]) -> Pos2 {
+    pos2(
+        quad.iter().map(|at| at.x).sum::<f32>() / 4.0,
+        quad.iter().map(|at| at.y).sum::<f32>() / 4.0,
+    )
+}
+
 /// Where the turning handle of `quad` (screen points) is: from the middle
 /// of its top edge, `length` further out from its middle.
 #[must_use]
@@ -1804,24 +1917,28 @@ pub(crate) fn stalk_of(quad: &[Pos2; 4], length: f32) -> (Pos2, Pos2) {
 
 /// What a press at `pos` grabs of `quad` (screen points), whose turning
 /// handle is at `stalk`; a press outside the frame turns it when
-/// `outside_turns`, else moves it.
+/// `outside_turns`, else moves it. A handle grabs within `reach` points
+/// (`canvas::marks::grab_reach`).
 #[must_use]
 pub(crate) fn frame_grip(
     quad: &[Pos2; 4],
     stalk: Pos2,
     pos: Pos2,
     outside_turns: bool,
+    reach: f32,
 ) -> FrameGrip {
-    let reach = crate::canvas::marks::GRAB_REACH;
     if stalk.distance(pos) <= reach {
         return FrameGrip::Turn;
     }
-    if let Some(corner) = (0..4).find(|&corner| quad[corner].distance(pos) <= reach) {
+    // As on the transform box: only nearer the handle than the middle.
+    let middle = middle_of(quad).distance(pos);
+    let near = |at: Pos2| at.distance(pos) <= reach && at.distance(pos) < middle;
+    if let Some(corner) = (0..4).find(|&corner| near(quad[corner])) {
         return FrameGrip::Corner(corner);
     }
     if let Some(edge) = (0..4).find(|&edge| {
         let (a, b) = (quad[edge], quad[(edge + 1) % 4]);
-        pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0).distance(pos) <= reach
+        near(pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
     }) {
         return FrameGrip::Edge(edge);
     }
@@ -2146,25 +2263,28 @@ mod tests {
         let (from, stalk) = stalk_of(&quad, 30.0);
         assert_eq!(from, pos2(50.0, 0.0));
         assert!((stalk.y + 30.0).abs() < 1e-3, "up from the top: {stalk:?}");
-        assert_eq!(frame_grip(&quad, stalk, stalk, false), FrameGrip::Turn);
         assert_eq!(
-            frame_grip(&quad, stalk, pos2(99.0, 49.0), false),
-            FrameGrip::Corner(2)
-        );
-        assert_eq!(
-            frame_grip(&quad, stalk, pos2(100.0, 26.0), false),
-            FrameGrip::Edge(1)
-        );
-        assert_eq!(
-            frame_grip(&quad, stalk, pos2(30.0, 30.0), true),
-            FrameGrip::Inside
-        );
-        assert_eq!(
-            frame_grip(&quad, stalk, pos2(300.0, 30.0), true),
+            frame_grip(&quad, stalk, stalk, false, 12.0),
             FrameGrip::Turn
         );
         assert_eq!(
-            frame_grip(&quad, stalk, pos2(300.0, 30.0), false),
+            frame_grip(&quad, stalk, pos2(99.0, 49.0), false, 12.0),
+            FrameGrip::Corner(2)
+        );
+        assert_eq!(
+            frame_grip(&quad, stalk, pos2(100.0, 26.0), false, 12.0),
+            FrameGrip::Edge(1)
+        );
+        assert_eq!(
+            frame_grip(&quad, stalk, pos2(30.0, 30.0), true, 12.0),
+            FrameGrip::Inside
+        );
+        assert_eq!(
+            frame_grip(&quad, stalk, pos2(300.0, 30.0), true, 12.0),
+            FrameGrip::Turn
+        );
+        assert_eq!(
+            frame_grip(&quad, stalk, pos2(300.0, 30.0), false, 12.0),
             FrameGrip::Inside
         );
         let box_: Quad = [[0.0, 0.0], [100.0, 0.0], [100.0, 50.0], [0.0, 50.0]];
@@ -2176,6 +2296,78 @@ mod tests {
         assert_eq!(constrained([5.0, 2.0], true), [5.0, 0.0]);
         assert_eq!(constrained([1.0, -3.0], true), [0.0, -3.0]);
         assert_eq!(constrained([1.0, -3.0], false), [1.0, -3.0]);
+    }
+
+    #[test]
+    fn a_handle_reaches_further_on_a_touch_screen() {
+        use crate::canvas::marks::grab_reach;
+        use sue_wm::ui::Density;
+        let quad = [
+            pos2(0.0, 0.0),
+            pos2(300.0, 0.0),
+            pos2(300.0, 200.0),
+            pos2(0.0, 200.0),
+        ];
+        let (_, stalk) = stalk_of(&quad, 30.0);
+        let (desk, touch) = (grab_reach(Density::Compact), grab_reach(Density::Touch));
+        assert_eq!((desk, touch), (12.0, 22.0));
+        // 11 points out from the lower right corner, along its diagonal.
+        let near = pos2(300.0, 200.0) + egui::Vec2::splat(11.0 / 2_f32.sqrt());
+        assert_eq!(
+            frame_grip(&quad, stalk, near, false, desk),
+            FrameGrip::Corner(2)
+        );
+        // 21 points out: a finger takes it, a mouse does not.
+        let far = pos2(300.0, 200.0) + egui::Vec2::splat(21.0 / 2_f32.sqrt());
+        assert_eq!(
+            frame_grip(&quad, stalk, far, false, touch),
+            FrameGrip::Corner(2)
+        );
+        assert_eq!(
+            frame_grip(&quad, stalk, far, false, desk),
+            FrameGrip::Inside
+        );
+    }
+
+    #[test]
+    fn the_cursor_over_a_handle_says_which_way_it_resizes() {
+        use egui::CursorIcon;
+        let quad = [
+            pos2(0.0, 0.0),
+            pos2(100.0, 0.0),
+            pos2(100.0, 50.0),
+            pos2(0.0, 50.0),
+        ];
+        let cursor = |grip| frame_cursor(&quad, grip);
+        assert_eq!(cursor(FrameGrip::Corner(0)), CursorIcon::ResizeNwSe);
+        assert_eq!(cursor(FrameGrip::Corner(2)), CursorIcon::ResizeNwSe);
+        assert_eq!(cursor(FrameGrip::Corner(1)), CursorIcon::ResizeNeSw);
+        assert_eq!(cursor(FrameGrip::Corner(3)), CursorIcon::ResizeNeSw);
+        assert_eq!(cursor(FrameGrip::Edge(0)), CursorIcon::ResizeVertical);
+        assert_eq!(cursor(FrameGrip::Edge(1)), CursorIcon::ResizeHorizontal);
+        assert_eq!(cursor(FrameGrip::Turn), CursorIcon::Grab);
+        assert_eq!(cursor(FrameGrip::Inside), CursorIcon::Move);
+        assert_eq!(
+            handle_cursor(&quad, Handle::Rotate),
+            CursorIcon::Grab,
+            "outside the box turns it"
+        );
+        // A box turned a quarter: its top right corner now lies at the
+        // lower right of the screen, and resizes along that diagonal.
+        let turned = [
+            pos2(100.0, 0.0),
+            pos2(100.0, 100.0),
+            pos2(0.0, 100.0),
+            pos2(0.0, 0.0),
+        ];
+        assert_eq!(
+            frame_cursor(&turned, FrameGrip::Corner(1)),
+            CursorIcon::ResizeNwSe
+        );
+        assert_eq!(
+            frame_cursor(&turned, FrameGrip::Edge(0)),
+            CursorIcon::ResizeHorizontal
+        );
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! The tool and brush keys: Clip Studio Paint's letters for each tool,
-//! the sub tool steps, the colors and the brush size.
+//! the sub tool steps, the colors, the brush size and the opacity.
 //!
 //! None of them changes the document, so none has an undo pair. Each is
 //! one entry with its own run: a key that two or more tools share picks
@@ -10,7 +10,7 @@
 use sue_wm::{AppletContext, Call, Command, Flags};
 
 use crate::color;
-use crate::studio::SuePaint;
+use crate::studio::{Readout, ReadoutOf, SuePaint};
 use crate::tools::Tool;
 
 impl SuePaint {
@@ -42,7 +42,24 @@ impl SuePaint {
             (tip.size / 1.2).min(tip.size - 1.0)
         }
         .clamp(0.5, 2000.0);
+        self.readout = Some(Readout::of(ReadoutOf::Size));
     }
+
+    /// Changes the opacity of the current sub tool by five percent, within
+    /// 1 to 100 percent, as Clip Studio Paint's Reduce and Increase
+    /// opacity do.
+    fn step_opacity(&mut self, more: bool) {
+        let tip = &mut self.toolbox.current_mut().tip;
+        tip.opacity = stepped_opacity(tip.opacity, more);
+        self.readout = Some(Readout::of(ReadoutOf::Opacity));
+    }
+}
+
+/// An opacity (0 to 1) five percent up (`more`) or down, in whole
+/// percents within 1 and 100.
+fn stepped_opacity(opacity: f32, more: bool) -> f32 {
+    let percent = (opacity * 100.0).round() + if more { 5.0 } else { -5.0 };
+    percent.clamp(1.0, 100.0) / 100.0
 }
 
 /// A command of this group: Auto Actions may record it, and it works
@@ -271,6 +288,19 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     })
     .keys("]")
     .icon("plus"),
+    // Clip Studio Paint gives these Ctrl+[ and Ctrl+]; in Sue those keys
+    // move the layer down and up, so they come without a key, for the
+    // command palette and Shortcuts.
+    c("tool.opacity_down", "reduce-opacity", |paint, _, _| {
+        paint.step_opacity(false);
+    })
+    .with(Flags::PALETTE)
+    .icon("minus"),
+    c("tool.opacity_up", "increase-opacity", |paint, _, _| {
+        paint.step_opacity(true);
+    })
+    .with(Flags::PALETTE)
+    .icon("plus"),
 ];
 
 #[cfg(test)]
@@ -333,10 +363,11 @@ mod tests {
             let name = entry.name;
             assert_eq!(entry.group, "tool", "{name}");
             assert!(sue_lang::has("paint", entry.label), "{name}: no label");
-            // Only the tools that share a letter go without a key.
+            // Only the tools that share a letter go without a key, and
+            // the opacity steps, whose Clip Studio keys move layers here.
             assert_eq!(
                 entry.chords.is_empty(),
-                name.starts_with("tool.pick."),
+                name.starts_with("tool.pick.") || name.starts_with("tool.opacity_"),
                 "{name}: a default key"
             );
             assert_eq!(
@@ -475,6 +506,28 @@ mod tests {
             assert!(paint.tool_key("color.transparent", cx));
             assert!(!paint.transparent);
         });
+    }
+
+    #[test]
+    fn the_opacity_steps_by_five_percent_within_1_and_100() {
+        with_studio(|paint, cx| {
+            paint.toolbox.current_mut().tip.opacity = 1.0;
+            assert!(paint.tool_key("tool.opacity_down", cx));
+            assert!(paint.tool_key("tool.opacity_down", cx));
+            assert!((paint.toolbox.current().tip.opacity - 0.9).abs() < 1e-4);
+            assert!(paint.tool_key("tool.opacity_up", cx));
+            assert!((paint.toolbox.current().tip.opacity - 0.95).abs() < 1e-4);
+            // It shows beside the pointer.
+            assert_eq!(
+                paint.readout.map(|readout| readout.of),
+                Some(ReadoutOf::Opacity)
+            );
+        });
+        assert!((stepped_opacity(1.0, true) - 1.0).abs() < 1e-6);
+        assert!((stepped_opacity(0.03, false) - 0.01).abs() < 1e-6);
+        assert!((stepped_opacity(0.01, true) - 0.06).abs() < 1e-6);
+        // An opacity between whole percents lands on one.
+        assert!((stepped_opacity(0.874, false) - 0.82).abs() < 1e-6);
     }
 
     #[test]

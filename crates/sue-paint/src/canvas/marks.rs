@@ -12,9 +12,14 @@ use egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use sue_wm::Theme;
 use sue_wm::ui::Space;
 
-/// How far from a mark, in points, a press still grabs it: a little more
-/// than the mark, so a pen that lands beside it still takes it.
-pub(crate) const GRAB_REACH: f32 = 10.0;
+/// How far from a mark, in points, a press still grabs it at `density`:
+/// half the least target side (12 with a mouse or pen, 22 on a touch
+/// screen), so a pen or a finger that lands beside the mark still takes
+/// it.
+#[must_use]
+pub(crate) fn grab_reach(density: sue_wm::ui::Density) -> f32 {
+    density.min_hit() / 2.0
+}
 
 /// How long, in points, the stalk of a frame's turning handle is.
 pub(crate) const STALK: f32 = 28.0;
@@ -182,25 +187,39 @@ pub(crate) fn dashed(painter: &Painter, a: Pos2, b: Pos2, theme: &Theme) {
     ));
 }
 
-/// A square handle at `at`, lit while `held`.
+/// A square handle at `at`, lit while `held` (dragged, or under the
+/// pointer): larger, in the focus color and with a heavier edge, so it
+/// shows in a monochrome theme too, where the focus color is close to
+/// the text color.
 pub(crate) fn handle(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
-    let square = Rect::from_center_size(at, Vec2::splat(theme.space(Space::P8)));
+    let side = if held {
+        theme.space(Space::P12)
+    } else {
+        theme.space(Space::P8)
+    };
+    let square = Rect::from_center_size(at, Vec2::splat(side));
     let fill = if held { theme.focus() } else { theme.text };
     painter.rect_filled(square, theme.radius(sue_wm::ui::Radius::Xs), fill);
     painter.rect_stroke(
         square,
         theme.radius(sue_wm::ui::Radius::Xs),
-        Stroke::new(thin(theme), theme.panel),
+        Stroke::new(edge(held, theme), theme.panel),
         egui::StrokeKind::Outside,
     );
 }
 
-/// A round handle at `at` (a pin, a lattice point), lit while `held`.
+/// The width of a handle's dark edge: heavier while it is lit.
+fn edge(held: bool, theme: &Theme) -> f32 {
+    if held { thick(theme) } else { thin(theme) }
+}
+
+/// A round handle at `at` (a pin, a lattice point), lit while `held`:
+/// larger, in the focus color and with a heavier edge, as [`handle`].
 pub(crate) fn dot(painter: &Painter, at: Pos2, held: bool, theme: &Theme) {
-    let radius = theme.space(Space::P4) + theme.space(Space::P2);
+    let radius = theme.space(Space::P4) + theme.space(Space::P2) * if held { 2.0 } else { 1.0 };
     let fill = if held { theme.focus() } else { theme.text };
     painter.circle_filled(at, radius, fill);
-    painter.circle_stroke(at, radius, Stroke::new(thin(theme), theme.panel));
+    painter.circle_stroke(at, radius, Stroke::new(edge(held, theme), theme.panel));
 }
 
 /// The rotation centre at `at`: a ring with a cross, lit while `held`.

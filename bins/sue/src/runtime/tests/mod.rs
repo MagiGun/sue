@@ -35,6 +35,7 @@ mod paint_brush;
 mod paint_brush_engine;
 mod paint_brush_long;
 mod paint_canvas_chrome;
+mod paint_canvas_feedback;
 mod paint_canvas_keys;
 mod paint_cels;
 mod paint_cmd_anim;

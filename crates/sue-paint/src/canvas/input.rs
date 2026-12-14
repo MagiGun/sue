@@ -54,7 +54,44 @@ pub(super) fn angle(v: egui::Vec2) -> f32 {
     v.y.atan2(v.x).to_degrees()
 }
 
+/// Whether `gesture` drags a handle of a box, a frame or a pin, whose
+/// cursor stays the one it had under the pointer.
+fn drags_a_handle(gesture: &Gesture) -> bool {
+    matches!(
+        gesture,
+        Gesture::Transform { .. }
+            | Gesture::Camera { .. }
+            | Gesture::Keyed { .. }
+            | Gesture::LightTable { .. }
+            | Gesture::Pin { .. }
+    )
+}
+
 impl SuePaint {
+    /// Follows the handle under the pointer (`hovered`, `hover_cursor`)
+    /// while nothing is dragged and no key is held; keeps it while that
+    /// handle is dragged, and drops it for any other gesture. Nothing is
+    /// read during a stroke.
+    fn follow_hover(&mut self, keys: Keys, viewport: Rect, size: [u32; 2], cx: &AppletContext<'_>) {
+        match &self.gesture {
+            None => {}
+            Some(gesture) if drags_a_handle(gesture) => return,
+            Some(_) => {
+                self.hovered = None;
+                self.hover_cursor = None;
+                return;
+            }
+        }
+        let found = self
+            .pointer
+            .filter(|pos| keys == Keys::NONE && viewport.contains(*pos))
+            .and_then(|pos| self.hover_handle(pos, viewport, size, &cx.world.arena));
+        (self.hovered, self.hover_cursor) = match found {
+            Some((hovered, cursor)) => (hovered, Some(cursor)),
+            None => (None, None),
+        };
+    }
+
     /// Keeps track of the fingers on the canvas. A second finger takes back
     /// the stroke the first one began (the fingers move the view instead);
     /// a quick tap of two fingers undoes, of three redoes, as in Clip
@@ -197,6 +234,23 @@ impl SuePaint {
             &mut self.toolbox,
         ) {
             ctx.request_repaint();
+        }
+        // How far a handle reaches for a press: wider for a finger.
+        self.grab_reach = super::marks::grab_reach(super::density(ui));
+        // A readout asked for since the last frame starts its time now.
+        if let Some(readout) = self.readout.as_mut()
+            && readout.since.is_nan()
+        {
+            readout.since = time;
+        }
+        // Esc while picking colors puts back the color from before the
+        // press; the button's release then does nothing more.
+        if let Some(Gesture::Pick { before, clear, .. }) = self.gesture
+            && ctx.input(|input| input.key_pressed(Key::Escape))
+        {
+            self.set_drawing_color(before);
+            self.transparent = clear;
+            self.gesture = None;
         }
         // Studio Mode's modifier keys count as held.
         let held = held | self.touch.modifiers();
@@ -377,11 +431,25 @@ impl SuePaint {
                     self.wheel(keys, amount, across, pointer, viewport, size, cx);
                 }
             }
+            // The handle under the pointer, lit, with the cursor of what
+            // a drag there does; kept while that handle is dragged.
+            self.follow_hover(keys, viewport, size, cx);
             // The cursor of the tool a press would go to: the one a held
             // key borrows.
             let tool = self.tool_under_keys(keys, cx);
             let icon = match (tool, &self.gesture) {
                 (_, Some(Gesture::Pan { .. })) => egui::CursorIcon::Grabbing,
+                // Sizing the brush: the outline stays where the drag
+                // began, the pointer says the drag goes sideways.
+                (_, Some(Gesture::BrushSize { .. })) => egui::CursorIcon::ResizeHorizontal,
+                // Picking: the crosshair in the loupe's middle.
+                (_, Some(Gesture::Pick { .. })) => egui::CursorIcon::Crosshair,
+                (_, gesture)
+                    if self.hover_cursor.is_some()
+                        && gesture.as_ref().is_none_or(drags_a_handle) =>
+                {
+                    self.hover_cursor.unwrap_or_default()
+                }
                 (Tool::Hand, _) => egui::CursorIcon::Grab,
                 (Tool::Zoom, _) => egui::CursorIcon::ZoomIn,
                 (Tool::MoveLayer, _) => egui::CursorIcon::Move,
@@ -389,6 +457,9 @@ impl SuePaint {
                 _ => egui::CursorIcon::Crosshair,
             };
             ctx.set_cursor_icon(icon);
+        } else if self.gesture.is_none() {
+            self.hovered = None;
+            self.hover_cursor = None;
         }
         if let Some(doc) = self.docs.get(self.active) {
             self.on_screen = on_screen(&doc.view, viewport, size, ctx.pixels_per_point());
