@@ -440,15 +440,19 @@ fn number(
     theme: &Theme,
 ) -> bool {
     let mut wide = f64::from(*value);
-    let response = ui::slider(
-        ("sue-paint-filter", salt),
-        &mut wide,
-        f64::from(*range.start())..=f64::from(*range.end()),
-    )
-    .label(label)
-    .label_width(label_room(theme))
-    .decimals(decimals)
-    .show(ui, theme);
+    let range = f64::from(*range.start())..=f64::from(*range.end());
+    // A direction a whole turn wide (Motion Blur's, the speed lines')
+    // shows a small dial before the track.
+    let angle = ui::whole_turn(&range);
+    let mut slider = ui::slider(("sue-paint-filter", salt), &mut wide, range);
+    if angle {
+        slider = slider.angle(ui::Zero::Right);
+    }
+    let response = slider
+        .label(label)
+        .label_width(label_room(theme))
+        .decimals(decimals)
+        .show(ui, theme);
     let changed = response.changed();
     ui::tooltip(response, &Tip::new(label), theme);
     if changed {

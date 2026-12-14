@@ -309,6 +309,41 @@ fn a_slider_tells_assistive_technology_its_name_and_value() {
     assert_eq!(info.value, Some(30.0));
 }
 
+#[test]
+fn an_angle_slider_turns_with_its_dial_and_keeps_its_track() {
+    let mut harness = Harness::new();
+    let mut value = 0.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        slider("tip", value, -180.0..=180.0)
+            .angle(super::super::Zero::Right)
+            .field(false)
+            .show_at(ui, place(), theme)
+    };
+    // The dial stands at the start, as tall as the row leaves room for.
+    let side = place().height() - 4.0;
+    let center = pos2(place().left() + side / 2.0, place().center().y);
+    // Pressed on it, a drag round below it, out where an angle reads.
+    let reach = side * 3.0;
+    let response = harness.drag(
+        center + vec2(side * 0.4, 0.0),
+        center + vec2(0.0, reach),
+        Modifiers::NONE,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
+    assert!((value - 90.0).abs() < 1.0, "a quarter turn: {value}");
+    assert!(response.drag_stopped(), "the drag of the dial ends as one");
+    // The track is past the dial and still sets the value where pressed.
+    let track = rail_in(
+        Rect::from_min_max(
+            pos2(place().left() + side + 8.0, place().top()),
+            place().max,
+        ),
+        Density::Regular,
+    );
+    harness.click(along(track, 0.5), |ui, theme| draw(ui, theme, &mut value));
+    assert!(value.abs() < 2.0, "{value}");
+}
+
 // ----- The tall slider -----------------------------------------------------------
 
 #[test]

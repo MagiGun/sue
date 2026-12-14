@@ -519,6 +519,20 @@ Once a canvas is open:
 - **The canvas in the middle:** tabs for every open picture. The mouse wheel
   zooms, Space and drag (or the middle button) scrolls, and the Hand tool's
   Rotate turns the view. Tilting the view never changes your picture.
+- **The navigator** shows the whole picture with the part on screen
+  framed, and under it two dials. Drag the zoom dial up or right to zoom
+  in (it never needs a circle); click its middle to fit the picture to
+  the window, or, when it fits, to see it at 100%. Drag around the
+  rotation dial to turn the canvas by just as much, from wherever you
+  press, and click its middle to stand it upright again. Shift drags
+  finely, Ctrl snaps (to 15 degrees, or to 25, 50, 100, 200% and so on),
+  and the mouse wheel steps a dial once the pointer rests on it. Zoom
+  out and in sit at the ends of the zoom dial's arc, the turns and the
+  flips around the rotation dial, and each number under a dial can be
+  typed in. The strip under the canvas has the same two dials, small,
+  beside its numbers and buttons. While you turn the canvas with the
+  Rotate tool, a compass in its middle shows the angle, and the turn
+  settles on upright when it comes near.
 - **On the right:** the navigator, then your **layers**: show or hide them,
   change their opacity and blend mode, clip one to the layer below, lock it,
   or lock its transparent pixels so you only paint over what is already there.

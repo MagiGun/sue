@@ -209,6 +209,7 @@ impl SuePaint {
             let a = grid.slider(&mut inner, theme, &tr!("zoom"), a);
             sue_wm::ui::tooltip(a, &Tip::new(&zoom_name), theme);
             let b = sue_wm::ui::slider("sue-paint-sub-view-turn", &mut degrees, -180.0..=180.0)
+                .angle(sue_wm::ui::Zero::Up)
                 .decimals(0)
                 .suffix("\u{b0}");
             let b = grid.slider(&mut inner, theme, &tr!("rotation"), b);

@@ -1,9 +1,11 @@
 //! The Navigator palette: the whole picture small, the part the canvas
 //! shows framed on it (drag or click to move the view), and under it two
-//! rows, zoom and rotation, each a number, a wedge to drag and the View
-//! commands' buttons.
+//! dials: a knob for the zoom (Fit or 100% in its middle) and an angle
+//! dial for the rotation (Reset Rotation in its middle), each with its
+//! number under it and the View commands that belong to it at its
+//! corners.
 
-use egui::{Id, Pos2, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Space, Tip};
 use sue_wm::{AppletContext, Theme};
@@ -12,25 +14,133 @@ use crate::dock::Palette;
 use crate::panels::child;
 use crate::studio::{SuePaint, texture_key};
 
-/// The label column of the zoom and rotation rows.
-const LABEL_WIDTH: f32 = 64.0;
-
-/// The zoom row's buttons: View commands, as the View menu has them.
-pub(crate) const ZOOM_COMMANDS: [(&str, Icon); 4] = [
-    ("view.zoom_out", Icon::ZoomOut),
-    ("view.zoom_in", Icon::ZoomIn),
-    ("view.actual", Icon::ZoomActual),
-    ("view.fit", Icon::ZoomFit),
+/// The zoom knob's corner buttons: upper left, upper right, lower left,
+/// lower right. Less and more stand at the ends of its arc.
+const ZOOM_BUTTONS: [Option<(&str, Icon)>; 4] = [
+    None,
+    None,
+    Some(("view.zoom_out", Icon::ZoomOut)),
+    Some(("view.zoom_in", Icon::ZoomIn)),
 ];
 
-/// The rotation row's buttons.
-pub(crate) const TURN_COMMANDS: [(&str, Icon); 5] = [
-    ("view.rotate_left", Icon::RotateLeft),
-    ("view.rotate_right", Icon::RotateRight),
-    ("view.rotate_reset", Icon::Reset),
-    ("view.flip_h", Icon::FlipHorizontal),
-    ("view.flip_v", Icon::FlipVertical),
+/// The angle dial's corner buttons: the flips above, the turns below.
+const TURN_BUTTONS: [Option<(&str, Icon)>; 4] = [
+    Some(("view.flip_h", Icon::FlipHorizontal)),
+    Some(("view.flip_v", Icon::FlipVertical)),
+    Some(("view.rotate_left", Icon::RotateLeft)),
+    Some(("view.rotate_right", Icon::RotateRight)),
 ];
+
+/// The zooms Ctrl snaps the knob to, in percent.
+pub(crate) const ZOOM_STOPS: [f64; 9] =
+    [12.5, 25.0, 50.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0];
+
+/// Where one dial's parts lie.
+#[derive(Clone, Copy, Debug)]
+struct DialGroup {
+    /// The dial.
+    dial: Rect,
+    /// Its number, under it.
+    field: Rect,
+    /// Its buttons: upper left, upper right, lower left, lower right.
+    corners: [Rect; 4],
+}
+
+/// How the two dials share the width under the picture.
+#[derive(Clone, Copy, Debug)]
+struct DialLayout {
+    body: Rect,
+    side: f32,
+    button: f32,
+    gap: f32,
+    field: Vec2,
+    stacked: bool,
+}
+
+impl DialLayout {
+    fn new(density: Density, body: Rect, theme: &Theme) -> Self {
+        let button = density.icon_button();
+        let gap = density.gap();
+        let full = sue_wm::ui::dial_side(density);
+        let between = theme.space(Space::P12);
+        let width = |side: f32| 2.0 * (button + gap) + side;
+        let stacked = 2.0 * width(full) + between > body.width();
+        // Too narrow even for one: the dial shrinks, the buttons do not.
+        let side = full
+            .min(body.width() - 2.0 * (button + gap))
+            .max(density.row());
+        let field = vec2(density.number_box().min(width(side)), density.row());
+        Self {
+            body,
+            side,
+            button,
+            gap,
+            field,
+            stacked,
+        }
+    }
+
+    /// The width of one dial with its buttons.
+    fn width(&self) -> f32 {
+        2.0 * (self.button + self.gap) + self.side
+    }
+
+    /// The height of one dial with its number.
+    fn group_height(&self) -> f32 {
+        self.side.max(2.0 * self.button + self.gap) + self.gap + self.field.y
+    }
+
+    /// The height both take.
+    fn height(&self) -> f32 {
+        if self.stacked {
+            2.0 * self.group_height() + self.gap * 2.0
+        } else {
+            self.group_height()
+        }
+    }
+
+    /// Where the zoom's and the rotation's parts lie, from `top` down:
+    /// each in the middle of its half, or of the width when stacked.
+    fn groups(&self, top: f32) -> [DialGroup; 2] {
+        let half = self.body.width() / 2.0;
+        let place = |index: usize| {
+            let (center, top) = if self.stacked {
+                (
+                    self.body.center().x,
+                    top + index as f32 * (self.group_height() + self.gap * 2.0),
+                )
+            } else {
+                (self.body.left() + half * (index as f32 + 0.5), top)
+            };
+            let left = (center - self.width() / 2.0).round();
+            let tall = self.side.max(2.0 * self.button + self.gap);
+            let dial = Rect::from_min_size(
+                pos2(
+                    left + self.button + self.gap,
+                    top + (tall - self.side) / 2.0,
+                ),
+                Vec2::splat(self.side),
+            );
+            let square = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), Vec2::splat(self.button));
+            let right = left + self.width() - self.button;
+            let low = top + tall - self.button;
+            DialGroup {
+                dial,
+                field: Rect::from_center_size(
+                    pos2(dial.center().x, top + tall + self.gap + self.field.y / 2.0),
+                    self.field,
+                ),
+                corners: [
+                    square(left, top),
+                    square(right, top),
+                    square(left, low),
+                    square(right, low),
+                ],
+            }
+        };
+        [place(0), place(1)]
+    }
+}
 
 /// The commands of the Navigator's palette menu.
 pub(crate) const MENU_COMMANDS: [&str; 4] = [
@@ -69,21 +179,10 @@ impl SuePaint {
             self.sub_view(ui, body, cx, theme);
             return;
         }
-        let density = Density::of(ui);
-        let row = density.row();
-        let side = density.icon_button();
-        let gap = density.gap();
-        // Under the picture: the zoom and rotation rows on the property
-        // grid, then the View commands' buttons, left aligned, on as many
-        // lines as the width takes.
-        let buttons: Vec<(&str, Icon)> = ZOOM_COMMANDS
-            .iter()
-            .chain(TURN_COMMANDS.iter())
-            .copied()
-            .collect();
-        let per_line = ((body.width() + gap) / (side + gap)).floor().max(1.0) as usize;
-        let lines = buttons.len().div_ceil(per_line) as f32;
-        let controls = theme.space(Space::P8) + 2.0 * (row + gap) + lines * (side + gap) - gap;
+        // Under the picture: the zoom and rotation dials with their
+        // numbers and buttons, side by side or one above the other.
+        let layout = DialLayout::new(Density::of(ui), body, theme);
+        let controls = theme.space(Space::P8) + layout.height();
         let thumb_area = sue_wm::ui::snap_rect(Rect::from_min_max(
             body.min,
             pos2(body.right(), body.bottom() - controls),
@@ -178,75 +277,99 @@ impl SuePaint {
                 }
             }
         }
-        // Zoom and rotation: each a value and a wedge on a row of its own;
-        // the View commands' buttons under them.
+        // Zoom and rotation: a dial each, its number under it and its
+        // buttons at its sides.
         let zoom = self.doc().map_or(1.0, |doc| doc.view.zoom);
         let rotation = self.doc().map_or(0.0, |doc| doc.view.rotation);
         let has_doc = self.doc().is_some();
+        let fitted = self.docs.get(self.active).is_some_and(|doc| {
+            let size = doc.compositor.display().1;
+            (doc.view.zoom - crate::view::View::fit_zoom(viewport, size)).abs() < 1e-3
+        });
         let top = thumb_area.bottom() + theme.space(Space::P8);
-        let grid = sue_wm::ui::property_grid().label_width(LABEL_WIDTH);
+        let holder = child(
+            ui,
+            Rect::from_min_max(pos2(body.left(), top), body.max),
+            "nav-dials",
+        );
         let mut inner = child(
             ui,
             Rect::from_min_max(pos2(body.left(), top), body.max),
             "nav-rows",
         );
-        inner.spacing_mut().item_spacing.y = gap;
+        let [zoom_group, turn_group] = layout.groups(top);
+        // Zoom: the knob, Fit or 100% in its middle (whichever the view
+        // is not at, as clicking a photo in a viewer does).
         let name = tr!("zoom");
-        let line = grid.row(&mut inner, theme, &name);
+        let (middle, middle_icon) = if fitted {
+            ("view.actual", Icon::ZoomActual)
+        } else {
+            ("view.fit", Icon::ZoomFit)
+        };
+        let middle_look = self.command_look(middle, middle_icon, cx);
         let mut percent = f64::from(zoom * 100.0);
-        let a = sue_wm::ui::number_field("sue-paint-nav-zoom", &mut percent)
+        let dial = sue_wm::ui::knob("sue-paint-nav-zoom-dial", &mut percent, 1.0..=6400.0)
+            .id(Id::unique("sue-paint-nav-zoom-dial"))
+            .logarithmic()
+            .stops(&ZOOM_STOPS)
+            .decimals(1)
+            .label(&name)
+            .middle(&middle_look.name, &middle_look.keys, middle_look.icon)
+            .enabled(has_doc)
+            .show_at(&mut inner, zoom_group.dial, theme);
+        if dial.response.changed() {
+            zoomed = Some(percent as f32 / 100.0);
+        }
+        let mut run = dial.middle.then_some(middle);
+        let mut typed = f64::from(zoom * 100.0);
+        let field = sue_wm::ui::number_field("sue-paint-nav-zoom", &mut typed)
             .range(1.0..=6400.0)
             .decimals(1)
             .suffix("%")
             .label(&name)
             .enabled(has_doc)
-            .show_at(&mut inner, line.value, theme);
-        let a = sue_wm::ui::tooltip(a, &Tip::new(&name), theme);
-        let mut wedged = percent;
-        let b = sue_wm::ui::wedge("sue-paint-nav-zoom-wedge", &mut wedged, 1.0..=6400.0)
-            .logarithmic()
-            .decimals(1)
-            .label(&name)
-            .enabled(has_doc)
-            .show_at(&mut inner, line.control, theme);
-        let b = sue_wm::ui::tooltip(b, &Tip::new(&name), theme).changed();
-        if a.changed() {
-            zoomed = Some(percent as f32 / 100.0);
-        } else if b {
-            zoomed = Some(wedged as f32 / 100.0);
+            .show_at(&mut inner, zoom_group.field, theme);
+        if sue_wm::ui::tooltip(field, &Tip::new(&name), theme).changed() {
+            zoomed = Some(typed as f32 / 100.0);
         }
+        // Rotation: the angle dial, Reset Rotation in its middle.
         let name = tr!("rotation");
-        let line = grid.row(&mut inner, theme, &name);
+        let reset = self.command_look("view.rotate_reset", Icon::Reset, cx);
         let mut degrees = f64::from(rotation);
-        let a = sue_wm::ui::number_field("sue-paint-nav-turn", &mut degrees)
+        let dial = sue_wm::ui::angle_dial("sue-paint-nav-turn-dial", &mut degrees)
+            .id(Id::unique("sue-paint-nav-turn-dial"))
+            .label(&name)
+            .middle(&reset.name, &reset.keys, reset.icon)
+            .enabled(has_doc)
+            .show_at(&mut inner, turn_group.dial, theme);
+        if dial.response.changed() {
+            turned = Some(degrees as f32);
+        }
+        if dial.middle {
+            run = Some("view.rotate_reset");
+        }
+        let mut typed = f64::from(rotation);
+        let field = sue_wm::ui::number_field("sue-paint-nav-turn", &mut typed)
             .range(-180.0..=180.0)
             .decimals(1)
             .suffix("\u{b0}")
             .label(&name)
             .enabled(has_doc)
-            .show_at(&mut inner, line.value, theme);
-        let a = sue_wm::ui::tooltip(a, &Tip::new(&name), theme);
-        let mut wedged = degrees;
-        let b = sue_wm::ui::wedge("sue-paint-nav-turn-wedge", &mut wedged, -180.0..=180.0)
-            .decimals(1)
-            .label(&name)
-            .enabled(has_doc)
-            .show_at(&mut inner, line.control, theme);
-        let b = sue_wm::ui::tooltip(b, &Tip::new(&name), theme).changed();
-        if a.changed() {
-            turned = Some(degrees as f32);
-        } else if b {
-            turned = Some(wedged as f32);
+            .show_at(&mut inner, turn_group.field, theme);
+        if sue_wm::ui::tooltip(field, &Tip::new(&name), theme).changed() {
+            turned = Some(typed as f32);
         }
-        let area = Rect::from_min_max(pos2(body.left(), top + 2.0 * (row + gap)), body.max);
-        let holder = child(ui, area, "nav-buttons");
-        for (index, (command, icon)) in buttons.iter().enumerate() {
-            let at = pos2(
-                area.left() + (index % per_line) as f32 * (side + gap),
-                area.top() + (index / per_line) as f32 * (side + gap),
-            );
-            let rect = Rect::from_min_size(at, vec2(side, side));
-            self.command_button(&holder, rect, command, *icon, cx, theme);
+        // Each dial's buttons at its four corners: less and more below,
+        // as the knob's arc ends there; the flips above the angle dial.
+        for (group, buttons) in [(zoom_group, ZOOM_BUTTONS), (turn_group, TURN_BUTTONS)] {
+            for (corner, slot) in group.corners.iter().zip(buttons) {
+                if let Some((command, icon)) = slot {
+                    self.command_button(&holder, *corner, command, icon, cx, theme);
+                }
+            }
+        }
+        if let Some(command) = run {
+            self.run(command, cx);
         }
         if let Some(doc) = self.docs.get_mut(self.active) {
             let size = doc.compositor.display().1;

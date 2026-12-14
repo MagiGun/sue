@@ -1469,7 +1469,7 @@ fn pressed_outside(ui: &Ui, anchor: Rect, list: Option<Rect>) -> bool {
 /// Whole steps the wheel turned over the control `id` this frame, down
 /// (toward the end of a list) counting up. A trackpad's points are added
 /// up between frames, `notch` points a step.
-fn wheel_steps(ui: &Ui, id: Id, notch: f32) -> i64 {
+pub(super) fn wheel_steps(ui: &Ui, id: Id, notch: f32) -> i64 {
     let turned: f32 = ui.input(|input| {
         input
             .events
@@ -1505,7 +1505,7 @@ fn wheel_steps(ui: &Ui, id: Id, notch: f32) -> i64 {
 /// seconds after it came, with the control standing still in between. A
 /// control that the page scrolls under the pointer moves, so the wait
 /// starts again and the page goes on scrolling.
-fn wheel_is_ours(ui: &Ui, id: Id, rect: Rect, hovered: bool) -> bool {
+pub(super) fn wheel_is_ours(ui: &Ui, id: Id, rect: Rect, hovered: bool) -> bool {
     let key = id.with("sue-hover-since");
     let now = ui.input(|input| input.time);
     if !hovered {

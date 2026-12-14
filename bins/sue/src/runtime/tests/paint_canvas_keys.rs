@@ -188,24 +188,29 @@ fn zoom(driver: &PaintDriver) -> f32 {
         .unwrap_or_else(|| panic!("a zoom in {title:?}"))
 }
 
-/// The view's turn, as the Navigator shows it: the number under its
-/// zoom (both in the value column of its rows, right of its tab).
+/// The view's turn, as the Navigator shows it: the number before the
+/// degree sign under its angle dial, right of its tab.
 fn rotation(texts: &[(String, egui::Rect)]) -> f32 {
     let navigator = texts
         .iter()
         .find(|(text, _)| text == "Navigator")
         .map(|(_, rect)| *rect)
         .expect("the Navigator shows");
-    let mut numbers: Vec<(f32, egui::Rect)> = texts
+    let degree = texts
         .iter()
-        .filter(|(_, rect)| rect.top() > navigator.bottom() && rect.left() > navigator.left())
-        .filter_map(|(text, rect)| Some((text.trim().parse::<f32>().ok()?, *rect)))
-        .collect();
-    numbers.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
-    numbers
-        .get(1)
-        .map(|(value, _)| *value)
-        .unwrap_or_else(|| panic!("the Navigator's numbers: {numbers:?}"))
+        .filter(|(text, rect)| {
+            text == "\u{b0}" && rect.top() > navigator.bottom() && rect.left() > navigator.left()
+        })
+        .map(|(_, rect)| *rect)
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap_or_else(|| panic!("the Navigator's degree sign: {texts:?}"));
+    texts
+        .iter()
+        .filter(|(_, rect)| (rect.center().y - degree.center().y).abs() < 2.0)
+        .filter(|(_, rect)| rect.right() <= degree.left() + 1.0)
+        .max_by(|a, b| a.1.right().total_cmp(&b.1.right()))
+        .and_then(|(text, _)| text.trim().parse::<f32>().ok())
+        .unwrap_or_else(|| panic!("the Navigator's rotation: {texts:?}"))
 }
 
 /// Whether the Sub Tool palette lists `tool`'s first sub tool.

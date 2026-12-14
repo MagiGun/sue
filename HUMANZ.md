@@ -1805,7 +1805,22 @@ opacity sliders of a tool's settings. Every slider follows the pointer
 from where it went down, takes the arrows, Page Up and Down, Home and
 End while it holds focus, and can map its values by their logarithm.
 `input::sheet` and `slider::sheet` draw all of them in every state for
-review (snapshot scenes 28c to 28g).
+review (snapshot scenes 28c to 28g). `Slider::angle` puts a small angle
+dial before the track; a palette's slider rows give one to every value
+a whole turn wide (`whole_turn`), such as a brush tip's angle; that
+dial leaves the wheel to the page (`Dial::wheel(false)`), as sliders do.
+
+**Dials** (`sue_wm::ui::dial`): `angle_dial` is an endless ring with a
+needle, turned by the angle the pointer travels around its middle
+(relative, so a press never jumps it); `knob` is a 270 degree arc,
+optionally logarithmic, turned by dragging up or right, never in a
+circle. Both take Shift (a tenth), Ctrl (15 degree steps, or the knob's
+stops), the wheel after the pointer has rested on them, the arrows,
+Page Up and Down, Home and End, and a dial 32 points across or more can
+carry a button in its middle, a Tab stop of its own; `DialResponse`
+says whether it was pressed. `paint_compass` draws the face alone, for
+a turn something else makes. `dial::sheet` draws them in every state
+(scenes 28s and 28t).
 
 **Export settings and the batch list** (`sue_wm::export`,
 `sue_wm::job_list`). Every export of a picture or a sound goes through
@@ -2045,8 +2060,8 @@ out the way painting apps usually are. It fills the window with:
 | Size | Vertical brush size and opacity sliders |
 | Color Wheel, Color Slider | A hue ring around a saturation and value square; RGB and HSV sliders and hex |
 | Color Set, Color History | Color sets (Default, Grays, Skin Tones, Pastels, and the user's) in a drop-down, kept in the data folder (`color_sets.txt`), with a settings menu (new, duplicate, delete, swatch size, restore), GIMP palette and hex import, GIMP palette export, and add, replace and delete; the colors painted with, newest first |
-| Canvas | Tabs of open pictures; the view zooms (1% to 6400%), scrolls, turns and mirrors; a status strip with zoom, rotation, flip, size, resolution and the pointer's pixel |
-| Navigator, Sub View | The whole picture with the visible area outlined (drag to scroll), zoom and rotation sliders, turns, flips; reference pictures (import through the system's open dialog, previous, next, list, eyedropper, zoom, turn, fit, delete) |
+| Canvas | Tabs of open pictures; the view zooms (1% to 6400%), scrolls, turns and mirrors; a status strip with zoom and rotation (each a number, a small dial and its buttons), flip, size, resolution and the pointer's pixel; a compass while the Rotate tool turns the view |
+| Navigator, Sub View | The whole picture with the visible area outlined (drag to scroll), a zoom knob (Fit or 100% in its middle, zoom out and in at its arc's ends) and a rotation dial (Reset Rotation in its middle, turns and flips around it), each with its number; reference pictures (import through the system's open dialog, previous, next, list, eyedropper, zoom, turn, fit, delete) |
 | Layer, Layer Property, History | Blend mode (26), opacity, clip, draft, lock, lock transparent pixels; new, duplicate, merge down, move, delete; the stack with visibility, thumbnails, rename by double-click; the current layer's settings; the undo list |
 | Timeline, Animation Cels | The timeline picker, new timeline, animation folder and cel, specify and delete cels, keyframes, onion skin, light table and playback, grayed out until animation arrives; the timeline's top edge resizes it |
 

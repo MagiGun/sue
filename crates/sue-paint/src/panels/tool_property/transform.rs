@@ -4,7 +4,7 @@
 //! scale, the angle and the position as numbers; how the pixels are
 //! sampled).
 
-use egui::Ui;
+use egui::{Rect, Ui, pos2, vec2};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
 use sue_wm::ui::Space;
@@ -47,6 +47,41 @@ fn number_row(
         let field = field.on_hover_text(label);
         enabled && field.changed()
     })
+    .unwrap_or(false)
+}
+
+/// The rotation angle's row: a small angle dial (its zero up, turned by
+/// a drag around it) and the number field. Returns `true` when either
+/// changed it.
+fn angle_row(ui: &mut Ui, rows: &mut Rows<'_>, label: &str, value: &mut f64, suffix: &str) -> bool {
+    rows.row(
+        ui,
+        "transform-angle",
+        Category::Operation,
+        |ui, theme, enabled| {
+            let row = super::grid_row(ui, theme, label);
+            let side = (row.rect.height() - 4.0).max(12.0);
+            let place = Rect::from_center_size(
+                pos2(row.control.left() + side / 2.0, row.control.center().y),
+                vec2(side, side),
+            );
+            let dial = sue_wm::ui::angle_dial("sue-paint-transform-angle-dial", value)
+                .wheel(false)
+                .range(-360.0..=360.0)
+                .label(label)
+                .enabled(enabled)
+                .show_at(ui, place, theme);
+            let field =
+                sue_wm::ui::number_field(("sue-paint-transform-row", "transform-angle"), value)
+                    .range(-360.0..=360.0)
+                    .decimals(1)
+                    .suffix(suffix)
+                    .label(label)
+                    .show_at(ui, row.value, theme);
+            let field = field.on_hover_text(label);
+            enabled && (field.changed() || dial.response.changed())
+        },
+    )
     .unwrap_or(false)
 }
 
@@ -208,15 +243,12 @@ impl SuePaint {
                 &mut prefs.keep_aspect,
             );
             let mut degrees = f64::from(session.angle.to_degrees());
-            if number_row(
+            if angle_row(
                 ui,
                 &mut rows,
-                "transform-angle",
                 &tr!("tp-rotation-angle"),
                 &mut degrees,
-                -360.0..=360.0,
                 &tr!("deg"),
-                1,
             ) {
                 session.angle = (degrees as f32).to_radians();
             }

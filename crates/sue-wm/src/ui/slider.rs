@@ -128,7 +128,7 @@ impl Scale {
 }
 
 /// `value` rounded to `decimals` digits, without a negative zero.
-fn rounded(value: f64, decimals: usize) -> f64 {
+pub(super) fn rounded(value: f64, decimals: usize) -> f64 {
     let factor = 10_f64.powi(decimals.min(9) as i32);
     let value = (value * factor).round() / factor;
     if value == 0.0 { 0.0 } else { value }
@@ -137,7 +137,7 @@ fn rounded(value: f64, decimals: usize) -> f64 {
 /// What the keys asked of a slider that holds focus: steps (ten for a
 /// page) and an end (`Some(true)` for End). Its arrows are its own while
 /// it holds focus.
-fn keyed(ui: &Ui, id: Id, focused: bool) -> (i64, Option<bool>) {
+pub(super) fn keyed(ui: &Ui, id: Id, focused: bool) -> (i64, Option<bool>) {
     if !focused {
         return (0, None);
     }
@@ -395,6 +395,7 @@ pub struct Slider<'a> {
     enabled: bool,
     width: Option<f32>,
     gradient: &'a [Color32],
+    angle: Option<super::Zero>,
 }
 
 /// A slider that holds `value` inside `range`. `salt` names it among the
@@ -415,6 +416,7 @@ pub fn slider(salt: impl AsIdSalt, value: &mut f64, range: RangeInclusive<f64>) 
         enabled: true,
         width: None,
         gradient: &[],
+        angle: None,
     }
 }
 
@@ -495,6 +497,15 @@ impl<'a> Slider<'a> {
         self
     }
 
+    /// Puts a small [angle dial](super::angle_dial) before the track,
+    /// for an angle: it shows the way the value points (zero as `zero`
+    /// says) and turns it by a drag around it, while the track keeps the
+    /// straight drag and the field the typing.
+    pub fn angle(mut self, zero: super::Zero) -> Self {
+        self.angle = Some(zero);
+        self
+    }
+
     /// The width of the label at `density`, when it shows one.
     fn label_room(&self, theme: &Theme) -> f32 {
         if self.show_label {
@@ -542,6 +553,14 @@ impl<'a> Slider<'a> {
         if field_room > 0.0 {
             right -= field_room + gap;
         }
+        // An angle's dial, as tall as the row leaves room for, first.
+        let dial_rect = self.angle.map(|_| {
+            let side = (rect.height() - 4.0).clamp(12.0, density.row());
+            let dial =
+                Rect::from_center_size(pos2(left + side / 2.0, rect.center().y), Vec2::splat(side));
+            left += side + gap;
+            dial
+        });
         let room = Rect::from_min_max(pos2(left, rect.top()), pos2(right.max(left), rect.bottom()));
         let track = rail_in(room, density);
         let sense = if enabled {
@@ -578,6 +597,22 @@ impl<'a> Slider<'a> {
                 *self.value = typed;
             }
         }
+        let mut dial_response = None;
+        if let (Some(zero), Some(place)) = (self.angle, dial_rect) {
+            let mut turned = *self.value;
+            let dial = super::angle_dial((self.salt, "sue-dial"), &mut turned)
+                .wheel(false)
+                .zero(zero)
+                .range(scale.low..=scale.high)
+                .decimals(self.decimals)
+                .label(self.label)
+                .enabled(enabled)
+                .show_at(ui, place, theme);
+            if dial.response.changed() {
+                *self.value = turned;
+            }
+            dial_response = Some(dial.response);
+        }
         let look = Look::of(ui, &response, enabled, false);
         let look = Look {
             pressed: look.pressed || response.dragged(),
@@ -605,7 +640,11 @@ impl<'a> Slider<'a> {
         }
         let (label, value) = (self.label, *self.value);
         response.widget_info(|| WidgetInfo::slider(enabled, value, label));
-        response
+        // A drag of the dial ends as a drag of the track does.
+        match dial_response {
+            Some(dial) => response.union(dial),
+            None => response,
+        }
     }
 }
 

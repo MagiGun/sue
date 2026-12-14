@@ -51,6 +51,7 @@ mod paint_color;
 mod paint_comic;
 mod paint_command_bar;
 mod paint_dialogs;
+mod paint_dials;
 mod paint_edit;
 mod paint_export;
 mod paint_extras;

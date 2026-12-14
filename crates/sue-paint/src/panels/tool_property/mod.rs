@@ -456,6 +456,11 @@ impl<'h> Rows<'h> {
             if log {
                 slider = slider.logarithmic();
             }
+            // An angle (a whole turn wide, as a brush tip's) shows which
+            // way it points with a small dial before the track.
+            if sue_wm::ui::whole_turn(&(f64::from(*range.start())..=f64::from(*range.end()))) {
+                slider = slider.angle(sue_wm::ui::Zero::Right);
+            }
             let changed = grid
                 .slider(ui, theme, label, slider)
                 .on_hover_text(label)

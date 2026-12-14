@@ -142,7 +142,9 @@ pub(super) fn desktop(tour: &mut Tour<'_>) -> Result<(), String> {
         return Err("Install from Folder asked for no folder".to_owned());
     }
     tour.settle();
-    // The pack's card, with its own icons as its preview, chosen.
+    // The pack's card, with its own icons as its preview, chosen. The
+    // cards stand above the install buttons, so look from the top.
+    scroll(tour, -4000.0);
     scroll_to(tour, "Snapshot Shapes")?;
     click(tour, "Snapshot Shapes")?;
     tour.settle();

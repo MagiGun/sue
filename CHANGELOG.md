@@ -22,6 +22,16 @@ follow [Semantic Versioning](https://semver.org/).
   keeps the old one. Handles light up under the pointer, set a cursor
   that says what a drag does, and are easier to reach with a finger.
 
+- Zoom and rotation are dials: in the Navigator, a zoom knob (drag up
+  or right; click its middle to fit, or to see 100%) and a rotation
+  dial (drag around it; click its middle to stand the canvas upright),
+  with zoom out and in, the turns and the flips around them; in the
+  strip under the canvas, small ones beside the numbers. Shift drags
+  finely, Ctrl snaps, the wheel steps. Whole-turn angles in Tool
+  Property (Scale/Rotate's angle too), the Sub View, Motion Blur and
+  the animation camera get a small angle dial beside their number, and
+  the Rotate tool shows a compass with the angle while it turns the
+  canvas, settling on upright when near it.
 - The canvas is composited on the graphics card where a short
   measurement at start finds it clearly faster, laptops' integrated
   ones included (Settings, Display, Graphics card says which and why):
