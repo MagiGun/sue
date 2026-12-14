@@ -37,6 +37,7 @@ use egui::{
     Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
+use super::slider::Scale;
 use super::{Density, Elevation, Layer, Radius, Space, TextRole, contrast, focus};
 use crate::Theme;
 use crate::icons::{self, Icon};
@@ -103,6 +104,152 @@ pub(super) fn line(painter: &Painter, text: &str, font: FontId, width: f32) -> A
         job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
     }
     painter.layout_job(job)
+}
+
+/// How much slower a drag goes while Shift is held.
+pub(super) const SLOW: f64 = 0.1;
+
+/// How many points of dragging cross the whole range of a number field
+/// (and of a value bar narrower than this would be too coarse).
+pub(super) const DRAG_TRAVEL: f64 = 300.0;
+
+/// How many round values Ctrl snaps to across a range without a step.
+const SNAPS: f64 = 20.0;
+
+/// `true` while Ctrl (Command on a Mac) is held in `input`.
+pub(super) fn command_held_in(input: &egui::InputState) -> bool {
+    input.modifiers.ctrl || input.modifiers.command
+}
+
+/// `true` while Ctrl (Command on a Mac) is held.
+pub(super) fn command_held(ui: &Ui) -> bool {
+    ui.input(command_held_in)
+}
+
+/// The least round step of 1, 2 or 5 times a power of ten that is at
+/// least `wanted`.
+fn round_step(wanted: f64) -> f64 {
+    if !(wanted.is_finite() && wanted > 0.0) {
+        return 1.0;
+    }
+    let power = 10_f64.powf(wanted.log10().floor());
+    [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|factor| factor * power)
+        .find(|step| *step >= wanted * (1.0 - 1e-9))
+        .unwrap_or(10.0 * power)
+}
+
+/// `value` snapped as a drag with Ctrl held snaps it, inside `bounds`:
+/// to the nearest `step` where one is given, else to round values about
+/// a twentieth of the range apart (1, 2 or 5 times a power of ten). A
+/// logarithmic range snaps to round sizes instead (1, 1.5, 2, 3, 5 and 7
+/// times a power of ten). With `fine` (Shift held too) the snaps lie ten
+/// times closer. Never finer than the last digit kept.
+pub(super) fn snapped(
+    value: f64,
+    (low, high): (f64, f64),
+    log: bool,
+    step: Option<f64>,
+    decimals: usize,
+    fine: bool,
+) -> f64 {
+    let least = 10_f64.powi(-(decimals.min(9) as i32));
+    let snap = |value: f64, unit: f64| {
+        let unit = unit.max(least);
+        ((value / unit).round() * unit).clamp(low, high)
+    };
+    if let Some(step) = step.filter(|step| *step > 0.0) {
+        return snap(value, if fine { step / 10.0 } else { step });
+    }
+    if log && value > 0.0 && step.is_none() {
+        let power = 10_f64.powf(value.log10().floor());
+        let mantissa = value / power;
+        let rounded = if fine {
+            (mantissa * 10.0).round() / 10.0
+        } else {
+            [1.0, 1.5, 2.0, 3.0, 5.0, 7.0, 10.0]
+                .into_iter()
+                .min_by(|a, b| (a - mantissa).abs().total_cmp(&(b - mantissa).abs()))
+                .unwrap_or(mantissa)
+        };
+        return snap(rounded * power, least);
+    }
+    let span = high - low;
+    let unit = if span.is_finite() && span > 0.0 {
+        round_step(span / SNAPS)
+    } else {
+        least * 10.0
+    };
+    snap(value, if fine { unit / 10.0 } else { unit })
+}
+
+/// `true` when the control behind `response` was asked this frame to go
+/// back to `default`: a click with Ctrl held, or the one row of its
+/// right-click menu (a long press on a touch screen opens that menu
+/// too). A control without a default has neither.
+pub(super) fn reset_asked(
+    ui: &Ui,
+    response: &Response,
+    default: Option<f64>,
+    theme: &Theme,
+) -> bool {
+    if default.is_none() {
+        return false;
+    }
+    if response.clicked() && command_held(ui) {
+        return true;
+    }
+    let items = [
+        crate::MenuItem::action(tr!("reset-to-default"), RESET_COMMAND)
+            .key(tr!("reset-to-default-keys")),
+    ];
+    super::menu::context_menu(ui, response, &items, &|_| crate::ItemState::on(), theme)
+        .is_some_and(|command| command == RESET_COMMAND)
+}
+
+/// The command of the row "Reset to Default".
+const RESET_COMMAND: &str = "sue.value.reset";
+
+/// Whole steps Ctrl and the wheel turned over a value control this frame,
+/// up counting up, and whether Shift was held too (a tenth of a step
+/// then). `over` says the pointer is on the control; the wheel turned
+/// there with Ctrl is the control's alone and no one else sees it. The
+/// wheel without Ctrl is never taken: it scrolls what the control lies
+/// in.
+pub(super) fn ctrl_wheel_steps(ui: &Ui, id: Id, over: bool) -> (i64, bool) {
+    if !over {
+        return (0, false);
+    }
+    let notch = Density::of(ui).row().max(1.0);
+    let (turned, fine) = ui.input_mut(|input| {
+        let mut turned = 0.0;
+        let mut fine = false;
+        input.events.retain(|event| match event {
+            Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } if modifiers.ctrl || modifiers.command => {
+                let along = if delta.y == 0.0 { delta.x } else { delta.y };
+                turned += match unit {
+                    MouseWheelUnit::Point => along / notch,
+                    MouseWheelUnit::Line | MouseWheelUnit::Page => along,
+                };
+                fine |= modifiers.shift;
+                false
+            }
+            _ => true,
+        });
+        (turned, fine)
+    });
+    let key = id.with("sue-ctrl-wheel");
+    let carried: f32 = ui.data(|data| data.get_temp(key)).unwrap_or(0.0);
+    let total = carried + turned;
+    let whole = total.trunc();
+    ui.data_mut(|data| data.insert_temp(key, total - whole));
+    (whole as i64, fine)
 }
 
 /// What a control looks like at one moment.
@@ -649,24 +796,33 @@ pub fn plain_number(value: f64, decimals: usize) -> String {
 
 /// Reads a number typed in the language being read now: its decimal
 /// separator, group separators only where three digits follow them, any
-/// spaces, a minus sign or a hyphen, and `suffix` (the unit) at the end.
-/// A point is read as a decimal point too where it cannot be a group
-/// separator, so `1.5` is one and a half in every language. `None` when
-/// it is not a number.
+/// spaces, a minus sign or a hyphen, and `suffix` (the unit) after any
+/// number. A point is read as a decimal point too where it cannot be a
+/// group separator, so `1.5` is one and a half in every language.
+///
+/// It may be a small sum: `+ - * /` (or `×` and `÷`), brackets and a
+/// minus before a number, so `1920/2` is 960 and `(10+5)*2px` is 30. A
+/// text that starts with `*`, `/` or `+` works on `current`: `*2`
+/// doubles it, `+10` adds ten, `/2` halves it (a leading `-` is a
+/// negative number). `None` when it is not a number, or divides by zero.
 #[must_use]
-pub fn parse_number(text: &str, suffix: &str) -> Option<f64> {
-    let mut text = text.trim();
+pub fn parse_number(text: &str, suffix: &str, current: f64) -> Option<f64> {
     let unit = suffix.trim();
-    if !unit.is_empty()
-        && let Some(rest) = text.strip_suffix(unit)
-    {
-        text = rest;
-    }
+    let text = if unit.is_empty() {
+        text.to_owned()
+    } else {
+        text.replace(unit, " ")
+    };
     let decimal = decimal_separator();
     let chars: Vec<char> = text
         .chars()
         .filter(|c| !c.is_whitespace())
-        .map(|c| if c == '\u{2212}' { '-' } else { c })
+        .map(|c| match c {
+            '\u{2212}' => '-',
+            '\u{d7}' => '*',
+            '\u{f7}' => '/',
+            other => other,
+        })
         .collect();
     let group = group_separator().filter(|group| decimal.chars().ne(std::iter::once(*group)));
     let mut kept = String::with_capacity(chars.len());
@@ -688,10 +844,110 @@ pub fn parse_number(text: &str, suffix: &str) -> Option<f64> {
     } else {
         kept.replace(decimal.as_str(), ".")
     };
-    if kept.is_empty() || kept.matches('.').count() > 1 {
+    let (relative, sum) = match kept.chars().next() {
+        Some(op @ ('*' | '/' | '+')) => (Some(op), &kept[1..]),
+        _ => (None, kept.as_str()),
+    };
+    let mut sums = Sum {
+        chars: sum.as_bytes(),
+        at: 0,
+    };
+    let value = sums.sum()?;
+    if sums.at != sums.chars.len() {
         return None;
     }
-    kept.parse::<f64>().ok().filter(|value| value.is_finite())
+    let value = match relative {
+        Some('*') => current * value,
+        Some('/') if value == 0.0 => return None,
+        Some('/') => current / value,
+        Some(_) => current + value,
+        None => value,
+    };
+    value.is_finite().then_some(value)
+}
+
+/// A small sum being read, from the start: numbers with a point, `+ - *
+/// /`, brackets and a minus before a number. Nothing else.
+struct Sum<'a> {
+    chars: &'a [u8],
+    at: usize,
+}
+
+impl Sum<'_> {
+    /// How deep brackets may nest, so no typing can run out the stack.
+    const DEPTH: usize = 32;
+
+    fn peek(&self) -> Option<u8> {
+        self.chars.get(self.at).copied()
+    }
+
+    /// Terms added and taken away.
+    fn sum(&mut self) -> Option<f64> {
+        self.sum_at(0)
+    }
+
+    fn sum_at(&mut self, depth: usize) -> Option<f64> {
+        let mut value = self.product(depth)?;
+        while let Some(op @ (b'+' | b'-')) = self.peek() {
+            self.at += 1;
+            let next = self.product(depth)?;
+            value = if op == b'+' { value + next } else { value - next };
+        }
+        Some(value)
+    }
+
+    /// Factors multiplied and divided.
+    fn product(&mut self, depth: usize) -> Option<f64> {
+        let mut value = self.factor(depth)?;
+        while let Some(op @ (b'*' | b'/')) = self.peek() {
+            self.at += 1;
+            let next = self.factor(depth)?;
+            if op == b'/' && next == 0.0 {
+                return None;
+            }
+            value = if op == b'*' { value * next } else { value / next };
+        }
+        Some(value)
+    }
+
+    /// A number, a bracket, or either after one minus.
+    fn factor(&mut self, depth: usize) -> Option<f64> {
+        let negative = self.peek() == Some(b'-');
+        if negative {
+            self.at += 1;
+        }
+        let value = match self.peek()? {
+            b'(' if depth < Self::DEPTH => {
+                self.at += 1;
+                let inner = self.sum_at(depth + 1)?;
+                (self.peek() == Some(b')')).then_some(())?;
+                self.at += 1;
+                inner
+            }
+            b'0'..=b'9' | b'.' => self.number()?,
+            _ => return None,
+        };
+        Some(if negative { -value } else { value })
+    }
+
+    /// Digits with at most one point among them, and one digit at least.
+    fn number(&mut self) -> Option<f64> {
+        let start = self.at;
+        let mut point = false;
+        while let Some(c) = self.peek() {
+            match c {
+                b'0'..=b'9' => {}
+                b'.' if !point => point = true,
+                _ => break,
+            }
+            self.at += 1;
+        }
+        let digits = std::str::from_utf8(&self.chars[start..self.at]).ok()?;
+        if !digits.bytes().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<f64>().ok()
+    }
 }
 
 /// What is typed into a number field, kept between frames.
@@ -704,15 +960,45 @@ struct Typing {
     value: f64,
 }
 
+/// `true` while the number field `id` is being typed in, or was until
+/// this frame (its typing then still has to be taken).
+pub(super) fn is_typing(ui: &Ui, id: Id) -> bool {
+    ui.memory(|memory| memory.has_focus(id))
+        || ui.data(|data| data.get_temp::<bool>(id.with("sue-typing"))) == Some(true)
+}
+
+/// Starts typing in the number field `id`, which holds `value`: with all
+/// of the number chosen, or with `text` typed already and the caret after
+/// it (a digit typed into a value bar that held focus).
+pub(super) fn begin_typing(ui: &Ui, id: Id, text: Option<String>, value: f64) {
+    ui.memory_mut(|memory| memory.request_focus(id));
+    let Some(text) = text else {
+        return;
+    };
+    let ctx = ui.ctx();
+    let end = text.chars().count();
+    ctx.data_mut(|data| {
+        data.insert_temp(id, Typing { text, value });
+        data.insert_temp(id.with("sue-typing"), true);
+    });
+    let mut state = TextEdit::load_state(ctx, id).unwrap_or_default();
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::one(egui::text::CCursor::new(end))));
+    state.store(ctx, id);
+}
+
 /// A field that holds a number. Made by [`number_field`].
 #[must_use = "a field is drawn by `show`"]
 pub struct NumberField<'a> {
     salt: IdSalt,
     value: &'a mut f64,
     range: RangeInclusive<f64>,
-    step: f64,
+    step: Option<f64>,
     decimals: usize,
     speed: Option<f64>,
+    log: bool,
+    default: Option<f64>,
     suffix: &'a str,
     label: &'a str,
     enabled: bool,
@@ -720,16 +1006,20 @@ pub struct NumberField<'a> {
 }
 
 /// A field that holds the number `value`: dragged sideways to change it,
-/// clicked to type it, stepped with the arrow keys while it is typed in.
+/// clicked to type it (a small sum too, see [`parse_number`]), stepped
+/// with the arrow keys while it is typed in and with Ctrl and the wheel
+/// under the pointer. Ctrl held during a drag snaps to round values.
 /// `salt` names it among the controls of its `Ui`.
 pub fn number_field(salt: impl AsIdSalt, value: &mut f64) -> NumberField<'_> {
     NumberField {
         salt: IdSalt::new(salt),
         value,
         range: f64::NEG_INFINITY..=f64::INFINITY,
-        step: 1.0,
+        step: None,
         decimals: 0,
         speed: None,
+        log: false,
+        default: None,
         suffix: "",
         label: "",
         enabled: true,
@@ -745,9 +1035,11 @@ impl<'a> NumberField<'a> {
         self
     }
 
-    /// What one press of an arrow key adds (ten for Page Up).
+    /// What one press of an arrow key adds (ten for Page Up), and what a
+    /// drag with Ctrl held snaps to. Without it a key adds 1 and Ctrl
+    /// snaps to about a twentieth of the range.
     pub fn step(mut self, step: f64) -> Self {
-        self.step = step.abs();
+        self.step = Some(step.abs());
         self
     }
 
@@ -758,10 +1050,25 @@ impl<'a> NumberField<'a> {
     }
 
     /// How much one point of dragging adds. Without it, dragging across
-    /// 200 points covers the whole range, or a step every two points
-    /// when the range has no ends.
+    /// 300 points covers the whole range (by the logarithm of the values
+    /// when it is [`logarithmic`](Self::logarithmic)), or a step every two
+    /// points when the range has no ends.
     pub fn speed(mut self, speed: f64) -> Self {
         self.speed = Some(speed.abs());
+        self
+    }
+
+    /// Drags by the logarithm of the values, so a small size moves as
+    /// finely as a large one (sizes). Its range must lie above 0.
+    pub fn logarithmic(mut self) -> Self {
+        self.log = true;
+        self
+    }
+
+    /// The value it goes back to on Ctrl+click and from its right-click
+    /// menu. Without it, it has neither.
+    pub fn default_value(mut self, value: f64) -> Self {
+        self.default = Some(value);
         self
     }
 
@@ -810,17 +1117,25 @@ impl<'a> NumberField<'a> {
         rounded.clamp(low, high)
     }
 
-    /// How much a point of dragging adds.
+    /// What one arrow key adds.
+    fn key_step(&self) -> f64 {
+        self.step.unwrap_or(1.0)
+    }
+
+    /// The scale a drag goes along: the range, when it has two ends and
+    /// no speed is given.
+    fn drag_scale(&self) -> Option<Scale> {
+        let (low, high) = self.bounds();
+        ((high - low).is_finite() && high > low && self.speed.is_none())
+            .then(|| Scale::new(&(low..=high), self.log))
+    }
+
+    /// How much a point of dragging adds, where no scale is dragged along.
     fn drag_speed(&self) -> f64 {
         if let Some(speed) = self.speed {
             return speed;
         }
-        let (low, high) = self.bounds();
-        if (high - low).is_finite() && high > low {
-            (high - low) / 200.0
-        } else {
-            self.step.max(10_f64.powi(-(self.decimals as i32))) / 2.0
-        }
+        self.key_step().max(10_f64.powi(-(self.decimals as i32))) / 2.0
     }
 
     /// The default width at `density`: [`Density::number_box`] (64 in
@@ -860,7 +1175,7 @@ impl<'a> NumberField<'a> {
             let typed = ctx.data_mut(|data| data.remove_temp::<Typing>(id));
             if !escape
                 && let Some(typed) = typed.filter(|typed| typed.value == old)
-                && let Some(parsed) = parse_number(&typed.text, self.suffix)
+                && let Some(parsed) = parse_number(&typed.text, self.suffix, old)
             {
                 *self.value = self.tidy(parsed);
             }
@@ -892,9 +1207,9 @@ impl<'a> NumberField<'a> {
             if steps != 0.0 {
                 let from = ctx
                     .data(|data| data.get_temp::<Typing>(id))
-                    .and_then(|typed| parse_number(&typed.text, self.suffix))
+                    .and_then(|typed| parse_number(&typed.text, self.suffix, *self.value))
                     .unwrap_or(*self.value);
-                *self.value = self.tidy(from + steps * self.step);
+                *self.value = self.tidy(from + steps * self.key_step());
                 ctx.data_mut(|data| data.remove_temp::<Typing>(id));
             }
             let mut text = ctx
@@ -922,9 +1237,11 @@ impl<'a> NumberField<'a> {
             // Typing is not a change of the value: that comes when typing
             // ends.
             response.flags.remove(egui::response::Flags::CHANGED);
-            invalid = !text.trim().is_empty() && parse_number(&text, self.suffix).is_none();
+            let current = *self.value;
+            invalid =
+                !text.trim().is_empty() && parse_number(&text, self.suffix, current).is_none();
             if response.lost_focus() || !response.has_focus() {
-                if !escape && let Some(parsed) = parse_number(&text, self.suffix) {
+                if !escape && let Some(parsed) = parse_number(&text, self.suffix, current) {
                     *self.value = self.tidy(parsed);
                 }
                 ctx.data_mut(|data| data.insert_temp(id.with("sue-typing"), false));
@@ -952,8 +1269,18 @@ impl<'a> NumberField<'a> {
                 .interact(hit_rect(rect, density.min_hit()), id, sense)
                 .with_new_rect(rect);
             self.drag(ui, &response);
-            if response.clicked() {
+            let reset = enabled && reset_asked(ui, &response, self.default, theme);
+            if let (true, Some(default)) = (reset, self.default) {
+                *self.value = self.tidy(default);
+            } else if response.clicked() && !command_held(ui) {
                 ui.memory_mut(|memory| memory.request_focus(id));
+            }
+            if enabled && !response.dragged() {
+                let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(rect));
+                if steps != 0 {
+                    let step = self.key_step() * if fine { 0.1 } else { 1.0 };
+                    *self.value = self.tidy(*self.value + steps as f64 * step);
+                }
             }
             if enabled && (response.hovered() || response.dragged()) {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -975,9 +1302,10 @@ impl<'a> NumberField<'a> {
                 rect,
                 theme,
                 density,
-                &shown_number(*self.value, self.decimals),
+                (*self.value, self.decimals),
                 self.suffix,
                 look,
+                fill,
             );
         } else if !self.suffix.is_empty() {
             let galley = line(
@@ -1017,7 +1345,10 @@ impl<'a> NumberField<'a> {
     }
 
     /// Changes the value by the drag of `response`: to the right and up
-    /// adds. Shift slows it ten times.
+    /// adds, 300 points across the whole range (in its logarithm when it
+    /// is logarithmic). Shift slows it ten times; Ctrl snaps the value to
+    /// its step, or to round values (see [`snapped`]). The drag goes on
+    /// when the pointer leaves the field.
     fn drag(&mut self, ui: &Ui, response: &Response) {
         let precise = response.id.with("sue-precise");
         if response.drag_started() || !response.dragged() {
@@ -1028,17 +1359,39 @@ impl<'a> NumberField<'a> {
         }
         let delta = response.drag_delta();
         let points = f64::from(delta.x - delta.y);
-        if points == 0.0 {
-            return;
-        }
-        let slow = ui.input(|input| input.modifiers.shift_only());
-        let speed = self.drag_speed() * if slow { 0.1 } else { 1.0 };
-        let from = ui
-            .data(|data| data.get_temp::<f64>(precise))
-            .unwrap_or(*self.value);
+        let (shift, ctrl) = ui.input(|input| (input.modifiers.shift, command_held_in(input)));
+        let slow = if shift { SLOW } else { 1.0 };
         let (low, high) = self.bounds();
-        let to = (from + points * speed).clamp(low, high);
-        ui.data_mut(|data| data.insert_temp(precise, to));
+        let to = match self.drag_scale() {
+            Some(scale) => {
+                let from = ui
+                    .data(|data| data.get_temp::<f64>(precise))
+                    .unwrap_or_else(|| scale.to_unit(*self.value));
+                let t = (from + points / DRAG_TRAVEL * slow).clamp(0.0, 1.0);
+                ui.data_mut(|data| data.insert_temp(precise, t));
+                scale.from_unit(t)
+            }
+            None => {
+                let from = ui
+                    .data(|data| data.get_temp::<f64>(precise))
+                    .unwrap_or(*self.value);
+                let to = (from + points * self.drag_speed() * slow).clamp(low, high);
+                ui.data_mut(|data| data.insert_temp(precise, to));
+                to
+            }
+        };
+        let to = if ctrl {
+            snapped(
+                to,
+                (low, high),
+                self.log,
+                self.step,
+                self.decimals,
+                shift,
+            )
+        } else {
+            to
+        };
         *self.value = self.tidy(to);
     }
 }
@@ -1068,28 +1421,96 @@ fn select_all(ctx: &egui::Context, id: Id, text: &str) {
     state.store(ctx, id);
 }
 
+/// What a number field shows of its value when it is not being typed
+/// in: the number, whether the unit follows it, and whether it is set in
+/// Caption rather than Body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NumberFace {
+    /// The number as it is written.
+    pub number: String,
+    /// The unit is written after it.
+    pub unit: bool,
+    /// The number is set in Caption, the last resort before it would
+    /// be cut.
+    pub small: bool,
+}
+
+/// What of `value` (kept to `decimals` digits) and its unit `suffix`
+/// fits `room` points: all of it; else the number without its decimals;
+/// else without its unit too; else that in Caption. Digits are never cut
+/// off: only the face gets shorter, never the value.
+pub(super) fn number_face(
+    painter: &Painter,
+    theme: &Theme,
+    (value, decimals): (f64, usize),
+    suffix: &str,
+    room: f32,
+) -> NumberFace {
+    let width = |text: &str, role: TextRole| {
+        line(painter, text, theme.text_font(role), f32::INFINITY)
+            .size()
+            .x
+    };
+    let unit = if suffix.is_empty() {
+        0.0
+    } else {
+        width(suffix, TextRole::Caption) + unit_gap(theme)
+    };
+    let full = shown_number(value, decimals);
+    let short = shown_number(value, 0);
+    let tries = [
+        (&full, true, false),
+        (&short, true, false),
+        (&short, false, false),
+    ];
+    for (number, with_unit, small) in tries {
+        let used = width(number, TextRole::Body) + if with_unit { unit } else { 0.0 };
+        if used <= room + 0.01 {
+            return NumberFace {
+                number: number.clone(),
+                unit: with_unit && !suffix.is_empty(),
+                small,
+            };
+        }
+    }
+    NumberFace {
+        number: short,
+        unit: false,
+        small: true,
+    }
+}
+
 /// Paints the number and unit of a number field that is not being typed
-/// in: at its right end, the unit quieter than the number.
-fn paint_number_face(
+/// in: at its right end, the unit quieter than the number, as much of
+/// them as fits (see [`number_face`]). `fill` is what lies under them.
+#[allow(clippy::too_many_arguments, reason = "the parts of one face")]
+pub(super) fn paint_number_face(
     painter: &Painter,
     rect: Rect,
     theme: &Theme,
     density: Density,
-    number: &str,
+    value: (f64, usize),
     suffix: &str,
     look: Look,
+    fill: Color32,
 ) {
     let padding = side_padding(theme, density);
-    let font = theme.text_font(TextRole::Body);
-    let fill = body_fill(theme, Body::Inset, look);
+    let room = (rect.width() - padding * 2.0).max(0.0);
+    let face = number_face(painter, theme, value, suffix, room);
+    let body = theme.text_font(TextRole::Body);
+    let font = if face.small {
+        theme.text_font(TextRole::Caption)
+    } else {
+        body.clone()
+    };
     let middle = rect.center().y;
     let mut right = rect.right() - padding;
-    if !suffix.is_empty() {
+    if face.unit {
         // The unit in Caption, muted; its baseline is the number's.
         let small = theme.text_font(TextRole::Caption);
         let unit = line(painter, suffix, small.clone(), f32::INFINITY);
         right -= unit.size().x;
-        let baseline = super::cap_centered_baseline(middle, font.size);
+        let baseline = super::cap_centered_baseline(middle, body.size);
         let top = super::snap(baseline - small.size * INTER_ASCENT);
         painter.galley(
             pos2(super::snap(right), top),
@@ -1098,8 +1519,7 @@ fn paint_number_face(
         );
         right -= unit_gap(theme);
     }
-    let room = (right - rect.left() - padding).max(0.0);
-    let galley = line(painter, number, font.clone(), room);
+    let galley = line(painter, &face.number, font.clone(), f32::INFINITY);
     painter.galley(
         pos2(
             super::snap(right - galley.size().x),
@@ -2365,7 +2785,7 @@ pub(super) fn paint_number_sample(
     typed: Option<&str>,
 ) {
     let typing = typed.is_some();
-    let invalid = typed.is_some_and(|text| parse_number(text, suffix).is_none());
+    let invalid = typed.is_some_and(|text| parse_number(text, suffix, value).is_none());
     let look = Look {
         active: if typing { 1.0 } else { look.active },
         focus: 0.0,
@@ -2374,15 +2794,8 @@ pub(super) fn paint_number_sample(
     };
     painter.add(body_shape(theme, rect, Body::Inset, look));
     let Some(typed) = typed else {
-        paint_number_face(
-            painter,
-            rect,
-            theme,
-            density,
-            &shown_number(value, 0),
-            suffix,
-            look,
-        );
+        let fill = body_fill(theme, Body::Inset, look);
+        paint_number_face(painter, rect, theme, density, (value, 0), suffix, look, fill);
         return;
     };
     let fill = body_fill(theme, Body::Inset, look);
