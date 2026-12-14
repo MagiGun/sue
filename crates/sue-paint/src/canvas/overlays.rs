@@ -718,8 +718,11 @@ impl SuePaint {
             self.gesture,
             Some(Gesture::BrushSize { .. } | Gesture::Pick { .. })
         );
+        // Over a handle or a box (`hover_cursor`), a press grabs it, not
+        // the brush: its cursor shows instead of the outline.
         if response.hovered()
             && !own_marks
+            && self.hover_cursor.is_none()
             && (tool.paints()
                 || tool == Tool::Blend
                 || (tool == Tool::CorrectLine && matches!(mode, 2 | 3 | 4 | 6)))
