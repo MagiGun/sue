@@ -1147,7 +1147,14 @@ impl SuePaint {
         let reach = self.grab_reach;
         let quad = session.quad();
         let screen = |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0], p[1]));
-        let near = |p: [f32; 2]| screen(p).distance(pos) <= reach;
+        // A handle grabs within reach, and only when the press is nearer
+        // it than the box's middle: a box smaller than the reach on screen
+        // still moves from its middle.
+        let middle = screen(transform::middle(&quad));
+        let near = |p: [f32; 2]| {
+            let away = screen(p).distance(pos);
+            away <= reach && away < middle.distance(pos)
+        };
         let p = view.to_picture(viewport, size, pos);
         let at = [p.x, p.y];
         let pivot = session.pivot_point();
@@ -1923,12 +1930,15 @@ pub(crate) fn frame_grip(
     if stalk.distance(pos) <= reach {
         return FrameGrip::Turn;
     }
-    if let Some(corner) = (0..4).find(|&corner| quad[corner].distance(pos) <= reach) {
+    // As on the transform box: only nearer the handle than the middle.
+    let middle = middle_of(quad).distance(pos);
+    let near = |at: Pos2| at.distance(pos) <= reach && at.distance(pos) < middle;
+    if let Some(corner) = (0..4).find(|&corner| near(quad[corner])) {
         return FrameGrip::Corner(corner);
     }
     if let Some(edge) = (0..4).find(|&edge| {
         let (a, b) = (quad[edge], quad[(edge + 1) % 4]);
-        pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0).distance(pos) <= reach
+        near(pos2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
     }) {
         return FrameGrip::Edge(edge);
     }
