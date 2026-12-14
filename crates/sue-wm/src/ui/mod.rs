@@ -35,6 +35,8 @@
 //!   optional button in their middle.
 //! - [`menu`]: the one menu of the menu bar, the Sue menu, context menus
 //!   and popovers.
+//! - [`mod@pie`]: up to eight items in a ring at the pointer, picked by
+//!   their direction.
 //! - [`mod@tooltip`]: tooltips and the note beside a menu row.
 //! - [`dialog`]: the dialog host, the confirmation, the sheet and form
 //!   rows.
@@ -49,6 +51,7 @@ pub mod focus;
 pub mod input;
 pub mod list;
 pub mod menu;
+pub mod pie;
 pub mod progress;
 pub mod property;
 pub mod scroll;
@@ -86,6 +89,7 @@ pub use list::{
     heading, list_row, tree_row,
 };
 pub use menu::{MenuEvent, MenuRequest, MenuState, context_menu, open_context_menu, popover};
+pub use pie::{PieFace, PieItem, PieResponse, pie, pie_center, pie_item_center, pie_pick};
 pub use progress::{
     ProgressBar, Skeleton, Spinner, paint_skeleton, progress_bar, skeleton, spinner,
 };
