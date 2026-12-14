@@ -83,8 +83,9 @@ pictures, and nothing else. Click a card to open it where it belongs.
 - Under each name is the picture's size in pixels, when Sue knows it,
   and when you last opened it ("1600 x 1200, 2 hours ago").
 - A card shows an **x** at the end of its name while the pointer is on
-  it: **Remove from the List**. It goes at once, with no question. Only
-  the list forgets it: the file itself is never touched.
+  it: **Remove from the List**. It goes at once, with no question, and
+  the notice that says so has **Undo**, which puts it back where it
+  stood. Only the list forgets it: the file itself is never touched.
 - Work Sue kept for you that was never saved (Sue keeps it a minute after
   you change it, and again when you quit, so a crash loses nothing) shows
   among the cards too, as **Not saved**. Click it to bring it back. Its
@@ -1188,7 +1189,8 @@ Once a canvas is open:
   while one runs asks first: Keep Exporting, or Stop and Quit.
 
 `Ctrl+N` makes a new canvas: pick a preset or a paper size, a unit, a
-resolution and a paper color. The dialog opens with the last canvas you
+resolution (type any, or pick a common one from the field's list) and a
+paper color. The dialog opens with the last canvas you
 made (its kind, size, resolution and the rest), so `Ctrl+N` then `Enter`
 makes the same canvas again. `Ctrl+O` opens a PNG, JPEG or JPEG XL picture,
 and File, then Export Single Layer, saves your picture as one again. **Save
