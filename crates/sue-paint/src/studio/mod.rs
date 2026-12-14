@@ -220,6 +220,8 @@ pub(crate) enum ReadoutOf {
     Size,
     /// The current sub tool's opacity.
     Opacity,
+    /// The view's turn: the compass in the canvas's middle.
+    Turn,
 }
 
 /// A value shown beside the pointer for a moment after a key or the
