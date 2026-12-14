@@ -1985,12 +1985,21 @@ fn b19_tool_group_sub_tool_and_property_in_one_column() {
     walk.press(second.1.center(), PointerButton::Primary);
     let tab = walk.expect(&second.0);
     let buttons = walk.expect("Duplicate Sub Tool").top();
+    // A sub tool's row in the Sub Tool palette's list: a name between the
+    // group tabs and the palette's buttons, right of the palette's own
+    // edge (the Tool palette's column is left of it), and not the Add Sub
+    // Tool entry that ends the list.
+    let palette = walk.tab("sub_tool").expect("the Sub Tool palette");
+    let add = sue_lang::text("paint", "add-sub-tool");
     let row = walk
         .paint
         .texts
         .iter()
-        .filter(|(_, rect)| {
-            rect.top() > tab.bottom() && rect.bottom() < buttons && rect.left() > 200.0
+        .filter(|(text, rect)| {
+            rect.top() > tab.bottom()
+                && rect.bottom() < buttons
+                && rect.left() > palette.left()
+                && *text != add
         })
         .map(|(text, rect)| (text.clone(), *rect))
         .next_back()

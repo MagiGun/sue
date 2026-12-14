@@ -817,7 +817,21 @@ fn fg_00_49_17_transform_interpolation_scale_and_angle_numbers() {
         shown.iter().any(|text| text.starts_with("200")),
         "the height follows: {shown:?}"
     );
-    let field = named(&mut paint, "Angle").expect("the Angle field");
+    // The Angle has a dial beside its number, both named Angle, in Tool
+    // Property and in the transform's bar over the canvas: the number of
+    // Tool Property's row (wider than tall, the leftmost).
+    let angle_fields = |paint: &mut PaintDriver| -> Vec<egui::Rect> {
+        let mut fields: Vec<egui::Rect> = step_told(paint, Vec::new(), Modifiers::NONE)
+            .into_iter()
+            .filter(|(label, rect)| label == "Angle" && rect.width() > rect.height() * 1.5)
+            .map(|(_, rect)| rect)
+            .collect();
+        fields.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        fields
+    };
+    let field = *angle_fields(&mut paint)
+        .first()
+        .expect("Tool Property's Angle field");
     super::paint_anim::type_into(&mut paint, field, "90");
     click_named(&mut paint, "OK");
     paint.settle(4);
@@ -847,6 +861,33 @@ fn fg_00_49_17_transform_interpolation_scale_and_angle_numbers() {
     );
     undo(&mut paint);
     assert_eq!(ink(&paint, layer), was, "undo puts it back");
+    // The same angle typed in the transform's bar over the canvas (the
+    // rightmost Angle number) turns the picture too.
+    paint.command("edit.transform.scale");
+    paint.settle(3);
+    let fields = angle_fields(&mut paint);
+    assert!(
+        fields.len() >= 2,
+        "an Angle in Tool Property and in the bar: {fields:?}"
+    );
+    super::paint_anim::type_into(&mut paint, *fields.last().unwrap(), "90");
+    click_named(&mut paint, "OK");
+    paint.settle(4);
+    let raster = sue_paint::doc::raster(&paint.runtime.engine.world.arena, layer).unwrap();
+    let (w, bytes) = (raster.width() as usize, raster.bytes().unwrap().to_vec());
+    let (mut xs, mut ys) = (Vec::new(), Vec::new());
+    for (index, px) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        if px[3] > 0 {
+            xs.push(index % w);
+            ys.push(index / w);
+        }
+    }
+    assert!(
+        span(&ys) > span(&xs),
+        "turned from the bar: {} by {}",
+        span(&xs),
+        span(&ys)
+    );
 }
 
 /// 00:49:39, FG-38: Change Canvas Size shows the new canvas on the
