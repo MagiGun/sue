@@ -32,9 +32,9 @@ use egui::{
 };
 
 use super::input::{
-    Look, NumberFace, SLOW, STATES, Table, begin_typing, command_held, command_held_in,
-    control_id, ctrl_wheel_steps, disabled_ink, hit_rect, is_typing, line, mix, number_face,
-    number_field, paint_number_face, paint_number_sample, reset_asked, side_padding, snapped,
+    Look, NumberFace, SLOW, STATES, Table, begin_typing, command_held, command_held_in, control_id,
+    ctrl_wheel_steps, disabled_ink, hit_rect, is_typing, line, mix, number_face, number_field,
+    paint_number_face, paint_number_sample, reset_asked, side_padding, snapped,
 };
 use super::{Density, Radius, Space, TextRole, focus};
 use crate::Theme;
@@ -329,18 +329,24 @@ fn paint_thumb(painter: &Painter, center: Pos2, size: Vec2, theme: &Theme, look:
     let size = size * grow(look);
     let rect = super::snap_rect(Rect::from_center_size(center, size));
     let radius = theme.radius(Radius::Xs);
-    let edge = if look.focus > 0.0 {
-        theme.focus_stroke()
+    if look.focus > 0.0 {
+        // The focus ring, inside the thumb's edge as every control's is.
+        painter.rect(
+            rect,
+            radius,
+            grip_fill(theme, look),
+            theme.focus_stroke(),
+            StrokeKind::Inside,
+        );
     } else {
-        Stroke::new(super::hairline_width(), theme.border)
-    };
-    painter.rect(
-        rect,
-        radius,
-        grip_fill(theme, look),
-        edge,
-        StrokeKind::Outside,
-    );
+        painter.rect(
+            rect,
+            radius,
+            grip_fill(theme, look),
+            Stroke::new(super::hairline_width(), theme.border),
+            StrokeKind::Outside,
+        );
+    }
 }
 
 /// Paints the thumb of a tall slider on `center`: the slider's thumb
@@ -613,15 +619,10 @@ impl<'a> Slider<'a> {
             self.bar_input(ui, id, field_id, &geometry, enabled, theme)
         };
         let mut dial_response = None;
-        if !typing && let Some(place) = geometry.dial {
+        if !typing {
             if enabled && (response.hovered() || response.dragged()) {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
-            dial_response = Some(self.show_dial(ui, place, enabled, theme));
-        } else if !typing && enabled && (response.hovered() || response.dragged()) {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        }
-        if !typing {
             let look = Look::of(ui, &response, enabled, false);
             let look = Look {
                 pressed: look.pressed || response.dragged(),
@@ -634,9 +635,17 @@ impl<'a> Slider<'a> {
                 value: (*self.value, self.decimals),
                 suffix: self.suffix,
             };
-            // The dial paints over the start of the bar: the bar goes
-            // under it, at the dial's own layer order.
             paint_bar(ui.painter(), &geometry, &face, density, theme, look);
+            // The dial over the start of the bar, painted after it. A turn
+            // of the dial shows on the bar in the next frame, asked for
+            // at once.
+            if let Some(place) = geometry.dial {
+                let before = *self.value;
+                dial_response = Some(self.show_dial(ui, place, enabled, theme));
+                if *self.value != before {
+                    ui.ctx().request_repaint();
+                }
+            }
         }
         if *self.value != old {
             response.mark_changed();
@@ -700,7 +709,8 @@ impl<'a> Slider<'a> {
             } else {
                 let length = f64::from(geometry.area.width().max(1.0));
                 let slow = if shift { SLOW } else { 1.0 };
-                held.raw = (held.raw + f64::from(at.x - held.last.x) / length * slow).clamp(0.0, 1.0);
+                held.raw =
+                    (held.raw + f64::from(at.x - held.last.x) / length * slow).clamp(0.0, 1.0);
                 let mut value = value_at(scale, held.raw, self.decimals);
                 if ctrl {
                     value = scale.clamp(snapped(
@@ -725,9 +735,8 @@ impl<'a> Slider<'a> {
                 *self.value = scale.clamp(default);
             }
         } else if response.clicked() && !ctrl {
-            let held_for = ui.input(|input| {
-                input.time - input.pointer.press_start_time().unwrap_or(input.time)
-            });
+            let held_for = ui
+                .input(|input| input.time - input.pointer.press_start_time().unwrap_or(input.time));
             if held_for <= TYPE_CLICK {
                 begin_typing(ui, field_id, None, *self.value);
             }
@@ -768,8 +777,14 @@ impl<'a> Slider<'a> {
             let (steps, fine) = ctrl_wheel_steps(ui, id, over);
             if steps != 0 {
                 let fraction = if fine { SLOW } else { 1.0 };
-                *self.value =
-                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+                *self.value = stepped(
+                    *self.value,
+                    steps,
+                    scale,
+                    self.step,
+                    self.decimals,
+                    fraction,
+                );
             }
         }
         response
@@ -819,10 +834,11 @@ impl<'a> Slider<'a> {
         {
             *self.value = settle(scale, t, self.decimals, self.step, ui);
         }
-        if enabled && reset_asked(ui, &response, self.default, theme) {
-            if let Some(default) = self.default {
-                *self.value = scale.clamp(default);
-            }
+        if enabled
+            && reset_asked(ui, &response, self.default, theme)
+            && let Some(default) = self.default
+        {
+            *self.value = scale.clamp(default);
         }
         let (steps, end) = keyed(ui, id, enabled && response.has_focus());
         if steps != 0 {
@@ -835,8 +851,14 @@ impl<'a> Slider<'a> {
             let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(room));
             if steps != 0 {
                 let fraction = if fine { SLOW } else { 1.0 };
-                *self.value =
-                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+                *self.value = stepped(
+                    *self.value,
+                    steps,
+                    scale,
+                    self.step,
+                    self.decimals,
+                    fraction,
+                );
             }
         }
         let dial_response = dial_rect.map(|place| self.show_dial(ui, place, enabled, theme));
@@ -935,7 +957,10 @@ impl BarGeometry {
         } else {
             rect.left()
         };
-        let bar = Rect::from_min_max(pos2(left, rect.top()), pos2(rect.right().max(left), rect.bottom()));
+        let bar = Rect::from_min_max(
+            pos2(left, rect.top()),
+            pos2(rect.right().max(left), rect.bottom()),
+        );
         let inset = 2.0;
         let dial = angle.then(|| {
             let side = (bar.height() - inset * 2.0).clamp(12.0, density.row());
@@ -1052,6 +1077,19 @@ fn paint_bar(
             Stroke::new(pixel, tick),
         );
     }
+    // Where the number lies, so the edge's line never runs through it
+    // (the lit part's own edge shows the value there).
+    let padding = side_padding(theme, density);
+    let number_room = Rect::from_min_max(pos2(geometry.area.left(), bar.top()), bar.max);
+    let shown = number_face(
+        painter,
+        theme,
+        face.value,
+        face.suffix,
+        (number_room.width() - padding * 2.0).max(0.0),
+    );
+    let number_width = face_width(painter, theme, &shown, face.suffix);
+    let number_left = number_room.right() - padding - number_width;
     // The value's edge, a hairline in the text color (with the page on
     // either side of it over a color band, so it reads on any color).
     let ink = if look.enabled {
@@ -1067,7 +1105,8 @@ fn paint_bar(
             Stroke::new(width + pixel * 2.0, theme.void),
         );
     }
-    if gradient || x > inner.left() || t > 0.0 {
+    let under_number = !gradient && line_x >= number_left - padding / 2.0;
+    if (gradient || x > inner.left() || t > 0.0) && !under_number {
         painter.line_segment(
             [pos2(line_x, inner.top()), pos2(line_x, inner.bottom())],
             Stroke::new(width, ink),
@@ -1075,30 +1114,17 @@ fn paint_bar(
     }
     // The number at the right end; over a color band it sits on a plate
     // of the page so it reads.
-    let padding = side_padding(theme, density);
-    let number_room = Rect::from_min_max(pos2(geometry.area.left(), bar.top()), bar.max);
-    let mut under = if x >= number_room.right() - padding {
-        lit
-    } else {
-        theme.void
-    };
+    let mut under = if x >= number_left { lit } else { theme.void };
     if gradient {
-        let shown = number_face(
-            painter,
-            theme,
-            face.value,
-            face.suffix,
-            (number_room.width() - padding * 2.0).max(0.0),
-        );
-        let width = face_width(painter, theme, &shown, face.suffix);
         let plate = Rect::from_min_max(
-            pos2(
-                (number_room.right() - padding * 2.0 - width).max(inner.left()),
-                inner.top() + 2.0,
-            ),
+            pos2((number_left - padding).max(inner.left()), inner.top() + 2.0),
             pos2(inner.right() - 2.0, inner.bottom() - 2.0),
         );
-        painter.rect_filled(plate, theme.radius(Radius::Xs), theme.void.gamma_multiply(0.85));
+        painter.rect_filled(
+            plate,
+            theme.radius(Radius::Xs),
+            theme.void.gamma_multiply(0.85),
+        );
         under = theme.void;
     }
     paint_number_face(
@@ -1125,10 +1151,14 @@ fn face_width(painter: &Painter, theme: &Theme, face: &NumberFace, suffix: &str)
         .size()
         .x;
     let unit = if face.unit {
-        line(painter, suffix, theme.text_font(TextRole::Caption), f32::INFINITY)
-            .size()
-            .x
-            + theme.space(Space::P4)
+        line(
+            painter,
+            suffix,
+            theme.text_font(TextRole::Caption),
+            f32::INFINITY,
+        )
+        .size()
+        .x + theme.space(Space::P4)
     } else {
         0.0
     };
@@ -1328,10 +1358,11 @@ impl<'a> TallSlider<'a> {
         {
             *self.value = settle(scale, t, self.decimals, self.step, ui);
         }
-        if enabled && reset_asked(ui, &response, self.default, theme) {
-            if let Some(default) = self.default {
-                *self.value = scale.clamp(default);
-            }
+        if enabled
+            && reset_asked(ui, &response, self.default, theme)
+            && let Some(default) = self.default
+        {
+            *self.value = scale.clamp(default);
         }
         let (steps, end) = keyed(ui, id, enabled && response.has_focus());
         if steps != 0 {
@@ -1344,8 +1375,14 @@ impl<'a> TallSlider<'a> {
             let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(lane));
             if steps != 0 {
                 let fraction = if fine { SLOW } else { 1.0 };
-                *self.value =
-                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+                *self.value = stepped(
+                    *self.value,
+                    steps,
+                    scale,
+                    self.step,
+                    self.decimals,
+                    fraction,
+                );
             }
         }
         let look = Look::of(ui, &response, enabled, false);
@@ -1940,10 +1977,11 @@ impl<'a> Wedge<'a> {
         {
             *self.value = settle(scale, t, self.decimals, self.step, ui);
         }
-        if enabled && reset_asked(ui, &response, self.default, theme) {
-            if let Some(default) = self.default {
-                *self.value = scale.clamp(default);
-            }
+        if enabled
+            && reset_asked(ui, &response, self.default, theme)
+            && let Some(default) = self.default
+        {
+            *self.value = scale.clamp(default);
         }
         let (steps, end) = keyed(ui, id, enabled && response.has_focus());
         if steps != 0 {
@@ -1956,8 +1994,14 @@ impl<'a> Wedge<'a> {
             let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(rect));
             if steps != 0 {
                 let fraction = if fine { SLOW } else { 1.0 };
-                *self.value =
-                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+                *self.value = stepped(
+                    *self.value,
+                    steps,
+                    scale,
+                    self.step,
+                    self.decimals,
+                    fraction,
+                );
             }
         }
         let look = Look::of(ui, &response, enabled, false);
@@ -2133,16 +2177,18 @@ fn bars_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
         density.row() + theme.space(Space::P32),
     );
     let hues: Vec<Color32> = (0..=6)
-        .map(|step| {
-            egui::ecolor::Hsva::new(step as f32 / 6.0, 0.9, 0.9, 1.0).into()
-        })
+        .map(|step| egui::ecolor::Hsva::new(step as f32 / 6.0, 0.9, 0.9, 1.0).into())
         .collect();
     for (row, name) in rows.iter().enumerate() {
         table.name(painter, theme, row, name);
         for (column, look) in looks.iter().enumerate() {
             let cell = table.cell(row, column);
             let width = (cell.width() - theme.space(Space::P16)).min(230.0);
-            let width = if row == 2 { width * 0.62 } else { width };
+            let width = if row == 2 && column != 4 {
+                width * 0.62
+            } else {
+                width
+            };
             let place = table.place(row, column, vec2(width, density.row()));
             let (label, value, range, suffix, decimals, log) = match row {
                 0 => ("Opacity", 64.0, 0.0..=100.0, "%", 0, false),
@@ -2319,11 +2365,19 @@ fn live_column(ui: &mut Ui, theme: &Theme) {
     let mut tall_size = 30.0;
     let mut opacity = 80.0;
     let mut off = 50.0;
+    let mut angle = 30.0;
     slider("size", &mut size, 1.0..=1000.0)
         .label("Size")
         .suffix("px")
         .logarithmic()
         .decimals(1)
+        .default_value(10.0)
+        .width(width)
+        .show(ui, theme);
+    slider("angle", &mut angle, -180.0..=180.0)
+        .label("Angle")
+        .suffix("\u{b0}")
+        .angle(super::Zero::Right)
         .width(width)
         .show(ui, theme);
     slider("plain", &mut plain, 0.0..=1.0)

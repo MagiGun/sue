@@ -9,8 +9,9 @@
 //!
 //! The label is Body in `muted`, its capitals centered on the row like
 //! the value's, so both share a baseline. The control and the value are
-//! 8 apart, as a [`Slider`]'s track and number field are, so a slider
-//! shown at [`PropertyRow::field`] lands its field in the value column.
+//! 8 apart. A [`Slider`] shown at [`PropertyRow::field`] is one value
+//! bar over both columns, its number at the right end where the value
+//! column's numbers stand.
 //! A grid with an icon column keeps it on every row (empty where a row
 //! has no icon), so the value boxes of a palette line up.
 //!
@@ -64,8 +65,8 @@ pub struct PropertyRow {
 }
 
 impl PropertyRow {
-    /// The control and the value columns together: where a slider with
-    /// its number field, a dropdown or any control as wide as the row's
+    /// The control and the value columns together: where a slider's
+    /// value bar, a dropdown or any control as wide as the row's
     /// controls goes.
     #[must_use]
     pub fn field(&self) -> Rect {
@@ -151,8 +152,9 @@ impl PropertyGrid {
         row
     }
 
-    /// A row of `label` holding `slider`, its number field in the value
-    /// column. The slider is named `label` for assistive technology.
+    /// A row of `label` holding `slider`, its value bar over the control
+    /// and the value columns. The slider is named `label` for assistive
+    /// technology.
     pub fn slider(&self, ui: &mut Ui, theme: &Theme, label: &str, slider: Slider<'_>) -> Response {
         let row = self.row(ui, theme, label);
         slider.name(label).show_at(ui, row.field(), theme)
