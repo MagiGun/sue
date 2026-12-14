@@ -261,3 +261,54 @@ fn the_status_strips_dials_turn_and_zoom_the_canvas() {
     drag_along(&mut driver, &path, Modifiers::NONE);
     assert!(zoom(&driver) > before * 1.2, "right zooms in");
 }
+
+/// Whether the canvas shows the compass's angle plate reading `degrees`.
+fn compass_reads(driver: &PaintDriver, degrees: &str) -> bool {
+    let wanted = format!("{degrees}\u{b0}");
+    driver.texts.iter().any(|(text, _)| *text == wanted)
+}
+
+#[test]
+fn a_turn_by_a_button_shows_the_compass_for_a_moment() {
+    let mut driver = PaintDriver::new("dials-compass");
+    driver.settle(2);
+    assert!(!compass_reads(&driver, "15.0"));
+    let turn = dial(&driver, "sue-paint-nav-turn-dial");
+    let density = sue_wm::ui::Density::Compact;
+    let (side, gap) = (density.icon_button(), density.gap());
+    let right = egui::pos2(turn.right() + gap + side / 2.0, turn.bottom() - side / 2.0);
+    click(&mut driver, right);
+    assert!(compass_reads(&driver, "15.0"), "{:?}", driver.texts);
+    // It goes after a moment: 45 frames of 16 ms each.
+    for _ in 0..45 {
+        driver.step(Vec::new());
+    }
+    assert!(!compass_reads(&driver, "15.0"));
+}
+
+#[test]
+fn the_transform_bars_angle_has_a_dial_and_the_bar_stays_on_the_canvas() {
+    let mut driver = PaintDriver::new("dials-transform");
+    driver.settle(2);
+    driver.command("edit.transform.rotate");
+    driver.settle(4);
+    let tab = driver
+        .rect_of("Untitled")
+        .or_else(|| driver.rect_of("Sample"));
+    let centre = driver
+        .rect_of("Center of rotation")
+        .unwrap_or_else(|| panic!("the transform bar: {:?}", driver.texts));
+    if let Some(tab) = tab {
+        assert!(
+            centre.left() >= tab.left() - 8.0,
+            "the bar runs off the canvas: {centre:?} left of {tab:?}"
+        );
+    }
+    let dial = dial(&driver, "sue-paint-transform-angle-dial");
+    let angle = driver.rect_of("Angle").expect("the angle's caption");
+    assert!(
+        (dial.center().y - angle.center().y).abs() < dial.height(),
+        "the dial stands on its caption's row: {dial:?} {angle:?}"
+    );
+    driver.command("edit.transform.cancel");
+}
