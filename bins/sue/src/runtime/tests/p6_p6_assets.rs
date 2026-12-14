@@ -651,11 +651,15 @@ fn step_00_20_56_fgv_16_a_step_keeps_the_settings_of_its_dialog() {
     press(&mut paint, egui::Key::Escape);
     paint.settle(4);
     assert_eq!(pixels(&paint, layer), drawn, "cancelled");
-    // Recorded at a radius of its own, near the slider's far end.
+    // Recorded at a radius of its own, typed into the radius's bar (a
+    // click on a value bar types; the first Enter takes the number, the
+    // second the dialog).
     paint.command("filter.gaussian");
     paint.settle(4);
     let radius = named(&mut paint, &label_of_text("radius"));
-    click_at(&mut paint, pos2(radius.right() - 6.0, radius.center().y));
+    click_at(&mut paint, radius.center());
+    paint.step(vec![egui::Event::Text("20".to_owned())]);
+    press(&mut paint, egui::Key::Enter);
     press(&mut paint, egui::Key::Enter);
     paint.command("auto.record");
     paint.settle(4);
