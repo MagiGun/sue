@@ -1106,7 +1106,7 @@ const COMMON_DPI: [f64; 6] = [72.0, 150.0, 300.0, 350.0, 600.0, 1200.0];
 /// with a list of the common ones in it.
 fn resolution_combo(ui: &mut Ui, dpi: &mut f64, name: &str, theme: &Theme) {
     let unit = tr!("dpi");
-    let shown = |value: f64| format!("{value} {unit}");
+    let shown = |value: f64| format!("{value}");
     // What is typed stays as typed while the field has the keyboard; the
     // rest of the time it reads the resolution the canvas gets.
     let typed = egui::Id::unique("sue-paint-new-dpi-typed");
@@ -1116,6 +1116,7 @@ fn resolution_combo(ui: &mut Ui, dpi: &mut f64, name: &str, theme: &Theme) {
     let options: Vec<String> = COMMON_DPI.iter().map(|value| shown(*value)).collect();
     let density = Density::of(ui);
     let response = combo("sue-paint-new-dpi", &mut text, &options)
+        .suffix(&unit)
         .label(name)
         .width(density.number_box() + density.control_height())
         .show(ui, theme);
@@ -1124,7 +1125,7 @@ fn resolution_combo(ui: &mut Ui, dpi: &mut f64, name: &str, theme: &Theme) {
     // (Enter, Tab or a click elsewhere), as in a number field.
     let picked = response.changed() && options.contains(&text);
     if (picked || response.lost_focus())
-        && let Some(value) = sue_wm::ui::input::parse_number(&text, &unit)
+        && let Some(value) = sue_wm::ui::input::parse_number(&text, &unit, *dpi)
     {
         *dpi = value.round().clamp(1.0, 2400.0);
     }

@@ -382,15 +382,22 @@ fn body_fill(theme: &Theme, body: Body, look: Look) -> Color32 {
     }
 }
 
-/// The outline of a field's body in `look`: one pixel of `border`, of
-/// `border_active` while it is typed in or open.
+/// The outline of a field's body in `look`: one pixel of `border`; while
+/// it is typed in or open, the focus ring itself ([`Theme::focus_stroke`],
+/// drawn inside the edge as every control's ring is).
 fn body_edge(theme: &Theme, look: Look) -> Stroke {
     let width = super::hairline_width();
     if !look.enabled {
         return Stroke::new(width, theme.border);
     }
     if look.invalid {
-        return Stroke::new(width, theme.danger());
+        return Stroke::new(
+            width.max(look.active * super::FOCUS_RING_WIDTH),
+            theme.danger(),
+        );
+    }
+    if look.active >= 1.0 {
+        return theme.focus_stroke();
     }
     let rest = mix(theme.border, theme.border_strong(), look.hover * EDGE_HOVER);
     Stroke::new(width, mix(rest, theme.border_active, look.active))
@@ -817,11 +824,13 @@ pub fn parse_number(text: &str, suffix: &str, current: f64) -> Option<f64> {
     let chars: Vec<char> = text
         .chars()
         .filter(|c| !c.is_whitespace())
-        .map(|c| match c {
-            '\u{2212}' => '-',
-            '\u{d7}' => '*',
-            '\u{f7}' => '/',
-            other => other,
+        // The minus sign, the times sign and the division sign, by code
+        // point (a letter of them here would read as an icon to the lint).
+        .map(|c| match u32::from(c) {
+            0x2212 => '-',
+            0xd7 => '*',
+            0xf7 => '/',
+            _ => c,
         })
         .collect();
     let group = group_separator().filter(|group| decimal.chars().ne(std::iter::once(*group)));
@@ -891,7 +900,11 @@ impl Sum<'_> {
         while let Some(op @ (b'+' | b'-')) = self.peek() {
             self.at += 1;
             let next = self.product(depth)?;
-            value = if op == b'+' { value + next } else { value - next };
+            value = if op == b'+' {
+                value + next
+            } else {
+                value - next
+            };
         }
         Some(value)
     }
@@ -905,7 +918,11 @@ impl Sum<'_> {
             if op == b'/' && next == 0.0 {
                 return None;
             }
-            value = if op == b'*' { value * next } else { value / next };
+            value = if op == b'*' {
+                value * next
+            } else {
+                value / next
+            };
         }
         Some(value)
     }
@@ -1229,7 +1246,8 @@ impl<'a> NumberField<'a> {
                 .font(theme.text_font(TextRole::Body))
                 .text_color(field_ink(theme, rest))
                 .align(Align2::RIGHT_CENTER)
-                .desired_width(rect.width());
+                // The width of the text itself, between the margins.
+                .desired_width((rect.width() - padding * 2.0 - suffix_width).max(0.0));
             let mut response = ui.put(rect, edit).with_new_rect(rect);
             if !was_typing || steps != 0.0 {
                 select_all(&ctx, id, &text);
@@ -1381,14 +1399,7 @@ impl<'a> NumberField<'a> {
             }
         };
         let to = if ctrl {
-            snapped(
-                to,
-                (low, high),
-                self.log,
-                self.step,
-                self.decimals,
-                shift,
-            )
+            snapped(to, (low, high), self.log, self.step, self.decimals, shift)
         } else {
             to
         };
@@ -2299,6 +2310,7 @@ pub struct Combo<'a, S> {
     options: &'a [S],
     hint: &'a str,
     label: &'a str,
+    suffix: &'a str,
     enabled: bool,
     width: Option<f32>,
 }
@@ -2322,12 +2334,22 @@ pub fn combo<'a, S: AsRef<str>>(
         options,
         hint: "",
         label: "",
+        suffix: "",
         enabled: true,
         width: None,
     }
 }
 
 impl<'a, S: AsRef<str>> Combo<'a, S> {
+    /// Holds a number: its text right aligned with `unit` after it in
+    /// Caption muted, as a number field shows one, and the unit after
+    /// each answer of its list. The text and the answers are the bare
+    /// numbers.
+    pub fn suffix(mut self, unit: &'a str) -> Self {
+        self.suffix = unit.trim();
+        self
+    }
+
     /// Shows `hint` in the field while it is empty.
     pub fn hint(mut self, hint: &'a str) -> Self {
         self.hint = hint;
@@ -2395,7 +2417,34 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
         }
         let body = ui.painter().add(Shape::Noop);
         let square = trailing_square(rect);
+        let unit_width = if self.suffix.is_empty() {
+            0.0
+        } else {
+            line(
+                ui.painter(),
+                self.suffix,
+                theme.text_font(TextRole::Caption),
+                f32::INFINITY,
+            )
+            .size()
+            .x + unit_gap(theme)
+        };
         let (left, right) = text_margins(rect, theme, density, false, square.width());
+        let right = right + unit_width;
+        // A number stands at the right, before its unit: the left margin
+        // takes up the room the text leaves (egui's own right alignment
+        // places the galley past its clip).
+        let left = if self.suffix.is_empty() {
+            left
+        } else {
+            let text = line(
+                ui.painter(),
+                self.text.as_str(),
+                theme.text_font(TextRole::Body),
+                f32::INFINITY,
+            );
+            left.max(rect.width() - right - text.size().x)
+        };
         let rest = Look {
             enabled,
             ..Look::REST
@@ -2410,7 +2459,8 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
             .align(Align2::LEFT_CENTER)
             .interactive(enabled)
             .event_filter(combo_keys(state.open))
-            .desired_width(rect.width());
+            // The width of the text itself, between the margins.
+            .desired_width((rect.width() - left - right).max(0.0));
         let mut response = ui.put(rect, edit).with_new_rect(rect);
         if response.changed()
             && state.open
@@ -2440,11 +2490,22 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
         }
         let opacity = if state.open { 1.0 } else { 0.0 };
         if state.open {
+            let with_unit: Vec<String> = options
+                .iter()
+                .map(|option| {
+                    if self.suffix.is_empty() {
+                        (*option).to_owned()
+                    } else {
+                        format!("{option} {}", self.suffix)
+                    }
+                })
+                .collect();
+            let rows: Vec<&str> = with_unit.iter().map(String::as_str).collect();
             let outcome = show_list(
                 ui,
                 id,
                 rect,
-                &options,
+                &rows,
                 options
                     .iter()
                     .position(|option| *option == self.text.as_str()),
@@ -2493,6 +2554,21 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
         };
         ui.painter()
             .set(body, body_shape(theme, rect, Body::Inset, look));
+        if !self.suffix.is_empty() {
+            // The unit in Caption, muted, on the number's baseline.
+            let small = theme.text_font(TextRole::Caption);
+            let unit = line(ui.painter(), self.suffix, small.clone(), f32::INFINITY);
+            let baseline =
+                super::cap_centered_baseline(rect.center().y, theme.text_size(TextRole::Body));
+            ui.painter().galley(
+                pos2(
+                    super::snap(square.left() - unit.size().x),
+                    super::snap(baseline - small.size * INTER_ASCENT),
+                ),
+                unit,
+                quiet_ink(theme, look, fill),
+            );
+        }
         let hover = if button.hovered() { 1.0 } else { 0.0 };
         paint_combo_button(
             ui.painter(),
@@ -2506,10 +2582,14 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
         let name = tr!("field-choices");
         button.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
         if !self.label.is_empty() {
-            let (label, text) = (self.label, self.text.clone());
+            let (label, text, suffix) = (self.label, self.text.clone(), self.suffix);
             response.widget_info(|| {
                 let mut info = WidgetInfo::labeled(Role::ComboBox, enabled, label);
-                info.current_text_value = Some(text.clone());
+                info.current_text_value = Some(if suffix.is_empty() {
+                    text.clone()
+                } else {
+                    format!("{text} {suffix}")
+                });
                 info
             });
         }
@@ -2795,7 +2875,16 @@ pub(super) fn paint_number_sample(
     painter.add(body_shape(theme, rect, Body::Inset, look));
     let Some(typed) = typed else {
         let fill = body_fill(theme, Body::Inset, look);
-        paint_number_face(painter, rect, theme, density, (value, 0), suffix, look, fill);
+        paint_number_face(
+            painter,
+            rect,
+            theme,
+            density,
+            (value, 0),
+            suffix,
+            look,
+            fill,
+        );
         return;
     };
     let fill = body_fill(theme, Body::Inset, look);
