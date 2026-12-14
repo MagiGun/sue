@@ -19,7 +19,7 @@
 //!
 //! A project whose file is gone stays on the list greyed out: it cannot
 //! be opened, and its Remove takes it off at once (only the list forgets
-//! it; no file is touched). Work Sue kept by itself that was never saved
+//! it; no file is touched; the notice that says so offers Undo). Work Sue kept by itself that was never saved
 //! shows among them too, so it can be brought back: a click recovers it,
 //! and its Discard throws it away (the notice that says so offers Undo).
 //! With nothing on the list the page says so under the header, and Sue
@@ -97,7 +97,8 @@ pub fn grid(width: f32) -> (usize, f32) {
 pub enum HubRow {
     /// The card: opens the project (only while its file is there).
     Open(PathBuf),
-    /// The card's Remove: takes the project off the list at once.
+    /// The card's Remove: takes the project off the list at once, with an
+    /// Undo.
     Remove(PathBuf),
     /// The card of work Sue kept that was never saved: brings it back.
     Recover(String),
@@ -867,7 +868,18 @@ impl Shell {
                 }
             }
             // Off the list at once: no question, and no file is touched.
-            HubRow::Remove(path) => io.requests.push(ShellRequest::Forget(path)),
+            // The notice's Undo puts it back where it stood.
+            HubRow::Remove(path) => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                self.notify_undoable(
+                    tr!("start-removed-from-list", name = name),
+                    ShellRequest::PutBack(path.clone()),
+                );
+                io.requests.push(ShellRequest::Forget(path));
+            }
             HubRow::Recover(id) => io.requests.push(ShellRequest::Recover(id)),
             HubRow::Discard(id) => io.requests.push(ShellRequest::Discard(id)),
             HubRow::Reveal(path) => io.requests.push(ShellRequest::Command(format!(

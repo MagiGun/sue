@@ -319,6 +319,9 @@ pub enum ShellRequest {
     },
     /// Forget a file in the work Sue remembers.
     Forget(PathBuf),
+    /// Bring a file this run forgot back to its place in the work Sue
+    /// remembers (the Undo of Sue START's Remove from the List).
+    PutBack(PathBuf),
     /// Bring back work Sue kept by itself (an autosave, by its id) and open
     /// it in its studio.
     Recover(String),

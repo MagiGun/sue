@@ -33,10 +33,6 @@ const TINT: f32 = 0.45;
 /// How see-through the copy of a dragged row is.
 const GHOST: f32 = 0.7;
 
-/// The size of the question asked before folders are deleted (until the
-/// dialog host sizes dialogs by their content).
-pub(crate) const DELETE_FOLDERS_SIZE: egui::Vec2 = egui::Vec2::new(400.0, 220.0);
-
 /// What the Layer palette keeps between frames.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LayerPalette {
@@ -1812,58 +1808,6 @@ impl SuePaint {
                 Self::apply(cx, sue_core::txn::Rename::new(id, name));
             }
         }
-    }
-
-    /// The body of the question asked before picked folders are deleted.
-    pub(crate) fn delete_folders_ui(
-        ui: &mut Ui,
-        quiet: &mut bool,
-        theme: &Theme,
-    ) -> crate::dialogs::Outcome {
-        ui.label(
-            egui::RichText::new(tr!("delete-layer-folders-question"))
-                .font(theme.text_font(TextRole::Body))
-                .color(theme.text),
-        );
-        ui.add_space(theme.space(Space::P8));
-        if sue_wm::ui::checkbox("sue-paint-delete-quiet", &tr!("do-not-show-again"), *quiet)
-            .show(ui, theme)
-            .clicked()
-        {
-            *quiet = !*quiet;
-        }
-        ui.add_space(theme.space(Space::P8));
-        let mut outcome = crate::dialogs::Outcome::Open;
-        ui.horizontal(|ui| {
-            if sue_wm::ui::button("sue-paint-delete-folders", &tr!("delete"))
-                .danger()
-                .show(ui, theme)
-                .clicked()
-            {
-                outcome = crate::dialogs::Outcome::Ok;
-            }
-            if sue_wm::ui::button("sue-paint-delete-keep", &tr!("cancel"))
-                .show(ui, theme)
-                .clicked()
-            {
-                outcome = crate::dialogs::Outcome::Cancel;
-            }
-        });
-        outcome
-    }
-
-    /// Delete in that question: the folders go, and with "Do not show
-    /// again" ticked Sue stops asking.
-    pub(crate) fn delete_folders_ok(&mut self, cx: &mut AppletContext<'_>, quiet: bool) {
-        if quiet
-            && let Err(error) = cx.edit_rice(sue_rice::SetRiceValue::new(
-                crate::studio::ASK_DELETE_FOLDERS,
-                sue_rice::RiceValue::Bool(false),
-            ))
-        {
-            cx.fail(error.to_string());
-        }
-        self.delete_layers(cx, true);
     }
 
     /// Shift+click: every shown layer from the current one to `to` is
