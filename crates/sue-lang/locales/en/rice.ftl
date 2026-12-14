@@ -78,7 +78,7 @@ typography-ui_font = Interface font
 
 ## [input]
 
-input-wheel_line_px = Mouse wheel step (px)
+input-wheel_line_px = Mouse wheel step
     .description = How far one notch of the mouse wheel scrolls a list
 
 ## [io]

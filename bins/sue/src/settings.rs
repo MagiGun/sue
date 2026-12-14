@@ -327,6 +327,21 @@ pub struct Settings {
     packages: packages::PackagesUi,
 }
 
+/// The unit after a number setting's value, read from the end of its key
+/// as the settings file names it (`_px`, `_ms`, `_seconds`, `_mib`,
+/// `_hz`), so its name needs none.
+fn unit_of(path: &str) -> String {
+    let last = path.rsplit(['_', '.']).next().unwrap_or("");
+    match last {
+        "px" => tr!("unit-px"),
+        "ms" => tr!("unit-ms"),
+        "seconds" => tr!("unit-seconds"),
+        "mib" => tr!("unit-mib"),
+        "hz" => tr!("unit-hz"),
+        _ => String::new(),
+    }
+}
+
 /// The value `path` starts with: the one in the settings Sue ships.
 fn default_of(path: &str) -> Option<RiceValue> {
     static SHIPPED: std::sync::OnceLock<Option<RiceSchema>> = std::sync::OnceLock::new();
@@ -592,8 +607,10 @@ impl Settings {
             ))
             .1;
         let mut number = value;
+        let unit = unit_of(entry.path());
         let mut bar = ui::slider(("sue-slider", entry.path()), &mut number, range)
             .name(tip.name)
+            .suffix(&unit)
             .decimals(decimals);
         match default_of(entry.path()) {
             Some(RiceValue::Int(shipped)) => bar = bar.default_value(shipped as f64),
