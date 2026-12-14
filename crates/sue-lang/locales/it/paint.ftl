@@ -1569,7 +1569,6 @@ studio-key-space = Spazio
 studio-return-home = Torna alla home
 studio-to-simple = Passa alla modalita Semplice
 studio-app-settings = Impostazioni app
-no-brush-size-for-this-tool = Questo strumento non ha una dimensione del pennello
 transfer-to-lower-layer = Trasferisci sul livello inferiore
 create-layer-mask = Crea maschera di livello
 preferences = Preferenze

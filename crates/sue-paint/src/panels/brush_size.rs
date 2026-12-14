@@ -2,7 +2,7 @@
 
 use egui::{Align2, Id, Rect, Sense, Stroke, Ui, pos2};
 use sue_wm::Theme;
-use sue_wm::ui::{Radius, Space, TextRole};
+use sue_wm::ui::{Radius, Space};
 
 use crate::dock::Palette;
 use crate::panels::{header, tall_slider};
@@ -29,24 +29,23 @@ fn size_text(size: f32) -> String {
 }
 
 impl SuePaint {
-    /// `true` when the tool out has a brush size these palettes set.
-    fn has_brush_size(&self) -> bool {
-        let tool = self.toolbox.tool();
-        tool.paints() || matches!(tool, Tool::Fill | Tool::Gradient)
+    /// `true` when the tool out has a brush size these palettes set: the
+    /// tools that paint, Fill, Gradient, Blend and the selection pens.
+    pub(crate) fn has_brush_size(&self) -> bool {
+        let sub = self.toolbox.current();
+        let tool = sub.tool;
+        tool.paints()
+            || matches!(tool, Tool::Fill | Tool::Gradient | Tool::Blend)
+            || (tool == Tool::Select && sub.mode >= 4)
     }
 
     /// Brush Size: Clip Studio Paint's grid of sizes, each a dot of its
     /// size (up to the cell) over its number; a click takes it. A locked
     /// sub tool shows its size and takes none.
     pub(super) fn brush_size_grid(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
+        // Without a brush size the dock gives the room away
+        // (`dock::give_room_away`) and nothing is drawn.
         if !self.has_brush_size() {
-            ui.painter().text(
-                body.center_top() + egui::Vec2::Y * theme.space(Space::P16),
-                Align2::CENTER_CENTER,
-                tr!("no-brush-size-for-this-tool"),
-                theme.text_font(TextRole::Caption),
-                theme.text_muted(),
-            );
             return;
         }
         let locked = self.toolbox.current().locked;
@@ -113,7 +112,7 @@ impl SuePaint {
                 fill.map_or_else(|| theme.text_muted(), |fill| theme.text_muted_on(fill)),
             );
             sue_wm::ui::focus_ring(ui, &response, radius, theme);
-            if response.on_hover_text(&name).clicked() {
+            if response.clicked() {
                 take = Some(*size);
             }
         }

@@ -137,7 +137,10 @@ impl SuePaint {
             .get_by_id(info.id)
             .is_ok_and(|entity| entity.class() == doc::GRADIENT_LAYER);
         let three = crate::three::is_3d(&cx.world.arena, info.id);
-        sue_wm::ui::ScrollView::vertical("sue-paint-layer-property").show(ui, theme, |ui| {
+        // Rows that do not fit scroll, and the bar stays in sight so a
+        // row cut at the bottom reads as more below, never as the end.
+        let scroll = sue_wm::ui::ScrollView::vertical("sue-paint-layer-property").always_bars(true);
+        scroll.show(ui, theme, |ui| {
             Density::Compact.scope(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
                 ui.add(

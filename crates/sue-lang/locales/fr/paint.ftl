@@ -1503,7 +1503,6 @@ studio-key-space = Espace
 studio-return-home = Retour à l'accueil
 studio-to-simple = Passer au mode Simple
 studio-app-settings = Paramètres de l'application
-no-brush-size-for-this-tool = Cet outil n'a pas de taille de pinceau
 transfer-to-lower-layer = Transférer au calque inférieur
 create-layer-mask = Créer un masque de calque
 preferences = Préférences

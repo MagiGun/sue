@@ -1600,7 +1600,6 @@ studio-key-space = 空格
 studio-return-home = 返回主页
 studio-to-simple = 切换至简单模式
 studio-app-settings = 应用设置
-no-brush-size-for-this-tool = 此工具没有笔刷大小
 transfer-to-lower-layer = 向下转写图层
 create-layer-mask = 创建图层蒙版
 preferences = 首选项

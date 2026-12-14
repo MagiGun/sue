@@ -1502,7 +1502,6 @@ studio-key-space = Leertaste
 studio-return-home = Zur Startseite
 studio-to-simple = Zum einfachen Modus wechseln
 studio-app-settings = App-Einstellungen
-no-brush-size-for-this-tool = Dieses Werkzeug hat keine Pinselgröße
 transfer-to-lower-layer = An untere Ebene übertragen
 create-layer-mask = Ebenenmaske erstellen
 preferences = Einstellungen
