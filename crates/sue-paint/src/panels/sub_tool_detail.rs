@@ -34,6 +34,8 @@ pub(crate) struct ToolPalettes {
     /// Tools deleted this run, with where each stood, newest last, so
     /// Add Tool from Default brings them back as they were.
     pub removed: Vec<(usize, crate::tools::ToolSlot)>,
+    /// Quick Access at the pointer, while it is open.
+    pub pie: Option<crate::panels::quick_access::QuickPie>,
 }
 
 /// What the naming dialog names.
@@ -118,8 +120,7 @@ impl SuePaint {
                 let field =
                     sue_wm::ui::input::text_field("sue-paint-naming-name", &mut naming.name)
                         .label(&label)
-                        .show(ui, theme)
-                        .on_hover_text(&label);
+                        .show(ui, theme);
                 // Until the field has had the keys once; after that Enter
                 // gives them up and accepts.
                 if field.has_focus() {
@@ -235,7 +236,7 @@ impl SuePaint {
                         )
                         .selected(*category == chosen)
                         .show(ui, theme);
-                        if row.response.on_hover_text(&label).clicked() {
+                        if row.response.clicked() {
                             self.tool_palettes.detail = Some(*category);
                         }
                     }
@@ -285,7 +286,6 @@ impl SuePaint {
                 self.tool_palettes.headings,
             )
             .show(ui, theme)
-            .on_hover_text(&label)
             .clicked()
             {
                 self.tool_palettes.headings = !self.tool_palettes.headings;

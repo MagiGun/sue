@@ -461,10 +461,7 @@ impl<'h> Rows<'h> {
             if sue_wm::ui::whole_turn(&(f64::from(*range.start())..=f64::from(*range.end()))) {
                 slider = slider.angle(sue_wm::ui::Zero::Right);
             }
-            let changed = grid
-                .slider(ui, theme, label, slider)
-                .on_hover_text(label)
-                .changed();
+            let changed = grid.slider(ui, theme, label, slider).changed();
             if changed {
                 *value = shown as f32;
             }
@@ -538,7 +535,10 @@ impl<'h> Rows<'h> {
             let response = sue_wm::ui::checkbox(("sue-paint-tool-check", id), label, *value)
                 .enabled(enabled)
                 .show_at(ui, row.field(), theme);
-            let response = response.on_hover_text(hint.unwrap_or(label));
+            let response = match hint {
+                Some(hint) => response.on_hover_text(hint),
+                None => response,
+            };
             if response.clicked() {
                 *value = !*value;
                 return true;
@@ -571,7 +571,6 @@ impl<'h> Rows<'h> {
                 && strip.size(ui.painter(), theme, Density::of(ui)).x <= room.width();
             if fits {
                 let answer = strip.show_at(ui, room, theme);
-                let _ = answer.response.on_hover_text(label);
                 match answer.picked {
                     Some(picked) if picked != *chosen => {
                         *chosen = picked;
@@ -584,7 +583,6 @@ impl<'h> Rows<'h> {
                     .label(label)
                     .enabled(enabled)
                     .show_at(ui, room, theme)
-                    .on_hover_text(label)
                     .changed()
             }
         })
@@ -628,7 +626,7 @@ impl<'h> Rows<'h> {
                 row.field().min,
                 egui::vec2(size.x.min(row.field().width()), row.rect.height()),
             );
-            button.show_at(ui, at, theme).on_hover_text(label).clicked()
+            button.show_at(ui, at, theme).clicked()
         })
         .unwrap_or(false)
     }

@@ -318,8 +318,7 @@ impl SuePaint {
         let name = tr!("more-buttons");
         let response =
             sue_wm::ui::icon_button("sue-paint-bar-more", sue_wm::icons::Icon::More, &name)
-                .show_at(ui, at, theme)
-                .on_hover_text(&name);
+                .show_at(ui, at, theme);
         let open_id = Id::unique("sue-paint-bar-more-open");
         let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
         if response.clicked() {

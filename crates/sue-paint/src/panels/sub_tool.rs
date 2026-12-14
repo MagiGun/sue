@@ -212,7 +212,12 @@ impl SuePaint {
                     ink,
                 );
                 sue_wm::ui::focus_ring(&inner, &response, 0.0, theme);
-                let response = response.on_hover_text(name);
+                // The name in full on hover only where the tab cut it.
+                let response = if wants[group] > width + 0.5 {
+                    response.on_hover_text(name)
+                } else {
+                    response
+                };
                 chips.push((group, tab));
                 if response.clicked() && !chosen {
                     let first = entry.group_range(group).start;

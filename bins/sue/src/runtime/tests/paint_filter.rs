@@ -513,7 +513,7 @@ fn gradient_map_offers_its_set_and_maps_with_stops() {
             "Dusk",
             "Forest",
             "Mixing Rate",
-            "Position (%)",
+            "Position",
         ],
     );
     driver.click_text("Dusk");
@@ -548,12 +548,12 @@ fn a_click_on_the_gradient_bar_adds_a_stop_and_delete_takes_it_away() {
     let (mut driver, _) = canvas("paint-filter-gradient-stops");
     driver.command("filter.gradient_map");
     driver.settle(4);
-    let position = driver.rect_of("Position (%)").expect("the stop's place");
+    let position = driver.rect_of("Position").expect("the stop's place");
     // The stop being edited is the first, at 0.
     // Found again each time: the dialog is as tall as what it holds, so
     // a row it adds or takes away moves the rest.
     let field = |driver: &PaintDriver| -> Vec<String> {
-        let position = driver.rect_of("Position (%)").expect("the stop's place");
+        let position = driver.rect_of("Position").expect("the stop's place");
         driver
             .texts
             .iter()
@@ -593,7 +593,7 @@ fn a_click_on_the_gradient_bar_adds_a_stop_and_delete_takes_it_away() {
     // Two stops are the least: Delete does nothing more.
     driver.step(vec![key(egui::Key::Delete, egui::Modifiers::NONE)]);
     driver.settle(4);
-    assert!(driver.rect_of("Position (%)").is_some(), "still open");
+    assert!(driver.rect_of("Position").is_some(), "still open");
 }
 
 #[test]

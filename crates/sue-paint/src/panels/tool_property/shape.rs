@@ -321,7 +321,6 @@ fn tip_list(
             if sue_wm::ui::button("sue-paint-tip-add", &add)
                 .enabled(enabled)
                 .show(ui, theme)
-                .on_hover_text(&add)
                 .clicked()
             {
                 work.tip_search = match work.tip_search {
@@ -357,7 +356,7 @@ fn tip_list(
                     };
                     let row = sue_wm::ui::list_row(("sue-paint-tip-pick", tip.id), &shown)
                         .show(ui, theme);
-                    if row.response.on_hover_text(&shown).clicked() && enabled {
+                    if row.response.clicked() && enabled {
                         let mut more = tips.to_vec();
                         more.push(tip.id);
                         out = Some(more);
