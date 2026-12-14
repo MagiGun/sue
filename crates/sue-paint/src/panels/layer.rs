@@ -404,13 +404,11 @@ impl SuePaint {
         let field = theme.space(Space::P48) + theme.space(Space::P16);
         let split = area.left() + (area.width() * 0.45).max(field);
         let blend_rect = Rect::from_min_max(area.min, pos2(split - gap, area.bottom()));
-        let wedge_rect = Rect::from_min_max(
-            pos2(split, area.top()),
-            pos2(area.right() - field - gap, area.bottom()),
-        );
-        let number_rect = Rect::from_min_max(pos2(area.right() - field, area.top()), area.max);
+        // One opacity control: the value bar, dragged anywhere and typed
+        // into its number (D5).
+        let bar_rect = Rect::from_min_max(pos2(split, area.top()), area.max);
         let mut opacity = current.map_or(100.0, |info| f64::from(info.style.opacity) * 100.0);
-        let (changed, wedge, typed) = Density::Compact.scope(ui, |ui| {
+        let (changed, bar) = Density::Compact.scope(ui, |ui| {
             let label = tr!("blending-mode");
             let changed = sue_wm::ui::dropdown("sue-paint-blend", &mut chosen, &names)
                 .label(&label)
@@ -418,18 +416,14 @@ impl SuePaint {
                 .show_at(ui, blend_rect, theme)
                 .changed();
             let opacity_name = tr!("opacity");
-            let wedge = sue_wm::ui::wedge("sue-paint-layer-opacity", &mut opacity, 0.0..=100.0)
-                .label(&opacity_name)
-                .enabled(current.is_some())
-                .show_at(ui, wedge_rect, theme);
-            let typed = sue_wm::ui::number_field("sue-paint-layer-opacity-number", &mut opacity)
-                .range(0.0..=100.0)
+            let bar = sue_wm::ui::slider("sue-paint-layer-opacity", &mut opacity, 0.0..=100.0)
+                .name(&opacity_name)
                 .decimals(0)
-                .suffix("%")
-                .label(&opacity_name)
+                .suffix(&tr!("lt-percent"))
+                .default_value(100.0)
                 .enabled(current.is_some())
-                .show_at(ui, number_rect, theme);
-            (changed, wedge, typed)
+                .show_at(ui, bar_rect, theme);
+            (changed, bar)
         });
         let Some(info) = current else {
             return;
@@ -439,14 +433,9 @@ impl SuePaint {
         if changed && let Some(mode) = modes.get(chosen) {
             Self::apply(cx, doc::set(info.id, picture::BLEND, mode.name()));
         }
-        let response = if typed.changed() || typed.lost_focus() {
-            typed
-        } else {
-            wedge
-        };
         self.live_property(
             cx,
-            &response,
+            &bar,
             info.id,
             picture::OPACITY,
             Value::Float(opacity / 100.0),

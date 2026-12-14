@@ -796,29 +796,6 @@ fn each_handle_of_a_range_takes_the_keys_when_it_holds_focus() {
     assert_eq!((low, high), (21.0, 21.0), "it stops at the low handle");
 }
 
-// ----- The wedge -----------------------------------------------------------------
-
-#[test]
-fn a_wedge_is_set_where_it_is_pressed_and_follows_a_drag() {
-    let mut harness = Harness::new();
-    let mut value = 50.0;
-    let rect = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 22.0));
-    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
-        wedge("size", value, 0.0..=100.0).show_at(ui, rect, theme)
-    };
-    let shape = wedge_rect(rect);
-    let at = |share: f32| pos2(shape.left() + share * shape.width(), shape.center().y);
-    harness.click(at(0.1), |ui, theme| draw(ui, theme, &mut value));
-    assert_eq!(value, 10.0);
-    harness.drag(
-        at(0.1),
-        at(1.0) + vec2(50.0, 0.0),
-        Modifiers::NONE,
-        |ui, theme| draw(ui, theme, &mut value),
-    );
-    assert_eq!(value, 100.0);
-}
-
 // ----- Every component, laid out --------------------------------------------------
 
 #[test]

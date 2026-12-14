@@ -9,9 +9,6 @@
 //!   bottom over a checkerboard.
 //! - [`range`]: one track with two handles, for a lowest and a highest
 //!   value.
-//! - [`wedge`]: a triangle that grows to the right, lit up to the value,
-//!   as the compact size and opacity sliders of a tool's settings are
-//!   drawn.
 //!
 //! Every one follows the pointer from where it went down, takes the
 //! arrow keys while it holds focus (Page Up and Page Down ten steps, Home
@@ -1858,259 +1855,6 @@ impl<'a> RangeSlider<'a> {
     }
 }
 
-// ----- The wedge ----------------------------------------------------------------
-
-/// A wedge slider. Made by [`wedge`].
-#[must_use = "a wedge is drawn by `show`"]
-pub struct Wedge<'a> {
-    salt: IdSalt,
-    value: &'a mut f64,
-    range: RangeInclusive<f64>,
-    label: &'a str,
-    log: bool,
-    step: Option<f64>,
-    decimals: usize,
-    enabled: bool,
-    width: Option<f32>,
-    default: Option<f64>,
-}
-
-/// A wedge that holds `value` inside `range`. `salt` names it among the
-/// controls of its `Ui`.
-pub fn wedge(salt: impl AsIdSalt, value: &mut f64, range: RangeInclusive<f64>) -> Wedge<'_> {
-    Wedge {
-        salt: IdSalt::new(salt),
-        value,
-        range,
-        label: "",
-        log: false,
-        step: None,
-        decimals: 0,
-        enabled: true,
-        width: None,
-        default: None,
-    }
-}
-
-/// The height of a wedge at `density`.
-fn wedge_height(density: Density) -> f32 {
-    (density.control_height() * 0.75).round()
-}
-
-impl<'a> Wedge<'a> {
-    /// The name assistive technology reads out for it.
-    pub fn label(mut self, label: &'a str) -> Self {
-        self.label = label;
-        self
-    }
-
-    /// Maps the values by their logarithm (sizes).
-    pub fn logarithmic(mut self) -> Self {
-        self.log = true;
-        self
-    }
-
-    /// What one arrow key adds.
-    pub fn step(mut self, step: f64) -> Self {
-        self.step = Some(step.abs());
-        self
-    }
-
-    /// How many digits after the decimal separator it keeps.
-    pub fn decimals(mut self, decimals: usize) -> Self {
-        self.decimals = decimals.min(9);
-        self
-    }
-
-    /// Whether it can be used.
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-
-    /// Makes it `width` wide. Without it, it is as wide as the room.
-    pub fn width(mut self, width: f32) -> Self {
-        self.width = Some(width);
-        self
-    }
-
-    /// The value it goes back to on Ctrl+click and from its right-click
-    /// menu, marked by a tick.
-    pub fn default_value(mut self, value: f64) -> Self {
-        self.default = Some(value);
-        self
-    }
-
-    /// Shows it in the layout of `ui`.
-    pub fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
-        let density = Density::of(ui);
-        let width = match self.width {
-            Some(width) => width,
-            None if ui.available_width().is_finite() => ui.available_width(),
-            None => density.control_height() * 5.0,
-        };
-        let rect = ui
-            .allocate_space(vec2(width.max(24.0), wedge_height(density)))
-            .1;
-        self.show_at(ui, rect, theme)
-    }
-
-    /// Shows it at `rect`, where the caller lays things out by hand.
-    pub fn show_at(self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
-        let density = Density::of(ui);
-        let id = control_id(ui, self.salt);
-        let enabled = self.enabled && ui.is_enabled();
-        let scale = Scale::new(&self.range, self.log);
-        let shape = wedge_rect(rect);
-        let sense = if enabled {
-            Sense::click_and_drag()
-        } else {
-            Sense::hover()
-        };
-        let mut response = ui
-            .interact(hit_rect(rect, density.min_hit()), id, sense)
-            .with_new_rect(rect);
-        let old = *self.value;
-        let waits = command_held(ui) && self.default.is_some() && !response.dragged();
-        if enabled
-            && !waits
-            && let Some(t) = held_share(ui, &response, shape, false, scale.to_unit(old))
-        {
-            *self.value = settle(scale, t, self.decimals, self.step, ui);
-        }
-        if enabled
-            && reset_asked(ui, &response, self.default, theme)
-            && let Some(default) = self.default
-        {
-            *self.value = scale.clamp(default);
-        }
-        let (steps, end) = keyed(ui, id, enabled && response.has_focus());
-        if steps != 0 {
-            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals, 1.0);
-        }
-        if let Some(end) = end {
-            *self.value = if end { scale.high } else { scale.low };
-        }
-        if enabled && !response.dragged() {
-            let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(rect));
-            if steps != 0 {
-                let fraction = if fine { SLOW } else { 1.0 };
-                *self.value = stepped(
-                    *self.value,
-                    steps,
-                    scale,
-                    self.step,
-                    self.decimals,
-                    fraction,
-                );
-            }
-        }
-        let look = Look::of(ui, &response, enabled, false);
-        let look = Look {
-            pressed: look.pressed || response.dragged(),
-            ..look
-        };
-        paint_wedge(
-            ui.painter(),
-            rect,
-            scale.to_unit(*self.value) as f32,
-            self.default.map(|value| scale.to_unit(value) as f32),
-            theme,
-            look,
-        );
-        if *self.value != old {
-            response.mark_changed();
-        }
-        let (label, value) = (self.label, *self.value);
-        response.widget_info(|| WidgetInfo::slider(enabled, value, label));
-        response
-    }
-}
-
-/// Where the triangle of a wedge lies in `rect`.
-fn wedge_rect(rect: Rect) -> Rect {
-    rect.shrink2(vec2(1.0, 2.0))
-}
-
-/// Paints a wedge over `rect`, lit up to `t`, with a tick at `default`.
-fn paint_wedge(
-    painter: &Painter,
-    rect: Rect,
-    t: f32,
-    default: Option<f32>,
-    theme: &Theme,
-    look: Look,
-) {
-    let wedge = wedge_rect(rect);
-    let x = wedge.left() + t.clamp(0.0, 1.0) * wedge.width();
-    // The top edge at `x`: a point at the left, full height at the right.
-    let top_at = |x: f32| {
-        let u = (x - wedge.left()) / wedge.width().max(1.0);
-        wedge.bottom() - wedge.height() * (0.08 + 0.92 * u)
-    };
-    let lit = if look.enabled {
-        let hot = look.hover.max(if look.pressed { 1.0 } else { 0.0 });
-        mix(mix(theme.text, theme.surface(1), 0.22), theme.text, hot)
-    } else {
-        disabled_ink(theme)
-    };
-    let dark = theme.surface(0);
-    let part = |from: f32, to: f32, color: Color32| {
-        if to - from < 0.5 {
-            return;
-        }
-        painter.add(Shape::convex_polygon(
-            vec![
-                pos2(from, wedge.bottom()),
-                pos2(from, top_at(from)),
-                pos2(to, top_at(to)),
-                pos2(to, wedge.bottom()),
-            ],
-            color,
-            Stroke::NONE,
-        ));
-    };
-    part(wedge.left(), x, lit);
-    part(x, wedge.right(), dark);
-    let edge = if look.enabled {
-        theme.border_strong()
-    } else {
-        mix(theme.border, disabled_ink(theme), 0.4)
-    };
-    painter.add(Shape::closed_line(
-        vec![
-            pos2(wedge.left(), wedge.bottom()),
-            pos2(wedge.left(), top_at(wedge.left())),
-            pos2(wedge.right(), wedge.top()),
-            pos2(wedge.right(), wedge.bottom()),
-        ],
-        Stroke::new(1.0, edge),
-    ));
-    if let Some(default) = default {
-        let at = super::snap(wedge.left() + default.clamp(0.0, 1.0) * wedge.width())
-            + super::hairline_width() / 2.0;
-        let ink = if look.enabled {
-            theme.border_active
-        } else {
-            mix(theme.border, disabled_ink(theme), 0.4)
-        };
-        painter.line_segment(
-            [pos2(at, wedge.top()), pos2(at, wedge.bottom())],
-            Stroke::new(super::hairline_width(), ink),
-        );
-    }
-    let bar = if look.enabled {
-        theme.text
-    } else {
-        disabled_ink(theme)
-    };
-    painter.line_segment(
-        [pos2(x, wedge.top()), pos2(x, wedge.bottom())],
-        Stroke::new(if look.pressed { 2.0 } else { 1.5 }, bar),
-    );
-    focus::paint_focus_ring(painter, rect, theme.radius(Radius::Xs), look.focus, theme);
-}
-
 // ----- The review sheet ---------------------------------------------------------
 
 /// What a review sheet of the sliders shows.
@@ -2242,7 +1986,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
     let upper = Rect::from_min_max(rect.min, pos2(rect.right(), split));
     let lower = Rect::from_min_max(pos2(rect.left(), split - theme.space(Space::P16)), rect.max);
     let columns: Vec<&str> = STATES.iter().map(|(name, _)| *name).collect();
-    let rows = ["Slider", "Value bar, with a label", "Range", "Wedge"];
+    let rows = ["Slider", "Value bar, with a label", "Range"];
     let table = Table::new(
         painter,
         upper,
@@ -2270,7 +2014,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
                     );
                 }
                 1 => paint_slider_sample(painter, place, theme, density, *look),
-                2 => {
+                _ => {
                     let track = rail_in(place, density);
                     paint_rail(painter, track, 0.25, 0.7, theme, *look);
                     for (share, focused) in [(0.25, false), (0.7, true)] {
@@ -2287,13 +2031,6 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
                             handle_look,
                         );
                     }
-                }
-                _ => {
-                    let place = Rect::from_min_size(
-                        pos2(place.left(), place.center().y - wedge_height(density) / 2.0),
-                        vec2(width, wedge_height(density)),
-                    );
-                    paint_wedge(painter, place, 0.45, None, theme, *look);
                 }
             }
         }
@@ -2362,7 +2099,6 @@ fn live_column(ui: &mut Ui, theme: &Theme) {
     let mut plain = 0.6;
     let mut low = 20.0;
     let mut high = 80.0;
-    let mut wedge_value = 40.0;
     let mut tall_size = 30.0;
     let mut opacity = 80.0;
     let mut off = 50.0;
@@ -2391,10 +2127,6 @@ fn live_column(ui: &mut Ui, theme: &Theme) {
         .label("Pressure")
         .suffix("%")
         .width(width)
-        .show(ui, theme);
-    wedge("wedge", &mut wedge_value, 0.0..=100.0)
-        .label("Opacity")
-        .width(width.min(160.0))
         .show(ui, theme);
     slider("off", &mut off, 0.0..=100.0)
         .label("Disabled")

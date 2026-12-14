@@ -495,11 +495,15 @@ fn step_00_05_12_layer_opacity_and_the_flag_switches() {
         |paint| click_named(paint, &reference),
         move |paint| sue_paint::doc::is_reference(&paint.runtime.engine.world.arena, layer),
     );
-    // The opacity field: typed, one step.
+    // The opacity bar beside the blending mode: a click and the number
+    // typed, one step.
     let opacity =
         |paint: &PaintDriver| sue_model::picture::LayerStyle::of(entity(paint, layer)).opacity;
-    let field =
-        named_where(&mut paint, "Opacity", |rect| rect.width() < 80.0).expect("the opacity number");
+    let blend = named(&mut paint, "Blending mode");
+    let field = named_where(&mut paint, "Opacity", |rect| {
+        (rect.center().y - blend.center().y).abs() < 10.0
+    })
+    .expect("the opacity bar");
     undo_pair(
         &mut paint,
         "opacity",

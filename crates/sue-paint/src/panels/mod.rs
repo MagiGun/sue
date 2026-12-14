@@ -4,8 +4,8 @@
 //! timeline.
 //!
 //! This file holds what every palette shares: the child `Ui`, the icon
-//! button, the tab header, the flow layout, the wedge and tall sliders,
-//! and a single palette with its torn-off header.
+//! button, the tab header, the flow layout, the tall sliders, and a
+//! single palette with its torn-off header.
 
 pub(crate) mod auto_action;
 mod auto_settings;

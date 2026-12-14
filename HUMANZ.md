@@ -1805,8 +1805,7 @@ where it was (its lit part follows the pointer), typed after a short
 click or a digit while it holds focus; `field(false)` makes it a bare
 track with a thin upright handle; `tall_slider` stands upright with the most at the top, its
 opacity form fading over a checkerboard; `range` holds two handles that
-keep a least gap; `wedge` grows to the right as the compact size and
-opacity sliders of a tool's settings. Every slider follows the pointer
+keep a least gap. Every slider follows the pointer
 from where it went down, takes the arrows, Page Up and Down, Home and
 End while it holds focus, and can map its values by their logarithm.
 Every value control slows to a tenth with Shift, snaps with Ctrl
