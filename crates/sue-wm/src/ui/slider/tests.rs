@@ -2,9 +2,7 @@
 //! tests are.
 
 use super::*;
-use crate::ui::input::tests::{
-    Harness, click_with, ctrl_wheel, moved, typed, widget_events,
-};
+use crate::ui::input::tests::{Harness, click_with, ctrl_wheel, moved, typed, widget_events};
 
 /// The place the sliders of these tests are drawn at.
 fn place() -> Rect {
@@ -382,21 +380,30 @@ fn a_drag_on_a_bar_moves_the_value_from_where_it_was() {
     // Pressed far from the value's edge: nothing jumps; the lit part
     // follows the pointer, the bar's width across the range.
     let from = pos2(place().left() + 40.0, place().center().y);
-    let response = harness.drag(from, from + vec2(30.0, 0.0), Modifiers::NONE, |ui, theme| {
-        bar(ui, theme, &mut value)
-    });
+    let response = harness.drag(
+        from,
+        from + vec2(30.0, 0.0),
+        Modifiers::NONE,
+        |ui, theme| bar(ui, theme, &mut value),
+    );
     let expected = 50.0 + 30.0 / f64::from(place().width()) * 100.0;
     assert_eq!(value, expected.round(), "{value}");
     assert!(response.drag_stopped());
     // Shift goes ten times slower; the drag goes on past the bar's end.
     let mut value = 50.0;
-    harness.drag(from, from + vec2(40.0, 0.0), Modifiers::SHIFT, |ui, theme| {
-        bar(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(40.0, 0.0),
+        Modifiers::SHIFT,
+        |ui, theme| bar(ui, theme, &mut value),
+    );
     assert_eq!(value, 51.0);
-    harness.drag(from, from + vec2(900.0, 0.0), Modifiers::NONE, |ui, theme| {
-        bar(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(900.0, 0.0),
+        Modifiers::NONE,
+        |ui, theme| bar(ui, theme, &mut value),
+    );
     assert_eq!(value, 100.0);
 }
 
@@ -405,9 +412,12 @@ fn ctrl_snaps_a_bar_drag_to_round_values() {
     let mut harness = Harness::new();
     let mut value = 50.0;
     let from = place().center();
-    harness.drag(from, from + vec2(37.0, 0.0), Modifiers::CTRL, |ui, theme| {
-        bar(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(37.0, 0.0),
+        Modifiers::CTRL,
+        |ui, theme| bar(ui, theme, &mut value),
+    );
     assert!(value > 50.0 && value % 5.0 == 0.0, "{value}");
 }
 
@@ -419,9 +429,12 @@ fn a_finger_that_goes_up_on_a_bar_scrolls_instead() {
         Density::Touch.scope(ui, |ui| bar(ui, theme, value))
     };
     let from = place().center();
-    harness.drag(from, from + vec2(4.0, -60.0), Modifiers::NONE, |ui, theme| {
-        draw(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(4.0, -60.0),
+        Modifiers::NONE,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
     assert_eq!(value, 50.0);
 }
 
@@ -453,19 +466,27 @@ fn ctrl_click_puts_a_bar_back_to_its_default() {
             .default_value(50.0)
             .show_at(ui, place(), theme)
     };
-    let response = click_with(&mut harness, place().center(), Modifiers::CTRL, |ui, theme| {
-        draw(ui, theme, &mut value)
-    });
+    let response = click_with(
+        &mut harness,
+        place().center(),
+        Modifiers::CTRL,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
     assert_eq!(value, 50.0);
     assert!(response.changed());
     // A bare track with a default too: the Ctrl press does not jump.
     let mut value = 80.0;
-    click_with(&mut harness, along(bare_track(), 0.1), Modifiers::CTRL, |ui, theme| {
-        slider("bare-reset", &mut value, 0.0..=100.0)
-            .field(false)
-            .default_value(50.0)
-            .show_at(ui, place(), theme)
-    });
+    click_with(
+        &mut harness,
+        along(bare_track(), 0.1),
+        Modifiers::CTRL,
+        |ui, theme| {
+            slider("bare-reset", &mut value, 0.0..=100.0)
+                .field(false)
+                .default_value(50.0)
+                .show_at(ui, place(), theme)
+        },
+    );
     assert_eq!(value, 50.0);
 }
 
@@ -559,7 +580,10 @@ fn an_angle_bar_starts_and_ends_where_its_neighbours_do() {
         let angle = BarGeometry::new(rect, 96.0, true, Density::Compact, theme);
         assert_eq!(plain.bar, angle.bar);
         let dial = angle.dial.expect("a dial");
-        assert!(angle.bar.contains_rect(dial), "the dial sits inside the bar");
+        assert!(
+            angle.bar.contains_rect(dial),
+            "the dial sits inside the bar"
+        );
         assert!(angle.area.left() > dial.right());
         assert_eq!(angle.area.right(), plain.bar.right());
     });
@@ -584,9 +608,12 @@ fn an_angle_bar_starts_and_ends_where_its_neighbours_do() {
     );
     assert!((value - 90.0).abs() < 1.0, "a quarter turn: {value}");
     let from = geometry.area.center();
-    harness.drag(from, from + vec2(-40.0, 0.0), Modifiers::NONE, |ui, theme| {
-        draw(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(-40.0, 0.0),
+        Modifiers::NONE,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
     assert!(value < 90.0, "{value}");
 }
 

@@ -236,7 +236,10 @@ fn numbers_are_read_the_way_german_and_french_write_them() {
     drop(_german);
     let _french = sue_lang::scope("fr");
     assert_eq!(parse_number("1 200,5", "", 0.0), Some(1200.5));
-    assert_eq!(parse_number(&sue_lang::number(1200.5, 1), "", 0.0), Some(1200.5));
+    assert_eq!(
+        parse_number(&sue_lang::number(1200.5, 1), "", 0.0),
+        Some(1200.5)
+    );
 }
 
 #[test]
@@ -248,7 +251,10 @@ fn a_number_given_to_be_typed_over_has_no_groups_and_no_negative_zero() {
     assert_eq!(plain_number(-2.0, 0), "-2");
     for value in [0.0, 7.0, -12.5, 1234.5678, 1e6] {
         let text = plain_number(value, 4);
-        assert_eq!(parse_number(&text, "", 0.0), Some((value * 1e4).round() / 1e4));
+        assert_eq!(
+            parse_number(&text, "", 0.0),
+            Some((value * 1e4).round() / 1e4)
+        );
     }
 }
 
@@ -261,7 +267,11 @@ fn a_typed_sum_is_worked_out_and_a_leading_sign_works_on_the_value() {
     assert_eq!(parse_number("/2", "", 1600.0), Some(800.0));
     assert_eq!(parse_number("(10+5)*2px", "px", 0.0), Some(30.0));
     assert_eq!(parse_number("10px + 5px", "px", 0.0), Some(15.0));
-    assert_eq!(parse_number("-3", "", 50.0), Some(-3.0), "a minus is a number");
+    assert_eq!(
+        parse_number("-3", "", 50.0),
+        Some(-3.0),
+        "a minus is a number"
+    );
     assert_eq!(parse_number("2*-3", "", 0.0), Some(-6.0));
     assert_eq!(parse_number("1,200/2", "", 0.0), Some(600.0));
     assert_eq!(parse_number("3\u{d7}4", "", 0.0), Some(12.0));
@@ -622,9 +632,12 @@ fn a_logarithmic_field_drags_by_its_scale_not_by_its_span() {
             .show_at(ui, place(), theme)
     };
     let from = place().center();
-    harness.drag(from, from + vec2(30.0, 0.0), Modifiers::NONE, |ui, theme| {
-        draw(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(30.0, 0.0),
+        Modifiers::NONE,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
     // 30 points are a tenth of the scale: a factor of 4000 to the tenth
     // power, not 30 times a 300th of the span (which would give 210).
     let expected = 10.0 * 4000_f64.powf(0.1);
@@ -636,14 +649,20 @@ fn ctrl_snaps_a_dragged_field_to_round_values() {
     let mut harness = Harness::new();
     let mut value = 50.0;
     let from = place().center();
-    harness.drag(from, from + vec2(23.0, 0.0), Modifiers::CTRL, |ui, theme| {
-        percent(ui, theme, &mut value)
-    });
+    harness.drag(
+        from,
+        from + vec2(23.0, 0.0),
+        Modifiers::CTRL,
+        |ui, theme| percent(ui, theme, &mut value),
+    );
     assert!(value > 50.0 && value % 5.0 == 0.0, "{value}");
     // Shift and Ctrl snap ten times closer.
     assert_eq!(snapped(53.4, (0.0, 100.0), false, None, 1, true), 53.5);
     // A step is what Ctrl snaps to; a size snaps to round sizes.
-    assert_eq!(snapped(53.4, (0.0, 100.0), false, Some(4.0), 0, false), 52.0);
+    assert_eq!(
+        snapped(53.4, (0.0, 100.0), false, Some(4.0), 0, false),
+        52.0
+    );
     assert_eq!(snapped(13.0, (0.5, 2000.0), true, None, 1, false), 15.0);
     assert_eq!(snapped(260.0, (0.5, 2000.0), true, None, 1, false), 300.0);
 }
@@ -655,7 +674,9 @@ fn typing_a_sum_into_a_field_works_on_its_value() {
     let mut value = 20.0;
     harness.click(place().center(), |ui, theme| percent(ui, theme, &mut value));
     harness.frame(vec![], |ui, theme| percent(ui, theme, &mut value));
-    harness.frame(vec![typed("*2")], |ui, theme| percent(ui, theme, &mut value));
+    harness.frame(vec![typed("*2")], |ui, theme| {
+        percent(ui, theme, &mut value)
+    });
     harness.key(Key::Enter, |ui, theme| percent(ui, theme, &mut value));
     assert_eq!(value, 40.0);
 }
@@ -665,7 +686,9 @@ fn ctrl_and_the_wheel_step_a_field_and_the_wheel_alone_scrolls() {
     let mut harness = Harness::new();
     let mut value = 50.0;
     let over = place().center();
-    harness.frame(vec![moved(over)], |ui, theme| percent(ui, theme, &mut value));
+    harness.frame(vec![moved(over)], |ui, theme| {
+        percent(ui, theme, &mut value)
+    });
     harness.frame(vec![ctrl_wheel(-1.0, Modifiers::CTRL)], |ui, theme| {
         percent(ui, theme, &mut value)
     });
@@ -684,9 +707,12 @@ fn ctrl_click_puts_a_field_back_to_its_default() {
             .default_value(100.0)
             .show_at(ui, place(), theme)
     };
-    let response = click_with(&mut harness, place().center(), Modifiers::CTRL, |ui, theme| {
-        draw(ui, theme, &mut value)
-    });
+    let response = click_with(
+        &mut harness,
+        place().center(),
+        Modifiers::CTRL,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
     assert_eq!(value, 100.0);
     assert!(response.changed());
     let response = harness.frame(vec![], |ui, theme| draw(ui, theme, &mut value));
