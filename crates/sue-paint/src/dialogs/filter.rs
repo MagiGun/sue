@@ -449,8 +449,9 @@ fn forget_opening_values_of_a_closed_dialog(ui: &Ui) {
 }
 
 /// The value the slider `salt` had when its dialog opened: what Ctrl+click
-/// and Reset to Default put back.
-fn opened_with(ui: &Ui, salt: &str, value: f64) -> f64 {
+/// and Reset to Default put back. Any filter-like dialog's sliders use it.
+pub(super) fn opened_with(ui: &Ui, salt: &str, value: f64) -> f64 {
+    forget_opening_values_of_a_closed_dialog(ui);
     ui.data_mut(|data| {
         *data
             .get_temp_mut_or_default::<std::collections::HashMap<String, f64>>(egui::Id::unique(
@@ -664,7 +665,6 @@ fn ok_cancel(ui: &mut Ui, outcome: &mut Outcome, theme: &Theme) {
 
 /// A filter's or correction's settings.
 fn filter_params(ui: &mut Ui, filter: &mut Filter, params: &mut Params<'_>, theme: &Theme) {
-    forget_opening_values_of_a_closed_dialog(ui);
     // The forms a dialog edits: Level Correction with its channels and
     // Gradient Map with stops.
     *filter = filter.upgraded();

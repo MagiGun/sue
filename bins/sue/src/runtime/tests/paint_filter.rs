@@ -810,3 +810,96 @@ fn colorize_fills_the_line_art_from_the_hint_layer() {
     walk_to(&mut driver, base + 1);
     assert!(entities(&driver.runtime) == after, "redo is exact");
 }
+
+/// The texts on the row of the filter slider named `name`, right of it.
+fn row_texts(driver: &PaintDriver, name: &str) -> Vec<(String, egui::Rect)> {
+    let label = driver
+        .texts
+        .iter()
+        .filter(|(text, _)| text == name)
+        .map(|(_, rect)| *rect)
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap_or_else(|| panic!("the {name} row: {:?}", driver.texts));
+    driver
+        .texts
+        .iter()
+        .filter(|(_, rect)| {
+            (rect.center().y - label.center().y).abs() < 4.0 && rect.left() > label.right()
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn radial_blur_angle_shows_degrees_and_goes_back_to_what_it_opened_with() {
+    let (mut driver, _layer) = canvas("paint-filter-radial-reset");
+    driver.command("filter.radial_blur");
+    // A tall dialog takes a few frames to find how tall it is.
+    driver.settle(10);
+    let parts = |driver: &PaintDriver| -> ((f64, egui::Rect), egui::Rect) {
+        let row = row_texts(driver, "Angle");
+        let number = row
+            .iter()
+            .find_map(|(text, rect)| Some((text.trim().parse::<f64>().ok()?, *rect)))
+            .unwrap_or_else(|| panic!("the angle's number: {row:?}"));
+        let unit = row
+            .iter()
+            .find(|(text, _)| text.trim() == "\u{b0}")
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("the angle shows its degree sign: {row:?}"));
+        (number, unit)
+    };
+    let ((opened, number), _) = parts(&driver);
+    // A drag from left of the number to the right raises it.
+    let from = number.left_center() - vec2(80.0, 0.0);
+    let _ = driver.drag(from, from + vec2(40.0, 0.0), egui::PointerButton::Primary);
+    driver.settle(4);
+    let ((dragged, _), _) = parts(&driver);
+    assert!(dragged > opened, "dragged up: {opened} to {dragged}");
+    // Ctrl+click: back to what the dialog opened with.
+    let ctrl = egui::Modifiers::COMMAND;
+    let press = |pressed| egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: ctrl,
+    };
+    driver.step(vec![
+        egui::Event::ModifiersChanged(ctrl),
+        egui::Event::PointerMoved(from),
+    ]);
+    driver.step(vec![egui::Event::ModifiersChanged(ctrl), press(true)]);
+    driver.step(vec![egui::Event::ModifiersChanged(ctrl), press(false)]);
+    driver.step(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
+    driver.settle(4);
+    assert_eq!(
+        parts(&driver).0.0,
+        opened,
+        "Ctrl+click: back to what it opened with"
+    );
+    // A click types; the number typed stands before its degree sign and
+    // never runs over it.
+    let at = parts(&driver).0.1.center();
+    let none = egui::Modifiers::NONE;
+    let tap = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: none,
+    };
+    driver.step(vec![egui::Event::PointerMoved(at)]);
+    driver.step(vec![tap(true)]);
+    driver.step(vec![tap(false)]);
+    driver.settle(4);
+    for typed in ["", "45"] {
+        if !typed.is_empty() {
+            driver.step(vec![egui::Event::Text(typed.to_owned())]);
+            driver.settle(2);
+        }
+        let ((_, number), unit) = parts(&driver);
+        assert!(
+            number.right() <= unit.left() + 0.5,
+            "typing {typed:?}: the number {number:?} runs over its unit {unit:?}"
+        );
+    }
+}

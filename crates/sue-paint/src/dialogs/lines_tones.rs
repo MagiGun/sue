@@ -135,7 +135,9 @@ struct Reads<'a> {
 /// A slider row of the form; returns whether it moved.
 fn slide(ui: &mut Ui, value: &mut f32, reads: &Reads<'_>, theme: &Theme) -> bool {
     let mut now = f64::from(*value);
+    let default = super::filter::opened_with(ui, reads.salt, now);
     let response = slider(reads.salt, &mut now, reads.range.clone())
+        .default_value(default)
         .name(reads.name)
         .suffix(reads.suffix)
         .show(ui, theme);

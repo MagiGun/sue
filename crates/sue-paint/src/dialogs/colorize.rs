@@ -47,7 +47,9 @@ pub(super) fn colorize_ui(ui: &mut Ui, dialog: &mut ColorizeDialog, theme: &Them
         let name = super::bare(tr!("colorize-blur-strength"));
         form.row(&name, |ui| {
             let mut blur = f64::from(dialog.blur);
+            let default = super::filter::opened_with(ui, "colorize-blur", blur);
             let response = ui::slider("sue-paint-colorize-blur", &mut blur, 0.0..=20.0)
+                .default_value(default)
                 .name(&name)
                 .decimals(1)
                 .show(ui, theme);
