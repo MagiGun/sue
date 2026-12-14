@@ -9,6 +9,7 @@
 //! after every picture (`Tour::shoot`), and Sue Paint's palettes are put
 //! at rest ([`paint_at_rest`]) where a run of scenes moved them.
 
+mod canvas_feedback;
 mod fit;
 mod gallery;
 mod gpu_compare;
@@ -100,6 +101,18 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
         open_paint(tour);
         tour.settle();
         return p81_bugs::scenes(tour, &only);
+    }
+    // `SUE_SNAPSHOT_ONLY=canvas-feedback` shoots the brush size and
+    // opacity readouts, the eyedropper's loupe and a lit transform
+    // handle in the middle of their gestures, on a sample canvas.
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("canvas-feedback") {
+        tour.runtime
+            .with_context(&mut tour.camera.painter, tour.camera.now, |cx| {
+                sue_paint::sample_picture(cx, 1600, 1200)
+            });
+        open_paint(tour);
+        tour.settle();
+        return canvas_feedback::scenes(tour);
     }
     // `SUE_SNAPSHOT_ONLY=fit` runs how the interface fits the common
     // window sizes and scales alone (`fit-1366x768@100` one size), on a
