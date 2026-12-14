@@ -508,13 +508,7 @@ fn gradient_map_offers_its_set_and_maps_with_stops() {
     driver.settle(4);
     shows_all(
         &driver,
-        &[
-            "Gradient Set",
-            "Dusk",
-            "Forest",
-            "Mixing Rate",
-            "Position",
-        ],
+        &["Gradient Set", "Dusk", "Forest", "Mixing Rate", "Position"],
     );
     driver.click_text("Dusk");
     let after = ok_and_undo_pair(&mut driver, layer, &from);
