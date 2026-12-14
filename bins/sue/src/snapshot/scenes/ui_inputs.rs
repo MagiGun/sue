@@ -31,6 +31,7 @@ pub(super) fn sheets(tour: &mut Tour<'_>) -> Result<(), String> {
     for (name, page) in [
         ("28f-ui-sliders-states", slider::Sheet::States),
         ("28g-ui-sliders-densities", slider::Sheet::Densities),
+        ("28g2-ui-value-bars", slider::Sheet::Bars),
     ] {
         tour.shoot_drawing(name, |painter, rect, theme| {
             slider::sheet(painter, rect, theme, page);

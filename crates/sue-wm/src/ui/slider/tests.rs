@@ -2,7 +2,9 @@
 //! tests are.
 
 use super::*;
-use crate::ui::input::tests::{Harness, typed, widget_events};
+use crate::ui::input::tests::{
+    Harness, click_with, ctrl_wheel, moved, typed, widget_events,
+};
 
 /// The place the sliders of these tests are drawn at.
 fn place() -> Rect {
@@ -70,10 +72,10 @@ fn a_logarithmic_scale_gives_the_small_end_room() {
 #[test]
 fn a_key_steps_by_the_step_or_a_hundredth_of_the_track() {
     let scale = Scale::new(&(0.0..=200.0), false);
-    assert_eq!(stepped(50.0, 3, scale, Some(5.0), 0), 65.0);
-    assert_eq!(stepped(50.0, -1, scale, None, 0), 48.0);
-    assert_eq!(stepped(199.0, 10, scale, Some(1.0), 0), 200.0);
-    assert_eq!(stepped(1.0, -10, scale, None, 0), 0.0);
+    assert_eq!(stepped(50.0, 3, scale, Some(5.0), 0, 1.0), 65.0);
+    assert_eq!(stepped(50.0, -1, scale, None, 0, 1.0), 48.0);
+    assert_eq!(stepped(199.0, 10, scale, Some(1.0), 0, 1.0), 200.0);
+    assert_eq!(stepped(1.0, -10, scale, None, 0, 1.0), 0.0);
     assert_eq!(rounded(-0.0004, 2), 0.0);
     assert!(rounded(-0.0004, 2).is_sign_positive());
     assert_eq!(rounded(2.345_67, 2), 2.35);
@@ -83,14 +85,14 @@ fn a_key_steps_by_the_step_or_a_hundredth_of_the_track() {
 fn a_key_moves_a_value_that_rounding_would_hold_still() {
     // A hundredth of a short track is less than the last digit kept.
     let short = Scale::new(&(0.0..=10.0), false);
-    assert_eq!(stepped(4.0, 1, short, None, 0), 5.0);
-    assert_eq!(stepped(4.0, -1, short, None, 0), 3.0);
+    assert_eq!(stepped(4.0, 1, short, None, 0, 1.0), 5.0);
+    assert_eq!(stepped(4.0, -1, short, None, 0, 1.0), 3.0);
     // The small end of a logarithmic size track moves a whole pixel.
     let sizes = Scale::new(&(1.0..=1000.0), true);
-    assert_eq!(stepped(1.0, 1, sizes, None, 0), 2.0);
+    assert_eq!(stepped(1.0, 1, sizes, None, 0, 1.0), 2.0);
     // At an end it stays there.
-    assert_eq!(stepped(10.0, 1, short, None, 0), 10.0);
-    assert_eq!(stepped(0.0, -1, short, None, 0), 0.0);
+    assert_eq!(stepped(10.0, 1, short, None, 0, 1.0), 10.0);
+    assert_eq!(stepped(0.0, -1, short, None, 0, 1.0), 0.0);
 }
 
 #[test]
@@ -342,6 +344,250 @@ fn an_angle_slider_turns_with_its_dial_and_keeps_its_track() {
     );
     harness.click(along(track, 0.5), |ui, theme| draw(ui, theme, &mut value));
     assert!(value.abs() < 2.0, "{value}");
+}
+
+// ----- The value bar -------------------------------------------------------------
+
+/// A value bar from 0 to 100 over all of [`place`], with no label.
+fn bar(ui: &mut Ui, theme: &Theme, value: &mut f64) -> Response {
+    slider("bar", value, 0.0..=100.0)
+        .name("Bar")
+        .show_at(ui, place(), theme)
+}
+
+#[test]
+fn a_short_click_on_a_bar_starts_typing_and_changes_nothing() {
+    let mut harness = Harness::new();
+    let mut value = 80.0;
+    let left = pos2(place().left() + 4.0, place().center().y);
+    let response = harness.click(left, |ui, theme| bar(ui, theme, &mut value));
+    assert_eq!(value, 80.0, "a press never jumps the value");
+    assert!(!response.changed());
+    let typing = harness.frame(vec![], |ui, theme| {
+        bar(ui, theme, &mut value);
+        let id = control_id(ui, IdSalt::new((IdSalt::new("bar"), "sue-field")));
+        is_typing(ui, id)
+    });
+    assert!(typing, "the click starts typing");
+    harness.frame(vec![typed("20")], |ui, theme| bar(ui, theme, &mut value));
+    let response = harness.key(Key::Enter, |ui, theme| bar(ui, theme, &mut value));
+    assert_eq!(value, 20.0);
+    assert!(response.changed());
+}
+
+#[test]
+fn a_drag_on_a_bar_moves_the_value_from_where_it_was() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    // Pressed far from the value's edge: nothing jumps; the lit part
+    // follows the pointer, the bar's width across the range.
+    let from = pos2(place().left() + 40.0, place().center().y);
+    let response = harness.drag(from, from + vec2(30.0, 0.0), Modifiers::NONE, |ui, theme| {
+        bar(ui, theme, &mut value)
+    });
+    let expected = 50.0 + 30.0 / f64::from(place().width()) * 100.0;
+    assert_eq!(value, expected.round(), "{value}");
+    assert!(response.drag_stopped());
+    // Shift goes ten times slower; the drag goes on past the bar's end.
+    let mut value = 50.0;
+    harness.drag(from, from + vec2(40.0, 0.0), Modifiers::SHIFT, |ui, theme| {
+        bar(ui, theme, &mut value)
+    });
+    assert_eq!(value, 51.0);
+    harness.drag(from, from + vec2(900.0, 0.0), Modifiers::NONE, |ui, theme| {
+        bar(ui, theme, &mut value)
+    });
+    assert_eq!(value, 100.0);
+}
+
+#[test]
+fn ctrl_snaps_a_bar_drag_to_round_values() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let from = place().center();
+    harness.drag(from, from + vec2(37.0, 0.0), Modifiers::CTRL, |ui, theme| {
+        bar(ui, theme, &mut value)
+    });
+    assert!(value > 50.0 && value % 5.0 == 0.0, "{value}");
+}
+
+#[test]
+fn a_finger_that_goes_up_on_a_bar_scrolls_instead() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        Density::Touch.scope(ui, |ui| bar(ui, theme, value))
+    };
+    let from = place().center();
+    harness.drag(from, from + vec2(4.0, -60.0), Modifiers::NONE, |ui, theme| {
+        draw(ui, theme, &mut value)
+    });
+    assert_eq!(value, 50.0);
+}
+
+#[test]
+fn a_digit_typed_into_a_focused_bar_starts_typing_with_it() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let response = harness.key(Key::Tab, |ui, theme| bar(ui, theme, &mut value));
+    let response = if response.has_focus() {
+        response
+    } else {
+        harness.frame(vec![], |ui, theme| bar(ui, theme, &mut value))
+    };
+    assert!(response.has_focus(), "Tab reaches the bar");
+    harness.key(Key::ArrowRight, |ui, theme| bar(ui, theme, &mut value));
+    assert_eq!(value, 51.0, "the arrows step it");
+    harness.frame(vec![typed("7")], |ui, theme| bar(ui, theme, &mut value));
+    harness.frame(vec![typed("5")], |ui, theme| bar(ui, theme, &mut value));
+    harness.key(Key::Enter, |ui, theme| bar(ui, theme, &mut value));
+    assert_eq!(value, 75.0);
+}
+
+#[test]
+fn ctrl_click_puts_a_bar_back_to_its_default() {
+    let mut harness = Harness::new();
+    let mut value = 80.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        slider("reset", value, 0.0..=100.0)
+            .default_value(50.0)
+            .show_at(ui, place(), theme)
+    };
+    let response = click_with(&mut harness, place().center(), Modifiers::CTRL, |ui, theme| {
+        draw(ui, theme, &mut value)
+    });
+    assert_eq!(value, 50.0);
+    assert!(response.changed());
+    // A bare track with a default too: the Ctrl press does not jump.
+    let mut value = 80.0;
+    click_with(&mut harness, along(bare_track(), 0.1), Modifiers::CTRL, |ui, theme| {
+        slider("bare-reset", &mut value, 0.0..=100.0)
+            .field(false)
+            .default_value(50.0)
+            .show_at(ui, place(), theme)
+    });
+    assert_eq!(value, 50.0);
+}
+
+#[test]
+fn a_right_click_offers_reset_to_default_only_with_a_default() {
+    let _english = sue_lang::scope("en");
+    let mut harness = Harness::new();
+    let mut value = 80.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        slider("menu", value, 0.0..=100.0)
+            .default_value(50.0)
+            .show_at(ui, place(), theme)
+    };
+    let at = place().center();
+    let right = |pressed| Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.frame(vec![moved(at)], |ui, theme| draw(ui, theme, &mut value));
+    harness.frame(vec![right(true)], |ui, theme| draw(ui, theme, &mut value));
+    harness.frame(vec![right(false)], |ui, theme| draw(ui, theme, &mut value));
+    let (_, output) = harness.frame_output(vec![], |ui, theme| draw(ui, theme, &mut value));
+    let mut words = String::new();
+    for clipped in &output.shapes {
+        if let Shape::Text(text) = &clipped.shape {
+            words.push_str(text.galley.text());
+            words.push('|');
+        }
+    }
+    assert!(words.contains("Reset to Default"), "{words}");
+    // The keys pick its one row.
+    harness.key(Key::ArrowDown, |ui, theme| draw(ui, theme, &mut value));
+    harness.key(Key::Enter, |ui, theme| draw(ui, theme, &mut value));
+    harness.frame(vec![], |ui, theme| draw(ui, theme, &mut value));
+    assert_eq!(value, 50.0);
+    // Without a default, no menu.
+    let mut other = 80.0;
+    let shown = harness.frame(vec![right(true)], |ui, theme| {
+        let response = slider("plain", &mut other, 0.0..=100.0).show_at(ui, place(), theme);
+        crate::ui::menu::has_context_menu(ui.ctx(), response.id)
+    });
+    harness.frame(vec![right(false)], |ui, theme| {
+        slider("plain", &mut other, 0.0..=100.0).show_at(ui, place(), theme)
+    });
+    assert!(!shown);
+    assert_eq!(other, 80.0);
+}
+
+#[test]
+fn ctrl_and_the_wheel_step_a_bar_and_the_wheel_alone_is_left_to_scroll() {
+    let mut harness = Harness::new();
+    let mut value = 50.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        slider("wheel", value, 0.0..=100.0)
+            .step(1.0)
+            .decimals(1)
+            .show_at(ui, place(), theme)
+    };
+    let over = place().center();
+    harness.frame(vec![moved(over)], |ui, theme| draw(ui, theme, &mut value));
+    harness.frame(vec![ctrl_wheel(-1.0, Modifiers::CTRL)], |ui, theme| {
+        draw(ui, theme, &mut value)
+    });
+    assert_eq!(value, 51.0);
+    harness.frame(
+        vec![ctrl_wheel(-1.0, Modifiers::CTRL | Modifiers::SHIFT)],
+        |ui, theme| draw(ui, theme, &mut value),
+    );
+    assert_eq!(value, 51.1, "Shift: a tenth of a step");
+    let left = harness.frame(vec![ctrl_wheel(-1.0, Modifiers::NONE)], |ui, theme| {
+        draw(ui, theme, &mut value);
+        ui.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::MouseWheel { .. }))
+        })
+    });
+    assert_eq!(value, 51.1, "a plain notch changes nothing");
+    assert!(left, "and is left for the palette to scroll");
+}
+
+#[test]
+fn an_angle_bar_starts_and_ends_where_its_neighbours_do() {
+    let mut harness = Harness::new();
+    harness.frame(vec![], |_, theme| {
+        let rect = place();
+        let plain = BarGeometry::new(rect, 96.0, false, Density::Compact, theme);
+        let angle = BarGeometry::new(rect, 96.0, true, Density::Compact, theme);
+        assert_eq!(plain.bar, angle.bar);
+        let dial = angle.dial.expect("a dial");
+        assert!(angle.bar.contains_rect(dial), "the dial sits inside the bar");
+        assert!(angle.area.left() > dial.right());
+        assert_eq!(angle.area.right(), plain.bar.right());
+    });
+    // The dial still turns the value, and the bar still drags it.
+    let mut value = 0.0;
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        slider("tip", value, -180.0..=180.0)
+            .angle(super::super::Zero::Right)
+            .show_at(ui, place(), theme)
+    };
+    let geometry = harness.frame(vec![], |_, theme| {
+        BarGeometry::new(place(), 0.0, true, Density::Regular, theme)
+    });
+    let dial = geometry.dial.expect("a dial");
+    let side = dial.width();
+    let center = dial.center();
+    harness.drag(
+        center + vec2(side * 0.4, 0.0),
+        center + vec2(0.0, side * 3.0),
+        Modifiers::NONE,
+        |ui, theme| draw(ui, theme, &mut value),
+    );
+    assert!((value - 90.0).abs() < 1.0, "a quarter turn: {value}");
+    let from = geometry.area.center();
+    harness.drag(from, from + vec2(-40.0, 0.0), Modifiers::NONE, |ui, theme| {
+        draw(ui, theme, &mut value)
+    });
+    assert!(value < 90.0, "{value}");
 }
 
 // ----- The tall slider -----------------------------------------------------------

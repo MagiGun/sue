@@ -27,13 +27,14 @@ use std::ops::RangeInclusive;
 use egui::AsIdSalt;
 use egui::epaint::Mesh;
 use egui::{
-    Color32, EventFilter, Id, IdSalt, Key, Modifiers, Painter, Pos2, Rect, Response, Role, Sense,
-    Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Color32, CursorIcon, Event, EventFilter, Id, IdSalt, Key, Modifiers, Painter, Pos2, Rect,
+    Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use super::input::{
-    Look, STATES, Table, control_id, disabled_ink, hit_rect, line, mix, number_field,
-    paint_number_sample,
+    Look, NumberFace, SLOW, STATES, Table, begin_typing, command_held, command_held_in,
+    control_id, ctrl_wheel_steps, disabled_ink, hit_rect, is_typing, line, mix, number_face,
+    number_field, paint_number_face, paint_number_sample, reset_asked, side_padding, snapped,
 };
 use super::{Density, Radius, Space, TextRole, focus};
 use crate::Theme;
@@ -44,9 +45,6 @@ const GROW_PRESSED: f32 = 0.25;
 
 /// A step of the keys, as a share of the track, when no step is given.
 const KEY_SHARE: f64 = 0.01;
-
-/// How much slower a drag goes while Shift is held.
-const SLOW: f64 = 0.1;
 
 // ----- Values on a track --------------------------------------------------------
 
@@ -169,15 +167,22 @@ pub(super) fn keyed(ui: &Ui, id: Id, focused: bool) -> (i64, Option<bool>) {
 }
 
 /// `value` moved by `steps` keys: `step` each where one is given, else a
-/// hundredth of the track, rounded to `decimals` digits and kept inside
-/// the range. Where rounding would undo the move (a hundredth of a short
-/// track, or the small end of a logarithmic one), each key moves one unit
-/// of the last digit kept instead, so a key always moves a value that can
-/// move.
-fn stepped(value: f64, steps: i64, scale: Scale, step: Option<f64>, decimals: usize) -> f64 {
+/// hundredth of the track, times `fraction` (a tenth for Shift and the
+/// wheel), rounded to `decimals` digits and kept inside the range. Where
+/// rounding would undo the move (a hundredth of a short track, or the
+/// small end of a logarithmic one), each key moves one unit of the last
+/// digit kept instead, so a key always moves a value that can move.
+pub(super) fn stepped(
+    value: f64,
+    steps: i64,
+    scale: Scale,
+    step: Option<f64>,
+    decimals: usize,
+    fraction: f64,
+) -> f64 {
     let moved = match step {
-        Some(step) if step > 0.0 => value + steps as f64 * step,
-        _ => scale.from_unit(scale.to_unit(value) + steps as f64 * KEY_SHARE),
+        Some(step) if step > 0.0 => value + steps as f64 * step * fraction,
+        _ => scale.from_unit(scale.to_unit(value) + steps as f64 * KEY_SHARE * fraction),
     };
     let current = rounded(value, decimals);
     let mut next = rounded(moved, decimals);
@@ -356,24 +361,15 @@ fn rail_in(room: Rect, density: Density) -> Rect {
     )
 }
 
-/// Paints the label of a slider, quiet and cut short to `room`.
+/// Paints the label of a slider as every value row's label is painted
+/// (Body, muted), cut short to `room`.
 fn paint_label(painter: &Painter, room: Rect, text: &str, theme: &Theme, look: Look) {
-    let galley = line(
-        painter,
-        text,
-        theme.text_font(TextRole::Caption),
-        room.width(),
-    );
     let ink = if look.enabled {
         theme.text_muted()
     } else {
         disabled_ink(theme)
     };
-    painter.galley(
-        pos2(room.left(), room.center().y - galley.size().y / 2.0),
-        galley,
-        ink,
-    );
+    super::property::paint_row_label(painter, theme, room, text, ink);
 }
 
 // ----- The slider ----------------------------------------------------------------
@@ -396,6 +392,7 @@ pub struct Slider<'a> {
     width: Option<f32>,
     gradient: &'a [Color32],
     angle: Option<super::Zero>,
+    default: Option<f64>,
 }
 
 /// A slider that holds `value` inside `range`. `salt` names it among the
@@ -417,6 +414,7 @@ pub fn slider(salt: impl AsIdSalt, value: &mut f64, range: RangeInclusive<f64>) 
         width: None,
         gradient: &[],
         angle: None,
+        default: None,
     }
 }
 
@@ -437,20 +435,20 @@ impl<'a> Slider<'a> {
         self
     }
 
-    /// How wide the label is, so the tracks of a column line up.
+    /// How wide the label is, so the bars of a column line up.
     pub fn label_width(mut self, width: f32) -> Self {
         self.label_width = Some(width);
         self
     }
 
-    /// Whether a number field after the track types the value (it does
-    /// unless told otherwise).
+    /// Whether it is a value bar, the number inside it, dragged and typed
+    /// (it is unless told otherwise), or a bare track with a thumb.
     pub fn field(mut self, field: bool) -> Self {
         self.field = field;
         self
     }
 
-    /// The unit the field shows after the number.
+    /// The unit the bar shows after the number.
     pub fn suffix(mut self, suffix: &'a str) -> Self {
         self.suffix = suffix;
         self
@@ -462,8 +460,9 @@ impl<'a> Slider<'a> {
         self
     }
 
-    /// What one arrow key adds. Without it, a key moves a hundredth of
-    /// the track.
+    /// What one arrow key adds, and what a drag with Ctrl held snaps to.
+    /// Without it, a key moves a hundredth of the track and Ctrl snaps to
+    /// round values about a twentieth of the range apart.
     pub fn step(mut self, step: f64) -> Self {
         self.step = Some(step.abs());
         self
@@ -482,8 +481,8 @@ impl<'a> Slider<'a> {
         self
     }
 
-    /// Makes it `width` wide, label and field included. Without it, it is
-    /// as wide as the room it is shown in.
+    /// Makes it `width` wide, label included. Without it, it is as wide as
+    /// the room it is shown in.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
@@ -497,12 +496,20 @@ impl<'a> Slider<'a> {
         self
     }
 
-    /// Puts a small [angle dial](super::angle_dial) before the track,
-    /// for an angle: it shows the way the value points (zero as `zero`
-    /// says) and turns it by a drag around it, while the track keeps the
-    /// straight drag and the field the typing.
+    /// Puts a small [angle dial](super::angle_dial) inside the start of
+    /// the bar (before the track of a bare slider), for an angle: it shows
+    /// the way the value points (zero as `zero` says) and turns it by a
+    /// drag around it, while the bar keeps the straight drag and the
+    /// typing. The bar starts and ends where its neighbours' do.
     pub fn angle(mut self, zero: super::Zero) -> Self {
         self.angle = Some(zero);
+        self
+    }
+
+    /// The value it goes back to on Ctrl+click and from its right-click
+    /// menu, marked on the track by a tick. Without it, it has neither.
+    pub fn default_value(mut self, value: f64) -> Self {
+        self.default = Some(value);
         self
     }
 
@@ -517,7 +524,7 @@ impl<'a> Slider<'a> {
     }
 
     /// Shows it in the layout of `ui`. `changed()` on the response says
-    /// the value changed, by dragging, the keys or the field;
+    /// the value changed, by dragging, the keys or typing;
     /// `drag_stopped()` says a drag ended.
     pub fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
         let density = Density::of(ui);
@@ -532,27 +539,256 @@ impl<'a> Slider<'a> {
 
     /// Shows it at `rect`, where the caller lays things out by hand.
     pub fn show_at(self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
+        if self.field {
+            self.show_bar(ui, rect, theme)
+        } else {
+            self.show_track(ui, rect, theme)
+        }
+    }
+
+    /// The dial of an angle slider, shown at `place`; the value follows
+    /// it while it turns.
+    fn show_dial(&mut self, ui: &mut Ui, place: Rect, enabled: bool, theme: &Theme) -> Response {
+        let scale = Scale::new(&self.range, self.log);
+        let mut turned = *self.value;
+        let dial = super::angle_dial((self.salt, "sue-dial"), &mut turned)
+            .wheel(false)
+            .zero(self.angle.unwrap_or(super::Zero::Right))
+            .range(scale.low..=scale.high)
+            .decimals(self.decimals)
+            .label(self.label)
+            .enabled(enabled)
+            .show_at(ui, place, theme);
+        if dial.response.changed() {
+            *self.value = turned;
+        }
+        dial.response
+    }
+
+    /// The value bar: one inset body, lit up to the value, the number
+    /// inside at its right end.
+    fn show_bar(mut self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
+        let density = Density::of(ui);
+        let id = control_id(ui, self.salt);
+        let field_id = control_id(ui, IdSalt::new((self.salt, "sue-field")));
+        let enabled = self.enabled && ui.is_enabled();
+        let scale = Scale::new(&self.range, self.log);
+        let geometry = BarGeometry::new(
+            rect,
+            self.label_room(theme),
+            self.angle.is_some(),
+            density,
+            theme,
+        );
+        if geometry.label.width() > 0.0 {
+            let ink = if enabled {
+                theme.text_muted()
+            } else {
+                disabled_ink(theme)
+            };
+            super::property::row_label(ui, theme, geometry.label, self.label, ink);
+        }
+        let old = *self.value;
+        let typing = enabled && is_typing(ui, field_id);
+        let mut response = if typing {
+            // Typed: the number field of the same value, over the whole
+            // bar, until Enter, Escape or a click elsewhere.
+            let mut typed = *self.value;
+            let mut field = number_field((self.salt, "sue-field"), &mut typed)
+                .range(scale.low..=scale.high)
+                .decimals(self.decimals)
+                .step(self.step.unwrap_or(10_f64.powi(-(self.decimals as i32))))
+                .suffix(self.suffix)
+                .label(self.label)
+                .enabled(enabled);
+            if self.log {
+                field = field.logarithmic();
+            }
+            let field = field.show_at(ui, geometry.bar, theme);
+            if field.changed() {
+                *self.value = typed;
+            }
+            field
+        } else {
+            self.bar_input(ui, id, field_id, &geometry, enabled, theme)
+        };
+        let mut dial_response = None;
+        if !typing && let Some(place) = geometry.dial {
+            if enabled && (response.hovered() || response.dragged()) {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+            }
+            dial_response = Some(self.show_dial(ui, place, enabled, theme));
+        } else if !typing && enabled && (response.hovered() || response.dragged()) {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        if !typing {
+            let look = Look::of(ui, &response, enabled, false);
+            let look = Look {
+                pressed: look.pressed || response.dragged(),
+                ..look
+            };
+            let face = BarFace {
+                t: scale.to_unit(*self.value) as f32,
+                default: self.default.map(|value| scale.to_unit(value) as f32),
+                gradient: self.gradient,
+                value: (*self.value, self.decimals),
+                suffix: self.suffix,
+            };
+            // The dial paints over the start of the bar: the bar goes
+            // under it, at the dial's own layer order.
+            paint_bar(ui.painter(), &geometry, &face, density, theme, look);
+        }
+        if *self.value != old {
+            response.mark_changed();
+        }
+        if !typing {
+            let (label, value) = (self.label, *self.value);
+            response.widget_info(|| WidgetInfo::slider(enabled, value, label));
+        }
+        match dial_response {
+            Some(dial) => response.union(dial),
+            None => response,
+        }
+    }
+
+    /// What the pointer, the keys and the wheel do to a value bar that is
+    /// not being typed in: a sideways drag moves the value from where it
+    /// was, a short click starts typing, a digit typed while it holds
+    /// focus starts typing with that digit.
+    fn bar_input(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        field_id: Id,
+        geometry: &BarGeometry,
+        enabled: bool,
+        theme: &Theme,
+    ) -> Response {
+        let density = Density::of(ui);
+        let scale = Scale::new(&self.range, self.log);
+        let sense = if enabled {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let response = ui
+            .interact(hit_rect(geometry.bar, density.min_hit()), id, sense)
+            .with_new_rect(geometry.bar);
+        if !enabled {
+            return response;
+        }
+        let (shift, ctrl) = ui.input(|input| (input.modifiers.shift, command_held_in(input)));
+        // The drag: relative, from the value it had, never a jump to the
+        // press. The bar's lit part follows the pointer.
+        let held_key = id.with("sue-bar-held");
+        if response.dragged()
+            && let Some(at) = ui.input(|input| input.pointer.latest_pos())
+        {
+            let mut held: BarHeld = ui.data(|data| data.get_temp(held_key)).unwrap_or_else(|| {
+                let from = ui.input(|input| input.pointer.press_origin()).unwrap_or(at);
+                let touch = density == Density::Touch || ui.input(egui::InputState::any_touches);
+                let moved = at - from;
+                BarHeld {
+                    raw: scale.to_unit(*self.value),
+                    last: from,
+                    scroll: touch && moved.y.abs() > moved.x.abs(),
+                }
+            });
+            if held.scroll {
+                // A finger that went up or down scrolls the palette.
+                ui.scroll_with_delta(vec2(0.0, at.y - held.last.y));
+            } else {
+                let length = f64::from(geometry.area.width().max(1.0));
+                let slow = if shift { SLOW } else { 1.0 };
+                held.raw = (held.raw + f64::from(at.x - held.last.x) / length * slow).clamp(0.0, 1.0);
+                let mut value = value_at(scale, held.raw, self.decimals);
+                if ctrl {
+                    value = scale.clamp(snapped(
+                        value,
+                        (scale.low, scale.high),
+                        scale.log,
+                        self.step,
+                        self.decimals,
+                        shift,
+                    ));
+                }
+                *self.value = value;
+            }
+            held.last = at;
+            ui.data_mut(|data| data.insert_temp(held_key, held));
+        } else {
+            ui.data_mut(|data| data.remove_temp::<BarHeld>(held_key));
+        }
+        // Back to the default, or a short click: typing.
+        if reset_asked(ui, &response, self.default, theme) {
+            if let Some(default) = self.default {
+                *self.value = scale.clamp(default);
+            }
+        } else if response.clicked() && !ctrl {
+            let held_for = ui.input(|input| {
+                input.time - input.pointer.press_start_time().unwrap_or(input.time)
+            });
+            if held_for <= TYPE_CLICK {
+                begin_typing(ui, field_id, None, *self.value);
+            }
+        }
+        // The keys, while it holds focus.
+        let focused = response.has_focus();
+        let (steps, end) = keyed(ui, id, focused);
+        if steps != 0 {
+            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals, 1.0);
+        }
+        if let Some(end) = end {
+            *self.value = if end { scale.high } else { scale.low };
+        }
+        if focused {
+            let started = ui.input_mut(|input| {
+                if input.consume_key(Modifiers::NONE, Key::Enter)
+                    || input.consume_key(Modifiers::NONE, Key::F2)
+                {
+                    return Some(None);
+                }
+                let mut text = None;
+                input.events.retain(|event| match event {
+                    Event::Text(typed) if text.is_none() && starts_a_number(typed) => {
+                        text = Some(typed.clone());
+                        false
+                    }
+                    _ => true,
+                });
+                text.map(Some)
+            });
+            if let Some(text) = started {
+                begin_typing(ui, field_id, text, *self.value);
+            }
+        }
+        // Ctrl and the wheel, with the pointer over it (its dial too).
+        if !response.dragged() {
+            let over = ui.rect_contains_pointer(geometry.bar);
+            let (steps, fine) = ctrl_wheel_steps(ui, id, over);
+            if steps != 0 {
+                let fraction = if fine { SLOW } else { 1.0 };
+                *self.value =
+                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+            }
+        }
+        response
+    }
+
+    /// The bare track with its thumb (`field(false)`).
+    fn show_track(mut self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
         let density = Density::of(ui);
         let id = control_id(ui, self.salt);
         let enabled = self.enabled && ui.is_enabled();
         let scale = Scale::new(&self.range, self.log);
         let gap = theme.space(Space::P8);
         let label_room = self.label_room(theme);
-        let field_room = if self.field {
-            density.number_box()
-        } else {
-            0.0
-        };
         let mut left = rect.left();
         let label_rect = Rect::from_min_size(rect.min, vec2(label_room, rect.height()));
         if label_room > 0.0 {
             left += label_room + gap;
         }
-        let mut right = rect.right();
-        let field_rect = Rect::from_min_max(pos2(rect.right() - field_room, rect.top()), rect.max);
-        if field_room > 0.0 {
-            right -= field_room + gap;
-        }
+        let right = rect.right();
         // An angle's dial, as tall as the row leaves room for, first.
         let dial_rect = self.angle.map(|_| {
             let side = (rect.height() - 4.0).clamp(12.0, density.row());
@@ -573,60 +809,66 @@ impl<'a> Slider<'a> {
             .with_new_rect(room);
         let old = *self.value;
         let now = scale.to_unit(old);
-        if enabled && let Some(t) = held_share(ui, &response, track, false, now) {
-            *self.value = value_at(scale, t, self.decimals);
+        let ctrl = command_held(ui);
+        // A Ctrl press waits: a click goes back to the default, a drag
+        // snaps.
+        let waits = ctrl && self.default.is_some() && !response.dragged();
+        if enabled
+            && !waits
+            && let Some(t) = held_share(ui, &response, track, false, now)
+        {
+            *self.value = settle(scale, t, self.decimals, self.step, ui);
+        }
+        if enabled && reset_asked(ui, &response, self.default, theme) {
+            if let Some(default) = self.default {
+                *self.value = scale.clamp(default);
+            }
         }
         let (steps, end) = keyed(ui, id, enabled && response.has_focus());
         if steps != 0 {
-            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals);
+            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals, 1.0);
         }
         if let Some(end) = end {
             *self.value = if end { scale.high } else { scale.low };
         }
-        if self.field {
-            let mut typed = *self.value;
-            let field = number_field((self.salt, "sue-field"), &mut typed)
-                .range(scale.low..=scale.high)
-                .decimals(self.decimals)
-                .step(self.step.unwrap_or(10_f64.powi(-(self.decimals as i32))))
-                .suffix(self.suffix)
-                .label(self.label)
-                .enabled(enabled)
-                .show_at(ui, field_rect, theme);
-            if field.changed() {
-                *self.value = typed;
+        if enabled && !response.dragged() {
+            let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(room));
+            if steps != 0 {
+                let fraction = if fine { SLOW } else { 1.0 };
+                *self.value =
+                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
             }
         }
-        let mut dial_response = None;
-        if let (Some(zero), Some(place)) = (self.angle, dial_rect) {
-            let mut turned = *self.value;
-            let dial = super::angle_dial((self.salt, "sue-dial"), &mut turned)
-                .wheel(false)
-                .zero(zero)
-                .range(scale.low..=scale.high)
-                .decimals(self.decimals)
-                .label(self.label)
-                .enabled(enabled)
-                .show_at(ui, place, theme);
-            if dial.response.changed() {
-                *self.value = turned;
-            }
-            dial_response = Some(dial.response);
-        }
+        let dial_response = dial_rect.map(|place| self.show_dial(ui, place, enabled, theme));
         let look = Look::of(ui, &response, enabled, false);
         let look = Look {
             pressed: look.pressed || response.dragged(),
             ..look
         };
-        let painter = ui.painter();
         if label_room > 0.0 {
-            paint_label(painter, label_rect, self.label, theme, look);
+            let ink = if enabled {
+                theme.text_muted()
+            } else {
+                disabled_ink(theme)
+            };
+            super::property::row_label(ui, theme, label_rect, self.label, ink);
         }
+        let painter = ui.painter();
         let t = scale.to_unit(*self.value) as f32;
         if self.gradient.len() >= 2 {
             paint_gradient_rail(painter, track, self.gradient, density, theme, look);
         } else {
             paint_rail(painter, track, 0.0, t, theme, look);
+        }
+        if let Some(default) = self.default {
+            paint_default_tick(
+                painter,
+                track,
+                scale.to_unit(default) as f32,
+                density,
+                theme,
+                look,
+            );
         }
         paint_handle(
             painter,
@@ -648,6 +890,317 @@ impl<'a> Slider<'a> {
     }
 }
 
+/// How long a press on a value bar may last and still start typing when
+/// it lets go without moving, in seconds.
+const TYPE_CLICK: f64 = 0.4;
+
+/// `true` when `text`, typed into a value bar that holds focus, starts a
+/// number or a sum, so it starts typing.
+fn starts_a_number(text: &str) -> bool {
+    text.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || "-.,*/+(".contains(c))
+}
+
+/// What a drag on a value bar holds between frames: the unsnapped share
+/// of the track it reached, where the pointer was, and whether it turned
+/// out to be a finger scrolling the palette instead.
+#[derive(Clone, Copy, Debug, Default)]
+struct BarHeld {
+    raw: f64,
+    last: Pos2,
+    scroll: bool,
+}
+
+/// Where the parts of a value bar lie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BarGeometry {
+    /// The label before it (no width without one).
+    label: Rect,
+    /// The bar: its body, its hit and where typing shows.
+    bar: Rect,
+    /// An angle's dial, inside the start of the bar.
+    dial: Option<Rect>,
+    /// The part of the bar the value is lit along: all of it, or what
+    /// the dial leaves.
+    area: Rect,
+}
+
+impl BarGeometry {
+    fn new(rect: Rect, label_room: f32, angle: bool, density: Density, theme: &Theme) -> Self {
+        let gap = theme.space(Space::P8);
+        let label = Rect::from_min_size(rect.min, vec2(label_room, rect.height()));
+        let left = if label_room > 0.0 {
+            rect.left() + label_room + gap
+        } else {
+            rect.left()
+        };
+        let bar = Rect::from_min_max(pos2(left, rect.top()), pos2(rect.right().max(left), rect.bottom()));
+        let inset = 2.0;
+        let dial = angle.then(|| {
+            let side = (bar.height() - inset * 2.0).clamp(12.0, density.row());
+            Rect::from_center_size(
+                pos2(bar.left() + inset + side / 2.0, bar.center().y),
+                Vec2::splat(side),
+            )
+        });
+        let area = match dial {
+            Some(dial) => Rect::from_min_max(
+                pos2((dial.right() + inset).min(bar.right()), bar.top()),
+                bar.max,
+            ),
+            None => bar,
+        };
+        Self {
+            label,
+            bar,
+            dial,
+            area,
+        }
+    }
+}
+
+/// What a value bar shows.
+struct BarFace<'a> {
+    /// How far along it the value lies, 0 to 1.
+    t: f32,
+    /// How far along the default lies, if it has one.
+    default: Option<f32>,
+    /// A color slider's stops (fewer than two for none).
+    gradient: &'a [Color32],
+    /// The value and the digits it keeps.
+    value: (f64, usize),
+    /// Its unit.
+    suffix: &'a str,
+}
+
+/// Paints a value bar: the inset body over the bar, lit in the chosen
+/// fill up to the value (or a color slider's band), a hairline in the
+/// text color at the value's edge, a tick at the default and the number
+/// at its right end.
+fn paint_bar(
+    painter: &Painter,
+    geometry: &BarGeometry,
+    face: &BarFace<'_>,
+    density: Density,
+    theme: &Theme,
+    look: Look,
+) {
+    let bar = super::snap_rect(geometry.bar);
+    let radius = theme.radius(Radius::Md);
+    let pixel = super::hairline_width();
+    let edge = if !look.enabled {
+        theme.border
+    } else if look.pressed {
+        theme.border_strong()
+    } else {
+        mix(theme.border, theme.border_strong(), look.hover * 0.5)
+    };
+    painter.rect_filled(bar, radius, theme.void);
+    let starts_at_bar = geometry.dial.is_none();
+    let inner = Rect::from_min_max(
+        pos2(
+            if starts_at_bar {
+                bar.left() + pixel
+            } else {
+                super::snap(geometry.area.left())
+            },
+            bar.top() + pixel,
+        ),
+        pos2(bar.right() - pixel, bar.bottom() - pixel),
+    );
+    let t = face.t.clamp(0.0, 1.0);
+    let x = super::snap(inner.left() + t * inner.width());
+    let inner_radius = (radius - pixel).max(0.0);
+    let gradient = face.gradient.len() >= 2;
+    let lit = if look.enabled {
+        theme.fill_selected()
+    } else {
+        mix(theme.void, disabled_ink(theme), 0.25)
+    };
+    if gradient {
+        paint_band(painter, inner, face.gradient, look);
+    } else if x > inner.left() {
+        let round = if starts_at_bar { inner_radius } else { 0.0 };
+        let end = if x >= inner.right() - 0.5 {
+            inner_radius
+        } else {
+            0.0
+        };
+        let corners = egui::CornerRadius {
+            nw: round as u8,
+            sw: round as u8,
+            ne: end as u8,
+            se: end as u8,
+        };
+        painter.rect_filled(
+            Rect::from_min_max(inner.min, pos2(x, inner.bottom())),
+            corners,
+            lit,
+        );
+    }
+    painter.rect_stroke(bar, radius, Stroke::new(pixel, edge), StrokeKind::Inside);
+    if let Some(default) = face.default {
+        let at = super::snap(inner.left() + default.clamp(0.0, 1.0) * inner.width()) + pixel / 2.0;
+        let tick = if look.enabled {
+            theme.border_active
+        } else {
+            mix(theme.border, disabled_ink(theme), 0.4)
+        };
+        painter.line_segment(
+            [pos2(at, inner.top() + 2.0), pos2(at, inner.bottom() - 2.0)],
+            Stroke::new(pixel, tick),
+        );
+    }
+    // The value's edge, a hairline in the text color (with the page on
+    // either side of it over a color band, so it reads on any color).
+    let ink = if look.enabled {
+        theme.text
+    } else {
+        disabled_ink(theme)
+    };
+    let width = if look.pressed { 2.0 } else { 1.0 } * pixel;
+    let line_x = (x + width / 2.0).clamp(inner.left() + width / 2.0, inner.right() - width / 2.0);
+    if gradient {
+        painter.line_segment(
+            [pos2(line_x, inner.top()), pos2(line_x, inner.bottom())],
+            Stroke::new(width + pixel * 2.0, theme.void),
+        );
+    }
+    if gradient || x > inner.left() || t > 0.0 {
+        painter.line_segment(
+            [pos2(line_x, inner.top()), pos2(line_x, inner.bottom())],
+            Stroke::new(width, ink),
+        );
+    }
+    // The number at the right end; over a color band it sits on a plate
+    // of the page so it reads.
+    let padding = side_padding(theme, density);
+    let number_room = Rect::from_min_max(pos2(geometry.area.left(), bar.top()), bar.max);
+    let mut under = if x >= number_room.right() - padding {
+        lit
+    } else {
+        theme.void
+    };
+    if gradient {
+        let shown = number_face(
+            painter,
+            theme,
+            face.value,
+            face.suffix,
+            (number_room.width() - padding * 2.0).max(0.0),
+        );
+        let width = face_width(painter, theme, &shown, face.suffix);
+        let plate = Rect::from_min_max(
+            pos2(
+                (number_room.right() - padding * 2.0 - width).max(inner.left()),
+                inner.top() + 2.0,
+            ),
+            pos2(inner.right() - 2.0, inner.bottom() - 2.0),
+        );
+        painter.rect_filled(plate, theme.radius(Radius::Xs), theme.void.gamma_multiply(0.85));
+        under = theme.void;
+    }
+    paint_number_face(
+        painter,
+        number_room,
+        theme,
+        density,
+        face.value,
+        face.suffix,
+        look,
+        under,
+    );
+    focus::paint_focus_ring(painter, bar, radius, look.focus, theme);
+}
+
+/// The width a number face takes, its unit included.
+fn face_width(painter: &Painter, theme: &Theme, face: &NumberFace, suffix: &str) -> f32 {
+    let role = if face.small {
+        TextRole::Caption
+    } else {
+        TextRole::Body
+    };
+    let number = line(painter, &face.number, theme.text_font(role), f32::INFINITY)
+        .size()
+        .x;
+    let unit = if face.unit {
+        line(painter, suffix, theme.text_font(TextRole::Caption), f32::INFINITY)
+            .size()
+            .x
+            + theme.space(Space::P4)
+    } else {
+        0.0
+    };
+    number + unit
+}
+
+/// Paints a color slider's stops evenly across `band`, dimmed when it
+/// cannot be used.
+fn paint_band(painter: &Painter, band: Rect, stops: &[Color32], look: Look) {
+    let dim = if look.enabled { 1.0 } else { 0.4 };
+    let mut mesh = Mesh::default();
+    let last = (stops.len() - 1) as f32;
+    for (index, stop) in stops.iter().enumerate() {
+        let x = band.left() + band.width() * index as f32 / last;
+        let color = stop.gamma_multiply(dim);
+        mesh.colored_vertex(pos2(x, band.top()), color);
+        mesh.colored_vertex(pos2(x, band.bottom()), color);
+        if index > 0 {
+            let at = u32::try_from(index * 2).unwrap_or(u32::MAX);
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at, at + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Paints the tick of a default on a horizontal `track` at `t`: a
+/// hairline in `border_active` as tall as the thumb, under it.
+fn paint_default_tick(
+    painter: &Painter,
+    track: Rect,
+    t: f32,
+    density: Density,
+    theme: &Theme,
+    look: Look,
+) {
+    let x = super::snap(track.left() + t.clamp(0.0, 1.0) * track.width())
+        + super::hairline_width() / 2.0;
+    let half = handle(density).y / 2.0;
+    let ink = if look.enabled {
+        theme.border_active
+    } else {
+        mix(theme.border, disabled_ink(theme), 0.4)
+    };
+    painter.line_segment(
+        [
+            pos2(x, track.center().y - half),
+            pos2(x, track.center().y + half),
+        ],
+        Stroke::new(super::hairline_width(), ink),
+    );
+}
+
+/// The value a press or drag at `t` along a track gives: rounded, held in
+/// range and, with Ctrl held, snapped (see [`snapped`]).
+fn settle(scale: Scale, t: f64, decimals: usize, step: Option<f64>, ui: &Ui) -> f64 {
+    let value = value_at(scale, t, decimals);
+    let (shift, ctrl) = ui.input(|input| (input.modifiers.shift, command_held_in(input)));
+    if ctrl {
+        scale.clamp(snapped(
+            value,
+            (scale.low, scale.high),
+            scale.log,
+            step,
+            decimals,
+            shift,
+        ))
+    } else {
+        value
+    }
+}
+
 // ----- The tall slider ----------------------------------------------------------
 
 /// A vertical slider. Made by [`tall_slider`].
@@ -663,6 +1216,7 @@ pub struct TallSlider<'a> {
     decimals: usize,
     enabled: bool,
     height: Option<f32>,
+    default: Option<f64>,
 }
 
 /// A tall slider that holds `value` inside `range`, the top being the
@@ -683,6 +1237,7 @@ pub fn tall_slider(
         decimals: 0,
         enabled: true,
         height: None,
+        default: None,
     }
 }
 
@@ -731,6 +1286,13 @@ impl<'a> TallSlider<'a> {
         self
     }
 
+    /// The value it goes back to on Ctrl+click and from its right-click
+    /// menu, marked on the track by a tick.
+    pub fn default_value(mut self, value: f64) -> Self {
+        self.default = Some(value);
+        self
+    }
+
     /// Shows it in the layout of `ui`, an icon button wide.
     pub fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
         let density = Density::of(ui);
@@ -759,17 +1321,32 @@ impl<'a> TallSlider<'a> {
             .interact(hit_rect(lane, density.min_hit()), id, sense)
             .with_new_rect(lane);
         let old = *self.value;
+        let waits = command_held(ui) && self.default.is_some() && !response.dragged();
         if enabled
+            && !waits
             && let Some(t) = held_share(ui, &response, geometry.track, true, scale.to_unit(old))
         {
-            *self.value = value_at(scale, t, self.decimals);
+            *self.value = settle(scale, t, self.decimals, self.step, ui);
+        }
+        if enabled && reset_asked(ui, &response, self.default, theme) {
+            if let Some(default) = self.default {
+                *self.value = scale.clamp(default);
+            }
         }
         let (steps, end) = keyed(ui, id, enabled && response.has_focus());
         if steps != 0 {
-            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals);
+            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals, 1.0);
         }
         if let Some(end) = end {
             *self.value = if end { scale.high } else { scale.low };
+        }
+        if enabled && !response.dragged() {
+            let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(lane));
+            if steps != 0 {
+                let fraction = if fine { SLOW } else { 1.0 };
+                *self.value =
+                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+            }
         }
         let look = Look::of(ui, &response, enabled, false);
         let look = Look {
@@ -780,6 +1357,7 @@ impl<'a> TallSlider<'a> {
             ui.painter(),
             &geometry,
             scale.to_unit(*self.value) as f32,
+            self.default.map(|value| scale.to_unit(value) as f32),
             theme,
             look,
         );
@@ -832,8 +1410,15 @@ impl TallGeometry {
     }
 }
 
-/// Paints a tall slider at `t` of the way up.
-fn paint_tall(painter: &Painter, geometry: &TallGeometry, t: f32, theme: &Theme, look: Look) {
+/// Paints a tall slider at `t` of the way up, with a tick at `default`.
+fn paint_tall(
+    painter: &Painter,
+    geometry: &TallGeometry,
+    t: f32,
+    default: Option<f32>,
+    theme: &Theme,
+    look: Look,
+) {
     let track = geometry.track;
     let y = track.bottom() - t.clamp(0.0, 1.0) * track.height();
     if geometry.fading {
@@ -858,6 +1443,22 @@ fn paint_tall(painter: &Painter, geometry: &TallGeometry, t: f32, theme: &Theme,
             Rect::from_min_max(pos2(track.left(), y), track.right_bottom()),
             radius,
             lit,
+        );
+    }
+    if let Some(default) = default {
+        let at = super::snap(track.bottom() - default.clamp(0.0, 1.0) * track.height())
+            + super::hairline_width() / 2.0;
+        let ink = if look.enabled {
+            theme.border_active
+        } else {
+            mix(theme.border, disabled_ink(theme), 0.4)
+        };
+        painter.line_segment(
+            [
+                pos2(track.center().x - geometry.knob, at),
+                pos2(track.center().x + geometry.knob, at),
+            ],
+            Stroke::new(super::hairline_width(), ink),
         );
     }
     paint_knob(
@@ -917,6 +1518,7 @@ pub struct RangeSlider<'a> {
     log: bool,
     enabled: bool,
     width: Option<f32>,
+    defaults: Option<(f64, f64)>,
 }
 
 /// A track from `bounds` with a handle at `low` and one at `high`, which
@@ -941,6 +1543,7 @@ pub fn range<'a>(
         log: false,
         enabled: true,
         width: None,
+        defaults: None,
     }
 }
 
@@ -998,6 +1601,13 @@ impl<'a> RangeSlider<'a> {
     /// Makes it `width` wide, fields included.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// The two values it goes back to on Ctrl+click and from its
+    /// right-click menu, each marked on the track by a tick.
+    pub fn default_values(mut self, low: f64, high: f64) -> Self {
+        self.defaults = Some((low.min(high), low.max(high)));
         self
     }
 
@@ -1084,7 +1694,9 @@ impl<'a> RangeSlider<'a> {
                 (moved.abs() >= 1.0).then_some(moved > 0.0)
             }
         });
+        let waits = command_held(ui) && self.defaults.is_some() && !response.dragged();
         if enabled
+            && !waits
             && response.is_pointer_button_down_on()
             && let Some(high) = picked
         {
@@ -1094,18 +1706,25 @@ impl<'a> RangeSlider<'a> {
             }
             let now = scale.to_unit(if high { *self.high } else { *self.low });
             if let Some(t) = held_share(ui, &response, track, false, now) {
-                let value = value_at(scale, t, self.decimals);
+                let value = settle(scale, t, self.decimals, self.step, ui);
                 self.set(high, value, scale);
             }
         } else if !(enabled && response.is_pointer_button_down_on()) {
             ui.data_mut(|data| data.remove_temp::<bool>(grab_key));
+        }
+        if enabled
+            && reset_asked(ui, &response, self.defaults.map(|(low, _)| low), theme)
+            && let Some((low, high)) = self.defaults
+        {
+            *self.high = scale.clamp(high);
+            *self.low = scale.clamp(low).min(*self.high);
         }
         for (high, held) in [(false, &low_handle), (true, &high_handle)] {
             let (steps, end) = keyed(ui, held.id, enabled && held.has_focus());
             let current = if high { *self.high } else { *self.low };
             let mut value = current;
             if steps != 0 {
-                value = stepped(value, steps, scale, self.step, self.decimals);
+                value = stepped(value, steps, scale, self.step, self.decimals, 1.0);
             }
             if let Some(end) = end {
                 value = if end { scale.high } else { scale.low };
@@ -1150,6 +1769,18 @@ impl<'a> RangeSlider<'a> {
             scale.to_unit(*self.high) as f32,
         );
         paint_rail(painter, track, from, to, theme, look);
+        if let Some((low, high)) = self.defaults {
+            for value in [low, high] {
+                paint_default_tick(
+                    painter,
+                    track,
+                    scale.to_unit(value) as f32,
+                    density,
+                    theme,
+                    look,
+                );
+            }
+        }
         for (high, handle_response, value) in [
             (false, &low_handle, *self.low),
             (true, &high_handle, *self.high),
@@ -1203,6 +1834,7 @@ pub struct Wedge<'a> {
     decimals: usize,
     enabled: bool,
     width: Option<f32>,
+    default: Option<f64>,
 }
 
 /// A wedge that holds `value` inside `range`. `salt` names it among the
@@ -1218,6 +1850,7 @@ pub fn wedge(salt: impl AsIdSalt, value: &mut f64, range: RangeInclusive<f64>) -
         decimals: 0,
         enabled: true,
         width: None,
+        default: None,
     }
 }
 
@@ -1263,6 +1896,13 @@ impl<'a> Wedge<'a> {
         self
     }
 
+    /// The value it goes back to on Ctrl+click and from its right-click
+    /// menu, marked by a tick.
+    pub fn default_value(mut self, value: f64) -> Self {
+        self.default = Some(value);
+        self
+    }
+
     /// Shows it in the layout of `ui`.
     pub fn show(self, ui: &mut Ui, theme: &Theme) -> Response {
         let density = Density::of(ui);
@@ -1293,15 +1933,32 @@ impl<'a> Wedge<'a> {
             .interact(hit_rect(rect, density.min_hit()), id, sense)
             .with_new_rect(rect);
         let old = *self.value;
-        if enabled && let Some(t) = held_share(ui, &response, shape, false, scale.to_unit(old)) {
-            *self.value = value_at(scale, t, self.decimals);
+        let waits = command_held(ui) && self.default.is_some() && !response.dragged();
+        if enabled
+            && !waits
+            && let Some(t) = held_share(ui, &response, shape, false, scale.to_unit(old))
+        {
+            *self.value = settle(scale, t, self.decimals, self.step, ui);
+        }
+        if enabled && reset_asked(ui, &response, self.default, theme) {
+            if let Some(default) = self.default {
+                *self.value = scale.clamp(default);
+            }
         }
         let (steps, end) = keyed(ui, id, enabled && response.has_focus());
         if steps != 0 {
-            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals);
+            *self.value = stepped(*self.value, steps, scale, self.step, self.decimals, 1.0);
         }
         if let Some(end) = end {
             *self.value = if end { scale.high } else { scale.low };
+        }
+        if enabled && !response.dragged() {
+            let (steps, fine) = ctrl_wheel_steps(ui, id, ui.rect_contains_pointer(rect));
+            if steps != 0 {
+                let fraction = if fine { SLOW } else { 1.0 };
+                *self.value =
+                    stepped(*self.value, steps, scale, self.step, self.decimals, fraction);
+            }
         }
         let look = Look::of(ui, &response, enabled, false);
         let look = Look {
@@ -1312,6 +1969,7 @@ impl<'a> Wedge<'a> {
             ui.painter(),
             rect,
             scale.to_unit(*self.value) as f32,
+            self.default.map(|value| scale.to_unit(value) as f32),
             theme,
             look,
         );
@@ -1329,8 +1987,15 @@ fn wedge_rect(rect: Rect) -> Rect {
     rect.shrink2(vec2(1.0, 2.0))
 }
 
-/// Paints a wedge over `rect`, lit up to `t`.
-fn paint_wedge(painter: &Painter, rect: Rect, t: f32, theme: &Theme, look: Look) {
+/// Paints a wedge over `rect`, lit up to `t`, with a tick at `default`.
+fn paint_wedge(
+    painter: &Painter,
+    rect: Rect,
+    t: f32,
+    default: Option<f32>,
+    theme: &Theme,
+    look: Look,
+) {
     let wedge = wedge_rect(rect);
     let x = wedge.left() + t.clamp(0.0, 1.0) * wedge.width();
     // The top edge at `x`: a point at the left, full height at the right.
@@ -1376,6 +2041,19 @@ fn paint_wedge(painter: &Painter, rect: Rect, t: f32, theme: &Theme, look: Look)
         ],
         Stroke::new(1.0, edge),
     ));
+    if let Some(default) = default {
+        let at = super::snap(wedge.left() + default.clamp(0.0, 1.0) * wedge.width())
+            + super::hairline_width() / 2.0;
+        let ink = if look.enabled {
+            theme.border_active
+        } else {
+            mix(theme.border, disabled_ink(theme), 0.4)
+        };
+        painter.line_segment(
+            [pos2(at, wedge.top()), pos2(at, wedge.bottom())],
+            Stroke::new(super::hairline_width(), ink),
+        );
+    }
     let bar = if look.enabled {
         theme.text
     } else {
@@ -1397,11 +2075,13 @@ pub enum Sheet {
     States,
     /// Every slider in the three densities, live.
     Densities,
+    /// The value bar in every state and form, painted as it would look.
+    Bars,
 }
 
 impl Sheet {
-    /// Both pages.
-    pub const ALL: [Self; 2] = [Self::States, Self::Densities];
+    /// Every page.
+    pub const ALL: [Self; 3] = [Self::States, Self::Densities, Self::Bars];
 
     /// Its name in file names.
     #[must_use]
@@ -1409,6 +2089,7 @@ impl Sheet {
         match self {
             Self::States => "states",
             Self::Densities => "densities",
+            Self::Bars => "bars",
         }
     }
 }
@@ -1419,6 +2100,92 @@ pub fn sheet(painter: &Painter, rect: Rect, theme: &Theme, page: Sheet) {
     match page {
         Sheet::States => states_sheet(painter, rect, theme),
         Sheet::Densities => densities_sheet(painter, rect, theme),
+        Sheet::Bars => bars_sheet(painter, rect, theme),
+    }
+}
+
+/// The value bar's page: its forms down, its states across.
+fn bars_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
+    let density = Density::Compact;
+    let columns = ["Rest", "Hover", "Drag", "Focus", "Typing", "Disabled"];
+    let looks = [
+        Look::REST,
+        Look::HOVER,
+        Look::PRESSED,
+        Look::FOCUS,
+        Look::REST,
+        Look::DISABLED,
+    ];
+    let rows = [
+        "Value bar",
+        "With its default",
+        "Narrow, a long number",
+        "Color band",
+        "Angle, with its dial",
+    ];
+    let table = Table::new(
+        painter,
+        rect,
+        theme,
+        "Value bars",
+        &columns,
+        rows.len(),
+        density.row() + theme.space(Space::P32),
+    );
+    let hues: Vec<Color32> = (0..=6)
+        .map(|step| {
+            egui::ecolor::Hsva::new(step as f32 / 6.0, 0.9, 0.9, 1.0).into()
+        })
+        .collect();
+    for (row, name) in rows.iter().enumerate() {
+        table.name(painter, theme, row, name);
+        for (column, look) in looks.iter().enumerate() {
+            let cell = table.cell(row, column);
+            let width = (cell.width() - theme.space(Space::P16)).min(230.0);
+            let width = if row == 2 { width * 0.62 } else { width };
+            let place = table.place(row, column, vec2(width, density.row()));
+            let (label, value, range, suffix, decimals, log) = match row {
+                0 => ("Opacity", 64.0, 0.0..=100.0, "%", 0, false),
+                1 => ("Size", 24.0, 0.5..=2000.0, "px", 1, true),
+                2 => ("Size", 1500.0, 0.5..=2000.0, "px", 1, true),
+                3 => ("Hue", 200.0, 0.0..=360.0, "\u{b0}", 0, false),
+                _ => ("Angle", 45.0, -180.0..=180.0, "\u{b0}", 0, false),
+            };
+            let geometry = BarGeometry::new(place, 56.0, row == 4, density, theme);
+            paint_label(painter, geometry.label, label, theme, *look);
+            if column == 4 {
+                paint_number_sample(
+                    painter,
+                    geometry.bar,
+                    theme,
+                    density,
+                    value,
+                    suffix,
+                    Look::REST,
+                    Some(&super::input::plain_number(value, 0)),
+                );
+                continue;
+            }
+            let scale = Scale::new(&range, log);
+            let face = BarFace {
+                t: scale.to_unit(value) as f32,
+                default: (row == 1).then(|| scale.to_unit(10.0) as f32),
+                gradient: if row == 3 { &hues } else { &[] },
+                value: (value, decimals),
+                suffix,
+            };
+            paint_bar(painter, &geometry, &face, density, theme, *look);
+            if let Some(dial) = geometry.dial {
+                super::paint_compass(
+                    painter,
+                    dial.center(),
+                    dial.width() / 2.0,
+                    value,
+                    super::Zero::Right,
+                    theme,
+                );
+            }
+        }
     }
 }
 
@@ -1428,7 +2195,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
     let upper = Rect::from_min_max(rect.min, pos2(rect.right(), split));
     let lower = Rect::from_min_max(pos2(rect.left(), split - theme.space(Space::P16)), rect.max);
     let columns: Vec<&str> = STATES.iter().map(|(name, _)| *name).collect();
-    let rows = ["Slider", "Slider, label and field", "Range", "Wedge"];
+    let rows = ["Slider", "Value bar, with a label", "Range", "Wedge"];
     let table = Table::new(
         painter,
         upper,
@@ -1479,7 +2246,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
                         pos2(place.left(), place.center().y - wedge_height(density) / 2.0),
                         vec2(width, wedge_height(density)),
                     );
-                    paint_wedge(painter, place, 0.45, theme, *look);
+                    paint_wedge(painter, place, 0.45, None, theme, *look);
                 }
             }
         }
@@ -1510,6 +2277,7 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
                 painter,
                 &geometry,
                 if fading { 0.8 } else { 0.35 },
+                None,
                 theme,
                 *look,
             );
@@ -1517,8 +2285,8 @@ fn states_sheet(painter: &Painter, rect: Rect, theme: &Theme) {
     }
 }
 
-/// Paints a slider with a label and a field, as [`Slider::show_at`] lays
-/// it out, in `look`.
+/// Paints a value bar with a label, as [`Slider::show_at`] lays it out,
+/// in `look`.
 fn paint_slider_sample(
     painter: &Painter,
     place: Rect,
@@ -1526,39 +2294,17 @@ fn paint_slider_sample(
     density: Density,
     look: Look,
 ) {
-    let gap = theme.space(Space::P8);
-    let label = theme.space(Space::P48) * 1.5;
-    let field = (density.control_height() * 2.4).round();
-    paint_label(
-        painter,
-        Rect::from_min_size(place.min, vec2(label, place.height())),
-        "Size",
-        theme,
-        look,
-    );
-    let room = Rect::from_min_max(
-        pos2(place.left() + label + gap, place.top()),
-        pos2(place.right() - field - gap, place.bottom()),
-    );
-    let track = rail_in(room, density);
-    paint_rail(painter, track, 0.0, 0.3, theme, look);
-    paint_handle(
-        painter,
-        pos2(track.left() + 0.3 * track.width(), track.center().y),
-        density,
-        theme,
-        look,
-    );
-    let field_rect = Rect::from_min_max(pos2(place.right() - field, place.top()), place.max);
-    let field_look = Look {
-        hover: 0.0,
-        pressed: false,
-        focus: 0.0,
-        ..look
+    let geometry = BarGeometry::new(place, theme.space(Space::P48) * 1.5, false, density, theme);
+    paint_label(painter, geometry.label, "Size", theme, look);
+    let scale = Scale::new(&(1.0..=1000.0), true);
+    let face = BarFace {
+        t: scale.to_unit(12.0) as f32,
+        default: None,
+        gradient: &[],
+        value: (12.0, 0),
+        suffix: "px",
     };
-    paint_number_sample(
-        painter, field_rect, theme, density, 12.0, "px", field_look, None,
-    );
+    paint_bar(painter, &geometry, &face, density, theme, look);
 }
 
 /// The live column of one density: one of each slider, as a studio draws

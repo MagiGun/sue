@@ -23,7 +23,7 @@
 //! });
 //! ```
 
-use egui::{Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{Color32, Painter, Rect, Response, Sense, Ui, pos2, vec2};
 
 use super::{Density, Slider, Space, TextRole};
 use crate::Theme;
@@ -163,27 +163,43 @@ impl PropertyGrid {
 /// centered on the rect, cut short with an ellipsis (the whole of it in a
 /// tooltip then): the label of a row laid out by hand.
 pub fn property_label(ui: &Ui, theme: &Theme, rect: Rect, label: &str) {
-    if label.is_empty() || rect.width() <= 0.0 {
-        return;
-    }
-    let galley = super::button::line(
-        ui.painter(),
-        label,
-        theme.text_font(TextRole::Body),
-        rect.width(),
-    );
-    let cut = galley.elided;
-    super::button::paint_line(
-        ui.painter(),
-        rect.left(),
-        rect.center().y,
-        galley,
-        theme.text_muted(),
-    );
-    if cut {
+    row_label(ui, theme, rect, label, theme.text_muted());
+}
+
+/// Writes a row's `label` in `ink` as [`property_label`] does: the one
+/// label of every value row, the sliders' included.
+pub(super) fn row_label(ui: &Ui, theme: &Theme, rect: Rect, label: &str, ink: Color32) {
+    if paint_row_label(ui.painter(), theme, rect, label, ink) {
         let id = ui.make_persistent_id(("sue-property-label", label));
         let _ = ui.interact(rect, id, Sense::hover()).on_hover_text(label);
     }
+}
+
+/// Paints a row's `label` in Body, in `ink`, its capitals centered on
+/// `rect` and cut short with an ellipsis where it is wider. `true` when
+/// it was cut.
+pub(super) fn paint_row_label(
+    painter: &Painter,
+    theme: &Theme,
+    rect: Rect,
+    label: &str,
+    ink: Color32,
+) -> bool {
+    if label.is_empty() || rect.width() <= 0.0 {
+        return false;
+    }
+    let font = theme.text_font(TextRole::Body);
+    let galley = super::input::line(painter, label, font.clone(), rect.width());
+    let cut = galley.elided;
+    painter.galley(
+        pos2(
+            super::snap(rect.left()),
+            super::cap_centered_top(rect.center().y, font.size),
+        ),
+        galley,
+        ink,
+    );
+    cut
 }
 
 #[cfg(test)]
