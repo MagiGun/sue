@@ -520,7 +520,7 @@ Once a canvas is open:
   zooms, Space and drag (or the middle button) scrolls, and the Hand tool's
   Rotate turns the view. Tilting the view never changes your picture.
 - **The navigator** shows the whole picture with the part on screen
-  framed, and under it two dials. Drag the zoom dial up or right to zoom
+  framed, and under it two dials, larger when the palette is wide. Drag the zoom dial up or right to zoom
   in (it never needs a circle); click its middle to fit the picture to
   the window, or, when it fits, to see it at 100%. Drag around the
   rotation dial to turn the canvas by just as much, from wherever you
@@ -532,7 +532,8 @@ Once a canvas is open:
   typed in. The strip under the canvas has the same two dials, small,
   beside its numbers and buttons. While you turn the canvas with the
   Rotate tool, a compass in its middle shows the angle, and the turn
-  settles on upright when it comes near.
+  settles on upright when it comes near; a turn by a key or a button
+  shows the compass for a moment too.
 - **On the right:** the navigator, then your **layers**: show or hide them,
   change their opacity and blend mode, clip one to the layer below, lock it,
   or lock its transparent pixels so you only paint over what is already there.

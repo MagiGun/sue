@@ -32,6 +32,9 @@ follow [Semantic Versioning](https://semver.org/).
   the animation camera get a small angle dial beside their number, and
   the Rotate tool shows a compass with the angle while it turns the
   canvas, settling on upright when near it.
+- The Navigator's dials grow with a wide palette, the transform bar's
+  angle has a dial too, and turning the canvas by a key or a button
+  shows the compass for a moment.
 - The canvas is composited on the graphics card where a short
   measurement at start finds it clearly faster, laptops' integrated
   ones included (Settings, Display, Graphics card says which and why):
