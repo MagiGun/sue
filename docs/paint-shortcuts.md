@@ -160,8 +160,8 @@ default key, and neither does its opposite number in Sue.
 
 | Command | Clip Studio | Sue Paint | Same? |
 | --- | --- | --- | --- |
-| Reduce opacity | Ctrl+[ | no key | missing in Sue |
-| Increase opacity | Ctrl+] | no key | missing in Sue |
+| Reduce opacity | to verify (the list read gave it Move Down's key) | no key; Reduce Opacity in the command palette, can be given one | to verify |
+| Increase opacity | to verify (the list read gave it Move Up's key) | no key; Increase Opacity in the command palette, can be given one | to verify |
 | Reduce brush density | Ctrl+Shift+O | no key | missing in Sue |
 | Increase brush density | Ctrl+Shift+P | no key | missing in Sue |
 | Reduce particle density | Ctrl+Shift+K | no key | missing in Sue |
@@ -199,8 +199,11 @@ default key, and neither does its opposite number in Sue.
 
 ## The differences, most used first
 
-1. Reduce and increase opacity, Ctrl+[ and Ctrl+], are missing in Sue.
-   The most used pair of all for painting.
+1. Reduce and increase opacity are commands in Sue (5 percent steps,
+   shown at the pointer) with no key: the list read for this page gave
+   them the keys of Move Down and Move Up, which Sue keeps for the
+   layers until Clip Studio's own defaults are checked by hand. Give
+   them keys in Shortcut Settings.
 2. Shift+Delete deletes outside the selection and Alt+Delete fills, as
    in Clip Studio: settled in 0.0.8 (Shift+Delete used to fill).
 3. Switch using layer color, Ctrl+B, was missing; Sue Paint has it now

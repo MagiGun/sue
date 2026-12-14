@@ -13,6 +13,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Sue Paint shows a value where you change it: Ctrl, Alt and drag keeps
+  the brush outline and its size where the drag began (Shift sizes
+  finer); `[`, `]` and the wheel show the size at the pointer for a
+  moment; Reduce Opacity and Increase Opacity (command palette, no key
+  yet) step the opacity by 5 percent and show it the same way. Picking
+  a color shows a ring with the new color above the old one, and Esc
+  keeps the old one. Handles light up under the pointer, set a cursor
+  that says what a drag does, and are easier to reach with a finger.
+
 - The canvas is composited on the graphics card where a short
   measurement at start finds it clearly faster, laptops' integrated
   ones included (Settings, Display, Graphics card says which and why):

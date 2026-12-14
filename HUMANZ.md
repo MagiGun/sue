@@ -2126,7 +2126,21 @@ for sub tools; `C` for the transparent color; and on the canvas Shift+Space
 (turn), Ctrl+Space and Alt+Space (click-zoom), Ctrl+Shift+click (pick a
 layer), Ctrl+Alt+drag (brush size), Shift+drag (straight line), right-click
 (eyedropper) and Shift+wheel (turn). Chords for features not built yet are
-bound and report that. The studio reserves `Tab`, `Shift+Tab`, `/` and
+bound and report that. `tool.opacity_down` and `tool.opacity_up` (5
+percent steps, 1 to 100) have no default chord: Clip Studio's Ctrl+[ and
+Ctrl+] are Move Down and Move Up of layers here.
+
+**Canvas feedback.** `Gesture::BrushSize` keeps its press (`anchor`),
+where `canvas/overlays.rs` draws the outline and the size; `Gesture::Pick`
+keeps the drawing color from before the press for the loupe and for Esc.
+A key or the wheel sets `SuePaint::readout` (`ReadoutOf::Size` or
+`Opacity`), shown at the pointer for `Readout::STAYS` (0.6 s) by egui's
+clock, never during a stroke. Handles grab within
+`marks::grab_reach(density)` (half of `Density::min_hit`: 12 pt, 22 on
+touch), kept in `SuePaint::grab_reach` each frame; while nothing is
+dragged and no key is held, `hover_handle` (`canvas/tools/handles.rs`)
+asks what a press would grab, which lights that handle (`hovered`) and
+sets the cursor (`hover_cursor`, `transform_ui::frame_cursor`). The studio reserves `Tab`, `Shift+Tab`, `/` and
 `Ctrl+0` from the shell (`SueApplet::reserved_keys`).
 
 **Data.** A picture is the shared layered picture of §1.13, made by the New
