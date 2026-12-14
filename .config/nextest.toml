@@ -28,3 +28,9 @@ priority = 50
 [[profile.default.overrides]]
 filter = 'package(sue-brush) & test(a_minute_of_dense_input_costs_no_more_at_its_end_than_at_its_start)'
 threads-required = "num-cpus"
+
+# This one times a 1,000 px brush against the frame, so it takes every
+# core too: in a full run on a busy machine it has failed on noise.
+[[profile.default.overrides]]
+filter = 'package(sue-brush) & test(a_1000_px_soft_brush_keeps_up_with_the_frames)'
+threads-required = "num-cpus"
