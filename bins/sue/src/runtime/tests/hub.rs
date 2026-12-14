@@ -208,10 +208,38 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
     assert!(!runtime.work().recent().any(|file| file.path == photo));
     assert!(hub_row(&runtime, &HubRow::Open(photo.clone())).is_none());
     // Remove only forgets: a file that is there stays on disk.
+    let order = |runtime: &Runtime| -> Vec<std::path::PathBuf> {
+        runtime
+            .work()
+            .recent()
+            .map(|file| file.path.clone())
+            .collect()
+    };
+    let listed = order(&runtime);
     let remove = hub_row(&runtime, &HubRow::Remove(album.clone())).unwrap();
     frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
     assert!(!runtime.work().recent().any(|file| file.path == album));
     assert!(album.exists(), "the file itself is never touched");
+    // Its notice names it and its Undo puts it back where it stood.
+    assert!(
+        runtime
+            .shell
+            .message()
+            .is_some_and(|(text, _)| text.contains("album.sue")),
+        "{:?}",
+        runtime.shell.message()
+    );
+    let undo = runtime
+        .shell
+        .undo_notice_rects()
+        .and_then(|rects| rects.action)
+        .expect("the notice offers Undo");
+    frames(&mut runtime, &ctx, size, start, click_at(undo.center()));
+    assert_eq!(order(&runtime), listed, "back in its place");
+    assert!(hub_row(&runtime, &HubRow::Open(album.clone())).is_some());
+    let remove = hub_row(&runtime, &HubRow::Remove(album.clone())).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
+    assert!(!runtime.work().recent().any(|file| file.path == album));
 
     // The kept work's Discard throws it away at once; its notice's Undo
     // brings it back.

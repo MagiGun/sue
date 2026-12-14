@@ -66,8 +66,6 @@ pub struct Browse {
     /// Where the last frame drew each card and each of kept work's two
     /// buttons.
     pub drawn: Vec<(Spot, Rect)>,
-    /// The kept work whose Discard was clicked once and asks again.
-    pub discard_armed: Option<String>,
     /// What the search field says while empty (`None`: "Search
     /// projects", as Sue Paint's launcher has it).
     pub hint: Option<String>,
@@ -83,7 +81,8 @@ pub enum Spot {
     Card(ProjectKey),
     /// Kept work's Recover button.
     Recover(String),
-    /// Kept work's Discard button (a first click asks, a second does it).
+    /// Kept work's Discard button (throws it away at once; its notice
+    /// offers Undo).
     Discard(String),
 }
 
@@ -112,7 +111,7 @@ pub fn projects_ui(
 /// The projects of `studios` in `body`, shaped as `options` says: the
 /// labels on the left (chips over the cards when compact); search, type
 /// chips, the toolbar and the cards on the right. Kept work's cards carry
-/// Recover and a Discard that asks once more.
+/// Recover and Discard.
 #[expect(
     clippy::too_many_lines,
     reason = "one pass from top to bottom; split up, its steps would be read out of order"
@@ -265,7 +264,6 @@ pub fn browse(
             if click.is_some() {
                 state.shelf = shelf.clone();
                 state.chosen.clear();
-                state.armed = false;
             }
             if let Shelf::Label(label) = &shelf {
                 // Chosen projects drop onto a label with a right click.
@@ -345,7 +343,6 @@ pub fn browse(
                 if page::chip(ui, &name, state.shelf == shelf, theme).clicked() {
                     state.shelf = shelf;
                     state.chosen.clear();
-                    state.armed = false;
                 }
             }
         });
@@ -490,23 +487,21 @@ pub fn browse(
                 }));
             }
         }
-        let text = if state.armed {
-            tr!("start-really-remove")
-        } else {
-            tr!("start-remove-from-list")
-        };
-        let remove = page::action(ui, Icon::Delete, &text, some, state.armed, theme)
-            .on_hover_text(tr!("start-remove-hint"));
+        // Off the list at once: the files stay where they are.
+        let remove = page::action(
+            ui,
+            Icon::Delete,
+            &tr!("start-remove-from-list"),
+            some,
+            false,
+            theme,
+        )
+        .on_hover_text(tr!("start-remove-hint"));
         if remove.clicked() {
-            if state.armed {
-                for item in &chosen {
-                    forget(item, cx);
-                }
-                state.chosen.clear();
-                state.armed = false;
-            } else {
-                state.armed = true;
+            for item in &chosen {
+                forget(item, cx);
             }
+            state.chosen.clear();
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             view_buttons(ui, &mut state.view, false, theme);
@@ -560,7 +555,6 @@ pub fn browse(
             let shape = Shape {
                 view: state.view,
                 tick: !compact,
-                armed: options.discard_armed.clone(),
             };
             let drawn = cards(ui, &shown, &pictures, studios, &shape, state, theme);
             for (index, click, response) in drawn {
@@ -601,31 +595,19 @@ pub fn browse(
             continue;
         };
         match click {
-            Click::Open | Click::Recover => {
-                options.discard_armed = None;
-                events.push(Event::Open(item.clone()));
-            }
+            Click::Open | Click::Recover => events.push(Event::Open(item.clone())),
             Click::Choose => {
                 if !state.chosen.remove(&item.key) {
                     state.chosen.insert(item.key.clone());
                 }
-                state.armed = false;
             }
             Click::Favorite => cx.request(ShellRequest::Labels(LabelEdit::Favorite {
                 path: item.path.clone(),
                 on: !item.favorite,
             })),
             Click::Details => events.push(Event::Details(item.key.clone())),
-            Click::Discard => {
-                if let ProjectKey::Kept(id) = &item.key {
-                    if options.discard_armed.as_deref() == Some(id.as_str()) {
-                        options.discard_armed = None;
-                        forget(item, cx);
-                    } else {
-                        options.discard_armed = Some(id.clone());
-                    }
-                }
-            }
+            // At once: the notice that says so offers Undo.
+            Click::Discard => forget(item, cx),
         }
     }
     events
@@ -644,7 +626,7 @@ enum Click {
     Details,
     /// Bring kept work back.
     Recover,
-    /// Throw kept work away (asks once more first).
+    /// Throw kept work away.
     Discard,
 }
 
@@ -653,8 +635,6 @@ struct Shape {
     view: View,
     /// Cards carry a tick box for the toolbar's actions.
     tick: bool,
-    /// The kept work whose Discard asks again.
-    armed: Option<String>,
 }
 
 /// Lays the cards of `shown` out as `shape` says, in the width there is:
@@ -679,24 +659,17 @@ fn cards(
         tr!("start-details"),
         tr!("start-select-all"),
     );
-    let (recover, discard, really) = (
-        tr!("recover"),
-        tr!("start-discard"),
-        tr!("start-really-discard"),
-    );
+    let (recover, discard) = (tr!("recover"), tr!("start-discard"));
     let mut drawn = Vec::new();
     let mut one = |ui: &mut Ui, index: usize, size: Option<Vec2>| {
         let item = &shown[index];
         let detail = format!("{}  {}", kind_label(item, studios), ago(item.when, now));
         let chosen = state.chosen.contains(&item.key);
         let actions = match &item.key {
-            ProjectKey::Kept(id) => {
-                let armed = shape.armed.as_deref() == Some(id.as_str());
-                vec![
-                    RowAction::new(Icon::Recover, &recover),
-                    RowAction::new(Icon::Delete, if armed { &really } else { &discard }).on(armed),
-                ]
-            }
+            ProjectKey::Kept(_) => vec![
+                RowAction::new(Icon::Recover, &recover),
+                RowAction::new(Icon::Delete, &discard),
+            ],
             ProjectKey::File(_) => vec![
                 RowAction::new(Icon::Heart, &favorite).on(item.favorite),
                 RowAction::new(Icon::Details, &details),
@@ -821,19 +794,14 @@ fn kept_buttons(ui: &Ui, response: &egui::Response, view: View, theme: &Theme) -
 }
 
 /// What a project is, with what can be done to it, as a popup (or a
-/// sheet over the whole screen when `full`). `armed` is `true` once
-/// Remove from List (Discard, for kept work) was clicked and asks again.
-/// Returns how the popup ended, and `true` when Open was chosen.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the popup reads the browser state its caller keeps in separate fields, and borrows two of them mutably"
-)]
+/// sheet over the whole screen when `full`). Remove from List (Discard,
+/// for kept work) acts at once. Returns how the popup ended, and `true`
+/// when Open was chosen.
 pub fn project_popup(
     ctx: &egui::Context,
     full: bool,
     item: &Item,
     thumbs: &mut Thumbs,
-    armed: &mut bool,
     studios: &[Studio<'_>],
     cx: &mut AppletContext<'_>,
     theme: &Theme,
@@ -854,8 +822,6 @@ pub fn project_popup(
             )
             .map(|texture| (texture, thumb.size))
     });
-    let was_armed = *armed;
-    let mut arm = None;
     let outcome = show(
         full,
         ctx,
@@ -932,28 +898,20 @@ pub fn project_popup(
             ];
             page::group(ui, &rows, theme);
             page::gap(ui);
-            let text = match (item.kind, was_armed) {
-                (Type::Unsaved, false) => tr!("start-discard"),
-                (Type::Unsaved, true) => tr!("start-really-discard"),
-                (_, false) => tr!("start-remove-from-list"),
-                (_, true) => tr!("start-really-remove"),
+            let text = if item.kind == Type::Unsaved {
+                tr!("start-discard")
+            } else {
+                tr!("start-remove-from-list")
             };
             let rows =
                 [Row::new(Some(Icon::Delete), text, Trailing::None)
                     .detail(tr!("start-remove-hint"))];
             if page::group(ui, &rows, theme).is_some() {
-                if was_armed {
-                    forget(item, cx);
-                    close = true;
-                } else {
-                    arm = Some(true);
-                }
+                forget(item, cx);
+                close = true;
             }
         },
     );
-    if let Some(on) = arm {
-        *armed = on;
-    }
     let outcome = if close { PopupOutcome::Closed } else { outcome };
     (outcome, open)
 }

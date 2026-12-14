@@ -867,7 +867,18 @@ impl Shell {
                 }
             }
             // Off the list at once: no question, and no file is touched.
-            HubRow::Remove(path) => io.requests.push(ShellRequest::Forget(path)),
+            // The notice's Undo puts it back where it stood.
+            HubRow::Remove(path) => {
+                let name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                self.notify_undoable(
+                    tr!("start-removed-from-list", name = name),
+                    ShellRequest::PutBack(path.clone()),
+                );
+                io.requests.push(ShellRequest::Forget(path));
+            }
             HubRow::Recover(id) => io.requests.push(ShellRequest::Recover(id)),
             HubRow::Discard(id) => io.requests.push(ShellRequest::Discard(id)),
             HubRow::Reveal(path) => io.requests.push(ShellRequest::Command(format!(
