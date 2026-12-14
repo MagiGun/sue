@@ -831,13 +831,17 @@ fn every_slider_fits_its_density_and_the_review_sheets_draw() {
 
 #[test]
 fn the_value_edge_never_runs_through_the_number_at_any_value() {
+    // Neither the value's edge nor the default's tick, wherever either
+    // stands (the Airbrush's "150|.0 px" was the tick).
     let mut harness = Harness::new();
     for step in 0..=200 {
         let mut value = f64::from(step);
+        let default = f64::from((step * 7) % 201);
         let (_, output) = harness.frame_output(Vec::new(), |ui, theme| {
             slider("edge", &mut value, 0.0..=200.0)
                 .decimals(1)
                 .suffix(" px")
+                .default_value(default)
                 .show_at(ui, place(), theme)
         });
         let mut words = Vec::new();

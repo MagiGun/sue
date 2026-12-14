@@ -1062,18 +1062,6 @@ fn paint_bar(
         );
     }
     painter.rect_stroke(bar, radius, Stroke::new(pixel, edge), StrokeKind::Inside);
-    if let Some(default) = face.default {
-        let at = super::snap(inner.left() + default.clamp(0.0, 1.0) * inner.width()) + pixel / 2.0;
-        let tick = if look.enabled {
-            theme.border_active
-        } else {
-            mix(theme.border, disabled_ink(theme), 0.4)
-        };
-        painter.line_segment(
-            [pos2(at, inner.top() + 2.0), pos2(at, inner.bottom() - 2.0)],
-            Stroke::new(pixel, tick),
-        );
-    }
     // Where the number lies, so the edge's line never runs through it
     // (the lit part's own edge shows the value there).
     let padding = side_padding(theme, density);
@@ -1087,6 +1075,22 @@ fn paint_bar(
     );
     let number_width = face_width(painter, theme, &shown, face.suffix);
     let number_left = number_room.right() - padding - number_width;
+    // The default's tick, left out where the number stands so it never
+    // runs through a digit (Reset to Default still finds it).
+    if let Some(default) = face.default {
+        let at = super::snap(inner.left() + default.clamp(0.0, 1.0) * inner.width()) + pixel / 2.0;
+        let tick = if look.enabled {
+            theme.border_active
+        } else {
+            mix(theme.border, disabled_ink(theme), 0.4)
+        };
+        if at < number_left - padding / 2.0 {
+            painter.line_segment(
+                [pos2(at, inner.top() + 2.0), pos2(at, inner.bottom() - 2.0)],
+                Stroke::new(pixel, tick),
+            );
+        }
+    }
     // The value's edge, a hairline in the text color (with the page on
     // either side of it over a color band, so it reads on any color).
     let ink = if look.enabled {
