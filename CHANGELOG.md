@@ -13,6 +13,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Value bars: every slider with its number is one bar with the number
+  inside. Drag it sideways from where it is (it never jumps to the
+  press), Shift for fine steps, Ctrl to snap to round values; a short
+  click types. Number fields take small sums (`1920/2`, `*2`, `+10`).
+  Ctrl+click or the right-click menu resets a value that has a default,
+  Ctrl and the wheel step the value under the pointer, and numbers drop
+  their decimals or unit instead of being cut off.
+
 - Sue Paint shows a value where you change it: Ctrl, Alt and drag keeps
   the brush outline and its size where the drag began (Shift sizes
   finer); `[`, `]` and the wheel show the size at the pointer for a

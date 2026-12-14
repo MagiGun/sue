@@ -1797,17 +1797,32 @@ steps without opening with the keys while it holds focus and with the
 wheel once the pointer has rested on it for 0.2 seconds (a dropdown the
 page scrolls under the pointer leaves the wheel to the page), each step
 taking effect at once so whatever it drives previews it; `combo` is a
-text field that also offers a list. `slider` is a track with a thin
-upright handle, an optional label and a number field that types the same
-value; `tall_slider` stands upright with the most at the top, its
+text field that also offers a list (`Combo::suffix` for a number with
+its unit). `slider` is a value bar: one inset body lit up to the value,
+the number inside at its right end (as much of it as fits: decimals,
+then the unit, drop before a digit would be cut), dragged sideways from
+where it was (its lit part follows the pointer), typed after a short
+click or a digit while it holds focus; `field(false)` makes it a bare
+track with a thin upright handle; `tall_slider` stands upright with the most at the top, its
 opacity form fading over a checkerboard; `range` holds two handles that
 keep a least gap; `wedge` grows to the right as the compact size and
 opacity sliders of a tool's settings. Every slider follows the pointer
 from where it went down, takes the arrows, Page Up and Down, Home and
 End while it holds focus, and can map its values by their logarithm.
+Every value control slows to a tenth with Shift, snaps with Ctrl
+(`input::snapped`: the step, else round values about a twentieth of the
+range apart, round sizes on a logarithmic range), steps with Ctrl and
+the wheel under the pointer (the wheel alone is the page's), and with
+`default_value` goes back to its default on Ctrl+click and from a
+one-row right-click menu, the default marked by a tick. A number field
+drags 300 points across its range (by the logarithm with
+`logarithmic`), and every number field reads small sums (`parse_number`:
+`1920/2`, `(10+5)*2px`, and `*2`, `+10`, `/2` on the current value).
+Slider labels are the property grid's (Body, muted).
 `input::sheet` and `slider::sheet` draw all of them in every state for
-review (snapshot scenes 28c to 28g). `Slider::angle` puts a small angle
-dial before the track; a palette's slider rows give one to every value
+review (snapshot scenes 28c to 28g2, the value bar's own page last).
+`Slider::angle` puts a small angle dial inside the start of the bar,
+so an angle row's bar starts and ends where its neighbours' do; a palette's slider rows give one to every value
 a whole turn wide (`whole_turn`), such as a brush tip's angle; that
 dial leaves the wheel to the page (`Dial::wheel(false)`), as sliders do.
 
