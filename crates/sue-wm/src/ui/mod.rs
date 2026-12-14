@@ -71,7 +71,7 @@ pub use choice::{
     Check, Chip, ChipResponse, Marked, Segmented, SegmentedResponse, checkbox, chip, radio, rove,
     segmented, switch,
 };
-pub use dial::{Dial, DialResponse, Zero, angle_dial, dial_side, knob};
+pub use dial::{Dial, DialResponse, Zero, angle_dial, dial_side, knob, paint_compass, whole_turn};
 pub use dialog::{
     Answer, Dialog, DialogHost, DialogResponse, FormGrid, Sheet, SheetResponse, confirm, form_grid,
     form_row,

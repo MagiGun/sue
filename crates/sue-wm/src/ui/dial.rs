@@ -80,15 +80,16 @@ pub const MIDDLE_LEAST: f32 = 32.0;
 /// Points of wheel travel (on a trackpad) a step.
 const WHEEL_NOTCH: f32 = 24.0;
 
-/// Where an angle dial's zero points and which way it counts.
+/// Where an angle dial's zero points. Both count clockwise on screen,
+/// as Sue's pictures do (their y grows downward).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Zero {
-    /// Zero points up and the value counts clockwise: the turn of a
-    /// canvas, whose top the needle shows.
+    /// Zero points up: how far something is turned, such as the canvas,
+    /// whose top the needle shows.
     #[default]
     Up,
-    /// Zero points right and the value counts counterclockwise, as
-    /// angles are drawn on paper: a brush tip, a blur's direction.
+    /// Zero points right: a direction, such as a brush tip's or a
+    /// blur's.
     Right,
 }
 
@@ -99,16 +100,7 @@ impl Zero {
     pub fn screen(self, degrees: f64) -> f32 {
         match self {
             Self::Up => (degrees - 90.0) as f32,
-            Self::Right => -degrees as f32,
-        }
-    }
-
-    /// The change of value when the pointer turns `clockwise` degrees on
-    /// screen.
-    fn turned(self, clockwise: f64) -> f64 {
-        match self {
-            Self::Up => clockwise,
-            Self::Right => -clockwise,
+            Self::Right => degrees as f32,
         }
     }
 }
@@ -143,6 +135,7 @@ pub struct Dial<'a> {
     step: Option<f64>,
     decimals: usize,
     enabled: bool,
+    wheel: bool,
 }
 
 /// What showing a dial gave.
@@ -175,6 +168,7 @@ pub fn angle_dial(salt: impl AsIdSalt, value: &mut f64) -> Dial<'_> {
         step: None,
         decimals: 1,
         enabled: true,
+        wheel: true,
     }
 }
 
@@ -194,7 +188,16 @@ pub fn knob(salt: impl AsIdSalt, value: &mut f64, range: RangeInclusive<f64>) ->
         step: None,
         decimals: 0,
         enabled: true,
+        wheel: true,
     }
+}
+
+/// Whether `range` is a whole turn wide (-180 to 180, 0 to 360): an
+/// angle, which a slider row shows with a small angle dial before its
+/// track.
+#[must_use]
+pub fn whole_turn(range: &RangeInclusive<f64>) -> bool {
+    ((range.end() - range.start()).abs() - 360.0).abs() < 1e-9
 }
 
 /// The side of a full dial at `density`: two icon buttons stacked, so
@@ -218,7 +221,7 @@ impl<'a> Dial<'a> {
         self
     }
 
-    /// For an angle dial: where its zero points and which way it counts.
+    /// For an angle dial: where its zero points.
     pub fn zero(mut self, zero: Zero) -> Self {
         if let Kind::Angle(_) = self.kind {
             self.kind = Kind::Angle(zero);
@@ -275,6 +278,14 @@ impl<'a> Dial<'a> {
         self
     }
 
+    /// Whether the wheel steps it (on by default). A small dial in a row
+    /// of a page that scrolls leaves the wheel to the page, as the
+    /// sliders beside it do.
+    pub fn wheel(mut self, wheel: bool) -> Self {
+        self.wheel = wheel;
+        self
+    }
+
     /// Puts a button in its middle, named `name` with the keys `keys`
     /// (empty for none) and drawn as `icon`. A dial smaller than
     /// [`MIDDLE_LEAST`] has no room for it and leaves it out.
@@ -291,8 +302,7 @@ impl<'a> Dial<'a> {
 
     /// Whether an angle dial goes round (its range is 360 degrees wide).
     fn round(&self) -> bool {
-        let (low, high) = (*self.range.start(), *self.range.end());
-        ((high - low).abs() - 360.0).abs() < 1e-9
+        whole_turn(&self.range)
     }
 
     /// `value` as the dial keeps it: an angle wrapped into a round range
@@ -416,11 +426,11 @@ impl<'a> Dial<'a> {
             let fine = if shift { FINE } else { 1.0 };
             let (dx, dy) = (f64::from(at.x - held.last.x), f64::from(at.y - held.last.y));
             match self.kind {
-                Kind::Angle(zero) => {
+                Kind::Angle(_) => {
                     let near = (radius * 0.5).max(6.0);
                     let inside = |point: Pos2| point.distance(center) < near;
                     let change = match turned_around(center, held.last, at, near) {
-                        Some(clockwise) => zero.turned(clockwise),
+                        Some(clockwise) => clockwise,
                         // Both near the middle: a straight drag.
                         None if inside(held.last) && inside(at) => (dx - dy) * NEAR_DEGREES,
                         // Leaving or reaching the middle turns nothing.
@@ -453,7 +463,11 @@ impl<'a> Dial<'a> {
         }
 
         // The wheel, once the pointer has rested on it.
-        if enabled && !response.dragged() && wheel_is_ours(ui, id, face, response.hovered()) {
+        if enabled
+            && self.wheel
+            && !response.dragged()
+            && wheel_is_ours(ui, id, face, response.hovered())
+        {
             // A wheel turned up (away) turns the dial up.
             let notches = -wheel_steps(ui, id, WHEEL_NOTCH);
             if notches != 0 {
@@ -807,6 +821,21 @@ fn paint_knob(painter: &Painter, center: Pos2, radius: f32, t: f32, theme: &Them
         Stroke::new(if look.pressed { width } else { width * 0.75 }, ink),
     );
     paint_top(painter, center, radius, theme, face);
+}
+
+/// Paints an angle dial's face at rest, pointing at `degrees` (zero as
+/// `zero` says), with nothing to press: a compass that shows a turn
+/// while something else makes it, such as the canvas's Rotate tool.
+pub fn paint_compass(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    degrees: f64,
+    zero: Zero,
+    theme: &Theme,
+) {
+    let face = Face::of(Look::REST, None);
+    paint_angle(painter, center, radius, zero.screen(degrees), theme, &face);
 }
 
 // ----- The review sheet ---------------------------------------------------------

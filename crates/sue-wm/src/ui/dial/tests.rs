@@ -213,6 +213,24 @@ fn the_wheel_steps_a_dial_once_the_pointer_has_rested_on_it() {
 }
 
 #[test]
+fn a_dial_without_the_wheel_leaves_it_to_the_page() {
+    let mut harness = Harness::new();
+    let mut value = 0.0;
+    let over = on_dial(28.0, 0.0);
+    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        angle_dial("still", value)
+            .wheel(false)
+            .show_at(ui, place(), theme)
+    };
+    harness.frame(vec![crate::ui::input::tests::moved(over)], |ui, theme| {
+        draw(ui, theme, &mut value)
+    });
+    harness.wait(crate::ui::input::WHEEL_SETTLE);
+    harness.frame(vec![wheel(-3.0)], |ui, theme| draw(ui, theme, &mut value));
+    assert_eq!(value, 0.0);
+}
+
+#[test]
 fn the_keys_step_a_dial_that_holds_focus_and_reach_its_middle() {
     let mut harness = Harness::new();
     let mut value = 100.0;
