@@ -289,7 +289,9 @@ fn a_turn_by_a_button_shows_the_compass_for_a_moment() {
 #[test]
 fn the_transform_bars_angle_has_a_dial_and_the_bar_stays_on_the_canvas() {
     let mut driver = PaintDriver::new("dials-transform");
-    driver.settle(2);
+    driver.command("layer.new");
+    driver.command("select.all");
+    driver.command("edit.fill");
     driver.command("edit.transform.rotate");
     driver.settle(4);
     let tab = driver
@@ -304,7 +306,7 @@ fn the_transform_bars_angle_has_a_dial_and_the_bar_stays_on_the_canvas() {
             "the bar runs off the canvas: {centre:?} left of {tab:?}"
         );
     }
-    let dial = dial(&driver, "sue-paint-transform-angle-dial");
+    let dial = dial(&driver, "sue-paint-transform-bar-dial");
     let angle = driver.rect_of("Angle").expect("the angle's caption");
     assert!(
         (dial.center().y - angle.center().y).abs() < dial.height(),

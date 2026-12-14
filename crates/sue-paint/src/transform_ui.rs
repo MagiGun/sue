@@ -1714,13 +1714,29 @@ impl SuePaint {
                                             )
                                             .size()
                                             .x;
-                                        if ui.available_width()
+                                        if ui.available_size_before_wrap().x
                                             < words + side + field_width + 2.0 * gap
                                         {
                                             ui.end_row();
                                         }
                                     }
-                                    caption(ui, &names[index], theme);
+                                    if index == 2 {
+                                        // One line, so the dial stays beside it.
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&names[index])
+                                                    .font(
+                                                        theme.text_font(
+                                                            sue_wm::ui::TextRole::Caption,
+                                                        ),
+                                                    )
+                                                    .color(theme.text_muted()),
+                                            )
+                                            .extend(),
+                                        );
+                                    } else {
+                                        caption(ui, &names[index], theme);
+                                    }
                                     if index == 2 {
                                         let place = ui
                                             .allocate_exact_size(
@@ -1729,9 +1745,10 @@ impl SuePaint {
                                             )
                                             .0;
                                         typed |= sue_wm::ui::angle_dial(
-                                            "sue-paint-transform-angle-dial",
+                                            "sue-paint-transform-bar-dial",
                                             value,
                                         )
+                                        .id(Id::unique("sue-paint-transform-bar-dial"))
                                         .range(range.clone())
                                         .label(&names[index])
                                         .show_at(ui, place, theme)
