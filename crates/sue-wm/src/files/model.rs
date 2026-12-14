@@ -224,8 +224,6 @@ pub struct ProjectsState {
     pub(crate) renaming: Option<(String, String)>,
     /// A label just added, to rename once it shows.
     pub(crate) adding: Option<String>,
-    /// Remove from List was clicked once and asks again.
-    pub(crate) armed: bool,
 }
 
 impl ProjectsState {

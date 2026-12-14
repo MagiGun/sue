@@ -8,7 +8,7 @@ use sue_core::txn::SetProperty;
 use sue_core::{Color, EntityId, Preset, PresetLibrary, Properties, Value};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{
-    Density, FormGrid, Space, Tab, dropdown, form_grid, icon_button, segmented, tab_strip,
+    Density, FormGrid, Space, Tab, combo, dropdown, form_grid, icon_button, segmented, tab_strip,
     text_field,
 };
 use sue_wm::{AppletContext, Theme};
@@ -1095,37 +1095,44 @@ fn size_rows(form: &mut sue_wm::ui::FormGrid<'_, '_>, new: &mut NewDialog, theme
         }
     });
     let name = bare(tr!("resolution"));
-    form.row(&name, |ui| {
-        let dpi = tr!("dpi");
-        let reads = Reads {
-            range: 1.0..=2400.0,
-            decimals: 0,
-            suffix: &dpi,
-        };
-        number(ui, "sue-paint-new-dpi", &mut new.dpi, &reads, &name, theme);
-        // The common resolutions, with the one set now in its place among
-        // them when it is not one of them (a preset's 192), so the list
-        // always shows what the canvas gets.
-        let mut common: Vec<f64> = vec![72.0, 150.0, 300.0, 350.0, 600.0, 1200.0];
-        if !common.contains(&new.dpi) {
-            common.push(new.dpi);
-            common.sort_by(f64::total_cmp);
-        }
-        let names: Vec<String> = common.iter().map(|dpi| format!("{dpi}")).collect();
-        let mut chosen = common
-            .iter()
-            .position(|value| *value == new.dpi)
-            .unwrap_or_default();
-        let label = tr!("common-resolutions");
-        let response = dropdown("sue-paint-dpi", &mut chosen, &names)
-            .label(&label)
-            .show(ui, theme);
-        if tip(response, &label, "", theme).changed()
-            && let Some(value) = common.get(chosen)
-        {
-            new.dpi = *value;
-        }
-    });
+    form.row(&name, |ui| resolution_combo(ui, &mut new.dpi, &name, theme));
+}
+
+/// The common resolutions New offers in its Resolution list, in dots per
+/// inch.
+const COMMON_DPI: [f64; 6] = [72.0, 150.0, 300.0, 350.0, 600.0, 1200.0];
+
+/// Resolution as one control: a field that takes any resolution typed,
+/// with a list of the common ones in it.
+fn resolution_combo(ui: &mut Ui, dpi: &mut f64, name: &str, theme: &Theme) {
+    let unit = tr!("dpi");
+    let shown = |value: f64| format!("{value} {unit}");
+    // What is typed stays as typed while the field has the keyboard; the
+    // rest of the time it reads the resolution the canvas gets.
+    let typed = egui::Id::unique("sue-paint-new-dpi-typed");
+    let mut text = ui
+        .data(|data| data.get_temp::<String>(typed))
+        .unwrap_or_else(|| shown(*dpi));
+    let options: Vec<String> = COMMON_DPI.iter().map(|value| shown(*value)).collect();
+    let density = Density::of(ui);
+    let response = combo("sue-paint-new-dpi", &mut text, &options)
+        .label(name)
+        .width(density.number_box() + density.control_height())
+        .show(ui, theme);
+    let response = tip(response, name, "", theme);
+    // A pick from the list takes at once; what is typed when typing ends
+    // (Enter, Tab or a click elsewhere), as in a number field.
+    let picked = response.changed() && options.contains(&text);
+    if (picked || response.lost_focus())
+        && let Some(value) = sue_wm::ui::input::parse_number(&text, &unit)
+    {
+        *dpi = value.round().clamp(1.0, 2400.0);
+    }
+    if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(typed, text));
+    } else {
+        ui.data_mut(|data| data.remove::<String>(typed));
+    }
 }
 
 /// A comic's settings: pages, binding, bleed and inner border, and with

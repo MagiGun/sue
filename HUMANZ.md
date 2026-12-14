@@ -1774,9 +1774,10 @@ Nothing in the design system animates: a hover, a press, a toggle or a
 chosen tab shows in the frame it happens. `Theme::apply` sets egui's own
 animation time to 0, so egui's toggle switches snap too.
 
-`ui::focus` draws the focus ring (`focus_ring`, 2 px in the focus
-color just outside the control, shown for focus that came by keyboard
-and not for a click) and gives groups of controls their keyboard
+`ui::focus` draws the focus ring (`focus_ring`, `FOCUS_RING_WIDTH` of
+2 points in the focus color just inside the control's edge, so it never
+moves the layout, shown for focus that came by keyboard and not for a
+click) and gives groups of controls their keyboard
 behaviour (`FocusScope`: a first focus when the group appears, Tab held
 inside for dialogs, arrow keys with Home and End for menus, lists and
 tab strips).

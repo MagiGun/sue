@@ -167,9 +167,6 @@ pub(crate) enum Dialog {
     DivideFrame(crate::comic::DivideSpec),
     /// Color Settings, Edit Color Sets, and the names of sets and colors.
     Color(ColorDialog),
-    /// Deleting picked layer folders asks first: whether "Do not show
-    /// again" is ticked.
-    DeleteFolders(bool),
     /// New Layer, Tone: Simple Tone Settings.
     SimpleTone(crate::panels::SimpleTone),
     /// A dialog of the timeline (New Timeline, the animation exports,
@@ -242,6 +239,8 @@ struct Footer {
     accept: Option<String>,
     cancel: Option<String>,
     extra: Option<String>,
+    /// Accepting destroys something: focus starts on Cancel.
+    danger: bool,
 }
 
 impl Footer {
@@ -250,7 +249,25 @@ impl Footer {
         Self {
             accept: Some(tr!("ok")),
             cancel: Some(tr!("cancel")),
-            extra: None,
+            ..Self::default()
+        }
+    }
+
+    /// `label` accepts, alone (Escape and the close button still cancel).
+    fn accept_only(label: String) -> Self {
+        Self {
+            accept: Some(label),
+            ..Self::default()
+        }
+    }
+
+    /// `label` accepts and destroys something; Cancel keeps it.
+    fn destroy_cancel(label: String) -> Self {
+        Self {
+            accept: Some(label),
+            cancel: Some(tr!("cancel")),
+            danger: true,
+            ..Self::default()
         }
     }
 
@@ -435,7 +452,14 @@ impl Dialog {
             }
             Dialog::Color(color) => {
                 let (title, size) = color.title_and_size();
-                let look = Look::new(title, Width::Points(size.x), Footer::none());
+                let footer = match color {
+                    // Its changes are made as they happen: Close keeps
+                    // the name typed too.
+                    ColorDialog::EditSets(..) => Footer::accept_only(tr!("close")),
+                    ColorDialog::DeleteSet(..) => Footer::destroy_cancel(tr!("delete")),
+                    _ => ok(),
+                };
+                let look = Look::new(title, Width::Points(size.x), footer);
                 // Edit Color Sets lays its list out in the room it is
                 // given: it gets its old height, less the title.
                 if matches!(color, ColorDialog::EditSets(..)) {
@@ -444,11 +468,6 @@ impl Dialog {
                     look
                 }
             }
-            Dialog::DeleteFolders(_) => Look::new(
-                tr!("delete-layer-folders"),
-                Width::Points(crate::panels::DELETE_FOLDERS_SIZE.x),
-                Footer::none(),
-            ),
             Dialog::SimpleTone(_) => Look::new(
                 tr!("simple-tone-settings"),
                 Width::Points(crate::panels::SIMPLE_TONE_SIZE.x),
@@ -538,6 +557,9 @@ impl SuePaint {
         }
         if look.enter_is_the_bodys {
             host = host.enter_is_the_bodys();
+        }
+        if look.footer.danger {
+            host = host.danger();
         }
         if matches!(dialog, Dialog::Canvas(_)) {
             // Change Canvas Size's box is dragged on the canvas while it
@@ -642,7 +664,6 @@ impl SuePaint {
             Dialog::Canvas(canvas) => canvas_ui(ui, canvas, theme),
             Dialog::Resolution(resolution) => resolution_ui(ui, resolution, theme),
             Dialog::Shortcuts => shortcuts_ui(ui, cx, room, change_keys, theme),
-            Dialog::DeleteFolders(quiet) => Self::delete_folders_ui(ui, quiet, theme),
             Dialog::SimpleTone(tone) => Self::simple_tone_ui(ui, tone, theme),
             Dialog::Anim(dialog) => dialog.ui(ui, theme),
             Dialog::Color(color) => self.color_dialog_ui(ui, color, theme),
@@ -726,7 +747,6 @@ impl SuePaint {
             }
             Dialog::Canvas(canvas) => self.canvas_ok(cx, &canvas),
             Dialog::Resolution(resolution) => self.resolution_ok(cx, &resolution),
-            Dialog::DeleteFolders(quiet) => self.delete_folders_ok(cx, quiet),
             Dialog::SimpleTone(tone) => self.simple_tone_ok(cx, &tone),
             Dialog::Anim(dialog) => self.anim_dialog_ok(cx, *dialog),
             Dialog::Color(color) => self.color_dialog_ok(cx, color),
@@ -791,7 +811,6 @@ impl SuePaint {
             | Dialog::Shortcuts
             | Dialog::Fonts(_)
             | Dialog::DivideFrame(_)
-            | Dialog::DeleteFolders(_)
             | Dialog::SimpleTone(_)
             | Dialog::Anim(_)
             | Dialog::Colorize(_) => {}

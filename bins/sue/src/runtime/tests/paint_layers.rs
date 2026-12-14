@@ -978,30 +978,42 @@ fn boxes_and_shift_pick_several_and_lock_hide_and_delete_take_them_all() {
 }
 
 #[test]
-fn deleting_a_folder_asks_first_until_told_not_to() {
-    let mut driver = PaintDriver::new("paint-layer-ask");
-    driver.command("layer.new.folder");
+fn deleting_a_folder_asks_nothing_and_undo_brings_it_back_whole() {
+    let mut driver = PaintDriver::new("paint-layer-delete-folder");
+    driver.command("layer.new");
     driver.settle(3);
-    let before = driver.stack().len();
-    driver.command("layer.delete");
-    driver.settle(4);
-    assert!(
-        said(&driver)
-            .iter()
-            .any(|text| text.starts_with("Delete the picked layer folders")),
-        "{:?}",
-        said(&driver)
+    let layer = *driver.stack().last().unwrap();
+    let middle = paint_middle(&driver.runtime);
+    driver.drag(
+        middle - vec2(60.0, 20.0),
+        middle + vec2(60.0, 20.0),
+        egui::PointerButton::Primary,
     );
-    assert_eq!(driver.stack().len(), before, "nothing went yet");
-    driver.click_text("Do not show again");
-    driver.click_text("Delete");
-    assert_eq!(driver.stack().len(), before - 1);
-    // Asked no more.
-    driver.command("layer.new.folder");
+    driver.command("layer.folder_insert");
     driver.settle(3);
-    driver.command("layer.delete");
-    driver.settle(4);
-    assert_eq!(driver.stack().len(), before - 1);
+    let folder_of =
+        |driver: &PaintDriver| sue_paint::doc::folder_of(&driver.runtime.engine.world.arena, layer);
+    let folder = folder_of(&driver).expect("the layer is in a folder");
+    let before = driver.stack();
+    assert!(before.contains(&folder) && before.contains(&layer));
+    // Delete Layer with the folder current: no question, the folder and
+    // what it holds go as one step, and undo and redo are exact.
+    undo_pair(&mut driver, |driver| {
+        driver.command("layer.delete");
+        driver.settle(4);
+        // Gone at once: before, a question held the folder back here.
+        let after = driver.stack();
+        assert!(
+            !after.contains(&folder) && !after.contains(&layer),
+            "{after:?}"
+        );
+    });
+    // After the undo and redo of `undo_pair`: undo once more and the folder
+    // stands where it stood, with its layer and their ids.
+    driver.command("edit.undo");
+    driver.settle(2);
+    assert_eq!(driver.stack(), before);
+    assert_eq!(folder_of(&driver), Some(folder));
 }
 
 #[test]

@@ -85,6 +85,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Deleting layer folders no longer asks first: Undo brings the folders
+  back with every layer in them.
+- Sue START's Remove from the List says which file went, with Undo,
+  which puts it back where it stood.
+- New's Resolution is one field with a list of the common resolutions,
+  instead of a field and a second list beside it.
+- Color Settings and the other color set dialogs have OK and Cancel in
+  the same order as every other dialog, and a close button.
+- A label cut short for want of room (a button, a checkbox, a strip
+  of choices) shows in full in its tooltip, and a checkbox's label
+  wraps onto a second line where its row can grow.
+- The keyboard focus ring is twice as thick, 2 points, so it is easy
+  to see on every control.
 - Under Direct3D 12 the canvas's graphics card program is ready in
   under a second instead of about three: what few pictures use
   (cameras, corrections that mix channels, gradient layers, layer
@@ -245,6 +258,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The setting Ask before deleting layer folders, with its question.
 - The Alt, Space and Ctrl+Shift click settings of Sue Paint: Modifier
   Key Settings (and its file) is the one place those keys are set.
 - Gradient layers no longer write the start and end colors and the
