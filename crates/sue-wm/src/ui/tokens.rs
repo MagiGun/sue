@@ -26,7 +26,7 @@
 //!   [`DIALOG_TITLE_HEIGHT`] 36, [`TOOL_COLUMN_WIDTH`] 40 with
 //!   [`TOOL_BUTTON`] 32 and [`TOOL_ICON`] 20, [`SIDEBAR_WIDTH`] 216.
 //! - Lines: a hairline is one physical pixel ([`hairline_width`]); the
-//!   focus ring is [`FOCUS_RING_WIDTH`] (1) of `border_active` inside the
+//!   focus ring is [`FOCUS_RING_WIDTH`] (2) of `border_active` inside the
 //!   control's edge; scroll bars are [`SCROLL_BAR_WIDTH`] (8) wide.
 //! - Crisp: [`snap`], [`snap_rect`] and [`snap_line`] put a position on
 //!   whole physical pixels.
@@ -89,8 +89,9 @@ pub const TOOL_BUTTON: f32 = 32.0;
 pub const TOOL_ICON: f32 = 20.0;
 /// Width of a scroll bar (its thumb is square cornered).
 pub const SCROLL_BAR_WIDTH: f32 = 8.0;
-/// Width of the focus ring, drawn inside the control's edge.
-pub const FOCUS_RING_WIDTH: f32 = 1.0;
+/// Width of the focus ring, drawn inside the control's edge: two points,
+/// the least perimeter WCAG 2.2 asks a focus mark to have.
+pub const FOCUS_RING_WIDTH: f32 = 2.0;
 /// Width of a form's label column at most (a form's labels are as wide
 /// as the longest of them, up to this).
 pub const FORM_LABEL_MAX_WIDTH: f32 = 160.0;
@@ -1265,6 +1266,8 @@ mod tests {
             theme.focus_stroke(),
             Stroke::new(FOCUS_RING_WIDTH, theme.border_active)
         );
+        // WCAG 2.2 focus appearance: at least a 2 px perimeter.
+        assert_eq!(theme.focus_stroke().width, 2.0);
         assert_eq!(theme.selected_stroke().width, 2.0);
         for size in [16.0, 18.0, 20.0] {
             assert_eq!(theme.icon_stroke(size), 1.5);

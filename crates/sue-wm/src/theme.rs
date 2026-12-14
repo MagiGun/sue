@@ -501,9 +501,9 @@ mod tests {
         assert_eq!(visuals.window_corner_radius, CornerRadius::same(5));
         assert_eq!(visuals.menu_corner_radius, CornerRadius::same(5));
         // A focus stroke: on the widget that holds focus, and around the
-        // text field that does, one point of the active border color.
+        // text field that does, two points of the active border color.
         assert_eq!(widgets.active.bg_stroke, theme.focus_stroke());
-        assert_eq!(widgets.active.bg_stroke.width, 1.0);
+        assert_eq!(widgets.active.bg_stroke.width, 2.0);
         assert_eq!(widgets.active.bg_stroke.color, theme.border_active);
         assert_eq!(visuals.selection.stroke, theme.focus_stroke());
     }
