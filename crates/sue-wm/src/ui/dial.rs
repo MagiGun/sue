@@ -136,6 +136,7 @@ pub struct Dial<'a> {
     decimals: usize,
     enabled: bool,
     wheel: bool,
+    default: Option<f64>,
 }
 
 /// What showing a dial gave.
@@ -169,6 +170,7 @@ pub fn angle_dial(salt: impl AsIdSalt, value: &mut f64) -> Dial<'_> {
         decimals: 1,
         enabled: true,
         wheel: true,
+        default: None,
     }
 }
 
@@ -189,6 +191,7 @@ pub fn knob(salt: impl AsIdSalt, value: &mut f64, range: RangeInclusive<f64>) ->
         decimals: 0,
         enabled: true,
         wheel: true,
+        default: None,
     }
 }
 
@@ -291,6 +294,14 @@ impl<'a> Dial<'a> {
     /// [`MIDDLE_LEAST`] has no room for it and leaves it out.
     pub fn middle(mut self, name: &'a str, keys: &'a str, icon: Icon) -> Self {
         self.middle = Some(Middle { name, keys, icon });
+        self
+    }
+
+    /// The value it goes back to on Ctrl+click, a double click on its
+    /// ring and its right-click menu's Reset to Default. A single click
+    /// on the ring does nothing, so a double click there loses nothing.
+    pub fn default_value(mut self, value: f64) -> Self {
+        self.default = Some(value);
         self
     }
 
@@ -476,6 +487,21 @@ impl<'a> Dial<'a> {
             ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
         }
 
+        // Back to the default: Ctrl+click, a double click on the ring
+        // (not on the middle button, whose clicks are its own) or the
+        // right-click menu.
+        let on_ring = || {
+            ui.input(|input| input.pointer.interact_pos())
+                .is_some_and(|at| !in_middle(at))
+        };
+        let reset = enabled
+            && self.default.is_some()
+            && ((response.double_clicked() && on_ring())
+                || super::input::reset_asked(ui, &response, self.default, theme));
+        if reset && let Some(default) = self.default {
+            *self.value = self.settled(default);
+        }
+
         // The middle button: a click there, or its own focus and a key.
         let mut pressed_middle = false;
         let mut middle_focus = 0.0;
@@ -498,6 +524,7 @@ impl<'a> Dial<'a> {
             }
             if enabled
                 && response.clicked()
+                && !ctrl
                 && response.interact_pointer_pos().is_some_and(in_middle)
             {
                 pressed_middle = true;
@@ -549,6 +576,9 @@ impl<'a> Dial<'a> {
                 Kind::Angle(_) => tr!("dial-angle-help"),
                 Kind::Knob { .. } => tr!("dial-knob-help"),
             };
+            if self.default.is_some() {
+                help = format!("{help}\n{}", tr!("dial-default-help"));
+            }
             if let Some(middle) = middle {
                 let action = if middle.keys.is_empty() {
                     middle.name.to_owned()

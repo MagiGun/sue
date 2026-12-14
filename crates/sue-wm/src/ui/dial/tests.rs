@@ -194,6 +194,56 @@ fn a_click_in_the_middle_presses_its_button_and_moves_nothing() {
 }
 
 #[test]
+fn ctrl_click_and_a_double_click_on_the_ring_put_a_dial_back_to_its_default() {
+    use crate::ui::input::tests::click_with;
+    let mut harness = Harness::new();
+    let mut turned = 33.0;
+    let rotation = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        angle_dial("turn", value)
+            .label("Rotation")
+            .middle("Reset Rotation", "", Icon::Reset)
+            .default_value(0.0)
+            .show_at(ui, place(), theme)
+    };
+    let response = click_with(
+        &mut harness,
+        on_dial(28.0, 45.0),
+        Modifiers::COMMAND,
+        |ui, theme| rotation(ui, theme, &mut turned),
+    );
+    assert_eq!(turned, 0.0, "Ctrl+click on the ring");
+    assert!(response.response.changed());
+    turned = 33.0;
+    let response = click_with(
+        &mut harness,
+        place().center(),
+        Modifiers::COMMAND,
+        |ui, theme| rotation(ui, theme, &mut turned),
+    );
+    assert_eq!(turned, 0.0, "Ctrl+click on the middle too");
+    assert!(!response.middle, "and the middle button keeps still");
+    // Long enough after those clicks that the next two are a double
+    // click of their own, not the end of a triple.
+    harness.wait(1.0);
+    let mut percent = 400.0;
+    let zoom = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
+        knob("zoom", value, 1.0..=6400.0)
+            .logarithmic()
+            .label("Zoom")
+            .default_value(100.0)
+            .show_at(ui, place(), theme)
+    };
+    harness.click(on_dial(28.0, 45.0), |ui, theme| {
+        zoom(ui, theme, &mut percent)
+    });
+    assert_eq!(percent, 400.0, "one click does nothing");
+    harness.click(on_dial(28.0, 45.0), |ui, theme| {
+        zoom(ui, theme, &mut percent)
+    });
+    assert_eq!(percent, 100.0, "the second click of a double click");
+}
+
+#[test]
 fn the_wheel_steps_a_dial_once_the_pointer_has_rested_on_it() {
     let mut harness = Harness::new();
     let mut value = 0.0;

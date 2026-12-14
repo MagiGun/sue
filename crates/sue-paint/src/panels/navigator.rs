@@ -325,6 +325,7 @@ impl SuePaint {
             .logarithmic()
             .stops(&ZOOM_STOPS)
             .decimals(1)
+            .default_value(100.0)
             .label(&name)
             .middle(&middle_look.name, &middle_look.keys, middle_look.icon)
             .enabled(has_doc)
@@ -350,6 +351,7 @@ impl SuePaint {
         let mut degrees = f64::from(rotation);
         let dial = sue_wm::ui::angle_dial("sue-paint-nav-turn-dial", &mut degrees)
             .id(Id::unique("sue-paint-nav-turn-dial"))
+            .default_value(0.0)
             .label(&name)
             .middle(&reset.name, &reset.keys, reset.icon)
             .enabled(has_doc)

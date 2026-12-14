@@ -176,6 +176,7 @@ range-end = End of { $name }
 dial-angle-help = Drag around the middle to turn. Shift turns finely, Ctrl snaps to steps; the wheel and the arrow keys step it.
 dial-knob-help = Drag up or right for more, down or left for less. Shift goes finely, Ctrl snaps to stops; the wheel and the arrow keys step it.
 dial-middle-help = Click the middle: { $action }
+dial-default-help = Ctrl+click or double-click the ring to put it back to its default.
 reset-to-default = Reset to Default
 reset-to-default-keys = Ctrl+Click
 ## menubar.rs: the menus every studio shares, and notes on menu items
