@@ -1103,6 +1103,14 @@ impl Runtime {
                     Some(ShellRequest::Forget(path)) => {
                         let _ = self.work.forget(&path);
                     }
+                    Some(ShellRequest::PutBack(path)) => {
+                        if let Err(error) = self.work.put_back(&path) {
+                            self.shell.notify(
+                                tr!("cannot-remember-the-recent-files", error = error),
+                                true,
+                            );
+                        }
+                    }
                     Some(ShellRequest::Recover(id)) => self.recover(&id, textures, now),
                     Some(ShellRequest::Discard(id)) => self.discard(&id),
                     Some(ShellRequest::Restore(id)) => {

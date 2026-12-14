@@ -363,8 +363,6 @@ sue_paint_keys-custom = Custom
 
 sue_paint-tool_color_icon = Tool color icon
     .description = The Tool palette shows the main and sub colors under its tools (Tool palette menu, Show Color Icon)
-sue_paint-ask_delete_folders = Ask before deleting layer folders
-    .description = Ask before deleting picked layer folders (the question's "Do not show again" turns it off)
 sue_paint-palette_in_folder = Palette colors in parent folder
     .description = A folder's row shows the palette colors of the layers in it (Layer, Layer Settings)
 sue_paint-palette_on_canvas = Palette colors on canvas

@@ -259,19 +259,13 @@ impl SuePaint {
 
     /// Delete Layer: the current layer and every picked one, a folder with
     /// what it holds and an animation folder with its tracks, as one step.
-    /// While a folder is among them Sue asks first, unless that was turned
-    /// off (`sue_paint.ask_delete_folders`) or `asked`.
-    pub(crate) fn delete_layers(&mut self, cx: &mut AppletContext<'_>, asked: bool) {
+    /// Sue never asks first: Undo brings everything back.
+    pub(crate) fn delete_layers(&mut self, cx: &mut AppletContext<'_>) {
         let Some(picture) = self.picture() else {
             return;
         };
         let ids = self.picked_layers(&cx.world.arena);
         let arena = &cx.world.arena;
-        let folders = ids.iter().any(|id| doc::is_folder(arena, *id));
-        if folders && !asked && cx.rice().get_bool(ASK_DELETE_FOLDERS).unwrap_or(true) {
-            self.dialog = Some(crate::dialogs::Dialog::DeleteFolders(false));
-            return;
-        }
         let edit = match ids[..] {
             [] => return,
             [folder] if doc::is_folder(arena, folder) => {
@@ -324,10 +318,6 @@ impl SuePaint {
         }
     }
 }
-
-/// Ask before deleting layer folders (`Bool`, on unless "Do not show
-/// again" was ticked).
-pub(crate) const ASK_DELETE_FOLDERS: &str = "sue_paint.ask_delete_folders";
 
 /// `picture`'s timeline without the tracks that stand for any layer of
 /// `gone` (a cel, camera or layer track), or `None` when none does.
