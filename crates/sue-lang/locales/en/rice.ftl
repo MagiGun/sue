@@ -356,8 +356,8 @@ sue_paint_keys-brush_smaller = Brush smaller
     .description = Smaller Brush
 sue_paint_keys-brush_bigger = Brush bigger
     .description = Bigger Brush
-sue_paint_keys-window_quick_access_at_pointer = Quick Access at pointer
-    .description = Quick Access at Pointer: hold for the set's first eight buttons around the pointer
+sue_paint_keys-window_quick_access_at_pointer = Quick Access at Pointer
+    .description = Hold the key to show the first eight buttons of the Quick Access set around the pointer; move toward one and let go of the key to run it
 sue_paint_keys-custom = Custom
     .description = Keys of commands that have no default key
 

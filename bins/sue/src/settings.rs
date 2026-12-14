@@ -1598,6 +1598,7 @@ mod tests {
         ("rice", "packages-require_signatures"),
         ("rice", "sue_paint-materials_dir"),
         ("rice", "sue_paint-touch_mode"),
+        ("rice", "sue_paint_keys-window_quick_access_at_pointer"),
         ("rice", "sue_paint-pen_pressure"),
         ("rice", "sue_paint-shift_line"),
         ("rice", "sue_paint-two_finger_tap"),
