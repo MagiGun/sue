@@ -220,10 +220,6 @@ pub struct ProjectsState {
     pub studios: HashSet<AppletId>,
     /// The projects chosen for the toolbar's actions.
     pub chosen: HashSet<ProjectKey>,
-    /// A label being renamed, and its new name so far.
-    pub(crate) renaming: Option<(String, String)>,
-    /// A label just added, to rename once it shows.
-    pub(crate) adding: Option<String>,
 }
 
 impl ProjectsState {

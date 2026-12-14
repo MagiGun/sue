@@ -220,10 +220,11 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let mut opacity = f64::from(info.style.opacity) * 100.0;
-        let name = tr!("opacity");
+        let (name, percent) = (tr!("opacity"), tr!("lt-percent"));
         let slider = sue_wm::ui::slider("sue-paint-property-opacity", &mut opacity, 0.0..=100.0)
             .decimals(0)
-            .suffix("%");
+            .suffix(&percent)
+            .default_value(100.0);
         let response = sue_wm::ui::property_grid().slider(ui, theme, &name, slider);
         self.live_property(
             cx,

@@ -259,8 +259,11 @@ impl SuePaint {
             self.light_opacity
         }) * 100.0;
         if opacity_rect.width() > side
-            && wm_ui::wedge("cels-opacity", &mut opacity, 0.0..=100.0)
-                .label(&tr!("opacity"))
+            && wm_ui::slider("cels-opacity", &mut opacity, 0.0..=100.0)
+                .name(&tr!("opacity"))
+                .decimals(0)
+                .suffix(&tr!("lt-percent"))
+                .default_value(50.0)
                 .show_at(ui, opacity_rect, theme)
                 .changed()
         {

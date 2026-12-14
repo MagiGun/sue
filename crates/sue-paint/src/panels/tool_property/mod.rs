@@ -279,7 +279,14 @@ enum View<'h> {
     /// Nothing is drawn: the categories the rows fall in are written down
     /// (Sub Tool Detail's list).
     Census(&'h mut Vec<Category>),
+    /// Nothing is drawn: each slider row's value is written down by its
+    /// name, run over the sub tool as Sue Paint brings it to learn the
+    /// rows' defaults.
+    Values(&'h mut Defaults),
 }
+
+/// Slider rows' values by the row's name.
+pub(crate) type Defaults = std::collections::HashMap<String, f64>;
 
 /// The rows of a sub tool's settings as one palette draws them.
 pub(crate) struct Rows<'h> {
@@ -291,6 +298,9 @@ pub(crate) struct Rows<'h> {
     theme: &'h Theme,
     /// The grid every row is laid on.
     grid: PropertyGrid,
+    /// The slider rows' values in the sub tool as Sue Paint brings it:
+    /// what Ctrl+click and Reset to Default put back.
+    defaults: Option<&'h Defaults>,
 }
 
 impl<'h> Rows<'h> {
@@ -307,6 +317,7 @@ impl<'h> Rows<'h> {
             last: None,
             theme,
             grid: tool_grid(),
+            defaults: None,
         }
     }
 
@@ -324,7 +335,36 @@ impl<'h> Rows<'h> {
             last: None,
             theme,
             grid: tool_grid(),
+            defaults: None,
         }
+    }
+
+    /// Rows that draw nothing and write down their slider rows' values.
+    pub(crate) fn values(found: &'h mut Defaults, theme: &'h Theme) -> Self {
+        Self {
+            view: View::Values(found),
+            enabled: false,
+            last: None,
+            theme,
+            grid: tool_grid(),
+            defaults: None,
+        }
+    }
+
+    /// The rows with `defaults` for their sliders.
+    #[must_use]
+    pub(crate) fn with_defaults(mut self, defaults: &'h Defaults) -> Self {
+        self.defaults = Some(defaults);
+        self
+    }
+
+    /// The default of the slider row `id`, and writes `value` down as it
+    /// when these rows learn defaults. Every slider row calls it.
+    pub(crate) fn default_of(&mut self, id: &str, value: f64) -> Option<f64> {
+        if let View::Values(found) = &mut self.view {
+            found.insert(id.to_owned(), value);
+        }
+        self.defaults.and_then(|defaults| defaults.get(id).copied())
     }
 
     /// Rows that draw nothing and write down their categories.
@@ -335,6 +375,7 @@ impl<'h> Rows<'h> {
             last: None,
             theme,
             grid: tool_grid(),
+            defaults: None,
         }
     }
 
@@ -347,7 +388,7 @@ impl<'h> Rows<'h> {
             View::Detail {
                 category: chosen, ..
             } => *chosen == category,
-            View::Census(_) => true,
+            View::Census(_) | View::Values(_) => true,
         }
     }
 
@@ -376,6 +417,7 @@ impl<'h> Rows<'h> {
                 }
                 None
             }
+            View::Values(_) => None,
             View::Property { hidden, headings } => {
                 if left_out(hidden, id) {
                     return None;
@@ -442,6 +484,7 @@ impl<'h> Rows<'h> {
         log: bool,
     ) -> bool {
         let grid = self.grid;
+        let default = self.default_of(id, f64::from(*value));
         self.row(ui, id, category, |ui, theme, enabled| {
             let mut shown = f64::from(*value);
             let decimals = if log && *range.start() < 10.0 { 1 } else { 0 };
@@ -455,6 +498,9 @@ impl<'h> Rows<'h> {
             .enabled(enabled);
             if log {
                 slider = slider.logarithmic();
+            }
+            if let Some(default) = default {
+                slider = slider.default_value(default);
             }
             // An angle (a whole turn wide, as a brush tip's) shows which
             // way it points with a small dial before the track.
@@ -845,11 +891,34 @@ impl SuePaint {
             return None;
         }
         ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
+        let defaults = self.sub_tool_defaults(ui, tool, theme);
         let sub = self.toolbox.current();
         let hidden = sub.hidden.clone();
         let enabled = !sub.locked;
-        let mut rows = Rows::property(&hidden, self.tool_palettes.headings, enabled, theme);
+        let mut rows = Rows::property(&hidden, self.tool_palettes.headings, enabled, theme)
+            .with_defaults(&defaults);
         self.sub_tool_rows(ui, &mut rows, tool, theme)
+    }
+
+    /// The current sub tool's slider rows' values as Sue Paint brings it
+    /// (the settings Reset to Initial Settings puts back): its rows run
+    /// over that sub tool, drawing nothing, and write them down. None
+    /// for a sub tool Sue Paint does not bring.
+    pub(crate) fn sub_tool_defaults(&mut self, ui: &mut Ui, tool: Tool, theme: &Theme) -> Defaults {
+        let mut found = Defaults::new();
+        let sub = self.toolbox.current();
+        let Some(initial) = SubTool::builtin(sub.tool, &sub.name) else {
+            return found;
+        };
+        let name = sub.name.clone();
+        let kept = std::mem::replace(self.toolbox.current_mut(), SubTool { name, ..initial });
+        {
+            let mut values = Rows::values(&mut found, theme);
+            let mut scratch = ui.new_child(egui::UiBuilder::new().invisible());
+            let _ = self.sub_tool_rows(&mut scratch, &mut values, tool, theme);
+        }
+        *self.toolbox.current_mut() = kept;
+        found
     }
 }
 

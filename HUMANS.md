@@ -878,10 +878,15 @@ Once a canvas is open:
   with its number inside: drag it sideways and it moves from where it
   was (Shift for fine steps, Ctrl for round ones), click it to type, or
   type a small sum (`1920/2`, `*2` to double, `+10` to add). Ctrl+click
-  or its right-click menu puts it back to its default, marked by a tick,
-  and Ctrl with the wheel steps the value under the pointer while the
-  wheel alone keeps scrolling. A number never shows cut off: it drops
-  its decimals or its unit first.
+  or its right-click menu puts it back to its default, marked by a tick:
+  a tool's row to the sub tool's initial setting, a layer's opacity to
+  100 %, a filter's slider to what the dialog opened with. The rotation
+  dial goes back to 0 degrees and the zoom knob to 100 % the same way,
+  or with a double click on the ring. The unit stands after the number
+  (degrees for every angle), never in the name. Ctrl with the wheel
+  steps the value under the pointer while the wheel alone keeps
+  scrolling. A number never shows cut off: it drops its decimals or its
+  unit first. A layer has one opacity control, its bar.
 - **Every brush setting, in its place:** Sub Tool Detail sorts a brush's
   settings into Brush Size, Ink, Anti-aliasing, Brush Shape, Brush Tip,
   Spraying Effect, Stroke, Texture, Watercolor edge, Dual brush,

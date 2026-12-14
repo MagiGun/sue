@@ -91,6 +91,7 @@ impl SuePaint {
                 .logarithmic()
                 .stops(&crate::panels::ZOOM_STOPS)
                 .decimals(1)
+                .default_value(100.0)
                 .label(&zoom_name)
                 .show_at(ui, next(dial, dial), theme)
                 .response
@@ -110,6 +111,7 @@ impl SuePaint {
                 .changed();
             turned |= angle_dial("sue-paint-status-turn-dial", &mut rotation)
                 .id(egui::Id::unique(("sue-paint-status-turn-dial", window)))
+                .default_value(0.0)
                 .label(&turn_name)
                 .show_at(ui, next(dial, dial), theme)
                 .response

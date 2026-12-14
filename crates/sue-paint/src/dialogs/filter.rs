@@ -429,6 +429,51 @@ fn label_room(theme: &Theme) -> f32 {
     theme.space(Space::P8) * 15.0
 }
 
+/// Where a filter dialog keeps the values it opened with, its sliders'
+/// defaults, and the pass it was last shown in.
+const OPENING_VALUES: &str = "sue-paint-filter-opening-values";
+
+/// Forgets the values a filter dialog opened with once it was not shown
+/// in the pass before, so the next dialog's sliders take the values that
+/// one opens with as their defaults.
+fn forget_opening_values_of_a_closed_dialog(ui: &Ui) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let shown = egui::Id::unique((OPENING_VALUES, "pass"));
+    ui.data_mut(|data| {
+        let last = data.get_temp::<u64>(shown);
+        if last.is_none_or(|last| last + 1 < pass) {
+            data.remove::<std::collections::HashMap<String, f64>>(egui::Id::unique(OPENING_VALUES));
+        }
+        data.insert_temp(shown, pass);
+    });
+}
+
+/// The value the slider `salt` had when its dialog opened: what Ctrl+click
+/// and Reset to Default put back. Any filter-like dialog's sliders use it.
+pub(super) fn opened_with(ui: &Ui, salt: &str, value: f64) -> f64 {
+    forget_opening_values_of_a_closed_dialog(ui);
+    ui.data_mut(|data| {
+        *data
+            .get_temp_mut_or_default::<std::collections::HashMap<String, f64>>(egui::Id::unique(
+                OPENING_VALUES,
+            ))
+            .entry(salt.to_owned())
+            .or_insert(value)
+    })
+}
+
+/// The unit after a filter slider's number, by what the slider holds:
+/// degrees for angles and hues, percent for shares given out of 100,
+/// pixels for widths and spacings (the names carry no unit).
+fn unit_of(salt: &str) -> String {
+    match salt {
+        "angle" | "hue" => tr!("degrees-short"),
+        "center-x" | "center-y" | "tone-density" => tr!("lt-percent"),
+        "width" | "dot-spacing" => tr!("px"),
+        _ => String::new(),
+    }
+}
+
 /// A slider for `value` with its name before it and in its tooltip.
 fn number(
     ui: &mut Ui,
@@ -444,14 +489,18 @@ fn number(
     // A direction a whole turn wide (Motion Blur's, the speed lines')
     // shows a small dial before the track.
     let angle = ui::whole_turn(&range);
+    let default = opened_with(ui, salt, wide);
     let mut slider = ui::slider(("sue-paint-filter", salt), &mut wide, range);
     if angle {
         slider = slider.angle(ui::Zero::Right);
     }
+    let unit = unit_of(salt);
     let response = slider
+        .suffix(&unit)
         .label(label)
         .label_width(label_room(theme))
         .decimals(decimals)
+        .default_value(default)
         .show(ui, theme);
     let changed = response.changed();
     ui::tooltip(response, &Tip::new(label), theme);
@@ -471,6 +520,7 @@ fn size(
     theme: &Theme,
 ) -> bool {
     let mut wide = f64::from(*value);
+    let default = opened_with(ui, salt, wide);
     let response = ui::slider(
         ("sue-paint-filter", salt),
         &mut wide,
@@ -480,6 +530,8 @@ fn size(
     .label_width(label_room(theme))
     .decimals(1)
     .logarithmic()
+    .suffix(&unit_of(salt))
+    .default_value(default)
     .show(ui, theme);
     let changed = response.changed();
     ui::tooltip(response, &Tip::new(label), theme);
@@ -499,6 +551,7 @@ fn whole(
     theme: &Theme,
 ) -> bool {
     let mut wide = f64::from(*value);
+    let default = opened_with(ui, salt, wide);
     let response = ui::slider(
         ("sue-paint-filter", salt),
         &mut wide,
@@ -507,6 +560,7 @@ fn whole(
     .label(label)
     .label_width(label_room(theme))
     .step(1.0)
+    .default_value(default)
     .show(ui, theme);
     let changed = response.changed();
     ui::tooltip(response, &Tip::new(label), theme);
@@ -1136,7 +1190,7 @@ fn filter_params(ui: &mut Ui, filter: &mut Filter, params: &mut Params<'_>, them
             let mut percent = *density * 100.0;
             if number(
                 ui,
-                "density",
+                "tone-density",
                 &tr!("density-percent"),
                 &mut percent,
                 1.0..=90.0,
@@ -1147,7 +1201,7 @@ fn filter_params(ui: &mut Ui, filter: &mut Filter, params: &mut Params<'_>, them
             }
             number(
                 ui,
-                "cell",
+                "dot-spacing",
                 &tr!("dot-spacing-px"),
                 cell,
                 3.0..=60.0,

@@ -1805,8 +1805,7 @@ where it was (its lit part follows the pointer), typed after a short
 click or a digit while it holds focus; `field(false)` makes it a bare
 track with a thin upright handle; `tall_slider` stands upright with the most at the top, its
 opacity form fading over a checkerboard; `range` holds two handles that
-keep a least gap; `wedge` grows to the right as the compact size and
-opacity sliders of a tool's settings. Every slider follows the pointer
+keep a least gap. Every slider follows the pointer
 from where it went down, takes the arrows, Page Up and Down, Home and
 End while it holds focus, and can map its values by their logarithm.
 Every value control slows to a tenth with Shift, snaps with Ctrl
@@ -1814,7 +1813,20 @@ Every value control slows to a tenth with Shift, snaps with Ctrl
 range apart, round sizes on a logarithmic range), steps with Ctrl and
 the wheel under the pointer (the wheel alone is the page's), and with
 `default_value` goes back to its default on Ctrl+click and from a
-one-row right-click menu, the default marked by a tick. A number field
+one-row right-click menu, the default marked by a tick. Tool Property
+and Sub Tool Detail get their rows' defaults from `Rows::values`, the
+rows run unseen over `SubTool::builtin` (what Reset to Initial
+Settings brings) and kept by row name, so the row helpers pass them on
+and callers stay as they were; a filter-like dialog's sliders take
+`filter::opened_with`, the value each had when the dialog opened. A
+dial with `default_value` resets on Ctrl+click, a double click on its
+ring (a single click there does nothing) and the same menu. The lit
+part of a bar is `Theme::fill_value`: the selected fill moved toward
+the text until it stands 2.5 to 1 from the page while the number keeps
+4.5 to 1 on it, and the edge line shows at every value, 0 too, but
+never under the number. A typed number is a left-aligned edit placed
+where the text leaves room before the unit (egui's right alignment put
+the galley over it). A number field
 drags 300 points across its range (by the logarithm with
 `logarithmic`), and every number field reads small sums (`parse_number`:
 `1920/2`, `(10+5)*2px`, and `*2`, `+10`, `/2` on the current value).

@@ -28,6 +28,7 @@ pub(super) fn dynamic_row(
     extra: impl FnOnce(&mut Ui, &Theme),
 ) -> bool {
     let grid = rows.grid();
+    let default = rows.default_of(id, f64::from(*value));
     rows.row(ui, id, category, |ui, theme, enabled| {
         let mut shown = f64::from(*value);
         let mut slider = sue_wm::ui::slider(
@@ -40,6 +41,9 @@ pub(super) fn dynamic_row(
         .enabled(enabled);
         if log {
             slider = slider.logarithmic();
+        }
+        if let Some(default) = default {
+            slider = slider.default_value(default);
         }
         let row = grid.row(ui, theme, label);
         let changed = slider.name(label).show_at(ui, row.field(), theme).changed();

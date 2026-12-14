@@ -813,6 +813,10 @@ pub(crate) struct ToolGrid {
     pub chips: Option<Rect>,
 }
 
+/// How many button cells the color chips take, along the row or down
+/// the column.
+const CHIP_CELLS: f32 = 2.0;
+
 impl ToolGrid {
     pub(crate) fn new(strip: Rect, count: usize, chips: bool) -> Self {
         let side = sue_wm::ui::TOOL_BUTTON;
@@ -838,6 +842,7 @@ impl ToolGrid {
             )
         };
         let gap = Space::P8.pt();
+        let chips_long = side * CHIP_CELLS;
         // The chips' place after `used` cells: in the same row when the
         // grid is one row, else at the start of the next row. They take
         // two cells: along the row in a grid of one row or of two columns
@@ -846,14 +851,14 @@ impl ToolGrid {
             if rows == 1 {
                 let at = cell(used.max(1) - 1);
                 let rect =
-                    Rect::from_min_size(pos2(at.right() + gap, at.top()), vec2(side * 2.0, side));
+                    Rect::from_min_size(pos2(at.right() + gap, at.top()), vec2(chips_long, side));
                 (rect.right() <= area.right() + 0.5).then_some(rect)
             } else {
                 let last_row = (used.max(1) - 1) / columns;
                 let size = if columns >= 2 {
-                    vec2(side * 2.0, side)
+                    vec2(chips_long, side)
                 } else {
-                    vec2(side, side * 2.0)
+                    vec2(side, chips_long)
                 };
                 let rect =
                     Rect::from_min_size(pos2(left, top + (last_row + 1) as f32 * side + gap), size);

@@ -246,11 +246,13 @@ impl SuePaint {
         let mut rows_ui = child(&mut inner, settings, "sub-tool-detail-rows");
         let mut hidden = std::mem::take(&mut self.toolbox.current_mut().hidden);
         let enabled = !self.toolbox.current().locked;
+        let defaults = self.sub_tool_defaults(&mut rows_ui, tool, theme);
         let command = egui::ScrollArea::vertical()
             .id_salt("sue-paint-detail-rows")
             .show(&mut rows_ui, |ui| {
                 ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
-                let mut rows = Rows::detail(chosen, &mut hidden, enabled, theme);
+                let mut rows =
+                    Rows::detail(chosen, &mut hidden, enabled, theme).with_defaults(&defaults);
                 let command = self.sub_tool_rows(ui, &mut rows, tool, theme);
                 ui.add_space(pad);
                 // The help box.

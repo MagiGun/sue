@@ -796,29 +796,6 @@ fn each_handle_of_a_range_takes_the_keys_when_it_holds_focus() {
     assert_eq!((low, high), (21.0, 21.0), "it stops at the low handle");
 }
 
-// ----- The wedge -----------------------------------------------------------------
-
-#[test]
-fn a_wedge_is_set_where_it_is_pressed_and_follows_a_drag() {
-    let mut harness = Harness::new();
-    let mut value = 50.0;
-    let rect = Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 22.0));
-    let draw = |ui: &mut Ui, theme: &Theme, value: &mut f64| {
-        wedge("size", value, 0.0..=100.0).show_at(ui, rect, theme)
-    };
-    let shape = wedge_rect(rect);
-    let at = |share: f32| pos2(shape.left() + share * shape.width(), shape.center().y);
-    harness.click(at(0.1), |ui, theme| draw(ui, theme, &mut value));
-    assert_eq!(value, 10.0);
-    harness.drag(
-        at(0.1),
-        at(1.0) + vec2(50.0, 0.0),
-        Modifiers::NONE,
-        |ui, theme| draw(ui, theme, &mut value),
-    );
-    assert_eq!(value, 100.0);
-}
-
 // ----- Every component, laid out --------------------------------------------------
 
 #[test]
@@ -849,5 +826,50 @@ fn every_slider_fits_its_density_and_the_review_sheets_draw() {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));
         harness.frame(vec![], |ui, theme| sheet(ui.painter(), rect, theme, page));
         assert!(!page.name().is_empty());
+    }
+}
+
+#[test]
+fn the_value_edge_never_runs_through_the_number_at_any_value() {
+    // Neither the value's edge nor the default's tick, wherever either
+    // stands (the Airbrush's "150|.0 px" was the tick).
+    let mut harness = Harness::new();
+    for step in 0..=200 {
+        let mut value = f64::from(step);
+        let default = f64::from((step * 7) % 201);
+        let (_, output) = harness.frame_output(Vec::new(), |ui, theme| {
+            slider("edge", &mut value, 0.0..=200.0)
+                .decimals(1)
+                .suffix(" px")
+                .default_value(default)
+                .show_at(ui, place(), theme)
+        });
+        let mut words = Vec::new();
+        let mut lines = Vec::new();
+        let mut look = |shape: &egui::Shape| match shape {
+            egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                let rect = text.galley.rect.translate(text.pos.to_vec2());
+                words.push(rect);
+            }
+            egui::Shape::LineSegment { points, .. } if (points[0].x - points[1].x).abs() < 0.01 => {
+                lines.push(points[0].x);
+            }
+            _ => {}
+        };
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(&mut look),
+                shape => look(shape),
+            }
+        }
+        assert!(!words.is_empty(), "{value}: the number is drawn");
+        for x in &lines {
+            for rect in &words {
+                assert!(
+                    *x < rect.left() - 1.0 || *x > rect.right() + 1.0,
+                    "{value}: a line at {x} runs through the number at {rect:?}"
+                );
+            }
+        }
     }
 }

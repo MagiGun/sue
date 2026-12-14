@@ -1158,9 +1158,9 @@ fn cc_0953_new_raster_layer_keeps_the_sketch_apart() {
     );
 }
 
-/// The Layer palette's opacity wedge: the "Opacity" control beside the
+/// The Layer palette's opacity bar: the "Opacity" control beside the
 /// blending mode.
-fn opacity_wedge(driver: &mut PaintDriver) -> egui::Rect {
+fn opacity_bar(driver: &mut PaintDriver) -> egui::Rect {
     let all = widgets(driver);
     let blend = all
         .iter()
@@ -1182,9 +1182,15 @@ fn cc_1033_the_sketch_opacity_is_lowered() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = open("opacity");
     let layer = ink_line(&mut driver);
-    let wedge = opacity_wedge(&mut driver);
-    let at = egui::pos2(wedge.left() + wedge.width() * 0.4, wedge.center().y);
-    click(&mut driver, at);
+    // The bar dragged from its right end toward its left: the lit part
+    // follows the pointer.
+    let bar = opacity_bar(&mut driver);
+    let from = egui::pos2(bar.right() - 4.0, bar.center().y);
+    let _ = driver.drag(
+        from,
+        egui::pos2(bar.left() + bar.width() * 0.4, bar.center().y),
+        PointerButton::Primary,
+    );
     let opacity = style(&driver, layer).opacity;
     assert!(opacity < 0.7 && opacity > 0.1, "{opacity}");
 }

@@ -1240,15 +1240,31 @@ impl<'a> NumberField<'a> {
                 enabled,
                 ..Look::REST
             };
+            // The number stands at the right, before its unit: the edit
+            // starts where the text leaves room and is left aligned
+            // (egui's own right alignment places the galley past its
+            // clip, over the unit). A caret's width of slack keeps the
+            // last digit whole.
+            let right = padding + suffix_width;
+            let written = line(
+                ui.painter(),
+                &text,
+                theme.text_font(TextRole::Body),
+                f32::INFINITY,
+            )
+            .size()
+            .x + theme.focus_stroke().width * 2.0;
+            let start = (rect.right() - right - written - padding).max(rect.left());
+            let place = Rect::from_min_max(pos2(start, rect.top()), rect.max);
             let edit = TextEdit::singleline(&mut text)
                 .id(id)
-                .frame(Frame::NONE.inner_margin(edit_margin(padding, padding + suffix_width)))
+                .frame(Frame::NONE.inner_margin(edit_margin(padding, right)))
                 .font(theme.text_font(TextRole::Body))
                 .text_color(field_ink(theme, rest))
-                .align(Align2::RIGHT_CENTER)
+                .align(Align2::LEFT_CENTER)
                 // The width of the text itself, between the margins.
-                .desired_width((rect.width() - padding * 2.0 - suffix_width).max(0.0));
-            let mut response = ui.put(rect, edit).with_new_rect(rect);
+                .desired_width((place.width() - padding - right).max(0.0));
+            let mut response = ui.put(place, edit).with_new_rect(rect);
             if !was_typing || steps != 0.0 {
                 select_all(&ctx, id, &text);
             }

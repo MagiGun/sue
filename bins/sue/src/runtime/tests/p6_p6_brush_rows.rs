@@ -1224,4 +1224,27 @@ fn a5_brush_size_drags_and_types_in_one_value_bar() {
     }]);
     driver.settle(4);
     assert_eq!(brush_size(&driver), 20.0, "typed: {:?}", driver.texts);
+    // Ctrl+click puts it back to the G-pen's initial size, the one Reset
+    // to Initial Settings brings.
+    let initial = sue_paint::tools::SubTool::builtin(sue_paint::tools::Tool::Pen, "G-pen")
+        .expect("Sue Paint brings a G-pen")
+        .tip
+        .size;
+    assert_ne!(initial, 20.0);
+    let ctrl = Modifiers::COMMAND;
+    let button = |pressed| Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: ctrl,
+    };
+    driver.step(vec![
+        Event::ModifiersChanged(ctrl),
+        Event::PointerMoved(from),
+    ]);
+    driver.step(vec![Event::ModifiersChanged(ctrl), button(true)]);
+    driver.step(vec![Event::ModifiersChanged(ctrl), button(false)]);
+    driver.step(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    driver.settle(4);
+    assert_eq!(brush_size(&driver), initial, "reset: {:?}", driver.texts);
 }
