@@ -418,9 +418,13 @@ impl<'a> Dial<'a> {
             match self.kind {
                 Kind::Angle(zero) => {
                     let near = (radius * 0.5).max(6.0);
+                    let inside = |point: Pos2| point.distance(center) < near;
                     let change = match turned_around(center, held.last, at, near) {
                         Some(clockwise) => zero.turned(clockwise),
-                        None => (dx - dy) * NEAR_DEGREES,
+                        // Both near the middle: a straight drag.
+                        None if inside(held.last) && inside(at) => (dx - dy) * NEAR_DEGREES,
+                        // Leaving or reaching the middle turns nothing.
+                        None => 0.0,
                     };
                     held.raw += change * fine;
                     if !self.round() {
