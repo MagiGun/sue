@@ -343,7 +343,7 @@ pub(crate) fn stop_ui(
         &tr!("stop-position"),
         &mut place,
         0.0..=100.0,
-        0,
+        (0, &tr!("percent")),
         theme,
     );
     if moved {
@@ -365,7 +365,6 @@ pub(crate) fn stop_ui(
         .width(ui.available_width())
         .show(ui, theme);
     let changed = picked.changed();
-    ui::tooltip(picked, &Tip::new(&from), theme);
     if changed {
         edited.color = StopColor::ALL[source.min(StopColor::ALL.len() - 1)];
         match edited.color {
@@ -391,7 +390,7 @@ pub(crate) fn stop_ui(
         &tr!("opacity"),
         &mut opacity,
         0.0..=100.0,
-        0,
+        (0, &tr!("percent")),
         theme,
     ) {
         edited.alpha = (opacity / 100.0 * 255.0).round() as u8;
@@ -425,7 +424,7 @@ fn number(
     label: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
-    decimals: usize,
+    (decimals, suffix): (usize, &str),
     theme: &Theme,
 ) -> bool {
     let mut wide = f64::from(*value);
@@ -437,9 +436,9 @@ fn number(
     .label(label)
     .label_width(label_room(theme))
     .decimals(decimals)
+    .suffix(suffix)
     .show(ui, theme);
     let changed = response.changed();
-    ui::tooltip(response, &Tip::new(label), theme);
     if changed {
         *value = wide as f32;
     }

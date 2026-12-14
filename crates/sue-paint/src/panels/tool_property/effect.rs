@@ -30,8 +30,7 @@ impl SuePaint {
                 .label(name)
                 .suffix(suffix)
                 .decimals(usize::from(!suffix.is_empty()))
-                .show(ui, theme)
-                .on_hover_text(name);
+                .show(ui, theme);
             changed |= response.drag_stopped() || (response.changed() && !response.dragged());
         };
         row(
@@ -55,7 +54,6 @@ impl SuePaint {
         let scatter = tr!("scatter-again");
         if sue_wm::ui::button("sue-paint-effect-scatter", &scatter)
             .show(ui, theme)
-            .on_hover_text(&scatter)
             .clicked()
         {
             next.seed = next
@@ -68,7 +66,6 @@ impl SuePaint {
         let color = tr!("use-drawing-color");
         if sue_wm::ui::button("sue-paint-effect-color", &color)
             .show(ui, theme)
-            .on_hover_text(&color)
             .clicked()
         {
             next.rgb = self.drawing_color();

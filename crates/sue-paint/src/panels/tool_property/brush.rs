@@ -42,11 +42,7 @@ pub(super) fn dynamic_row(
             slider = slider.logarithmic();
         }
         let row = grid.row(ui, theme, label);
-        let changed = slider
-            .name(label)
-            .show_at(ui, row.field(), theme)
-            .on_hover_text(label)
-            .changed();
+        let changed = slider.name(label).show_at(ui, row.field(), theme).changed();
         if changed {
             *value = shown as f32;
         }
@@ -269,7 +265,6 @@ fn dynamics_ui(ui: &mut Ui, label: &str, dynamics: &mut Dynamics, theme: &Theme)
         ui.horizontal(|ui| {
             if sue_wm::ui::checkbox(("sue-paint-dynamics-input", label, id), name, *on)
                 .show(ui, theme)
-                .on_hover_text(name)
                 .clicked()
             {
                 *on = !*on;

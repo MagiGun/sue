@@ -684,7 +684,123 @@ fn bar_above(laid: &Laid, group: &LaidGroup<Palette>) -> Option<Rect> {
         .map(|(_, _, rect)| Rect::from_min_size(rect.min, vec2(rect.width(), COLUMN_BAR)))
 }
 
+/// Where [`palette_place`] keeps a docked palette's place.
+fn palette_place_id(key: &str) -> Id {
+    Id::unique(("sue-paint-palette-place", key))
+}
+
+/// Where the docked group showing the palette whose key is `key` was laid
+/// in the last frame (its header and body): for a test or a tour that
+/// looks at how much room a palette has.
+#[must_use]
+pub fn palette_place(ctx: &egui::Context, key: &str) -> Option<Rect> {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<(u64, Rect)>(palette_place_id(key)))
+        .filter(|(pass, _)| pass + 1 >= now)
+        .map(|(_, place)| place)
+}
+
+/// A docked palette with nothing for the tool out (`empty`, such as Brush
+/// Size while the Operation tool is out) keeps only its header; the rest
+/// of its height goes to the nearest palette above it in its column (below
+/// it when none is above) for as long as that holds. The layout itself is
+/// not changed, so the room comes back when a tool with that content is
+/// picked. The lines that resize a palette left with only its header are
+/// left out meanwhile.
+fn give_room_away(laid: &mut Laid, empty: &dyn Fn(Palette) -> bool) {
+    let mut holders: Vec<Holder> = Vec::new();
+    for group in &laid.groups {
+        if !group.holder.is_row() && !holders.contains(&group.holder) {
+            holders.push(group.holder);
+        }
+    }
+    for holder in holders {
+        let mut members: Vec<usize> = (0..laid.groups.len())
+            .filter(|at| laid.groups[*at].holder == holder)
+            .collect();
+        members.sort_by(|a, b| {
+            laid.groups[*a]
+                .rect
+                .top()
+                .total_cmp(&laid.groups[*b].rect.top())
+        });
+        let mut heights: Vec<f32> = members
+            .iter()
+            .map(|at| laid.groups[*at].rect.height())
+            .collect();
+        let bare: Vec<bool> = members
+            .iter()
+            .map(|at| empty(laid.groups[*at].active))
+            .collect();
+        let mut shut = Vec::new();
+        for (at, member) in members.iter().enumerate() {
+            let group = &laid.groups[*member];
+            let header = group.body.top() - group.rect.top();
+            let spare = heights[at] - header;
+            if !bare[at] || header <= 0.0 || spare <= 0.0 {
+                continue;
+            }
+            let taker = (0..at)
+                .rev()
+                .chain(at + 1..members.len())
+                .find(|other| !bare[*other]);
+            if let Some(taker) = taker {
+                heights[at] = header;
+                heights[taker] += spare;
+                shut.push(group.index);
+            }
+        }
+        if shut.is_empty() {
+            continue;
+        }
+        let mut top = laid.groups[members[0]].rect.top();
+        for (member, height) in members.iter().zip(&heights) {
+            let group = &mut laid.groups[*member];
+            let shift = vec2(0.0, top - group.rect.top());
+            let header = group.body.top() - group.rect.top();
+            group.rect =
+                Rect::from_min_size(group.rect.min + shift, vec2(group.rect.width(), *height));
+            group.body = Rect::from_min_max(
+                pos2(group.body.left(), group.rect.top() + header),
+                pos2(group.body.right(), group.rect.bottom()),
+            );
+            for (_, tab) in &mut group.tab_rects {
+                *tab = tab.translate(shift);
+            }
+            top = group.rect.bottom();
+        }
+        laid.splits.retain(|split| {
+            split.holder != holder || !(shut.contains(&split.upper) || shut.contains(&split.lower))
+        });
+        for split in laid
+            .splits
+            .iter_mut()
+            .filter(|split| split.holder == holder)
+        {
+            if let Some(upper) = laid
+                .groups
+                .iter()
+                .find(|group| group.holder == holder && group.index == split.upper)
+            {
+                split.rect = Rect::from_center_size(
+                    pos2(split.rect.center().x, upper.rect.bottom()),
+                    split.rect.size(),
+                );
+            }
+        }
+    }
+}
+
 impl SuePaint {
+    /// `true` while `palette` has nothing for the tool out: Brush Size and
+    /// Tool Sliders while the tool has no brush size.
+    pub(crate) fn palette_empty(&self, palette: Palette) -> bool {
+        match palette {
+            Palette::BrushGrid | Palette::BrushSize => !self.has_brush_size(),
+            _ => false,
+        }
+    }
+
     /// A group of palettes laid in the dock or in a window: the grip it is
     /// dragged by, the palette showing, and its header (its tabs). Returns
     /// where the header laid each tab. `above` is the bar of its column
@@ -1206,13 +1322,18 @@ impl SuePaint {
             !hidden_bar && candidate.shown(&panels)
         };
         let mut laid = self.dock.layout(body, &shown, self.hide);
+        give_room_away(&mut laid, &|palette| self.palette_empty(palette));
         for (_, _, rect) in &laid.columns {
             ui.painter().rect_filled(*rect, 0.0, theme.panel);
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), COLUMN_BAR));
             ui.painter().rect_filled(bar, 0.0, theme.void);
         }
         let mut placed = Vec::with_capacity(laid.groups.len());
+        let pass = ui.ctx().cumulative_pass_nr();
         for group in &laid.groups {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(palette_place_id(group.active.key()), (pass, group.rect));
+            });
             let above = bar_above(&laid, group);
             placed.push(self.group_ui(ui, group, above, "docked", cx, theme));
             if group.holder.is_row() {
@@ -2111,6 +2232,50 @@ mod tests {
                 + usize::from(dock.iconized.contains(&palette));
             assert_eq!(places, 1, "{palette:?}");
         }
+    }
+
+    #[test]
+    fn a_palette_with_nothing_for_the_tool_gives_its_room_to_the_one_above() {
+        let laid = Dock::default().layout(body(), &all, 0.0);
+        let rect = |laid: &Laid, palette| {
+            laid.groups
+                .iter()
+                .find(|group| group.active == palette)
+                .unwrap()
+                .rect
+        };
+        let mut given = laid.clone();
+        give_room_away(&mut given, &|palette| palette == Palette::BrushGrid);
+        let (size, property) = (
+            rect(&laid, Palette::BrushGrid),
+            rect(&laid, Palette::ToolProperty),
+        );
+        let (shut, grown) = (
+            rect(&given, Palette::BrushGrid),
+            rect(&given, Palette::ToolProperty),
+        );
+        assert!((shut.height() - TAB_STRIP).abs() < 0.5, "{shut:?}");
+        assert!((grown.height() - (property.height() + size.height() - TAB_STRIP)).abs() < 0.5);
+        assert_eq!(grown.top(), property.top());
+        assert!((shut.top() - grown.bottom()).abs() < 0.5);
+        assert!(
+            (shut.bottom() - size.bottom()).abs() < 0.5,
+            "the colors stay put"
+        );
+        assert_eq!(rect(&given, Palette::Color), rect(&laid, Palette::Color));
+        let body = given
+            .groups
+            .iter()
+            .find(|group| group.active == Palette::BrushGrid)
+            .unwrap()
+            .body;
+        assert!(body.height() < 0.5);
+        // No line resizes the palette left with only its header.
+        assert_eq!(given.splits.len() + 2, laid.splits.len());
+        // Nothing empty: nothing moves.
+        let mut same = laid.clone();
+        give_room_away(&mut same, &|_| false);
+        assert_eq!(same, laid);
     }
 
     #[test]

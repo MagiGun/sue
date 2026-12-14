@@ -206,6 +206,10 @@ impl SuePaint {
     pub(crate) fn keys(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
         // A tool picked by holding its key goes back once the key is up.
         self.follow_held_tool(ctx, cx);
+        // Quick Access at the pointer, while open, takes the keys.
+        if self.quick_pie(ctx, cx) {
+            return;
+        }
         // Puppet warp keeps Enter and Esc for itself.
         if ctx.text_edit_focused()
             || self.dialog.is_some()

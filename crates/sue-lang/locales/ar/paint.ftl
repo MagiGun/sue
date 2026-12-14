@@ -1600,7 +1600,6 @@ studio-key-space = مسافة
 studio-return-home = العودة إلى الصفحة الرئيسية
 studio-to-simple = التبديل إلى الوضع البسيط
 studio-app-settings = إعدادات التطبيق
-no-brush-size-for-this-tool = لا يوجد حجم فرشاة لهذه الأداة
 transfer-to-lower-layer = نقل إلى الطبقة السفلية
 create-layer-mask = إنشاء قناع طبقة
 preferences = التفضيلات

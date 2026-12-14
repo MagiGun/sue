@@ -176,5 +176,6 @@ color_swap = "X"               # @keybind Switch Between Main and Sub Color
 color_transparent = "C"        # @keybind Drawing or Transparent Color
 brush_smaller = "["            # @keybind Smaller Brush
 brush_bigger = "]"             # @keybind Bigger Brush
+window_quick_access_at_pointer = "Q" # @keybind Quick Access at Pointer
 custom = ""                    # @text Keys of commands that have no default key
 

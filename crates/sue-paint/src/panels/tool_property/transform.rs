@@ -44,7 +44,6 @@ fn number_row(
             .suffix(suffix)
             .label(label)
             .show_at(ui, row.value, theme);
-        let field = field.on_hover_text(label);
         enabled && field.changed()
     })
     .unwrap_or(false)
@@ -78,7 +77,6 @@ fn angle_row(ui: &mut Ui, rows: &mut Rows<'_>, label: &str, value: &mut f64, suf
                     .suffix(suffix)
                     .label(label)
                     .show_at(ui, row.value, theme);
-            let field = field.on_hover_text(label);
             enabled && (field.changed() || dial.response.changed())
         },
     )

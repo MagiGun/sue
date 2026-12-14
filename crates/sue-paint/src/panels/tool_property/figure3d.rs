@@ -158,7 +158,7 @@ impl SuePaint {
                     name,
                     &mut value,
                     0.0..=100.0,
-                    "",
+                    &tr!("percent"),
                     0,
                 );
                 if moved.changed {
@@ -229,7 +229,7 @@ impl SuePaint {
                     &crate::localize(slider.name),
                     &mut value,
                     slider.range[0] * 100.0..=slider.range[1] * 100.0,
-                    "",
+                    &tr!("percent"),
                     0,
                 );
                 if moved.changed {
@@ -312,7 +312,7 @@ impl SuePaint {
                     &crate::localize(slider.name),
                     &mut value,
                     slider.range[0] * 100.0..=slider.range[1] * 100.0,
-                    "",
+                    &tr!("percent"),
                     0,
                 );
                 if moved.changed {

@@ -1599,7 +1599,6 @@ studio-key-space = Space
 studio-return-home = ホームに戻る
 studio-to-simple = シンプルモードに切り替え
 studio-app-settings = アプリ設定
-no-brush-size-for-this-tool = このツールにはブラシサイズがありません
 transfer-to-lower-layer = 下のレイヤーに転写
 create-layer-mask = レイヤーマスクを作成
 preferences = 環境設定

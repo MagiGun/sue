@@ -404,6 +404,11 @@ fn the_shortcuts_keep_the_keys_and_names_they_had() {
         ("color.transparent", "C", "Drawing or Transparent Color"),
         ("brush.smaller", "[", "Smaller Brush"),
         ("brush.bigger", "]", "Bigger Brush"),
+        (
+            "window.quick_access.at_pointer",
+            "Q",
+            "Quick Access at Pointer",
+        ),
     ];
     let found: Vec<(&str, String, &str)> = shortcut_table()
         .iter()

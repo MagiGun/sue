@@ -1,6 +1,6 @@
 //! The Tool palette: a button for every entry of the toolbox, in its
-//! order, then the main and sub colors as overlapping circles with their
-//! swap, and the transparent color.
+//! order, then the main and sub colors as overlapping squares, the
+//! transparent color and the swap.
 //!
 //! A button is dragged to another place to reorder the palette; a sub
 //! tool dragged from the Sub Tool palette and let go between two buttons
@@ -483,15 +483,14 @@ impl SuePaint {
         self.tool_palettes.kept = Some(now);
     }
 
-    /// The color chips in `rect` ([`TOOL_BUTTON`](sue_wm::ui::TOOL_BUTTON)
-    /// square): the main color's square at the top left over the sub
-    /// color's at the bottom right, the swap in the top right corner and
-    /// the transparent color's checker in the bottom left. A click picks
-    /// which one brushes use, a double click opens Color Settings on it.
+    /// The color chips in `rect` (two tool buttons long, see
+    /// [`ChipPlaces`]): the main color's square over the sub color's, the
+    /// transparent color's checker and the swap beside each other. A click
+    /// picks which one brushes use, a double click opens Color Settings on
+    /// it.
     pub(super) fn color_chips(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
         let rect = sue_wm::ui::snap_rect(rect);
-        let side = theme.space(Space::P16) + theme.space(Space::P4);
-        let corner = rect.width() - side;
+        let places = ChipPlaces::new(rect);
         let edge = |chosen: bool| {
             if chosen {
                 theme.selected_stroke()
@@ -499,20 +498,11 @@ impl SuePaint {
                 Stroke::new(sue_wm::ui::hairline_width(), theme.border)
             }
         };
-        let main_rect = Rect::from_min_size(rect.min, egui::Vec2::splat(side));
-        let sub_rect = Rect::from_min_size(
-            rect.min + egui::Vec2::splat(corner),
-            egui::Vec2::splat(side),
-        );
+        let salt = (rect.min.x as i32, rect.min.y as i32);
         let chip = |ui: &mut Ui, at: Rect, rgb: [u8; 3], chosen: bool, tip: &str| {
             let response = ui.interact(
                 at,
-                Id::unique((
-                    "sue-paint-color-chip",
-                    tip,
-                    rect.min.x as i32,
-                    rect.min.y as i32,
-                )),
+                Id::unique(("sue-paint-color-chip", tip, salt)),
                 Sense::click(),
             );
             let [r, g, b] = rgb;
@@ -529,16 +519,18 @@ impl SuePaint {
             sue_wm::ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
             response.on_hover_text(tip)
         };
+        // The sub color first, so the main one lies over it and takes the
+        // clicks where they overlap.
         let sub = chip(
             ui,
-            sub_rect,
+            places.sub,
             self.sub,
             self.sub_active && !self.transparent,
             &tr!("sub-color"),
         );
         let main = chip(
             ui,
-            main_rect,
+            places.main,
             self.main,
             !self.sub_active && !self.transparent,
             &tr!("main-color"),
@@ -560,35 +552,35 @@ impl SuePaint {
                 crate::dialogs::ColorTarget::Main
             });
         }
-        let swap = Rect::from_min_size(
-            pos2(rect.left() + side, rect.top()),
-            egui::Vec2::splat(corner),
+        // The swap: its icon, hit all over its own cell.
+        let swap = ui.interact(
+            places.swap_hit,
+            Id::unique(("sue-paint-color-swap", salt)),
+            Sense::click(),
         );
-        if sue_wm::ui::icon_button(
-            ("sue-paint-color-swap", rect.min.x as i32, rect.min.y as i32),
-            WmIcon::ColorSwap,
-            &tr!("swap-main-and-sub-color-values"),
-        )
-        .quiet()
-        .show_at(ui, swap, theme)
-        .clicked()
-        {
+        let round = theme.radius(Radius::Xs);
+        if swap.hovered() {
+            ui.painter()
+                .rect_filled(places.swap_hit, round, theme.fill_hover());
+        }
+        let ink = if swap.hovered() {
+            theme.text
+        } else {
+            theme.text_muted()
+        };
+        sue_wm::icons::paint(ui.painter(), places.swap, WmIcon::ColorSwap, ink);
+        let name = tr!("swap-main-and-sub-color-values");
+        swap.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        sue_wm::ui::focus_ring(ui, &swap, round, theme);
+        if swap.on_hover_text(&name).clicked() {
             std::mem::swap(&mut self.main, &mut self.sub);
             self.hex = color::hex(self.drawing_color());
         }
         // The transparent color: a checker; brushes erase with it on.
-        let clear = Rect::from_min_size(
-            pos2(rect.left(), rect.top() + side),
-            egui::Vec2::splat(corner),
-        );
         let response = ui
             .interact(
-                clear,
-                Id::unique((
-                    "sue-paint-transparent",
-                    rect.min.x as i32,
-                    rect.min.y as i32,
-                )),
+                places.clear_hit,
+                Id::unique(("sue-paint-transparent", salt)),
                 Sense::click(),
             )
             .on_hover_text(tr!("transparent-color"));
@@ -601,7 +593,7 @@ impl SuePaint {
                 tr!("transparent-color"),
             )
         });
-        let round = theme.radius(Radius::Xs);
+        let clear = places.clear;
         sue_wm::checker_fill(ui.painter(), clear, round, theme.space(Space::P2) * 1.5);
         ui.painter()
             .rect_stroke(clear, round, edge(self.transparent), StrokeKind::Inside);
@@ -611,6 +603,75 @@ impl SuePaint {
         }
     }
 }
+
+/// Where the color chips go in their block: the main and sub colors 24
+/// square, the sub one 8 right of and 16 under the main one so they
+/// overlap by 8, and under them (beside them in a block wider than tall)
+/// the transparent color's 16 point checker and the 16 point swap icon,
+/// each in a cell of its own a whole 24 points long. No two places are hit
+/// together but the main color over the sub one, where the main one takes
+/// the click.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ChipPlaces {
+    /// The main color.
+    pub main: Rect,
+    /// The sub color, under the main one.
+    pub sub: Rect,
+    /// The transparent color's checker.
+    pub clear: Rect,
+    /// Where a click takes the transparent color.
+    pub clear_hit: Rect,
+    /// The swap icon.
+    pub swap: Rect,
+    /// Where a click swaps the colors.
+    pub swap_hit: Rect,
+}
+
+impl ChipPlaces {
+    /// The chip places in `block`: laid down a column, or along a row when
+    /// `block` is wider than tall.
+    pub(crate) fn new(block: Rect) -> Self {
+        let wide = block.width() > block.height();
+        // Laid as in a column, 32 across and 64 down, then turned.
+        let (across, down) = if wide {
+            (block.height(), block.width())
+        } else {
+            (block.width(), block.height())
+        };
+        let inset = vec2(
+            ((across - CHIPS_ACROSS) / 2.0).max(0.0),
+            ((down - CHIPS_DOWN) / 2.0).max(0.0),
+        );
+        let place = |x: f32, y: f32, w: f32, h: f32| {
+            let (x, y) = (x + inset.x, y + inset.y);
+            if wide {
+                Rect::from_min_size(block.min + vec2(y, x), vec2(h, w))
+            } else {
+                Rect::from_min_size(block.min + vec2(x, y), vec2(w, h))
+            }
+        };
+        let chip = Space::P24.pt();
+        let small = Space::P16.pt();
+        let half = CHIPS_ACROSS / 2.0;
+        let low = chip + small;
+        let clear_hit = place(0.0, low, half, CHIPS_DOWN - low);
+        let swap_hit = place(half, low, half, CHIPS_DOWN - low);
+        Self {
+            main: place(0.0, 0.0, chip, chip),
+            sub: place(CHIPS_ACROSS - chip, small, chip, chip),
+            clear: Rect::from_center_size(clear_hit.center(), egui::Vec2::splat(small)),
+            clear_hit,
+            swap: Rect::from_center_size(swap_hit.center(), egui::Vec2::splat(small)),
+            swap_hit,
+        }
+    }
+}
+
+/// How wide the color chips are laid in a column: a tool button.
+const CHIPS_ACROSS: f32 = sue_wm::ui::TOOL_BUTTON;
+
+/// How far down the color chips reach in a column: two tool buttons.
+const CHIPS_DOWN: f32 = sue_wm::ui::TOOL_BUTTON * 2.0;
 
 /// The tool after (`forward`) or before tool `current` of `count` in
 /// the Tool palette's order, wrapping round at the ends.
@@ -778,18 +839,24 @@ impl ToolGrid {
         };
         let gap = Space::P8.pt();
         // The chips' place after `used` cells: in the same row when the
-        // grid is one row, else at the start of the next row.
+        // grid is one row, else at the start of the next row. They take
+        // two cells: along the row in a grid of one row or of two columns
+        // and more, down the column in a grid one column wide.
         let chips_after = |used: usize| -> Option<Rect> {
             if rows == 1 {
                 let at = cell(used.max(1) - 1);
-                let rect = Rect::from_min_size(pos2(at.right() + gap, at.top()), at.size());
+                let rect =
+                    Rect::from_min_size(pos2(at.right() + gap, at.top()), vec2(side * 2.0, side));
                 (rect.right() <= area.right() + 0.5).then_some(rect)
             } else {
                 let last_row = (used.max(1) - 1) / columns;
-                let rect = Rect::from_min_size(
-                    pos2(left, top + (last_row + 1) as f32 * side + gap),
-                    egui::Vec2::splat(side),
-                );
+                let size = if columns >= 2 {
+                    vec2(side * 2.0, side)
+                } else {
+                    vec2(side, side * 2.0)
+                };
+                let rect =
+                    Rect::from_min_size(pos2(left, top + (last_row + 1) as f32 * side + gap), size);
                 (rect.bottom() <= area.bottom() + 0.5).then_some(rect)
             }
         };
@@ -866,6 +933,41 @@ mod tests {
         assert_eq!(stepped_slot(0, 3, false), 2);
         assert_eq!(stepped_slot(1, 3, false), 0);
         assert_eq!(stepped_slot(0, 0, true), 0);
+    }
+
+    #[test]
+    fn the_color_chips_are_big_enough_to_hit_and_never_hit_together() {
+        // The tool column, two columns and a row: each lays the chips in
+        // its own shape.
+        let strips = [vec2(40.0, 900.0), vec2(72.0, 900.0), vec2(900.0, 40.0)];
+        for size in strips {
+            let grid = ToolGrid::new(Rect::from_min_size(Pos2::ZERO, size), 20, true);
+            let block = grid.chips.expect("room for the chips");
+            let places = ChipPlaces::new(block);
+            let hits = [places.main, places.clear_hit, places.swap_hit];
+            for hit in hits {
+                assert!(block.expand(0.5).contains_rect(hit), "{size:?} {hit:?}");
+                assert!(hit.width().max(hit.height()) >= 24.0, "{size:?} {hit:?}");
+                assert!(hit.width().min(hit.height()) >= 16.0, "{size:?} {hit:?}");
+            }
+            assert_eq!(places.main.size(), vec2(24.0, 24.0));
+            assert_eq!(places.sub.size(), vec2(24.0, 24.0));
+            for (at, one) in hits.iter().enumerate() {
+                for other in &hits[at + 1..] {
+                    assert!(!one.intersects(other.shrink(0.5)), "{one:?} {other:?}");
+                }
+                if at > 0 {
+                    assert!(!one.intersects(places.sub.shrink(0.5)), "{one:?}");
+                }
+            }
+            // The sub color shows a whole 24 points beside or under the
+            // main one, and they overlap by 8.
+            let overlap = places.main.intersect(places.sub);
+            assert!((overlap.width().min(overlap.height()) - 8.0).abs() < 0.5);
+            assert!(places.clear.width() == 16.0 && places.swap.width() == 16.0);
+            assert!(places.clear_hit.contains_rect(places.clear));
+            assert!(places.swap_hit.contains_rect(places.swap));
+        }
     }
 
     #[test]

@@ -191,8 +191,7 @@ fn ruby_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
     let field = sue_wm::ui::input::text_field("sue-paint-ruby", &mut typing.reading)
         .label(&label)
         .hint(&tr!("ruby-hint"))
-        .show(ui, theme)
-        .on_hover_text(&label);
+        .show(ui, theme);
     if field.gained_focus() || field.clicked() {
         typing.reading_focus = true;
     }
@@ -210,7 +209,7 @@ fn ruby_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
             .enabled(can_set)
             .show(ui, theme);
         let response = if can_set {
-            response.on_hover_text(&set)
+            response
         } else {
             response.on_hover_text(tr!("ruby-needs-selection"))
         };
@@ -221,7 +220,6 @@ fn ruby_rows(ui: &mut Ui, typing: &mut Typing, theme: &Theme) {
         if sue_wm::ui::button("sue-paint-remove-ruby", &remove)
             .enabled(chosen && typing.has_ruby())
             .show(ui, theme)
-            .on_hover_text(&remove)
             .clicked()
         {
             typing.remove_ruby();

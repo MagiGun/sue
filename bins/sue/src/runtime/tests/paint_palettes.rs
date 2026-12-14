@@ -802,3 +802,123 @@ fn sue_paint_side_buttons_name_themselves_and_hide_and_show_a_side() {
         "{before:?} then {after:?}"
     );
 }
+
+/// Brush Size has nothing for the Operation tool: it keeps only its
+/// header, and Tool Property above it takes the rest of its height;
+/// picking the pen gives both their room back. The color chips under the
+/// tools are big enough to hit.
+#[test]
+fn sue_paint_brush_size_gives_its_room_away_while_the_tool_has_none() {
+    let mut paint = PaintDriver::fresh("paint-room-away");
+    paint.command("tool.pick.pen");
+    paint.settle(4);
+    let place = |paint: &PaintDriver, key: &str| {
+        sue_paint::palette_place(&paint.ctx, key).unwrap_or_else(|| panic!("{key} is docked"))
+    };
+    let (size, property) = (place(&paint, "brush_grid"), place(&paint, "tool_property"));
+    assert!(size.height() > 60.0, "{size:?}");
+    paint.command("tool.operation");
+    paint.settle(4);
+    let (shut, grown) = (place(&paint, "brush_grid"), place(&paint, "tool_property"));
+    let strip = sue_wm::dock::TAB_STRIP;
+    assert!(
+        (shut.height() - strip).abs() < 0.5,
+        "only its header: {shut:?}"
+    );
+    assert!(
+        (grown.height() - (property.height() + size.height() - strip)).abs() < 0.5,
+        "Tool Property took the room: {property:?} to {grown:?}"
+    );
+    assert!(
+        paint.rect_of("This tool has no brush size").is_none(),
+        "no line says so"
+    );
+    paint.command("tool.pick.pen");
+    paint.settle(4);
+    assert_eq!(place(&paint, "brush_grid"), size, "the room comes back");
+    assert_eq!(place(&paint, "tool_property"), property);
+}
+
+/// One frame with `key` pressed or let go alone.
+fn key_edge(key: egui::Key, pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Quick Access at the pointer: Q held over the canvas opens the first
+/// eight buttons of Quick Access's first set around the pointer (Undo at
+/// the top, Delete at the right); moving 80 points right and letting go
+/// of Q runs Delete. Letting go in the middle, Esc, or a press away from
+/// the ring close it and run nothing; a press while it is open never
+/// draws.
+#[test]
+fn sue_paint_quick_access_opens_at_the_pointer_and_runs_what_is_let_go_over() {
+    let mut paint = PaintDriver::new("paint-quick-pie");
+    paint.command("tool.pick.pen");
+    paint.settle(4);
+    let middle = paint.runtime.shell.page_rect().center();
+    // Something on the layer for Delete to take.
+    paint.drag(
+        middle - vec2(60.0, 40.0),
+        middle + vec2(-20.0, -40.0),
+        egui::PointerButton::Primary,
+    );
+    let depth = paint.runtime.engine.history.depth();
+    // Q held: the pie, with the set's first buttons by name.
+    paint.step(vec![egui::Event::PointerMoved(middle)]);
+    paint.step(vec![key_edge(egui::Key::Q, true)]);
+    let texts = paint.settle(2);
+    for name in ["Undo", "Redo", "Delete", "Cut", "Copy", "Paste"] {
+        assert!(
+            texts
+                .iter()
+                .any(|(text, rect)| text == name && (rect.center() - middle).length() < 130.0),
+            "{name} around the pointer: {texts:?}"
+        );
+    }
+    // Let go in the middle: closed, nothing ran.
+    paint.step(vec![key_edge(egui::Key::Q, false)]);
+    paint.settle(2);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    assert!(paint.rect_of("Paste").is_none(), "the pie closed");
+    // Esc closes it as well.
+    paint.step(vec![key_edge(egui::Key::Q, true)]);
+    paint.settle(2);
+    paint.step(vec![key_edge(egui::Key::Escape, true)]);
+    paint.step(vec![key_edge(egui::Key::Q, false)]);
+    paint.settle(2);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    // A press while it is open closes it and draws nothing.
+    paint.step(vec![key_edge(egui::Key::Q, true)]);
+    paint.settle(2);
+    let far = middle + vec2(0.0, 200.0);
+    paint.drag(far, far + vec2(80.0, 0.0), egui::PointerButton::Primary);
+    paint.step(vec![key_edge(egui::Key::Q, false)]);
+    paint.settle(2);
+    assert_eq!(
+        paint.runtime.engine.history.depth(),
+        depth,
+        "the press closed the pie and drew no stroke"
+    );
+    // Held again, moved 80 points right and let go: Delete ran.
+    paint.step(vec![egui::Event::PointerMoved(middle)]);
+    paint.step(vec![key_edge(egui::Key::Q, true)]);
+    paint.settle(2);
+    for step in 1..=4 {
+        let at = middle + vec2(20.0 * step as f32, 0.0);
+        paint.step(vec![egui::Event::PointerMoved(at)]);
+    }
+    paint.step(vec![key_edge(egui::Key::Q, false)]);
+    paint.settle(4);
+    assert_eq!(
+        paint.runtime.engine.history.depth(),
+        depth + 1,
+        "Delete ran: one step"
+    );
+    assert!(paint.rect_of("Paste").is_none(), "the pie closed");
+}
