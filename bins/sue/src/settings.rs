@@ -566,10 +566,10 @@ impl Settings {
         }
     }
 
-    /// A slider and the field that types its number, side by side in the
-    /// control's room, each with the setting's tooltip. Gives the number
-    /// after this frame, and what happened to the slider (a field that
-    /// changed reads as a plain change).
+    /// A value bar for a number setting, with the setting's tooltip and
+    /// its shipped value as the default (Ctrl+click and the right-click
+    /// menu go back to it). Gives the number after this frame, and what
+    /// happened to the bar (typing that ended reads as a plain change).
     #[expect(
         clippy::too_many_arguments,
         reason = "a number row is drawn from its setting, value, range, decimals and tip, each read from the rice just before the call"
@@ -591,37 +591,22 @@ impl Settings {
                 density.control_height(),
             ))
             .1;
-        let gap = theme.space(Space::P8);
-        let field_width = (density.control_height() * 2.4).round();
-        let field_rect =
-            egui::Rect::from_min_max(egui::pos2(room.right() - field_width, room.top()), room.max);
-        let track_rect = egui::Rect::from_min_max(
-            room.min,
-            egui::pos2((field_rect.left() - gap).max(room.left()), room.bottom()),
-        );
         let mut number = value;
-        let track = ui::slider(("sue-slider", entry.path()), &mut number, range.clone())
+        let mut bar = ui::slider(("sue-slider", entry.path()), &mut number, range)
             .name(tip.name)
-            .decimals(decimals)
-            .field(false)
-            .show_at(ui, track_rect, theme);
-        let track = ui::tooltip(track, tip, theme);
-        let mut typed = number;
-        let field = ui::number_field(("sue-number", entry.path()), &mut typed)
-            .range(range)
-            .decimals(decimals)
-            .label(tip.name)
-            .show_at(ui, field_rect, theme);
-        let field = ui::tooltip(field, tip, theme);
-        if field.changed() {
-            number = typed;
-            return (number, NumberChange::Set);
+            .decimals(decimals);
+        match default_of(entry.path()) {
+            Some(RiceValue::Int(shipped)) => bar = bar.default_value(shipped as f64),
+            Some(RiceValue::Float(shipped)) => bar = bar.default_value(shipped),
+            _ => {}
         }
-        let change = if track.drag_stopped() {
+        let bar = bar.show_at(ui, room, theme);
+        let bar = ui::tooltip(bar, tip, theme);
+        let change = if bar.drag_stopped() {
             NumberChange::Released
-        } else if track.dragged() {
+        } else if bar.dragged() {
             NumberChange::Dragged
-        } else if track.changed() {
+        } else if bar.changed() {
             NumberChange::Set
         } else {
             NumberChange::None
