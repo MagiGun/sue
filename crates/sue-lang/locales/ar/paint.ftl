@@ -1459,40 +1459,16 @@ start-manage-materials = إدارة المواد
 start-data-transfers = عمليات نقل البيانات
 start-help = مساعدة
 start-settings = الإعدادات
-start-type = النوع
 start-type-picture = صورة
 start-type-project = مشروع
 start-type-unsaved = عمل غير محفوظ
 start-thumbnail = صورة مصغرة
-start-all = الكل
-start-favorite = المفضلة
-start-add-label = إضافة تصنيف
-start-delete-label = حذف التصنيف
-start-rename-label = إعادة تسمية التصنيف
-start-new-label = تصنيف جديد
-start-move-chosen-here = وضع المشاريع المختارة هنا
-start-search-projects = البحث في المشاريع
 start-search-materials = البحث في المواد
-start-select-all = تحديد الكل
-start-move-to = نقل إلى
-start-take-off-label = إزالة هذا التصنيف
-start-remove-from-list = إزالة من القائمة
-start-remove-hint = تبقى الملفات في مكانها؛ القائمة فقط هي التي تنساها
 start-discard = تجاهل هذا العمل غير المحفوظ
-start-date-modified = تاريخ التعديل
 start-date-added = تاريخ الإضافة
-start-name = الاسم
 start-last-used = آخر استخدام
-start-sort-direction = عكس الترتيب
-start-view-large = بطاقات كبيرة
-start-view-small = بطاقات صغيرة
-start-view-list = قائمة
-start-no-projects = لا توجد مشاريع بعد. انقر على رسم لبدء مشروع؛ الصور والمشاريع التي تفتحها أو تحفظها تظهر هنا.
-start-none-match = لا يوجد ما يطابق هنا.
 start-no-materials = لا توجد مواد هنا.
 start-open = فتح
-start-show-in-folder = إظهار في المجلد
-start-details = التفاصيل
 start-add-material = إضافة مادة
 start-delete-materials = حذف المواد المختارة
 start-really-delete-materials = تأكيد حذف المواد المختارة
@@ -1523,7 +1499,6 @@ start-find-materials = البحث عن المواد ثانية
 start-find-materials-hint = يبحث في موقع المواد عن الملفات المضافة أو المحذوفة
 start-forget-missing = تجاهل المشاريع المفقودة
 start-forget-missing-hint = يزيل الملفات التي تم نقلها أو حذفها من القائمة
-start-clear-completed = مسح عمليات النقل المكتملة
 start-thumbnails-rebuilt = تمت إعادة رسم الصور المصغرة
 start-materials-found = تمت مراجعة المواد ثانية
 start-forgot = {
@@ -1531,16 +1506,7 @@ start-forgot = {
         [one] تم نسيان مشروع واحد مفقود
        *[other] تم نسيان { $count } مشاريع مفقودة
 }
-start-kind = النوع
-start-last-worked-on = آخر عمل تم في
-start-where = المكان
 start-never = أبداً
-start-no-transfers = لم يتم استيراد أو كتابة أو نسخ أي شيء بعد. الملفات التي تفتحها Sue Paint وتحفظها وتصدرها وتنسخها تظهر هنا.
-start-transfer-running = قيد التشغيل
-start-transfer-done = تم { $when }
-start-transfer-failed = فشل: { $why }
-start-transfer-cancelled = ملغى
-start-cancel = إلغاء
 
 ## mobile.rs and templates.rs: phones and tablets
 

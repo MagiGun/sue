@@ -1519,40 +1519,16 @@ start-manage-materials = Manage Materials
 start-data-transfers = Data Transfers
 start-help = Help
 start-settings = Settings
-start-type = Type
 start-type-picture = Picture
 start-type-project = Project
 start-type-unsaved = Unsaved work
 start-thumbnail = Thumbnail
-start-all = All
-start-favorite = Favorite
-start-add-label = Add a label
-start-delete-label = Delete the label
-start-rename-label = Rename the label
-start-new-label = New label
-start-move-chosen-here = Put the chosen projects here
-start-search-projects = Search projects
 start-search-materials = Search materials
-start-select-all = Select All
-start-move-to = Move to
-start-take-off-label = Take off this label
-start-remove-from-list = Remove from list
-start-remove-hint = The files stay where they are; only the list forgets them
 start-discard = Discard this unsaved work
-start-date-modified = Date modified
 start-date-added = Date added
-start-name = Name
 start-last-used = Last used
-start-sort-direction = Reverse the order
-start-view-large = Large cards
-start-view-small = Small cards
-start-view-list = List
-start-no-projects = No projects yet. Click Draw to start one; pictures and projects you open or save show here.
-start-none-match = Nothing here matches.
 start-no-materials = No materials here.
 start-open = Open
-start-show-in-folder = Show in folder
-start-details = Details
 start-add-material = Add a material
 start-delete-materials = Delete the chosen materials
 start-really-delete-materials = Really delete the chosen materials
@@ -1583,23 +1559,13 @@ start-find-materials = Find materials again
 start-find-materials-hint = Looks through the materials location for files added or removed
 start-forget-missing = Forget projects that are gone
 start-forget-missing-hint = Takes files that were moved or deleted off the list
-start-clear-completed = Clear Completed Transfers
 start-thumbnails-rebuilt = The thumbnails are drawn again
 start-materials-found = The materials were looked through again
 start-forgot = { $count ->
     [one] Forgot one project that is gone
    *[other] Forgot { $count } projects that are gone
 }
-start-kind = Kind
-start-last-worked-on = Last worked on
-start-where = Where
 start-never = Never
-start-no-transfers = Nothing has been brought in, written out or copied yet. Files Sue Paint opens, saves, exports and copies show here.
-start-transfer-running = Running
-start-transfer-done = Done { $when }
-start-transfer-failed = Failed: { $why }
-start-transfer-cancelled = Cancelled
-start-cancel = Cancel
 
 ## mobile.rs and templates.rs: phones and tablets
 

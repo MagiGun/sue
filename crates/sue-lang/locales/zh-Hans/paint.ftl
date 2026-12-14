@@ -1458,40 +1458,16 @@ start-manage-materials = 管理素材
 start-data-transfers = 数据传输
 start-help = 帮助
 start-settings = 设置
-start-type = 类型
 start-type-picture = 图像
 start-type-project = 项目
 start-type-unsaved = 未保存的工作
 start-thumbnail = 缩略图
-start-all = 全部
-start-favorite = 收藏
-start-add-label = 添加标签
-start-delete-label = 删除标签
-start-rename-label = 重命名标签
-start-new-label = 新建标签
-start-move-chosen-here = 将选中的项目放置在此处
-start-search-projects = 搜索项目
 start-search-materials = 搜索素材
-start-select-all = 全选
-start-move-to = 移动至
-start-take-off-label = 移除此标签
-start-remove-from-list = 从列表中移除
-start-remove-hint = 文件仍保留在原处；仅从列表中移除记录
 start-discard = 放弃此未保存的工作
-start-date-modified = 修改日期
 start-date-added = 添加日期
-start-name = 名称
 start-last-used = 上次使用
-start-sort-direction = 反转排序
-start-view-large = 大卡片
-start-view-small = 小卡片
-start-view-list = 列表
-start-no-projects = 暂无项目。点击“绘画”新建；您打开或保存的图像与项目将显示在此处。
-start-none-match = 没有匹配的项目。
 start-no-materials = 此处暂无素材。
 start-open = 打开
-start-show-in-folder = 在文件夹中显示
-start-details = 详细信息
 start-add-material = 添加素材
 start-delete-materials = 删除选中的素材
 start-really-delete-materials = 确认删除选中的素材
@@ -1522,23 +1498,13 @@ start-find-materials = 重新检索素材
 start-find-materials-hint = 检查素材存放位置中新增或删除的文件
 start-forget-missing = 清理不存在的项目
 start-forget-missing-hint = 从列表中清除已被移动或删除的文件
-start-clear-completed = 清除已完成的传输记录
 start-thumbnails-rebuilt = 缩略图已重新构建
 start-materials-found = 素材已重新检索
 start-forgot = { $count ->
     [one] 忽略了 1 个不存在的项目
    *[other] 忽略了 { $count } 个不存在的项目
 }
-start-kind = 种类
-start-last-worked-on = 上次编辑
-start-where = 位置
 start-never = 从不
-start-no-transfers = 暂无任何导入、导出或复制操作。Sue Paint 打开、保存、导出和复制的文件将显示在此处。
-start-transfer-running = 传输中
-start-transfer-done = 已完成 { $when }
-start-transfer-failed = 失败: { $why }
-start-transfer-cancelled = 已取消
-start-cancel = 取消
 
 ## mobile.rs and templates.rs: phones and tablets
 

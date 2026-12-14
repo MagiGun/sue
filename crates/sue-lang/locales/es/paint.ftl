@@ -1459,40 +1459,16 @@ start-manage-materials = Gestionar materiales
 start-data-transfers = Transferencias de datos
 start-help = Ayuda
 start-settings = Ajustes
-start-type = Tipo
 start-type-picture = Imagen
 start-type-project = Proyecto
 start-type-unsaved = Trabajo no guardado
 start-thumbnail = Miniatura
-start-all = Todo
-start-favorite = Favorito
-start-add-label = Añadir una etiqueta
-start-delete-label = Eliminar la etiqueta
-start-rename-label = Cambiar nombre de la etiqueta
-start-new-label = Nueva etiqueta
-start-move-chosen-here = Poner los proyectos elegidos aquí
-start-search-projects = Buscar proyectos
 start-search-materials = Buscar materiales
-start-select-all = Seleccionar todo
-start-move-to = Mover a
-start-take-off-label = Quitar esta etiqueta
-start-remove-from-list = Quitar de la lista
-start-remove-hint = Los archivos permanecen donde están; solo se eliminan de la lista
 start-discard = Descartar este trabajo sin guardar
-start-date-modified = Fecha de modificación
 start-date-added = Fecha de incorporación
-start-name = Nombre
 start-last-used = Último uso
-start-sort-direction = Invertir el orden
-start-view-large = Tarjetas grandes
-start-view-small = Tarjetas pequeñas
-start-view-list = Lista
-start-no-projects = Aún no hay proyectos. Haz clic en Dibujar para empezar uno; las imágenes y proyectos que abras o guardes se muestran aquí.
-start-none-match = Nada aquí coincide.
 start-no-materials = No hay materiales aquí.
 start-open = Abrir
-start-show-in-folder = Mostrar en carpeta
-start-details = Detalles
 start-add-material = Añadir un material
 start-delete-materials = Eliminar los materiales elegidos
 start-really-delete-materials = Eliminar definitivamente los materiales elegidos
@@ -1523,23 +1499,13 @@ start-find-materials = Volver a buscar materiales
 start-find-materials-hint = Revisa la ubicación de los materiales en busca de archivos añadidos o eliminados
 start-forget-missing = Olvidar proyectos desaparecidos
 start-forget-missing-hint = Elimina de la lista los archivos que se hayan movido o borrado
-start-clear-completed = Borrar transferencias completadas
 start-thumbnails-rebuilt = Las miniaturas se han vuelto a dibujar
 start-materials-found = Los materiales se han vuelto a revisar
 start-forgot = { $count ->
     [one] Se olvidó un proyecto que ya no existe
    *[other] Se olvidaron { $count } proyectos que ya no existen
 }
-start-kind = Tipo
-start-last-worked-on = Último trabajo
-start-where = Dónde
 start-never = Nunca
-start-no-transfers = Aún no se ha importado, guardado ni copiado nada. Los archivos que Sue Paint abre, guarda, exporta y copia se muestran aquí.
-start-transfer-running = En ejecución
-start-transfer-done = Completado { $when }
-start-transfer-failed = Fallido: { $why }
-start-transfer-cancelled = Cancelado
-start-cancel = Cancelar
 
 ## mobile.rs and templates.rs: phones and tablets
 
