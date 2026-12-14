@@ -128,7 +128,7 @@ impl Scale {
 }
 
 /// `value` rounded to `decimals` digits, without a negative zero.
-fn rounded(value: f64, decimals: usize) -> f64 {
+pub(super) fn rounded(value: f64, decimals: usize) -> f64 {
     let factor = 10_f64.powi(decimals.min(9) as i32);
     let value = (value * factor).round() / factor;
     if value == 0.0 { 0.0 } else { value }
@@ -137,7 +137,7 @@ fn rounded(value: f64, decimals: usize) -> f64 {
 /// What the keys asked of a slider that holds focus: steps (ten for a
 /// page) and an end (`Some(true)` for End). Its arrows are its own while
 /// it holds focus.
-fn keyed(ui: &Ui, id: Id, focused: bool) -> (i64, Option<bool>) {
+pub(super) fn keyed(ui: &Ui, id: Id, focused: bool) -> (i64, Option<bool>) {
     if !focused {
         return (0, None);
     }

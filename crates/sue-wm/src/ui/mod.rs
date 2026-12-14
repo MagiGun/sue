@@ -31,6 +31,8 @@
 //!   combo box.
 //! - [`mod@slider`]: the slider, the tall opacity slider, the range and
 //!   the wedge.
+//! - [`dial`]: the angle dial and the knob, round controls with an
+//!   optional button in their middle.
 //! - [`menu`]: the one menu of the menu bar, the Sue menu, context menus
 //!   and popovers.
 //! - [`mod@tooltip`]: tooltips and the note beside a menu row.
@@ -41,6 +43,7 @@
 pub mod button;
 pub mod card;
 pub mod choice;
+pub mod dial;
 pub mod dialog;
 pub mod focus;
 pub mod input;
@@ -68,6 +71,7 @@ pub use choice::{
     Check, Chip, ChipResponse, Marked, Segmented, SegmentedResponse, checkbox, chip, radio, rove,
     segmented, switch,
 };
+pub use dial::{Dial, DialResponse, Zero, angle_dial, dial_side, knob};
 pub use dialog::{
     Answer, Dialog, DialogHost, DialogResponse, FormGrid, Sheet, SheetResponse, confirm, form_grid,
     form_row,
