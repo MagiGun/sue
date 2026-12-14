@@ -28,6 +28,13 @@ follow [Semantic Versioning](https://semver.org/).
   Ctrl+click or the right-click menu resets a value that has a default,
   Ctrl and the wheel step the value under the pointer, and numbers drop
   their decimals or unit instead of being cut off.
+- Values go back where an artist wants them: Tool Property and Sub
+  Tool Detail rows to the sub tool's initial settings (the ones Reset
+  to Initial Settings brings), a layer's opacity to 100 %, a filter's
+  or correction's sliders to what its dialog opened with, the
+  rotation dial to 0 degrees and the zoom knob to 100 % (Ctrl+click,
+  a double click on the dial's ring, or Reset to Default in the
+  right-click menu).
 
 - Sue Paint shows a value where you change it: Ctrl, Alt and drag keeps
   the brush outline and its size where the drag began (Shift sizes
@@ -106,6 +113,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 - Deleting layer folders no longer asks first: Undo brings the folders
   back with every layer in them.
+- A layer has one opacity control, a value bar to drag or type into,
+  in the Layer palette and for the light table in the Cels palette.
+- Units stand after the number in the bar, not in the name: Radial
+  Blur's Center X and Y, Tone's Density and Dot Spacing, the lines'
+  Width, Mouse wheel step. Angles and hues show the degree sign in
+  every bar (Radial Blur's Angle had no unit).
+- A value bar's filled part stands clearly apart from the empty part in
+  Dark Gray and Gray, its number readable on both, and its edge shows at
+  0 too.
 - Sue START's Remove from the List says which file went, with Undo,
   which puts it back where it stood.
 - New's Resolution is one field with a list of the common resolutions,
@@ -238,6 +254,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A value bar's edge line no longer runs through its number ("150|.0
+  px" in the Airbrush), and a number typed into a bar no longer covers
+  its unit.
 - Sue runs in the browser again: it stopped at once with "Sue cannot
   go on here" (time not implemented), and opening a filter's dialog
   stopped it too. Settings, Display now says why the canvas is
@@ -277,6 +296,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- The wedge slider (the Layer palette's opacity is a value bar now)
+  and the old files browser page nothing showed any more.
 - The setting Ask before deleting layer folders, with its question.
 - The Alt, Space and Ctrl+Shift click settings of Sue Paint: Modifier
   Key Settings (and its file) is the one place those keys are set.
