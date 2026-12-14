@@ -133,7 +133,7 @@ impl SuePaint {
     ) {
         match self.gesture {
             None => {}
-            Some(Gesture::Pick { mode }) => self.pick(pos, mode, viewport, size, cx),
+            Some(Gesture::Pick { mode, .. }) => self.pick(pos, mode, viewport, size, cx),
             Some(Gesture::Engine(_)) => self.engine_drag(pos, viewport, size),
             Some(Gesture::Blend { .. }) => self.blend_drag(pos, viewport, size, cx),
             Some(Gesture::VectorErase { .. }) => self.vector_erase_drag(pos, viewport, size, cx),

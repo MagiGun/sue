@@ -4149,3 +4149,6 @@ canvas-cpu-measuring = The processor, while the graphics card is measured
 canvas-cpu-unmeasured = The processor, as the graphics card could not be measured
 canvas-gpu-measured = The graphics card, measured { $times } times as fast as the processor
 canvas-cpu-measured = The processor, as the graphics card measured { $times } times as fast ({ $margin } needed)
+reduce-opacity = Reduce Opacity
+increase-opacity = Increase Opacity
+readout-percent = { $value } %

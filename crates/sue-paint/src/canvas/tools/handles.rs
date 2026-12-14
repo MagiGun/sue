@@ -150,7 +150,7 @@ impl SuePaint {
         };
         let shown = quad.map(|at| view.to_screen(viewport, size, pos2(at[0], at[1])));
         let (_, stalk) = crate::transform_ui::stalk_of(&shown, crate::canvas::marks::STALK);
-        let grip = crate::transform_ui::frame_grip(&shown, stalk, pos, true);
+        let grip = crate::transform_ui::frame_grip(&shown, stalk, pos, true, self.grab_reach);
         self.gesture = Some(Gesture::Keyed {
             layer,
             start: [p.x, p.y],
@@ -287,7 +287,7 @@ impl SuePaint {
         let pos = view.to_screen(viewport, size, p);
         // A plain press inside moves the layers, as 0.0.75 did, even on
         // the centre's mark; Alt and a drag puts the centre where it goes.
-        let grip = match frame_grip(&shown, stalk, pos, false) {
+        let grip = match frame_grip(&shown, stalk, pos, false, self.grab_reach) {
             FrameGrip::Inside if modifiers.alt => FrameGrip::Centre,
             FrameGrip::Inside if modifiers.shift => FrameGrip::Turn,
             grip => grip,
@@ -497,7 +497,7 @@ impl SuePaint {
         let on_screen = |at: [f32; 2]| {
             view.to_screen(viewport, size, pos2(at[0] + offset[0], at[1] + offset[1]))
         };
-        let reach = crate::canvas::marks::GRAB_REACH;
+        let reach = self.grab_reach;
         let hit = warp
             .pins
             .iter()
@@ -597,7 +597,7 @@ impl SuePaint {
                 .to_screen(viewport, size, pos2(corner[0], corner[1]))
         });
         let (_, stalk) = crate::transform_ui::stalk_of(&quad, crate::canvas::marks::STALK);
-        let grip = crate::transform_ui::frame_grip(&quad, stalk, pos, true);
+        let grip = crate::transform_ui::frame_grip(&quad, stalk, pos, true, self.grab_reach);
         self.gesture = Some(Gesture::Camera {
             folder,
             start: [p.x, p.y],
@@ -677,6 +677,110 @@ impl SuePaint {
         let p = view.to_picture(viewport, size, pos);
         self.transform_drag([p.x, p.y], self.modifiers);
         self.transform_preview(cx);
+    }
+
+    /// The handle of the frame `of` under the pointer while nothing is
+    /// dragged, to light.
+    pub(crate) fn hovered_grip(
+        &self,
+        of: crate::transform_ui::FrameOf,
+    ) -> Option<crate::transform_ui::FrameGrip> {
+        match self.hovered {
+            Some(crate::transform_ui::Hovered::Frame(frame, grip))
+                if frame == of && self.gesture.is_none() =>
+            {
+                Some(grip)
+            }
+            _ => None,
+        }
+    }
+
+    /// What a plain press at `pos` (on screen) would grab of the handles
+    /// on the canvas, as the press itself decides it (the light table's
+    /// box, the transform box, puppet warp's pins, then the Object tool's
+    /// camera frame or keyed box): the handle to light, if it is one, and
+    /// the cursor that says what a drag there does. `None` when no box or
+    /// pin is out. Only read while nothing is dragged.
+    pub(in crate::canvas) fn hover_handle(
+        &self,
+        pos: Pos2,
+        viewport: Rect,
+        size: [u32; 2],
+        arena: &sue_core::Arena,
+    ) -> Option<(Option<crate::transform_ui::Hovered>, egui::CursorIcon)> {
+        use crate::tools::{
+            OPERATION_EDIT_TIMELINE, OPERATION_LIGHT_TABLE, PICKS_3D, PICKS_CAMERA, PICKS_COMIC,
+            Tool,
+        };
+        use crate::transform_ui::{
+            FrameGrip, FrameOf, Handle, Hovered, frame_cursor, frame_grip, handle_cursor, stalk_of,
+        };
+        let view = self.docs.get(self.active)?.view;
+        let reach = self.grab_reach;
+        let lit = |of: FrameOf, grip: FrameGrip| {
+            (!matches!(grip, FrameGrip::Inside | FrameGrip::Centre))
+                .then_some(Hovered::Frame(of, grip))
+        };
+        let on_screen = |quad: crate::transform::Quad| {
+            quad.map(|at| view.to_screen(viewport, size, pos2(at[0], at[1])))
+        };
+        if self.light_tool
+            && let Some((_, quad)) = self.light_table_box(arena)
+        {
+            let shown = on_screen(quad);
+            let (_, stalk) = stalk_of(&shown, crate::canvas::marks::STALK);
+            let grip = frame_grip(&shown, stalk, pos, false, reach);
+            return Some((lit(FrameOf::LightTable, grip), frame_cursor(&shown, grip)));
+        }
+        if let Some(session) = self.transform.as_ref() {
+            let handle = self.transform_handle_at(pos, view, viewport, size)?;
+            let shown = on_screen(session.quad());
+            let hovered = (!matches!(handle, Handle::Move)).then_some(Hovered::Transform(handle));
+            return Some((hovered, handle_cursor(&shown, handle)));
+        }
+        if let Some(warp) = self.warp.as_ref() {
+            let offset = warp.offset.map(|value| value as f32);
+            let hit = warp.pins.iter().position(|pin| {
+                view.to_screen(
+                    viewport,
+                    size,
+                    pos2(pin.to[0] + offset[0], pin.to[1] + offset[1]),
+                )
+                .distance(pos)
+                    <= reach
+            })?;
+            return Some((Some(Hovered::Pin(hit)), egui::CursorIcon::Move));
+        }
+        let sub = self.toolbox.current();
+        if sub.tool != Tool::Operation
+            || matches!(
+                sub.mode,
+                1 | OPERATION_LIGHT_TABLE | OPERATION_EDIT_TIMELINE
+            )
+        {
+            return None;
+        }
+        let picks = |bit: u8| sub.objects & bit != 0;
+        if (picks(PICKS_COMIC) && self.on_comic_layer(arena))
+            || (picks(PICKS_3D)
+                && self
+                    .layer()
+                    .is_some_and(|layer| crate::three::is_3d(arena, layer)))
+        {
+            return None;
+        }
+        let (of, shown) = if picks(PICKS_CAMERA)
+            && let Some(folder) = self.camera_folder(arena)
+        {
+            let camera = self.camera_now(arena, folder);
+            (FrameOf::Camera, on_screen(camera.frame(size)))
+        } else {
+            let (_, _, quad, _) = self.keyed_box(arena)?;
+            (FrameOf::Keyed, on_screen(quad))
+        };
+        let (_, stalk) = stalk_of(&shown, crate::canvas::marks::STALK);
+        let grip = frame_grip(&shown, stalk, pos, true, reach);
+        Some((lit(of, grip), frame_cursor(&shown, grip)))
     }
 }
 

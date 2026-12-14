@@ -12,7 +12,7 @@ use sue_wm::AppletContext;
 use super::Press;
 use crate::modifier_keys::{Action, HOLD, HeldTool, Input, Keys, ModifierKeys};
 use crate::select::Op;
-use crate::studio::{Gesture, SuePaint};
+use crate::studio::{Gesture, Readout, ReadoutOf, SuePaint};
 use crate::tools::{SubTool, Tool};
 
 impl SuePaint {
@@ -147,8 +147,8 @@ impl SuePaint {
             }
             if action == Action::BrushSize && sized(self.toolbox.current()) {
                 self.gesture = Some(Gesture::BrushSize {
-                    start: pos.x,
-                    size: self.toolbox.current().tip.size,
+                    anchor: pos,
+                    last: pos.x,
                 });
                 return None;
             }
@@ -258,6 +258,7 @@ impl SuePaint {
             if sized(self.toolbox.current()) {
                 let tip = &mut self.toolbox.current_mut().tip;
                 tip.size = (tip.size * (amount * 0.0025).exp()).clamp(0.5, 2000.0);
+                self.readout = Some(Readout::of(ReadoutOf::Size));
             }
             return;
         }
@@ -279,16 +280,18 @@ impl SuePaint {
     }
 
     /// Ctrl and Alt dragged sideways to `pos`: the brush size, larger to
-    /// the right.
+    /// the right, by a factor e every 120 points; with Shift held ten
+    /// times finer, as every other drag in Sue.
     pub(super) fn brush_size_drag(&mut self, pos: Pos2) {
-        let (Some(Gesture::BrushSize { start, size }), Some(_)) =
+        let (Some(Gesture::BrushSize { last, .. }), Some(_)) =
             (self.gesture.as_mut(), self.docs.get_mut(self.active))
         else {
             return;
         };
-        let factor = ((pos.x - *start) / 120.0).exp();
-        let next = (*size * factor).clamp(0.5, 2000.0);
-        self.toolbox.current_mut().tip.size = next;
+        let moved = pos.x - *last;
+        *last = pos.x;
+        let tip = &mut self.toolbox.current_mut().tip;
+        tip.size = sized_by(tip.size, moved, self.modifiers.shift);
     }
 
     /// The tool palette entry and its sub tool picked now, to come back
@@ -377,8 +380,36 @@ impl SuePaint {
     }
 }
 
+/// A brush `size` after a Ctrl and Alt drag `moved` points across: a
+/// factor e every 120 points (1200 with Shift, `fine`), within 0.5 to
+/// 2000 pixels.
+fn sized_by(size: f32, moved: f32, fine: bool) -> f32 {
+    let per_e = if fine { 1200.0 } else { 120.0 };
+    (size * (moved / per_e).exp()).clamp(0.5, 2000.0)
+}
+
 /// Whether `sub` has a brush size for Ctrl and Alt to drag: the tools that
 /// paint, Blend (Liquify too) and the selection pens.
 fn sized(sub: &SubTool) -> bool {
     sub.tool.paints() || sub.tool == Tool::Blend || (sub.tool == Tool::Select && sub.mode >= 4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sized_by;
+
+    #[test]
+    fn a_drag_sizes_the_brush_by_e_every_120_points_and_shift_ten_times_finer() {
+        let e = std::f32::consts::E;
+        assert!((sized_by(10.0, 120.0, false) - 10.0 * e).abs() < 1e-3);
+        assert!((sized_by(10.0, -120.0, false) - 10.0 / e).abs() < 1e-3);
+        assert!((sized_by(10.0, 1200.0, true) - 10.0 * e).abs() < 1e-3);
+        assert!((sized_by(10.0, 120.0, true) - 10.0 * (0.1_f32).exp()).abs() < 1e-3);
+        // Steps add up to the whole drag.
+        let stepped = (0..10).fold(10.0, |size, _| sized_by(size, 12.0, false));
+        assert!((stepped - 10.0 * e).abs() < 1e-3);
+        // Never out of bounds.
+        assert_eq!(sized_by(1000.0, 10_000.0, false), 2000.0);
+        assert_eq!(sized_by(1.0, -10_000.0, false), 0.5);
+    }
 }

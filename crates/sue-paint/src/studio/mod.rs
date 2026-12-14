@@ -213,6 +213,38 @@ impl Shaping {
     }
 }
 
+/// The value a readout beside the pointer shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadoutOf {
+    /// The current sub tool's brush size.
+    Size,
+    /// The current sub tool's opacity.
+    Opacity,
+}
+
+/// A value shown beside the pointer for a moment after a key or the
+/// wheel changed it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Readout {
+    pub(crate) of: ReadoutOf,
+    /// When it came up (egui's clock), `NaN` until the canvas's next
+    /// frame reads the clock.
+    pub(crate) since: f64,
+}
+
+impl Readout {
+    /// How long a readout stays, in seconds.
+    pub(crate) const STAYS: f64 = 0.6;
+
+    /// A readout of `of`, coming up on the canvas's next frame.
+    pub(crate) fn of(of: ReadoutOf) -> Self {
+        Self {
+            of,
+            since: f64::NAN,
+        }
+    }
+}
+
 /// What a press on the canvas started.
 #[derive(Debug)]
 pub(crate) enum Gesture {
@@ -352,7 +384,10 @@ pub(crate) enum Gesture {
     /// Scrolling the view.
     Pan { last: Pos2 },
     /// Ctrl+Alt and drag: the brush size follows the pointer across.
-    BrushSize { start: f32, size: f32 },
+    /// `anchor` is the press (on screen), where the outline and the size
+    /// stay while the pointer moves; `last` is where across the pointer
+    /// was at the last step.
+    BrushSize { anchor: Pos2, last: f32 },
     /// Turning the view.
     Rotate { start: f32, rotation: f32 },
     /// A rectangle, ellipse, line or gradient from `from` to `to` (picture
@@ -408,8 +443,14 @@ pub(crate) enum Gesture {
         layers: Vec<(EntityId, [i64; 2], [Option<Value>; 2])>,
         start: Pos2,
     },
-    /// Picking colors while the button is down.
-    Pick { mode: u8 },
+    /// Picking colors while the button is down: the drawing color and
+    /// whether the transparent color was chosen when it went down, which
+    /// Esc puts back.
+    Pick {
+        mode: u8,
+        before: [u8; 3],
+        clear: bool,
+    },
     /// The Fill tool pressed and dragged: every area the drag crosses
     /// fills on release, as one undo step (`seeds` in picture pixels).
     Bucket {
@@ -677,6 +718,19 @@ pub struct SuePaint {
     pub(crate) menubar: MenuBar,
     pub(crate) dialog: Option<Dialog>,
     pub(crate) gesture: Option<Gesture>,
+    /// A value shown beside the pointer for a moment after a key or the
+    /// wheel changed it (the brush size, the opacity).
+    pub(crate) readout: Option<Readout>,
+    /// How far from a handle on the canvas a press still grabs it, in
+    /// points: from the canvas's density, read each frame
+    /// (`canvas::marks::grab_reach`).
+    pub(crate) grab_reach: f32,
+    /// The handle on the canvas under the pointer while nothing is
+    /// dragged, lit as a dragged one is.
+    pub(crate) hovered: Option<crate::transform_ui::Hovered>,
+    /// The cursor over the handle, box or pin under the pointer (what a
+    /// drag there does), kept while it is dragged.
+    pub(crate) hover_cursor: Option<egui::CursorIcon>,
     /// Puppet warp, while it is on.
     pub(crate) warp: Option<WarpSession>,
     /// The first of the two lines that make a vanishing point (Perspective
@@ -1097,6 +1151,10 @@ impl Default for SuePaint {
             menubar: MenuBar::new(),
             dialog: None,
             gesture: None,
+            readout: None,
+            grab_reach: crate::canvas::marks::grab_reach(sue_wm::ui::Density::Compact),
+            hovered: None,
+            hover_cursor: None,
             warp: None,
             vanishing_line: None,
             picked_lines: None,

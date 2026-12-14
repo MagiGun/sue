@@ -734,7 +734,7 @@ impl SuePaint {
         };
         let grip = match &self.gesture {
             Some(crate::studio::Gesture::LightTable { grip, .. }) => Some(*grip),
-            _ => None,
+            _ => self.hovered_grip(crate::transform_ui::FrameOf::LightTable),
         };
         let shown = quad.map(|at| view.to_screen(viewport, size, pos2(at[0], at[1])));
         let painter = ui.painter().with_clip_rect(viewport);
@@ -852,7 +852,7 @@ impl SuePaint {
         };
         let grip = match &self.gesture {
             Some(crate::studio::Gesture::Keyed { grip, .. }) => Some(*grip),
-            _ => None,
+            _ => self.hovered_grip(crate::transform_ui::FrameOf::Keyed),
         };
         let shown = quad.map(|at| view.to_screen(viewport, size, pos2(at[0], at[1])));
         let painter = ui.painter().with_clip_rect(viewport);

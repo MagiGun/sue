@@ -12,9 +12,14 @@ use egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use sue_wm::Theme;
 use sue_wm::ui::Space;
 
-/// How far from a mark, in points, a press still grabs it: a little more
-/// than the mark, so a pen that lands beside it still takes it.
-pub(crate) const GRAB_REACH: f32 = 10.0;
+/// How far from a mark, in points, a press still grabs it at `density`:
+/// half the least target side (12 with a mouse or pen, 22 on a touch
+/// screen), so a pen or a finger that lands beside the mark still takes
+/// it.
+#[must_use]
+pub(crate) fn grab_reach(density: sue_wm::ui::Density) -> f32 {
+    density.min_hit() / 2.0
+}
 
 /// How long, in points, the stalk of a frame's turning handle is.
 pub(crate) const STALK: f32 = 28.0;
