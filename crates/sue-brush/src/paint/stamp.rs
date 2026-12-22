@@ -8,7 +8,7 @@ use sue_core::JobPool;
 
 use super::plan::Planned;
 use crate::buffer::Painter;
-use crate::raster::{Dab, DabShape, PixelRect, RoundTip, Shape, TipImage, Turn};
+use crate::raster::{Dab, DabShape, Disc, PixelRect, RoundTip, Shape, TipImage, Turn};
 use crate::texture::{Paper, Texture, TextureSettings};
 
 /// What dabs are stamped with, owned, so a dab's coverage can be worked
@@ -196,6 +196,34 @@ pub struct Stamp<'a> {
     texture: Option<(&'a Texture<'a>, f32)>,
 }
 
+/// A wet dab can be written on several threads. Share the immutable
+/// picture and transform, with no second full-size canvas of colors.
+#[derive(Clone, Debug)]
+pub(super) struct Pigment {
+    image: TipImage,
+    disc: Disc,
+    aspect: f32,
+    turn: Turn,
+    flip: [bool; 2],
+}
+
+impl Pigment {
+    pub(super) fn stamp(&self) -> Stamp<'_> {
+        Stamp {
+            dab: Dab::new(
+                self.disc,
+                self.aspect,
+                self.turn,
+                DabShape::Image(&self.image),
+            ),
+            turn: self.turn,
+            flip: self.flip,
+            // The wet canvas already has the textured coverage.
+            texture: None,
+        }
+    }
+}
+
 impl<'a> Stamp<'a> {
     /// `planned` stamped with `tips`, broken up by `texture` at the dab's
     /// own texture strength when one is given.
@@ -208,17 +236,21 @@ impl<'a> Stamp<'a> {
             texture: texture.map(|t| (t, planned.texture_strength)),
         }
     }
-}
 
-impl Shape for Stamp<'_> {
-    fn bounds(&self) -> PixelRect {
-        // A mirror in the tip's frame keeps the tip's turned box.
-        self.dab.bounds()
+    pub(super) fn pigment(&self) -> Option<Pigment> {
+        let (image, aspect) = self.dab.colored_picture()?;
+        Some(Pigment {
+            image: image.clone(),
+            disc: self.dab.disc(),
+            aspect,
+            turn: self.turn,
+            flip: self.flip,
+        })
     }
 
-    fn coverage(&self, p: [f32; 2]) -> f32 {
+    fn mirrored(&self, p: [f32; 2]) -> [f32; 2] {
         let at = self.dab.disc().at;
-        let q = if self.flip[0] || self.flip[1] {
+        if self.flip[0] || self.flip[1] {
             let (c, s) = (self.turn.cos(), self.turn.sin());
             let (x, y) = (p[0] - at[0], p[1] - at[1]);
             let (mut u, mut v) = (c * x + s * y, -s * x + c * y);
@@ -231,14 +263,32 @@ impl Shape for Stamp<'_> {
             [at[0] + c * u - s * v, at[1] + s * u + c * v]
         } else {
             p
-        };
-        let coverage = self.dab.coverage(q);
+        }
+    }
+
+    fn textured(&self, coverage: f32, p: [f32; 2]) -> f32 {
         match self.texture {
             Some((texture, strength)) if coverage > 0.0 => {
                 texture.apply_with(coverage, p, strength)
             }
             _ => coverage,
         }
+    }
+
+    pub(super) fn sample_color(&self, p: [f32; 2]) -> (f32, Option<[f32; 3]>) {
+        let (coverage, color) = self.dab.sample_color(self.mirrored(p));
+        (self.textured(coverage, p), color)
+    }
+}
+
+impl Shape for Stamp<'_> {
+    fn bounds(&self) -> PixelRect {
+        // A mirror in the tip's frame keeps the tip's turned box.
+        self.dab.bounds()
+    }
+
+    fn coverage(&self, p: [f32; 2]) -> f32 {
+        self.textured(self.dab.coverage(self.mirrored(p)), p)
     }
 }
 

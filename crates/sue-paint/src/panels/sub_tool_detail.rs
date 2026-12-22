@@ -7,13 +7,15 @@
 //! Also what the tool palettes keep between frames ([`ToolPalettes`]) and
 //! the small dialog that names sub tools, groups and tools ([`Naming`]).
 
+mod find;
+
 use egui::{Rect, RichText, Ui, pos2};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Answer, Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
 use crate::panels::child;
-use crate::panels::tool_property::{Category, Rows};
+use crate::panels::tool_property::{Category, Reveal, Rows};
 use crate::studio::SuePaint;
 
 /// What the tool palettes keep between frames.
@@ -24,6 +26,12 @@ pub(crate) struct ToolPalettes {
     pub headings: bool,
     /// The category Sub Tool Detail shows, when it was picked.
     pub detail: Option<Category>,
+    /// Search is built only while its dialog is open.
+    finder: Option<find::Finder>,
+    /// The result to bring into view in Sub Tool Detail.
+    pub(super) reveal: Option<Reveal>,
+    /// A set and cell to show once, even if already picked.
+    pub(super) reveal_color: Option<(usize, usize)>,
     /// The naming dialog, while it is open.
     pub naming: Option<Naming>,
     /// The tool palette's arrangement as last written to the data folder
@@ -91,6 +99,7 @@ impl SuePaint {
                 .map(|entry| crate::localize(&entry.name))
                 .unwrap_or_default(),
         };
+        self.sheet = None;
         self.tool_palettes.naming = Some(Naming {
             kind,
             name,
@@ -173,6 +182,10 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        if self.on_touch_sheet(ui) && body.width() < 580. {
+            self.touch_detail(ui, body, cx, theme);
+            return;
+        }
         let tool = self.toolbox.tool();
         let pad = theme.space(Space::P8);
         let mut inner = child(ui, body.shrink(pad), "sub-tool-detail");
@@ -208,6 +221,12 @@ impl SuePaint {
             .detail
             .filter(|category| found.contains(category))
             .unwrap_or(found[0]);
+        let now = ui.input(|input| input.time);
+        let mut reveal = self
+            .tool_palettes
+            .reveal
+            .take()
+            .filter(|target| target.setting.category == chosen && target.until > now);
         let room = inner.available_rect_before_wrap();
         let footer = Density::of(&inner).control_height() + pad;
         let list_width = (room.width() * 0.34)
@@ -236,8 +255,18 @@ impl SuePaint {
                         )
                         .selected(*category == chosen)
                         .show(ui, theme);
+                        if *category == chosen
+                            && reveal.as_ref().is_some_and(|target| !target.scrolled)
+                        {
+                            ui.scroll_to_rect_animation(
+                                row.response.rect,
+                                None,
+                                egui::style::ScrollAnimation::none(),
+                            );
+                        }
                         if row.response.clicked() {
                             self.tool_palettes.detail = Some(*category);
+                            reveal = None;
                         }
                     }
                 });
@@ -251,8 +280,8 @@ impl SuePaint {
             .id_salt("sue-paint-detail-rows")
             .show(&mut rows_ui, |ui| {
                 ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
-                let mut rows =
-                    Rows::detail(chosen, &mut hidden, enabled, theme).with_defaults(&defaults);
+                let mut rows = Rows::detail(chosen, &mut hidden, reveal.as_mut(), enabled, theme)
+                    .with_defaults(&defaults);
                 let command = self.sub_tool_rows(ui, &mut rows, tool, theme);
                 ui.add_space(pad);
                 // The help box.
@@ -272,6 +301,7 @@ impl SuePaint {
             })
             .inner;
         self.toolbox.current_mut().hidden = hidden;
+        self.tool_palettes.reveal = reveal;
         if let Some(command) = command {
             self.run(command, cx);
         }
@@ -387,6 +417,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         self.naming_dialog(ctx, theme);
+        self.tool_finder(ctx, cx, theme);
         self.keep_tools(cx);
         self.brush_rows_frame(cx);
     }

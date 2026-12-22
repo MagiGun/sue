@@ -9,13 +9,13 @@ use sue_model::class;
 use sue_model::picture;
 use sue_rice::{RiceDeclaration, RiceParameter};
 use sue_wm::{
-    AppletContext, AppletId, AppletManifest, AppletRole, Choice, Facts, FilePick, PaletteEntry,
+    AppletContext, AppletId, AppletManifest, AppletRole, Choice, FilePick, PaletteEntry,
     SettingsPage, ShellRequest, SueApplet,
 };
 
 use super::{
-    BRUSHES, ID, KEYS_SECTION, SOUNDS, SuePaint, has_extension, me_id, opens, shortcut_table,
-    to_rgba,
+    BRUSHES, ID, KEYS_SECTION, SuePaint, canvas_import, has_extension, me_id, opens,
+    shortcut_table, to_rgba,
 };
 use crate::dialogs::{Dialog, NewDialog, PressureDialog};
 use crate::doc::{self, NewPicture};
@@ -197,6 +197,7 @@ impl SueApplet for SuePaint {
         self.load_recent(cx);
         self.load_extras(cx);
         self.frame(ui, cx);
+        self.finish_revert(&cx.world.arena);
     }
 
     fn bar_ui(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
@@ -215,19 +216,7 @@ impl SueApplet for SuePaint {
             self.studio_bar(ui, rect, cx, &theme);
             return;
         }
-        if self.menus_hidden {
-            return;
-        }
-        let mut menubar = std::mem::take(&mut self.menubar);
-        let picked = {
-            let facts = Facts::of(cx);
-            let state = |command: &str| self.state(command, &facts);
-            menubar.ui(ui, rect, &self.menus, &state, &theme)
-        };
-        self.menubar = menubar;
-        if let Some(command) = picked {
-            self.run(&command, cx);
-        }
+        self.desktop_menus(ui, rect, cx, &theme);
     }
 
     /// The pictures of Sue Paint's projects, `.clip` and `.psd` files on
@@ -253,15 +242,70 @@ impl SueApplet for SuePaint {
         Some(crate::story::story_of(arena, picture).unwrap_or(picture))
     }
 
+    fn project_saving(
+        &mut self,
+        arena: &sue_core::Arena,
+        document: Option<EntityId>,
+        cursor: &dyn Fn(EntityId) -> sue_core::NodeId,
+    ) {
+        self.project_colors.start_save();
+        self.capture_project_marks(arena, document, cursor);
+    }
+
+    fn project_save_finished(
+        &mut self,
+        arena: &sue_core::Arena,
+        path: Option<&Path>,
+        cursor: &dyn Fn(EntityId) -> sue_core::NodeId,
+    ) {
+        self.project_colors.finish_save(path.is_some());
+        self.finish_project_marks(arena, path, cursor);
+    }
+
+    fn project_replaced(&mut self, arena: &sue_core::Arena, path: Option<&Path>) {
+        self.history_tips.clear();
+        self.files.close();
+        // Two saves of the same comic commonly reuse all picture and layer
+        // ids. Cached tiles, selections and hidden tabs belong to the old save.
+        self.docs.clear();
+        self.closed.clear();
+        self.active = 0;
+        self.page_view = None;
+        self.gesture = None;
+        self.project_colors.replaced(arena, path.is_some());
+        if matches!(&self.dialog, Some(Dialog::Color(dialog)) if dialog.edits_project_color()) {
+            self.dialog = None;
+        }
+        // Loading a project can reuse ids from the previous file. Its
+        // histories start over, and no old external file is a Save target.
+        self.files.project_marks.clear();
+        self.files.reverted = None;
+        self.files.written.clear();
+        self.save_ask = None;
+        self.saved_at.clear();
+        self.save_targets.clear();
+        self.clip_paths.clear();
+        self.clean.clear();
+        if path.is_some() {
+            for (_, entity) in arena
+                .iter()
+                .filter(|(_, entity)| picture::is_picture(entity))
+            {
+                self.saved_at.insert(entity.id(), sue_core::NodeId::ROOT);
+            }
+        }
+    }
+
     /// Picture files come to Sue Paint as they are, wherever they are
     /// opened (the Sue menu, a drop, the Hub): it reads
     /// their layers where they have any, and opens each as a canvas. So
-    /// do brush files, which become sub tools. A sound file is Sue Paint's
-    /// only while a canvas is in front, where it goes on the timeline.
+    /// do brush files, which become sub tools. The active canvas takes
+    /// the other supported imports, including sound for its timeline.
     fn opens_file(&self, path: &Path) -> bool {
         opens(path)
+            || has_extension(path, &["cmc"])
             || has_extension(path, BRUSHES)
-            || (has_extension(path, SOUNDS) && self.present && self.picture().is_some())
+            || (self.present && self.picture().is_some() && canvas_import(path).is_some())
     }
 
     fn reserved_keys(&self) -> Vec<sue_rice::Keybind> {
@@ -279,22 +323,39 @@ impl SueApplet for SuePaint {
     }
 
     fn unsaved(&self, arena: &sue_core::Arena) -> Vec<(String, String)> {
-        self.docs
-            .iter()
-            .filter(|doc| {
-                let (_, _, version) = doc.compositor.display();
-                self.clean
-                    .get(&doc.picture)
-                    .is_some_and(|clean| *clean != version)
-            })
-            .filter_map(|doc| {
-                let name = arena.get_by_id(doc.picture).ok()?.name().to_owned();
-                Some((doc.picture.to_string(), name))
-            })
+        // New Window shares the picture and its first view's clean mark.
+        let mut seen = std::collections::HashSet::new();
+        let colors = self
+            .project_colors
+            .dirty()
+            .then(|| (super::swatches::SAVE_KEY.to_owned(), tr!("project-colors")));
+        colors
+            .into_iter()
+            .chain(
+                self.docs
+                    .iter()
+                    .filter(|doc| seen.insert(doc.picture))
+                    .filter(|doc| {
+                        let (_, _, version) = doc.compositor.display();
+                        self.clean
+                            .get(&doc.picture)
+                            .is_some_and(|clean| *clean != version)
+                    })
+                    .filter_map(|doc| {
+                        let name = arena.get_by_id(doc.picture).ok()?.name().to_owned();
+                        Some((doc.picture.to_string(), name))
+                    }),
+            )
             .collect()
     }
 
     fn save_unsaved(&mut self, key: &str, cx: &mut AppletContext<'_>) {
+        if key == super::swatches::SAVE_KEY {
+            // Project colors have no individual file target. A canvas
+            // may ordinarily save to PNG or CLIP, neither saves a palette.
+            cx.request(ShellRequest::Command("file.save".to_owned()));
+            return;
+        }
         // That picture to the front, then File, Save as for its tab.
         if let Some(index) = self
             .docs
@@ -307,8 +368,15 @@ impl SueApplet for SuePaint {
     }
 
     fn window_title(&self, arena: &sue_core::Arena) -> Option<String> {
+        let with_project = |title: String| {
+            if self.project_colors.dirty() {
+                format!("{title}, {}", tr!("project-colors-unsaved"))
+            } else {
+                title
+            }
+        };
         let Some(doc) = self.docs.get(self.active) else {
-            return Some(tr!("paint-window-title-empty"));
+            return Some(with_project(tr!("paint-window-title-empty")));
         };
         let picture = arena.get_by_id(doc.picture).ok()?;
         let [width, height] = sue_model::picture::size(picture)?;
@@ -316,7 +384,13 @@ impl SueApplet for SuePaint {
             .property(sue_model::picture::DPI)
             .and_then(Value::as_f64)
             .unwrap_or(72.0);
-        let (_, _, version) = doc.compositor.display();
+        let version = self
+            .docs
+            .iter()
+            .find(|view| view.picture == doc.picture)?
+            .compositor
+            .display()
+            .2;
         let unsaved = self
             .clean
             .get(&doc.picture)
@@ -326,16 +400,12 @@ impl SueApplet for SuePaint {
         let profile = if self.proof_on {
             tr!(
                 "paint-window-title-profile",
-                profile = crate::localize(
-                    crate::proof::PROFILES
-                        [self.proof_profile.min(crate::proof::PROFILES.len() - 1)]
-                    .0
-                )
+                profile = self.proof_settings.name()
             )
         } else {
             String::new()
         };
-        Some(tr!(
+        Some(with_project(tr!(
             "paint-window-title",
             name = self
                 .save_title(doc.picture)
@@ -346,7 +416,7 @@ impl SueApplet for SuePaint {
             dpi = format!("{dpi:.0}"),
             zoom = format!("{:.1}", doc.view.zoom * 100.0),
             profile = profile
-        ))
+        )))
     }
 
     fn take_entity(&mut self, purpose: &str, entity: EntityId, cx: &mut AppletContext<'_>) {
@@ -355,7 +425,20 @@ impl SueApplet for SuePaint {
         }
         if cx.arena().get_by_id(entity).is_ok_and(picture::is_picture) {
             // A layered picture opens as it is.
+            let first = self.picture().is_none();
             self.activate(&cx.world.arena, entity);
+            if first
+                && self.story_here(&cx.world.arena).is_some()
+                && cx
+                    .arena()
+                    .get_by_id(entity)
+                    .is_ok_and(|e| e.property("sue.paint.clip_import").is_some())
+            {
+                self.open_page_manager(cx);
+                if let Some(view) = &mut self.page_view {
+                    view.docked = true;
+                }
+            }
             cx.request(ShellRequest::Open(me_id()));
             return;
         }
@@ -439,8 +522,10 @@ impl SueApplet for SuePaint {
     }
 
     fn picked(&mut self, pick: &FilePick, path: &Path, cx: &mut AppletContext<'_>) {
-        if matches!(pick.purpose.as_str(), "open" | "import" | "layer")
-            && cx.view.page.as_ref().map(AppletId::as_str) != Some(ID)
+        if matches!(
+            pick.purpose.as_str(),
+            "open" | "import" | "layer" | "place-image"
+        ) && cx.view.page.as_ref().map(AppletId::as_str) != Some(ID)
         {
             cx.request(ShellRequest::Open(me_id()));
         }
@@ -452,6 +537,10 @@ impl SueApplet for SuePaint {
         self.cel_new_layers(cx, unkeyed.as_deref(), recorded);
     }
 
+    fn start_sample(&self) -> Option<sue_wm::StartSample> {
+        Some(crate::starter::sample())
+    }
+
     fn templates(&self) -> Vec<sue_wm::FileTemplate> {
         let mut templates: Vec<sue_wm::FileTemplate> = crate::dialogs::new_presets()
             .for_target(crate::dialogs::NEW_PRESET_TARGET)
@@ -461,9 +550,15 @@ impl SueApplet for SuePaint {
                     "Print (A4, 350 dpi)" => tr!("print-a4"),
                     "Screen (Full HD)" => tr!("full-hd"),
                     "Transparent Sprite" => tr!("sprite"),
+                    _ if preset.name == tr!("webtoon-800-x-12800") => tr!("webtoon"),
                     name => name.to_owned(),
                 };
-                sue_wm::FileTemplate::new(tr!("picture"), label, &preset.name)
+                let mut template = sue_wm::FileTemplate::new(tr!("picture"), label, &preset.name);
+                let dimension = |key: &str| preset.values.get(key)?.as_i64()?.try_into().ok();
+                template.canvas = dimension("width")
+                    .zip(dimension("height"))
+                    .map(|(w, h)| [w, h]);
+                template
             })
             .collect();
         templates.push(sue_wm::FileTemplate::new(
@@ -475,7 +570,11 @@ impl SueApplet for SuePaint {
     }
 
     fn create(&mut self, key: &str, cx: &mut AppletContext<'_>) {
-        if key == "custom" {
+        if key == crate::starter::KEY {
+            if !crate::starter::open(self, cx) {
+                return;
+            }
+        } else if key == "custom" {
             self.dialog = Some(Dialog::New(self.new_dialog()));
         } else {
             let library = crate::dialogs::new_presets();
@@ -495,6 +594,7 @@ impl SueApplet for SuePaint {
     fn tick(&mut self, cx: &mut AppletContext<'_>) -> sue_wm::Tick {
         if cx.view.page.as_ref().map(AppletId::as_str) != Some(ID) {
             self.shown = false;
+            self.pause_storyboard(cx);
             self.settle(cx);
         }
         // The command palette shows the keys Settings has, read again
@@ -545,6 +645,7 @@ impl SueApplet for SuePaint {
         // global undo cannot pull pixels from under a preview, a pen or a
         // caret.
         self.dialog.is_some()
+            || self.finding_tool_setting()
             || self.gesture.is_some()
             || self.dragging_3d()
             || self.typing.is_some()
@@ -737,7 +838,11 @@ impl SueApplet for SuePaint {
             }
             "sheet/close" => {
                 self.sheet = None;
-                self.touch.bar = crate::studio_mode::KeyBar::Hidden;
+                self.touch.hide_keys();
+                true
+            }
+            "sheet/palettes" => {
+                self.sheet = Some(crate::phone::Sheet::Palettes);
                 true
             }
             "sheet/menu" => {
@@ -762,6 +867,14 @@ impl SueApplet for SuePaint {
             }
             "sheet/tools" => {
                 self.sheet = Some(crate::phone::Sheet::Tools);
+                true
+            }
+            "sheet/color" => {
+                self.sheet = Some(crate::phone::Sheet::Color);
+                true
+            }
+            "sheet/tool-settings" => {
+                self.sheet = Some(crate::phone::Sheet::ToolSettings);
                 true
             }
             "sheet/layers" => {
@@ -802,11 +915,19 @@ impl SueApplet for SuePaint {
 impl SuePaint {
     /// Carries out a file the system's dialog picked for Sue Paint.
     fn take_picked(&mut self, pick: &FilePick, path: &Path, cx: &mut AppletContext<'_>) {
+        if pick.purpose == "comic-pages" {
+            self.start_comic(cx, pick.chosen(path));
+            return;
+        }
         // Several pictures chosen at once: as layers of this canvas they
         // ask what they become; opened, each is a canvas.
         if !pick.also.is_empty() && matches!(pick.purpose.as_str(), "open" | "layer") {
             let files = pick.chosen(path);
-            if pick.purpose == "layer" {
+            if files.iter().any(|file| has_extension(file, &["cmc"])) {
+                cx.fail(tr!("open-comic-one"));
+            } else if files.iter().any(|file| has_extension(file, &["sue"])) {
+                cx.fail(tr!("open-one-project"));
+            } else if pick.purpose == "layer" {
                 self.ask_import_many(cx, files);
             } else {
                 for file in &files {
@@ -826,25 +947,52 @@ impl SuePaint {
             return;
         }
         match pick.purpose.as_str() {
+            "photoshop-copy" => self.photoshop_picked(cx, path),
+            "press-profile" => self.pick_press_profile(path, cx),
             "new-from-movie" => self.new_from_movie(path, cx),
             "open" => self.open_picked(cx, path, false),
             // A picture dropped on a canvas becomes its layer.
+            "import" if has_extension(path, &["cmc"]) => {
+                self.take_canvas_drop(path);
+                self.start_comic(cx, vec![path.to_path_buf()]);
+            }
             "import" if self.take_canvas_drop(path) => {
                 // Several dropped together ask what they become.
                 if self.dropped_together() {
                     self.add_to_import_many(cx, path);
                 } else {
-                    self.open_picked(cx, path, true);
+                    let at = self
+                        .chrome
+                        .landing
+                        .or_else(|| self.placement_point(cx, None, self.viewport));
+                    self.open_picked_at(cx, path, true, at);
+                }
+            }
+            "place-image" => {
+                let at = self.placement_point(cx, None, self.viewport);
+                if pick.also.is_empty() {
+                    self.open_picked_at(cx, path, true, at);
+                } else {
+                    self.ask_place_many(cx, pick.chosen(path), at);
                 }
             }
             // A file opened anywhere in Sue that Sue Paint takes itself
             // (see `opens_file`).
             "import" => self.take_file(cx, path),
-            "layer" => self.open_picked(cx, path, true),
+            "layer" => {
+                let at = self.placement_point(cx, None, self.viewport);
+                self.open_picked_at(cx, path, true, at);
+            }
             "import-layers" => self.open_picked(cx, path, true),
             "file-object" => self.make_file_object(cx, path),
             "batch-import" => self.batch_import(cx, path),
+            "workspace-import" | "workspace-export" => {
+                self.workspace_file_picked(cx, path, pick.purpose == "workspace-import");
+            }
             "story-text" => self.import_text(cx, path),
+            "story-script-import" | "story-script-export" => {
+                self.story_script_picked(cx, &pick.purpose, path)
+            }
             "brush-import" => self.import_brushes(cx, path),
             "tool-layout" => self.import_tool_layout(cx, path),
             "batch" => self.export_canvases(cx, path),
@@ -856,7 +1004,15 @@ impl SuePaint {
                     self.write_export(cx, path, &bytes, false);
                 }
             }
+            "save-as"
+                if pick
+                    .project_document
+                    .is_some_and(|id| Some(id) != self.picture()) =>
+            {
+                cx.fail(sue_lang::text("wm", "that-is-gone"));
+            }
             "save-as" => self.save_as_to(cx, path),
+            "duplicate-clip" => self.duplicate_clip_to(cx, path),
             "story-pages" => self.export_pages(cx, path),
             "book-pdf" => self.export_book(cx, path, false),
             "book-epub" => self.export_book(cx, path, true),
@@ -864,9 +1020,11 @@ impl SuePaint {
             "anim-movie" => self.export_movie(cx, path),
             "webtoon" => self.export_webtoon(cx, path),
             "vectors" => self.export_vectors(cx, path),
+            "model-textures" => self.export_model_textures(cx, path),
             "layer-comps" => self.export_comps(cx, path),
             "exposure-sheet-out" => self.export_exposure_sheet(cx, path),
             "light-table-file" => self.light_table_file(cx, path),
+            "figure-bvh" => self.bvh_picked(cx, path),
             "pose-scanner" => self.scan(cx, path, false),
             "hand-scanner" => self.scan(cx, path, true),
             "exposure-sheet-in" => self.import_exposure_sheet(cx, path),
@@ -877,6 +1035,10 @@ impl SuePaint {
             "model3d" => self.import_3d(cx, path),
             "anim-audio" => self.import_audio(cx, path),
             "anim-sound" => self.write_audio(cx, path),
+            "anim-motion-read" => self.import_motion(cx, path),
+            "anim-motion-write" => self.export_motion(cx, path),
+            "anim-board-pdf" => self.write_board(cx, path, false),
+            "anim-board-avi" => self.write_board(cx, path, true),
             "colorset-import" => self.import_color_set(cx, path),
             "colorset-export" => self.export_color_set(cx, path),
             _ => {}

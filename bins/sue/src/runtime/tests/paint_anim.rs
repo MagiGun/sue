@@ -2,6 +2,12 @@
 
 use super::*;
 
+mod graph;
+mod motion_presets;
+mod pins;
+mod repeat;
+mod storyboard;
+
 #[test]
 fn sue_paint_animates_cels_on_a_timeline_and_exports_them() {
     let (mut runtime, root) = runtime("paint-anim");
@@ -936,6 +942,10 @@ fn sue_paint_exports_an_mp4_with_its_sound_and_falls_back_to_avi() {
         }
     } else {
         assert_eq!(&bytes[..4], b"RIFF");
+        assert!(
+            bytes.windows(4).any(|tag| tag == b"auds"),
+            "the fallback also includes audio"
+        );
     }
     // Where Windows has no H.264 encoder, the AVI is offered, and one line
     // says what brings MP4.
@@ -958,54 +968,47 @@ fn sue_paint_exports_an_mp4_with_its_sound_and_falls_back_to_avi() {
 
 #[test]
 fn sue_paint_audio_clip_settings_fade_out_ends_in_silence_and_undo_restores_it() {
-    // The plan's test for Audio Clip Settings: a one second fade out ends
-    // the clip in silence, as one undo step.
+    // A fade affects playback and export while the original stays intact.
     let mut paint = PaintDriver::new("paint-audio-clip");
     walk(&mut paint);
-    let picture = open_picture(&paint);
-    let sound = |paint: &PaintDriver| {
+    let source = |paint: &PaintDriver| {
         let sequence = timeline_of(paint);
         let track = sue_paint::anim::audio_tracks(&sequence)[0];
         let source = sequence.tracks[track].clips()[0].source;
-        paint
-            .runtime
-            .engine
-            .world
-            .arena
-            .get_by_id(source)
-            .unwrap()
-            .component(sue_core::ComponentKind::PCMFloat1D)
-            .and_then(|component| component.as_pcm())
-            .unwrap()
-            .samples()
-            .to_vec()
+        let entity = paint.runtime.engine.world.arena.get_by_id(source).unwrap();
+        (source, entity.revision())
     };
+    let sound = |paint: &PaintDriver| {
+        sue_paint::anim::mix(&paint.runtime.engine.world.arena, &timeline_of(paint)).unwrap()
+    };
+    let original = source(&paint);
     let loud = sound(&paint);
     let before = arena_bytes(&paint);
     paint.command("anim.audio.settings");
     paint.settle(3);
     fill(&mut paint, "Fade out", "1");
-    press(&mut paint, egui::Key::Enter);
+    // Tab out of the number now focuses the lip cue picker. Click
+    // the dialog's own OK to commit instead of opening that list.
+    paint.click_text("OK");
+    paint.settle(3);
+    let timeline = timeline_of(&paint);
+    let index = sue_paint::anim::audio_tracks(&timeline)[0];
+    assert_eq!(
+        sue_paint::anim::audio::fades(&timeline.tracks[index].clips()[0]),
+        [0.0, 1.0]
+    );
     let faded = sound(&paint);
-    assert_eq!(faded.len(), loud.len(), "a fade keeps the length");
-    let tail = &faded[faded.len() - 100..];
+    assert_eq!(source(&paint), original, "no source edit or replacement");
+    assert_eq!(faded.frames(), loud.frames(), "a fade keeps the length");
+    let tail = &faded.samples()[faded.samples().len() - 200..];
     assert!(
         tail.iter().all(|sample| sample.abs() < 0.01),
         "silence at the end"
     );
-    let early = &faded[1000..2000];
+    let early = &faded.samples()[1000..2000];
     assert!(
         early.iter().any(|sample| sample.abs() > 0.3),
         "loud before the fade"
-    );
-    // The mix the timeline plays and exports ends in silence too.
-    let mixed =
-        sue_paint::anim::mix(&paint.runtime.engine.world.arena, &timeline_of(&paint)).unwrap();
-    let samples = mixed.samples();
-    assert!(
-        samples[samples.len() - 200..]
-            .iter()
-            .all(|sample| sample.abs() < 0.01)
     );
     let after = arena_bytes(&paint);
     paint.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
@@ -1018,8 +1021,7 @@ fn sue_paint_audio_clip_settings_fade_out_ends_in_silence_and_undo_restores_it()
         .redo(&mut paint.runtime.engine.world)
         .unwrap();
     assert!(arena_bytes(&paint) == after, "redo");
-    // A cut shortens the clip with its sound; the volume stays on the
-    // clip in decibels.
+    // Reopening retains the fade. A cut changes the clip's source window.
     paint.command("anim.audio.settings");
     paint.settle(3);
     fill(&mut paint, "Cut from the start", "0.5");
@@ -1034,7 +1036,20 @@ fn sue_paint_audio_clip_settings_fade_out_ends_in_silence_and_undo_restores_it()
         clip.duration.seconds()
     );
     assert!((sue_paint::anim::volume_of(clip) - 0.501).abs() < 0.01);
-    let _ = picture;
+    assert!((clip.source_in.seconds() - 0.5).abs() < 0.001);
+    assert_eq!(sue_paint::anim::audio::fades(clip), [0.0, 1.0]);
+    assert_eq!(source(&paint), original);
+    assert_eq!(sound(&paint).frames(), 72_000);
+    // Zeroing the fields retrieves the head and tail without using Undo.
+    paint.command("anim.audio.settings");
+    paint.settle(3);
+    fill(&mut paint, "Cut from the start", "0");
+    fill(&mut paint, "Fade out", "0");
+    fill(&mut paint, "Volume", "0");
+    press(&mut paint, egui::Key::Enter);
+    assert_eq!(source(&paint), original);
+    assert!(sound(&paint) == loud);
+    assert!(arena_bytes(&paint) == before);
 }
 
 #[test]

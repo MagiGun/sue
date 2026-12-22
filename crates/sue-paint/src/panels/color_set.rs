@@ -8,6 +8,8 @@
 //! copy, delete, a standard set added again, Edit Color Sets, and the
 //! swatch size.
 
+mod project;
+
 use std::path::Path;
 
 use egui::{Id, Rect, Sense, StrokeKind, Ui, UiBuilder, pos2, vec2};
@@ -50,6 +52,33 @@ enum Act {
 }
 
 impl SuePaint {
+    /// Follow a finder result through the usual click action. A stale
+    /// result must never put paint into a cell that has since been cleared.
+    pub(super) fn pick_found_color(
+        &mut self,
+        set: usize,
+        cell: usize,
+        expected: [u8; 3],
+        cx: &mut AppletContext<'_>,
+    ) -> bool {
+        if self
+            .color_sets
+            .sets
+            .get(set)
+            .and_then(|set| set.cells.get(cell))
+            .and_then(Option::as_ref)
+            .is_none_or(|swatch| swatch.rgb != expected)
+        {
+            return false;
+        }
+        self.set_tab = 0;
+        self.project_colors.showing = false;
+        self.color_sets.current = set;
+        self.color_set_act(Act::Pick(cell), cx);
+        self.tool_palettes.reveal_color = Some((set, cell));
+        true
+    }
+
     pub(crate) fn color_set_panel(
         &mut self,
         ui: &mut Ui,
@@ -81,6 +110,10 @@ impl SuePaint {
     ) {
         let body = body.shrink(theme.space(Space::P8));
         let editing = self.set_tab != 1;
+        if editing && self.project_colors.showing {
+            self.project_colors_body(ui, body, cx, theme);
+            return;
+        }
         let density = Density::of(ui);
         let line = density.control_height();
         let gap = theme.space(Space::P4);
@@ -126,7 +159,14 @@ impl SuePaint {
             .map(|set| set.name.clone())
             .collect();
         let mut current = self.color_sets.current.min(names.len().saturating_sub(1));
-        let pick = Rect::from_min_max(row.min, pos2(icons_at(0.0).left() - gap, row.bottom()));
+        let project = icons_at(-1.0);
+        let room = project.left() - row.left() > button * 2.0;
+        let end = if room {
+            project.left()
+        } else {
+            icons_at(0.0).left()
+        };
+        let pick = Rect::from_min_max(row.min, pos2(end - gap, row.bottom()));
         let mut inner = ui.new_child(UiBuilder::new().max_rect(pick));
         let response = ui::dropdown("sue-paint-color-set", &mut current, &names)
             .label(&tr!("color-set"))
@@ -136,6 +176,18 @@ impl SuePaint {
         if response.changed() {
             self.color_sets.current = current;
             self.color_sets.selected = None;
+        }
+        if room
+            && ui::icon_button(
+                "sue-project-color-switch",
+                sue_wm::icons::Icon::Link,
+                &tr!("project-colors"),
+            )
+            .show_at(ui, project, theme)
+            .clicked()
+        {
+            self.show_project_colors(&cx.world.arena, None);
+            return;
         }
         let menu_button = ui::icon_button(
             "sue-paint-color-set-menu",
@@ -218,11 +270,21 @@ impl SuePaint {
             MenuItem::action(tr!("small-swatches"), "small"),
             MenuItem::action(tr!("medium-swatches"), "medium"),
             MenuItem::action(tr!("large-swatches"), "large"),
+            MenuItem::Separator,
+            MenuItem::action(tr!("project-colors"), "color.project.show"),
+            MenuItem::action(tr!("project-color-copy"), "color.project.copy"),
+            MenuItem::action(tr!("project-color-copy-set"), "color.project.copy_set"),
         ];
         let tile = self.color_sets.tile;
         let many = self.color_sets.sets.len() > 1;
+        let selected = self
+            .color_sets
+            .picked()
+            .and_then(|i| self.color_sets.cells().get(i))
+            .is_some_and(Option::is_some);
         let state = |command: &str| match command {
             "delete" if !many => ItemState::off(),
+            "color.project.copy" if !selected => ItemState::off(),
             "small" => ItemState::check(tile > 0.0 && tile < 1.0),
             "medium" => ItemState::check(tile <= 0.0),
             "large" => ItemState::check(tile > 1.0),
@@ -249,6 +311,10 @@ impl SuePaint {
         let Some(command) = picked else {
             return;
         };
+        if command.starts_with("color.project.") {
+            self.run(&command, cx);
+            return;
+        }
         let sets = &mut self.color_sets;
         let current = sets.current;
         // The swatch size is kept as a share of a control's height, so it
@@ -292,7 +358,12 @@ impl SuePaint {
             // A size kept in points (Sue 0.0.75's swatch sizes).
             tile
         };
-        side.max(line * SMALL).floor()
+        let minimum = if self.on_touch_sheet(ui) {
+            Density::Touch.control_height()
+        } else {
+            line * SMALL
+        };
+        side.max(minimum).floor()
     }
 
     /// The cells (or Color History's colors) in `area`, scrolled when they
@@ -343,6 +414,11 @@ impl SuePaint {
         let mut drop_on = None;
         let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
         let salt = if editing { "set" } else { "history" };
+        let reveal = if editing {
+            self.tool_palettes.reveal_color.take()
+        } else {
+            None
+        };
         ui::ScrollView::vertical(("sue-paint-swatches", salt)).show(&mut inner, theme, |ui| {
             let (grid, _) =
                 ui.allocate_exact_size(vec2(area.width(), rows as f32 * cell), Sense::hover());
@@ -355,11 +431,18 @@ impl SuePaint {
                     ),
                     vec2(cell - gap, cell - gap),
                 );
+                if reveal == Some((set, index)) {
+                    ui.scroll_to_rect_animation(
+                        rect,
+                        Some(egui::Align::Center),
+                        egui::style::ScrollAnimation::none(),
+                    );
+                }
                 // Every swatch drags: within a set to move it, and from a
                 // set or the history onto a command bar.
                 let response = ui.interact(
                     rect,
-                    Id::unique(("sue-paint-swatch", salt, set, index)),
+                    super::panel_id(ui, Id::unique(("sue-paint-swatch", salt, set, index))),
                     Sense::click_and_drag(),
                 );
                 if !ui.is_rect_visible(rect) {
@@ -505,7 +588,7 @@ impl SuePaint {
             }
             let response = ui.interact(
                 rect,
-                Id::unique(("sue-paint-set-drawing-color", sub)),
+                super::panel_id(ui, Id::unique(("sue-paint-set-drawing-color", sub))),
                 Sense::click(),
             );
             ui::focus_ring(ui, &response, radius, theme);

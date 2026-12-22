@@ -61,12 +61,18 @@ pub(crate) fn apply_preset_rows(brush: &mut LineBrush, rows: &PresetRows, tip: &
     if rows.tips.is_empty() {
         return;
     }
+    let (pick, keep_colors) = match &brush.preset.tip {
+        TipSource::Images {
+            pick, keep_colors, ..
+        } => (*pick, *keep_colors),
+        _ => (Pick::Random, tip.keep_colors),
+    };
     let mut refs = Vec::new();
     let mut pictures = Vec::new();
     for id in &rows.tips {
         if let Some(picture) = crate::brush::shape(*id)
             .as_deref()
-            .and_then(BrushPicture::of_shape)
+            .and_then(|shape| BrushPicture::of_tip(shape, keep_colors && !brush.preset.erase))
         {
             let hash = picture.hash();
             refs.push(PictureRef::Hash(hash));
@@ -78,12 +84,6 @@ pub(crate) fn apply_preset_rows(brush: &mut LineBrush, rows: &PresetRows, tip: &
     if refs.is_empty() {
         return;
     }
-    let (pick, keep_colors) = match &brush.preset.tip {
-        TipSource::Images {
-            pick, keep_colors, ..
-        } => (*pick, *keep_colors),
-        _ => (Pick::Random, tip.keep_colors),
-    };
     brush.preset.tip = TipSource::Images {
         pictures: refs,
         pick,
@@ -324,6 +324,7 @@ pub(crate) fn copy_shape(from: &SubTool, to: &mut SubTool) {
     let source = preset_rows_of(from);
     let mut rows = preset_rows_of(to);
     rows.thickness = source.thickness;
+    rows.thickness_by = source.thickness_by;
     rows.vertical = source.vertical;
     rows.gap = source.gap;
     rows.fixed_gap = source.fixed_gap;
@@ -559,6 +560,77 @@ mod tests {
     use super::*;
     use sue_picture::tools::brush_rows::{AntiOverflow, Gap};
 
+    #[test]
+    fn opaque_color_eraser_keeps_its_mask_in_the_engine_and_the_palette() {
+        let pixels = [255, 0, 0, 255, 255, 255, 255, 255].repeat(2);
+        let shape = crate::brush::TipShape::from_imported_rgba("Test opaque eraser", &pixels, 2, 2)
+            .unwrap();
+        let mask = BrushPicture::of_shape(&shape).unwrap();
+        assert_eq!(&*mask.coverage, &[179, 0, 179, 0]);
+        assert_ne!(BrushPicture::of_tip(&shape, true).unwrap(), mask);
+        let id = crate::brush::register_shape(shape);
+        let tip = Tip {
+            shape: id,
+            keep_colors: true,
+            eraser: true,
+            ..Tip::default()
+        };
+        let mut brush = crate::brush::engine::line_brush(&tip, None);
+        assert!(brush.preset.erase);
+        assert_eq!(brush.pictures[0].1, mask);
+        let mut rows = PresetRows::of_preset(&brush.preset);
+        rows.tips = vec![id];
+        brush.pictures.clear();
+        apply_preset_rows(&mut brush, &rows, &tip);
+        assert_eq!(brush.pictures[0].1, mask);
+        assert!(!brush.resources().pictures[0].has_color());
+    }
+
+    /// Opt-in, read-only checks on Krita's brush test data. No sample
+    /// bytes are copied into Sue's repository or the user's materials.
+    #[test]
+    fn colored_gimp_brushes_reach_the_palette_with_their_pixels_and_dab_order() {
+        let Some(folder) = std::env::var_os("SUE_COLOR_TIP_FIXTURES") else {
+            return;
+        };
+        for (name, count) in [("pepper.gbr", 1), ("G_Sparks.gih", 9)] {
+            let bytes = std::fs::read(Path::new(&folder).join(name)).unwrap();
+            let mut source = sue_io::brushes::read(name, &bytes).unwrap().remove(0);
+            assert!(source.keep_colors);
+            assert_eq!(source.tips.len(), count);
+            source.name = format!("Test color fixture {name}");
+            let imported = sue_picture::decoration::imported_shapes(&source, None).unwrap();
+            let mut brush = crate::brush::engine::line_brush(&imported.tip, None);
+            let mut rows = PresetRows::of_preset(&brush.preset);
+            rows.tips = imported.shapes;
+            apply_preset_rows(&mut brush, &rows, &imported.tip);
+            let resources = brush.resources();
+            assert_eq!(resources.pictures.len(), count);
+            for (tip, (width, height, rgba)) in resources.pictures.iter().zip(&source.tips) {
+                assert!(tip.has_color(), "{name}");
+                let (width, height) = (*width, *height);
+                let side = width.max(height);
+                let (left, top) = ((side - width) / 2, (side - height) / 2);
+                // Compare an opaque or partly opaque sample in each cell.
+                let (at, pixel) = rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| p[3] > 64 && p[..3].iter().max() != p[..3].iter().min())
+                    .unwrap();
+                let x = at as u32 % width + left;
+                let y = at as u32 / width + top;
+                let (alpha, rgb) = tip.sample_color(x as f32 + 0.5, y as f32 + 0.5, 1.0, false);
+                assert_eq!((alpha * 255.0).round() as u8, pixel[3]);
+                assert_eq!(
+                    &rgb.unwrap().map(|v| (v * 255.0).round() as u8)[..],
+                    &pixel[..3]
+                );
+            }
+        }
+    }
+
     fn changed_brush() -> SubTool {
         let mut sub = Tool::Brush.sub_tools().remove(0);
         sub.tip.size = 33.0;
@@ -566,6 +638,15 @@ mod tests {
         sub.stabilization = 17;
         sub.correction = 4;
         sub.brush_rows = BrushRows {
+            response: sue_brush::input::StrokeResponse {
+                correct_velocity: true,
+                full_speed: 1200.0,
+                stroke_preview: true,
+                hold_lift: true,
+                size_min: 0.25,
+                opacity_min: 0.4,
+                density_min: Some(0.2),
+            },
             preset: Some(PresetRows {
                 blend: sue_model::BlendMode::Multiply,
                 thickness: 0.4,
@@ -636,6 +717,204 @@ mod tests {
         // Any brush library takes it in.
         let library = sue_io::brushes::library::standard();
         assert!(sue_io::brushes::library::install(&library, &bytes).is_ok());
+    }
+
+    #[test]
+    fn split_load_survives_the_brush_library_but_never_paints_into_a_mask() {
+        use crate::canvas::engine::brush_of;
+        use sue_brush::paint::wet::{MixingSpace, SplitLoad};
+
+        let tip = Tip {
+            size: 36.0,
+            mix: 0.75,
+            ..Tip::default()
+        };
+        let mut sub = SubTool::new(Tool::Brush, "Test split load", 0, tip);
+        let expected = Some(SplitLoad {
+            softness: 0.6,
+            angle: 31.0,
+        });
+        let mut rows = preset_rows_of(&sub);
+        assert_eq!(rows.mixing_space, MixingSpace::Classic);
+        rows.mixing_space = MixingSpace::Pigment;
+        rows.split_load = expected;
+        sub.brush_rows.preset = Some(rows);
+        let mut kept = Kept::default();
+        kept.shapes.push(to_preset(&sub).unwrap());
+        let read = Kept::from_file(&kept.to_file()).unwrap();
+        let restored = from_preset(Tool::Brush, &read.shapes[0]);
+        assert_eq!(preset_rows_of(&restored).split_load, expected);
+        let painted = brush_of(&restored, false, false).unwrap().preset;
+        assert_eq!(MixingSpace::of_preset(&painted), MixingSpace::Pigment);
+        assert_eq!(SplitLoad::of_preset(&painted), expected);
+        assert!(painted.mix.is_some());
+        let mask = brush_of(&restored, false, true).unwrap().preset;
+        assert_eq!(MixingSpace::of_preset(&mask), MixingSpace::Classic);
+        assert!(mask.mix.is_none());
+        assert!(SplitLoad::of_preset(&mask).is_none());
+        let transparent = brush_of(&restored, true, false).unwrap().preset;
+        assert!(transparent.erase && transparent.mix.is_none());
+        assert_eq!(preset_rows_of(&restored).split_load, expected);
+    }
+
+    #[test]
+    fn pigment_blender_changes_the_rendered_mix_and_keeps_its_choice_after_saving() {
+        use crate::canvas::engine::{brush_of, is_blender};
+        use sue_brush::paint::wet::MixingSpace;
+        use sue_core::{PixelFormat, RasterTile2D};
+
+        let render = |space| {
+            let mut sub = SubTool::builtin(Tool::Blend, "Blend").unwrap();
+            assert!(is_blender(&sub));
+            sub.tip.size = 28.0;
+            let mut rows = preset_rows_of(&sub);
+            rows.mixing_space = space;
+            sub.brush_rows.preset = Some(rows);
+            let saved = to_preset(&sub).unwrap().to_bytes();
+            let back = from_preset(Tool::Blend, &BrushPreset::from_bytes(&saved).unwrap());
+            assert_eq!(preset_rows_of(&back).mixing_space, space);
+            let brush = brush_of(&back, false, false).unwrap();
+            assert!(matches!(
+                brush.preset.engine,
+                sue_model::brush::EngineKind::Blend(_)
+            ));
+            assert_eq!(MixingSpace::of_preset(&brush.preset), space);
+            let mut line = crate::vector::figure_engine_line(
+                &[[20.0, 18.0], [44.0, 18.0]],
+                back.tip,
+                [[0.0; 3]; 2],
+                false,
+            );
+            let engine = line.engine.as_mut().unwrap();
+            engine.brush_hash = brush.hash();
+            engine.brush = Some(std::sync::Arc::new(brush));
+            let mut tile = RasterTile2D::new(64, 36, PixelFormat::Rgba8).unwrap();
+            for (i, pixel) in tile
+                .bytes_mut()
+                .unwrap()
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                pixel.copy_from_slice(if i % 64 < 32 {
+                    &[255, 255, 0, 255]
+                } else {
+                    &[0, 0, 255, 255]
+                });
+            }
+            line.paint(&mut tile);
+            tile
+        };
+        let classic = render(MixingSpace::Classic);
+        let pigment = render(MixingSpace::Pigment);
+        let rgb = classic.bytes().unwrap().as_chunks::<4>().0.iter();
+        let paint = pigment.bytes().unwrap().as_chunks::<4>().0.iter();
+        assert!(rgb.clone().all(|c| c[0] == c[1]));
+        assert!(paint.clone().any(|c| c[1] > c[0].saturating_add(20)));
+        assert!(rgb.zip(paint).all(|(a, b)| a[3] == b[3]));
+    }
+
+    #[test]
+    fn split_load_respects_original_tip_colors_and_wet_erasers_only_remove_coverage() {
+        use crate::canvas::engine::brush_of;
+        use sue_brush::paint::wet::MixingSpace;
+        use sue_core::{PixelFormat, RasterTile2D};
+
+        let pixels: Vec<u8> = (0..16 * 16)
+            .flat_map(|i| {
+                if i % 16 < 8 {
+                    [255, 0, 0, 255]
+                } else {
+                    [255; 4]
+                }
+            })
+            .collect();
+        let shape =
+            crate::brush::TipShape::from_imported_rgba("Test wet stamp", &pixels, 16, 16).unwrap();
+        let tip = Tip {
+            size: 36.0,
+            mix: 0.8,
+            keep_colors: true,
+            shape: crate::brush::register_shape(shape),
+            ..Tip::default()
+        };
+        let mut sub = SubTool::new(Tool::Brush, "Test wet eraser", 0, tip);
+        let mut rows = preset_rows_of(&sub);
+        rows.amount = 1.0;
+        rows.split_load = Some(Default::default());
+        sub.brush_rows.preset = Some(rows);
+        let draw = |sub: &SubTool, transparent: bool| {
+            let brush = brush_of(sub, transparent, false).unwrap();
+            let erasing = transparent || sub.tip.eraser;
+            assert_eq!(brush.preset.erase, erasing);
+            assert_eq!(brush.preset.mix.is_none(), erasing);
+            assert_eq!(brush.resources().pictures[0].has_color(), !erasing);
+            let mut line = crate::vector::figure_engine_line(
+                &[[32.0, 32.0], [33.0, 32.0]],
+                sub.tip,
+                [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                false,
+            );
+            let engine = line.engine.as_mut().unwrap();
+            engine.brush_hash = brush.hash();
+            engine.brush = Some(std::sync::Arc::new(brush));
+            let mut raster = RasterTile2D::new(64, 64, PixelFormat::Rgba8).unwrap();
+            for pixel in raster.bytes_mut().unwrap().as_chunks_mut::<4>().0 {
+                pixel.copy_from_slice(&[24, 76, 125, 255]);
+            }
+            line.paint(&mut raster);
+            let read = |x: usize| -> [u8; 4] {
+                let offset = (32 * 64 + x) * 4;
+                raster.bytes().unwrap()[offset..offset + 4]
+                    .try_into()
+                    .unwrap()
+            };
+            (read(23), read(41))
+        };
+        for space in [MixingSpace::Classic, MixingSpace::Pigment] {
+            sub.tip.eraser = false;
+            sub.brush_rows.preset.as_mut().unwrap().mixing_space = space;
+            assert_eq!(draw(&sub, false), ([255, 0, 0, 255], [255; 4]));
+            let (left, right) = draw(&sub, true);
+            assert!(left[3] < 180, "{left:?}");
+            assert_eq!(right, [24, 76, 125, 255]);
+            sub.tip.eraser = true;
+            assert_eq!(draw(&sub, false), (left, right));
+        }
+    }
+
+    #[test]
+    fn nib_dynamics_stay_with_a_round_tip_through_save_and_copy_shape() {
+        use sue_model::brush::{input, param};
+        use sue_picture::tools::brush_rows::ThicknessSource;
+
+        let mut pen = Tool::Pen.sub_tools().remove(0);
+        let mut rows = preset_rows_of(&pen);
+        rows.thickness = 1.0;
+        assert!(rows.thickness_by.set(ThicknessSource::Tilt, 1.0, 0.25));
+        pen.tip.follow_tilt = true;
+        pen.brush_rows.preset = Some(rows);
+        let saved = to_preset(&pen).unwrap().to_bytes();
+        let back = from_preset(Tool::Pen, &BrushPreset::from_bytes(&saved).unwrap());
+        let mut copied = Tool::Pencil.sub_tools().remove(0);
+        copy_shape(&back, &mut copied);
+        for sub in [pen, back, copied] {
+            let preset = crate::canvas::engine::brush_of(&sub, false, false)
+                .unwrap()
+                .preset;
+            let mut aspect = preset.bindings(param::ASPECT);
+            let binding = aspect.next().unwrap();
+            assert_eq!(binding.input, input::TILT);
+            assert_eq!(binding.apply(1.0, 1.0), 0.25);
+            assert!(aspect.next().is_none());
+            assert!(
+                preset
+                    .bindings(param::ANGLE)
+                    .any(|b| b.input == input::TILT_DIRECTION)
+            );
+            assert!(!sue_brush::worker::Brush::new(preset.clone(), [0.0; 3]).is_plain());
+        }
     }
 
     #[test]

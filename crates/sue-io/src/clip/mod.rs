@@ -49,7 +49,7 @@ pub use model::{
 pub use offscreen::{
     AttributePart, BitmapSurvey, Block, BlockList, attribute_parts, survey_bitmap,
 };
-pub use read::{decode_clip, read};
+pub use read::{canvas_preview, decode_clip, read};
 pub use write::{document_of, encode_clip, write};
 
 use crate::psd::Psd;

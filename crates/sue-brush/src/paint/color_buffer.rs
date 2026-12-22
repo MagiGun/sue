@@ -16,7 +16,7 @@ use super::plan::Planned;
 use super::settings::TipBlend;
 use super::stamp::{Stamp, Tips};
 use crate::buffer::{AREA, Combine, TILE, TileKey};
-use crate::raster::{PixelRect, Shape};
+use crate::raster::{PixelRect, Ribbon, Shape};
 use crate::texture::Texture;
 
 /// One part of a tile: straight color and coverage, four floats a pixel.
@@ -153,12 +153,27 @@ impl ColorBuffer {
         texture: Option<&Texture<'_>>,
     ) {
         for planned in dabs {
-            self.fill(tail, &Stamp::new(planned, tips, texture), planned.color);
+            let stamp = Stamp::new(planned, tips, texture);
+            self.fill_sampled(tail, &stamp, planned.color, |p| stamp.sample_color(p));
         }
+    }
+
+    pub(super) fn ribbon(&mut self, tail: bool, ribbon: &Ribbon<'_>) {
+        self.fill_sampled(tail, ribbon, [0.0; 3], |p| ribbon.sample_color(p));
     }
 
     /// Lays `shape`'s coverage in `color`.
     pub fn fill(&mut self, tail: bool, shape: &impl Shape, color: [f32; 3]) {
+        self.fill_sampled(tail, shape, color, |p| (shape.coverage(p), None));
+    }
+
+    fn fill_sampled(
+        &mut self,
+        tail: bool,
+        shape: &impl Shape,
+        fallback: [f32; 3],
+        sample: impl Fn([f32; 2]) -> (f32, Option<[f32; 3]>),
+    ) {
         let rect = shape.bounds();
         if rect.is_empty() {
             return;
@@ -177,7 +192,7 @@ impl ColorBuffer {
                 let [ox, oy] = key.origin();
                 let end = to.min(ox + TILE);
                 for px in x..end {
-                    let c = shape.coverage([px as f32 + 0.5, cy]);
+                    let (c, color) = sample([px as f32 + 0.5, cy]);
                     if c.is_nan() || c <= 0.0 {
                         continue;
                     }
@@ -191,7 +206,7 @@ impl ColorBuffer {
                     let part = slot.get_or_insert_with(|| vec![0.0; AREA * 4].into_boxed_slice());
                     let i = (((y - oy) * TILE + (px - ox)) * 4) as usize;
                     let old = [part[i], part[i + 1], part[i + 2]];
-                    let color = lay(blend, old, part[i + 3], color, c);
+                    let color = lay(blend, old, part[i + 3], color.unwrap_or(fallback), c);
                     part[i..i + 3].copy_from_slice(&color);
                     part[i + 3] = combine_share(combine, part[i + 3], c);
                     if tail {

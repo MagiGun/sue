@@ -16,6 +16,10 @@ import argparse
 import hashlib
 import json
 import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from package_version import package_version
 
 REPOSITORY = "https://github.com/MagiGun/sue"
 # The release's Windows architectures and Scoop's names for them.
@@ -51,7 +55,7 @@ def main() -> None:
         raise SystemExit(f"no Sue-{version}-windows-*-portable.zip in {dist}: no Scoop manifest")
 
     manifest = {
-        "version": version,
+        "version": package_version(version),
         "description": "One creative environment for painting, comics, animation, writing and sound.",
         "homepage": "https://magigun.github.io/sue/",
         "license": {"identifier": "AGPL-3.0-or-later", "url": f"{REPOSITORY}/blob/main/LICENSE"},

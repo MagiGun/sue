@@ -4,9 +4,9 @@
 //! The palette (gaps CTV-3, FGV-16, A25V-26 of the 0.0.8 plan) has a set
 //! picker at the top, a row per action with a check box (an action that
 //! is off cannot be played) and an arrow that unfolds its steps, each step
-//! with a check box of its own (a step that is off is skipped), and four
+//! with a check box of its own (a step that is off is skipped), and
 //! buttons at the bottom: Record (which turns into Stop while recording),
-//! Play, New and Delete. Its palette menu makes, deletes, imports and
+//! Play, Preview, New and Delete. Its palette menu makes, deletes, imports and
 //! exports sets. Every action can be given a key (Settings, Keyboard
 //! Shortcuts, Auto Action): the key runs `auto.run.<id>`.
 //!
@@ -32,6 +32,8 @@ use sue_wm::{AppletContext, AppletId, FilePick, ShellRequest, Theme};
 
 use crate::studio::SuePaint;
 
+pub(crate) mod preview;
+
 /// The first line of an Auto Action file.
 pub(crate) const HEADER: &str = "sue-auto-actions 1";
 
@@ -42,7 +44,8 @@ pub(crate) const EXTENSION: &str = "sueactions";
 pub(crate) const RUN_PREFIX: &str = "auto.run.";
 
 /// The commands of the Auto Action palette's menu.
-pub(crate) const MENU_COMMANDS: [&str; 8] = [
+pub(crate) const MENU_COMMANDS: [&str; 9] = [
+    "auto.preview",
     "auto.new_set",
     "auto.rename_set",
     "auto.delete_set",
@@ -242,6 +245,8 @@ pub(crate) struct AutoActions {
     /// The steps of the action playing that are still to run, each with
     /// whether its dialog shows: the action waits here while one does.
     pub queue: std::collections::VecDeque<Step>,
+    /// Also set during the last step when the queue is already empty.
+    pub replaying: bool,
     /// While recording, the step whose command opened the dialog now
     /// open: OK keeps the dialog's settings with it, Cancel takes the
     /// step out again (it did nothing).
@@ -561,18 +566,28 @@ fn one_line(text: &str) -> String {
 }
 
 impl SuePaint {
+    fn try_save_auto(&self, cx: &AppletContext<'_>) -> Result<(), String> {
+        let folder =
+            crate::colorsets::folder(cx).ok_or_else(|| tr!("sue-paint-has-no-data-folder"))?;
+        sue_platform::fs::create_dir_all(&folder)
+            .and_then(|()| {
+                sue_platform::write_atomic(
+                    &folder.join(crate::extras::AUTO_FILE),
+                    self.auto.to_text().as_bytes(),
+                )
+            })
+            .map_err(|error| {
+                tr!(
+                    "cannot-keep-the-palettes-settings",
+                    error = crate::why(&error.to_string())
+                )
+            })
+    }
+
     /// Keeps the Auto Actions in Sue Paint's data folder.
     pub(crate) fn save_auto(&mut self, cx: &mut AppletContext<'_>) {
-        let folder = crate::colorsets::folder(cx);
-        if let Err(error) = crate::extras::write(
-            folder.as_deref(),
-            crate::extras::AUTO_FILE,
-            &self.auto.to_text(),
-        ) {
-            cx.fail(tr!(
-                "cannot-keep-the-palettes-settings",
-                error = crate::why(&error)
-            ));
+        if let Err(error) = self.try_save_auto(cx) {
+            cx.fail(error);
         }
     }
 
@@ -595,6 +610,13 @@ impl SuePaint {
     /// ([`Self::auto_continue`]). An action played while another waits
     /// takes its place.
     pub(crate) fn play_steps(&mut self, steps: Vec<Step>, cx: &mut AppletContext<'_>) {
+        // A shared set must obey the same rules as recording. Validate
+        // the whole queue before any edits, including shortcut playback.
+        if let Some(error) = preview::blocked_step(&steps) {
+            self.auto.queue.clear();
+            cx.fail(error);
+            return;
+        }
         self.auto.queue = steps.into();
         self.auto_continue(cx);
     }
@@ -609,7 +631,9 @@ impl SuePaint {
             let Some(step) = self.auto.queue.pop_front() else {
                 break;
             };
+            let was_replaying = std::mem::replace(&mut self.auto.replaying, true);
             self.run(&step.command, cx);
+            self.auto.replaying = was_replaying;
             if let (Some(settings), Some(dialog)) = (&step.settings, self.dialog.as_mut()) {
                 super::auto_settings::apply(dialog, settings);
             }
@@ -818,7 +842,7 @@ impl SuePaint {
                     actions: self.auto.sets.clone(),
                 };
                 let text = AutoActions::write_sets(std::slice::from_ref(&set), 0);
-                match sue_platform::fs::write(path, text) {
+                match sue_platform::write_atomic(path, text.as_bytes()) {
                     Ok(()) => cx.notify(tr!("auto-set-exported", name = set.name)),
                     Err(error) => cx.fail(tr!("auto-cannot-write", error = crate::why(&error))),
                 }
@@ -1169,8 +1193,7 @@ impl SuePaint {
                     }
                 }
             });
-        // The four buttons: Record (Stop while recording), Play, New,
-        // Delete.
+        // Keep Preview in the palette menu on narrow docks.
         let row = Rect::from_min_size(
             pos2(body.left(), body.bottom() - button),
             vec2(body.width(), button),
@@ -1197,9 +1220,13 @@ impl SuePaint {
         }
         for (command, icon) in [
             ("auto.play", Icon::Play),
+            ("auto.preview", Icon::Eye),
             ("auto.new", Icon::Plus),
             ("auto.delete", Icon::Delete),
         ] {
+            if command == "auto.preview" && row.width() < button * 5.0 + gap * 4.0 {
+                continue;
+            }
             self.command_button(&buttons, place(x), command, icon, cx, theme);
             x += button + gap;
         }

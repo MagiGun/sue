@@ -95,3 +95,20 @@ A brush whose engine is `blend` with one of these names mixes the paint
 on the picture without laying paint of its own: `blend`, `blur`,
 `finger-tip`, `wet-bleed`, `soothing-watercolor`, `painterly`,
 `textured`. Any other mixing brush uses the model's `mix` values.
+
+## Wet brush loads and color mixing
+
+In Ink, Load both colors gives each half of the tip its own paint pickup.
+The main color starts above the alternate color at zero degrees.
+`paint.split_load` gives transition width as a share of the tip, from
+0 to 1. The presence of this value enables both loads, including at 0.
+`paint.load_angle` turns that boundary relative to the tip by up to
+180 degrees in either direction. Without the first value, the brush
+keeps its single reservoir. A colored stamp keeping its own colors and
+a blender without fresh paint do not take a second load.
+
+Pigment mixing sets the `paint.mixing_space` extra to `ryb`. The wet
+brush uses a reversible red, yellow and blue color wheel for paint
+pickup and mixing. This approximates paint without modeling its spectrum.
+Brushes without that value still use RGB. Vector replay keeps the brush
+settings and the two drawing colors with the stroke.

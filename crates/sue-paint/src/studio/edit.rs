@@ -101,7 +101,10 @@ impl SuePaint {
             shown: Vec::new(),
             offset: info.style.offset,
             shown_settings: None,
+            silhouette: None,
             mesh: Vec::new(),
+            bare: None,
+            ghost: None,
             label: tr!("puppet-warp-2"),
         });
         cx.notify(tr!("puppet-warp-click-put-pins-drag"));
@@ -115,22 +118,38 @@ impl SuePaint {
     /// Ends puppet warp: keeps the bend as one undo step, or puts the
     /// layer back.
     pub(crate) fn finish_warp(&mut self, cx: &mut AppletContext<'_>, keep: bool) {
-        let Some(warp) = self.warp.take() else {
+        let Some(mut warp) = self.warp.take() else {
             return;
         };
         self.gesture = None;
-        let after = if keep {
-            warp.bend(&self.transform_prefs.puppet)
+        let settings = self.transform_prefs.puppet;
+        if keep {
+            warp.project(&settings);
+        }
+        if keep && self.finish_extended_warp(cx, &mut warp) {
+            return;
+        }
+        let after = if keep && warp.changed() {
+            warp.bend(&settings)
         } else {
-            warp.before.clone()
+            Vec::new()
+        };
+        let pixels = if after.is_empty() {
+            &warp.before
+        } else {
+            &after
         };
         if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, warp.layer)
             .and_then(RasterTile2D::bytes_mut)
-            .filter(|bytes| bytes.len() == after.len())
+            .filter(|bytes| bytes.len() == pixels.len())
         {
-            bytes.copy_from_slice(&after);
+            bytes.copy_from_slice(pixels);
         }
-        if keep
+        if let Some(doc) = self.doc_mut() {
+            doc.compositor
+                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+        }
+        if !after.is_empty()
             && let Some(patch) = doc::diff_patch(&warp.before, &after, warp.size[0], warp.size[1])
         {
             cx.record(ArenaEdit(sue_core::txn::RasterEdit::new(

@@ -59,6 +59,7 @@ sue-ios = { path = "ios" }
 # Pen pressure from tablet drivers that speak WinTab (their Windows Ink is
 # often off), through the driver's own wintab32.dll.
 [target.'cfg(target_os = "windows")'.dependencies]
+base64 = "0.23"
 wintab.workspace = true
 windows.workspace = true
 # A Windows Ink pen's packet history (each packet's own pressure), read

@@ -3,8 +3,8 @@
 //! takes the keyboard, shows its focus ring and names itself.
 
 use egui::{CornerRadius, Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
-use sue_wm::Theme;
 use sue_wm::ui::{self, Density, Radius, Space};
+use sue_wm::{Theme, WheelColor};
 
 use crate::color::{self, Hsv};
 use crate::colorsets::SliderMode;
@@ -13,12 +13,51 @@ use crate::dock::Palette;
 use crate::panels::{child, tearable};
 use crate::studio::SuePaint;
 
+use super::panel_id as selector_id;
+
 /// The label column of the color palettes' rows: room for a letter or
 /// a short word.
 const LABEL_WIDTH: f32 = 32.0;
 
 /// The widest the Color Wheel draws its wheel.
-const WHEEL_MOST: f32 = 220.0;
+const WHEEL_MOST: f32 = 512.0;
+
+/// Keep the shape switch reachable when a short panel needs to scroll.
+const WHEEL_LEAST: f32 = 96.0;
+
+/// A tall palette stacks its channel rows below the wheel. When the
+/// wheel would be less than four rows tall, try them beside it, leaving
+/// room for the channel letter, number and a patch of the gradient.
+fn wheel_slots(body: Rect, density: Density, gap: f32) -> (Rect, Rect) {
+    let rows = density.row() * 4.0 + density.gap() * 3.0;
+    let stacked = (body.height() - rows - gap)
+        .min(body.width())
+        .min(WHEEL_MOST);
+    let channels = LABEL_WIDTH + density.number_box() + density.row() + gap;
+    let beside = (body.width() - channels - gap)
+        .min(body.height().max(rows))
+        .min(WHEEL_MOST);
+    if stacked < density.row() * 4.0 && beside >= WHEEL_LEAST && beside > stacked {
+        let mid = body.top() + body.height().max(rows) / 2.0;
+        let wheel =
+            Rect::from_center_size(pos2(body.left() + beside / 2.0, mid), vec2(beside, beside));
+        let controls = Rect::from_min_max(
+            pos2(wheel.right() + gap, mid - rows / 2.0),
+            pos2(body.right(), mid + rows / 2.0),
+        );
+        return (wheel, controls);
+    }
+    let side = stacked.max(WHEEL_LEAST).min(body.width()).max(0.0);
+    let wheel = Rect::from_min_size(
+        pos2(body.center().x - side / 2.0, body.top()),
+        vec2(side, side),
+    );
+    let controls = Rect::from_min_size(
+        pos2(body.left(), wheel.bottom() + gap),
+        vec2(body.width(), rows),
+    );
+    (wheel, controls)
+}
 
 /// How many colors a color slider's track is painted with.
 const STOPS: usize = 13;
@@ -63,6 +102,23 @@ fn slider_row(
 }
 
 impl SuePaint {
+    pub(crate) fn drawing_wheel(&self, sub: bool) -> WheelColor {
+        let rgb = if sub { self.sub } else { self.main };
+        let mut wheel = self.color_ui.wheels[usize::from(sub)]
+            .unwrap_or_else(|| WheelColor::new(rgb, self.hue));
+        wheel.sync(rgb);
+        wheel
+    }
+
+    pub(crate) fn choose_wheel(&mut self, wheel: WheelColor) {
+        if self.drawing_color() != wheel.rgb() {
+            self.set_drawing_color(wheel.rgb());
+        }
+        self.color_ui.wheels[usize::from(self.sub_active)] = Some(wheel);
+        self.hue = wheel.hsv()[0];
+        self.transparent = false;
+    }
+
     pub(crate) fn color_panel(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
         // The wheel is this palette's own; the rest can be torn off.
         let tabs = [
@@ -113,7 +169,7 @@ impl SuePaint {
         }
         let response = ui.interact(
             area,
-            Id::unique(("sue-paint-color-grid", id)),
+            selector_id(ui, Id::unique(("sue-paint-color-grid", id))),
             Sense::click(),
         );
         ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
@@ -136,7 +192,7 @@ impl SuePaint {
 
     /// Clip Studio Paint's Intermediate Color palette: the colors between
     /// four corners; a click on a corner sets it to the drawing color.
-    pub(super) fn intermediate_colors(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
+    pub(crate) fn intermediate_colors(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
         let (corners, steps) = self.intermediate;
         let steps = steps.clamp(2, 24);
         let density = Density::of(ui);
@@ -200,7 +256,7 @@ impl SuePaint {
             sue_wm::swatch(ui, rect, [r, g, b, u8::MAX], theme);
             let response = ui.interact(
                 rect,
-                Id::unique(("sue-paint-intermediate-corner", index)),
+                selector_id(ui, Id::unique(("sue-paint-intermediate-corner", index))),
                 Sense::click(),
             );
             ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
@@ -238,7 +294,7 @@ impl SuePaint {
 
     /// Clip Studio Paint's Approximate Color palette: colors near the
     /// drawing color, changing one way across and another down.
-    pub(super) fn approximate_colors(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
+    pub(crate) fn approximate_colors(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
         let (across, down, reach) = self.approximate;
         let base = Hsv::from_rgb(color::unit(self.drawing_color()));
         let steps = 9_u32;
@@ -321,61 +377,157 @@ impl SuePaint {
         }
     }
 
-    /// The Color Wheel palette: the wheel centered, as large as the
-    /// palette allows up to [`WHEEL_MOST`], and the drawing color's
-    /// channels as rows under it.
-    fn color_wheel(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
-        let density = Density::of(ui);
-        let rows = density.row() * 3.0 + density.gap() * 2.0;
-        let gap = theme.space(Space::P8);
-        let side = body
-            .width()
-            .min(body.height() - rows - gap)
-            .min(WHEEL_MOST)
-            // Short of room the rows stay whole and the wheel gives way.
-            .max(density.row() * 2.0);
-        let area = sue_wm::ui::snap_rect(Rect::from_min_size(
-            pos2(body.center().x - side / 2.0, body.top()),
-            vec2(side, side),
-        ));
-        // Sue's own color wheel, the one every color control shares.
-        let [r, g, b] = self.drawing_color();
-        let mut rgba = [r, g, b, u8::MAX];
-        let mut wheel = ui.new_child(UiBuilder::new().max_rect(area));
-        let pick = sue_wm::color_wheel(&mut wheel, Id::unique("sue-paint-wheel"), &mut rgba, side);
-        if pick.changed {
-            let [h, s, _] = sue_wm::hsv_of([rgba[0], rgba[1], rgba[2]]);
-            if s > 0.0 {
-                self.hue = h;
-            }
-            self.set_drawing_color([rgba[0], rgba[1], rgba[2]]);
+    /// The Color Wheel palette and the drawing color's three channels.
+    pub(crate) fn color_wheel(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
+        if !body.is_positive() {
+            return;
         }
-        let mut inner = child(
-            ui,
-            Rect::from_min_max(pos2(body.left(), area.bottom() + gap), body.max),
-            "color-wheel-rows",
+        let density = Density::of(ui);
+        let (area, controls) = wheel_slots(body, density, theme.space(Space::P8));
+        // A panel resized by hand may not even fit the channels.
+        if controls.bottom() > body.bottom() + 0.5 {
+            let mut inner = child(ui, body, "color-wheel-scroll");
+            ui::ScrollView::vertical("color-wheel-contents")
+                .min_scrolled_height(0.0)
+                .on(theme.panel)
+                .show(&mut inner, theme, |ui| {
+                    let size = vec2(body.width(), controls.bottom() - body.top());
+                    let (content, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let shift = content.min - body.min;
+                    self.wheel_contents(
+                        ui,
+                        area.translate(shift),
+                        controls.translate(shift),
+                        true,
+                        theme,
+                    );
+                });
+        } else {
+            self.wheel_contents(ui, area, controls, false, theme);
+        }
+    }
+
+    fn wheel_contents(
+        &mut self,
+        ui: &mut Ui,
+        mut area: Rect,
+        mut controls: Rect,
+        scrolling: bool,
+        theme: &Theme,
+    ) {
+        let density = Density::of(ui);
+        let step = density.row() + density.gap();
+        // Keep a direct path to the full picker at the top of a tiny panel.
+        let top = if scrolling {
+            let mut y = controls.top();
+            if controls.top() >= area.bottom() {
+                y = area.top();
+                area = area.translate(egui::Vec2::Y * step);
+            }
+            controls.min.y += step;
+            y
+        } else {
+            controls.max.y -= step;
+            controls.bottom() + density.gap()
+        };
+        let entry = Rect::from_min_size(
+            pos2(controls.left(), top),
+            vec2(controls.width(), density.row()),
         );
-        inner.spacing_mut().item_spacing.y = density.gap();
+        let area = sue_wm::ui::snap_rect(area);
+        let mut color = self.drawing_wheel(self.sub_active);
+        let mut wheel = ui.new_child(UiBuilder::new().max_rect(area));
+        if color.show(
+            &mut wheel,
+            selector_id(ui, Id::unique("sue-paint-wheel")),
+            area.width(),
+        ) {
+            self.choose_wheel(color);
+        }
+        let mut inner = child(ui, controls, "color-wheel-rows");
+        inner.spacing_mut().item_spacing.y = Density::of(ui).gap();
         let mode = if self.color_ui.slider_mode == SliderMode::Hsv {
             SliderMode::Hsv
         } else {
             SliderMode::Rgb
         };
         self.channel_rows(&mut inner, mode, "wheel", theme);
+        let [r, g, b] = self.drawing_color();
+        let wide = entry.width() >= density.row() + density.gap() + 82.;
+        let chip = if wide {
+            Rect::from_min_size(entry.min, vec2(density.row(), density.row()))
+        } else {
+            entry
+        };
+        let response = ui.interact(
+            chip,
+            selector_id(ui, Id::unique("sue-paint-wheel-swatch")),
+            Sense::click(),
+        );
+        let label = tr!("edit-drawing-color");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        sue_wm::swatch(ui, chip, [r, g, b, 255], theme);
+        ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
+        if ui::tooltip(response, &ui::Tip::new(&label), theme).clicked() {
+            self.open_drawing_color_settings();
+        }
+        if wide {
+            let mut rect = entry;
+            rect.min.x = chip.right() + density.gap();
+            let mut editor = child(ui, entry, "color-wheel-code");
+            self.drawing_code(
+                &mut editor,
+                rect,
+                selector_id(ui, Id::unique("sue-paint-wheel-code")),
+                &tr!("drawing-color-code"),
+                theme,
+            );
+        }
+    }
+
+    fn drawing_code(&mut self, ui: &mut Ui, rect: Rect, id: Id, label: &str, theme: &Theme) {
+        let [r, g, b] = self.drawing_color();
+        if let Some([r, g, b, _]) =
+            sue_wm::color_code(ui, id, rect, [r, g, b, 255], false, label, theme)
+        {
+            self.choose_wheel(WheelColor::new([r, g, b], self.hue));
+        }
     }
 
     /// The Color Slider palette: a switch between hue, saturation and
     /// value; red, green and blue; and cyan, magenta, yellow and black,
     /// their sliders, and the hex code.
-    pub(super) fn color_sliders(&mut self, ui: &mut Ui, theme: &Theme) {
+    pub(crate) fn color_sliders(&mut self, ui: &mut Ui, theme: &Theme) {
+        let density = Density::of(ui);
+        let tallest = 6. * density.row() + 7. * density.gap() + 2. * theme.space(Space::P4);
+        if ui.available_height() >= tallest {
+            return self.slider_contents(ui, theme);
+        }
+        ui::ScrollView::vertical("sue-paint-color-slider-contents")
+            .min_scrolled_height(0.)
+            .on(theme.panel)
+            .show(ui, theme, |ui| self.slider_contents(ui, theme));
+    }
+
+    fn slider_contents(&mut self, ui: &mut Ui, theme: &Theme) {
         let modes: Vec<String> = SliderMode::ALL.iter().map(|mode| mode.label()).collect();
         let chosen = SliderMode::ALL
             .iter()
             .position(|mode| *mode == self.color_ui.slider_mode);
-        let picked = ui::segmented("sue-paint-color-slider-mode", &modes, chosen)
-            .full_width()
-            .show(ui, theme)
-            .picked;
+        let picked = if ui.available_width() < 140. {
+            let mut index = chosen.unwrap_or_default();
+            ui::dropdown("sue-paint-color-slider-mode", &mut index, &modes)
+                .label(&tr!("color-number-mode"))
+                .width(ui.available_width().max(0.))
+                .show(ui, theme)
+                .changed()
+                .then_some(index)
+        } else {
+            ui::segmented("sue-paint-color-slider-mode", &modes, chosen)
+                .full_width()
+                .show(ui, theme)
+                .picked
+        };
         if let Some(mode) = picked.and_then(|index| SliderMode::ALL.get(index)) {
             self.color_ui.slider_mode = *mode;
         }
@@ -387,16 +539,13 @@ impl SuePaint {
         let row = ui::property_grid()
             .label_width(LABEL_WIDTH)
             .row(ui, theme, &tr!("hex"));
-        let response = ui::text_field("sue-paint-color-hex", &mut self.hex)
-            .label(&tr!("hex"))
-            .show_at(ui, row.field(), theme);
-        let response = ui::tooltip(response, &ui::Tip::new(&tr!("hex")), theme);
-        if response.lost_focus() {
-            match color::parse_hex(&self.hex) {
-                Some(rgb) => self.set_drawing_color(rgb),
-                None => self.hex = color::hex(self.drawing_color()),
-            }
-        }
+        self.drawing_code(
+            ui,
+            row.field(),
+            selector_id(ui, Id::unique("sue-paint-color-hex")),
+            &tr!("hex"),
+            theme,
+        );
     }
 
     /// The drawing color's channels in `mode`, a slider row each, its
@@ -432,12 +581,9 @@ impl SuePaint {
                 }
             }
             SliderMode::Hsv => {
-                let hsv = Hsv::from_rgb(color::unit(rgb));
-                let mut values = [
-                    if hsv.s > 0.0 { hsv.h } else { self.hue },
-                    hsv.s * 100.0,
-                    hsv.v * 100.0,
-                ];
+                let mut wheel = self.drawing_wheel(self.sub_active);
+                let [h, s, v] = wheel.hsv();
+                let mut values = [h, s * 100., v * 100.];
                 let mut changed = false;
                 let names = [tr!("color-h"), tr!("color-s"), tr!("color-v")];
                 let now = [values[0], values[1] / 100.0, values[2] / 100.0];
@@ -470,15 +616,8 @@ impl SuePaint {
                     );
                 }
                 if changed {
-                    self.hue = values[0];
-                    next = Some(color::bytes(
-                        Hsv {
-                            h: values[0],
-                            s: values[1] / 100.0,
-                            v: values[2] / 100.0,
-                        }
-                        .to_rgb(),
-                    ));
+                    wheel.set_hsv([values[0], values[1] / 100., values[2] / 100.]);
+                    self.choose_wheel(wheel);
                 }
             }
             SliderMode::Cmyk => {
@@ -514,12 +653,73 @@ impl SuePaint {
             }
         }
         if let Some(rgb) = next {
-            let hue = self.hue;
-            self.set_drawing_color(rgb);
-            // A hue set on its slider stays while the color is gray.
-            if mode == SliderMode::Hsv {
-                self.hue = hue;
-            }
+            self.choose_wheel(WheelColor::new(rgb, self.hue));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_black_drawing_color_keeps_its_own_hue_and_leaves_transparency() {
+        let mut paint = SuePaint {
+            transparent: true,
+            ..Default::default()
+        };
+        let mut main = paint.drawing_wheel(false);
+        main.set_hsv([240., 0., 0.]);
+        paint.choose_wheel(main);
+        assert!(!paint.transparent);
+        paint.sub_active = true;
+        paint.choose_wheel(WheelColor::new([255, 0, 0], 0.));
+        paint.sub_active = false;
+        let mut restored = paint.drawing_wheel(false);
+        let [h, s, _] = restored.hsv();
+        restored.set_hsv([h, s, 1.]);
+        paint.choose_wheel(restored);
+        assert_eq!(paint.drawing_color(), [0, 0, 255]);
+        assert_eq!(paint.sub, [255, 0, 0]);
+        paint.set_drawing_color([0, 255, 0]);
+        assert_eq!(paint.drawing_wheel(false).hsv(), [120., 1., 1.]);
+    }
+
+    #[test]
+    fn small_panels_keep_a_scrollable_picker_and_a_large_float_uses_the_extra_space() {
+        for density in [Density::Compact, Density::Regular, Density::Touch] {
+            for width in [62., 96., 144., 260.] {
+                let body = Rect::from_min_size(pos2(40., 120.), vec2(width, 52.));
+                let (wheel, rows) = wheel_slots(body, density, 8.);
+                assert!(wheel.width() >= width.min(WHEEL_LEAST));
+                assert!(rows.height() >= density.row() * 4. + density.gap() * 3.);
+                assert!(!wheel.intersects(rows));
+                assert!(wheel.left() >= body.left() && rows.right() <= body.right());
+                assert!(rows.bottom() > body.bottom());
+            }
+            let body = Rect::from_min_size(pos2(0., 0.), vec2(420., 660.));
+            let (wheel, rows) = wheel_slots(body, density, 8.);
+            assert_eq!(wheel.width(), 420.);
+            assert!(body.contains_rect(rows));
+        }
+    }
+
+    #[test]
+    fn the_wheel_uses_the_space_beside_its_channels_in_a_short_palette() {
+        for (width, height) in [(269.0, 123.0), (248.0, 116.0), (306.0, 134.0)] {
+            let body = Rect::from_min_size(pos2(40.0, 500.0), vec2(width, height));
+            let (wheel, rows) = wheel_slots(body, Density::Compact, 8.0);
+            assert!(body.contains_rect(wheel) && body.contains_rect(rows));
+            assert!(wheel.right() + 8.0 <= rows.left());
+            assert_eq!(wheel.width(), wheel.height());
+            assert!(wheel.width() >= 110.0);
+            assert!(rows.width() >= 128.0);
+            assert!(rows.height() >= 80.0);
+        }
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(306.0, 240.0));
+        let (wheel, rows) = wheel_slots(tall, Density::Compact, 8.0);
+        assert_eq!(wheel.center().x, tall.center().x);
+        assert!(rows.top() >= wheel.bottom() + 8.0);
+        assert_eq!(rows.width(), tall.width());
     }
 }

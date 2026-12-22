@@ -270,6 +270,11 @@ pub fn encode_content(content: &ClipContent) -> Vec<u8> {
                 }
                 ClipCorrection::Threshold { level } => w.f32(*level),
                 ClipCorrection::GradientMap { stops: list } => stops(&mut w, list),
+                ClipCorrection::ChannelLevels { sets } => {
+                    for value in sets.iter().flatten() {
+                        w.f32(*value);
+                    }
+                }
             }
         }
         ClipContent::Text(value) => text(&mut w, value),
@@ -438,6 +443,13 @@ pub fn decode_content(kind: &str, bytes: &[u8]) -> Result<ClipContent> {
             8 => ClipCorrection::GradientMap {
                 stops: read_stops(r)?,
             },
+            9 => {
+                let mut sets = [[0.0; 5]; 4];
+                for value in sets.iter_mut().flatten() {
+                    *value = r.f32()?;
+                }
+                ClipCorrection::ChannelLevels { sets }
+            }
             other => return Err(r.error(format!("correction {other} is not known"))),
         }),
         "text" => ClipContent::Text(read_text(r)?),

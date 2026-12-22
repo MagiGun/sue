@@ -20,11 +20,16 @@ use crate::doc::Edit;
 pub mod gpu;
 #[cfg(test)]
 mod gpu_tests;
+mod ink;
+pub mod paint;
 mod quick;
+mod ruler;
+pub mod scene;
 mod surface;
+pub use ink::Ink3D;
 pub use quick::Quick;
 pub use surface::{
-    Relief, Surface, Texture, frame_of_points, light_of, render_surface, smooth_normals,
+    Finish, Relief, Surface, Texture, frame_of_points, light_of, render_surface, smooth_normals,
 };
 
 /// The class of a 3D layer.
@@ -476,7 +481,15 @@ pub fn is_3d(arena: &Arena, layer: EntityId) -> bool {
 /// The model a 3D layer shows.
 #[must_use]
 pub fn model_of(arena: &Arena, layer: EntityId) -> Option<EntityId> {
-    arena.relations().targets(layer, REF).into_iter().next()
+    arena
+        .relations()
+        .targets(layer, REF)
+        .into_iter()
+        .find(|&id| {
+            arena.get_by_id(id).is_ok_and(|model| {
+                crate::figure::is_figure(model) || model.ext::<Geometry>().is_some()
+            })
+        })
 }
 
 /// One of Sue Paint's shapes, by its number in [`SHAPES`].
@@ -868,7 +881,8 @@ pub fn render_framed(
     };
     let camera = |p: [f32; 3]| lens.see(p);
     let project = |c: [f32; 3]| lens.screen(c);
-    let shadow = view.shadows.then(|| ShadowMap::new(mesh, &lens, light));
+    let shadow = (view.shadows || view.floor).then(|| ShadowMap::new(mesh, &lens, light));
+    let self_shadow = shadow.as_ref().filter(|_| view.shadows);
     for triangle in mesh.indices().as_chunks::<3>().0 {
         let [(a_world, a), (b_world, b), (c_world, c)] =
             [0, 1, 2].map(|k| camera(positions[triangle[k] as usize]));
@@ -912,7 +926,7 @@ pub fn render_framed(
                             + wc / pc[2] * c_world[axis])
                             * depth
                     });
-                    let sunlit = shadow.as_ref().map_or(1.0, |shadow| shadow.lit(world));
+                    let sunlit = self_shadow.map_or(1.0, |shadow| shadow.lit(world));
                     buffers.fog[at] = fog_at(world[1]);
                     buffers.depth[at] = depth;
                     buffers.normal[at] = normal;
@@ -922,6 +936,11 @@ pub fn render_framed(
                 }
             }
         }
+    }
+    if view.floor
+        && let Some(shadow) = &shadow
+    {
+        buffers.floor = surface::floor_shadow(&lens, shadow, low, [w, h], &buffers);
     }
     buffers
 }
@@ -1072,6 +1091,7 @@ pub fn lines(buffers: &Buffers, width: f32, crease: f32) -> Vec<f32> {
     }
     let (ex0, ey0) = (rx0.saturating_sub(1), ry0.saturating_sub(1));
     let (ex1, ey1) = ((rx1 + 1).min(w), (ry1 + 1).min(h));
+    let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
     for y in ey0..ey1 {
         for x in ex0..ex1 {
             let at = y * w + x;
@@ -1098,19 +1118,28 @@ pub fn lines(buffers: &Buffers, width: f32, crease: f32) -> Vec<f32> {
                         next
                     };
                     edge[mark] = 1.0;
+                    if width > 1.0 {
+                        let (x, y) = if mark == at { (x, y) } else { (nx, ny) };
+                        left = left.min(x);
+                        top = top.min(y);
+                        right = right.max(x + 1);
+                        bottom = bottom.max(y + 1);
+                    }
                 }
             }
         }
     }
-    if width <= 1.0 {
+    if width <= 1.0 || left >= right || top >= bottom {
         return edge;
     }
+    // With a floor shadow the rendered area can be the whole page.
+    // Only the actual edges need a distance transform.
     let grow = width.ceil() as usize + 2;
     let rect = [
-        ex0.saturating_sub(grow),
-        ey0.saturating_sub(grow),
-        (ex1 + grow).min(w),
-        (ey1 + grow).min(h),
+        left.saturating_sub(grow),
+        top.saturating_sub(grow),
+        (right + grow).min(w),
+        (bottom + grow).min(h),
     ];
     let grown = crate::effects::Edge::build(
         |x, y| {
@@ -1123,13 +1152,13 @@ pub fn lines(buffers: &Buffers, width: f32, crease: f32) -> Vec<f32> {
         rect.map(|value| value as u32),
         (width - 1.0) / 2.0,
     );
-    let mut out = vec![0.0_f32; w * h];
+    // The transform now owns its samples. Reuse the original edge map.
     for y in rect[1]..rect[3] {
         for x in rect[0]..rect[2] {
-            out[y * w + x] = grown.at(x as u32, y as u32);
+            edge[y * w + x] = grown.at(x as u32, y as u32);
         }
     }
-    out
+    edge
 }
 
 /// The layer's pixels: the model shaded in gray, as lines, or both, on
@@ -1227,7 +1256,7 @@ pub fn buffers_of(
     size: [u32; 2],
 ) -> Option<Buffers> {
     let model = arena.get_by_id(model_of(arena, layer)?).ok()?;
-    render_model(model, view, size, &Placement::of(model))
+    paint::render_placed(arena, model, view, size, &Placement::of(model))
 }
 
 /// Model `model` placed as `place` says, as `view` sees it on a `size`
@@ -1251,7 +1280,7 @@ pub fn render_model(
 /// frame it.
 pub(crate) enum Shape {
     /// A smooth surface (a figure, a model from a file).
-    Surface(Surface, ([f32; 3], f32)),
+    Surface(Box<Surface>, ([f32; 3], f32)),
     /// Flat faces (a shape made in Sue).
     Flat(MeshBuffer3D, ([f32; 3], f32)),
 }
@@ -1267,30 +1296,30 @@ pub(crate) fn shape_of(model: &Entity, place: &Placement) -> Option<Shape> {
             ..crate::figure::Body::of(model)
         };
         return Some(Shape::Surface(
-            crate::figure::surface(&pose, &body),
+            Box::new(crate::figure::surface(&pose, &body)),
             body.frame(),
         ));
     }
-    let mesh = model.ext::<Geometry>()?.to_mesh();
-    let frame = frame_of(&mesh);
     // A model from a file is drawn smooth, its folds kept.
-    if model
+    let smooth = model
         .property(crate::model3d::SMOOTH)
         .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        // A model from a glTF: with its own colors and pictures and
-        // its morph targets.
-        if let Some((surface, frame)) = crate::model3d::surface_of(model, place) {
-            return Some(Shape::Surface(surface, frame));
-        }
+        .unwrap_or(false);
+    // A retained glTF supplies the complete surface. Do not also build
+    // and discard a second mesh from its geometry during every preview.
+    if smooth && let Some((surface, frame)) = crate::model3d::surface_of(model, place) {
+        return Some(Shape::Surface(Box::new(surface), frame));
+    }
+    let mesh = model.ext::<Geometry>()?.to_mesh();
+    let frame = frame_of(&mesh);
+    if smooth {
         let placed = if place.is_identity() {
             mesh
         } else {
             place.mesh(&mesh)
         };
         let surface = Surface::creased(placed.positions(), placed.indices(), 50.0);
-        return Some(Shape::Surface(surface, frame));
+        return Some(Shape::Surface(Box::new(surface), frame));
     }
     if place.is_identity() {
         return Some(Shape::Flat(mesh, frame));
@@ -1330,7 +1359,13 @@ pub fn set_placement(
     let model = arena.get_by_id(model_id).ok()?;
     let raster = crate::doc::raster(arena, layer)?;
     let view = View3D::of(arena.get_by_id(layer).ok()?);
-    let buffers = render_model(model, &view, [raster.width(), raster.height()], place)?;
+    let buffers = paint::render_placed(
+        arena,
+        model,
+        &view,
+        [raster.width(), raster.height()],
+        place,
+    )?;
     let drawn = draw(&buffers, &view)?;
     let mut edit = Edit::new(label);
     for set in place.edits(model_id) {
@@ -1353,7 +1388,8 @@ pub fn set_view_placed(
     let model_id = model_of(arena, layer)?;
     let model = arena.get_by_id(model_id).ok()?;
     let raster = crate::doc::raster(arena, layer)?;
-    let buffers = render_model(model, view, [raster.width(), raster.height()], place)?;
+    let buffers =
+        paint::render_placed(arena, model, view, [raster.width(), raster.height()], place)?;
     let drawn = draw(&buffers, view)?;
     let mut edit = Edit::new(label);
     for set in view.edits(layer) {
@@ -1533,6 +1569,66 @@ mod tests {
         for (kind, name) in SHAPES.iter().enumerate() {
             assert!(!shape(kind).to_mesh().indices().is_empty(), "{name}");
         }
+    }
+
+    #[test]
+    fn growing_just_the_outline_matches_a_full_canvas_distance_transform() {
+        let view = View3D {
+            distance: 10.0,
+            ..View3D::default()
+        };
+        let buffers = render_buffers(&shape(0).to_mesh(), &view, [132, 84]);
+        let thin = lines(&buffers, 1., 40.);
+        let area = crate::effects::Edge::build(
+            |x, y| {
+                if (0..132).contains(&x) && (0..84).contains(&y) {
+                    thin[y as usize * 132 + x as usize]
+                } else {
+                    0.
+                }
+            },
+            [0, 0, 132, 84],
+            1.25,
+        );
+        let actual = lines(&buffers, 3.5, 40.);
+        for y in 0..84 {
+            for x in 0..132 {
+                assert_eq!(actual[(y * 132 + x) as usize], area.at(x, y));
+            }
+        }
+    }
+
+    #[test]
+    fn a_cube_casts_a_floor_shadow_without_changing_the_light_on_its_faces() {
+        let model = Entity::empty("Cube", sue_model::class::MODEL).with_ext(shape(0));
+        let size = [136, 106];
+        let place = Placement::default();
+        let view = View3D {
+            style: 0,
+            light: -60.0,
+            ..View3D::default()
+        };
+        let flat = render_model(&model, &view, size, &place).unwrap();
+        assert!(flat.floor.is_empty());
+        let floor = View3D {
+            floor: true,
+            ..view
+        };
+        let shaded = render_model(&model, &floor, size, &place).unwrap();
+        assert_eq!(flat.light, shaded.light);
+        let page = draw(&shaded, &floor).unwrap();
+        let pixels = page.bytes().unwrap();
+        assert!(
+            shaded.floor.iter().enumerate().any(|(at, shade)| {
+                !shaded.covered(at) && *shade > 0.2 && pixels[at * 4 + 3] > 0
+            })
+        );
+        // The drag preview passes this same choice to the GPU shader.
+        let mesh = gpu::layer_mesh(model.id(), &model, &floor, size, &place).unwrap();
+        assert!(mesh.shadow.is_some());
+        assert_eq!(mesh.rect, [0, 0, size[0], size[1]]);
+        assert_eq!(mesh.params[5][3], 0.0, "self shadows stay off");
+        assert_eq!(mesh.params[7][3], 1.0, "floor shadows stay on");
     }
 
     #[test]

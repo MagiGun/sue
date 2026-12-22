@@ -22,8 +22,9 @@
 // 12  shadow map: toward the light, cell size
 // 13  shadow map: bias, side, lowest toward the light, span toward it
 // 14  relief: on (1), its cell size, cells across, cells up
+//     or image atlas (-1), row width, unused, unused
 // 15  shading in hollows: on (1), how far it reaches
-// 16.. relief axes: across then up, a vec4 each, a pair a part
+// 16.. relief axes, or atlas entries (offset, width, height, unused)
 
 struct Seen {
     @builtin(position) at: vec4<f32>,
@@ -31,6 +32,7 @@ struct Seen {
     @location(1) normal: vec4<f32>,
     @location(2) color: vec4<f32>,
     @location(3) detail: vec4<f32>,
+    @location(4) @interpolate(flat) maps: u32,
 }
 
 // `world` in the camera's axes: across, up, away.
@@ -135,6 +137,94 @@ fn relief_slope(u: f32, v: f32) -> vec2<f32> {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Packed RGB atlas from gpu/atlas.rs. A map is one based, 0 means white.
+// Wrap each of the four neighbors separately at the UV seam, just as
+// Texture::at does for the software render.
+fn atlas_rgb(info: vec4<f32>, pixel: vec2<i32>) -> vec3<f32> {
+    let size = vec2<i32>(info.yz);
+    let pos = (pixel + size) % size;
+    let offset = i32(info.x) + pos.y * size.x + pos.x;
+    let width = i32(params[14].y);
+    let at = vec2<i32>(offset % width, offset / width);
+    let rgb = u32(textureLoad(relief_map, at, 0).r);
+    return vec3<f32>(f32(rgb & 255u), f32((rgb >> 8u) & 255u), f32(rgb >> 16u)) / 255.0;
+}
+
+fn texture_rgb(id: u32, uv: vec2<f32>) -> vec3<f32> {
+    if id == 0u || id > 48u {
+        return vec3<f32>(1.0);
+    }
+    let info = params[15u + id];
+    let xy = fract(uv) * info.yz - vec2<f32>(0.5);
+    let start = vec2<i32>(floor(xy));
+    let t = fract(xy);
+    let a = atlas_rgb(info, start);
+    let b = atlas_rgb(info, start + vec2<i32>(1, 0));
+    let c = atlas_rgb(info, start + vec2<i32>(0, 1));
+    let d = atlas_rgb(info, start + vec2<i32>(1, 1));
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+fn fifth(x: f32) -> f32 {
+    let square = x * x;
+    return square * square * x;
+}
+
+// Same light response as three/surface/finish.rs. Return display color
+// and brightness separately for the guide, edge and fog passes.
+fn finish_shade(base: vec3<f32>, material: vec3<f32>, matte: f32, n: vec3<f32>, v: vec3<f32>, sun: f32) -> vec4<f32> {
+    let metalness = material.x;
+    let gloss = material.y;
+    let visibility = material.z;
+    let amount = min(metalness + gloss, 1.0);
+    if amount <= 0.0 && visibility >= 1.0 {
+        return vec4<f32>(base, clamp(matte, 0.0, 1.0));
+    }
+    let light = params[6].xyz;
+    let ambient = params[3].w;
+    let nv = clamp(dot(n, v), 0.0, 1.0);
+    let nl = clamp(dot(n, light), 0.0, 1.0);
+    let fill = ambient * (0.86 + 0.14 * sqrt(nv));
+    let lit = clamp(matte - fill * (1.0 - visibility), 0.0, 1.0);
+    if amount <= 0.0 {
+        return vec4<f32>(base, lit);
+    }
+
+    let h = (v + light) / max(length(v + light), 1e-8);
+    let nh = clamp(dot(n, h), 0.0, 1.0);
+    let rough = 1.0 - gloss;
+    let alpha = max(rough * rough, 0.06);
+    let a2 = alpha * alpha;
+    let denom = 1.0 + (a2 - 1.0) * nh * nh;
+    let distribution = a2 / (denom * denom);
+    let k = 0.125 * (rough + 1.0) * (rough + 1.0);
+    let peak = distribution * nl / (4.0 * (nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    let direct = amount * (1.0 - ambient) * params[4].w * sun * peak / (1.0 + 0.1 * peak);
+    let fresnel = fifth(1.0 - clamp(dot(v, h), 0.0, 1.0));
+    let edge = fifth(1.0 - nv) * gloss;
+
+    let reflected_y = 2.0 * nv * n.y - v.y;
+    let blur = 0.12 + 0.88 * rough;
+    let t = clamp(0.5 + 0.5 * reflected_y / blur, 0.0, 1.0);
+    let sky = t * t * (3.0 - 2.0 * t);
+    let environment = amount * visibility * ambient * (1.0 - 0.5 * rough);
+    let pigment = base * base;
+    let reflectance = mix(vec3<f32>(0.04), pigment, metalness);
+    let one = vec3<f32>(1.0);
+    let zero = vec3<f32>(0.0);
+    let specular = mix(reflectance, one, fresnel);
+    let indirect = mix(reflectance, one, edge);
+    let ground = vec3<f32>(0.34, 0.26, 0.2);
+    let blue = vec3<f32>(0.88, 1.0, 1.18);
+    let irradiance = mix(ground, blue, 0.5 + 0.5 * n.y);
+    let reflection = mix(ground, blue, sky);
+    let diffuse_light = max(vec3<f32>(lit) + fill * visibility * amount * (irradiance - one), zero);
+    let diffuse = pigment * (1.0 - metalness) * (1.0 - 0.04 * amount) * diffuse_light * diffuse_light;
+    let rgb = sqrt(clamp(diffuse + direct * specular + environment * indirect * reflection, zero, one));
+    let brightness = max(lit, max(rgb.r, max(rgb.g, rgb.b)));
+    return vec4<f32>(rgb / max(brightness, 1e-8), brightness);
+}
+
 @vertex
 fn mesh_vertex(
     @location(0) place: vec4<f32>,
@@ -142,7 +232,7 @@ fn mesh_vertex(
     @location(2) color: vec4<f32>,
     @location(3) detail: vec4<f32>,
 ) -> Seen {
-    return Seen(clip(camera(place.xyz)), place.xyz, normal, color, detail);
+    return Seen(clip(camera(place.xyz)), place.xyz, normal, color, detail, u32(place.w));
 }
 
 @fragment
@@ -193,11 +283,28 @@ fn mesh_fragment(seen: Seen) -> SurfaceOut {
     } else {
         lit = ambient + (1.0 - ambient) * intensity * max(dot(n, light), 0.0) * sun;
     }
+    var pigment = seen.color.rgb;
+    var finish = vec3<f32>(seen.detail.zw, 1.0);
+    if params[14].x < -0.5 {
+        let uv = seen.detail.xy;
+        pigment *= texture_rgb(seen.maps & 63u, uv);
+        let mr_id = (seen.maps >> 6u) & 63u;
+        let ao_id = (seen.maps >> 12u) & 63u;
+        let mr = texture_rgb(mr_id, uv);
+        var ao = mr.r;
+        if mr_id != ao_id {
+            ao = texture_rgb(ao_id, uv).r;
+        }
+        finish = vec3<f32>(finish.x * mr.b, 1.0 - (1.0 - finish.y) * mr.g, 1.0 - amount * (1.0 - ao));
+    } else if params[14].x < 0.5 {
+        finish.z = 1.0 - amount;
+    }
+    let shaded = finish_shade(pigment, clamp(finish, vec3<f32>(0.0), vec3<f32>(1.0)), lit, n, toward, sun);
     let depth = dot(seen.world - eye, params[5].xyz);
     return SurfaceOut(
-        vec4<f32>(n, clamp(lit, 0.0, 1.0)),
+        vec4<f32>(n, shaded.a),
         vec4<f32>(depth, 0.0, 0.0, 0.0),
-        vec4<f32>(seen.color.rgb, fog_at(seen.world.y)),
+        vec4<f32>(shaded.rgb, fog_at(seen.world.y)),
     );
 }
 

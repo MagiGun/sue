@@ -42,8 +42,7 @@ pub(super) fn unwear(tour: &mut Tour<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Scene 00. Sue START with nothing recent yet (Sue itself opened in the
-/// workspace: a first start never lands here).
+/// Scene 00. Sue START with nothing recent yet.
 pub(super) fn opening(tour: &mut Tour<'_>) -> Result<(), String> {
     to_the_hub(tour);
     tour.shoot("00-start-empty")
@@ -109,6 +108,27 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
         to_the_hub(tour);
         tour.shoot(&name("empty", size))?;
     }
+    for (form, size) in [
+        ("phone", [320, 568]),
+        ("phone", [390, 844]),
+        ("phone", [712, 320]),
+        ("tablet", [768, 1024]),
+        ("tablet", [1180, 820]),
+        ("desktop", [1024, 640]),
+    ] {
+        tour.set(
+            sue_wm::INTERFACE_KEY,
+            sue_rice::RiceValue::Text(form.to_owned()),
+        );
+        tour.camera.size = size;
+        to_the_hub(tour);
+        tour.shoot(&name(form, size))?;
+    }
+    tour.set(
+        sue_wm::INTERFACE_KEY,
+        sue_rice::RiceValue::Text("auto".into()),
+    );
+    tour.camera.size = [1366, 768];
     recents(tour)?;
     for size in SIZES {
         tour.camera.size = size;
@@ -129,6 +149,137 @@ pub(super) fn only(tour: &mut Tour<'_>) -> Result<(), String> {
     to_the_hub(tour);
     thumbnails(tour);
     tour.shoot(&name("recents-narrow", narrow))?;
+    for (form, size) in [
+        ("phone", [320, 568]),
+        ("phone", [390, 844]),
+        ("phone", [712, 320]),
+        ("tablet", [768, 1024]),
+        ("tablet", [1180, 820]),
+        ("desktop", [1024, 640]),
+    ] {
+        tour.set(
+            sue_wm::INTERFACE_KEY,
+            sue_rice::RiceValue::Text(form.to_owned()),
+        );
+        tour.camera.size = size;
+        to_the_hub(tour);
+        tour.shoot(&name(&format!("work-{form}"), size))?;
+    }
+    tour.set(
+        sue_wm::INTERFACE_KEY,
+        sue_rice::RiceValue::Text("desktop".into()),
+    );
+    tour.camera.size = [1366, 768];
+    to_the_hub(tour);
+    tour.settle();
+    let search = tour
+        .runtime
+        .shell
+        .start_search()
+        .ok_or("Missing project search")?;
+    tour.camera.click(search.center());
+    tour.camera
+        .input
+        .push(vec![egui::Event::Text("photo".into())]);
+    tour.shoot("start-search")?;
+    let (_, sample) = tour
+        .runtime
+        .shell
+        .start_templates()
+        .iter()
+        .find(|(key, _)| key == "sample.sailing")
+        .ok_or("Starter not available")?;
+    tour.camera.click(sample.center());
+    tour.settle();
+    if tour.runtime.shell.hub_open() {
+        return Err("Click did not open the starter".into());
+    }
+    tour.paint_command("view.fit");
+    tour.shoot("start-draw")?;
+    to_the_hub(tour);
+    tour.shoot("start-continue")?;
+    if let Some(dir) = std::env::var_os("SUE_START_FIXTURES").map(std::path::PathBuf::from) {
+        for name in [
+            "The bridge.sue",
+            "Nasturtiums.sue",
+            "Passage.sue",
+            "Still water.sue",
+        ] {
+            let path = dir.join(name);
+            if !path.is_file() {
+                return Err(format!("Missing sample {}", path.display()));
+            }
+            if name == "Passage.sue" || name == "Nasturtiums.sue" {
+                tour.request(ShellRequest::Labels(sue_wm::LabelEdit::Favorite {
+                    path: path.clone(),
+                    on: true,
+                }));
+                tour.request(ShellRequest::Labels(sue_wm::LabelEdit::ForFile {
+                    path: path.clone(),
+                    names: vec!["Studies".to_owned()],
+                }));
+            }
+            tour.request(ShellRequest::Remember { path, saved: true });
+        }
+        tour.camera.size = [1440, 900];
+        to_the_hub(tour);
+        thumbnails(tour);
+        tour.shoot("start-artwork")?;
+        let favorite = tour
+            .runtime
+            .shell
+            .start_library_control("favorites")
+            .ok_or("No star")?;
+        tour.camera.click(favorite.center());
+        tour.shoot_entering("start-favorites", 9)?;
+        tour.camera.click(favorite.center());
+        tour.settle();
+        for form in ["phone", "desktop"] {
+            tour.set(
+                sue_wm::INTERFACE_KEY,
+                sue_rice::RiceValue::Text(form.into()),
+            );
+            tour.camera.size = if form == "phone" {
+                [390, 844]
+            } else {
+                [1440, 900]
+            };
+            to_the_hub(tour);
+            thumbnails(tour);
+            if form == "desktop" {
+                let toggle = tour
+                    .runtime
+                    .shell
+                    .start_view_button()
+                    .ok_or("Missing list toggle")?;
+                tour.camera.click(toggle.center());
+            }
+            tour.shoot(&format!("start-{form}-list"))?;
+            if form == "phone" {
+                let labels = tour
+                    .runtime
+                    .shell
+                    .start_library_control("labels")
+                    .ok_or("No labels")?;
+                tour.camera.click(labels.center());
+                tour.shoot_entering("start-phone-tags", 9)?;
+                let tag=tour.runtime.shell.hub_rows().iter().find_map(|(id,rect)| {
+                    if matches!(id, sue_wm::HubRow::Labels(path) if path.ends_with("Passage.sue")) {Some(rect.center())}else{None}
+                }).ok_or("No label action")?;
+                tour.camera.click(tag);
+                tour.shoot_entering("start-phone-edit", 12)?;
+                let ok = tour
+                    .runtime
+                    .shell
+                    .start_library_control("save")
+                    .ok_or("No label confirmation")?;
+                tour.camera.click(ok.center());
+                tour.settle();
+                tour.camera.click(labels.center());
+                tour.settle();
+            }
+        }
+    }
     tour.camera.size = tour.desktop;
     Ok(())
 }

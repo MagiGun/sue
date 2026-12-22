@@ -319,14 +319,20 @@ fn sue_start_has_only_five_items_in_the_sue_menu_and_the_workspace_more() {
 }
 
 #[test]
-fn sue_opens_on_start_only_with_recent_projects_else_in_the_workspace() {
+fn sue_start_offers_draw_and_keeps_recent_projects_in_order() {
     let launchpad = layouts_pad();
-    let studio = AppletId::new("layouts").unwrap();
-    // Nothing recent: the workspace, so there is always a way in.
+    // The launcher is useful even with no recent projects.
     let mut rig = Rig::new(&launchpad);
     let mut shell = start_shell(&rig);
     rig.with(|io| shell.boot(io));
-    assert_eq!(shell.page(), Some(&studio));
+    assert!(shell.hub_open());
+    rig.frames(&mut shell);
+    assert!(
+        shell
+            .start_buttons()
+            .iter()
+            .any(|(what, _)| *what == StartButton::Draw)
+    );
 
     // Something recent: Sue START, which lists it.
     let mut rig = Rig::new(&launchpad);
@@ -347,6 +353,8 @@ fn sue_opens_on_start_only_with_recent_projects_else_in_the_workspace() {
         .filter_map(|(row, _)| match row {
             HubRow::Open(path) => Some(path.clone()),
             HubRow::Remove(_)
+            | HubRow::Star(_)
+            | HubRow::Labels(_)
             | HubRow::Recover(_)
             | HubRow::Discard(_)
             | HubRow::Reveal(_)

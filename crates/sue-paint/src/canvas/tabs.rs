@@ -271,6 +271,19 @@ impl SuePaint {
                 continue;
             }
             let rect = cell(place);
+            if (!self.chrome.drops.is_empty()
+                || sue_platform::fs::image_drop::request_id(ui.ctx()).is_some())
+                && let Some(size) = cx
+                    .world
+                    .arena
+                    .get_by_id(self.docs[index].picture)
+                    .ok()
+                    .and_then(picture::size)
+            {
+                let mut view = self.docs[index].view;
+                view.fit(rect, size);
+                self.drop_on_view(ui, index, rect, view, size);
+            }
             let on_gpu = self.gpu.shows(&self.docs[index]);
             let gpu_texture = if on_gpu {
                 self.gpu_texture(index, false, cx)

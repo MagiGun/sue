@@ -130,6 +130,16 @@ impl Shape for Ribbon<'_> {
     }
 
     fn coverage(&self, p: [f32; 2]) -> f32 {
+        self.sample_at(p, false).0
+    }
+}
+
+impl Ribbon<'_> {
+    pub(crate) fn sample_color(&self, p: [f32; 2]) -> (f32, Option<[f32; 3]>) {
+        self.sample_at(p, true)
+    }
+
+    fn sample_at(&self, p: [f32; 2], color: bool) -> (f32, Option<[f32; 3]>) {
         let mut best: Option<Nearest> = None;
         for (segment, w) in self.points.windows(2).enumerate() {
             let (a, b) = (w[0].disc.at, w[1].disc.at);
@@ -152,10 +162,10 @@ impl Shape for Ribbon<'_> {
             }
         }
         let Some(near) = best else {
-            return 0.0;
+            return (0.0, None);
         };
         if !self.paint.contains(&near.segment) {
-            return 0.0;
+            return (0.0, None);
         }
         let last = self.points.len() - 2;
         // Square ends, antialiased like a hard rim: how far past the
@@ -170,7 +180,7 @@ impl Shape for Ribbon<'_> {
         }
         let end = (0.5 - past).clamp(0.0, 1.0);
         if end <= 0.0 {
-            return 0.0;
+            return (0.0, None);
         }
         let (from, to) = (self.points[near.segment], self.points[near.segment + 1]);
         let t = near.t.clamp(0.0, 1.0);
@@ -185,7 +195,7 @@ impl Shape for Ribbon<'_> {
             near.distance
         };
         if radius <= 0.0 || distance > radius + self.fringe(radius) {
-            return 0.0;
+            return (0.0, None);
         }
         let strength = from.disc.strength + (to.disc.strength - from.disc.strength) * t;
         let along = from.arc + (to.arc - from.arc) * t;
@@ -201,7 +211,12 @@ impl Shape for Ribbon<'_> {
         let tx = along / self.tile * width;
         let ty = (across / (2.0 * radius) + 0.5) * height;
         let footprint = (width / self.tile).max(height / (2.0 * radius));
-        self.image.sample(tx, ty, footprint, true) * strength * end
+        let (alpha, rgb) = if color {
+            self.image.sample_color(tx, ty, footprint, true)
+        } else {
+            (self.image.sample(tx, ty, footprint, true), None)
+        };
+        (alpha * strength * end, rgb)
     }
 }
 

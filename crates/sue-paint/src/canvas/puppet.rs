@@ -13,7 +13,7 @@
 //! Cancel and OK. Each part of the drawing bends only by the pins on it
 //! (`sue_picture::warp::puppet`).
 
-use egui::{Align2, Id, Key, Pos2, Rect, Ui, Vec2, pos2};
+use egui::{Id, Key, Rect, Ui, Vec2, pos2};
 use sue_core::RasterTile2D;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Elevation, Radius, Space, TextRole, Tip};
@@ -87,55 +87,107 @@ impl PinDrag {
 }
 
 impl WarpSession {
-    /// The layer's pixels bent by the pins as `settings` say.
-    #[must_use]
+    pub(crate) fn changed(&self) -> bool {
+        self.pins
+            .iter()
+            .any(|pin| pin.from != pin.to || pin.angle != 0.)
+    }
+
+    /// Limit the density of the interactive mesh for a large photo. A
+    /// smaller image keeps its fine mesh. Even a 6000 x 4000 photo fits
+    /// in 32K squares and only the final render touches each output pixel.
+    fn step(size: [u32; 2], requested: u32) -> u32 {
+        let [w, h] = size;
+        let mut step = requested.max(2);
+        while u64::from(w.div_ceil(step)) * u64::from(h.div_ceil(step)) > 32768 {
+            step = step.saturating_add((step / 4).max(1));
+        }
+        step
+    }
+
+    /// A pin drag moves mesh vertices, not the original silhouette.
+    pub(crate) fn project(&mut self, settings: &PuppetSettings) {
+        if self.shown_settings == Some(*settings) && self.pins == self.shown {
+            return;
+        }
+        if self.silhouette.is_none()
+            || self.shown_settings.is_none_or(|last| {
+                last.spacing != settings.spacing || last.expansion != settings.expansion
+            })
+        {
+            self.silhouette = Some(crate::warp::PuppetMesh::build(
+                &self.before,
+                self.size[0],
+                self.size[1],
+                Self::step(self.size, settings.spacing),
+                settings.expansion,
+            ));
+        }
+        if let Some(mesh) = &self.silhouette {
+            self.mesh = mesh.bent(&self.pins, settings);
+        }
+        self.shown.clone_from(&self.pins);
+        self.shown_settings = Some(*settings);
+    }
+
+    fn outside(&self) -> bool {
+        let [w, h] = self.size.map(|v| v as f32);
+        self.mesh.iter().any(|(_, to)| {
+            to.iter()
+                .any(|[x, y]| *x < 0. || *y < 0. || *x > w || *y > h)
+        })
+    }
+
     pub(crate) fn bend(&self, settings: &PuppetSettings) -> Vec<u8> {
-        crate::warp::puppet(
-            &self.before,
-            self.size[0],
-            self.size[1],
-            &self.pins,
-            settings,
-        )
+        let mut pixels = if settings.keep_original {
+            self.before.clone()
+        } else {
+            vec![0; self.before.len()]
+        };
+        crate::warp::draw_bend(
+            (&mut pixels, self.size),
+            (&self.before, self.size),
+            &self.mesh,
+            settings.interpolation,
+            settings.keep_original,
+        );
+        pixels
     }
 }
 
 impl SuePaint {
-    /// Shows the layer bent by the pins and settings as they are now, and
-    /// the mesh as they bend it.
+    /// Paint an inexpensive textured mesh while moving the pins. For an
+    /// off-edge bend this remains until Apply can grow the original layer.
     pub(crate) fn puppet_preview(&mut self, cx: &mut AppletContext<'_>) {
         let settings = self.transform_prefs.puppet;
         let Some(warp) = self.warp.as_mut() else {
             return;
         };
-        if warp.pins == warp.shown && warp.shown_settings == Some(settings) {
+        let unchanged = warp.pins == warp.shown && warp.shown_settings == Some(settings);
+        if unchanged && warp.bare.is_none() {
             return;
         }
-        let pixels = warp.bend(&settings);
+        warp.project(&settings);
+        let moved = warp.changed();
+        let floating =
+            moved && (matches!(self.gesture, Some(Gesture::Pin { .. })) || warp.outside());
+        let base = floating.then_some(settings.keep_original);
+        if base.is_some() && base == warp.bare {
+            return;
+        }
+        let pixels = (!floating && moved).then(|| warp.bend(&settings));
         if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, warp.layer)
             .and_then(RasterTile2D::bytes_mut)
-            .filter(|bytes| bytes.len() == pixels.len())
+            .filter(|bytes| bytes.len() == warp.before.len())
         {
-            bytes.copy_from_slice(&pixels);
+            if base == Some(false) {
+                bytes.fill(0);
+            } else {
+                bytes.copy_from_slice(pixels.as_deref().unwrap_or(&warp.before));
+            }
         }
-        warp.mesh = if settings.show_mesh {
-            crate::warp::PuppetMesh::build(
-                &warp.before,
-                warp.size[0],
-                warp.size[1],
-                settings.spacing,
-                settings.expansion,
-            )
-            .bent(&warp.pins, &settings)
-            .into_iter()
-            .map(|(_, to)| to)
-            .collect()
-        } else {
-            Vec::new()
-        };
-        warp.shown = warp.pins.clone();
-        warp.shown_settings = Some(settings);
-        if let Some(doc) = self.docs.get_mut(self.active) {
+        warp.bare = base;
+        if let Some(doc) = self.doc_mut() {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
         }
@@ -152,7 +204,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let Some(warp) = self.warp.as_ref() else {
+        let Some(warp) = self.warp.as_mut() else {
             return;
         };
         let Some(view) = self.docs.get(self.active).map(|doc| doc.view) else {
@@ -162,20 +214,45 @@ impl SuePaint {
         let screen =
             |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0] + offset[0], p[1] + offset[1]));
         let painter = ui.painter().with_clip_rect(viewport);
-        // The mesh over the layer's drawing, bent as the pins bend it.
+        if warp.bare.is_some() {
+            let surface = crate::transform_ui::Ghost::pinned(
+                &mut warp.ghost,
+                ui.ctx(),
+                (&warp.before, warp.size),
+                self.transform_prefs.puppet.interpolation == Interpolation::Nearest,
+                &screen,
+                &warp.mesh,
+            );
+            painter.add(egui::Shape::mesh(surface));
+        }
+        // At low zoom draw a coarser guide so it doesn't obscure the
+        // image. The smooth preview continues to use every triangle.
         if self.transform_prefs.puppet.show_mesh {
-            // Each square of the mesh is two triangles; its outline is
-            // drawn, not the diagonal between them.
-            for pair in warp.mesh.chunks(2) {
-                let points: Vec<Pos2> = match pair {
-                    [[a, b, c], [_, _, d]] => [a, b, c, d].map(|corner| screen(*corner)).to_vec(),
-                    _ => pair[0].iter().map(|corner| screen(*corner)).collect(),
-                };
-                super::marks::mesh(&painter, points, theme);
+            let step = warp.silhouette.as_ref().map_or(8., |s| s.spacing as f32);
+            let gap = screen([0., 0.]).distance(screen([step, 0.]));
+            let every = (12. / gap.max(0.1)).ceil().clamp(1., 256.) as u32;
+            for pair in warp.mesh.as_chunks::<2>().0 {
+                let (from, [a, b, c]) = pair[0];
+                let [_, _, d] = pair[1].1;
+                let [a, b, c, d] = [a, b, c, d].map(screen);
+                if !Rect::from_points(&[a, b, c, d]).intersects(viewport) {
+                    continue;
+                }
+                if every == 1 {
+                    super::marks::mesh(&painter, vec![a, b, c, d], theme);
+                } else {
+                    let line = egui::Stroke::new(theme.border_width.max(1.), theme.border);
+                    if ((from[0][0] / step) as u32).is_multiple_of(every) {
+                        painter.line_segment([a, d], line);
+                    }
+                    if ((from[0][1] / step) as u32).is_multiple_of(every) {
+                        painter.line_segment([a, b], line);
+                    }
+                }
             }
         }
         let drag = match &self.gesture {
-            Some(Gesture::Pin { drag }) => Some(drag.clone()),
+            Some(Gesture::Pin { drag, .. }) => Some(drag.clone()),
             _ => None,
         };
         for (index, pin) in warp.pins.iter().enumerate() {
@@ -204,6 +281,7 @@ impl SuePaint {
                 super::marks::dashed(&painter, corners[edge], corners[(edge + 1) % 4], theme);
             }
         }
+        let modal = self.touch_popup() || self.sheet.is_some();
         let action = self.puppet_bar(ui, viewport, theme);
         let (enter, escape, delete) = ui.input(|input| {
             (
@@ -212,7 +290,7 @@ impl SuePaint {
                 input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
             )
         });
-        let typing = ui.ctx().text_edit_focused();
+        let typing = modal || ui.ctx().text_edit_focused();
         let action = if enter && !typing {
             Some(BarAction::Ok)
         } else if escape && !typing {
@@ -244,7 +322,12 @@ impl SuePaint {
     /// Puppet warp's bar over the canvas.
     #[expect(clippy::too_many_lines, reason = "one control after another")]
     fn puppet_bar(&mut self, ui: &mut Ui, viewport: Rect, theme: &Theme) -> Option<BarAction> {
+        use crate::transform_ui::compact;
         let pins = self.warp.as_ref().map_or(0, |warp| warp.pins.len());
+        let picked = self
+            .warp
+            .as_ref()
+            .is_some_and(|w| w.pins.iter().any(|p| p.picked));
         let settings = &mut self.transform_prefs.puppet;
         let mut action = None;
         let gap = theme.space(Space::P4);
@@ -254,15 +337,54 @@ impl SuePaint {
             .corner_radius(theme.corner(Radius::Lg))
             .shadow(theme.elevation(Elevation::Raised))
             .inner_margin(egui::Margin::same(gap.round() as i8));
-        let shown = egui::Area::new(Id::unique("sue-paint-warp-bar"))
-            .fade_in(false)
-            .order(egui::Order::Foreground)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(viewport.center_top() + Vec2::Y * gap)
-            .constrain_to(viewport)
-            .show(ui.ctx(), |ui| {
-                frame.show(ui, |ui| {
-                    ui.set_max_width(viewport.width() - theme.space(Space::P32));
+        let touch = sue_wm::widgets::is_touch(ui.ctx());
+        let small = touch || compact::needed(ui, viewport);
+        let band =
+            if touch {
+                let band = self
+                    .touch
+                    .actions
+                    .as_mut()
+                    .filter(|b| b.is(crate::launchers::touch::Kind::Pins))?;
+                action = compact::docked(ui, theme, band, compact::Editing::Pins(pins, picked))
+                    .map(|op| match op {
+                        compact::Action::Reset => BarAction::Reset,
+                        compact::Action::Apply => BarAction::Ok,
+                        compact::Action::Cancel => BarAction::Cancel,
+                        compact::Action::Delete => BarAction::DeletePicked,
+                    });
+                if !band.details {
+                    return action;
+                }
+                Some(band)
+            } else {
+                None
+            };
+        let sheet_action = compact::host(
+            ui,
+            viewport,
+            theme,
+            Id::unique("sue-paint-warp-bar"),
+            frame,
+            band,
+            |ui| {
+                if !touch {
+                    ui.set_max_width((viewport.width() - theme.space(Space::P32)).max(90.));
+                }
+                if small && !touch {
+                    let (pressed, expanded) =
+                        compact::row(ui, viewport, theme, compact::Editing::Pins(pins, picked));
+                    action = pressed.map(|op| match op {
+                        compact::Action::Reset => BarAction::Reset,
+                        compact::Action::Apply => BarAction::Ok,
+                        compact::Action::Cancel => BarAction::Cancel,
+                        compact::Action::Delete => BarAction::DeletePicked,
+                    });
+                    if !expanded {
+                        return;
+                    }
+                }
+                let mut fields = |ui: &mut Ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(gap);
                         ui.label(
@@ -270,18 +392,27 @@ impl SuePaint {
                                 .font(theme.text_font(TextRole::Body))
                                 .color(theme.text),
                         );
+                        if small {
+                            ui.add_space(gap);
+                        }
                         let count = match pins {
                             0 => tr!("click-to-put-pins"),
                             1 => tr!("n-1-pin"),
                             count => tr!("pins", count = count),
                         };
                         let help = tr!("puppet-pins-help");
-                        let said = ui.label(
-                            egui::RichText::new(count)
-                                .font(theme.text_font(TextRole::Caption))
-                                .color(theme.text_muted()),
+                        let said = ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(count)
+                                    .font(theme.text_font(TextRole::Caption))
+                                    .color(theme.text_muted()),
+                            )
+                            .extend(),
                         );
                         sue_wm::ui::tooltip(said, &Tip::new(&help), theme);
+                        if small {
+                            ui.end_row();
+                        }
                         let switches: [(&str, String, String, &mut bool); 5] = [
                             (
                                 "original",
@@ -315,6 +446,7 @@ impl SuePaint {
                             ),
                         ];
                         for (salt, name, help, on) in switches {
+                            compact::reserve(ui, theme, &name, 56.);
                             let flip = sue_wm::ui::switch(("sue-paint-puppet", salt), &name, *on)
                                 .show(ui, theme);
                             if flip.clicked() {
@@ -325,6 +457,10 @@ impl SuePaint {
                         let expansion = tr!("puppet-expansion");
                         let mut reach = f64::from(settings.expansion);
                         let pixels = tr!("puppet-pixels");
+                        if small {
+                            ui.end_row();
+                        }
+                        compact::reserve(ui, theme, &expansion, 88.);
                         crate::transform_ui::caption(ui, &expansion, theme);
                         let field =
                             sue_wm::ui::number_field("sue-paint-puppet-expansion", &mut reach)
@@ -344,6 +480,7 @@ impl SuePaint {
                         let interpolation = tr!("puppet-interpolation");
                         let ways = [tr!("interpolation-smooth"), tr!("interpolation-hard")];
                         let mut way = usize::from(settings.interpolation == Interpolation::Nearest);
+                        compact::reserve(ui, theme, &interpolation, 144.);
                         crate::transform_ui::caption(ui, &interpolation, theme);
                         let picked =
                             sue_wm::ui::dropdown("sue-paint-puppet-interpolation", &mut way, &ways)
@@ -357,6 +494,9 @@ impl SuePaint {
                             };
                         }
                         sue_wm::ui::tooltip(picked, &Tip::new(&interpolation), theme);
+                        if small {
+                            return;
+                        }
                         let reset = tr!("reset");
                         let pressed = sue_wm::ui::button("sue-paint-puppet-reset", &reset)
                             .icon(Icon::Reset)
@@ -385,10 +525,19 @@ impl SuePaint {
                         }
                         sue_wm::ui::tooltip(pressed, &Tip::new(&ok).shortcut("Enter"), theme);
                     });
-                });
-            });
-        crate::launchers::note(ui.ctx(), shown.response.rect);
-        action
+                };
+                if small && !touch {
+                    compact::details(ui, viewport, theme, fields);
+                } else {
+                    fields(ui);
+                }
+            },
+        );
+        match sheet_action {
+            Some(compact::Action::Apply) => Some(BarAction::Ok),
+            Some(compact::Action::Cancel) => Some(BarAction::Cancel),
+            _ => action,
+        }
     }
 }
 
@@ -404,6 +553,15 @@ enum BarAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_photo_pin_mesh_has_a_bounded_interactive_cost() {
+        for size in [[6000, 4000], [48000, 72], [16384, 16384]] {
+            let step = WarpSession::step(size, 8);
+            assert!(size[0].div_ceil(step) * size[1].div_ceil(step) <= 32768);
+        }
+        assert_eq!(WarpSession::step([620, 380], 8), 8);
+    }
 
     #[test]
     fn a_pin_drag_moves_turns_or_picks() {

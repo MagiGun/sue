@@ -9,7 +9,7 @@ use crate::{AppletId, FilePick, PaletteEntry, ShellRequest, Theme};
 /// What a palette entry does.
 #[derive(Clone, Debug, PartialEq)]
 enum PaletteAction {
-    Request(ShellRequest),
+    Request(Box<ShellRequest>),
     Undo(bool),
     Applet(AppletId, String),
 }
@@ -28,7 +28,7 @@ impl Shell {
     fn palette_entries(&self, io: &ShellIo<'_>) -> Vec<(PaletteEntry, PaletteAction)> {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));
         let keymap = &self.config.keymap;
-        let request = PaletteAction::Request;
+        let request = |req| PaletteAction::Request(Box::new(req));
         let command = |name: &str| request(ShellRequest::Command(name.to_owned()));
         let mut entries = vec![(
             entry(&tr!("go-to-the-hub"), String::new()),
@@ -66,6 +66,12 @@ impl Shell {
                 command("file.save_as"),
             ),
         ]);
+        if io.work.dir().is_some() {
+            entries.push((
+                entry(&tr!("recovery-points"), String::new()),
+                request(ShellRequest::RecoveryPoints),
+            ));
+        }
         entries.push((
             entry(&tr!("about-sue"), String::new()),
             request(ShellRequest::About),
@@ -134,7 +140,7 @@ impl Shell {
         {
             match action {
                 PaletteAction::Request(request) => {
-                    if let Some(request) = self.handle(request, io, now) {
+                    if let Some(request) = self.handle(*request, io, now) {
                         io.requests.push(request);
                     }
                 }

@@ -145,12 +145,14 @@ fn varint(bytes: &[u8], at: usize) -> Option<(u64, usize)> {
 
 impl Reader<'_> {
     fn page(&self, number: u32) -> Result<&[u8], String> {
-        let start = (number as usize)
-            .checked_sub(1)
-            .ok_or("page 0 does not exist")?
-            * self.page_size;
+        let end = (number as usize)
+            .checked_mul(self.page_size)
+            .ok_or("page number is too large")?;
+        let start = end
+            .checked_sub(self.page_size)
+            .ok_or("page 0 does not exist")?;
         self.bytes
-            .get(start..start + self.page_size)
+            .get(start..end)
             .ok_or_else(|| format!("page {number} is past the end of the database"))
     }
 
@@ -251,9 +253,18 @@ impl Reader<'_> {
     }
 
     /// Every (rowid, record) of the table b-tree at `root`.
-    fn table_rows(&self, root: u32) -> Result<Vec<(i64, Vec<u8>)>, String> {
+    fn table_rows(&self, root: u32, max_rows: usize) -> Result<Vec<(i64, Vec<u8>)>, String> {
         let mut rows = Vec::new();
+        // Even with overflow pages, disjoint payloads fit in the database.
+        // Do not copy repeated pointers to the same large payload indefinitely.
+        let mut remaining = self.bytes.len();
         self.table_cells(root, &mut |rowid, cell, page| {
+            if rows.len() >= max_rows {
+                return Err("too many rows in an SQLite table".to_owned());
+            }
+            remaining = remaining
+                .checked_sub(cell.size)
+                .ok_or("table payload exceeds database size")?;
             rows.push((rowid, self.payload(page, cell.at, cell.size, false)?));
             Ok(())
         })?;
@@ -389,11 +400,14 @@ impl Reader<'_> {
     }
 
     /// The values of a record.
-    fn record(&self, bytes: &[u8]) -> Result<Vec<Value>, String> {
+    fn record(&self, bytes: &[u8], max_columns: usize) -> Result<Vec<Value>, String> {
         let (header_size, mut at) = varint(bytes, 0).ok_or("a record is short")?;
         let header_size = usize::try_from(header_size).map_err(|_| "a record is broken")?;
         let mut types = Vec::new();
         while at < header_size {
+            if types.len() >= max_columns {
+                return Err("too many columns in an SQLite record".to_owned());
+            }
             let (kind, len) = varint(bytes, at).ok_or("a record header is short")?;
             types.push(kind);
             at += len;
@@ -552,6 +566,8 @@ impl LazyTable {
 pub struct Database<'a> {
     reader: Reader<'a>,
     schema: Vec<SchemaEntry>,
+    max_rows: usize,
+    max_columns: usize,
 }
 
 impl<'a> Database<'a> {
@@ -560,6 +576,16 @@ impl<'a> Database<'a> {
     /// # Errors
     /// When `bytes` is not an SQLite database or its schema is broken.
     pub fn open(bytes: &'a [u8]) -> Result<Self, String> {
+        Self::open_bounded(bytes, usize::MAX, usize::MAX)
+    }
+
+    /// Bound the schema and each eager `table` read before expanding records
+    /// into values. For small indexes, even a null-filled row can be too wide.
+    pub(crate) fn open_bounded(
+        bytes: &'a [u8],
+        max_rows: usize,
+        max_columns: usize,
+    ) -> Result<Self, String> {
         if bytes.len() < 100 || &bytes[..16] != b"SQLite format 3\0" {
             return Err("not an SQLite database".to_owned());
         }
@@ -585,8 +611,8 @@ impl<'a> Database<'a> {
             utf16,
         };
         let mut schema = Vec::new();
-        for (_, record) in reader.table_rows(1)? {
-            let row = reader.record(&record)?;
+        for (_, record) in reader.table_rows(1, max_rows)? {
+            let row = reader.record(&record, max_columns)?;
             let text = |index: usize| {
                 row.get(index)
                     .and_then(Value::text)
@@ -601,7 +627,12 @@ impl<'a> Database<'a> {
                 sql: text(4),
             });
         }
-        Ok(Self { reader, schema })
+        Ok(Self {
+            reader,
+            schema,
+            max_rows,
+            max_columns,
+        })
     }
 
     /// The size of a page in bytes.
@@ -656,9 +687,12 @@ impl<'a> Database<'a> {
 
     fn table_at(&self, entry: &SchemaEntry, root: u32) -> Result<Table, String> {
         let (columns, key) = columns_of(&entry.sql);
+        if columns.len() > self.max_columns {
+            return Err("too many columns in an SQLite table".to_owned());
+        }
         let mut rows = Vec::new();
-        for (rowid, record) in self.reader.table_rows(root)? {
-            let mut values = self.reader.record(&record)?;
+        for (rowid, record) in self.reader.table_rows(root, self.max_rows)? {
+            let mut values = self.reader.record(&record, self.max_columns)?;
             values.resize(columns.len().max(values.len()), Value::Null);
             if let Some(key) = key
                 && values.get(key) == Some(&Value::Null)
@@ -1203,6 +1237,41 @@ mod tests {
     }
 
     #[test]
+    fn bounded_eager_reads_check_schema_rows_and_columns() {
+        let mut t = table("Pages", 3, 0);
+        let bytes = write(std::slice::from_ref(&t));
+        // The schema includes sqlite_sequence.
+        assert!(Database::open_bounded(&bytes, 1, 5).is_err());
+        let db = Database::open_bounded(&bytes, 2, 5).unwrap();
+        assert!(db.table("Pages").is_err());
+        let db = Database::open_bounded(&bytes, 3, 5).unwrap();
+        assert_eq!(db.table("Pages").unwrap().unwrap().rows.len(), 3);
+        assert!(db.reader.page(u32::MAX).is_err());
+
+        t.rows[0].1.push(Value::Null);
+        let wide_record = write(std::slice::from_ref(&t));
+        let db = Database::open_bounded(&wide_record, 3, 5).unwrap();
+        assert!(db.table("Pages").is_err());
+        t.rows.clear();
+        t.sql = "CREATE TABLE Pages(a,b,c,d,e,f)".to_owned();
+        let wide_table = write(&[t]);
+        let db = Database::open_bounded(&wide_table, 3, 5).unwrap();
+        assert!(db.table("Pages").is_err());
+    }
+
+    #[test]
+    fn eager_read_rejects_repeated_payloads_larger_than_the_file() {
+        let mut bytes = write(&[table("Big", 1, 30_000)]);
+        let root = Database::open(&bytes).unwrap().root("Big").unwrap().1;
+        let at = (root as usize - 1) * PAGE;
+        // Point a second cell at the same record and its overflow pages.
+        bytes[at + 3..at + 5].copy_from_slice(&2_u16.to_be_bytes());
+        bytes.copy_within(at + 8..at + 10, at + 10);
+        let db = Database::open(&bytes).unwrap();
+        assert!(db.table("Big").unwrap_err().contains("payload"));
+    }
+
+    #[test]
     fn a_schema_too_long_for_page_one_but_short_of_a_page_reads_back() {
         // The statements grow a column at a time, 28 bytes each, so some
         // fill more than page 1 holds after the file header and less
@@ -1257,7 +1326,12 @@ mod tests {
             usable: PAGE,
             utf16: None,
         };
-        assert_eq!(reader.record(&encode_record(&values)).unwrap(), values);
+        assert_eq!(
+            reader
+                .record(&encode_record(&values), values.len())
+                .unwrap(),
+            values
+        );
         for value in [0_u64, 127, 128, 16_383, 16_384, 1 << 40, u64::MAX] {
             let mut out = Vec::new();
             put_varint(&mut out, value);

@@ -163,7 +163,7 @@ pub fn unix_seconds(time: &str) -> Option<u64> {
 ///   different one made after this copy is newer than it;
 /// - a release published before this copy was built is not (a build of a
 ///   version on its way to release is not sent back to the last one);
-/// - when either date is unknown the numbers decide, as they used to.
+/// - when either date is unknown the package numbers decide, as they used to.
 ///
 /// 0.0.81 reaches everyone both ways. Copies already out use the old
 /// rule, and 0.0.81 is above 0.0.8 and above 0.0.75 as a semantic version
@@ -180,7 +180,20 @@ pub fn is_update(release: &Release, current: &str, built: Option<u64>) -> bool {
     }
     match (release.published, built) {
         (Some(published), Some(built)) => published > built,
-        _ => is_newer(&release.tag, current),
+        _ => {
+            // Use the installer ordering only when dates are missing.
+            // Keep is_newer a plain semantic version comparison.
+            let order = |text: &str| {
+                let plain = bare(text);
+                let mut pair =
+                    include_str!("../../../packaging/package-version.txt").split_whitespace();
+                match (pair.next(), pair.next()) {
+                    (Some(public), Some(package)) if plain == public => package.to_owned(),
+                    _ => plain,
+                }
+            };
+            is_newer(&order(&release.tag), &order(current))
+        }
     }
 }
 
@@ -1189,6 +1202,24 @@ mod tests {
         // Nothing unreadable is newer.
         assert!(!is_newer("nightly", "0.0.4"));
         assert!(!is_newer("v0.0.5", "dev"));
+    }
+
+    #[test]
+    fn absent_dates_use_install_order_only_for_the_reserved_label() {
+        let mut release = v004();
+        release.tag = "v0.0.9".into();
+        release.published = None;
+        assert!(is_update(&release, "0.0.83", None));
+        assert!(!is_update(&release, "0.0.9+dev.7", Some(2)));
+        assert!(!is_update(&release, "0.0.91", None));
+        release.published = Some(1);
+        assert!(!is_update(&release, "0.0.83", Some(2)));
+        assert!(is_update(&release, "0.0.83", None));
+        release.tag = "0.0.83".into();
+        assert!(!is_update(&release, "0.0.9", None));
+        release.tag = "v0.0.91".into();
+        assert!(is_update(&release, "0.0.9", None));
+        assert!(!is_update(&release, "nightly", None));
     }
 
     #[test]

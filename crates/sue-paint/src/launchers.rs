@@ -11,6 +11,9 @@
 //! kept in `selection_launcher.txt` in Sue Paint's data folder, a file a
 //! person can share (`docs/paint-launcher-format.md`).
 
+pub(crate) mod touch;
+mod touch_settings;
+
 use egui::{Id, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Elevation, Radius, RowAction, Space, Tip};
@@ -476,18 +479,29 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        if !self.launcher || self.gesture.is_some() || self.transform.is_some() {
+        if !self.launcher
+            || self.gesture.is_some()
+            || self.transform.is_some()
+            || (sue_wm::widgets::is_touch(ui.ctx())
+                && !self
+                    .touch
+                    .actions
+                    .is_some_and(|b| b.is(touch::Kind::Selection)))
+        {
             self.launcher_set.settings = false;
             return;
         }
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
-        let Some([x0, y0, x1, y1]) = doc
-            .selection
-            .as_ref()
-            .and_then(crate::select::Selection::bounds)
-        else {
+        let Some([x0, y0, x1, y1]) = (if sue_wm::widgets::is_touch(ui.ctx()) {
+            // The docked strip never needs the selection's outline.
+            Some([0; 4])
+        } else {
+            doc.selection
+                .as_ref()
+                .and_then(crate::select::Selection::bounds)
+        }) else {
             self.launcher_set.settings = false;
             return;
         };
@@ -495,6 +509,11 @@ impl SuePaint {
         let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
             .map(|[x, y]| view.to_screen(viewport, size, pos2(x as f32, y as f32)));
         let items = self.launcher_items(cx);
+        let items = if sue_wm::widgets::is_touch(ui.ctx()) {
+            touch::selection_items(items)
+        } else {
+            items
+        };
         let facts = Facts::of(cx);
         let mut slots: Vec<Slot> = items
             .iter()
@@ -514,7 +533,14 @@ impl SuePaint {
             )
             .lit(self.launcher_set.settings),
         ));
-        let (clicked, rect) = bar(ui, viewport, &corners, &slots, theme);
+        let (clicked, rect) = self.action_bar(
+            touch::Kind::Selection,
+            ui,
+            viewport,
+            &corners,
+            &slots,
+            theme,
+        );
         match clicked.as_deref() {
             Some("launcher.settings") => self.launcher_set.settings = !self.launcher_set.settings,
             Some(command) => {
@@ -525,7 +551,11 @@ impl SuePaint {
             None => {}
         }
         if self.launcher_set.settings {
-            self.launcher_settings(ui, rect, cx, theme);
+            if sue_wm::widgets::is_touch(ui.ctx()) {
+                touch_settings::show(self, ui, cx, theme);
+            } else {
+                self.launcher_settings(ui, rect, cx, theme);
+            }
         }
     }
 
@@ -799,7 +829,11 @@ impl SuePaint {
                 .filter_map(|command| self.launcher_button(command, &facts, cx))
                 .map(Slot::Button),
         );
-        match bar(ui, viewport, &shown, &slots, theme).0.as_deref() {
+        match self
+            .action_bar(touch::Kind::Light, ui, viewport, &shown, &slots, theme)
+            .0
+            .as_deref()
+        {
             Some("launcher.light.flip") => {
                 let Some(size) = self
                     .picture()
@@ -941,7 +975,9 @@ impl SuePaint {
             Button::own("text.center", Icon::TextCenter, tr!("center-text")).lit(lettering.center),
         ]
         .map(Slot::Button);
-        let (Some(clicked), _) = bar(ui, viewport, &corners, &slots, theme) else {
+        let (Some(clicked), _) =
+            self.action_bar(touch::Kind::Text, ui, viewport, &corners, &slots, theme)
+        else {
             return;
         };
         let mut next = lettering.clone();
@@ -977,9 +1013,14 @@ impl SuePaint {
         {
             return;
         }
-        let Some(info) = self.layer_info(&cx.world.arena) else {
+        let Some([x0, y0, x1, y1]) = self.object_area(cx) else {
             return;
         };
+        self.object_actions(ui, viewport, size, cx, theme, [x0, y0, x1, y1]);
+    }
+
+    fn object_area(&mut self, cx: &AppletContext<'_>) -> Option<[f32; 4]> {
+        let info = self.layer_info(&cx.world.arena)?;
         if cx
             .world
             .arena
@@ -989,7 +1030,7 @@ impl SuePaint {
             .is_some()
         {
             // Text has its own launcher.
-            return;
+            return None;
         }
         // Where its drawing is, worked out again only when it changes.
         if self
@@ -1026,9 +1067,18 @@ impl SuePaint {
                 }),
             ));
         }
-        let Some((_, _, Some([x0, y0, x1, y1]))) = self.object_bounds else {
-            return;
-        };
+        self.object_bounds?.2
+    }
+
+    fn object_actions(
+        &mut self,
+        ui: &mut Ui,
+        viewport: Rect,
+        size: [u32; 2],
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+        [x0, y0, x1, y1]: [f32; 4],
+    ) {
         let Some(view) = self.docs.get(self.active).map(|doc| doc.view) else {
             return;
         };
@@ -1046,7 +1096,9 @@ impl SuePaint {
         .filter_map(|command| self.launcher_button(command, &facts, cx))
         .map(Slot::Button)
         .collect();
-        if let (Some(command), _) = bar(ui, viewport, &corners, &slots, theme) {
+        if let (Some(command), _) =
+            self.action_bar(touch::Kind::Object, ui, viewport, &corners, &slots, theme)
+        {
             self.run(&command, cx);
         }
     }

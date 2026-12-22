@@ -7,4 +7,4 @@
 pub(crate) mod page;
 pub(crate) mod store;
 
-pub use page::{failed, random_seed};
+pub use page::{drop_position, failed, random_seed};

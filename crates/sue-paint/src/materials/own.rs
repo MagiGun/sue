@@ -286,6 +286,23 @@ pub(crate) static OWN: &[Own] = &[
     ("Door", OBJECT, Art::Model(door)),
     ("Street lamp", OBJECT, Art::Model(street_lamp)),
     ("Crate", OBJECT, Art::Model(crate_box)),
+    // Add pose materials at the end to keep the older entries in place.
+    ("Questioning shrug", POSE, Art::Pose(Kind::Body, 20)),
+    ("Stop signal", POSE, Art::Pose(Kind::Body, 21)),
+    ("Reading a book", POSE, Art::Pose(Kind::Body, 22)),
+    ("Shading the eyes", POSE, Art::Pose(Kind::Body, 23)),
+    ("Boxing guard", POSE, Art::Pose(Kind::Body, 24)),
+    ("Drawing a bow", POSE, Art::Pose(Kind::Body, 25)),
+    ("Cupped palm", POSE, Art::Pose(Kind::Hand, 16)),
+    ("Beckoning finger", POSE, Art::Pose(Kind::Hand, 17)),
+    ("Pinky promise", POSE, Art::Pose(Kind::Hand, 18)),
+    ("Hook grip", POSE, Art::Pose(Kind::Hand, 19)),
+    ("Page grip", POSE, Art::Pose(Kind::Hand, 20)),
+    ("Side glance", POSE, Art::Pose(Kind::Head, 7)),
+    ("Calling out", POSE, Art::Pose(Kind::Head, 8)),
+    ("Defiant stare", POSE, Art::Pose(Kind::Head, 9)),
+    ("Startled", POSE, Art::Pose(Kind::Head, 10)),
+    ("Listening closely", POSE, Art::Pose(Kind::Head, 11)),
 ];
 
 // Ink a pixel.

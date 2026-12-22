@@ -171,6 +171,44 @@ fn a_double_click_on_the_main_color_opens_color_settings() {
     assert!(paint.rect_of("Color Settings").is_none());
 }
 
+#[test]
+fn the_wheel_accepts_direct_rgb_and_opens_settings_without_a_double_click() {
+    let mut paint = PaintDriver::new("paint-wheel-color-code");
+    paint.settle(4);
+    let code = control(&mut paint, "Drawing color code");
+    click(&mut paint, code.center(), PointerButton::Primary);
+    type_over(&mut paint, "rgb(12 34 56)");
+    paint.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    paint.settle(3);
+    assert_eq!(drawing_hex(&mut paint), "#0c2238");
+
+    let code = control(&mut paint, "Drawing color code");
+    click(&mut paint, code.center(), PointerButton::Primary);
+    type_over(&mut paint, "#fed");
+    paint.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    paint.settle(3);
+    assert_eq!(drawing_hex(&mut paint), "#0c2238");
+
+    let chip = control(&mut paint, "Edit drawing color");
+    click(&mut paint, chip.center(), PointerButton::Primary);
+    assert!(paint.rect_of("Color Settings").is_some());
+    let field = control(&mut paint, "Hex");
+    click(&mut paint, field.center(), PointerButton::Primary);
+    type_over(&mut paint, "#gg0011");
+    paint.click_text("OK");
+    paint.settle(3);
+    assert!(
+        paint.rect_of("Color Settings").is_some(),
+        "a malformed code stays editable"
+    );
+    let field = control(&mut paint, "Hex");
+    click(&mut paint, field.center(), PointerButton::Primary);
+    type_over(&mut paint, "#3af");
+    paint.click_text("OK");
+    paint.settle(3);
+    assert_eq!(drawing_hex(&mut paint), "#33aaff");
+}
+
 /// Gaps WS-23 and FG-33 (the Color Slider half): the Color Slider palette
 /// switches between HSV, RGB and CMYK.
 #[test]
@@ -578,4 +616,244 @@ fn deleting_a_color_set_asks_first() {
     assert!(paint.rect_of("Edit Color Sets").is_some(), "back again");
     paint.click_text("Close");
     assert_eq!(names(&paint), ["Grays", "Skin Tones"]);
+}
+
+fn project_color_driver(tag: &str) -> PaintDriver {
+    let (runtime, root) = runtime(tag);
+    last_canvas(&root, 64, 64);
+    PaintDriver::with(runtime, root)
+}
+
+fn color_page(driver: &PaintDriver) -> sue_core::EntityId {
+    driver
+        .runtime
+        .applets
+        .get(&AppletId::new(sue_paint::ID).unwrap())
+        .unwrap()
+        .focus()
+        .unwrap()
+}
+
+fn color_dirty(driver: &PaintDriver) -> Vec<String> {
+    driver
+        .runtime
+        .applets
+        .get(&AppletId::new(sue_paint::ID).unwrap())
+        .unwrap()
+        .unsaved(&driver.runtime.engine.world.arena)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect()
+}
+
+fn color_edit(driver: &mut PaintDriver, value: &str, accept: bool) {
+    driver.command("color.project.edit");
+    driver.settle(4);
+    let hex = control(driver, "Hex");
+    click(driver, hex.center(), PointerButton::Primary);
+    type_over(driver, value);
+    driver.click_text(if accept { "OK" } else { "Cancel" });
+}
+
+#[test]
+fn project_colors_copy_personal_swatches_and_ask_at_quit_even_without_canvas_edits() {
+    use sue_paint::doc::swatches;
+    let mut driver = project_color_driver("paint-project-colors-copy");
+    let cell = widget(&driver, swatch(0, 0));
+    click(&mut driver, cell.center(), PointerButton::Primary);
+    let personal = sets_file(&driver);
+    let cursor = driver.runtime.engine.history.cursor();
+    driver.command("color.project.copy");
+    driver.settle(4);
+    let ids = swatches::list(&driver.runtime.engine.world.arena);
+    assert_eq!(ids.len(), 1);
+    driver.command("color.project.rename");
+    driver.settle(4);
+    let name = control(&mut driver, "Name");
+    click(&mut driver, name.center(), PointerButton::Primary);
+    type_over(&mut driver, "Ink wash");
+    driver.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    driver.settle(4);
+    assert_eq!(
+        driver
+            .runtime
+            .engine
+            .world
+            .arena
+            .get_by_id(ids[0])
+            .unwrap()
+            .name(),
+        "Ink wash"
+    );
+    driver.command("color.project.copy_set");
+    driver.settle(2);
+    assert!(swatches::list(&driver.runtime.engine.world.arena).len() > 2);
+    driver.command("color.project.undo");
+    driver.settle(2);
+    assert_eq!(swatches::list(&driver.runtime.engine.world.arena), ids);
+    assert_eq!(sets_file(&driver), personal);
+    assert_eq!(driver.runtime.engine.history.cursor(), cursor);
+    assert_eq!(color_dirty(&driver), ["sue.paint.project_colors"]);
+    driver.runtime.shell.begin_quit();
+    driver.settle(5);
+    assert!(driver.runtime.shell.quitting());
+    assert!(
+        driver
+            .texts
+            .iter()
+            .any(|(text, _)| text.contains("Project Colors"))
+    );
+    driver.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+    driver.settle(4);
+    assert!(!driver.runtime.shell.quitting() && !driver.runtime.wants_exit());
+    assert_eq!(color_dirty(&driver), ["sue.paint.project_colors"]);
+    driver.runtime.shell.begin_quit();
+    driver.settle(5);
+    driver.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    driver.settle(3);
+    let pick = driver
+        .runtime
+        .pending_pick()
+        .expect("Save asks for a project");
+    assert_eq!(pick.purpose, "save-project");
+    assert_eq!(pick.project_document, None);
+    let path = driver.root.join("named.sue");
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&path, &mut NoTextures, driver.now)
+    );
+    assert!(color_dirty(&driver).is_empty());
+    assert!(path.exists());
+}
+
+#[test]
+fn project_colors_capture_the_save_cursor_and_survive_a_clean_profile() {
+    use sue_paint::doc::swatches;
+    let mut driver = project_color_driver("paint-project-colors-save");
+    driver.command("color.project.add");
+    driver.settle(3);
+    let original = swatches::list(&driver.runtime.engine.world.arena);
+    assert_eq!(original.len(), 1);
+    let path = driver.root.join("palette.sue");
+    driver.runtime.fail_save_after = Some(10);
+    assert!(driver.runtime.save_project_to(&path).is_err());
+    assert_eq!(color_dirty(&driver), ["sue.paint.project_colors"]);
+    driver.runtime.fail_save_after = None;
+    let (go, gate) = std::sync::mpsc::channel();
+    driver.runtime.save_gate = Some(gate);
+    driver.runtime.start_save(&path);
+    driver.command("color.project.add");
+    go.send(()).unwrap();
+    driver.runtime.wait_jobs();
+    assert_eq!(swatches::list(&driver.runtime.engine.world.arena).len(), 2);
+    assert_eq!(color_dirty(&driver), ["sue.paint.project_colors"]);
+    driver.command("color.project.undo");
+    assert!(color_dirty(&driver).is_empty());
+    driver.command("color.project.redo");
+    let copy = driver.root.join("cancel.sue");
+    let (go, gate) = std::sync::mpsc::channel();
+    driver.runtime.save_gate = Some(gate);
+    driver.runtime.start_save(&copy);
+    let transfer = driver.runtime.saving.as_ref().unwrap().0.transfer;
+    driver.runtime.transfers.cancel(transfer);
+    let _ = go.send(());
+    driver.runtime.wait_jobs();
+    assert!(!copy.exists());
+    assert_eq!(color_dirty(&driver), ["sue.paint.project_colors"]);
+    let mut clean = project_color_driver("paint-project-colors-reopen");
+    let personal = sets_file(&clean);
+    clean
+        .runtime
+        .open_project(&path, &std::fs::read(&path).unwrap())
+        .unwrap();
+    clean.settle(6);
+    clean.command("color.project.show");
+    clean.settle(3);
+    clean.command("color.project.undo");
+    assert_eq!(swatches::list(&clean.runtime.engine.world.arena), original);
+    assert!(color_dirty(&clean).is_empty());
+    assert_eq!(sets_file(&clean), personal);
+}
+
+#[test]
+fn project_colors_edit_both_canvases_use_a_separate_undo_and_export_the_visible_fill() {
+    use sue_io::clip::ClipContent;
+    use sue_paint::doc::swatches;
+    let mut driver = project_color_driver("paint-project-colors-tabs");
+    let first = color_page(&driver);
+    driver.command("color.project.add");
+    driver.command("color.project.new_fill");
+    driver.settle(6);
+    let id = swatches::list(&driver.runtime.engine.world.arena)[0];
+    let before = swatches::color(&driver.runtime.engine.world.arena, id).unwrap();
+    driver.step(vec![key(egui::Key::N, Modifiers::COMMAND)]);
+    driver.step(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    driver.settle(12);
+    let second = color_page(&driver);
+    assert_ne!(first, second);
+    driver.command("color.project.new_fill");
+    driver.settle(6);
+    assert_eq!(swatches::uses(&driver.runtime.engine.world.arena, id), 2);
+    let path = driver.root.join("shared.sue");
+    driver.runtime.save_project_to(&path).unwrap();
+    let cursor = driver.runtime.engine.history.cursor();
+    color_edit(&mut driver, "#336699", false);
+    assert_eq!(
+        swatches::color(&driver.runtime.engine.world.arena, id),
+        Some(before)
+    );
+    assert!(color_dirty(&driver).is_empty());
+    color_edit(&mut driver, "#336699", true);
+    driver.settle(4);
+    assert_eq!(driver.runtime.engine.history.cursor(), cursor);
+    let edited = sue_core::Color::srgb8(0x33, 0x66, 0x99);
+    let arena = &driver.runtime.engine.world.arena;
+    assert_eq!(swatches::color(arena, id), Some(edited));
+    let pixel = |driver: &PaintDriver, picture| {
+        sue_paint::composite::render(
+            &driver.runtime.engine.world.arena,
+            picture,
+            [0, 0, 1, 1],
+            Default::default(),
+        )
+    };
+    for page in [first, second] {
+        assert_eq!(pixel(&driver, page), [0x33, 0x66, 0x99, 255]);
+        let (clip, report) = sue_paint::clip_io::document(arena, page).unwrap();
+        assert!(report.lines.iter().any(|line| line.approximated));
+        assert!(
+            clip.all_layers()
+                .iter()
+                .any(|layer| matches!(&layer.content,
+            Some(ClipContent::Fill(fill)) if fill.color == [0x33, 0x66, 0x99, 255]))
+        );
+    }
+    driver.command("window.next_tab");
+    driver.settle(6);
+    assert_eq!(color_page(&driver), first);
+    driver.command("color.project.undo");
+    driver.settle(4);
+    assert_eq!(
+        swatches::color(&driver.runtime.engine.world.arena, id),
+        Some(before)
+    );
+    driver.command("color.project.redo");
+    driver.settle(4);
+    driver.command("color.project.unlink");
+    driver.settle(4);
+    assert_eq!(swatches::uses(&driver.runtime.engine.world.arena, id), 1);
+    driver.command("color.project.remove");
+    driver.settle(4);
+    assert_eq!(
+        swatches::color(&driver.runtime.engine.world.arena, id),
+        Some(edited)
+    );
+    driver.command("color.project.undo");
+    driver.settle(4);
+    assert_eq!(pixel(&driver, first), [0x33, 0x66, 0x99, 255]);
+    assert_ne!(pixel(&driver, second), pixel(&driver, first));
+    driver.command("color.project.link");
+    driver.settle(4);
+    assert_eq!(pixel(&driver, second), pixel(&driver, first));
 }

@@ -3,10 +3,10 @@
 //! the same formats written from them (WebP losslessly). PNG, JPEG and
 //! JPEG XL keep their own codecs in [`crate::raster`] and [`crate::jxl`].
 
-use std::io::Cursor;
+use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use image::{DynamicImage, ImageFormat, RgbaImage};
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::{PixelFormat, RasterTile2D, Rate};
 
 /// A picture format of this module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -127,6 +127,13 @@ impl PictureFormat {
 /// # Errors
 /// If the bytes are not such a picture, or it is damaged.
 pub fn decode_picture(bytes: &[u8], hint: Option<PictureFormat>) -> Result<RasterTile2D, String> {
+    Ok(crate::DecodedRaster::decode_picture(bytes, hint)?.tile)
+}
+
+pub(crate) fn read_image(
+    bytes: &[u8],
+    hint: Option<PictureFormat>,
+) -> Result<(ImageFormat, DynamicImage), String> {
     let format = match image::guess_format(bytes) {
         Ok(format) => format,
         Err(error) => hint
@@ -146,12 +153,9 @@ pub fn decode_picture(bytes: &[u8], hint: Option<PictureFormat>) -> Result<Raste
     if !known.contains(&format) {
         return Err(format!("{format:?} pictures are read elsewhere"));
     }
-    let picture = image::load_from_memory_with_format(bytes, format)
-        .map_err(|error| error.to_string())?
-        .into_rgba8();
-    let (width, height) = picture.dimensions();
-    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, picture.into_raw())
-        .map_err(|error| error.to_string())
+    let picture =
+        image::load_from_memory_with_format(bytes, format).map_err(|error| error.to_string())?;
+    Ok((format, picture))
 }
 
 /// Every picture format Sue saves, for a "save as type" list: what people
@@ -255,6 +259,84 @@ pub fn encode_picture(tile: &RasterTile2D, format: PictureFormat) -> Result<Vec<
     Ok(out.into_inner())
 }
 
+/// The animated picture encoders supported by [`write_animation`].
+#[derive(Clone, Copy, Debug)]
+pub enum AnimationFormat {
+    /// Indexed color, with optional dithering and an optional loop count.
+    Gif { loops: Option<u16>, dither: bool },
+    /// Lossless animated PNG.
+    Apng,
+    /// Lossless animated WebP.
+    WebP,
+}
+
+/// Write a sequence of same-size RGBA8 pictures. Each call to `render`
+/// follows the encoding and release of the preceding tile. WebP patches
+/// its RIFF size in place. Returns the number of bytes written.
+///
+/// # Errors
+/// A missing or invalid frame, renderer cancellation, encoder failure,
+/// output error or format size limit. Discard the partial output on error.
+pub fn write_animation(
+    mut out: impl Write + Seek,
+    format: AnimationFormat,
+    rate: Rate,
+    count: usize,
+    mut render: impl FnMut(usize) -> Result<RasterTile2D, String>,
+) -> Result<u64, String> {
+    if count == 0 {
+        return Err("an animation needs frames".to_owned());
+    }
+    let start = out.stream_position().map_err(io_error)?;
+    let mut size = None;
+    let frames = (0..count).map(|index| {
+        let tile = render(index)?;
+        let dimensions = (tile.width(), tile.height());
+        if *size.get_or_insert(dimensions) != dimensions || tile.format() != PixelFormat::Rgba8 {
+            return Err("every frame must be the same size of RGBA pixels".to_owned());
+        }
+        if tile.width() == 0 || tile.height() == 0 {
+            return Err(crate::MovieError::BadSize.to_string());
+        }
+        Ok(tile)
+    });
+    match format {
+        AnimationFormat::Apng => write_apng(&mut out, frames, rate)?,
+        AnimationFormat::WebP => write_webp(&mut out, frames, rate, start)?,
+        AnimationFormat::Gif { loops, dither } => write_gif(&mut out, frames, rate, loops, dither)?,
+    }
+    out.flush().map_err(io_error)?;
+    Ok(out.stream_position().map_err(io_error)? - start)
+}
+
+fn io_error(error: std::io::Error) -> String {
+    error.to_string()
+}
+
+/// GIF counts hundredths, WebP milliseconds. Round the two absolute
+/// boundaries separately to keep the total within half a clock tick.
+fn delay_ticks(index: usize, rate: Rate, ticks: u32) -> u32 {
+    let scale = u128::from(rate.denominator()) * u128::from(ticks);
+    let divisor = u128::from(rate.numerator());
+    let boundary = |i: usize| (i as u128 * scale + divisor / 2) / divisor;
+    u32::try_from(boundary(index + 1) - boundary(index))
+        .unwrap_or(u32::MAX)
+        .max(1)
+}
+
+fn animated_bytes(
+    frames: &[RasterTile2D],
+    delay_ms: u32,
+    format: AnimationFormat,
+) -> Result<Vec<u8>, String> {
+    let mut out = Cursor::new(Vec::new());
+    let rate = Rate::new(1000, delay_ms.max(1));
+    write_animation(&mut out, format, rate, frames.len(), |index| {
+        Ok(frames[index].clone())
+    })?;
+    Ok(out.into_inner())
+}
+
 /// An animated PNG (APNG, Clip Studio Paint's animated sticker) of
 /// `frames` (same-size RGBA8 tiles), `delay_ms` apart, looping forever.
 /// Each frame is a whole PNG image; viewers that know no APNG show the
@@ -263,17 +345,33 @@ pub fn encode_picture(tile: &RasterTile2D, format: PictureFormat) -> Result<Vec<
 /// # Errors
 /// If there are no frames, they differ in size, or a frame does not encode.
 pub fn encode_apng(frames: &[RasterTile2D], delay_ms: u32) -> Result<Vec<u8>, String> {
+    animated_bytes(frames, delay_ms, AnimationFormat::Apng)
+}
+
+fn write_apng(
+    writer: &mut impl Write,
+    frames: impl ExactSizeIterator<Item = Result<RasterTile2D, String>>,
+    rate: Rate,
+) -> Result<(), String> {
     use image::ImageEncoder;
     use image::codecs::png::PngEncoder;
-    let first = frames.first().ok_or("an animation needs frames")?;
-    let (width, height) = (first.width(), first.height());
+    let count = u32::try_from(frames.len()).map_err(|_| crate::MovieError::BadSize.to_string())?;
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut sequence = 0_u32;
-    let delay = u16::try_from(delay_ms.max(1)).unwrap_or(u16::MAX);
-    for (index, tile) in frames.iter().enumerate() {
-        if tile.width() != width || tile.height() != height || tile.format() != PixelFormat::Rgba8 {
-            return Err("every frame must be the same size of RGBA pixels".to_owned());
-        }
+    for (index, tile) in frames.enumerate() {
+        let tile = tile?;
+        let (width, height) = (tile.width(), tile.height());
+        // APNG can store the exact rational frame duration directly.
+        let (delay, denominator) = match (
+            u16::try_from(rate.denominator()),
+            u16::try_from(rate.numerator()),
+        ) {
+            (Ok(n), Ok(d)) => (n, d),
+            _ => (
+                u16::try_from(delay_ticks(index, rate, 1000)).unwrap_or(u16::MAX),
+                1000,
+            ),
+        };
         let pixels = tile.bytes().ok_or("a frame has no pixels")?;
         let mut png = Vec::new();
         PngEncoder::new(&mut png)
@@ -287,7 +385,7 @@ pub fn encode_apng(frames: &[RasterTile2D], delay_ms: u32) -> Result<Vec<u8>, St
                 .ok_or("a PNG without a header")?;
             put_chunk(&mut out, b"IHDR", &header.1);
             let mut control = Vec::new();
-            control.extend((frames.len() as u32).to_be_bytes());
+            control.extend(count.to_be_bytes());
             control.extend(0_u32.to_be_bytes());
             put_chunk(&mut out, b"acTL", &control);
         }
@@ -298,11 +396,13 @@ pub fn encode_apng(frames: &[RasterTile2D], delay_ms: u32) -> Result<Vec<u8>, St
         control.extend(0_u32.to_be_bytes());
         control.extend(0_u32.to_be_bytes());
         control.extend(delay.to_be_bytes());
-        control.extend(1000_u16.to_be_bytes());
+        control.extend(denominator.to_be_bytes());
         // Each frame replaces the last whole.
         control.extend([0, 0]);
         put_chunk(&mut out, b"fcTL", &control);
-        sequence += 1;
+        sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| crate::MovieError::BadSize.to_string())?;
         for (kind, data) in chunks.iter().filter(|(kind, _)| kind == b"IDAT") {
             if index == 0 {
                 put_chunk(&mut out, kind, data);
@@ -310,12 +410,16 @@ pub fn encode_apng(frames: &[RasterTile2D], delay_ms: u32) -> Result<Vec<u8>, St
                 let mut frame = sequence.to_be_bytes().to_vec();
                 frame.extend(data);
                 put_chunk(&mut out, b"fdAT", &frame);
-                sequence += 1;
+                sequence = sequence
+                    .checked_add(1)
+                    .ok_or_else(|| crate::MovieError::BadSize.to_string())?;
             }
         }
+        writer.write_all(&out).map_err(io_error)?;
+        out.clear();
     }
     put_chunk(&mut out, b"IEND", &[]);
-    Ok(out)
+    writer.write_all(&out).map_err(io_error)
 }
 
 /// A PNG chunk: its kind and data.
@@ -327,25 +431,31 @@ type Chunk = ([u8; 4], Vec<u8>);
 /// # Errors
 /// If there are no frames, they differ in size, or a frame does not encode.
 pub fn encode_webp_animation(frames: &[RasterTile2D], delay_ms: u32) -> Result<Vec<u8>, String> {
+    animated_bytes(frames, delay_ms, AnimationFormat::WebP)
+}
+
+fn write_webp(
+    writer: &mut (impl Write + Seek),
+    frames: impl Iterator<Item = Result<RasterTile2D, String>>,
+    rate: Rate,
+    start: u64,
+) -> Result<(), String> {
     use image::ImageEncoder;
     use image::codecs::webp::WebPEncoder;
-    let first = frames.first().ok_or("an animation needs frames")?;
-    let (width, height) = (first.width(), first.height());
     let three = |value: u32| {
         let bytes = value.to_le_bytes();
         [bytes[0], bytes[1], bytes[2]]
     };
-    let mut body = b"WEBP".to_vec();
-    // The canvas: animated, with alpha.
-    let mut header = vec![0b0001_0010, 0, 0, 0];
-    header.extend(three(width - 1));
-    header.extend(three(height - 1));
-    riff_chunk(&mut body, b"VP8X", &header);
-    // A clear background, looping forever.
-    riff_chunk(&mut body, b"ANIM", &[0, 0, 0, 0, 0, 0]);
-    for tile in frames {
-        if tile.width() != width || tile.height() != height || tile.format() != PixelFormat::Rgba8 {
-            return Err("every frame must be the same size of RGBA pixels".to_owned());
+    let mut body = b"RIFF\0\0\0\0WEBP".to_vec();
+    for (index, tile) in frames.enumerate() {
+        let tile = tile?;
+        let (width, height) = (tile.width(), tile.height());
+        if index == 0 {
+            let mut header = vec![0b0001_0010, 0, 0, 0];
+            header.extend(three(width - 1));
+            header.extend(three(height - 1));
+            riff_chunk(&mut body, b"VP8X", &header);
+            riff_chunk(&mut body, b"ANIM", &[0; 6]);
         }
         let pixels = tile.bytes().ok_or("a frame has no pixels")?;
         let mut still = Vec::new();
@@ -362,16 +472,21 @@ pub fn encode_webp_animation(frames: &[RasterTile2D], delay_ms: u32) -> Result<V
         frame.extend(three(0));
         frame.extend(three(width - 1));
         frame.extend(three(height - 1));
-        frame.extend(three(delay_ms.clamp(1, 0xFF_FFFF)));
+        frame.extend(three(delay_ticks(index, rate, 1000).min(0xFF_FFFF)));
         // No blending, so each frame replaces the last whole.
         frame.push(0b0000_0010);
         riff_chunk(&mut frame, b"VP8L", &bitstream.1);
         riff_chunk(&mut body, b"ANMF", &frame);
+        writer.write_all(&body).map_err(io_error)?;
+        body.clear();
     }
-    let mut out = b"RIFF".to_vec();
-    out.extend((body.len() as u32).to_le_bytes());
-    out.extend(body);
-    Ok(out)
+    let end = writer.stream_position().map_err(io_error)?;
+    let size =
+        u32::try_from(end - start - 8).map_err(|_| crate::MovieError::BadSize.to_string())?;
+    writer.seek(SeekFrom::Start(start + 4)).map_err(io_error)?;
+    writer.write_all(&size.to_le_bytes()).map_err(io_error)?;
+    writer.seek(SeekFrom::Start(end)).map_err(io_error)?;
+    Ok(())
 }
 
 /// Appends a RIFF chunk, padded to an even length.
@@ -426,7 +541,7 @@ fn put_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 }
 
 /// The CRC-32 PNG chunks carry, over the kind and the data.
-fn crc32(kind: &[u8], data: &[u8]) -> u32 {
+pub(crate) fn crc32(kind: &[u8], data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFF_u32;
     for byte in kind.iter().chain(data) {
         crc ^= u32::from(*byte);
@@ -480,37 +595,38 @@ pub fn encode_gif_animation_with(
     loops: Option<u16>,
     dither: bool,
 ) -> Result<Vec<u8>, String> {
+    animated_bytes(frames, delay_ms, AnimationFormat::Gif { loops, dither })
+}
+
+fn write_gif(
+    writer: &mut impl Write,
+    frames: impl Iterator<Item = Result<RasterTile2D, String>>,
+    rate: Rate,
+    loops: Option<u16>,
+    dither: bool,
+) -> Result<(), String> {
     use image::codecs::gif::{GifEncoder, Repeat};
     use image::{Delay, Frame};
-    let first = frames.first().ok_or("an animation needs frames")?;
-    let (width, height) = (first.width(), first.height());
-    let mut out = Vec::new();
-    {
-        let mut encoder = GifEncoder::new_with_speed(&mut out, 10);
-        encoder
-            .set_repeat(loops.map_or(Repeat::Infinite, Repeat::Finite))
-            .map_err(|error| error.to_string())?;
-        for tile in frames {
-            if tile.width() != width
-                || tile.height() != height
-                || tile.format() != PixelFormat::Rgba8
-            {
-                return Err("every frame must be the same size of RGBA pixels".to_owned());
-            }
-            let mut pixels = tile.bytes().ok_or("a frame has no pixels")?.to_vec();
-            if dither {
-                dithered(&mut pixels, width as usize, height as usize);
-            }
-            let image =
-                RgbaImage::from_raw(width, height, pixels).ok_or("a frame's pixels do not fit")?;
-            let frame =
-                Frame::from_parts(image, 0, 0, Delay::from_numer_denom_ms(delay_ms.max(1), 1));
-            encoder
-                .encode_frame(frame)
-                .map_err(|error| error.to_string())?;
+    let mut encoder = GifEncoder::new_with_speed(writer, 10);
+    encoder
+        .set_repeat(loops.map_or(Repeat::Infinite, Repeat::Finite))
+        .map_err(|error| error.to_string())?;
+    for (index, tile) in frames.enumerate() {
+        let tile = tile?;
+        let (width, height) = (tile.width(), tile.height());
+        let delay_ms = delay_ticks(index, rate, 100).min(u32::from(u16::MAX)) * 10;
+        let mut pixels = tile.bytes().ok_or("a frame has no pixels")?.to_vec();
+        if dither {
+            dithered(&mut pixels, width as usize, height as usize);
         }
+        let image =
+            RgbaImage::from_raw(width, height, pixels).ok_or("a frame's pixels do not fit")?;
+        let frame = Frame::from_parts(image, 0, 0, Delay::from_numer_denom_ms(delay_ms, 1));
+        encoder
+            .encode_frame(frame)
+            .map_err(|error| error.to_string())?;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// How many steps each of red, green and blue has in the dithering
@@ -601,6 +717,112 @@ mod tests {
         let column: std::collections::BTreeSet<u8> =
             (2..height).map(|y| pixels[(y * width + 20) * 4]).collect();
         assert!(column.len() > 1, "{column:?}");
+    }
+
+    #[test]
+    fn long_animation_rounds_absolute_boundaries_instead_of_drifting() {
+        for rate in [Rate::FPS_24, Rate::FPS_29_97, Rate::FPS_59_94] {
+            for ticks in [100, 1000] {
+                let mut elapsed = 0;
+                for frame in 0..100_000 {
+                    elapsed += delay_ticks(frame, rate, ticks);
+                    let exact = (frame + 1) as f64 * f64::from(ticks) / rate.as_f64();
+                    assert!((f64::from(elapsed) - exact).abs() <= 0.500_001);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn streamed_animation_releases_tiles_and_keeps_fractional_timing_in_all_formats() {
+        use image::AnimationDecoder;
+        let tile = RasterTile2D::from_bytes(3, 2, PixelFormat::Rgba8, [80, 30, 14, 255].repeat(6))
+            .unwrap();
+        let gif = AnimationFormat::Gif {
+            loops: Some(3),
+            dither: true,
+        };
+        for format in [gif, AnimationFormat::Apng, AnimationFormat::WebP] {
+            let mut cursor = Cursor::new(Vec::new());
+            cursor.write_all(b"prefix").unwrap();
+            let mut called = 0;
+            let size = write_animation(&mut cursor, format, Rate::FPS_29_97, 300, |index| {
+                assert_eq!(index, called);
+                called += 1;
+                assert!(!tile.is_shared(), "the previous input frame was released");
+                Ok(tile.clone())
+            })
+            .unwrap();
+            assert_eq!(called, 300);
+            let data = cursor.into_inner();
+            assert_eq!(&data[..6], b"prefix");
+            let data = &data[6..];
+            assert_eq!(size, data.len() as u64);
+            let frames = match format {
+                AnimationFormat::Apng => {
+                    let chunks = png_chunks(data).unwrap();
+                    let mut count = 0;
+                    for (_, control) in chunks.iter().filter(|(kind, _)| kind == b"fcTL") {
+                        assert_eq!(&control[20..22], &1001_u16.to_be_bytes());
+                        assert_eq!(&control[22..24], &30_000_u16.to_be_bytes());
+                        count += 1;
+                    }
+                    assert_eq!(count, 300);
+                    continue;
+                }
+                AnimationFormat::WebP => {
+                    assert_eq!(
+                        u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize,
+                        data.len() - 8
+                    );
+                    image::codecs::webp::WebPDecoder::new(Cursor::new(data))
+                        .unwrap()
+                        .into_frames()
+                        .collect_frames()
+                        .unwrap()
+                }
+                AnimationFormat::Gif { .. } => {
+                    image::codecs::gif::GifDecoder::new(Cursor::new(data))
+                        .unwrap()
+                        .into_frames()
+                        .collect_frames()
+                        .unwrap()
+                }
+            };
+            assert_eq!(frames.len(), 300);
+            let duration: u32 = frames
+                .iter()
+                .map(|frame| {
+                    let (n, d) = frame.delay().numer_denom_ms();
+                    n / d
+                })
+                .sum();
+            assert_eq!(duration, 10_010);
+        }
+    }
+
+    #[test]
+    fn streamed_animation_aborts_immediately_on_a_missing_frame() {
+        for format in [
+            AnimationFormat::Gif {
+                loops: None,
+                dither: false,
+            },
+            AnimationFormat::Apng,
+            AnimationFormat::WebP,
+        ] {
+            let mut cursor = Cursor::new(Vec::new());
+            let error = write_animation(&mut cursor, format, Rate::FPS_24, 100_000, |index| {
+                assert!(index <= 3);
+                if index == 3 {
+                    Err("stopped".into())
+                } else {
+                    Ok(RasterTile2D::new(4, 4, PixelFormat::Rgba8).unwrap())
+                }
+            })
+            .unwrap_err();
+            assert_eq!(error, "stopped");
+        }
     }
 
     #[test]

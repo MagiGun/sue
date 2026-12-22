@@ -356,6 +356,112 @@ impl SuePaint {
         }
     }
 
+    /// Switch to a named 3D layer or select all editable targets while
+    /// keeping this layer as the source of camera and lighting settings.
+    /// Returns true on a switch, so old panel controls cannot edit it.
+    fn scene_rows(
+        &mut self,
+        ui: &mut Ui,
+        layer: sue_core::EntityId,
+        arena: &sue_core::Arena,
+        theme: &Theme,
+    ) -> bool {
+        let Some(picture) = self.picture() else {
+            return false;
+        };
+        let ids = crate::three::scene::layers(arena, picture);
+        let mut switched = false;
+        ui::section(ui, theme, &tr!("scene-layers"), |ui| {
+            if check(
+                ui,
+                theme,
+                "scene-move",
+                &tr!("scene-move"),
+                &mut self.surface_tool.move_objects,
+            ) && self.surface_tool.move_objects
+            {
+                self.surface_tool.paint = false;
+            }
+            if ids.len() < 2 {
+                return;
+            }
+            let Some(mut selected) = ids.iter().position(|&id| id == layer) else {
+                return;
+            };
+            let item = |index: usize| {
+                let name = arena
+                    .get_by_id(ids[index])
+                    .map_or("", sue_core::Entity::name);
+                tr!("scene-layer-name", number = index + 1, name = name)
+            };
+            let label = tr!("scene-object");
+            if ids.len() > 128 {
+                // Avoid formatting every name on each frame in a long scene.
+                let mut index = (selected + 1) as f32;
+                if slide(
+                    ui,
+                    theme,
+                    "scene-object",
+                    &label,
+                    &mut index,
+                    1.0..=ids.len() as f32,
+                    "",
+                    0,
+                )
+                .changed
+                {
+                    selected = (index.round() as usize).clamp(1, ids.len()) - 1;
+                }
+                ui.label(item(selected));
+            } else {
+                let names = (0..ids.len()).map(item).collect::<Vec<_>>();
+                let response = ui::dropdown(("scene-object", picture), &mut selected, &names)
+                    .label(&label)
+                    .show(ui, theme);
+                let _ = ui::tooltip(response, &Tip::new(&label), theme);
+            }
+            if ids[selected] != layer {
+                self.pick_layers(arena, &[ids[selected]], crate::select::Op::Replace);
+                self.figure_joint = None;
+                switched = true;
+                return;
+            }
+            let label = tr!("scene-select");
+            let response = ui::button("scene-select", &label).show(ui, theme);
+            if ui::tooltip(response, &Tip::new(&label), theme).clicked() {
+                let targets = std::iter::once(layer)
+                    .chain(
+                        ids.iter()
+                            .copied()
+                            .filter(|&id| id != layer && crate::three::scene::editable(arena, id)),
+                    )
+                    .collect::<Vec<_>>();
+                self.pick_layers(arena, &targets, crate::select::Op::Replace);
+            }
+            ui.add_enabled_ui(self.can_match_3d(arena), |ui| {
+                self.three_command_button(
+                    ui,
+                    theme,
+                    "figure.scene.camera",
+                    &tr!("scene-copy-camera"),
+                );
+                self.three_command_button(
+                    ui,
+                    theme,
+                    "figure.scene.light",
+                    &tr!("scene-copy-light"),
+                );
+                self.three_command_button(
+                    ui,
+                    theme,
+                    "figure.scene.snapshot",
+                    &tr!("scene-snapshot"),
+                );
+            });
+        });
+        switched
+    }
+
     pub(super) fn view3d_properties(
         &mut self,
         ui: &mut Ui,
@@ -373,6 +479,48 @@ impl SuePaint {
         let mut slid = Slid::default();
         let model =
             crate::three::model_of(arena, layer).and_then(|model| arena.get_by_id(model).ok());
+        let figure = model.filter(|model| crate::figure::is_figure(model));
+        ui.horizontal_wrapped(|ui| {
+            if figure.is_some() {
+                self.three_command_button(ui, theme, "figure.library", &tr!("pose-lib-title"));
+            }
+            self.three_command_button(ui, theme, "figure.views", &tr!("views-3d-title"));
+            if let Some(model) = figure
+                && crate::dialogs::poses::accepts_motion(&crate::figure::Body::of(model))
+            {
+                self.three_command_button(ui, theme, "figure.motion", &tr!("pose-lib-clip"));
+            }
+        });
+        // A model from a file: its colors, limits and morph targets.
+        let mut look = None;
+        if let Some(model) = model.filter(|model| crate::model3d::is_imported(model)) {
+            ui.add_space(gap);
+            let (set, moved) = self.look_rows(ui, theme, model, view.style != 1);
+            look = set;
+            slid |= moved;
+            self.three_command_button(
+                ui,
+                theme,
+                "file.export.textures",
+                &tr!("model-textures-menu"),
+            );
+        }
+        if let Some(model) = figure {
+            let body = crate::figure::Body::of(model);
+            self.figure_properties(
+                ui,
+                layer,
+                &crate::figure::Pose::of(model),
+                &body,
+                arena,
+                theme,
+            );
+            ui.add_space(gap);
+        }
+        if self.scene_rows(ui, layer, arena, theme) {
+            return;
+        }
+        ui.add_space(gap);
         let place_now = model.map(crate::three::Placement::of);
         let mut place = place_now;
         if let Some(place) = place.as_mut() {
@@ -384,16 +532,8 @@ impl SuePaint {
         slid |= light_rows(ui, theme, &mut view);
         ui.add_space(gap);
         slid |= outline_rows(ui, theme, &mut view);
-        let figure = model.filter(|model| crate::figure::is_figure(model));
+        self.three_command_button(ui, theme, "figure.lines_tones", &tr!("lt-3d-settings"));
         let mut shape: Option<(crate::figure::Body, crate::figure::Body)> = None;
-        // A model from a file: its colors, limits and morph targets.
-        let mut look = None;
-        if let Some(model) = model.filter(|model| crate::model3d::is_imported(model)) {
-            ui.add_space(gap);
-            let (set, moved) = self.look_rows(ui, theme, model);
-            look = set;
-            slid |= moved;
-        }
         if let Some(model) = figure {
             let body = crate::figure::Body::of(model);
             ui.add_space(gap);
@@ -409,15 +549,6 @@ impl SuePaint {
             if body.kind != crate::figure::Kind::Imported {
                 slid |= self.part_rows(ui, theme, &mut shaped);
             }
-            ui.add_space(gap);
-            self.figure_properties(
-                ui,
-                layer,
-                &crate::figure::Pose::of(model),
-                &body,
-                arena,
-                theme,
-            );
             // The face comes last: it is the longest list.
             if body.kind != crate::figure::Kind::Imported {
                 ui.add_space(gap);
@@ -426,8 +557,17 @@ impl SuePaint {
             }
         }
         ui.add_space(gap);
+        let guide = if self.surface_tool.move_objects {
+            tr!("scene-move-guide")
+        } else if self.surface_tool.paint
+            && model.is_some_and(|m| Some(m.id()) == self.surface_tool.model)
+        {
+            tr!("model-paint-guide")
+        } else {
+            tr!("drag-canvas-turn-camera-shift-moves")
+        };
         ui.label(
-            egui::RichText::new(tr!("drag-canvas-turn-camera-shift-moves"))
+            egui::RichText::new(guide)
                 .font(theme.text_font(TextRole::Caption))
                 .color(theme.text_muted()),
         );
@@ -780,6 +920,7 @@ impl SuePaint {
                     2,
                 );
             }
+            self.three_command_button(ui, theme, "figure.camera.ruler", &tr!("camera-ruler"));
         });
         slid
     }
@@ -1010,9 +1151,14 @@ impl SuePaint {
                 released |= let_go;
             }
             ui.label(
-                egui::RichText::new(tr!("drag-body-part-bend-shift-twists"))
-                    .font(theme.text_font(TextRole::Caption))
-                    .color(theme.text_muted()),
+                egui::RichText::new(match body.kind {
+                    crate::figure::Kind::Body | crate::figure::Kind::Hand => {
+                        tr!("pose-drag-fingertip-help")
+                    }
+                    _ => tr!("drag-body-part-bend-shift-twists"),
+                })
+                .font(theme.text_font(TextRole::Caption))
+                .color(theme.text_muted()),
             );
         });
         if let Some(next) = next.filter(|_| !self.three_held_back) {

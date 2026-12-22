@@ -19,10 +19,12 @@
 //! for every layer, named timelines, settings, labels, playback and the
 //! output frame). `docs/animation-data.md` describes the data.
 
+pub mod audio;
 pub mod cels;
 pub mod editing;
 pub mod motion;
 pub mod setup;
+pub mod storyboard;
 
 #[cfg(test)]
 mod model_tests;
@@ -45,8 +47,7 @@ pub const CELS: &str = "sue.paint.cels";
 pub const LENGTH: &str = "anim.length";
 /// A key that shows nothing (a clip property).
 const BLANK: &str = "anim.blank";
-/// The kind of track that holds sound: each clip plays an audio entity
-/// from its start.
+/// The kind of track that plays a window of an audio entity per clip.
 pub const AUDIO: &str = "sue.paint.audio";
 /// The rate the timeline's sound is mixed at.
 pub const MIX_RATE: u32 = 48_000;
@@ -739,30 +740,62 @@ pub fn folders(sequence: &Sequence) -> Vec<usize> {
         .collect()
 }
 
+fn key_frame(clip: &Clip, rate: Rate) -> u32 {
+    clip.start.frame(rate).clamp(0, i64::from(u32::MAX)) as u32
+}
+
+fn key_cel(clip: &Clip) -> Option<EntityId> {
+    let blank = clip.properties.get(BLANK).and_then(Value::as_bool) == Some(true);
+    (!blank).then_some(clip.source)
+}
+
 /// A track's keys: their frames and cels (`None` for a blank key).
+/// Track keeps clips in start order, including insertion order at ties.
 #[must_use]
 pub fn keys(track: &Track, rate: Rate) -> Vec<(u32, Option<EntityId>)> {
-    let mut keys: Vec<(u32, Option<EntityId>)> = track
+    track
         .clips()
         .iter()
-        .map(|clip| {
-            let frame = clip.start.frame(rate).max(0) as u32;
-            let blank = clip.properties.get(BLANK).and_then(Value::as_bool) == Some(true);
-            (frame, (!blank).then_some(clip.source))
-        })
-        .collect();
-    keys.sort_by_key(|(frame, _)| *frame);
-    keys
+        .map(|clip| (key_frame(clip, rate), key_cel(clip)))
+        .collect()
 }
 
 /// The cel a track shows at `frame`: its last key at or before it.
 #[must_use]
 pub fn cel_at(track: &Track, rate: Rate, frame: u32) -> Option<EntityId> {
-    keys(track, rate)
-        .into_iter()
-        .rev()
-        .find(|(at, _)| *at <= frame)
-        .and_then(|(_, cel)| cel)
+    let clips = track.clips();
+    let end = clips.partition_point(|clip| key_frame(clip, rate) <= frame);
+    clips[..end].last().and_then(key_cel)
+}
+
+/// Keys crossing the visible columns, including the hold from the left.
+/// Read a blank's requested name directly from its clip so a row full of
+/// blanks never needs to search through the whole track for each name.
+pub fn visible_keys(
+    track: &Track,
+    rate: Rate,
+    visible: std::ops::Range<u32>,
+) -> impl ExactSizeIterator<Item = (u32, Option<EntityId>, Option<&str>)> {
+    let clips = track.clips();
+    let last = clips.partition_point(|clip| key_frame(clip, rate) < visible.end);
+    let mut first = clips[..last].partition_point(|clip| key_frame(clip, rate) < visible.start);
+    if !visible.is_empty()
+        && first > 0
+        && (first == last || key_frame(&clips[first], rate) > visible.start)
+    {
+        first -= 1;
+    }
+    clips[first..last].iter().map(move |clip| {
+        let cel = key_cel(clip);
+        let wanted = if cel.is_none() {
+            clip.properties
+                .get(editing::WANTED_CEL)
+                .and_then(Value::as_str)
+        } else {
+            None
+        };
+        (key_frame(clip, rate), cel, wanted)
+    })
 }
 
 /// How the layers look at `frame`: every cel no folder shows is hidden;
@@ -774,21 +807,20 @@ pub fn view(sequence: &Sequence, frame: u32, onion: Option<&Onion>) -> FrameView
     let mut faint = Vec::new();
     for index in folders(sequence) {
         let track = &sequence.tracks[index];
-        let keys = keys(track, sequence.rate);
-        cels.extend(keys.iter().filter_map(|(_, cel)| *cel));
+        let clips = track.clips();
+        cels.extend(clips.iter().filter_map(key_cel));
         let now = cel_at(track, sequence.rate, frame);
         shown.extend(now);
         if let Some(onion) = onion {
-            let current = keys.iter().rposition(|(at, _)| *at <= frame);
-            let before = keys[..current.unwrap_or(0)]
+            let end = clips.partition_point(|clip| key_frame(clip, sequence.rate) <= frame);
+            let before = clips[..end.saturating_sub(1)]
                 .iter()
                 .rev()
-                .filter_map(|(_, cel)| *cel)
+                .filter_map(key_cel)
                 .take(onion.before as usize);
-            let after = keys
+            let after = clips[end..]
                 .iter()
-                .filter(|(at, _)| *at > frame)
-                .filter_map(|(_, cel)| *cel)
+                .filter_map(key_cel)
                 .take(onion.after as usize);
             let unit = |[r, g, b]: [u8; 3]| [r, g, b].map(|value| f32::from(value) / 255.0);
             for (cels, color) in [
@@ -1023,6 +1055,18 @@ pub fn mix(arena: &Arena, sequence: &Sequence) -> Option<sue_core::PCMFloat1D> {
     sue_core::PCMFloat1D::new(MIX_RATE, 2, out).ok()
 }
 
+/// As in [`mix`], limited to `count` sample frames starting at `from`.
+/// A movie export need only allocate and mix the part being exported.
+#[must_use]
+pub fn mix_range(
+    arena: &Arena,
+    sequence: &Sequence,
+    from: usize,
+    count: usize,
+) -> Option<Vec<f32>> {
+    mixed(arena, sequence, from, Some(count))
+}
+
 /// The stereo samples of [`mix`] from sample frame `from` on, `count` of
 /// them (`None`: to the end), mixed for that stretch only; `None` when
 /// the timeline has no sound.
@@ -1032,57 +1076,14 @@ fn mixed(
     from: usize,
     count: Option<usize>,
 ) -> Option<Vec<f32>> {
-    let mut placed = Vec::new();
-    for index in audio_tracks(sequence) {
-        let track = &sequence.tracks[index];
-        if track.muted {
-            continue;
-        }
-        for clip in track.clips() {
-            let Some(pcm) = arena
-                .get_by_id(clip.source)
-                .ok()
-                .and_then(|entity| entity.component(sue_core::ComponentKind::PCMFloat1D))
-                .and_then(|component| component.as_pcm())
-            else {
-                continue;
-            };
-            let start = clip.start.seconds().max(0.0);
-            placed.push((pcm, start, volume_of(clip)));
-        }
-    }
-    let frames = placed
-        .iter()
-        .map(|(pcm, start, _)| {
-            (start * f64::from(MIX_RATE)) as usize
-                + (pcm.frames() as f64 * f64::from(MIX_RATE) / f64::from(pcm.sample_rate().max(1)))
-                    as usize
-        })
-        .max()?;
+    let mixer = audio::Mixer::new(arena, sequence);
+    let frames = usize::try_from(mixer.end()?).ok()?;
     let end = count.map_or(frames, |count| from.saturating_add(count).min(frames));
-    let mut out = vec![0.0_f32; end.saturating_sub(from) * 2];
-    for (pcm, start, volume) in placed {
-        let ratio = f64::from(pcm.sample_rate().max(1)) / f64::from(MIX_RATE);
-        let offset = (start * f64::from(MIX_RATE)) as usize;
-        let channels = usize::from(pcm.channels().max(1));
-        let samples = pcm.samples();
-        let last = pcm.frames().saturating_sub(1);
-        for at_frame in offset.max(from)..end {
-            let t = (at_frame - offset) as f64 * ratio;
-            if t >= last as f64 {
-                break;
-            }
-            let (i0, mixing) = (t.floor() as usize, (t - t.floor()) as f32);
-            let at = |i: usize, channel: usize| samples[i * channels + channel.min(channels - 1)];
-            for channel in 0..2 {
-                let value = at(i0, channel) + (at(i0 + 1, channel) - at(i0, channel)) * mixing;
-                out[(at_frame - from) * 2 + channel] += value * volume;
-            }
-        }
-    }
-    for value in &mut out {
-        *value = value.clamp(-1.0, 1.0);
-    }
+    let samples = end.saturating_sub(from).checked_mul(2)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(samples).ok()?;
+    out.resize(samples, 0.0_f32);
+    mixer.render(from as u64, &mut out);
     Some(out)
 }
 
@@ -1095,6 +1096,7 @@ pub fn volume_of(clip: &Clip) -> f32 {
     clip.properties
         .get(VOLUME)
         .and_then(Value::as_f64)
+        .filter(|volume| volume.is_finite())
         .map_or(1.0, |volume| volume.clamp(0.0, 2.0) as f32)
 }
 
@@ -1103,24 +1105,14 @@ pub fn volume_of(clip: &Clip) -> f32 {
 #[must_use]
 pub fn with_volume(sequence: &Sequence, track: usize, volume: f32) -> Sequence {
     let mut out = sequence.clone();
-    if let Some(old) = sequence
+    if let Some(changed) = out
         .tracks
-        .get(track)
+        .get_mut(track)
         .filter(|track| track.kind == AUDIO)
     {
-        let mut changed = old.clone();
-        while changed.remove(0).is_some() {}
-        for clip in old.clips() {
-            let mut clip = clip.clone();
-            if (volume - 1.0).abs() < 1e-6 {
-                clip.properties.remove(VOLUME);
-            } else {
-                clip.properties
-                    .set(VOLUME, f64::from(volume.clamp(0.0, 2.0)));
-            }
-            changed.insert(clip);
+        for clip in changed.clips_mut() {
+            audio::set_volume(clip, volume);
         }
-        out.tracks[track] = changed;
     }
     out
 }
@@ -1130,13 +1122,10 @@ pub fn with_volume(sequence: &Sequence, track: usize, volume: f32) -> Sequence {
 /// `None` when nothing sounds there.
 #[must_use]
 pub fn scrub(arena: &Arena, sequence: &Sequence, frame: u32) -> Option<sue_core::PCMFloat1D> {
-    let per_frame = (f64::from(MIX_RATE) / fps(sequence).max(1.0)).round() as usize;
-    let from = (Time::from_frames(i64::from(frame), sequence.rate)
-        .seconds()
-        .max(0.0)
-        * f64::from(MIX_RATE)) as usize;
+    let from = Time::from_frames(i64::from(frame), sequence.rate).sample(MIX_RATE) as usize;
+    let end = Time::from_frames(i64::from(frame) + 1, sequence.rate).sample(MIX_RATE) as usize;
     // Only this frame's stretch is mixed: a drag asks for many.
-    let slice = mixed(arena, sequence, from, Some(per_frame))?;
+    let slice = mix_range(arena, sequence, from, end.saturating_sub(from))?;
     if slice.iter().all(|sample| *sample == 0.0) {
         return None;
     }

@@ -51,7 +51,7 @@ pub struct LayoutSolution {
 pub fn bar_height(form_factor: FormFactor, metrics: LayoutMetrics) -> f32 {
     match form_factor {
         FormFactor::Desktop => metrics.bar_height,
-        FormFactor::Tablet => metrics.bar_height.max(36.0),
+        FormFactor::Tablet => metrics.bar_height.max(crate::ui::Density::Touch.min_hit()),
         FormFactor::Mobile => metrics.bar_height.max(52.0),
     }
 }
@@ -156,7 +156,7 @@ mod tests {
     fn touch_layouts_get_taller_bars_for_fingers() {
         let tablet = solve_layout(&request(FormFactor::Tablet, vec2(1024.0, 768.0)));
         let phone = solve_layout(&request(FormFactor::Mobile, vec2(390.0, 844.0)));
-        assert_eq!(tablet.bar.height(), 36.0);
+        assert_eq!(tablet.bar.height(), 44.0);
         assert_eq!(phone.bar.height(), 52.0);
         assert_eq!(phone.sue_button.width(), 52.0, "a square thumb target");
         assert_eq!(phone.page.width(), 390.0, "the page has the whole width");

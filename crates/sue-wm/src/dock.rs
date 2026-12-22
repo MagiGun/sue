@@ -23,8 +23,7 @@
 //! splitters and the drop targets and does the moving.
 
 use egui::{
-    Align2, Color32, CursorIcon, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui,
-    Vec2, pos2, vec2,
+    CursorIcon, Id, LayerId, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use crate::Theme;
@@ -69,6 +68,17 @@ pub trait DockPanel: Copy + Eq + std::fmt::Debug + 'static {
     /// The width a column made for it alone starts at.
     fn column_width(self) -> f32 {
         self.fixed_width().unwrap_or(260.0)
+    }
+
+    /// Width of an unmodified column at this window width. A user's
+    /// explicit choice always wins, even if it matches a default.
+    fn fitted_column_width(column: &Column<Self>, _room: f32) -> f32 {
+        column.width
+    }
+
+    /// Minimum body height of an automatic group in a column of this height.
+    fn fitted_min_height(self, _room: f32) -> f32 {
+        self.min_height()
     }
 
     /// Whether it may be a tab in another palette's group, and others
@@ -294,6 +304,10 @@ pub struct Column<P> {
     pub groups: Vec<Group<P>>,
     /// Its width in points (palettes with a fixed width decide it).
     pub width: f32,
+    /// The width was chosen by dragging a splitter.
+    pub manual_width: bool,
+    /// Use the proportions set by the artist, down to a usable header.
+    pub manual_heights: bool,
 }
 
 impl<P: DockPanel> Column<P> {
@@ -306,6 +320,8 @@ impl<P: DockPanel> Column<P> {
                 .map(|(panel, weight)| Group::one(*panel, *weight))
                 .collect(),
             width,
+            manual_width: false,
+            manual_heights: false,
         }
     }
 
@@ -354,14 +370,22 @@ pub enum Target<P> {
     Top,
     /// A group of its own at the end of the bottom row.
     Bottom,
-    /// An icon in the strip.
+    /// An icon in the right strip.
     Icon,
+    /// An icon pinned to the left strip.
+    LeftIcon,
     /// A window of its own at this place.
     Float(Pos2),
 }
 
+mod history;
+mod overflow;
+mod placement;
+mod resize;
+mod stacks;
+
 /// What is being dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Drag<P> {
     /// A column's inner edge.
     Edge {
@@ -369,26 +393,37 @@ enum Drag<P> {
         column: usize,
         from: f32,
         width: f32,
+        original: f32,
+        manual: bool,
+        most: f32,
     },
     /// The line between two groups.
-    Split {
-        holder: Holder,
-        upper: usize,
-        lower: usize,
-        from: f32,
-        weights: (f32, f32),
-        per_point: f32,
-    },
+    Split(resize::Resize),
     /// The bottom row's top edge: where the drag began, the row's height
     /// as it was drawn then, and the most it may grow to (the room the
     /// layout leaves it).
-    Bottom { from: f32, height: f32, most: f32 },
+    Bottom {
+        from: f32,
+        height: f32,
+        most: f32,
+        original: f32,
+    },
     /// The top row's bottom edge.
-    Top { from: f32, height: f32 },
+    Top {
+        from: f32,
+        height: f32,
+        most: f32,
+        original: f32,
+    },
     /// A palette, by its title bar, tab or icon: where the drag began and
     /// where the pointer was last seen (a pen or a finger goes away in the
     /// same moment it lifts, so the drop happens there).
-    Panel { panel: P, from: Pos2, at: Pos2 },
+    Panel {
+        panel: P,
+        from: Pos2,
+        at: Pos2,
+        floating: Option<Rect>,
+    },
 }
 
 /// Where every palette is.
@@ -408,6 +443,10 @@ pub struct DockLayout<P> {
     pub bottom_height: f32,
     /// Floating palettes and their windows' rects, inside the studio.
     pub floating: Vec<(P, Rect)>,
+    /// The tab order and active member for windows holding multiple palettes.
+    float_tabs: Vec<Group<P>>,
+    /// A subset of iconized, sharing its order.
+    left_pins: Vec<P>,
     /// Palettes popped out into windows of their own and those windows'
     /// rects, relative to the main window (they may lie outside it).
     pub windows: Vec<(P, Rect)>,
@@ -417,6 +456,9 @@ pub struct DockLayout<P> {
     pub popped: Option<P>,
     /// The palette whose menu is open.
     pub menu: Option<P>,
+    /// Freeze tab, palette and divider drags. Explicit placement commands
+    /// and tab selection still work, including on a pen-only device.
+    pub locked: bool,
     /// Each side's columns folded into icons (Clip Studio Paint's single
     /// arrow), left then right. Anchored palettes stay.
     pub folded: [bool; 2],
@@ -475,6 +517,9 @@ const EDGE_DROP: f32 = 14.0;
 /// How far a palette moves before it is being dragged.
 const DRAG_START: f32 = 6.0;
 
+/// Space for a compact row after someone explicitly moves a divider.
+const MANUAL_BODY: f32 = 32.0;
+
 /// A group where it goes this frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaidGroup<P> {
@@ -515,6 +560,8 @@ pub struct Split {
 /// Where everything goes this frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Laid<P> {
+    /// Front tabs of visible floating stacks, eligible to receive a tab.
+    pub float_targets: Vec<(P, Rect)>,
     /// The groups that show.
     pub groups: Vec<LaidGroup<P>>,
     /// Columns: side, index, rect.
@@ -727,37 +774,38 @@ fn has_header<P: DockPanel>(tabs: &[P]) -> bool {
 /// first whose middle lies right of `at`, else after the last. The line
 /// shows where the tab goes.
 fn header_drop<P: Copy>(group: &LaidGroup<P>, at: Pos2) -> Option<(Target<P>, Rect)> {
-    let (first, last) = (group.tab_rects.first()?, group.tab_rects.last()?);
+    tab_insertion(group.rect, &group.tab_rects, at)
+}
+
+/// Use the actual drawn tabs, including any visible portion of a long
+/// strip. A drop on a floating window should use the same insertion
+/// point as one over a docked group.
+fn tab_insertion<P: Copy>(header: Rect, tabs: &[(P, Rect)], at: Pos2) -> Option<(Target<P>, Rect)> {
+    let (first, last) = (tabs.first()?, tabs.last()?);
     let strip = Rect::from_min_max(
-        pos2(group.rect.left(), first.1.top()),
-        pos2(group.rect.right(), first.1.bottom()),
+        pos2(header.left(), first.1.top()),
+        pos2(header.right(), first.1.bottom()),
     );
     if !strip.contains(at) {
         return None;
     }
     let line = |x: f32| Rect::from_min_size(pos2(x - 1.5, strip.top()), vec2(3.0, strip.height()));
-    Some(
-        match group
-            .tab_rects
-            .iter()
-            .find(|(_, rect)| at.x < rect.center().x)
-        {
-            Some((tab, rect)) => (
-                Target::Join {
-                    anchor: *tab,
-                    before: true,
-                },
-                line(rect.left()),
-            ),
-            None => (
-                Target::Join {
-                    anchor: last.0,
-                    before: false,
-                },
-                line(last.1.right()),
-            ),
-        },
-    )
+    Some(match tabs.iter().find(|(_, rect)| at.x < rect.center().x) {
+        Some((tab, rect)) => (
+            Target::Join {
+                anchor: *tab,
+                before: true,
+            },
+            line(rect.left()),
+        ),
+        None => (
+            Target::Join {
+                anchor: last.0,
+                before: false,
+            },
+            line(last.1.right()),
+        ),
+    })
 }
 
 /// A group's place in `rect`: its tab strip and body.
@@ -806,10 +854,13 @@ impl<P: DockPanel> DockLayout<P> {
             bottom: Vec::new(),
             bottom_height: 160.0,
             floating: Vec::new(),
+            float_tabs: Vec::new(),
+            left_pins: Vec::new(),
             windows: Vec::new(),
             iconized: Vec::new(),
             popped: None,
             menu: None,
+            locked: false,
             folded: [false; 2],
             hidden: [false; 2],
             row_folded: [false; 2],
@@ -850,11 +901,16 @@ impl<P: DockPanel> DockLayout<P> {
     /// does; a studio calls it to tear an optional palette off another
     /// palette's tab. Nothing moves until the pointer does.
     pub fn begin_drag(&mut self, panel: P, from: Pos2) {
-        if self.drag.is_none() {
+        if !self.locked && self.drag.is_none() {
             self.drag = Some(Drag::Panel {
                 panel,
                 from,
                 at: from,
+                floating: self
+                    .floating
+                    .iter()
+                    .find(|(p, _)| *p == panel)
+                    .map(|(_, r)| *r),
             });
         }
     }
@@ -864,7 +920,9 @@ impl<P: DockPanel> DockLayout<P> {
     /// header is dragged.
     pub fn panel_drag(&self) -> Option<(P, Vec2)> {
         match self.drag {
-            Some(Drag::Panel { panel, from, at }) => Some((panel, at - from)),
+            Some(Drag::Panel {
+                panel, from, at, ..
+            }) => Some((panel, at - from)),
             _ => None,
         }
     }
@@ -879,6 +937,7 @@ impl<P: DockPanel> DockLayout<P> {
                 .flat_map(|group| group.tabs.iter())
                 .map(|tab| tab.min_width())
                 .fold(24.0, f32::max);
+            column.manual_width = true;
             column.width = width.clamp(least, 560.0_f32.max(least));
         }
     }
@@ -1000,6 +1059,10 @@ impl<P: DockPanel> DockLayout<P> {
         }
         take(&mut self.top);
         take(&mut self.bottom);
+        take(&mut self.float_tabs);
+        self.float_tabs.retain(|stack| stack.tabs.len() > 1);
+        self.left_pins.retain(|p| *p != panel);
+        self.rolled.retain(|p| *p != panel);
         self.left.retain(|column| !column.groups.is_empty());
         self.right.retain(|column| !column.groups.is_empty());
         self.floating.retain(|(found, _)| *found != panel);
@@ -1045,6 +1108,26 @@ impl<P: DockPanel> DockLayout<P> {
     pub fn iconize(&mut self, panel: P) {
         self.remove(panel);
         self.iconized.push(panel);
+    }
+
+    /// Pins a palette on the requested edge, opening the edge if hidden.
+    pub fn pin(&mut self, panel: P, side: Side) {
+        self.iconize(panel);
+        self.hidden[side.index()] = false;
+        if side == Side::Left {
+            self.left_pins.push(panel);
+        }
+    }
+
+    /// Which strip an explicit icon belongs to.
+    pub fn pinned_side(&self, panel: P) -> Option<Side> {
+        self.iconized.contains(&panel).then(|| {
+            if self.left_pins.contains(&panel) {
+                Side::Left
+            } else {
+                Side::Right
+            }
+        })
     }
 
     /// Collapses `panel` and the other tabs of its group into one icon
@@ -1098,6 +1181,9 @@ impl<P: DockPanel> DockLayout<P> {
             .position(|found| *found == last)
             .map_or(self.iconized.len(), |at| at + 1);
         self.iconized.insert(at, panel);
+        if self.left_pins.contains(&anchor) {
+            self.left_pins.push(panel);
+        }
         self.icon_joined.push(panel);
         self.tidy_icons();
     }
@@ -1108,7 +1194,12 @@ impl<P: DockPanel> DockLayout<P> {
         let mut groups: Vec<Vec<P>> = Vec::new();
         for panel in &self.iconized {
             match groups.last_mut() {
-                Some(group) if self.icon_joined.contains(panel) => group.push(*panel),
+                Some(group)
+                    if self.icon_joined.contains(panel)
+                        && self.left_pins.contains(&group[0]) == self.left_pins.contains(panel) =>
+                {
+                    group.push(*panel)
+                }
                 _ => groups.push(vec![*panel]),
             }
         }
@@ -1135,6 +1226,12 @@ impl<P: DockPanel> DockLayout<P> {
 
     /// Shows `panel`'s tab in its group.
     pub fn choose(&mut self, panel: P) {
+        for group in &mut self.float_tabs {
+            if let Some(index) = group.tabs.iter().position(|p| *p == panel) {
+                group.active = index;
+                return;
+            }
+        }
         if let Some((holder, index)) = self.find(panel)
             && let Some(group) = self
                 .groups_mut(holder)
@@ -1150,6 +1247,7 @@ impl<P: DockPanel> DockLayout<P> {
         match drop {
             Target::Join { anchor, before } if anchor != panel => {
                 if self.find(anchor).is_none() {
+                    self.join_float(panel, anchor, before);
                     return;
                 }
                 self.remove(panel);
@@ -1215,7 +1313,8 @@ impl<P: DockPanel> DockLayout<P> {
                 self.row_hidden[Row::Bottom.index()] = false;
                 self.bottom.push(Group::one(panel, 1.0));
             }
-            Target::Icon => self.iconize(panel),
+            Target::Icon => self.pin(panel, Side::Right),
+            Target::LeftIcon => self.pin(panel, Side::Left),
             Target::Float(at) => self.float(panel, at),
             Target::Join { .. } | Target::Beside { .. } => {}
         }
@@ -1278,6 +1377,9 @@ impl<P: DockPanel> DockLayout<P> {
             format!("{}:{}{active}", group.weight, keys.join("+"))
         };
         let mut out = Vec::new();
+        if self.locked {
+            out.push("palette-lock".to_owned());
+        }
         for side in [Side::Left, Side::Right] {
             for column in self.columns(side) {
                 let groups: Vec<String> = column.groups.iter().map(group).collect();
@@ -1287,6 +1389,14 @@ impl<P: DockPanel> DockLayout<P> {
                     column.width,
                     groups.join(" ")
                 ));
+                if column.manual_width || column.manual_heights {
+                    let axes = match (column.manual_width, column.manual_heights) {
+                        (true, true) => "both",
+                        (true, _) => "width",
+                        _ => "heights",
+                    };
+                    out.push(format!("manual {} {axes}", side.name()));
+                }
             }
         }
         for (name, height, row) in [
@@ -1312,8 +1422,14 @@ impl<P: DockPanel> DockLayout<P> {
                 ));
             }
         }
+        for stack in &self.float_tabs {
+            out.push(format!("float-tabs {}", group(stack)));
+        }
         for panel in &self.iconized {
             out.push(format!("icon {}", panel.key()));
+            if self.left_pins.contains(panel) {
+                out.push(format!("pin-left {}", panel.key()));
+            }
         }
         for side in [Side::Left, Side::Right] {
             if self.folded[side.index()] {
@@ -1359,6 +1475,7 @@ impl<P: DockPanel> DockLayout<P> {
     pub fn from_lines_with(lines: &[String], model: &Self) -> Option<Self> {
         let mut dock = Self::empty();
         let mut joined: Vec<P> = Vec::new();
+        let mut stacks = Vec::new();
         let group = |text: &str| -> Option<Group<P>> {
             let (weight, rest) = text.split_once(':')?;
             let (keys, active) = match rest.split_once('@') {
@@ -1375,6 +1492,15 @@ impl<P: DockPanel> DockLayout<P> {
         for line in lines {
             let mut words = line.splitn(3, ' ');
             match (words.next(), words.next(), words.next()) {
+                (Some("palette-lock"), None, None) => dock.locked = true,
+                (Some("float-tabs"), Some(tabs), None) => stacks.extend(group(tabs)),
+                (Some("pin-left"), Some(name), None) => {
+                    if let Some(panel) = P::named(name)
+                        && !dock.left_pins.contains(&panel)
+                    {
+                        dock.left_pins.push(panel);
+                    }
+                }
                 (Some("column"), Some(side @ ("left" | "right")), Some(rest)) => {
                     let mut parts = rest.split(' ');
                     let width = parts.next().and_then(|width| width.parse().ok());
@@ -1384,7 +1510,11 @@ impl<P: DockPanel> DockLayout<P> {
                     }
                     let column = Column {
                         groups,
-                        width: width.unwrap_or(260.0),
+                        width: width
+                            .filter(|w: &f32| w.is_finite() && *w > 0.0)
+                            .unwrap_or(260.0),
+                        manual_width: false,
+                        manual_heights: false,
                     };
                     if side == "left" {
                         dock.left.push(column);
@@ -1392,16 +1522,33 @@ impl<P: DockPanel> DockLayout<P> {
                         dock.right.push(column);
                     }
                 }
+                (Some("manual"), Some(side @ ("left" | "right")), Some(axes)) => {
+                    let columns = if side == "left" {
+                        &mut dock.left
+                    } else {
+                        &mut dock.right
+                    };
+                    if let Some(column) = columns.last_mut() {
+                        column.manual_width = matches!(axes, "width" | "both");
+                        column.manual_heights = matches!(axes, "heights" | "both");
+                    }
+                }
                 (Some("bottom"), Some(height), rest) => {
-                    if let Ok(height) = height.parse() {
-                        dock.bottom_height = height;
+                    if let Ok(height) = height.parse::<f32>()
+                        && height.is_finite()
+                        && height > 0.0
+                    {
+                        dock.bottom_height = height.min(32768.0);
                     }
                     dock.bottom
                         .extend(rest.unwrap_or("").split(' ').filter_map(group));
                 }
                 (Some("top"), Some(height), rest) => {
-                    if let Ok(height) = height.parse() {
-                        dock.top_height = height;
+                    if let Ok(height) = height.parse::<f32>()
+                        && height.is_finite()
+                        && height > 0.0
+                    {
+                        dock.top_height = height.min(32768.0);
                     }
                     dock.top
                         .extend(rest.unwrap_or("").split(' ').filter_map(group));
@@ -1420,7 +1567,13 @@ impl<P: DockPanel> DockLayout<P> {
                     }
                     let column = Column {
                         groups,
-                        width: width.parse().unwrap_or(260.0),
+                        width: width
+                            .parse()
+                            .ok()
+                            .filter(|w: &f32| w.is_finite() && *w > 0.0)
+                            .unwrap_or(260.0),
+                        manual_width: false,
+                        manual_heights: false,
                     };
                     if side == "left" {
                         dock.left.push(column);
@@ -1454,8 +1607,11 @@ impl<P: DockPanel> DockLayout<P> {
                     }
                 }
                 (Some("timeline"), Some(height), None) => {
-                    if let Ok(height) = height.parse() {
-                        dock.bottom_height = height;
+                    if let Ok(height) = height.parse::<f32>()
+                        && height.is_finite()
+                        && height > 0.0
+                    {
+                        dock.bottom_height = height.min(32768.0);
                     }
                 }
                 (Some(what @ ("fold" | "hide")), Some(side @ ("left" | "right")), None) => {
@@ -1485,6 +1641,8 @@ impl<P: DockPanel> DockLayout<P> {
                 _ => {}
             }
         }
+        dock.unique_placements();
+        dock.read_stacks(stacks);
         let placed = !dock.left.is_empty()
             || !dock.right.is_empty()
             || !dock.top.is_empty()
@@ -1577,7 +1735,14 @@ impl<P: DockPanel> DockLayout<P> {
             visible_tabs(column)
                 .iter()
                 .map(|panel| panel.min_width())
-                .fold(column.width, f32::max)
+                .fold(
+                    if column.manual_width {
+                        column.width
+                    } else {
+                        P::fitted_column_width(column, body.width())
+                    },
+                    f32::max,
+                )
         };
         // Columns that show anything, and their widths. A closed side shows
         // nothing; a folded side keeps its anchored columns and folds the
@@ -1613,15 +1778,21 @@ impl<P: DockPanel> DockLayout<P> {
                 }
             }
         }
-        let mut icon_groups: Vec<Vec<P>> = if self.hidden[1] {
-            Vec::new()
-        } else {
-            self.icon_groups()
-                .into_iter()
-                .map(|group| group.into_iter().filter(|panel| shown(*panel)).collect())
-                .filter(|group: &Vec<P>| !group.is_empty())
-                .collect()
-        };
+        let mut icon_groups = Vec::new();
+        for mut group in self.icon_groups() {
+            let left = self.left_pins.contains(&group[0]);
+            if self.hidden[usize::from(!left)] {
+                continue;
+            }
+            group.retain(|p| shown(*p));
+            if !group.is_empty() {
+                if left {
+                    left_icon_groups.push(group);
+                } else {
+                    icon_groups.push(group);
+                }
+            }
+        }
         icon_groups.extend(folded_right);
         // Too narrow: the widest columns collapse to icons (never the
         // anchored ones).
@@ -1631,12 +1802,17 @@ impl<P: DockPanel> DockLayout<P> {
                 .filter(|(_, _, _, open)| *open)
                 .map(|(_, _, width, _)| width)
                 .sum();
-            let strip = if icon_groups.is_empty() { 0.0 } else { STRIP }
-                + if left_icon_groups.is_empty() {
-                    0.0
-                } else {
+            let margin = |side: Side, empty: bool| {
+                if self.hidden[side.index()] {
+                    HANDLE
+                } else if !empty || self.folded[side.index()] {
                     STRIP
-                };
+                } else {
+                    0.
+                }
+            };
+            let strip = margin(Side::Left, left_icon_groups.is_empty())
+                + margin(Side::Right, icon_groups.is_empty());
             if used + strip + MIN_CENTER <= body.width() {
                 break;
             }
@@ -1645,10 +1821,32 @@ impl<P: DockPanel> DockLayout<P> {
                 .filter(|(side, index, _, open)| *open && !self.columns(*side)[*index].anchored())
                 .max_by(|a, b| a.2.total_cmp(&b.2));
             let Some(widest) = widest else {
+                // Only anchored columns remain. A tool strip widened
+                // on a tablet can exceed the entire phone viewport.
+                // Give back its extra width for this frame only, down
+                // to its tools' minimum. Never rewrite the saved width.
+                let mut short = used + strip + MIN_CENTER - body.width();
+                for (side, index, width, open) in &mut sides {
+                    if *open && short > 0. {
+                        let column = &self.columns(*side)[*index];
+                        let least = visible_tabs(column)
+                            .iter()
+                            .map(|p| p.min_width())
+                            .fold(0., f32::max);
+                        let spare = (*width - least).max(0.).min(short);
+                        *width -= spare;
+                        short -= spare;
+                    }
+                }
                 break;
             };
             widest.3 = false;
-            icon_groups.extend(visible_groups(&self.columns(widest.0)[widest.1]));
+            let groups = visible_groups(&self.columns(widest.0)[widest.1]);
+            if widest.0 == Side::Left {
+                left_icon_groups.extend(groups);
+            } else {
+                icon_groups.extend(groups);
+            }
         }
         let icons: Vec<P> = icon_groups.iter().flatten().copied().collect();
         let left_icons: Vec<P> = left_icon_groups.iter().flatten().copied().collect();
@@ -1666,7 +1864,7 @@ impl<P: DockPanel> DockLayout<P> {
         } else {
             STRIP
         };
-        let left_strip_width = if self.folded[0] && !self.hidden[0] {
+        let left_strip_width = if !left_icons.is_empty() || (self.folded[0] && !self.hidden[0]) {
             STRIP
         } else {
             0.0
@@ -1676,6 +1874,18 @@ impl<P: DockPanel> DockLayout<P> {
         let left_total: f32 = left.iter().map(|(_, width)| width).sum::<f32>() + left_strip_width;
         let right_total: f32 = right.iter().map(|(_, width)| width).sum::<f32>() + strip_width;
         let mut laid = Laid {
+            float_targets: self
+                .floating
+                .iter()
+                .copied()
+                .filter(|(panel, _)| self.floating_front(*panel, shown) == Some(*panel))
+                .map(|(panel, mut rect)| {
+                    if self.rolled.contains(&panel) {
+                        rect.max.y = rect.min.y + TAB_STRIP;
+                    }
+                    (panel, rect)
+                })
+                .collect(),
             groups: Vec::new(),
             columns: Vec::new(),
             splits: Vec::new(),
@@ -1720,8 +1930,14 @@ impl<P: DockPanel> DockLayout<P> {
                     let group = &column.groups[*at];
                     let tabs = group.visible(shown);
                     let header = if has_header(&tabs) { TAB_STRIP } else { 0.0 };
-                    let least =
-                        tabs.iter().map(|tab| tab.min_height()).fold(0.0, f32::max) + header;
+                    let least = if column.manual_heights {
+                        header + MANUAL_BODY
+                    } else {
+                        tabs.iter()
+                            .map(|tab| tab.fitted_min_height(rect.height()))
+                            .fold(0.0, f32::max)
+                            + header
+                    };
                     let snug = match tabs.as_slice() {
                         [lone] => lone.snug(rect.width()).map(|length| length + header),
                         _ => None,
@@ -1897,10 +2113,34 @@ impl<P: DockPanel> DockLayout<P> {
     #[must_use]
     pub fn drop_at(&self, laid: &Laid<P>, at: Pos2, moving: P) -> (Target<P>, Rect) {
         let fixed = !moving.joins();
-        for strip in [laid.strip, laid.left_strip].into_iter().flatten() {
-            if strip.contains(at) {
-                return (Target::Icon, strip);
+        if !fixed {
+            for &(anchor, rect) in laid.float_targets.iter().rev() {
+                if anchor != moving
+                    && anchor.joins()
+                    && rect.contains(at)
+                    && !self
+                        .float_stack(anchor)
+                        .is_some_and(|g| g.tabs.contains(&moving))
+                {
+                    return (
+                        Target::Join {
+                            anchor,
+                            before: false,
+                        },
+                        rect,
+                    );
+                }
             }
+        }
+        if let Some(strip) = laid.left_strip
+            && strip.contains(at)
+        {
+            return (Target::LeftIcon, strip);
+        }
+        if let Some(strip) = laid.strip
+            && strip.contains(at)
+        {
+            return (Target::Icon, strip);
         }
         // A folded or closed row takes the palette into the row.
         let rows = [
@@ -1922,11 +2162,44 @@ impl<P: DockPanel> DockLayout<P> {
                 return (target, rect);
             }
         }
+        // A row of labels may use the full width of the column. Leave
+        // a pen-sized landing area just beyond its last tab for append
+        // and before the first for prepend. An actual panel wins over
+        // this extension, which applies only on the canvas side.
+        if !fixed && laid.center.contains(at) {
+            for group in &laid.groups {
+                if group.holder.is_row()
+                    || !group.tabs.iter().all(|p| p.joins())
+                    || at.y < group.rect.top()
+                    || at.y >= group.rect.top() + TAB_STRIP
+                {
+                    continue;
+                }
+                let x =
+                    at.x.clamp(group.rect.left(), group.rect.right().max(group.rect.left()));
+                if (at.x - x).abs() <= 10.0
+                    && let Some(found) = header_drop(group, pos2(x, at.y))
+                {
+                    return found;
+                }
+            }
+        }
         for group in &laid.groups {
             if !group.rect.contains(at) {
                 continue;
             }
-            let anchor = group.active;
+            // An active tab can split away beside its own remaining tabs.
+            // Its own id cannot be the anchor after it has been removed.
+            let anchor = if group.active == moving {
+                group
+                    .tabs
+                    .iter()
+                    .copied()
+                    .find(|tab| *tab != moving)
+                    .unwrap_or(moving)
+            } else {
+                group.active
+            };
             let joins = !fixed && group.tabs.iter().all(|tab| tab.joins());
             if joins && let Some(found) = header_drop(group, at) {
                 return found;
@@ -1958,7 +2231,9 @@ impl<P: DockPanel> DockLayout<P> {
                             Rect::from_min_size(pos2(whole.right() - band.x, rect.top()), band),
                         );
                     }
-                    let t = (at.y - rect.top()) / rect.height().max(1.0);
+                    // A small palette's header is for tabs. The top
+                    // split must remain reachable just below it.
+                    let t = (at.y - group.body.top()) / group.body.height().max(1.0);
                     let quarter = rect.height() * 0.3;
                     if t < 0.25 || (!joins && t < 0.5) {
                         return (
@@ -2020,6 +2295,11 @@ impl<P: DockPanel> DockLayout<P> {
                 }
             }
         }
+        for &(side, handle) in &laid.handles {
+            if handle.contains(at) {
+                return (Target::Column { side, beside: None }, handle);
+            }
+        }
         let center = laid.center;
         if center.contains(at) {
             let band = 48.0;
@@ -2067,13 +2347,18 @@ impl<P: DockPanel> DockLayout<P> {
     /// It senses drags only: call it before drawing what sits in `rect`,
     /// so buttons there stay on top and keep their clicks.
     pub fn grip(&mut self, ui: &Ui, rect: Rect, panel: P, salt: &str) {
+        if self.locked {
+            return;
+        }
         let response = ui.interact(
             rect,
             Id::unique(("sue-dock-grip", salt, panel.key())),
             Sense::drag(),
         );
         if response.drag_started()
-            && let Some(from) = response.interact_pointer_pos()
+            && let Some(from) = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| response.interact_pointer_pos())
         {
             self.begin_drag(panel, from);
         }
@@ -2105,12 +2390,19 @@ impl<P: DockPanel> DockLayout<P> {
         let strip = Rect::from_min_size(group.rect.min, vec2(group.rect.width(), TAB_STRIP));
         ui.painter().rect_filled(strip, 0.0, theme.pill);
         let inset = group.active.header_inset().min(strip.width());
-        let area = Rect::from_min_max(pos2(strip.left() + inset, strip.top()), strip.max);
+        let mut area = Rect::from_min_max(pos2(strip.left() + inset, strip.top()), strip.max);
         let faces: Vec<TabFace> = group.tabs.iter().map(|tab| face(*tab)).collect();
-        let tabs: Vec<Tab<'_>> = group
+        let chosen = group
             .tabs
             .iter()
-            .zip(&faces)
+            .position(|tab| *tab == group.active)
+            .unwrap_or(0);
+        let window = self.tab_window(ui, &mut area, group, &faces, chosen, theme);
+        let start = window.start;
+        let shown = &group.tabs[window.clone()];
+        let tabs: Vec<Tab<'_>> = shown
+            .iter()
+            .zip(&faces[window])
             .map(|(tab, face)| {
                 let made = Tab::new(("sue-dock-tab", tab.key()), &face.name).shortcut(&face.keys);
                 match face.icon {
@@ -2119,12 +2411,7 @@ impl<P: DockPanel> DockLayout<P> {
                 }
             })
             .collect();
-        let chosen = group
-            .tabs
-            .iter()
-            .position(|tab| *tab == group.active)
-            .unwrap_or(0);
-        let many = group.tabs.len() > 1;
+        let many = group.tabs.len() > 1 && !self.locked;
         let label = faces[chosen].name.clone();
         let output = ui
             .scope_builder(
@@ -2135,11 +2422,16 @@ impl<P: DockPanel> DockLayout<P> {
                 |ui| {
                     ui.set_clip_rect(area.intersect(ui.clip_rect()));
                     Density::Compact.scope(ui, |ui| {
-                        TabStrip::new(("sue-dock-tabs", group.holder, group.index), &tabs, chosen)
-                            .reorder(many)
-                            .tear(many)
-                            .label(&label)
-                            .show(ui, theme)
+                        TabStrip::new(
+                            ("sue-dock-tabs", group.holder, group.index),
+                            &tabs,
+                            chosen - start,
+                        )
+                        .palette()
+                        .reorder(many)
+                        .tear(many)
+                        .label(&label)
+                        .show(ui, theme)
                     })
                 },
             )
@@ -2151,9 +2443,10 @@ impl<P: DockPanel> DockLayout<P> {
             theme.hairline(),
         );
         if let Some(index) = output.chosen {
-            self.choose(group.tabs[index]);
+            self.choose(shown[index]);
         }
         if let Some((from, to)) = output.moved {
+            let (from, to) = (start + from, start + to);
             let moving = group.tabs[from];
             let drop = match group.tabs.get(to + usize::from(to > from)) {
                 Some(anchor) => Target::Join {
@@ -2170,247 +2463,20 @@ impl<P: DockPanel> DockLayout<P> {
             self.choose(group.active);
         }
         if let Some((index, at)) = output.torn {
-            self.begin_drag(group.tabs[index], at);
+            self.begin_drag(
+                shown[index],
+                ui.input(|i| i.pointer.press_origin()).unwrap_or(at),
+            );
         }
-        let places: Vec<(P, Rect)> = group.tabs.iter().copied().zip(output.places).collect();
+        let places: Vec<(P, Rect)> = shown.iter().copied().zip(output.places).collect();
         let pass = ui.ctx().cumulative_pass_nr();
         ui.data_mut(|data| {
-            for ((tab, place), face) in places.iter().zip(&faces) {
+            for ((tab, place), face) in places.iter().zip(&faces[start..]) {
                 data.insert_temp(tab_place_id(tab.key()), (pass, *place));
                 data.insert_temp(tab_name_id(&face.name), (pass, *place));
             }
         });
         places
-    }
-
-    /// Dragging columns' edges, the lines between groups and the bottom
-    /// row's top edge.
-    pub fn splitters(&mut self, ui: &mut Ui, laid: &Laid<P>, theme: &Theme) {
-        let pointer = ui.input(|input| input.pointer.interact_pos());
-        let lit = Stroke::new(crate::ui::hairline_width(), theme.border_active);
-        for (side, column, rect) in &laid.edges {
-            let response = ui.interact(
-                *rect,
-                Id::unique(("sue-dock-edge", *side, *column)),
-                Sense::drag(),
-            );
-            if response.hovered() || response.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                ui.painter().vline(rect.center().x, rect.y_range(), lit);
-            }
-            if response.drag_started()
-                && let (Some(point), Some(found)) = (pointer, self.columns(*side).get(*column))
-            {
-                self.drag = Some(Drag::Edge {
-                    side: *side,
-                    column: *column,
-                    from: point.x,
-                    width: found.width,
-                });
-            }
-        }
-        for split in &laid.splits {
-            let response = ui.interact(
-                split.rect,
-                Id::unique(("sue-dock-split", split.holder, split.upper)),
-                Sense::drag(),
-            );
-            let across = split.holder.is_row();
-            if response.hovered() || response.dragged() {
-                if across {
-                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                    ui.painter()
-                        .vline(split.rect.center().x, split.rect.y_range(), lit);
-                } else {
-                    ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
-                    ui.painter()
-                        .hline(split.rect.x_range(), split.rect.center().y, lit);
-                }
-            }
-            if response.drag_started()
-                && let Some(point) = pointer
-                && let Some(groups) = self.groups_mut(split.holder)
-            {
-                let weight = |at: usize| groups.get(at).map_or(0.5, |group| group.weight);
-                let total: f32 = groups.iter().map(|group| group.weight.max(0.01)).sum();
-                self.drag = Some(Drag::Split {
-                    holder: split.holder,
-                    upper: split.upper,
-                    lower: split.lower,
-                    from: if across { point.x } else { point.y },
-                    weights: (weight(split.upper), weight(split.lower)),
-                    per_point: total / split.span.max(1.0),
-                });
-            }
-        }
-        if let Some(row) = laid.bottom {
-            let pass = ui.ctx().cumulative_pass_nr();
-            ui.ctx().data_mut(|data| {
-                data.insert_temp(Id::unique("sue-dock-bottom-row"), (pass, row));
-            });
-            let top = row.top();
-            let rect =
-                Rect::from_x_y_ranges(row.x_range(), egui::Rangef::new(top - 3.0, top + 3.0));
-            let response = ui.interact(rect, Id::unique("sue-dock-bottom-edge"), Sense::drag());
-            if response.hovered() || response.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
-                ui.painter().hline(row.x_range(), top, lit);
-            }
-            if response.drag_started()
-                && let Some(point) = pointer
-            {
-                // From the height drawn (a stored height taller than the
-                // window allows is drawn shorter), up to the room the
-                // layout gives the row.
-                let room = row.bottom() - laid.center.top() - BOTTOM_LEAVES;
-                self.drag = Some(Drag::Bottom {
-                    from: point.y,
-                    height: row.height(),
-                    most: room.max(BOTTOM_LEAST),
-                });
-            }
-        }
-        if let Some(row) = laid.top {
-            let edge = row.bottom();
-            let rect =
-                Rect::from_x_y_ranges(row.x_range(), egui::Rangef::new(edge - 3.0, edge + 3.0));
-            let response = ui.interact(rect, Id::unique("sue-dock-top-edge"), Sense::drag());
-            if response.hovered() || response.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
-                ui.painter().hline(row.x_range(), edge, lit);
-            }
-            if response.drag_started()
-                && let Some(grab) = pointer
-            {
-                self.drag = Some(Drag::Top {
-                    from: grab.y,
-                    height: self.top_height,
-                });
-            }
-        }
-        let down = ui.input(|input| input.pointer.primary_down());
-        match (self.drag, pointer) {
-            (
-                Some(Drag::Edge {
-                    side,
-                    column,
-                    from,
-                    width,
-                }),
-                Some(point),
-            ) if down => {
-                let delta = match side {
-                    Side::Left => point.x - from,
-                    Side::Right => from - point.x,
-                };
-                self.set_column_width(side, column, width + delta);
-            }
-            (
-                Some(Drag::Split {
-                    holder,
-                    upper,
-                    lower,
-                    from,
-                    weights,
-                    per_point,
-                }),
-                Some(point),
-            ) if down => {
-                let now = if holder.is_row() { point.x } else { point.y };
-                let moved = (now - from) * per_point;
-                let least = 0.08;
-                let up = (weights.0 + moved).max(least);
-                let low = (weights.0 + weights.1 - up).max(least);
-                if let Some(groups) = self.groups_mut(holder) {
-                    if let Some(group) = groups.get_mut(upper) {
-                        group.weight = weights.0 + weights.1 - low;
-                    }
-                    if let Some(group) = groups.get_mut(lower) {
-                        group.weight = low;
-                    }
-                }
-            }
-            (Some(Drag::Bottom { from, height, most }), Some(point)) if down => {
-                self.bottom_height = (height + from - point.y).clamp(BOTTOM_LEAST, most);
-            }
-            (Some(Drag::Top { from, height }), Some(point)) if down => {
-                let least = self
-                    .top
-                    .iter()
-                    .flat_map(|group| group.tabs.iter())
-                    .map(|tab| tab.min_height())
-                    .fold(24.0, f32::max)
-                    .min(90.0);
-                self.top_height = (height + point.y - from).clamp(least, 520.0);
-            }
-            (Some(Drag::Panel { .. }), _) => {}
-            (Some(_), _) if !down => self.drag = None,
-            _ => {}
-        }
-    }
-
-    /// While a palette is dragged: lights up where it would go and, when
-    /// it is let go, puts it there. Call it after the palettes, the
-    /// splitters and the floating windows.
-    pub fn drop_ui(&mut self, ui: &Ui, laid: &Laid<P>, title: &dyn Fn(P) -> String, theme: &Theme) {
-        let Some(Drag::Panel { panel, from, at }) = self.drag else {
-            return;
-        };
-        let (seen, down) =
-            ui.input(|input| (input.pointer.latest_pos(), input.pointer.primary_down()));
-        let at = seen.unwrap_or(at);
-        self.drag = Some(Drag::Panel { panel, from, at });
-        if (at - from).length() < DRAG_START {
-            if !down {
-                self.drag = None;
-            }
-            return;
-        }
-        let (drop, target) = self.drop_at(laid, at, panel);
-        if !down {
-            self.drag = None;
-            let floating = self.floating.iter().any(|(found, _)| *found == panel);
-            // A floating window moves by its own title bar.
-            if !(floating && matches!(drop, Target::Float(_))) {
-                self.put(panel, drop);
-            }
-            return;
-        }
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        // A floating palette dragged by its header moves its own window
-        // ([`Self::panel_drag`]): nothing more to show until it is over
-        // a place it docks in.
-        if matches!(drop, Target::Float(_))
-            && self.floating.iter().any(|(found, _)| *found == panel)
-        {
-            return;
-        }
-        let painter = ui
-            .ctx()
-            .layer_painter(LayerId::new(Order::Tooltip, Id::unique("sue-dock-drop")));
-        painter.rect_filled(target, 0.0, theme.border_active.gamma_multiply(0.25));
-        painter.rect_stroke(
-            target,
-            0.0,
-            Stroke::new(2.0, theme.border_active),
-            StrokeKind::Inside,
-        );
-        let label = painter.layout_no_wrap(title(panel), theme.font(theme.small_size), theme.text);
-        let ghost = Rect::from_min_size(at + vec2(14.0, 14.0), label.size() + vec2(16.0, 8.0));
-        painter.rect_filled(ghost, theme.control_radius, theme.panel);
-        painter.rect_stroke(
-            ghost,
-            theme.control_radius,
-            theme.hairline(),
-            StrokeKind::Inside,
-        );
-        painter.galley(
-            Align2::LEFT_CENTER
-                .align_size_within_rect(label.size(), ghost.shrink2(vec2(8.0, 0.0)))
-                .min,
-            label,
-            Color32::PLACEHOLDER,
-        );
     }
 }
 
@@ -2776,6 +2842,141 @@ mod tests {
     }
 
     #[test]
+    fn dock_stacks_follow_their_tabs_out_and_back_in_order() {
+        use Pane::{Brush, Color, History, Layers, Nav};
+        let mut dock = classic();
+        dock.put(
+            Color,
+            Target::Join {
+                anchor: Brush,
+                before: false,
+            },
+        );
+        dock.put(
+            History,
+            Target::Join {
+                anchor: Color,
+                before: false,
+            },
+        );
+        let point = pos2(521.0, 262.0);
+        assert!(dock.put_stack(Color, Target::Float(point), true));
+        assert_eq!(dock.stack_tabs(History), [Brush, Color, History]);
+        assert_eq!(dock.floating_front(Brush, &|_| true), Some(Color));
+        let laid = dock.layout(body(), &|_| true, 0.0);
+        assert_eq!(laid.float_targets.len(), 1);
+        let (drop, _) = dock.drop_at(&laid, point + vec2(64.0, 43.0), Nav);
+        assert!(matches!(drop, Target::Join { anchor: Color, .. }));
+        dock.put(Nav, drop);
+        assert_eq!(dock.stack_tabs(Nav), [Brush, Color, History, Nav]);
+        assert_eq!(dock.floating_front(Brush, &|p| p != Nav), Some(Brush));
+        let moved = Rect::from_min_size(pos2(371.0, 220.0), vec2(415.0, 247.0));
+        dock.set_floating_rect(Nav, moved);
+        assert!(dock.floating.iter().all(|(_, r)| *r == moved));
+        let lines = dock.to_lines();
+        let mut saved = DockLayout::<Pane>::from_lines(&lines).unwrap();
+        assert_eq!(saved.to_lines(), lines);
+        assert_eq!(saved.floating_front(History, &|_| true), Some(Nav));
+        saved.put(Brush, Target::Float(pos2(36.0, 50.0)));
+        assert_eq!(saved.stack_tabs(History), [Color, History, Nav]);
+        assert_eq!(saved.stack_tabs(Brush), [Brush]);
+        assert!(!saved.put_stack(
+            Nav,
+            Target::Join {
+                anchor: History,
+                before: true
+            },
+            true
+        ));
+        assert!(saved.put_stack(
+            History,
+            Target::Join {
+                anchor: Layers,
+                before: true
+            },
+            true
+        ));
+        assert_eq!(saved.stack_tabs(Layers), [Color, History, Nav, Layers]);
+        assert_eq!(saved.floating.len(), 1);
+        assert!(saved.put_stack(History, Target::LeftIcon, true));
+        let laid = saved.layout(body(), &|_| true, 0.0);
+        assert_eq!(laid.left_icons, [Color, History, Nav, Layers]);
+        assert_eq!(laid.left_icon_groups.len(), 1);
+        assert_eq!(
+            saved
+                .drop_at(&laid, laid.left_strip.unwrap().center(), Brush)
+                .0,
+            Target::LeftIcon
+        );
+        let saved = DockLayout::<Pane>::from_lines(&saved.to_lines()).unwrap();
+        assert_eq!(saved.pinned_side(Nav), Some(Side::Left));
+    }
+
+    #[test]
+    fn malformed_dock_settings_do_not_duplicate_widgets_or_break_measurements() {
+        let mut lines = classic().to_lines();
+        lines.extend(
+            [
+                "column left inf NaN:color+color -5:nav",
+                "bottom NaN 1:tools",
+                "top inf 999:layers",
+                "float NaN 35 88 88 brush",
+                "float 55 0 -4 2 color",
+                "window -56 -34 inf 2 history",
+                "float-tabs 1:brush+color",
+                "pin-left history",
+                "icon history",
+            ]
+            .map(str::to_owned),
+        );
+        let dock = DockLayout::<Pane>::from_lines(&lines).unwrap();
+        assert!(dock.floating.is_empty() && dock.windows.is_empty());
+        assert_eq!(dock.stack_tabs(Pane::Color), [Pane::Color]);
+        let laid = dock.layout(body(), &|_| true, 0.0);
+        assert!(laid.center.is_finite());
+        assert!(laid.groups.iter().all(|g| g.rect.is_finite()));
+        assert_eq!(laid.left_icons, [Pane::History]);
+        assert!(laid.icons.is_empty());
+        for panel in Pane::all() {
+            assert!(
+                laid.groups
+                    .iter()
+                    .filter(|group| group.tabs.contains(panel))
+                    .count()
+                    <= 1
+            );
+        }
+    }
+
+    #[test]
+    fn a_locked_layout_keeps_tabs_selectable_and_remembers_the_lock() {
+        let mut dock = classic();
+        dock.locked = true;
+        dock.begin_drag(Pane::Brush, pos2(120.0, 62.0));
+        assert!(!dock.dragging());
+        dock.put(
+            Pane::History,
+            Target::Join {
+                anchor: Pane::Color,
+                before: false,
+            },
+        );
+        dock.choose(Pane::Color);
+        let lines = dock.to_lines();
+        let mut restored = DockLayout::<Pane>::from_lines(&lines).unwrap();
+        assert_eq!(restored.to_lines(), lines);
+        assert!(restored.locked);
+        assert!(
+            !DockLayout::<Pane>::from_lines(&classic().to_lines())
+                .unwrap()
+                .locked
+        );
+        restored.locked = false;
+        restored.begin_drag(Pane::Brush, pos2(120.0, 62.0));
+        assert!(restored.dragging());
+    }
+
+    #[test]
     fn a_layout_round_trips_as_lines_and_reads_older_lines() {
         let mut dock = DockLayout::<Pane>::default();
         dock.put(
@@ -2830,6 +3031,47 @@ mod tests {
         assert!(laid.icons.contains(&Pane::Layers));
         assert!(laid.center.width() >= MIN_CENTER - 0.5);
         assert!(laid.docked().any(|(pane, _)| pane == Pane::Tools));
+    }
+
+    #[test]
+    fn a_manually_widened_tool_column_shrinks_only_while_the_viewport_is_small() {
+        let mut dock = DockLayout::<Pane>::default();
+        dock.set_column_width(Side::Left, 0, 520.);
+        let saved = dock.to_lines();
+        let wide = dock.layout(body(), &all, 0.);
+        for width in [320., 640., 720., 390.] {
+            let bounds = Rect::from_min_size(pos2(12., 36.), vec2(width, 432.));
+            let laid = dock.layout(bounds, &all, 0.);
+            let (_, tools) = laid.docked().find(|(p, _)| *p == Pane::Tools).unwrap();
+            assert!(tools.width() >= 46. && bounds.contains_rect(tools));
+            assert!(laid.center.width() >= (width - 46. - 2. * STRIP).min(MIN_CENTER) - 0.01);
+            assert!(bounds.contains_rect(laid.center));
+            assert!(!laid.center.shrink(1.).intersects(tools));
+        }
+        assert_eq!(dock.to_lines(), saved);
+        assert_eq!(dock.layout(body(), &all, 0.).center, wide.center);
+    }
+
+    #[test]
+    fn interrupted_dock_moves_restore_every_tab_in_a_floating_stack() {
+        let mut dock = DockLayout::<Pane>::default();
+        dock.float(Pane::Color, pos2(80., 40.));
+        dock.put(
+            Pane::Layers,
+            Target::Join {
+                anchor: Pane::Color,
+                before: false,
+            },
+        );
+        let initial = dock.clone();
+        dock.begin_drag(Pane::Layers, pos2(100., 45.));
+        dock.set_floating_rect(
+            Pane::Layers,
+            Rect::from_min_size(pos2(230., 90.), vec2(260., 320.)),
+        );
+        assert_ne!(dock.floating, initial.floating);
+        dock.cancel_drag();
+        assert_eq!(dock, initial);
     }
 
     #[test]

@@ -50,6 +50,22 @@ cannot-bring-back = Cannot bring the discarded work back: { $error }
 cannot-remember-the-recent-files = Cannot remember the recent files: { $error }
 opened-2 = Opened { $value }{ $value2 }
 
+## Named project recovery points
+
+recovery-failed = Recovery could not finish. { $error }
+recovery-busy = Wait for the current project write to finish and try again.
+recovery-empty = Create or open a project first.
+recovery-preview = Finish the current edit before creating a recovery point.
+recovery-transfer = Creating recovery point “{ $name }”
+recovery-stopped = The recovery job stopped.
+recovery-invalid = Choose an available recovery point.
+recovery-existing = Choose a new file name. Sue keeps existing files intact.
+recovery-extension = Choose a name ending in .sue.
+recovery-copy-title = Save Recovery Point as a New Project
+recovery-copy-file = Recovered.sue
+recovery-created = Created recovery point “{ $name }”.
+recovery-partial = Created recovery point “{ $name }”. Sue could not remove older points. { $error }
+
 ## update.rs: Sue's own updates
 
 checking-for-updates = Checking for updates
@@ -86,3 +102,10 @@ update-android-conflict = This copy of Sue was signed with an older key, so Andr
 # Saving and keeping work on a background job (the transfers list).
 unsaved-work-transfer = Unsaved work: { $title }
 the-save-stopped = the save stopped before it was done
+
+invalid-native-project = This file does not contain a Sue project. Check the file type or try a recovery copy.
+
+image-drop-title = Download dropped image?
+image-drop-question = The browser provided a link. Download the image from { $domain } without signing in?
+image-drop-download = Download
+image-drop-failed = Could not download this image. Try copying and pasting it or dropping a saved file.

@@ -33,6 +33,8 @@ pub(crate) enum ImportAs {
 pub(crate) struct ImportMany {
     pub paths: Vec<PathBuf>,
     pub how: ImportAs,
+    /// Drop location in picture pixels when placed as layers.
+    pub at: Option<egui::Pos2>,
 }
 
 /// File names in the order people count them: `img2` before `img10`,
@@ -131,9 +133,19 @@ impl SuePaint {
     /// Several pictures came in together: with a canvas open, asks what
     /// they become; with none, each opens as a canvas.
     pub(crate) fn ask_import_many(&mut self, cx: &mut AppletContext<'_>, paths: Vec<PathBuf>) {
+        self.ask_place_many(cx, paths, None);
+    }
+
+    pub(crate) fn ask_place_many(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        paths: Vec<PathBuf>,
+        at: Option<egui::Pos2>,
+    ) {
         let mut many = ImportMany {
             paths,
             how: ImportAs::Layers,
+            at,
         };
         many.paths.sort_by(|a, b| natural_order(a, b));
         many.paths.dedup();
@@ -154,7 +166,11 @@ impl SuePaint {
                 many.paths.sort_by(|a, b| natural_order(a, b));
             }
         } else {
-            self.ask_import_many(cx, vec![path.to_path_buf()]);
+            let at = self
+                .chrome
+                .landing
+                .or_else(|| self.placement_point(cx, None, self.viewport));
+            self.ask_place_many(cx, vec![path.to_path_buf()], at);
         }
     }
 
@@ -175,7 +191,7 @@ impl SuePaint {
         let (mark, recorded) = (cx.history.cursor(), cx.history.len());
         if many.how == ImportAs::Layers {
             for path in &many.paths {
-                self.open_picked(cx, path, true);
+                self.open_picked_at(cx, path, true, many.at);
             }
             fold_since(cx, mark, label);
             self.cel_new_layers(cx, before.as_deref(), recorded);

@@ -28,12 +28,18 @@ pub(super) fn text_ui(
     theme: &Theme,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
+    let before = lettering.has_ranges().then(|| lettering.content.clone());
     let edit = ui.add(
         egui::TextEdit::multiline(&mut lettering.content)
             .desired_rows(5)
             .desired_width(f32::INFINITY)
             .hint_text(tr!("type-here")),
     );
+    if edit.changed()
+        && let Some(before) = before
+    {
+        lettering.follow_edit(&before);
+    }
     // Its name for assistive technology and in its tooltip, as every
     // other control of the dialog has.
     let words = tr!("text");

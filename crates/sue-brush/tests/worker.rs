@@ -845,3 +845,346 @@ fn a_brush_with_paint_behaviours_shows_what_it_lays_and_replays() {
         "the replay lays the same bytes"
     );
 }
+
+#[test]
+fn a_sparse_preparation_clips_edges_and_merges_overlapping_copies_once() {
+    use sue_brush::worker::Canvas;
+
+    let base = patterned(201, 153);
+    let queue = wave([-28.0, -15.0], [229.0, 170.0], 0.15, 9.0);
+    for (preset, symmetry) in [
+        (pen(12.0, 0.8), false),
+        (pen(12.0, 0.8), true),
+        (
+            sue_brush::presets::find("sue.brush.oil_paint").unwrap(),
+            true,
+        ),
+    ] {
+        let brush = black(preset);
+        let mut canvas = Canvas {
+            snapshot: Some(base.clone()),
+            keep_alpha: symmetry,
+            ..Canvas::default()
+        };
+        if symmetry {
+            canvas.copies = vec![
+                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                [-1.0, 0.0, 0.0, 1.0, 201.0, 0.0],
+            ];
+        }
+        let mut stroke = Stroke::on(&brush, Settings::new(Device::Pen), 1, canvas);
+        stroke
+            .update(&mut queue.clone().into(), None, None)
+            .unwrap();
+        stroke.prepare(&base, EntityId::NIL, "Paint");
+        let apart = stroke.take_edit().unwrap().unwrap();
+        let mut layer = base.clone();
+        let direct = stroke
+            .commit(&mut layer, [0, 0], EntityId::NIL, "Paint")
+            .unwrap();
+        assert!(!direct.is_empty());
+        assert!(apart.patches() == direct.patches());
+    }
+}
+
+#[test]
+fn watercolor_pooling_replays_and_undoes_a_prepared_tiled_stroke() {
+    use sue_brush::paint::{Behaviours, Colors, Resources, WatercolorEdge};
+    use sue_brush::replay::{self, ENGINE, Recorder};
+    use sue_brush::worker::Canvas;
+    let base = patterned(233, 119);
+    let mut arena = Arena::new();
+    let layer = arena.spawn("layer", base.clone());
+    let id = arena.get(layer).unwrap().id();
+    for (wet, build_up, after_stroke, vivid) in [
+        (true, false, true, false),
+        (true, true, false, false),
+        (false, false, true, false),
+        (true, false, true, true),
+        (true, true, false, true),
+        (false, false, true, true),
+    ] {
+        let mut preset = pencil(33.0);
+        preset.build_up = build_up;
+        preset.mix = wet.then_some(sue_model::brush::Mixing {
+            load: 0.67,
+            ..sue_model::brush::Mixing::new(0.4)
+        });
+        Behaviours {
+            watercolor: Some(WatercolorEdge {
+                after_stroke,
+                ..WatercolorEdge::default()
+            }),
+            vivid: vivid.then(sue_brush::paint::VividEdge::default),
+            pooling: if vivid { 0.0 } else { 0.8 },
+            ..Behaviours::default()
+        }
+        .write_to(&mut preset);
+        let brush = Brush::new(preset.clone(), [0.15, 0.55, 0.8]);
+        let mut recorder = Recorder::new(
+            ENGINE,
+            [8; 32],
+            &Settings::new(Device::Pen),
+            Colors {
+                main: brush.color,
+                sub: brush.sub_color,
+            },
+            Vec::new(),
+        );
+        let mut stroke = Stroke::on(
+            &brush,
+            recorder.settings(),
+            1,
+            Canvas {
+                snapshot: Some(base.clone()),
+                ..Canvas::default()
+            },
+        );
+        let live = stroke.live();
+        for part in wave([10.0, 30.0], [222.0, 80.0], 0.3, 16.0).chunks(12) {
+            let mut frame = part.iter().filter_map(|s| recorder.take(*s)).collect();
+            stroke.update(&mut frame, None, None).unwrap();
+        }
+        stroke.prepare(&base, id, "Wash");
+        let prepared = stroke.take_edit().unwrap().unwrap();
+        let direct = commit(&mut arena, layer, &stroke, [0, 0]);
+        assert!(direct.patches().len() > 2);
+        assert!(prepared.patches() == direct.patches());
+        let drawn = layer_bytes(&arena, layer);
+        for (i, px) in drawn.as_chunks::<4>().0.iter().enumerate() {
+            let background: [u8; 4] = base.bytes().unwrap()[i * 4..i * 4 + 4].try_into().unwrap();
+            let shown = live
+                .pixel(i as i64 % 233, i as i64 / 233)
+                .unwrap_or(background);
+            assert_eq!(shown.as_slice(), px, "preview at pixel {i}");
+        }
+        let mut again = base.clone();
+        replay::paint(
+            &recorder.finish(),
+            &preset,
+            Resources::default(),
+            &mut again,
+            [0, 0],
+            false,
+        )
+        .unwrap();
+        assert!(again.bytes().unwrap() == drawn);
+        let mut history = UndoStack::new();
+        history.record(prepared);
+        history.undo(&mut arena).unwrap();
+        assert!(base.bytes().unwrap() == layer_bytes(&arena, layer));
+        history.redo(&mut arena).unwrap();
+        assert!(drawn == layer_bytes(&arena, layer));
+        history.undo(&mut arena).unwrap();
+    }
+}
+
+/// An oil brush used to stay completely invisible until enough points
+/// were final. With a percentage taper that meant the entire stroke.
+#[test]
+fn wet_paint_shows_from_the_first_contact_and_leaves_no_preview_behind() {
+    use sue_brush::worker::Canvas;
+    let raster = white(227, 117);
+    let path = [
+        Sample::new(Kind::Down, [32.0, 58.0], 0.0),
+        Sample::new(Kind::Move, [86.0, 39.0], 0.03),
+        Sample::new(Kind::Move, [144.0, 68.0], 0.06),
+        Sample::new(Kind::Move, [193.0, 53.0], 0.09),
+        Sample::new(Kind::Up, [193.0, 53.0], 0.10),
+    ];
+    for name in [
+        "sue.brush.oil_paint",
+        "sue.brush.gouache",
+        "sue.brush.wet_wash",
+    ] {
+        let mut preset = sue_brush::presets::find(name).unwrap();
+        preset.input.stabilization = 0;
+        preset.set(param::SIZE, 20.0);
+        preset.taper = Taper {
+            start: 15.0,
+            end: 15.0,
+            mode: TaperMode::Percent,
+            ..Taper::default()
+        };
+        let brush = black(preset);
+        let start = || {
+            Stroke::on(
+                &brush,
+                Settings::new(Device::MOUSE),
+                1,
+                Canvas {
+                    snapshot: Some(raster.clone()),
+                    ..Canvas::default()
+                },
+            )
+        };
+        let mut stepped = start();
+        let live = stepped.live();
+        stepped.update(&mut [path[0]].into(), None, None).unwrap();
+        assert!(
+            live.pixel(32, 58).is_some_and(|p| p[0] < 255),
+            "{name} at landing"
+        );
+        assert!(live.bounds().is_some(), "{name} has visible paint");
+        for sample in &path[1..4] {
+            stepped.update(&mut [*sample].into(), None, None).unwrap();
+        }
+        assert!(
+            live.pixel(144, 68).is_some_and(|p| p[0] < 255),
+            "{name} follows the pen"
+        );
+        stepped.update(&mut [path[4]].into(), None, None).unwrap();
+        let mut one = start();
+        one.update(&mut path.into(), None, None).unwrap();
+        let merge = |stroke: &Stroke| {
+            let mut layer = raster.clone();
+            stroke
+                .commit(&mut layer, [0, 0], EntityId::NIL, "Paint")
+                .unwrap();
+            layer
+        };
+        let final_layer = merge(&one);
+        assert_eq!(
+            final_layer.bytes(),
+            merge(&stepped).bytes(),
+            "{name} never picks up a preview"
+        );
+        for (i, px) in final_layer
+            .bytes()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let x = i as i64 % 227;
+            let y = i as i64 / 227;
+            assert_eq!(
+                live.pixel(x, y).unwrap_or([255; 4]).as_slice(),
+                px,
+                "{name} at {x},{y}"
+            );
+        }
+    }
+}
+
+/// A scribble can revisit a small square enough times to exceed a frame's
+/// budget on lift. With percentage taper none of it was final until Up.
+#[test]
+fn a_long_provisional_tail_counts_as_work_on_lift() {
+    let base = white(256, 256);
+    let mut samples = vec![Sample::new(Kind::Down, [72.0, 128.0], 0.0)];
+    for i in 1..=2400 {
+        let t = f64::from(i) / RATE;
+        let angle = t * 24.0;
+        samples.push(Sample::new(
+            Kind::Move,
+            [
+                128.0 - 56.0 * angle.cos() as f32,
+                128.0 + 46.0 * angle.sin() as f32,
+            ],
+            t,
+        ));
+    }
+    let last = *samples.last().unwrap();
+    let up = Sample {
+        kind: Kind::Up,
+        time: last.time + 1.0 / RATE,
+        ..last
+    };
+    let mut preset = BrushPreset::new("Tapered pen");
+    preset.input.stabilization = 0;
+    preset.set(param::SIZE, 112.0);
+    preset.taper = Taper {
+        start: 8.0,
+        end: 8.0,
+        mode: TaperMode::Percent,
+        ..Taper::default()
+    };
+    for buildup in [false, true] {
+        preset.build_up = buildup;
+        let brush = black(preset.clone());
+        let render = |preview: bool| {
+            let mut worker = StrokeWorker::start(
+                Arc::new(JobPool::inline()),
+                &brush,
+                Settings::new(Device::MOUSE),
+            );
+            worker.push_all(&samples);
+            if preview {
+                let _ = worker.poll();
+                assert_eq!(worker.live().progress().0, samples.len() as u64);
+            }
+            worker.push(up);
+            if preview {
+                let remaining = worker.work_left(112 * 112);
+                assert!(remaining > 16_777_216, "on lift {remaining}");
+            }
+            for _ in 0..100 {
+                let _ = worker.poll();
+                if worker.is_settled() {
+                    break;
+                }
+            }
+            assert!(worker.is_settled());
+            assert_eq!(worker.work_left(112 * 112), 0);
+            let stroke = worker.finish().expect("finished");
+            let mut layer = base.clone();
+            stroke
+                .commit(&mut layer, [0, 0], EntityId::NIL, "Stroke")
+                .expect("edit")
+        };
+        let preview = render(true);
+        assert!(!preview.is_empty());
+        assert!(preview.patches() == render(false).patches());
+    }
+}
+
+#[test]
+fn a_stopped_lift_keeps_the_same_pixels_on_busy_and_inline_workers() {
+    let mut samples = wave([20.0, 40.0], [204.0, 40.0], 0.1, 0.0);
+    let mut up = samples.pop().unwrap();
+    up.time = samples.last().unwrap().time + 0.034;
+    for build_up in [false, true] {
+        let render = |flick: bool, stop: bool, poll: bool, pool: Arc<JobPool>| {
+            let mut preset = BrushPreset::new("Stopped pen");
+            preset.set(param::SIZE, 12.0);
+            preset.input.flick = flick;
+            preset.build_up = build_up;
+            let mut worker = StrokeWorker::start(pool, &black(preset), Settings::new(Device::Pen));
+            worker.push_all(&samples);
+            let _ = worker.poll();
+            if stop {
+                worker.suppress_flick();
+            }
+            worker.push(up);
+            if poll {
+                let _ = worker.poll();
+            }
+            let stroke = worker.finish().unwrap();
+            assert_eq!(stroke.paints_behaviours(), build_up);
+            let mut layer = white(274, 88);
+            stroke
+                .commit(&mut layer, [0, 0], EntityId::NIL, "Stroke")
+                .unwrap();
+            layer
+        };
+        let inline = Arc::new(JobPool::inline());
+        let busy = Arc::new(JobPool::new(2));
+        let reference = render(false, false, false, inline.clone());
+        let carried = render(true, false, true, inline.clone());
+        assert!(reference.bytes().unwrap() != carried.bytes().unwrap());
+        for pool in [inline, busy] {
+            for poll in [true, false] {
+                let actual = render(true, true, poll, pool.clone());
+                assert!(
+                    reference.bytes().unwrap() == actual.bytes().unwrap(),
+                    "build up {build_up}, {} threads, poll {poll}",
+                    pool.threads()
+                );
+            }
+        }
+        let label = if build_up { "build-up" } else { "pen" };
+        shoot(&format!("stop-{label}"), &carried, &reference);
+    }
+}

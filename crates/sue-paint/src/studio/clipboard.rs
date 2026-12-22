@@ -150,6 +150,50 @@ impl SuePaint {
         sue_platform::copy_image(raster.width(), raster.height(), pixels.to_vec());
     }
 
+    /// An explicit desktop paste may carry a picture copied in a different
+    /// app. Action playback and headless runs never read the OS clipboard.
+    pub(crate) fn paste_command(&mut self, cx: &mut AppletContext<'_>) {
+        let name = tr!("pasted");
+        if cx.view.interactive
+            && !self.auto.replaying
+            && self.auto.recording.is_none()
+            && let Some(raster) = sue_platform::paste_image()
+            && !self
+                .clipboard
+                .as_ref()
+                .is_some_and(|clip| matches_copy(&clip.raster, &raster))
+        {
+            let Some(picture) = self.picture() else {
+                return;
+            };
+            let Some(size) = cx
+                .world
+                .arena
+                .get_by_id(picture)
+                .ok()
+                .and_then(picture::size)
+            else {
+                return;
+            };
+            let entity = clipboard_layer(raster, size, &name);
+            let id = entity.id();
+            let edit = doc::landed(&cx.world.arena, picture, self.layer(), entity);
+            if Self::apply(cx, edit)
+                && let Some(doc) = self.doc_mut()
+            {
+                doc.layer = Some(id);
+                doc.picked.clear();
+                doc.mask_edit = false;
+                doc.set_selection(None);
+                self.show_placed(picture, id);
+            }
+        } else if self.clipboard.is_some() {
+            self.paste(cx, &name);
+        } else if cx.view.interactive {
+            cx.notify(tr!("paste-image-empty"));
+        }
+    }
+
     /// Pastes the copied pixels as a new layer above the current one.
     pub(crate) fn paste(&mut self, cx: &mut AppletContext<'_>, name: &str) {
         let (Some(picture), Some(clip)) = (self.picture(), self.clipboard.clone()) else {
@@ -187,5 +231,62 @@ impl SuePaint {
         {
             doc.layer = Some(id);
         }
+    }
+}
+
+// When the operating system still holds Sue's own copy keep its original
+// selection origin and the full-precision pixels from our internal clip.
+fn matches_copy(a: &RasterTile2D, b: &RasterTile2D) -> bool {
+    a.width() == b.width() && a.height() == b.height() && a.bytes() == b.bytes()
+}
+
+fn clipboard_layer(raster: RasterTile2D, page: [u32; 2], name: &str) -> sue_core::Entity {
+    let at = egui::pos2(page[0] as f32 * 0.5, page[1] as f32 * 0.5);
+    let offset = SuePaint::image_offset(at, page, [raster.width(), raster.height()]);
+    let mut layer = sue_core::Entity::new(name, raster).with_class(sue_model::class::LAYER);
+    for (key, value) in [picture::X, picture::Y].into_iter().zip(offset) {
+        if value != 0 {
+            layer = layer.with_property(key, value);
+        }
+    }
+    layer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sue_core::{Arena, UndoStack};
+
+    #[test]
+    fn clipboard_bitmap_retains_alpha_and_overhang_and_undo() {
+        let mut arena = Arena::new();
+        let mut history = UndoStack::new();
+        let (create, picture) = doc::create(&doc::NewPicture {
+            width: 4,
+            height: 6,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        history.apply(&mut arena, create).unwrap();
+        let bytes = [55, 33, 11, 88].repeat(8 * 2);
+        let tile = RasterTile2D::from_bytes(8, 2, PixelFormat::Rgba8, bytes.clone()).unwrap();
+        let other = RasterTile2D::from_bytes(4, 4, PixelFormat::Rgba8, bytes.clone()).unwrap();
+        assert!(matches_copy(&tile, &tile));
+        assert!(!matches_copy(&tile, &other));
+        let layer = clipboard_layer(tile, [4, 6], "Clipboard");
+        let id = layer.id();
+        let edit = doc::landed(&arena, picture, None, layer);
+        history.apply(&mut arena, edit).unwrap();
+        let info = doc::layers(&arena, picture)
+            .into_iter()
+            .find(|i| i.id == id)
+            .unwrap();
+        assert_eq!(info.style.offset, [-2, 2]);
+        assert_eq!(doc::raster(&arena, id).unwrap().bytes().unwrap(), bytes);
+        history.undo(&mut arena).unwrap();
+        assert!(doc::raster(&arena, id).is_none());
+        history.redo(&mut arena).unwrap();
+        assert_eq!(doc::raster(&arena, id).unwrap().bytes().unwrap(), bytes);
     }
 }

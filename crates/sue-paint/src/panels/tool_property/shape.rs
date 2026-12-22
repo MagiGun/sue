@@ -11,13 +11,14 @@
 //! engine paints with and the brush files keep (`crate::brush_rows`).
 
 use egui::{RichText, Ui};
+use sue_brush::paint::wet::MixingSpace;
 use sue_brush::paint::{Behaviours, Flip, ParticleDirection, Spray, TipBlend, TipOrder};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Space, TextRole};
 
 use super::{Category, Rows};
 use crate::brush_rows::{BrushWork, preset_rows_of, tips_of};
-use crate::tools::brush_rows::{AntiOverflow, Gap, PresetRows};
+use crate::tools::brush_rows::{AntiOverflow, Gap, PresetRows, ThicknessSource};
 use crate::tools::{SubTool, Tool};
 
 /// Changes `sub`'s preset rows with `change`, which says whether it
@@ -93,7 +94,8 @@ pub(super) fn ink_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         return;
     }
     let mut r = preset_rows_of(sub);
-    let mut changed = rows.percent(
+    let mut changed = pigment_row(ui, rows, &mut r);
+    changed |= rows.percent(
         ui,
         "paint-amount",
         Category::Ink,
@@ -123,6 +125,9 @@ pub(super) fn ink_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         0.0,
         100.0,
     );
+    if sub.tool != Tool::Blend {
+        changed |= split_load_rows(ui, rows, sub, &mut r);
+    }
     changed |= rows.percent(
         ui,
         "blur-intensity",
@@ -135,6 +140,93 @@ pub(super) fn ink_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
     if changed {
         sub.brush_rows.preset = Some(r);
     }
+}
+
+/// The built-in blenders have a separate panel and no paint to load.
+pub(super) fn blender_ink(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
+    if rows.draws("pigment-mixing", Category::Ink) {
+        edit_rows(sub, |r| pigment_row(ui, rows, r));
+    }
+}
+
+fn pigment_row(ui: &mut Ui, rows: &mut Rows<'_>, r: &mut PresetRows) -> bool {
+    let mut enabled = r.mixing_space == MixingSpace::Pigment;
+    if !rows.check(
+        ui,
+        "pigment-mixing",
+        Category::Ink,
+        &tr!("pigment-mixing"),
+        Some(&tr!("pigment-mixing-hint")),
+        &mut enabled,
+    ) {
+        return false;
+    }
+    r.mixing_space = if enabled {
+        MixingSpace::Pigment
+    } else {
+        MixingSpace::Classic
+    };
+    true
+}
+
+/// Load the active and alternate colors on opposite sides of a mixing tip.
+fn split_load_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &SubTool, r: &mut PresetRows) -> bool {
+    let picture_colors = sub.tip.keep_colors
+        && tips_of(sub).into_iter().any(|id| {
+            crate::brush::shape(id)
+                .is_some_and(|tip| tip.colors.is_some() || tip.opaque_rgba.is_some())
+        });
+    if picture_colors || r.amount <= 0.0 {
+        let message = if picture_colors {
+            tr!("split-load-image")
+        } else {
+            tr!("split-load-empty")
+        };
+        let _ = rows.named_row(
+            ui,
+            "split-load",
+            Category::Ink,
+            &tr!("split-load"),
+            |ui, theme, _| {
+                ui.label(super::small_text(theme)(&message));
+            },
+        );
+        return false;
+    }
+    let mut enabled = r.split_load.is_some();
+    let mut changed = rows.check(
+        ui,
+        "split-load",
+        Category::Ink,
+        &tr!("split-load"),
+        Some(&tr!("split-load-hint")),
+        &mut enabled,
+    );
+    if changed {
+        r.split_load = enabled.then(Default::default);
+    }
+    if let Some(load) = &mut r.split_load {
+        changed |= rows.percent(
+            ui,
+            "split-load-softness",
+            Category::Ink,
+            &tr!("split-load-softness"),
+            &mut load.softness,
+            0.0,
+            100.0,
+        );
+        changed |= rows.slider(
+            ui,
+            "split-load-angle",
+            Category::Ink,
+            &tr!("split-load-angle"),
+            &mut load.angle,
+            -180.0..=180.0,
+            "\u{b0}",
+            false,
+        );
+    }
+    changed
 }
 
 /// Brush Shape (00:29:47): a list of ready-made shapes, Apply to lay the
@@ -193,8 +285,13 @@ fn flip_names() -> Vec<String> {
 /// Brush Tip (00:29:53, 00:30:24, 00:30:34, FGV-24): round or pictures,
 /// the list of pictures with a picker that searches their names and tags
 /// (00:45:55), thickness and its direction, flips, the brush density and
-/// adjusting it by the gap.
-pub(super) fn tip_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool, work: &mut BrushWork) {
+/// adjusting it by the gap. Returns whether a round tip can turn.
+pub(super) fn tip_rows(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    sub: &mut SubTool,
+    work: &mut BrushWork,
+) -> bool {
     let tips = tips_of(sub);
     let mut kind = usize::from(!tips.is_empty());
     if rows.choice(
@@ -219,18 +316,24 @@ pub(super) fn tip_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool, work
     }
     if kind == 1 || work.tip_search.is_some() {
         tip_list(ui, rows, sub, work, &tips);
+        if !sub.tip.eraser
+            && tips.iter().any(|&id| {
+                crate::brush::shape(id)
+                    .is_some_and(|tip| tip.colors.is_some() || tip.opaque_rgba.is_some())
+            })
+        {
+            rows.check(
+                ui,
+                "tip-keep-colors",
+                Category::BrushTip,
+                &tr!("tip-keep-colors"),
+                Some(&tr!("tip-keep-colors-hint")),
+                &mut sub.tip.keep_colors,
+            );
+        }
     }
     let mut r = preset_rows_of(sub);
-    let mut changed = rows.percent(
-        ui,
-        "tip-thickness",
-        Category::BrushTip,
-        &tr!("thickness"),
-        &mut r.thickness,
-        1.0,
-        100.0,
-    );
-    r.thickness = r.thickness.clamp(0.01, 1.0);
+    let mut changed = thickness_rows(ui, rows, &mut r);
     let mut direction = usize::from(r.vertical);
     if rows.choice(
         ui,
@@ -252,6 +355,7 @@ pub(super) fn tip_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool, work
         0.0,
         100.0,
     );
+    let directional = r.directional();
     if changed {
         sub.brush_rows.preset = Some(r);
     }
@@ -280,6 +384,84 @@ pub(super) fn tip_rows(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool, work
     ) {
         edit_behaviours(sub, |b| b.gap_density = by_gap);
     }
+    directional
+}
+
+/// The first slider is the resting thickness. Keep the second endpoint
+/// steady when the first one moves, even when the tip gets wider on tilt.
+fn thickness_rows(ui: &mut Ui, rows: &mut Rows<'_>, r: &mut PresetRows) -> bool {
+    use ThicknessSource::{Custom, Fixed, Pressure, Speed, Tilt};
+    let old = r.thickness_by.source();
+    let mut end = r.thickness_by.endpoint(r.thickness);
+    let mut changed = rows.percent(
+        ui,
+        "tip-thickness",
+        Category::BrushTip,
+        &tr!("thickness"),
+        &mut r.thickness,
+        1.0,
+        100.0,
+    );
+    r.thickness = r.thickness.clamp(0.01, 1.0);
+    if old == Custom {
+        let label = tr!("tip-thickness-custom");
+        let _ = rows.named_row(
+            ui,
+            "tip-thickness-by",
+            Category::BrushTip,
+            &label,
+            |ui, theme, _| {
+                ui.label(super::small_text(theme)(&label));
+            },
+        );
+        return changed;
+    }
+    let sources = [Fixed, Tilt, Pressure, Speed];
+    let mut at = sources
+        .iter()
+        .position(|&source| source == old)
+        .unwrap_or(0);
+    if rows.choice(
+        ui,
+        "tip-thickness-by",
+        Category::BrushTip,
+        &tr!("tip-thickness-by"),
+        &mut at,
+        &[
+            tr!("tip-thickness-fixed"),
+            tr!("pen-tilt"),
+            tr!("pen-pressure"),
+            tr!("tip-thickness-speed"),
+        ],
+    ) {
+        if old == Fixed {
+            // Start with a visible change for both a circle and a flat marker.
+            end = if r.thickness > 0.5 { 0.22 } else { 0.85 };
+        }
+        changed = true;
+    }
+    let source = sources[at];
+    let endpoint = match source {
+        Tilt => Some(tr!("tip-thickness-tilt-end")),
+        Pressure => Some(tr!("tip-thickness-pressure-end")),
+        Speed => Some(tr!("tip-thickness-speed-end")),
+        Fixed | Custom => None,
+    };
+    if let Some(label) = endpoint {
+        changed |= rows.percent(
+            ui,
+            "tip-thickness-end",
+            Category::BrushTip,
+            &label,
+            &mut end,
+            1.0,
+            100.0,
+        );
+    }
+    if changed {
+        r.thickness_by.set(source, r.thickness, end);
+    }
+    changed
 }
 
 /// The tip's pictures, each with a button that takes it out, and the

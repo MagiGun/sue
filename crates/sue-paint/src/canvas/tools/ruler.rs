@@ -85,9 +85,14 @@ impl SuePaint {
                 }
                 Some(handle) => {
                     self.gesture = Some(Gesture::RulerHandle {
+                        picture,
                         handle,
-                        before: crate::rulers::Rulers::stored(&cx.world.arena, picture)
-                            .text(handle.key()),
+                        before: cx
+                            .world
+                            .arena
+                            .get_by_id(picture)
+                            .ok()
+                            .and_then(|entity| entity.property(handle.key()).cloned()),
                     });
                 }
                 None => {
@@ -251,14 +256,19 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
-        let Some(Gesture::RulerHandle { handle, .. }) = self.gesture else {
+        let Some(Gesture::RulerHandle {
+            picture, handle, ..
+        }) = self.gesture
+        else {
             return;
         };
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
         let p = doc.view.to_picture(viewport, size, pos);
-        let picture = doc.picture;
+        if picture != doc.picture {
+            return;
+        }
         let fix = self
             .toolbox
             .subs(Tool::Ruler)
@@ -287,26 +297,19 @@ impl SuePaint {
 
     /// A ruler handle let go.
     pub(super) fn ruler_handle_release(&mut self, gesture: Gesture, cx: &mut AppletContext<'_>) {
-        let Gesture::RulerHandle { handle, before } = gesture else {
-            return;
-        };
-        let Some(picture) = self.picture() else {
+        let Gesture::RulerHandle {
+            picture,
+            handle,
+            before,
+        } = gesture
+        else {
             return;
         };
         let key = handle.key();
         let after = crate::rulers::Rulers::stored(&cx.world.arena, picture).text(key);
         // Back as it was, then the move as one undo step.
-        if let Ok(entity) = cx.world.arena.get_by_id_mut(picture) {
-            match &before {
-                Some(text) => {
-                    entity.properties_mut().set(key, text.clone());
-                }
-                None => {
-                    entity.properties_mut().remove(key);
-                }
-            }
-        }
-        if after != before {
+        Self::restore_property(&mut cx.world.arena, picture, key, before);
+        if after != crate::rulers::Rulers::stored(&cx.world.arena, picture).text(key) {
             Self::apply(
                 cx,
                 crate::rulers::edit(picture, key, after, &tr!("move-ruler")),

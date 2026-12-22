@@ -43,8 +43,9 @@ impl SuePaint {
     /// Whether the current track is an animation folder's.
     fn folder_track_here(&self, cx: &AppletContext<'_>) -> bool {
         let track = self.doc().map_or(0, |doc| doc.track);
-        self.timeline_here(&cx.world.arena)
-            .is_some_and(|(_, sequence, _)| {
+        self.picture()
+            .and_then(|picture| anim::timeline(&cx.world.arena, picture))
+            .is_some_and(|sequence| {
                 sequence
                     .tracks
                     .get(track)
@@ -61,7 +62,14 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let here = self.timeline_here(&cx.world.arena);
+        let here = self.picture().and_then(|picture| {
+            let arena = &cx.world.arena;
+            Some((
+                picture,
+                anim::timeline(arena, picture)?,
+                anim::length(arena, picture),
+            ))
+        });
         let playing = self.doc().is_some_and(|doc| doc.playing.is_some());
         let keyed = self.layer().is_some_and(|layer| {
             cx.world
@@ -69,8 +77,13 @@ impl SuePaint {
                 .get_by_id(layer)
                 .is_ok_and(anim::motion::keyframes_on)
         });
-        let buttons: [Button; 24] = [
+        let buttons: [Button; 25] = [
             Some(("timeline-new", "anim.timeline.new", false)),
+            Some((
+                "graph",
+                "anim.graph",
+                self.anim_ui.graph.open && here.is_some(),
+            )),
             Some(("settings", "anim.timeline.settings", false)),
             Some(("animation-folder", "anim.layer.folder", false)),
             None,
@@ -105,11 +118,12 @@ impl SuePaint {
         let group = theme.space(Space::P8);
         // The readout at the right: the frame shown, then the playback
         // range, in the unit chosen.
-        let readout = here.as_ref().map(|(picture, sequence, length)| {
+        let has_timeline = here.is_some();
+        let readout = here.map(|(picture, sequence, length)| {
             let fps = anim::fps(sequence).round().max(1.0) as u32;
             let unit = self.anim_ui.unit;
             let frame = self.doc().map_or(0, |doc| doc.frame);
-            let (start, end) = anim::setup::Settings::of(&cx.world.arena, *picture).range(*length);
+            let (start, end) = anim::setup::Settings::of(&cx.world.arena, picture).range(length);
             let mut text = format!(
                 "{}   {} {}  {}",
                 unit.show(frame, fps),
@@ -145,6 +159,14 @@ impl SuePaint {
         let mut run = None;
         let mut overflow: Vec<Option<&'static str>> = Vec::new();
         for button in buttons {
+            // The graph has its own channel-scoped key controls. Edits
+            // to hidden cel tracks do not belong in its toolbar.
+            if self.anim_ui.graph.open
+                && has_timeline
+                && matches!(button, Some((_, "anim.cel.new", _)))
+            {
+                break;
+            }
             let Some((icon_name, command, lit)) = button else {
                 if !overflow.is_empty() {
                     overflow.push(None);
@@ -305,7 +327,7 @@ impl SuePaint {
     fn cel_items(&self, cx: &AppletContext<'_>) -> Vec<sue_wm::MenuItem> {
         use sue_wm::MenuItem;
         let mut items = Vec::new();
-        if let Some((picture, sequence, _)) = self.timeline_here(&cx.world.arena) {
+        if let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) {
             let track = self.doc().map_or(0, |doc| doc.track);
             if let Some(folder) = sequence.tracks.get(track).and_then(anim::track_folder) {
                 for cel in anim::cels(&cx.world.arena, picture, folder)
@@ -335,7 +357,7 @@ impl SuePaint {
     /// folder (folder cels included), the one shown marked; a pick shows
     /// it from the frame shown.
     fn cel_list_popup(&mut self, response: &egui::Response, cx: &mut AppletContext<'_>) {
-        let Some((picture, sequence, _)) = self.timeline_here(&cx.world.arena) else {
+        let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) else {
             return;
         };
         let (frame, track) = self.doc().map_or((0, 0), |doc| (doc.frame, doc.track));

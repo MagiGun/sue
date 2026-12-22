@@ -1,6 +1,6 @@
 //! The conversion report: per layer, what a `.clip` import or export did
-//! with it. It is said once, quietly, in the status bar, never in a
-//! dialog that stops the work.
+//! with it. The status bar summarizes conversions. Before a lossy write
+//! the export review lists every affected layer and document part.
 
 /// What became of one layer, from the best to the worst.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

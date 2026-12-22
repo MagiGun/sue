@@ -9,7 +9,7 @@
 
 use egui::{Align, Id, Key, Layout, Modifiers, Rect, Sense, Ui, UiBuilder, vec2};
 use sue_wm::ui::{self, Density, Space, TextRole};
-use sue_wm::{AppletContext, Theme};
+use sue_wm::{AppletContext, Theme, WheelColor};
 
 use super::{Dialog, Outcome};
 use crate::color;
@@ -131,41 +131,46 @@ pub(crate) enum ColorTarget {
     Sub,
     /// A cell of a color set: the set and the cell.
     Cell(usize, usize),
+    /// An edit applies to this exact project swatch only on confirmation.
+    Project {
+        id: sue_core::EntityId,
+        revision: u64,
+        initial: [u8; 3],
+        uses: usize,
+    },
 }
 
-/// The Color Settings dialog: what it edits, the color as it stands, the
-/// color it had when it opened, the hue kept while the color is gray, and
-/// the hex code being typed.
+/// The current and initial wheel positions include the hue and saturation
+/// a person has chosen on black. The draft needn't be a complete color yet.
 #[derive(Clone, Debug)]
 pub(crate) struct ColorSettings {
-    pub target: ColorTarget,
-    pub rgb: [u8; 3],
-    pub before: [u8; 3],
-    pub hue: f32,
-    pub hex: String,
+    target: ColorTarget,
+    wheel: WheelColor,
+    before: WheelColor,
+    hex: String,
 }
 
 impl ColorSettings {
-    /// The dialog for `target`, whose color is `rgb`.
     #[must_use]
-    pub fn new(target: ColorTarget, rgb: [u8; 3], hue: f32) -> Self {
+    fn new(target: ColorTarget, wheel: WheelColor) -> Self {
         Self {
             target,
-            rgb,
-            before: rgb,
-            hue,
-            hex: color::hex(rgb),
+            wheel,
+            before: wheel,
+            hex: color::hex(wheel.rgb()),
         }
     }
 
-    /// Takes `rgb` as the color, keeping the hue while it is gray.
-    fn set(&mut self, rgb: [u8; 3]) {
-        let [h, s, _] = sue_wm::hsv_of(rgb);
-        if s > 0.0 {
-            self.hue = h;
-        }
-        self.rgb = rgb;
-        self.hex = color::hex(rgb);
+    fn update_code(&mut self) {
+        self.hex = color::hex(self.wheel.rgb());
+    }
+
+    fn read_code(&mut self) -> bool {
+        let Some(rgb) = sue_wm::parse_rgb_code(&self.hex) else {
+            return false;
+        };
+        self.wheel.sync(rgb);
+        true
     }
 }
 
@@ -178,6 +183,8 @@ pub(crate) enum ColorDialog {
     SetName(Option<usize>, String),
     /// The name of a color: the set, the cell and the name typed.
     ColorName(usize, usize, String),
+    /// Project color id, original revision and name being typed.
+    ProjectName(sue_core::EntityId, u64, String),
     /// Edit Color Sets: the set picked in its list, its name as typed,
     /// and whether Delete This Set was pressed (it closes to ask first).
     EditSets(usize, String, bool),
@@ -187,9 +194,29 @@ pub(crate) enum ColorDialog {
 }
 
 impl ColorDialog {
+    /// A project reload may reuse both a swatch id and its revision.
+    pub(crate) fn edits_project_color(&self) -> bool {
+        matches!(
+            self,
+            Self::ProjectName(..)
+                | Self::Settings(ColorSettings {
+                    target: ColorTarget::Project { .. },
+                    ..
+                })
+        )
+    }
+
     /// The dialog's title and its size before the screen clamps it.
     pub(super) fn title_and_size(&self) -> (String, egui::Vec2) {
         match self {
+            Self::Settings(ColorSettings {
+                target: ColorTarget::Project { uses, .. },
+                ..
+            }) => (
+                tr!("project-color-edit-count", count = *uses),
+                SETTINGS_SIZE,
+            ),
+            Self::ProjectName(..) => (tr!("project-color-rename"), NAME_SIZE),
             Self::Settings(_) => (tr!("color-settings"), SETTINGS_SIZE),
             Self::SetName(None, _) => (tr!("new-color-set"), NAME_SIZE),
             Self::SetName(Some(_), _) => (tr!("rename-color-set"), NAME_SIZE),
@@ -229,7 +256,7 @@ fn number(
             .decimals(0)
             .suffix(unit)
             .label(name)
-            .width(width)
+            .width(width.min(ui.available_width()).max(1.))
             .show(ui, theme);
         ui::tooltip(field, &ui::Tip::new(name), theme);
     });
@@ -248,6 +275,7 @@ impl SuePaint {
         let rgb = match target {
             ColorTarget::Main => self.main,
             ColorTarget::Sub => self.sub,
+            ColorTarget::Project { initial, .. } => initial,
             ColorTarget::Cell(set, cell) => {
                 match self
                     .color_sets
@@ -261,8 +289,12 @@ impl SuePaint {
                 }
             }
         };
+        let wheel = match target {
+            ColorTarget::Main | ColorTarget::Sub => self.drawing_wheel(target == ColorTarget::Sub),
+            _ => WheelColor::new(rgb, self.hue),
+        };
         self.dialog = Some(Dialog::Color(ColorDialog::Settings(ColorSettings::new(
-            target, rgb, self.hue,
+            target, wheel,
         ))));
     }
 
@@ -341,6 +373,9 @@ impl SuePaint {
             ColorDialog::Settings(settings) => settings_ui(ui, settings, theme),
             ColorDialog::SetName(_, name) => name_ui(ui, "sue-paint-set-name", name, theme),
             ColorDialog::ColorName(_, _, name) => name_ui(ui, "sue-paint-color-name", name, theme),
+            ColorDialog::ProjectName(_, _, name) => {
+                name_ui(ui, "sue-project-color-name", name, theme)
+            }
             ColorDialog::EditSets(picked, name, deleting) => {
                 self.edit_sets_ui(ui, picked, name, deleting, theme)
             }
@@ -359,7 +394,18 @@ impl SuePaint {
     /// What OK does in a color dialog.
     pub(super) fn color_dialog_ok(&mut self, cx: &mut AppletContext<'_>, dialog: ColorDialog) {
         match dialog {
-            ColorDialog::Settings(settings) => self.color_settings_ok(cx, &settings),
+            ColorDialog::Settings(mut settings) => {
+                if settings.read_code() {
+                    self.color_settings_ok(cx, &settings);
+                } else {
+                    self.dialog = Some(Dialog::Color(ColorDialog::Settings(settings)));
+                }
+            }
+            ColorDialog::ProjectName(id, revision, name) => {
+                self.finish_project_color(cx, id, revision, |arena, id| {
+                    crate::doc::swatches::rename(arena, id, &name)
+                });
+            }
             ColorDialog::SetName(None, name) => {
                 let name = if name.trim().is_empty() {
                     tr!("my-colors")
@@ -417,17 +463,24 @@ impl SuePaint {
 
     /// Color Settings' OK: the color goes where the dialog was opened from.
     fn color_settings_ok(&mut self, cx: &mut AppletContext<'_>, settings: &ColorSettings) {
-        let rgb = settings.rgb;
+        let rgb = settings.wheel.rgb();
         match settings.target {
+            ColorTarget::Project { id, revision, .. } => {
+                if settings.before.rgb() != rgb {
+                    self.recolor_project(cx, id, revision, rgb);
+                }
+            }
             ColorTarget::Main | ColorTarget::Sub => {
                 let sub = settings.target == ColorTarget::Sub;
                 if sub == self.sub_active {
-                    self.set_drawing_color(rgb);
-                    self.transparent = false;
-                } else if sub {
-                    self.sub = rgb;
+                    self.choose_wheel(settings.wheel);
                 } else {
-                    self.main = rgb;
+                    if sub {
+                        self.sub = rgb;
+                    } else {
+                        self.main = rgb;
+                    }
+                    self.color_ui.wheels[usize::from(sub)] = Some(settings.wheel);
                 }
             }
             ColorTarget::Cell(set, cell) => {
@@ -717,35 +770,41 @@ fn name_ui(ui: &mut Ui, salt: &str, name: &mut String, theme: &Theme) -> Outcome
 /// the color as numbers in four models.
 fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outcome {
     let density = Density::of(ui);
-    let side = density.control_height() * WHEEL_ROWS;
     let gap = theme.space(Space::P16);
-    ui.horizontal_top(|ui| {
+    let room = ui.available_width().max(1.);
+    let column =
+        density.control_height() * FIELD_ROWS + theme.space(Space::P12) + theme.label_gap();
+    let beside = room - 2. * (column + gap);
+    let stack = beside < 160.;
+    let side = (density.control_height() * WHEEL_ROWS).min(if stack { room } else { beside });
+    let layout = if stack {
+        Layout::top_down(Align::Min)
+    } else {
+        Layout::left_to_right(Align::Min)
+    };
+    ui.scope_builder(UiBuilder::new().layout(layout), |ui| {
         ui.spacing_mut().item_spacing.x = gap;
         // The wheel, the two swatches and the hex code.
         ui.vertical(|ui| {
             ui.set_width(side);
             let (area, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
             let mut wheel = ui.new_child(UiBuilder::new().max_rect(area));
-            let [r, g, b] = settings.rgb;
-            let mut rgba = [r, g, b, u8::MAX];
-            let pick = sue_wm::color_wheel(
+            if settings.wheel.show(
                 &mut wheel,
                 Id::unique("sue-paint-color-settings-wheel"),
-                &mut rgba,
                 side,
-            );
-            if pick.changed {
-                settings.set([rgba[0], rgba[1], rgba[2]]);
+            ) {
+                settings.update_code();
             }
             ui.add_space(theme.space(Space::P8));
             // Now beside before; a click on before takes it back.
-            let half = (side - theme.space(Space::P4)) / 2.0;
+            let half = (side - theme.space(Space::P4)).max(0.) / 2.0;
             let tall = density.control_height();
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = theme.space(Space::P4);
                 for (salt, rgb, name) in [
-                    ("now", settings.rgb, tr!("color-new")),
-                    ("before", settings.before, tr!("color-current")),
+                    ("now", settings.wheel.rgb(), tr!("color-new")),
+                    ("before", settings.before.rgb(), tr!("color-current")),
                 ] {
                     ui.vertical(|ui| {
                         let (rect, response) =
@@ -756,12 +815,20 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
                         let help = if salt == "before" {
                             tr!("color-current-help")
                         } else {
-                            color::hex(rgb)
+                            tr!("copy-color-code", hex = color::hex(rgb))
                         };
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &help)
+                        });
                         let response =
                             ui::tooltip(response, &ui::Tip::new(&name).help(&help), theme);
-                        if salt == "before" && response.clicked() {
-                            settings.set(settings.before);
+                        if response.clicked() {
+                            if salt == "before" {
+                                settings.wheel = settings.before;
+                                settings.update_code();
+                            } else {
+                                ui.ctx().copy_text(color::hex(rgb));
+                            }
                         }
                         caption(ui, &name, theme);
                     });
@@ -771,30 +838,50 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
             ui::form_row(ui, &tr!("hex"), theme.space(Space::P24), theme, |ui| {
                 let field = ui::text_field("sue-paint-color-settings-hex", &mut settings.hex)
                     .label(&tr!("hex"))
-                    .width(side - theme.space(Space::P24) - theme.label_gap())
+                    .width((side - theme.space(Space::P24) - theme.label_gap()).max(1.))
                     .show(ui, theme);
-                let field = ui::tooltip(field, &ui::Tip::new(&tr!("hex")), theme);
-                if field.changed()
-                    && let Some(rgb) = color::parse_hex(&settings.hex)
-                {
-                    let hex = settings.hex.clone();
-                    settings.set(rgb);
-                    settings.hex = hex;
-                }
-                if field.lost_focus() {
-                    settings.hex = color::hex(settings.rgb);
+                let field = ui::tooltip(
+                    field,
+                    &ui::Tip::new(&tr!("hex")).help(&tr!("color-code-invalid")),
+                    theme,
+                );
+                if field.changed() || field.lost_focus() {
+                    let valid = settings.read_code();
+                    if valid && field.lost_focus() {
+                        settings.update_code();
+                    }
                 }
             });
+            if sue_wm::parse_rgb_code(&settings.hex).is_none() {
+                ui.label(
+                    egui::RichText::new(tr!("color-code-invalid"))
+                        .font(theme.text_font(TextRole::Caption))
+                        .color(theme.warning()),
+                );
+            }
         });
-        // The numbers.
-        let rgb = settings.rgb;
-        let [_, s, v] = sue_wm::hsv_of(rgb);
-        let mut hsv = [settings.hue, s * 100.0, v * 100.0];
+        settings_numbers(ui, settings, column, theme);
+    });
+    Outcome::Open
+}
+
+fn settings_numbers(ui: &mut Ui, settings: &mut ColorSettings, column: f32, theme: &Theme) {
+    let room = ui.available_width();
+    let layout = if room + 0.5 >= 2. * column + ui.spacing().item_spacing.x {
+        Layout::left_to_right(Align::Min)
+    } else {
+        Layout::top_down(Align::Min)
+    };
+    ui.scope_builder(UiBuilder::new().layout(layout), |ui| {
+        let rgb = settings.wheel.rgb();
+        let [h, s, v] = settings.wheel.hsv();
+        let mut hsv = [h, s * 100.0, v * 100.0];
         let mut channels = rgb.map(f32::from);
         let mut cmyk = cmyk_of(rgb).map(|ink| ink * 100.0);
         let mut lab = lab_of(rgb);
         let mut next = None;
         ui.vertical(|ui| {
+            ui.set_width(column.min(room).max(1.));
             caption(ui, &tr!("color-mode-hsv"), theme);
             let names = [tr!("color-h"), tr!("color-s"), tr!("color-v")];
             let mut changed = false;
@@ -815,8 +902,10 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
                 );
             }
             if changed {
-                settings.hue = hsv[0];
-                next = Some(sue_wm::rgb_of([hsv[0], hsv[1] / 100.0, hsv[2] / 100.0]));
+                settings
+                    .wheel
+                    .set_hsv([hsv[0], hsv[1] / 100.0, hsv[2] / 100.0]);
+                settings.update_code();
             }
             ui.add_space(theme.space(Space::P8));
             caption(ui, &tr!("color-mode-rgb"), theme);
@@ -838,6 +927,7 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
             }
         });
         ui.vertical(|ui| {
+            ui.set_width(column.min(room).max(1.));
             caption(ui, &tr!("color-mode-cmyk"), theme);
             let names = [
                 tr!("color-c"),
@@ -885,20 +975,29 @@ fn settings_ui(ui: &mut Ui, settings: &mut ColorSettings, theme: &Theme) -> Outc
             }
         });
         if let Some(rgb) = next {
-            let hue = settings.hue;
-            settings.set(rgb);
-            // A hue typed in stays, even where the color it gives is gray.
-            if sue_wm::hsv_of(rgb)[1] <= 0.0 {
-                settings.hue = hue;
-            }
+            settings.wheel.sync(rgb);
+            settings.update_code();
         }
     });
-    Outcome::Open
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swatch_starts_on_its_own_hue_and_a_bad_draft_cannot_replace_it() {
+        let start = WheelColor::new([0, 255, 0], 210.);
+        let mut settings = ColorSettings::new(ColorTarget::Cell(0, 0), start);
+        assert_eq!(settings.wheel.hsv(), [120., 1., 1.]);
+        settings.hex = "#3af".into();
+        assert!(settings.read_code());
+        assert_eq!(settings.wheel.rgb(), [51, 170, 255]);
+        settings.hex = "#3afz".into();
+        assert!(!settings.read_code());
+        assert_eq!(settings.before, start);
+        assert_eq!(settings.wheel.rgb(), [51, 170, 255]);
+    }
 
     #[test]
     fn cmyk_round_trips_and_keeps_gray_in_black() {

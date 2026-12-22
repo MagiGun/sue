@@ -9,6 +9,7 @@
 //! and keeps composited tiles for a state seen again; while a stroke is
 //! drawn, only the painted rectangle.
 
+mod bend;
 #[cfg(test)]
 mod folders_tests;
 mod gather;
@@ -33,8 +34,9 @@ mod tiles;
 mod tiles_tests;
 mod view;
 
+pub use bend::{PinWarp, SampleMap};
 pub use painted::painted_in;
-pub use preview::{preview, signature, thumbnail};
+pub use preview::{preview, preview_frame, preview_rows, sampled, signature, thumbnail};
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;
@@ -164,6 +166,9 @@ pub struct Compositor {
     size: [u32; 2],
     display: Vec<u8>,
     seen: Vec<(EntityId, u64)>,
+    /// Only the external pixel dependencies seen in the last signature.
+    /// Empty and allocation-free for pictures without linked artwork.
+    linked_sources: Vec<(EntityId, u64)>,
     version: u64,
     view: Option<FrameView>,
     /// The rectangles repainted lately, by the version each made, so a
@@ -253,6 +258,7 @@ impl Compositor {
             size: [0, 0],
             display: Vec::new(),
             seen: Vec::new(),
+            linked_sources: Vec::new(),
             version,
             view: None,
             changes: std::collections::VecDeque::new(),
@@ -442,8 +448,20 @@ impl Compositor {
         Some(rects)
     }
 
-    fn signature(&self, arena: &Arena) -> Vec<(EntityId, u64)> {
-        signature(arena, self.picture)
+    fn signature(&mut self, arena: &Arena) -> Vec<(EntityId, u64)> {
+        self.linked_sources.clear();
+        preview::with_sources(arena, self.picture, |id, revision| {
+            self.linked_sources.push((id, revision));
+        })
+    }
+
+    /// Whether linked artwork in this view needs a refresh. Includes
+    /// source deletions and restoration by another picture's undo.
+    #[must_use]
+    pub fn artwork_changed(&self, arena: &Arena) -> bool {
+        self.linked_sources
+            .iter()
+            .any(|&(id, revision)| preview::source_revision(arena, id) != revision)
     }
 
     /// Recomposites what the layers changed since the last look: the

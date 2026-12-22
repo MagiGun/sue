@@ -1,27 +1,45 @@
-//! The History palette.
+//! The History palette: the active steps and a diagram of all versions.
 
-use egui::{Rect, Ui};
+use egui::{Id, Rect, Ui, vec2};
+use sue_core::{NodeId, UndoStack};
 use sue_wm::icons::Icon;
-use sue_wm::ui::{Density, ListRow};
+use sue_wm::ui::{Density, ListRow, ScrollView, Tip, button, tooltip};
 use sue_wm::{AppletContext, Theme};
 
 use crate::panels::child;
 use crate::studio::SuePaint;
 
+mod branches;
+mod tips;
+
+pub(crate) use tips::Tips;
+
+/// The route through the current step, including the steps Redo would
+/// follow. Applying, undoing and checking out a step all set preferred
+/// children along this path. Keep only ids here, even in a long history.
+fn route<T>(history: &UndoStack<T>) -> (Vec<NodeId>, bool) {
+    let mut path = Vec::with_capacity(history.depth() + 1);
+    let mut forked = false;
+    let mut step = Some(NodeId::ROOT);
+    while let Some(node) = step {
+        path.push(node);
+        forked |= history.children(node).len() > 1;
+        step = history.preferred_child(node);
+    }
+    (path, forked)
+}
+
 impl SuePaint {
-    /// History, as Clip Studio Paint lists it: the start, then every step
-    /// to the current one (chosen) and the steps undone after it (marked
-    /// with the redo arrow and "Undone"); a click on any of them goes back
-    /// or forward to it. A long history costs only the rows in view.
-    pub(super) fn history_tab(
+    /// The picker is available even when a fork has scrolled out of view.
+    /// A straight history keeps the full palette for the steps.
+    pub(crate) fn history_tab(
         &mut self,
         ui: &mut Ui,
         body: Rect,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        // A palette: Compact rows and controls.
-        sue_wm::ui::Density::Compact.scope(ui, |ui| {
+        Density::Compact.scope(ui, |ui| {
             self.history_tab_body(ui, body, cx, theme);
         });
     }
@@ -33,67 +51,162 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        use sue_core::NodeId;
+        if !ui.is_rect_visible(body) {
+            return;
+        }
+        self.remember_history_tip(ui, cx);
         let history = &*cx.history;
-        let cursor = history.cursor();
-        let mut done = Vec::new();
-        let mut node = cursor;
-        while node != NodeId::ROOT {
-            done.push(node);
-            node = history.parent(node).unwrap_or(NodeId::ROOT);
-        }
-        done.reverse();
-        let mut undone = Vec::new();
-        let mut next = history.preferred_child(cursor);
-        while let Some(node) = next {
-            undone.push(node);
-            next = history.preferred_child(node);
-        }
-        let start = self
-            .picture()
-            .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
-            .map_or_else(|| tr!("picture"), |entity| entity.name().to_owned());
-        let rows: Vec<(NodeId, String, bool)> = std::iter::once((NodeId::ROOT, start, true))
-            .chain(done.iter().map(|node| {
-                (
-                    *node,
-                    history.label(*node).unwrap_or_default().to_owned(),
-                    true,
-                )
-            }))
-            .chain(undone.iter().map(|node| {
-                (
-                    *node,
-                    history.label(*node).unwrap_or_default().to_owned(),
-                    false,
-                )
-            }))
-            .collect();
-        let mut go = None;
+        let (path, forked) = route(history);
+        let picture = self.picture();
         let mut inner = child(ui, body, "layer-history");
-        // Rows touch: one row height apart, as every palette list.
         inner.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
-        let height = ListRow::height(theme, Density::of(&inner), false);
-        let undone_note = tr!("history-undone");
-        sue_wm::ui::ScrollView::vertical("sue-paint-history")
-            .on(theme.panel)
-            .stick_to_bottom(true)
-            .show_rows(&mut inner, theme, height, rows.len(), |ui, range| {
-                for (node, label, applied) in &rows[range] {
-                    let mut row = ListRow::new(("history", node), label).selected(*node == cursor);
-                    if !*applied {
-                        row = row.icon(Icon::Redo).note(&undone_note);
-                    }
-                    if row.show(ui, theme).response.clicked() && *node != cursor {
-                        go = Some(*node);
-                    }
-                }
-            });
-        if let Some(node) = go {
-            cx.typing.flush(cx.history);
-            if let Err(error) = cx.history.checkout(cx.world, node) {
-                cx.fail(tr!("undo-failed", error = crate::why(&error)));
+        let id = Id::unique(("sue-paint-history-branches", picture));
+        let mut picking = forked && inner.data(|data| data.get_temp::<bool>(id).unwrap_or(false));
+        let mut opening = false;
+        if forked {
+            let (label, hint, icon) = if picking {
+                (
+                    tr!("history-back"),
+                    tr!("history-back-hint"),
+                    Icon::ChevronLeft,
+                )
+            } else {
+                (
+                    tr!("history-branches"),
+                    tr!("history-graph-hint"),
+                    Icon::PaletteSubTools,
+                )
+            };
+            let size = vec2(
+                inner.available_width(),
+                Density::of(&inner).control_height(),
+            );
+            let rect = inner.allocate_space(size).1;
+            crate::launchers::note_palette_mark(ui.ctx(), "history.branches", rect.center());
+            if button("sue-history-switch", &label)
+                .icon(icon)
+                .hint(&hint)
+                .show_at(&inner, rect, theme)
+                .clicked()
+            {
+                picking = !picking;
+                opening = picking;
             }
         }
+
+        let go = if picking {
+            branches::show(
+                &mut inner,
+                theme,
+                history,
+                &path,
+                opening,
+                &mut self.history_tips,
+            )
+        } else {
+            let start = picture
+                .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
+                .map_or_else(|| tr!("picture"), |entity| entity.name().to_owned());
+            step_list(&mut inner, theme, history, &path, &start)
+        };
+        if let Some(node) = go {
+            picking = false;
+            if node != history.cursor() {
+                cx.typing.flush(cx.history);
+                if let Err(error) = cx.history.checkout(cx.world, node) {
+                    cx.fail(tr!("undo-failed", error = crate::why(&error)));
+                }
+            }
+        }
+        inner.data_mut(|data| data.insert_temp(id, picking));
+    }
+}
+
+/// A click on any step goes directly to it. The step where paths split
+/// stays a normal step, with a branch mark and the number of choices.
+fn step_list<T>(
+    ui: &mut Ui,
+    theme: &Theme,
+    history: &UndoStack<T>,
+    path: &[NodeId],
+    start: &str,
+) -> Option<NodeId> {
+    let mut go = None;
+    let height = ListRow::height(theme, Density::of(ui), false);
+    let undone = tr!("history-undone");
+    ScrollView::vertical("sue-paint-history")
+        .on(theme.panel)
+        .stick_to_bottom(true)
+        .show_rows(ui, theme, height, path.len(), |ui, range| {
+            for index in range {
+                let node = path[index];
+                let label = if node == NodeId::ROOT {
+                    start
+                } else {
+                    history.label(node).unwrap_or_default()
+                };
+                let count = history.children(node).len();
+                let mut row =
+                    ListRow::new(("history", node), label).selected(node == history.cursor());
+                let fork;
+                if count > 1 {
+                    fork = tr!("history-fork", count = count);
+                    let icon = if index > history.depth() {
+                        Icon::Redo
+                    } else {
+                        Icon::PaletteSubTools
+                    };
+                    row = row.icon(icon).note(&fork);
+                } else if index > history.depth() {
+                    row = row.icon(Icon::Redo).note(&undone);
+                }
+                let response = row.show(ui, theme).response;
+                if response.clicked() {
+                    go = Some(node);
+                }
+                if count > 1 {
+                    tooltip(
+                        response,
+                        &Tip::new(label).help(&tr!("history-fork-hint")),
+                        theme,
+                    );
+                }
+            }
+        });
+    go
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sue_core::txn::Batch;
+
+    #[test]
+    fn branch_numbers_survive_new_forks_and_follow_each_oldest_child() {
+        let mut history = UndoStack::<()>::new();
+        let add = |h: &mut UndoStack<()>| h.record(Batch::new("Pen"));
+        let first = add(&mut history);
+        let original = add(&mut history);
+        history.checkout(&mut (), NodeId::ROOT).unwrap();
+        let second = add(&mut history);
+        history.checkout(&mut (), first).unwrap();
+        let third = add(&mut history);
+        let tip = add(&mut history);
+        let tips = branches::numbered_tips;
+        assert_eq!(tips(&history), [original, second, tip]);
+        history.undo(&mut ()).unwrap();
+        assert_eq!(
+            route(&history),
+            (vec![NodeId::ROOT, first, third, tip], true)
+        );
+        history.checkout(&mut (), second).unwrap();
+        let extended = add(&mut history);
+        assert_eq!(tips(&history), [original, extended, tip]);
+        assert_eq!(
+            route(&history),
+            (vec![NodeId::ROOT, second, extended], true)
+        );
+        assert_eq!(history.take_since(NodeId::ROOT).len(), 2);
+        assert_eq!(tips(&history), [original, tip]);
     }
 }

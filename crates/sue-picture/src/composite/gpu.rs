@@ -466,6 +466,7 @@ fn bake_reason(layer: &Layer<'_>, depth: usize) -> Option<&'static str> {
         }
         _ => None,
     }
+    .or_else(|| layer.bend.is_some().then_some("animated deformation pins"))
     .or_else(|| {
         (layer.warp.is_some() && !warp_drawn(layer)).then_some("layers seen through a camera")
     })
@@ -830,6 +831,9 @@ fn bake_settings(layer: &Layer<'_>, hasher: &mut impl Hasher) {
     )
     .hash(hasher);
     layer.id.hash(hasher);
+    if let Some(bend) = &layer.bend {
+        bend.stamp(hasher);
+    }
     let shape = |raster: &RasterTile2D| (raster.width(), raster.height(), raster.format() as u8);
     layer.mask.map(shape).hash(hasher);
     for (mask, at) in &layer.outer {
@@ -2516,4 +2520,38 @@ fn table_key(table: &[[u8; 256]; 3]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     table.hash(&mut hasher);
     hasher.finish()
+}
+
+// Exercise the GPU page cache inputs without requiring a graphics device.
+#[test]
+fn animated_pins_invalidate_baked_pages_without_a_raster_change() {
+    let raster = RasterTile2D::from_bytes(
+        4,
+        1,
+        PixelFormat::Rgba8,
+        vec![243, 70, 20, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    )
+    .unwrap();
+    let mut layer = Layer::new(
+        Source::Raster {
+            raster: &raster,
+            offset: [0, 0],
+        },
+        picture::LayerStyle::default(),
+    );
+    layer.warp = Some([1., 0., 0., 1., 0., 0.]);
+    let mut pose = |x: u32| {
+        let pin = crate::warp::Pin::at([0.5, 0.5]).dragged([x as f32 + 0.5, 0.5]);
+        layer.bend = super::PinWarp::new([4, 1], vec![pin]);
+        assert!(bake_reason(&layer, 0).is_some());
+        let mut settings = std::collections::hash_map::DefaultHasher::new();
+        bake_settings(&layer, &mut settings);
+        let page = bake_page(&layer, [0, 0, 4, 1]).unwrap();
+        let offset = 4 * x as usize;
+        assert_eq!(&page[offset..offset + 4], [243, 70, 20, 255]);
+        settings.finish()
+    };
+    let first = pose(1);
+    assert_ne!(first, pose(2));
+    assert_eq!(first, pose(1));
 }

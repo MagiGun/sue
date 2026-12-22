@@ -5,7 +5,7 @@
 //! setup (the pad that opens, closes and folds the fingers, the spread
 //! and a lock for each finger).
 
-use egui::{Pos2, Sense, Ui, pos2, vec2};
+use egui::{Pos2, Sense, Ui, Vec2, pos2, vec2};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Space, TextRole, Tip};
@@ -95,7 +95,7 @@ impl SuePaint {
             }
             let name = tr!("import-3d-file");
             let response = ui::button("sue-paint-figure-import", &name).show(ui, theme);
-            let response = ui::tooltip(response, &Tip::new(&tr!("import-3d-file-help")), theme);
+            let response = ui::tooltip(response, &Tip::new(&tr!("import-3d-file-formats")), theme);
             if response.clicked() {
                 self.pending_command = Some("file.import.3d");
             }
@@ -111,13 +111,17 @@ impl SuePaint {
         ui: &mut Ui,
         theme: &Theme,
         model: &sue_core::Entity,
+        shaded: bool,
     ) -> (Option<Vec<(&'static str, sue_core::Value)>>, Slid) {
         let mut slid = Slid::default();
         let mut set = Vec::new();
         let look = crate::model3d::Look::of(model);
         let figure = crate::figure::is_figure(model);
         if !crate::model3d::has_colors(model) && look.morphs.is_empty() && !figure {
-            return (None, slid);
+            let values = self
+                .material_rows(ui, theme, model, true, shaded, &mut slid)
+                .map(|value| vec![(crate::model3d::MATERIALS, value)]);
+            return (values, slid);
         }
         ui::section(ui, theme, &tr!("model-look"), |ui| {
             if crate::model3d::has_colors(model) {
@@ -173,7 +177,269 @@ impl SuePaint {
                 ));
             }
         });
+        if let Some(value) = self.material_rows(ui, theme, model, look.colors, shaded, &mut slid) {
+            set.push((crate::model3d::MATERIALS, value));
+        }
         ((!set.is_empty()).then_some(set), slid)
+    }
+
+    /// One slot at a time. A material with a shared texture can be
+    /// recolored or have its picture hidden without editing its siblings.
+    fn material_rows(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        model: &sue_core::Entity,
+        enabled: bool,
+        shaded: bool,
+        slid: &mut Slid,
+    ) -> Option<sue_core::Value> {
+        let mut materials = crate::model3d::Materials::of(model)?;
+        let slots = materials.slots();
+        if slots.is_empty() {
+            return None;
+        }
+        self.surface_tool.target(model.id(), slots.len());
+        let drawing = self.drawing_color();
+        let mut changed = false;
+        let mut movement = Slid::default();
+        ui::section(ui, theme, &tr!("model-materials"), |ui| {
+            let item = |index: usize| {
+                let name = &materials.slots()[index].name;
+                if name.is_empty() {
+                    tr!("model-material-index", number = index + 1)
+                } else {
+                    tr!("model-material-named", number = index + 1, name = name)
+                }
+            };
+            let slot = &mut self.surface_tool.slot;
+            let count = materials.slots().len();
+            let label = tr!("model-material-slot");
+            if count > 128 {
+                // Limit per-frame names and widgets on large scenes.
+                let mut index = (*slot + 1) as f32;
+                if slide(
+                    ui,
+                    theme,
+                    "model-material-index",
+                    &label,
+                    &mut index,
+                    1.0..=count as f32,
+                    "",
+                    0,
+                )
+                .changed
+                {
+                    *slot = (index.round() as usize).clamp(1, count) - 1;
+                }
+                ui.label(item(*slot));
+            } else if count > 1 {
+                let names = (0..count).map(item).collect::<Vec<_>>();
+                let response = ui::dropdown(("model-material-slot", model.id()), slot, &names)
+                    .label(&label)
+                    .show(ui, theme);
+                let _ = ui::tooltip(response, &Tip::new(&label), theme);
+            } else {
+                ui.label(item(0));
+            }
+            let slot = *slot;
+            let info = &materials.slots()[slot];
+            let picture = info.picture;
+            let paintable = info.mapped != 0 && enabled && shaded;
+            if !paintable {
+                self.surface_tool.paint = false;
+            }
+            let mapped = tr!(
+                "model-material-mapped",
+                count = info.mapped,
+                total = info.faces
+            );
+            ui.label(
+                egui::RichText::new(mapped)
+                    .font(theme.text_font(TextRole::Caption))
+                    .color(theme.text_muted()),
+            );
+            ui.add_enabled_ui(enabled, |ui| {
+                if let Some([width, height]) = picture {
+                    let mut show = materials.shows_picture(slot);
+                    if check(
+                        ui,
+                        theme,
+                        "model-material-picture",
+                        &tr!("model-material-picture", width = width, height = height),
+                        &mut show,
+                    ) {
+                        materials.show_picture(slot, show);
+                        changed = true;
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    let [r, g, b] = materials.color(slot).unwrap_or([255; 3]);
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::splat(Density::of(ui).control_height()),
+                        Sense::hover(),
+                    );
+                    ui.painter().rect_filled(
+                        rect,
+                        theme.corner(ui::Radius::Xs),
+                        egui::Color32::from_rgb(r, g, b),
+                    );
+                    let name = tr!("model-material-color");
+                    let response = ui::button("model-material-color", &name).show(ui, theme);
+                    if ui::tooltip(
+                        response,
+                        &Tip::new(&name).help(&tr!("model-material-color-help")),
+                        theme,
+                    )
+                    .clicked()
+                        && [r, g, b] != drawing
+                    {
+                        materials.set_color(slot, drawing);
+                        changed = true;
+                    }
+                    let name = tr!("model-material-reset");
+                    ui.add_enabled_ui(materials.changed(slot), |ui| {
+                        let response = ui::button("model-material-reset", &name).show(ui, theme);
+                        if ui::tooltip(
+                            response,
+                            &Tip::new(&name).help(&tr!("model-material-finish-reset-help")),
+                            theme,
+                        )
+                        .clicked()
+                        {
+                            materials.reset(slot);
+                            changed = true;
+                        }
+                    });
+                });
+                if shaded && let Some([metal, rough]) = materials.finish(slot) {
+                    let mut metal_pct = metal * 100.;
+                    let mut gloss_pct = (1. - rough) * 100.;
+                    let metal_move = slide(
+                        ui,
+                        theme,
+                        ("material-metallic", model.id(), slot),
+                        &tr!("model-material-metallic"),
+                        &mut metal_pct,
+                        0.0..=100.,
+                        &tr!("percent"),
+                        0,
+                    );
+                    let gloss_move = slide(
+                        ui,
+                        theme,
+                        ("material-gloss", model.id(), slot),
+                        &tr!("model-material-gloss"),
+                        &mut gloss_pct,
+                        0.0..=100.,
+                        &tr!("percent"),
+                        0,
+                    );
+                    movement |= metal_move;
+                    movement |= gloss_move;
+                    if movement.changed {
+                        let metallic = if metal_move.changed {
+                            metal_pct / 100.
+                        } else {
+                            metal
+                        };
+                        let roughness = if gloss_move.changed {
+                            1. - gloss_pct / 100.
+                        } else {
+                            rough
+                        };
+                        materials.set_finish(slot, [metallic, roughness]);
+                    }
+                }
+                if paintable {
+                    self.surface_brush_rows(ui, theme);
+                } else if enabled {
+                    let reason = if shaded {
+                        tr!("model-paint-no-uv")
+                    } else {
+                        tr!("model-paint-shade")
+                    };
+                    ui.label(
+                        egui::RichText::new(reason)
+                            .font(theme.text_font(TextRole::Caption))
+                            .color(theme.text_muted()),
+                    );
+                }
+            });
+        });
+        // Let the existing preview transaction coalesce a complete
+        // slider drag into one undo step, including pointer release.
+        *slid |= movement;
+        *slid |= Slid {
+            changed,
+            released: changed,
+        };
+        (changed || movement.changed).then(|| materials.value())
+    }
+
+    /// A projected pressure brush. The settings stay with the tool, so
+    /// changing the diameter or opacity never writes to a model.
+    fn surface_brush_rows(&mut self, ui: &mut Ui, theme: &Theme) {
+        let tool = &mut self.surface_tool;
+        check(
+            ui,
+            theme,
+            "model-paint-mode",
+            &tr!("model-paint-mode"),
+            &mut tool.paint,
+        );
+        if !tool.paint {
+            return;
+        }
+        tool.move_objects = false;
+        let brush = &mut tool.brush;
+        slide(
+            ui,
+            theme,
+            "model-paint-size",
+            &tr!("brush-size"),
+            &mut brush.size,
+            1.0..=256.0,
+            &tr!("px"),
+            1,
+        );
+        for (id, name, value) in [
+            ("model-paint-hardness", tr!("hardness"), &mut brush.hardness),
+            ("model-paint-opacity", tr!("opacity"), &mut brush.opacity),
+        ] {
+            let mut percent = *value * 100.;
+            if slide(
+                ui,
+                theme,
+                id,
+                &name,
+                &mut percent,
+                0.0..=100.0,
+                &tr!("percent"),
+                0,
+            )
+            .changed
+            {
+                *value = percent / 100.;
+            }
+        }
+        check(
+            ui,
+            theme,
+            "model-paint-erase",
+            &tr!("model-paint-erase"),
+            &mut brush.erase,
+        );
+        for text in [
+            tr!("model-paint-guide"),
+            tr!("model-paint-map", size = crate::three::paint::SIDE),
+        ] {
+            ui.label(
+                egui::RichText::new(text)
+                    .font(theme.text_font(TextRole::Caption))
+                    .color(theme.text_muted()),
+            );
+        }
     }
 
     /// The body shape part by part: every slider of [`SLIDERS`] the

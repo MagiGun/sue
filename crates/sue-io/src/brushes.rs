@@ -51,8 +51,12 @@ pub struct ImportedBrush {
     /// The tips paint their own colors.
     pub keep_colors: bool,
     /// Every setting the file has, as a Sue brush, for a file that says
-    /// more than the fields above (a `.sut`); its pictures are `tips`.
+    /// more than the fields above (a `.sut`).
     pub preset: Option<BrushPreset>,
+    /// Encoded PNGs the brush uses for its paper or second tip.
+    pub resources: Vec<sut::TipPicture>,
+    /// The quality of the active materials read from a sub tool.
+    pub status: sut::MaterialStatus,
 }
 
 /// The brushes in `bytes`, a file named `name` (its extension says the
@@ -351,26 +355,63 @@ fn abr_sample(bytes: &[u8], at: usize, end: usize) -> Result<(u32, u32, Vec<u8>)
 /// Clip Studio Paint sub tools (`.sut`): every sub tool, each with the
 /// tips its own settings name.
 fn from_sut(bytes: &[u8], stem: &str) -> Result<Vec<ImportedBrush>, String> {
+    // Several sub tools or a long frame sequence can reference the same
+    // compressed PNG hundreds of times. Limit the decoded tips retained
+    // by this one import and report any omitted pictures.
+    let mut remaining = 128_usize * 1024 * 1024;
     Ok(sut::import_named(bytes, stem)?
         .into_iter()
         .map(|brush| {
             let preset = brush.preset;
-            let tips = sut::named_pictures(&preset)
+            let materials: std::collections::BTreeMap<_, _> = brush
+                .pictures
                 .into_iter()
-                .filter(|hash| match &preset.tip {
-                    TipSource::Images { pictures, .. } => {
-                        pictures.contains(&PictureRef::Hash(*hash))
-                    }
-                    TipSource::Round => false,
+                .map(|picture| (picture.hash(), picture))
+                .collect();
+            // Order and repetition belong to the tip array. A picture
+            // used again for paper must not add a dab to this sequence.
+            let tips = match &preset.tip {
+                TipSource::Images { pictures, .. } => pictures.as_slice(),
+                TipSource::Round => &[],
+            };
+            let mut status = brush.status;
+            let tips = tips
+                .iter()
+                .filter_map(|reference| match reference {
+                    PictureRef::Hash(hash) => Some(*hash),
+                    PictureRef::Named(_) => None,
                 })
-                .filter_map(|hash| brush.pictures.iter().find(|picture| picture.hash() == hash))
-                .filter_map(|picture| {
-                    let tile = crate::decode_png(&picture.png).ok()?.tile;
-                    Some((tile.width(), tile.height(), tile.bytes()?.to_vec()))
+                .filter_map(|hash| {
+                    let tip = materials.get(&hash).and_then(|picture| {
+                        let size = sut::rgba_bytes(&picture.png)?;
+                        let left = remaining.checked_sub(size)?;
+                        let tile = crate::decode_png(&picture.png).ok()?.tile;
+                        let bytes = tile.bytes().filter(|bytes| bytes.len() == size)?;
+                        remaining = left;
+                        Some((tile.width(), tile.height(), bytes.to_vec()))
+                    });
+                    status.missing |= tip.is_none();
+                    tip
                 })
                 .collect();
             let number = |key: &str| preset.value(key);
-            let spray = sue_brush::paint::Behaviours::from_preset(&preset).spray;
+            let behaviours = sue_brush::paint::Behaviours::from_preset(&preset);
+            let paper = behaviours.texture.and_then(|texture| match texture.paper {
+                sue_brush::paint::PaperChoice::Picture(hash) => Some(hash),
+                sue_brush::paint::PaperChoice::Builtin(_) => None,
+            });
+            let resources = materials
+                .into_iter()
+                .filter(|(hash, _)| {
+                    paper == Some(*hash)
+                        || behaviours
+                            .dual
+                            .as_ref()
+                            .is_some_and(|dual| dual.pictures.contains(hash))
+                })
+                .map(|(_, picture)| picture)
+                .collect();
+            let spray = behaviours.spray;
             let size = number(param::SIZE);
             ImportedBrush {
                 name: preset.name.clone(),
@@ -409,6 +450,8 @@ fn from_sut(bytes: &[u8], stem: &str) -> Result<Vec<ImportedBrush>, String> {
                     }
                 ),
                 preset: Some(preset),
+                resources,
+                status,
             }
         })
         .collect())

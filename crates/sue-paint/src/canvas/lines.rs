@@ -4,12 +4,14 @@
 //!   box round what is picked, whose eight handles scale it (Mode:
 //!   Scale) or move its corners one by one (Mode: Free transform), with
 //!   Adjust line thickness when scaling;
-//! - Tool Property's changes to picked lines (colors, brush size and
-//!   shape), shown while a control is dragged and kept as one step when
+//! - Tool Property's changes to picked lines (colors, brush size, shape
+//!   and recorded input), shown while a control is dragged and kept as one step when
 //!   it is let go;
 //! - figures laid on a vector layer as lines with the sub tool's brush;
 //! - the Vector eraser over every picked vector layer at once;
 //! - Layer, Update Lines to New Brush Engine.
+
+use std::borrow::Cow;
 
 use egui::{Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use sue_core::EntityId;
@@ -71,7 +73,7 @@ pub(crate) struct BoxDrag {
 #[derive(Debug)]
 pub(crate) struct ErasedLayer {
     layer: EntityId,
-    before: Vec<u8>,
+    before: sue_core::RasterTile2D,
     geometry: Geometry,
     lines: Vec<Line>,
     offset: [f32; 2],
@@ -82,10 +84,11 @@ pub(crate) struct ErasedLayer {
 /// were, so the change can be shown on them and kept as one step.
 #[derive(Debug)]
 pub(crate) struct LinePreview {
-    layer: EntityId,
-    before: Vec<u8>,
+    pub(crate) layer: EntityId,
+    before: sue_core::RasterTile2D,
     geometry: Geometry,
     base: Vec<Line>,
+    input_only: bool,
 }
 
 /// A change Tool Property asks of the picked lines: shown now, and kept
@@ -189,6 +192,35 @@ fn handles(quad: &[[f32; 2]; 4]) -> [[f32; 2]; 8] {
 }
 
 impl SuePaint {
+    /// Apply one frame of eraser movement. Only a hit allocates a
+    /// replacement list. Leave the previous result usable until the
+    /// new raster has been painted successfully.
+    pub(super) fn erased_between(
+        lines: &[Line],
+        from: [f32; 2],
+        to: [f32; 2],
+        offset: [f32; 2],
+        radius: f32,
+        mode: Erase,
+    ) -> Option<Vec<Line>> {
+        let step = (radius * 0.5).max(0.5);
+        let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        let count = (length / step).ceil().max(1.0) as usize;
+        let mut result: Option<Vec<Line>> = None;
+        for n in 1..=count {
+            let t = n as f32 / count as f32;
+            let at = [
+                from[0] + (to[0] - from[0]) * t - offset[0],
+                from[1] + (to[1] - from[1]) * t - offset[1],
+            ];
+            if let Some(left) = vector::erase(result.as_deref().unwrap_or(lines), at, radius, mode)
+            {
+                result = Some(left);
+            }
+        }
+        result
+    }
+
     /// The picked lines of the vector layer `layer`, when some are.
     pub(crate) fn picked_on(&self, layer: EntityId) -> Option<Vec<usize>> {
         self.picked_lines
@@ -309,7 +341,7 @@ impl SuePaint {
         let Some(Gesture::Lines(gesture)) = self.gesture.as_mut() else {
             return;
         };
-        let mut painted: Vec<(EntityId, Vec<Line>)> = Vec::new();
+        let mut painted = false;
         match gesture.as_mut() {
             LinesGesture::Loop { path, offset, .. } => {
                 let at = [p.x - offset[0], p.y - offset[1]];
@@ -332,16 +364,17 @@ impl SuePaint {
                     by
                 };
                 drag_corners(&mut drag.to, &from, drag.handle, by, drag.free);
-                painted.push((
+                painted = Self::paint_lines(
+                    cx,
                     drag.layer,
-                    vector::transformed(
+                    &vector::transformed(
                         &drag.base,
                         &drag.picked,
                         drag.from,
                         &drag.to,
                         drag.thicken,
                     ),
-                ));
+                );
             }
             LinesGesture::Erase {
                 layers,
@@ -351,38 +384,41 @@ impl SuePaint {
                 ..
             } => {
                 let to = [p.x, p.y];
-                let step = (*radius * 0.5).max(0.5);
-                let length = (to[0] - last[0]).hypot(to[1] - last[1]);
-                let count = (length / step).ceil().max(1.0) as usize;
                 for layer in layers.iter_mut() {
-                    let mut erased = false;
-                    for n in 1..=count {
-                        let t = n as f32 / count as f32;
-                        let at = [
-                            last[0] + (to[0] - last[0]) * t - layer.offset[0],
-                            last[1] + (to[1] - last[1]) * t - layer.offset[1],
-                        ];
-                        if let Some(left) = vector::erase(&layer.lines, at, *radius, *mode) {
-                            layer.lines = left;
-                            erased = true;
-                        }
-                    }
-                    if erased {
+                    if let Some(left) =
+                        Self::erased_between(&layer.lines, *last, to, layer.offset, *radius, *mode)
+                        && Self::paint_lines(cx, layer.layer, &left)
+                    {
+                        layer.lines = left;
                         layer.changed = true;
-                        painted.push((layer.layer, layer.lines.clone()));
+                        painted = true;
                     }
                 }
                 *last = to;
             }
         }
-        for (layer, lines) in &painted {
-            Self::paint_lines(cx, *layer, lines);
-        }
-        if !painted.is_empty()
-            && let Some(doc) = self.docs.get_mut(self.active)
-        {
+        if painted && let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+        }
+    }
+
+    /// Previewing a box or eraser replaces pixels only. The editable
+    /// geometry has not been committed yet. For the multi-layer eraser
+    /// give each layer back its original shared tile without copying it.
+    pub(super) fn lines_abandon(gesture: LinesGesture, arena: &mut sue_core::Arena) {
+        match gesture {
+            LinesGesture::Loop { .. } => {}
+            LinesGesture::Box(drag) => {
+                Self::restore_preview_pixels(arena, drag.layer, &drag.before);
+            }
+            LinesGesture::Erase { layers, .. } => {
+                for layer in layers.into_iter().filter(|layer| layer.changed) {
+                    if let Some(raster) = doc::raster_mut(arena, layer.layer) {
+                        *raster = layer.before;
+                    }
+                }
+            }
         }
     }
 
@@ -393,7 +429,7 @@ impl SuePaint {
             LinesGesture::Loop {
                 layer, path, add, ..
             } => {
-                let lines = vector::lines(&vector::geometry(&cx.world.arena, layer));
+                let lines = vector::layer_lines(&cx.world.arena, layer);
                 let found = vector::in_loop(&lines, &path);
                 let mut picked = match self.picked_lines.take() {
                     Some((on, picked)) if on == layer && add => picked,
@@ -435,14 +471,17 @@ impl SuePaint {
                 let mut step = crate::doc::Edit::new(&label);
                 let mut any = false;
                 for layer in layers.into_iter().filter(|layer| layer.changed) {
-                    if let Some(edit) = Self::kept_lines(
-                        cx,
-                        layer.layer,
-                        &layer.before,
-                        layer.geometry,
-                        &layer.lines,
-                        &label,
-                    ) {
+                    if let Some(before) = layer.before.bytes()
+                        && let Some(edit) = Self::painted_edit(
+                            cx,
+                            layer.layer,
+                            before,
+                            layer.geometry,
+                            &layer.lines,
+                            &label,
+                            false,
+                        )
+                    {
                         step = step.then(edit);
                         any = true;
                     }
@@ -455,14 +494,17 @@ impl SuePaint {
     }
 
     /// Paints the vector `layer` again from `lines`, as it shows while a
-    /// gesture goes on.
-    fn paint_lines(cx: &mut AppletContext<'_>, layer: EntityId, lines: &[Line]) {
+    /// gesture goes on. Move the result into place so an in-progress
+    /// preview can share the original raster without another pixel copy.
+    pub(super) fn paint_lines(cx: &mut AppletContext<'_>, layer: EntityId, lines: &[Line]) -> bool {
         if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
             && let Some(painted) = vector::render(lines, raster.width(), raster.height())
-            && let (Some(into), Some(from)) = (raster.bytes_mut(), painted.bytes())
+            && painted.format() == raster.format()
         {
-            into.copy_from_slice(from);
+            *raster = painted;
+            return true;
         }
+        false
     }
 
     /// Paints the vector `layer` from `lines` and keeps them, with its
@@ -476,11 +518,32 @@ impl SuePaint {
         lines: &[Line],
         label: &str,
     ) -> Option<crate::doc::Edit> {
-        Self::paint_lines(cx, layer, lines);
+        if !Self::paint_lines(cx, layer, lines) {
+            return None;
+        }
+        Self::painted_edit(cx, layer, before, geometry, lines, label, false)
+    }
+
+    /// Records the pixels already painted, including those shown by a
+    /// drag. A release alone should not replay the entire layer twice.
+    pub(super) fn painted_edit(
+        cx: &mut AppletContext<'_>,
+        layer: EntityId,
+        before: &[u8],
+        geometry: Geometry,
+        lines: &[Line],
+        label: &str,
+        input_only: bool,
+    ) -> Option<crate::doc::Edit> {
         let raster = doc::raster(&cx.world.arena, layer)?;
         let pixels = doc::diff_patch(before, raster.bytes()?, raster.width(), raster.height())
             .map(|patch| sue_core::txn::RasterEdit::new(layer, label, vec![patch]));
-        Some(vector::keep(
+        let keep = if input_only {
+            vector::keep_input
+        } else {
+            vector::keep
+        };
+        Some(keep(
             &mut cx.world.arena,
             layer,
             geometry,
@@ -516,23 +579,24 @@ impl SuePaint {
             return;
         };
         let Some((layer, picked)) = self.picked_lines.clone() else {
-            self.line_preview = None;
+            self.finish_line_preview(cx, None);
             return;
         };
         if change.restyle.is_empty() || picked.is_empty() {
             return;
         }
+        let input_only = change.restyle.input_only();
         if self
             .line_preview
             .as_ref()
-            .is_some_and(|preview| preview.layer != layer)
+            .is_some_and(|preview| preview.layer != layer || preview.input_only != input_only)
         {
             self.finish_line_preview(cx, None);
         }
         if self.line_preview.is_none() {
             let Some(before) = doc::raster(&cx.world.arena, layer)
-                .and_then(|raster| raster.bytes())
-                .map(<[u8]>::to_vec)
+                .filter(|raster| raster.bytes().is_some())
+                .cloned()
             else {
                 return;
             };
@@ -542,16 +606,18 @@ impl SuePaint {
                 before,
                 base: vector::lines(&geometry),
                 geometry,
+                input_only,
             });
         }
         let Some(preview) = self.line_preview.as_ref() else {
             return;
         };
         let lines = vector::restyled(&preview.base, &picked, &change.restyle);
-        if change.keep {
+        if change.keep || lines == preview.base {
             self.finish_line_preview(cx, Some(lines));
-        } else {
-            Self::paint_lines(cx, layer, &lines);
+            return;
+        }
+        if Self::paint_lines(cx, layer, &lines) {
             self.line_lines_shown = Some(lines);
         }
         if let Some(doc) = self.docs.get_mut(self.active) {
@@ -567,20 +633,31 @@ impl SuePaint {
             return;
         };
         let shown = self.line_lines_shown.take();
+        let previewed = shown.is_some();
+        let needs_paint = lines.is_some();
         let Some(lines) = lines.or(shown) else {
             return;
         };
-        if lines == preview.base {
-            return;
+        if lines == preview.base || (needs_paint && !Self::paint_lines(cx, preview.layer, &lines)) {
+            // The pointer came all the way back. No transaction, but
+            // undo the last in-place preview exactly, including pixels
+            // that a new replay of an old stroke could render differently.
+            if previewed && let Some(raster) = doc::raster_mut(&mut cx.world.arena, preview.layer) {
+                *raster = preview.before;
+            }
+        } else if let Some(before) = preview.before.bytes()
+            && let Some(edit) = Self::painted_edit(
+                cx,
+                preview.layer,
+                before,
+                preview.geometry,
+                &lines,
+                &tr!("line-style"),
+                preview.input_only,
+            )
+        {
+            cx.record(ArenaEdit(edit));
         }
-        Self::keep_lines(
-            cx,
-            preview.layer,
-            &preview.before,
-            preview.geometry,
-            &lines,
-            &tr!("line-style"),
-        );
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
@@ -744,7 +821,8 @@ impl SuePaint {
                     && info.style.visible
             })
             .filter_map(|info| {
-                let before = doc::raster(arena, info.id)?.bytes()?.to_vec();
+                let before = doc::raster(arena, info.id)?.clone();
+                before.bytes()?;
                 let geometry = vector::geometry(arena, info.id);
                 Some(ErasedLayer {
                     layer: info.id,
@@ -758,6 +836,10 @@ impl SuePaint {
             .collect();
         if layers.len() < 2 {
             return false;
+        }
+        if layers.iter().any(|layer| !vector::can_replay(&layer.lines)) {
+            cx.fail(tr!("lines-cannot-replay"));
+            return true;
         }
         self.gesture = Some(Gesture::Lines(Box::new(LinesGesture::Erase {
             layers,
@@ -810,33 +892,40 @@ impl SuePaint {
         };
         let offset = offset_of(current);
         let at = |p: [f32; 2]| screen([p[0] + offset[0], p[1] + offset[1]]);
-        let base = vector::lines(&vector::geometry(arena, current));
+        let still = || {
+            let lines: Cow<'_, [Line]> = if let Some(shown) = self.line_lines_shown.as_deref()
+                && self
+                    .line_preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.layer == current)
+            {
+                Cow::Borrowed(shown)
+            } else {
+                Cow::Owned(vector::layer_lines(arena, current))
+            };
+            let quad = vector::bounds(&lines, &picked).map(vector::corners);
+            (lines, quad)
+        };
         let (lines, quad) = match &self.gesture {
             Some(Gesture::MoveLines { base, by, .. }) => {
                 let moved = vector::moved(base, &picked, *by);
                 let quad = vector::bounds(&moved, &picked).map(vector::corners);
-                (moved, quad)
+                (Cow::Owned(moved), quad)
             }
             Some(Gesture::Lines(gesture)) => match gesture.as_ref() {
                 LinesGesture::Box(drag) => (
-                    vector::transformed(
+                    Cow::Owned(vector::transformed(
                         &drag.base,
                         &drag.picked,
                         drag.from,
                         &drag.to,
                         drag.thicken,
-                    ),
+                    )),
                     Some(drag.to),
                 ),
-                _ => {
-                    let quad = vector::bounds(&base, &picked).map(vector::corners);
-                    (base, quad)
-                }
+                _ => still(),
             },
-            _ => {
-                let quad = vector::bounds(&base, &picked).map(vector::corners);
-                (base, quad)
-            }
+            _ => still(),
         };
         // A hairline along each picked line's middle, so its ink still
         // shows round it.

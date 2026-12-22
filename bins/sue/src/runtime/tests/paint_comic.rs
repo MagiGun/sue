@@ -98,6 +98,14 @@ fn sue_paint_stories_add_step_through_delete_and_export_pages() {
         &mut NoTextures,
         start,
     );
+    let began = Instant::now();
+    while runtime.transfers.poll() {
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "page export did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     for number in 1..=3 {
         let path = root.join(format!("Book-{number:03}.png"));
         assert!(path.exists(), "{} was written", path.display());
@@ -884,6 +892,17 @@ fn page_manager_fills_the_canvas_area_reorders_by_drag_and_docks() {
         "docked at the left of the canvas area"
     );
     assert!(driver.texts.iter().any(|(text, _)| text == "3 (open)"));
+    driver.step(vec![egui::Event::PointerMoved(two)]);
+    for pressed in [true, false] {
+        driver.step(vec![egui::Event::PointerButton {
+            pos: two,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+    driver.settle(6);
+    assert_eq!(shown_page(&driver), Some(pages[1]));
 }
 
 /// CT-34 and CTV-6: the Page Manager's right-click menu in Clip Studio

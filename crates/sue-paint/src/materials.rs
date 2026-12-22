@@ -11,6 +11,7 @@
 //! are entities of a [`Library`], an arena of its own beside the project,
 //! whose favorites and use change through transactions.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sue_core::txn::SetProperty;
@@ -344,7 +345,7 @@ pub fn register_model(folder: &Path, path: &Path) -> Result<PathBuf, String> {
     Ok(kept)
 }
 
-/// The model in the 3D file at `path` (glTF, GLB or OBJ), named after
+/// The model in the 3D file at `path` (glTF, GLB, OBJ, VRM or static FBX), named after
 /// the file.
 ///
 /// # Errors
@@ -921,25 +922,27 @@ impl Library {
     /// favorites and use an earlier run kept there.
     #[must_use]
     pub fn scan(kinds: &MaterialKinds, folder: Option<&Path>) -> Self {
-        let kept: Vec<Entity> = folder
+        let previous = folder
             .and_then(|folder| sue_platform::fs::read(folder.join(LIBRARY_FILE)).ok())
             .and_then(|bytes| SueFile::from_bytes(&bytes).ok())
-            .and_then(|file| file.arena(&sue_model::registry()).ok())
-            .map(|arena| {
-                arena
-                    .iter()
-                    .filter(|(_, entity)| entity.class() == CLASS)
-                    .map(|(_, entity)| entity.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+            .and_then(|file| file.arena(&sue_model::registry()).ok());
+        // A large saved library should cost one pass over the metadata,
+        // even when the first thing opened this session is the finder.
+        let mut kept = HashMap::new();
+        if let Some(previous) = &previous {
+            for (_, entity) in previous.iter() {
+                if entity.class() == CLASS
+                    && let Some(key) = entity.property(SOURCE_KEY).and_then(Value::as_str)
+                {
+                    kept.entry(key).or_insert(entity);
+                }
+            }
+        }
         let mut arena = Arena::new();
         let mut materials = Vec::new();
         for material in kinds.scan(folder) {
             let key = material.key();
-            let entity = match kept.iter().find(|entity| {
-                entity.property(SOURCE_KEY).and_then(Value::as_str) == Some(key.as_str())
-            }) {
+            let entity = match kept.get(key.as_str()).copied() {
                 Some(entity) => entity.clone(),
                 None => {
                     let added = match &material.source {

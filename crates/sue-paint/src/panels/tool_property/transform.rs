@@ -276,7 +276,16 @@ impl SuePaint {
                 session.center = [x as f32, y as f32];
             }
         }
-        if session.mesh.is_none() {
+        if let Some(adjust) = session.vector_width() {
+            rows.check(
+                ui,
+                "transform-width",
+                Category::Operation,
+                &tr!("adjust-line-thickness-when-scaling"),
+                None,
+                adjust,
+            );
+        } else if session.mesh.is_none() {
             let names = interpolation_names();
             let mut chosen = Interpolation::ALL
                 .iter()

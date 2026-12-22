@@ -2,7 +2,8 @@
 //! a PDF the system's viewer prints (File, Print).
 
 use sue_core::RasterTile2D;
-use sue_io::pdf::{PdfDocument, PdfImage, PdfItem, PdfPage, write_pdf};
+use sue_io::pdf::{PdfDocument, PdfItem, PdfPage, write_pdf_with_pages};
+use sue_io::press::PressProfile;
 
 /// Paper sizes: name, width and height in millimeters (portrait).
 pub const PAPERS: [(&str, f32, f32); 8] = [
@@ -42,7 +43,7 @@ impl Default for PrintSettings {
             size: 0,
             percent: 100.0,
             margin: 10.0,
-            all_pages: true,
+            all_pages: false,
         }
     }
 }
@@ -98,39 +99,39 @@ pub fn pdf(
     dpi: f32,
     title: &str,
 ) -> Result<Vec<u8>, String> {
+    pdf_with_profile(settings, pages, dpi, title, None)
+}
+
+/// Lays out print pages as [`pdf`] does, optionally sending their
+/// white-backed RGB pictures through a press profile.
+///
+/// # Errors
+/// If the page format, press separation or PDF writing fails.
+pub fn pdf_with_profile(
+    settings: &PrintSettings,
+    pages: &[RasterTile2D],
+    dpi: f32,
+    title: &str,
+    press: Option<&PressProfile>,
+) -> Result<Vec<u8>, String> {
     let mut doc = PdfDocument {
         title: title.to_owned(),
         ..PdfDocument::default()
     };
-    for page in pages {
-        let bytes = page.bytes().ok_or(tr!("pages-are-8-bit-rgba"))?;
-        let rgb = bytes
-            .chunks(4)
-            .flat_map(|pixel| {
-                let alpha = u32::from(pixel[3]);
-                [0, 1, 2].map(|channel| {
-                    ((u32::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8
-                })
-            })
-            .collect();
+    for (image, page) in pages.iter().enumerate() {
+        if page.format() != sue_core::PixelFormat::Rgba8 || page.bytes().is_none() {
+            return Err(tr!("pages-are-8-bit-rgba"));
+        }
         let (paper, rect) = place(settings, [page.width(), page.height()], dpi);
-        doc.images.push(PdfImage {
-            width: page.width(),
-            height: page.height(),
-            rgb,
-        });
         doc.pages.push(PdfPage {
             size: paper,
-            items: vec![PdfItem::Image {
-                image: doc.images.len() - 1,
-                rect,
-            }],
+            items: vec![PdfItem::Image { image, rect }],
         });
     }
     if doc.pages.is_empty() {
         return Err(tr!("there-is-nothing-to-print"));
     }
-    write_pdf(&doc)
+    write_pdf_with_pages(&doc, pages, press)
 }
 
 #[cfg(test)]
@@ -140,6 +141,7 @@ mod tests {
     #[test]
     fn pictures_fit_print_at_size_and_turn_the_paper() {
         let a4 = PrintSettings::default();
+        assert!(!a4.all_pages);
         // A tall picture fits A4 portrait inside the margins.
         let (paper, rect) = place(&a4, [1000, 2000], 300.0);
         assert!((paper[0] - 210.0 * POINTS_PER_MM).abs() < 0.01);

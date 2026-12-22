@@ -21,6 +21,9 @@ use super::schema::rowid_column;
 use crate::psd::{Psd, PsdKind, PsdLayer};
 use crate::sqlite::{Database, Table, Value};
 
+mod preview;
+pub use preview::canvas_preview;
+
 /// The tables the model reads; any other is kept whole.
 pub(super) const MODELED: [&str; 10] = [
     "Canvas",
@@ -779,24 +782,30 @@ impl<'a> Strokes<'a> {
 }
 
 /// Reads what Clip Studio's own columns say of each layer in `folder`:
-/// fill, gradient, text and vector lines, palette color and the layer
-/// color's sub color. Where Sue's own part says the same (it was written
-/// with it), Sue's part stays, as it holds more; where they differ, the
+/// fill, gradient, correction, text and vector lines, palette color,
+/// outline and the layer color's sub color. Where Sue's own part says
+/// the same, Sue's part stays, as it holds more. Where they differ, the
 /// layer was changed in Clip Studio after Sue wrote it, and Clip Studio's
 /// columns win.
 fn native_in(folder: &mut ClipLayer, strokes: &Strokes<'_>, dpi: f64) {
     for layer in &mut folder.children {
         native_in(layer, strokes, dpi);
+        if let Some(border) = native::adjustments::border(&layer.columns) {
+            layer.effects.get_or_insert_with(Default::default).border = Some(border);
+        }
         if layer.is_folder() {
             continue;
         }
-        let found = native::content_of_columns(&layer.columns).or_else(|| {
-            column(&layer.columns, "VectorNormalStrokeIndex")
-                .and_then(Value::int)
-                .filter(|index| *index != 0)
-                .and_then(|index| strokes.of_row(index))
-                .map(super::kinds::ClipContent::Vector)
-        });
+        let found = native::adjustments::correction(layer.layer_type, &layer.columns)
+            .map(super::kinds::ClipContent::Correction)
+            .or_else(|| native::content_of_columns(&layer.columns))
+            .or_else(|| {
+                column(&layer.columns, "VectorNormalStrokeIndex")
+                    .and_then(Value::int)
+                    .filter(|index| *index != 0)
+                    .and_then(|index| strokes.of_row(index))
+                    .map(super::kinds::ClipContent::Vector)
+            });
         if let Some(found) = found {
             let agrees = layer
                 .content

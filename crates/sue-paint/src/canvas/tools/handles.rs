@@ -295,6 +295,7 @@ impl SuePaint {
         let layers = Self::with_kept(&cx.world.arena, layers);
         self.gesture = Some(Gesture::LightTable {
             layers,
+            centre: self.light_centre,
             start: p,
             grip,
             quad,
@@ -321,6 +322,7 @@ impl SuePaint {
                 start,
                 grip,
                 quad,
+                ..
             }),
             Some(doc),
         ) = (self.gesture.as_ref(), self.docs.get_mut(self.active))
@@ -506,6 +508,7 @@ impl SuePaint {
             .pins
             .iter()
             .any(|pin| pin.picked && (on_screen(pin.to).distance(pos) - RING).abs() <= reach / 2.0);
+        let before = warp.pins.clone();
         let how = match hit {
             Some(index) if modifiers.alt => {
                 warp.pins.remove(index);
@@ -538,6 +541,7 @@ impl SuePaint {
             },
         };
         self.gesture = Some(Gesture::Pin {
+            before,
             drag: PinDrag {
                 start: local,
                 now: local,
@@ -564,7 +568,8 @@ impl SuePaint {
         } else {
             0.0
         };
-        let (Some(Gesture::Pin { drag }), Some(warp)) = (self.gesture.as_mut(), self.warp.as_mut())
+        let (Some(Gesture::Pin { drag, .. }), Some(warp)) =
+            (self.gesture.as_mut(), self.warp.as_mut())
         else {
             return;
         };

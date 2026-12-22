@@ -10,10 +10,14 @@
 //! formats it knows by itself.
 
 use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use sue_core::clock::Instant;
 use sue_core::{JobContext, JobHandle, JobPool, RasterTile2D};
+use sue_platform::fs::Metadata;
 
 use crate::AppletId;
 
@@ -33,24 +37,51 @@ pub struct Thumb {
 /// its bytes, the longest side wanted and the background job it runs in.
 type Make = dyn Fn(&Path, &[u8], u32, &JobContext) -> Option<Thumb> + Send + Sync;
 
+/// A file or an in-memory document. A studio can seek over unrelated
+/// chunks and layers instead of loading the whole file to make a card.
+pub trait ThumbnailInput: Read + Seek {}
+impl<R: Read + Seek> ThumbnailInput for R {}
+
+type ReadThumb =
+    dyn Fn(&Path, &mut dyn ThumbnailInput, u32, &JobContext) -> Option<Thumb> + Send + Sync;
+
+#[derive(Clone)]
+enum Maker {
+    Bytes(Arc<Make>),
+    Reader(Arc<ReadThumb>),
+}
+
 /// How a studio turns one of its files into a [`Thumb`], in the
 /// background. Cloning it is cheap.
 #[derive(Clone)]
-pub struct Thumbnailer(Arc<Make>);
+pub struct Thumbnailer(Maker);
 
 impl Thumbnailer {
     /// A thumbnailer that runs `make`.
     pub fn new(
         make: impl Fn(&Path, &[u8], u32, &JobContext) -> Option<Thumb> + Send + Sync + 'static,
     ) -> Self {
-        Self(Arc::new(make))
+        Self(Maker::Bytes(Arc::new(make)))
+    }
+
+    /// A maker that can fetch just the parts of a file it needs.
+    pub fn from_reader(
+        make: impl Fn(&Path, &mut dyn ThumbnailInput, u32, &JobContext) -> Option<Thumb>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self(Maker::Reader(Arc::new(make)))
     }
 
     /// The thumbnail of `path`, whose bytes are `bytes`, at most `side`
     /// pixels on its long edge.
     #[must_use]
     pub fn make(&self, path: &Path, bytes: &[u8], side: u32, job: &JobContext) -> Option<Thumb> {
-        (self.0)(path, bytes, side, job)
+        match &self.0 {
+            Maker::Bytes(make) => make(path, bytes, side, job),
+            Maker::Reader(make) => make(path, &mut std::io::Cursor::new(bytes), side, job),
+        }
     }
 }
 
@@ -63,12 +94,43 @@ impl std::fmt::Debug for Thumbnailer {
 /// How many pixels a card's picture has on its long edge.
 pub const SIDE: u32 = 256;
 
+// A card occupies at most 256 KiB. Keep two pages plus a little
+// backtracking, and never submit more than a page and a few new cards.
+const KEEP: usize = 32;
+const PENDING: usize = 16;
+const RECHECK: Duration = Duration::from_millis(500);
+
+#[derive(Debug)]
+struct Pending {
+    file: Metadata,
+    studio: Option<AppletId>,
+    job: JobHandle<Thumb>,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.job.cancel();
+    }
+}
+
+#[derive(Debug)]
+struct Cached {
+    file: Metadata,
+    studio: Option<AppletId>,
+    revision: u64,
+    thumb: Option<Thumb>,
+    checked: Instant,
+    seen: Instant,
+}
+
 /// Thumbnails, made in the background.
 #[derive(Debug, Default)]
 pub struct Thumbs {
+    // Drop (cancel) outstanding work before the pool joins its worker.
+    jobs: HashMap<PathBuf, Pending>,
     pool: Option<JobPool>,
-    jobs: HashMap<PathBuf, (u64, JobHandle<Thumb>)>,
-    done: HashMap<PathBuf, (u64, Option<Thumb>)>,
+    done: HashMap<PathBuf, Cached>,
+    revision: u64,
     /// What turns a file without a preview of its own into a picture,
     /// when no studio's own maker is known for it.
     maker: Option<Thumbnailer>,
@@ -104,54 +166,154 @@ impl Thumbs {
         self.makers.insert(studio, maker);
     }
 
-    /// The thumbnail of `path` and when the file last changed, starting it
+    /// The thumbnail of `path` and its texture revision, starting it
     /// in the background if it is new or changed.
     pub fn get(&mut self, path: &Path) -> Option<(u64, &Thumb)> {
         self.get_for(path, None)
     }
 
     /// The thumbnail of `path`, the work of `studio` when that is known,
-    /// and when the file last changed, starting it in the background if
+    /// and its texture revision, starting it in the background if
     /// it is new or changed. The studio's own maker makes it, if it has
     /// one ([`Self::set_maker`]).
     pub fn get_for(&mut self, path: &Path, studio: Option<&AppletId>) -> Option<(u64, &Thumb)> {
-        let now = stamp(path);
-        let fresh = self.done.get(path).is_some_and(|(at, _)| *at == now);
-        if !fresh && !self.jobs.contains_key(path) {
-            let pool = self.pool.get_or_insert_with(|| JobPool::new(1));
-            let file = path.to_path_buf();
-            let maker = studio
-                .and_then(|studio| self.makers.get(studio))
-                .or(self.maker.as_ref())
-                .cloned();
-            let job = pool.spawn(tr!("start-thumbnail"), move |job| {
-                thumbnail(&file, maker.as_ref(), SIDE, job).ok_or_else(String::new)
-            });
-            self.jobs.insert(path.to_path_buf(), (now, job));
-        }
-        self.done
+        let now = Instant::now();
+        let file = self
+            .jobs
             .get(path)
-            .and_then(|(at, thumb)| thumb.as_ref().map(|thumb| (*at, thumb)))
+            .map(|pending| pending.file)
+            .or_else(|| {
+                self.done
+                    .get(path)
+                    .filter(|cached| now.duration_since(cached.checked) < RECHECK)
+                    .map(|cached| cached.file)
+            })
+            .or_else(|| sue_platform::fs::metadata(path).ok());
+        self.lookup(path, studio, file, now)
     }
 
-    /// Takes in what the background finished. Returns `true` while any
-    /// still runs.
+    /// As [`Self::get_for`], reusing the directory entry already checked
+    /// for the card. A missing file also cancels its outstanding work.
+    pub fn get_for_metadata(
+        &mut self,
+        path: &Path,
+        studio: Option<&AppletId>,
+        file: Option<Metadata>,
+    ) -> Option<(u64, &Thumb)> {
+        self.lookup(path, studio, file, Instant::now())
+    }
+
+    fn lookup(
+        &mut self,
+        path: &Path,
+        studio: Option<&AppletId>,
+        file: Option<Metadata>,
+        now: Instant,
+    ) -> Option<(u64, &Thumb)> {
+        let studio = studio.filter(|id| self.makers.contains_key(*id));
+        let file = file.filter(Metadata::is_file);
+        if let Some(pending) = self.jobs.get(path) {
+            if file == Some(pending.file) && (studio.is_none() || studio == pending.studio.as_ref())
+            {
+                return None;
+            }
+            self.jobs.remove(path);
+        }
+        let Some(file) = file else {
+            self.done.remove(path);
+            return None;
+        };
+        let fresh = self.done.get(path).is_some_and(|cached| {
+            cached.file == file && (studio.is_none() || studio == cached.studio.as_ref())
+        });
+        if fresh {
+            let cached = self.done.get_mut(path)?;
+            cached.seen = now;
+            if now.duration_since(cached.checked) >= RECHECK {
+                cached.checked = now;
+            }
+            return Some((cached.revision, cached.thumb.as_ref()?));
+        }
+        if self.jobs.len() >= PENDING {
+            return None;
+        }
+        let old = self.done.remove(path);
+        let studio = studio
+            .cloned()
+            .or_else(|| old.and_then(|cached| cached.studio));
+        let maker = studio
+            .as_ref()
+            .and_then(|id| self.makers.get(id))
+            .or(self.maker.as_ref())
+            .cloned();
+        let pool = self.pool.get_or_insert_with(|| JobPool::new(1));
+        let source = path.to_path_buf();
+        let job = pool.spawn(tr!("start-thumbnail"), move |job| {
+            thumbnail(&source, maker.as_ref(), SIDE, job).ok_or_else(String::new)
+        });
+        self.jobs
+            .insert(path.to_path_buf(), Pending { file, studio, job });
+        None
+    }
+
+    /// Returns `true` while work remains or a card just changed. Sue START
+    /// polls after drawing, so even the last result needs one more frame.
     pub fn poll(&mut self) -> bool {
         let mut finished = Vec::new();
-        for (path, (at, job)) in &mut self.jobs {
-            if let Some(result) = job.try_take() {
-                finished.push((path.clone(), *at, result.ok()));
+        for (path, pending) in &mut self.jobs {
+            if let Some(result) = pending.job.try_take() {
+                finished.push((path.clone(), result.ok()));
             }
         }
-        for (path, at, thumb) in finished {
-            self.jobs.remove(&path);
-            self.done.insert(path, (at, thumb));
+        let redraw = !finished.is_empty();
+        for (path, thumb) in finished {
+            let Some(pending) = self.jobs.remove(&path) else {
+                continue;
+            };
+            // A save can replace the file while the worker holds the old one.
+            // Recheck the full timestamp and length before publishing pixels.
+            let file = sue_platform::fs::metadata(&path)
+                .ok()
+                .filter(Metadata::is_file);
+            let now = Instant::now();
+            if file != Some(pending.file) {
+                self.lookup(&path, pending.studio.as_ref(), file, now);
+                continue;
+            }
+            if self.done.len() >= KEEP
+                && let Some(old) = self
+                    .done
+                    .iter()
+                    .min_by_key(|(_, cached)| cached.seen)
+                    .map(|(old, _)| old.clone())
+            {
+                self.done.remove(&old);
+            }
+            self.revision = self.revision.wrapping_add(1).max(1);
+            let thumb = thumb.filter(|thumb| {
+                let [w, h] = thumb.size;
+                (1..=SIDE).contains(&w)
+                    && (1..=SIDE).contains(&h)
+                    && thumb.pixels.len() == (w * h * 4) as usize
+            });
+            self.done.insert(
+                path,
+                Cached {
+                    file: pending.file,
+                    studio: pending.studio.clone(),
+                    revision: self.revision,
+                    thumb,
+                    checked: now,
+                    seen: now,
+                },
+            );
         }
-        !self.jobs.is_empty()
+        redraw || !self.jobs.is_empty()
     }
 
     /// Forgets every thumbnail made, so each is made again when shown.
     pub fn clear(&mut self) {
+        self.jobs.clear();
         self.done.clear();
     }
 }
@@ -164,20 +326,55 @@ fn thumbnail(
     side: u32,
     job: &JobContext,
 ) -> Option<Thumb> {
-    if let Some(thumb) = sue_platform::fs::open(path)
-        .ok()
-        .and_then(|mut file| preview_from(&mut file, side))
-    {
-        return Some(thumb);
+    if job.is_cancelled() {
+        return None;
     }
-    let bytes = sue_platform::fs::read(path).ok()?;
-    match maker {
-        Some(maker) => maker.make(path, &bytes, side, job),
+    let mut input = sue_platform::fs::open(path).ok()?;
+    let mut head = [0; 8];
+    if input.read_exact(&mut head).is_ok() && sue_core::SueFile::sniff(&head) {
+        let thumb = preview_from(&mut input, side);
+        if thumb.is_some() || maker.is_none() {
+            return thumb;
+        }
+    }
+    if job.is_cancelled() {
+        return None;
+    }
+    input.rewind().ok()?;
+    match maker.map(|maker| &maker.0) {
+        Some(Maker::Reader(read)) => read(path, &mut input, side, job),
+        Some(Maker::Bytes(make)) => make(path, &read_bytes(&mut input, job)?, side, job),
         None => {
+            let bytes = read_bytes(&mut input, job)?;
+            if !sue_io::picture_ops::thumbnail_fits(path, &bytes, PHOTO_PIXELS) {
+                return None;
+            }
             let tile = sue_io::picture_ops::read_picture(path, &bytes).ok()?;
             Some(shrink(&tile, side))
         }
     }
+}
+
+/// Maximum decoded area for a card which must use a full photo decoder.
+/// At 24 megapixels, one RGBA image alone occupies about 96 MB.
+pub const PHOTO_PIXELS: u64 = 24 * 1024 * 1024;
+
+/// Load a file for a codec which needs all its bytes. A gallery must
+/// not read a multi-gigabyte document to fill a placeholder.
+pub fn read_bytes(input: &mut dyn ThumbnailInput, job: &JobContext) -> Option<Vec<u8>> {
+    let len = input.seek(SeekFrom::End(0)).ok()?;
+    if len > 64 << 20 || job.is_cancelled() {
+        return None;
+    }
+    input.rewind().ok()?;
+    let mut bytes = vec![0; len as usize];
+    for block in bytes.chunks_mut(256 << 10) {
+        if job.is_cancelled() {
+            return None;
+        }
+        input.read_exact(block).ok()?;
+    }
+    Some(bytes)
 }
 
 /// The preview a `.sue` file's `THMB` part holds (PNG or JPEG XL bytes),
@@ -198,13 +395,20 @@ pub fn preview(bytes: &[u8], side: u32) -> Option<Thumb> {
 pub fn preview_from<R: std::io::Read + std::io::Seek>(input: &mut R, side: u32) -> Option<Thumb> {
     let directory = sue_core::SueFile::scan(input).ok()?;
     let entry = directory.chunk(sue_core::file::THUMBNAIL)?;
+    if entry.len > 8 << 20 {
+        return None;
+    }
     let chunk = sue_core::file::Directory::read(input, entry).ok()?;
     let name = if chunk.payload.starts_with(b"\x89PNG") {
         "preview.png"
     } else {
         "preview.jxl"
     };
-    let tile = sue_io::picture_ops::read_picture(Path::new(name), &chunk.payload).ok()?;
+    let path = Path::new(name);
+    if !sue_io::picture_ops::thumbnail_fits(path, &chunk.payload, 4 << 20) {
+        return None;
+    }
+    let tile = sue_io::picture_ops::read_picture(path, &chunk.payload).ok()?;
     // The preview is smaller than the picture it shows.
     Some(Thumb {
         source: None,
@@ -212,8 +416,8 @@ pub fn preview_from<R: std::io::Read + std::io::Seek>(input: &mut R, side: u32) 
     })
 }
 
-/// `tile` (RGBA8) box-filtered down to at most `side` on its long edge,
-/// over white.
+/// `tile` box-filtered down to at most `side` on its long edge, over
+/// white. Convert gray and float samples only where the filter reads.
 #[must_use]
 pub fn shrink(tile: &RasterTile2D, side: u32) -> Thumb {
     let (width, height) = (tile.width().max(1), tile.height().max(1));
@@ -223,6 +427,20 @@ pub fn shrink(tile: &RasterTile2D, side: u32) -> Thumb {
         ((height as f32 * scale).round() as u32).max(1),
     );
     let bytes = tile.bytes().unwrap_or(&[]);
+    let floats = tile.f32_samples().unwrap_or(&[]);
+    let sample = |index: usize| -> Option<[u8; 4]> {
+        match tile.format() {
+            sue_core::PixelFormat::Rgba8 => bytes.get(index * 4..index * 4 + 4)?.try_into().ok(),
+            sue_core::PixelFormat::Gray8 => {
+                let gray = *bytes.get(index)?;
+                Some([gray, gray, gray, 255])
+            }
+            sue_core::PixelFormat::RgbaF32 => {
+                let rgba: [f32; 4] = floats.get(index * 4..index * 4 + 4)?.try_into().ok()?;
+                Some(rgba.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8))
+            }
+        }
+    };
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         let (y0, y1) = (
@@ -238,8 +456,8 @@ pub fn shrink(tile: &RasterTile2D, side: u32) -> Thumb {
             let step_x = ((x1 - x0) / 4).max(1);
             for sy in (y0..y1.min(height)).step_by(step_y as usize) {
                 for sx in (x0..x1.min(width)).step_by(step_x as usize) {
-                    let at = ((sy * width + sx) * 4) as usize;
-                    if let Some(pixel) = bytes.get(at..at + 4) {
+                    let at = sy as usize * width as usize + sx as usize;
+                    if let Some(pixel) = sample(at) {
                         // Over white, as on paper.
                         let alpha = u64::from(pixel[3]);
                         for channel in 0..3 {
@@ -265,6 +483,7 @@ pub fn shrink(tile: &RasterTile2D, side: u32) -> Thumb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use sue_core::PixelFormat;
 
     fn temp(tag: &str) -> PathBuf {
@@ -281,6 +500,148 @@ mod tests {
             assert!(start.elapsed().as_secs() < 20);
             std::thread::yield_now();
         }
+    }
+
+    #[test]
+    fn a_resave_invalidates_pixels_and_the_texture_revision() {
+        let root = temp("resave");
+        let path = root.join("card.art");
+        let write = |bytes: &[u8], millis| {
+            sue_platform::fs::write(&path, bytes).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(
+                sue_platform::time::UNIX_EPOCH
+                    + Duration::from_secs(1_700_000_000)
+                    + Duration::from_millis(millis),
+            )
+            .unwrap();
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let made = Arc::clone(&calls);
+        let maker = Thumbnailer::new(move |_, bytes, _, _| {
+            made.fetch_add(1, Ordering::Relaxed);
+            Some(Thumb {
+                size: [1, 1],
+                pixels: vec![bytes[0]; 4],
+                source: None,
+            })
+        });
+        let mut thumbs = Thumbs {
+            pool: Some(JobPool::inline()),
+            ..Thumbs::new(Some(maker))
+        };
+        write(&[1], 100);
+        for _ in 0..20 {
+            assert!(thumbs.get(&path).is_none());
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert!(thumbs.poll(), "the final result must request a frame");
+        assert!(!thumbs.poll());
+        let first = thumbs.get(&path).unwrap().0;
+        let original = thumbs.done[&path].file;
+        let seconds = stamp(&path);
+        write(&[2], 400);
+        assert_eq!(stamp(&path), seconds);
+        if sue_platform::fs::metadata(&path).unwrap() == original {
+            // A volume with coarse timestamps must at least notice length.
+            write(&[2, 2], 400);
+        }
+        let metadata = sue_platform::fs::metadata(&path).ok();
+        assert!(thumbs.get_for_metadata(&path, None, metadata).is_none());
+        // A second save lands while the first result is in transit.
+        write(&[3, 3, 3], 400);
+        assert!(thumbs.poll());
+        assert!(!thumbs.done.contains_key(&path));
+        settle(&mut thumbs);
+        let (revision, thumb) = thumbs.get(&path).unwrap();
+        assert_ne!(first, revision);
+        assert_eq!(thumb.pixels, [3; 4]);
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert!(thumbs.get_for_metadata(&path, None, None).is_none());
+        assert!(!thumbs.done.contains_key(&path));
+        let _ = sue_platform::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clearing_cards_stops_running_and_waiting_work() {
+        let pool = JobPool::new(1);
+        if pool.threads() == 0 {
+            return;
+        }
+        let root = temp("cancel");
+        let paths = [root.join("first"), root.join("second")];
+        for path in &paths {
+            sue_platform::fs::write(path, [9]).unwrap();
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gate = Arc::clone(&released);
+        let maker = Thumbnailer::new(move |_, _, _, job| {
+            tx.send("began").unwrap();
+            let start = Instant::now();
+            while !gate.load(Ordering::Acquire) {
+                assert!(start.elapsed().as_secs() < 10);
+                std::thread::yield_now();
+            }
+            if job.is_cancelled() {
+                tx.send("stopped").unwrap();
+            }
+            None
+        });
+        let mut thumbs = Thumbs {
+            pool: Some(pool),
+            ..Thumbs::new(Some(maker))
+        };
+        for path in &paths {
+            assert!(thumbs.get(path).is_none());
+        }
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "began");
+        thumbs.clear();
+        released.store(true, Ordering::Release);
+        assert!(!thumbs.poll());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "stopped");
+        drop(thumbs);
+        assert!(rx.try_recv().is_err(), "the queued maker should never run");
+        let _ = sue_platform::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cards_are_bounded_and_an_explicit_studio_can_upgrade_a_cached_miss() {
+        let root = temp("bounds");
+        let mut thumbs = Thumbs {
+            pool: Some(JobPool::inline()),
+            ..Thumbs::default()
+        };
+        let paint = AppletId::new("sue-paint").unwrap();
+        thumbs.set_maker(paint.clone(), solid(99));
+        for i in 0..KEEP + PENDING {
+            let path = root.join(i.to_string());
+            sue_platform::fs::write(&path, b"not a picture").unwrap();
+            assert!(thumbs.get(&path).is_none());
+            if i == 0 {
+                settle(&mut thumbs);
+                assert!(thumbs.get_for(&path, Some(&paint)).is_none());
+                settle(&mut thumbs);
+                assert_eq!(thumbs.get(&path).unwrap().1.pixels, [99; 4]);
+            }
+            if i.is_multiple_of(PENDING) {
+                assert!(thumbs.jobs.len() <= PENDING);
+                settle(&mut thumbs);
+            }
+        }
+        settle(&mut thumbs);
+        assert_eq!(thumbs.done.len(), KEEP);
+        thumbs.clear();
+        assert!(thumbs.done.is_empty());
+        let _ = sue_platform::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gray_and_float_cards_need_no_full_image_conversion() {
+        let gray = RasterTile2D::from_bytes(2, 1, PixelFormat::Gray8, vec![4, 20]).unwrap();
+        assert_eq!(shrink(&gray, 1).pixels, [12, 12, 12, 255]);
+        let float = RasterTile2D::from_f32(1, 1, vec![-1.0, 0.5, 3.0, 1.0]).unwrap();
+        assert_eq!(shrink(&float, 1).pixels, [0, 128, 255, 255]);
     }
 
     #[test]

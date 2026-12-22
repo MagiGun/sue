@@ -26,7 +26,7 @@
 //! go, the pieces are laid in for real, redoing only the pixels they
 //! covered or cover now.
 
-use egui::{Align2, Id, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2};
+use egui::{Id, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2};
 use sue_core::{EntityId, RasterTile2D};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Elevation, Radius, Space, Tip};
@@ -37,6 +37,12 @@ use crate::launchers::{Button, Slot};
 use crate::studio::{Gesture, SuePaint};
 use crate::transform::{self, Lattice, Mode, Quad};
 use crate::view::View;
+
+mod vector;
+
+pub(crate) mod compact;
+mod extend;
+mod touch;
 
 /// What a press in the transform box grabbed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +196,9 @@ pub(crate) type Shown = (Quad, Option<Vec<[f32; 2]>>, bool, transform::Interpola
 pub(crate) struct TransformSession {
     /// Every layer it changes; the first is the current one.
     pub parts: Vec<Part>,
+    /// A vector session keeps the original editable paths and a shared
+    /// cache. No raster pieces are cut out of the layer.
+    vector: Option<Box<vector::Editing>>,
     /// The box as it began, in picture pixels: around every piece.
     pub rect: [f32; 4],
     pub mode: Mode,
@@ -213,8 +222,6 @@ pub(crate) struct TransformSession {
     /// Tool Property's OK (`true`) or Cancel (`false`) was pressed: the
     /// canvas ends the transform on its next frame.
     pub asked: Option<bool>,
-    /// The layers with only their piece, for the lattice to bend.
-    alone: Vec<Vec<u8>>,
     /// While the box is dragged the layers hold only what stays of them
     /// (Keep original image as this says) and the pieces are a ghost
     /// drawn over the canvas; `shown` is then `None`.
@@ -235,6 +242,67 @@ pub(crate) struct Ghost {
     textures: Vec<(egui::TextureHandle, [usize; 2])>,
 }
 
+impl Ghost {
+    /// The source image of a pinned layer, uploaded only when the view
+    /// crosses a resolution level. Transparent borders let partial grid
+    /// cells extend outside the image without smearing their last pixel.
+    pub(crate) fn pinned(
+        cached: &mut Option<Self>,
+        ctx: &egui::Context,
+        (source, [w, h]): (&[u8], [u32; 2]),
+        nearest: bool,
+        screen: &dyn Fn([f32; 2]) -> Pos2,
+        faces: &[(crate::warp::Triangle, crate::warp::Triangle)],
+    ) -> egui::Mesh {
+        let scale = (screen([1., 0.]) - screen([0., 0.])).length() * ctx.pixels_per_point();
+        let mut lod = lod_for_scale(scale, 4);
+        let limit = ctx.input(|i| i.max_texture_side).clamp(64, 4096) as u32 - 2;
+        while lod < 12 && w.max(h).div_ceil(1 << lod) > limit {
+            lod += 1;
+        }
+        if cached
+            .as_ref()
+            .is_none_or(|g| g.lod != lod || g.nearest != nearest)
+        {
+            let (inner, rgba) = ghost_pixels(source, w, h, lod);
+            let image =
+                egui::ColorImage::from_rgba_unmultiplied([inner[0] + 2, inner[1] + 2], &rgba);
+            let filter = if nearest {
+                egui::TextureOptions::NEAREST
+            } else {
+                egui::TextureOptions::LINEAR
+            };
+            *cached = Some(Self {
+                lod,
+                nearest,
+                textures: vec![(ctx.load_texture("sue-pinned-art", image, filter), inner)],
+            });
+        }
+        let Some((texture, inner)) = cached.as_ref().and_then(|g| g.textures.first()) else {
+            return egui::Mesh::default();
+        };
+        let [tw, th] = inner.map(|side| side as f32);
+        let mut mesh = egui::Mesh::with_texture(texture.id());
+        mesh.vertices.reserve(faces.len() * 3);
+        mesh.indices.reserve(faces.len() * 3);
+        for (from, to) in faces {
+            for i in 0..3 {
+                let [u, v] = from[i];
+                mesh.indices.push(mesh.vertices.len() as u32);
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: screen(to[i]),
+                    uv: pos2(
+                        (u * tw / w.max(1) as f32 + 1.) / (tw + 2.),
+                        (v * th / h.max(1) as f32 + 1.) / (th + 2.),
+                    ),
+                    color: egui::Color32::WHITE,
+                });
+            }
+        }
+        mesh
+    }
+}
+
 impl std::fmt::Debug for Ghost {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Texture handles say nothing useful, so only their count shows.
@@ -249,6 +317,11 @@ impl std::fmt::Debug for Ghost {
 }
 
 impl TransformSession {
+    /// The Object tool and both sizes of transform controls share this setting.
+    pub(crate) fn vector_width(&mut self) -> Option<&mut bool> {
+        self.vector.as_mut().map(|edit| &mut edit.thicken)
+    }
+
     fn box_size(&self) -> [f32; 2] {
         [self.rect[2] - self.rect[0], self.rect[3] - self.rect[1]]
     }
@@ -341,17 +414,7 @@ impl TransformSession {
         let part = &self.parts[index];
         let [w, h] = part.size;
         if let Some(mesh) = &self.mesh {
-            let [ox, oy] = part.offset.map(|value| value as f32);
-            let shift = |points: &[[f32; 2]]| -> Vec<[f32; 2]> {
-                points.iter().map(|[x, y]| [x - ox, y - oy]).collect()
-            };
-            let local = Lattice {
-                columns: mesh.columns,
-                rows: mesh.rows,
-                from: shift(&mesh.from),
-                to: shift(&mesh.to),
-            };
-            let bent = local.apply(&self.alone[index], w, h);
+            let bent = part.mesh_pixels(mesh, extend::Frame::new(part.size));
             return over(part.base(keep_original), &bent);
         }
         let local = self.local_quad(index, &self.quad());
@@ -670,6 +733,11 @@ fn ghost_pixels(piece: &[u8], width: u32, height: u32, lod: u32) -> ([usize; 2],
 /// `top` (straight RGBA8) laid over `under`, the same size.
 fn over(under: &[u8], top: &[u8]) -> Vec<u8> {
     let mut out = under.to_vec();
+    over_into(&mut out, top);
+    out
+}
+
+fn over_into(out: &mut [u8], top: &[u8]) {
     for (pixel, source) in out
         .as_chunks_mut::<4>()
         .0
@@ -689,7 +757,6 @@ fn over(under: &[u8], top: &[u8]) -> Vec<u8> {
         }
         pixel[3] = (alpha * 255.0).round() as u8;
     }
-    out
 }
 
 /// `v` turned by `angle` radians.
@@ -716,7 +783,8 @@ impl SuePaint {
     /// The layers a transform changes: the current layer, or the raster
     /// layers of the current folder, and those of the layers picked with
     /// it (Ctrl+click in the Layer palette). A layer that cannot be drawn
-    /// on (locked, hidden, vector, text) is left as it is.
+    /// on (locked, hidden, text) is left as it is. Vector paths need
+    /// their own session, so never silently omit them from a group.
     fn transform_targets(&self, cx: &AppletContext<'_>) -> Result<Vec<doc::LayerInfo>, String> {
         let arena = &cx.world.arena;
         let Some(picture) = self.picture() else {
@@ -741,7 +809,10 @@ impl SuePaint {
         }
         if wanted.len() == 1 && wanted[0] == current.id {
             // One layer: say why it cannot be, as a stroke would.
-            return self.paintable(arena).map(|info| vec![info]);
+            return self.drawable(arena).map(|info| vec![info]);
+        }
+        if wanted.iter().any(|&id| crate::vector::is_vector(arena, id)) {
+            return Err(tr!("transform-vector-single"));
         }
         let layers = doc::layers(arena, picture);
         let found: Vec<doc::LayerInfo> = layers
@@ -785,9 +856,29 @@ impl SuePaint {
                 return;
             }
         };
-        let selection = self.doc().and_then(|doc| doc.selection.clone());
+        let mut vector = None;
+        let selection = self.doc().and_then(|doc| doc.selection.as_ref());
         let mut parts = Vec::new();
         for info in targets {
+            if crate::vector::is_vector(&cx.world.arena, info.id) {
+                if mesh {
+                    cx.fail(tr!("transform-vector-mesh"));
+                    return;
+                }
+                match vector::Editing::begin(self, &cx.world.arena, &info) {
+                    Ok(edit) => {
+                        if edit.by_selection {
+                            cx.notify(tr!("transform-vector-selection"));
+                        }
+                        vector = Some(Box::new(edit));
+                    }
+                    Err(why) => {
+                        cx.fail(why);
+                        return;
+                    }
+                }
+                continue;
+            }
             let Some(raster) = doc::raster(&cx.world.arena, info.id) else {
                 continue;
             };
@@ -795,9 +886,7 @@ impl SuePaint {
                 continue;
             };
             let size = [raster.width(), raster.height()];
-            let shifted = selection
-                .as_ref()
-                .map(|selection| selection.shifted(info.style.offset));
+            let shifted = selection.map(|selection| selection.shifted(info.style.offset));
             let Some((rect, piece, rest)) =
                 transform::lift(&before, size[0], size[1], shifted.as_ref())
             else {
@@ -813,11 +902,13 @@ impl SuePaint {
                 offset: info.style.offset,
             });
         }
-        if parts.is_empty() {
+        if parts.is_empty() && vector.is_none() {
             cx.notify(tr!("nothing-to-transform-here"));
             return;
         }
-        let mut rect = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let mut rect = vector
+            .as_ref()
+            .map_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |edit| edit.rect());
         for part in &parts {
             let [x0, y0, x1, y1] = part.picture_rect();
             rect = [
@@ -827,28 +918,11 @@ impl SuePaint {
                 rect[3].max(y1),
             ];
         }
-        let alone = if mesh {
-            parts
-                .iter()
-                .map(|part| {
-                    let mut only = vec![0; part.before.len()];
-                    let [w, _] = part.size;
-                    let [x0, y0, x1, y1] = part.rect;
-                    let pw = (x1 - x0) as usize;
-                    for y in y0..y1 {
-                        let to = ((y * w + x0) * 4) as usize;
-                        let from = ((y - y0) as usize * pw) * 4;
-                        only[to..to + pw * 4].copy_from_slice(&part.piece[from..from + pw * 4]);
-                    }
-                    only
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         let [columns, rows] = self.transform_prefs.mesh;
         let mut session = TransformSession {
             parts,
+            selected: selection.is_some() && vector.is_none(),
+            vector,
             rect,
             mode,
             free: mode.frees_corners(),
@@ -860,9 +934,7 @@ impl SuePaint {
             pivot_at: [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0],
             mesh: mesh.then(|| Lattice::over(rect, columns, rows)),
             shown: None,
-            selected: selection.is_some(),
             asked: None,
-            alone,
             bare: None,
             ghost: None,
         };
@@ -891,6 +963,18 @@ impl SuePaint {
         let Some(session) = self.transform.as_mut() else {
             return;
         };
+        if session.vector.is_some() {
+            if session.preview_lines(cx, dragging, keep)
+                && let Some(doc) = self.docs.get_mut(self.active)
+            {
+                doc.compositor
+                    .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+            }
+            return;
+        }
+        // An off-edge transformation cannot be shown by writing into
+        // the old buffer. Keep the textured mesh visible until Apply.
+        let dragging = dragging || session.exceeds_layer();
         let target = (!dragging).then(|| (session.quad(), session.points(), keep, interpolation));
         if dragging && session.bare == Some(keep) {
             return;
@@ -956,6 +1040,10 @@ impl SuePaint {
         if session.bare.is_none() {
             return;
         }
+        if session.vector.is_some() {
+            session.line_ghost(ui, painter, to_screen);
+            return;
+        }
         let lod = session.ghost_lod(ui.ctx(), to_screen);
         session.refresh_ghost(ui.ctx(), lod, nearest);
         let Some(ghost) = &session.ghost else {
@@ -976,6 +1064,10 @@ impl SuePaint {
             return;
         };
         self.gesture = None;
+        if session.vector.is_some() {
+            self.finish_lines_transform(cx, session, keep);
+            return;
+        }
         let keep_original = self.transform_prefs.keep_original;
         let interpolation = self.transform_prefs.interpolation;
         let label = if session.mesh.is_some() {
@@ -984,7 +1076,13 @@ impl SuePaint {
             self.transform_label(session.free)
         };
         let quad = session.quad();
-        if !keep {
+        let frames = (0..session.parts.len())
+            .map(|i| session.destination(i, &quad))
+            .collect::<Result<Vec<_>, _>>();
+        if keep && frames.is_err() {
+            cx.fail(tr!("transform-limit"));
+        }
+        if !keep || frames.is_err() {
             for part in &session.parts {
                 if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, part.layer)
                     .and_then(RasterTile2D::bytes_mut)
@@ -999,21 +1097,14 @@ impl SuePaint {
             }
             return;
         }
+        let Ok(frames) = frames else { return };
         crate::launchers::one_step(cx, label.clone(), |cx| {
-            for index in 0..session.parts.len() {
+            for (index, frame) in frames.into_iter().enumerate() {
                 // Past the layer's edges (the canvas's, for most layers):
                 // the layer grows to keep all of it, as Clip Studio Paint
                 // keeps what is moved off the canvas, so moving it back
                 // brings it back.
-                if session.mesh.is_none()
-                    && Self::grow_for_transform(
-                        cx,
-                        &session,
-                        index,
-                        &quad,
-                        (keep_original, interpolation),
-                        &label,
-                    )
+                if session.commit_extended(cx, index, frame, (keep_original, interpolation), &label)
                 {
                     continue;
                 }
@@ -1052,87 +1143,6 @@ impl SuePaint {
         }
     }
 
-    /// Keeps the transform of part `index` when it reaches past the
-    /// layer's edges: the layer grows to hold all of it and moves by as
-    /// much. `false` (nothing done) when the result fits the layer.
-    fn grow_for_transform(
-        cx: &mut AppletContext<'_>,
-        session: &TransformSession,
-        index: usize,
-        quad: &Quad,
-        (keep_original, interpolation): (bool, transform::Interpolation),
-        label: &str,
-    ) -> bool {
-        let part = &session.parts[index];
-        let [width, height] = part.size;
-        // Where this part's corners land, in the layer's pixels.
-        let local = session.local_quad(index, quad);
-        let (mut low, mut high) = ([0.0_f32, 0.0], [width as f32, height as f32]);
-        for [x, y] in local {
-            low = [low[0].min(x), low[1].min(y)];
-            high = [high[0].max(x), high[1].max(y)];
-        }
-        let low = low.map(|value| value.floor() as i64);
-        let high = high.map(|value| value.ceil() as i64);
-        if low == [0, 0] && high == [i64::from(width), i64::from(height)] {
-            return false;
-        }
-        let (grown_width, grown_height) = ((high[0] - low[0]) as u32, (high[1] - low[1]) as u32);
-        if grown_width > 16_384 || grown_height > 16_384 {
-            return false;
-        }
-        // What stays of the layer, placed in the grown one.
-        let mut base = vec![0_u8; grown_width as usize * grown_height as usize * 4];
-        let (dx, dy) = ((-low[0]) as usize, (-low[1]) as usize);
-        let row = width as usize * 4;
-        let source = part.base(keep_original);
-        for y in 0..height as usize {
-            let at = ((y + dy) * grown_width as usize + dx) * 4;
-            base[at..at + row].copy_from_slice(&source[y * row..(y + 1) * row]);
-        }
-        let moved: Quad = local.map(|[x, y]| [x - low[0] as f32, y - low[1] as f32]);
-        let after = transform::place_with(
-            &base,
-            grown_width,
-            grown_height,
-            &part.piece,
-            part.piece_size(),
-            &moved,
-            interpolation,
-        );
-        let Ok(grown) = RasterTile2D::from_bytes(
-            grown_width,
-            grown_height,
-            sue_core::PixelFormat::Rgba8,
-            after,
-        ) else {
-            return false;
-        };
-        // The layer as it was, so the step's undo has it.
-        if let Some(bytes) = doc::raster_mut(&mut cx.world.arena, part.layer)
-            .and_then(RasterTile2D::bytes_mut)
-            .filter(|bytes| bytes.len() == part.before.len())
-        {
-            bytes.copy_from_slice(&part.before);
-        }
-        let offset = [part.offset[0] + low[0], part.offset[1] + low[1]];
-        let edit = sue_core::txn::Batch::new(label.to_owned())
-            .then(sue_core::txn::ReplaceComponent::new(
-                part.layer, grown, label,
-            ))
-            .then(sue_core::txn::SetProperty::new(
-                part.layer,
-                sue_model::picture::X,
-                offset[0],
-            ))
-            .then(sue_core::txn::SetProperty::new(
-                part.layer,
-                sue_model::picture::Y,
-                offset[1],
-            ));
-        Self::apply(cx, edit)
-    }
-
     /// What a press at `pos` (on screen) on the transform under way
     /// grabs: the rotation centre, a lattice point, a handle, the inside
     /// or the outside. `None` while nothing is transformed.
@@ -1159,10 +1169,22 @@ impl SuePaint {
         let at = [p.x, p.y];
         let pivot = session.pivot_point();
         let handle = if let Some(mesh) = &session.mesh {
+            // The middle of an odd lattice is a real handle. Pick the
+            // closest point when several are within a finger's reach.
             mesh.to
                 .iter()
-                .position(|point| near(*point))
-                .map_or(Handle::Move, Handle::Point)
+                .enumerate()
+                .map(|(index, point)| (index, screen(*point).distance(pos)))
+                .filter(|(_, distance)| *distance <= reach)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map_or(Handle::Move, |(index, _)| Handle::Point(index))
+        } else if matches!(session.mode, Mode::ScaleRotate | Mode::Rotate | Mode::Free)
+            && stalk_of(&quad.map(screen), crate::canvas::marks::STALK)
+                .1
+                .distance(pos)
+                <= reach.min(crate::canvas::marks::STALK * 0.6)
+        {
+            Handle::Rotate
         } else if session.mode != Mode::Rotate && (0..4).any(|corner| near(quad[corner])) {
             Handle::Corner((0..4).find(|&corner| near(quad[corner])).unwrap_or(0))
         } else if screen(pivot).distance(pos) <= reach / 2.0 && !session.mode.frees_corners() {
@@ -1208,6 +1230,9 @@ impl SuePaint {
         };
         self.gesture = Some(Gesture::Transform {
             handle,
+            free: session.free,
+            pivot: session.pivot,
+            pivot_at: session.pivot_at,
             start: at,
             quad,
             center: session.center,
@@ -1229,6 +1254,7 @@ impl SuePaint {
             angle,
             grab,
             ref points,
+            ..
         }) = self.gesture
         else {
             return;
@@ -1414,6 +1440,19 @@ impl SuePaint {
             }
         } else {
             crate::canvas::marks::guide(&painter, corners.clone(), true, theme);
+            if matches!(session.mode, Mode::ScaleRotate | Mode::Rotate | Mode::Free) {
+                let (from, at) = stalk_of(&quad.map(screen), crate::canvas::marks::STALK);
+                if viewport.contains(at) {
+                    crate::canvas::marks::stalk(
+                        &painter,
+                        from,
+                        at,
+                        held == Some(Handle::Rotate),
+                        theme,
+                    );
+                    crate::launchers::note_mark(ui.ctx(), "transform.rotate", at);
+                }
+            }
             let rotate_only = session.mode == Mode::Rotate;
             for (index, at) in corners.iter().enumerate() {
                 if !rotate_only {
@@ -1451,10 +1490,16 @@ impl SuePaint {
         if let Some(session) = self.transform.as_ref() {
             crate::launchers::note_mark(ui.ctx(), "transform.pivot", screen(session.pivot_point()));
         }
+        let modal = self.touch_popup() || self.sheet.is_some();
         let action = self.transform_bar(ui, viewport, cx, theme);
         // The Transform launcher, under the box.
         let mut action = action;
-        if self.transform_launcher && self.gesture.is_none() {
+        if self.transform_launcher
+            && !sue_wm::widgets::is_touch(ui.ctx())
+            && self.gesture.is_none()
+            && viewport.height() >= 340.
+            && viewport.width() >= 340.
+        {
             let slots = [
                 Button::own("transform.reset", Icon::Reset, tr!("reset")),
                 Button::own(
@@ -1510,7 +1555,7 @@ impl SuePaint {
                 input.key_pressed(Key::Escape),
             )
         });
-        let typing = ui.ctx().text_edit_focused();
+        let typing = modal || ui.ctx().text_edit_focused();
         if enter && !typing {
             action = Some(BarAction::Ok);
         } else if escape && !typing {
@@ -1574,15 +1619,57 @@ impl SuePaint {
             .corner_radius(theme.corner(Radius::Lg))
             .shadow(theme.elevation(Elevation::Raised))
             .inner_margin(egui::Margin::same(theme.space(Space::P4).round() as i8));
-        let shown = egui::Area::new(Id::unique("sue-paint-transform-bar"))
-            .fade_in(false)
-            .order(egui::Order::Foreground)
-            .pivot(Align2::CENTER_TOP)
-            .fixed_pos(viewport.center_top() + Vec2::Y * gap)
-            .constrain_to(viewport)
-            .show(ui.ctx(), |ui| {
-                frame.show(ui, |ui| {
-                    ui.set_max_width(viewport.width() - theme.space(Space::P32));
+        let touch = sue_wm::widgets::is_touch(ui.ctx());
+        let small = touch || compact::needed(ui, viewport);
+        let band = if touch {
+            let band = self
+                .touch
+                .actions
+                .as_mut()
+                .filter(|b| b.is(crate::launchers::touch::Kind::Transform))?;
+            action = compact::docked(ui, theme, band, compact::Editing::Box(session, prefs))
+                .and_then(|op| match op {
+                    compact::Action::Reset => Some(BarAction::Reset),
+                    compact::Action::Apply => Some(BarAction::Ok),
+                    compact::Action::Cancel => Some(BarAction::Cancel),
+                    compact::Action::Delete => None,
+                });
+            if !band.details {
+                return action;
+            }
+            Some(band)
+        } else {
+            None
+        };
+        let sheet_action = compact::host(
+            ui,
+            viewport,
+            theme,
+            Id::unique("sue-paint-transform-bar"),
+            frame,
+            band,
+            |ui| {
+                if !touch {
+                    ui.set_max_width((viewport.width() - theme.space(Space::P32)).max(90.));
+                }
+                if small && !touch {
+                    let (pressed, expanded) =
+                        compact::row(ui, viewport, theme, compact::Editing::Box(session, prefs));
+                    action = pressed.and_then(|op| match op {
+                        compact::Action::Reset => Some(BarAction::Reset),
+                        compact::Action::Apply => Some(BarAction::Ok),
+                        compact::Action::Cancel => Some(BarAction::Cancel),
+                        compact::Action::Delete => None,
+                    });
+                    if !expanded {
+                        return;
+                    }
+                }
+                let mut fields = |ui: &mut Ui| {
+                    if touch {
+                        touch::details(ui, theme, session, prefs);
+                        return;
+                    }
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(gap);
                         if let Some(mesh) = &session.mesh {
@@ -1594,6 +1681,7 @@ impl SuePaint {
                             let (mut columns, mut rows) = (mesh.columns as f64, mesh.rows as f64);
                             let across = tr!("mesh-points-across");
                             let down = tr!("mesh-points-down");
+                            compact::reserve(ui, theme, &tr!("mesh-across"), field_width + 10.);
                             caption(ui, &tr!("mesh-across"), theme);
                             let a = sue_wm::ui::number_field("sue-paint-mesh-across", &mut columns)
                                 .range(2.0..=Lattice::MOST as f64)
@@ -1601,6 +1689,7 @@ impl SuePaint {
                                 .label(&across)
                                 .show(ui, theme);
                             sue_wm::ui::tooltip(a.clone(), &Tip::new(&across), theme);
+                            compact::reserve(ui, theme, &tr!("mesh-down"), field_width + 10.);
                             caption(ui, &tr!("mesh-down"), theme);
                             let d = sue_wm::ui::number_field("sue-paint-mesh-down", &mut rows)
                                 .range(2.0..=Lattice::MOST as f64)
@@ -1615,29 +1704,9 @@ impl SuePaint {
                                     Some(Lattice::over(session.rect, wanted[0], wanted[1]));
                             }
                         } else {
-                            let names: Vec<String> =
-                                Mode::ALL.iter().map(|mode| mode.label()).collect();
-                            let mut chosen = Mode::ALL
-                                .iter()
-                                .position(|mode| *mode == session.mode)
-                                .unwrap_or(0);
-                            let mode_name = tr!("transform-mode");
-                            let picked = sue_wm::ui::dropdown(
-                                "sue-paint-transform-mode",
-                                &mut chosen,
-                                &names,
-                            )
-                            .label(&mode_name)
-                            .show(ui, theme);
-                            if picked.changed() {
-                                let quad = session.quad();
-                                session.mode = Mode::ALL[chosen];
-                                if session.mode.frees_corners() && !session.free {
-                                    session.free = true;
-                                    session.corners = quad;
-                                }
+                            if !small {
+                                compact::choose_mode(ui, theme, session, None);
                             }
-                            sue_wm::ui::tooltip(picked, &Tip::new(&mode_name), theme);
                             if !session.mode.frees_corners() {
                                 let pivots: Vec<String> =
                                     Pivot::LIST.iter().map(|pivot| pivot.label()).collect();
@@ -1650,6 +1719,7 @@ impl SuePaint {
                                     })
                                     .unwrap_or(4);
                                 let centre = tr!("center-of-rotation");
+                                compact::reserve(ui, theme, &centre, 150.);
                                 caption(ui, &centre, theme);
                                 let moved = sue_wm::ui::dropdown(
                                     "sue-paint-transform-pivot",
@@ -1735,6 +1805,12 @@ impl SuePaint {
                                             .extend(),
                                         );
                                     } else {
+                                        compact::reserve(
+                                            ui,
+                                            theme,
+                                            &names[index],
+                                            field_width + 10.,
+                                        );
                                         caption(ui, &names[index], theme);
                                     }
                                     if index == 2 {
@@ -1775,6 +1851,7 @@ impl SuePaint {
                                     session.center = [x as f32, y as f32];
                                 }
                                 let aspect = tr!("keep-aspect-ratio");
+                                compact::reserve(ui, theme, &aspect, 56.);
                                 let flip = sue_wm::ui::switch(
                                     "sue-paint-transform-aspect",
                                     &aspect,
@@ -1792,6 +1869,7 @@ impl SuePaint {
                             }
                         }
                         let original = tr!("keep-original-image");
+                        compact::reserve(ui, theme, &original, 56.);
                         let flip = sue_wm::ui::switch(
                             "sue-paint-transform-original",
                             &original,
@@ -1802,6 +1880,10 @@ impl SuePaint {
                             prefs.keep_original = !prefs.keep_original;
                         }
                         sue_wm::ui::tooltip(flip, &Tip::new(&original), theme);
+                        compact::line_width(ui, theme, session);
+                        if small {
+                            return;
+                        }
                         let reset = tr!("reset");
                         let pressed = sue_wm::ui::button("sue-paint-transform-reset", &reset)
                             .icon(Icon::Reset)
@@ -1826,11 +1908,20 @@ impl SuePaint {
                         }
                         sue_wm::ui::tooltip(pressed, &Tip::new(&ok).shortcut("Enter"), theme);
                     });
-                });
-            });
-        crate::launchers::note(ui.ctx(), shown.response.rect);
+                };
+                if small && !touch {
+                    compact::details(ui, viewport, theme, fields);
+                } else {
+                    fields(ui);
+                }
+            },
+        );
         let _ = cx;
-        action
+        match sheet_action {
+            Some(compact::Action::Apply) => Some(BarAction::Ok),
+            Some(compact::Action::Cancel) => Some(BarAction::Cancel),
+            _ => action,
+        }
     }
 }
 
@@ -2064,6 +2155,7 @@ mod tests {
     fn session(mode: Mode) -> TransformSession {
         let mut session = TransformSession {
             parts: Vec::new(),
+            vector: None,
             rect: [10.0, 10.0, 30.0, 20.0],
             mode,
             free: false,
@@ -2077,7 +2169,6 @@ mod tests {
             shown: None,
             selected: false,
             asked: None,
-            alone: Vec::new(),
             bare: None,
             ghost: None,
         };
@@ -2089,6 +2180,9 @@ mod tests {
         let session = paint.transform.as_ref().unwrap();
         paint.gesture = Some(Gesture::Transform {
             handle,
+            free: session.free,
+            pivot: session.pivot,
+            pivot_at: session.pivot_at,
             start,
             quad: session.quad(),
             center: session.center,

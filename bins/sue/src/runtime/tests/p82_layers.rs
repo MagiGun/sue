@@ -1002,3 +1002,44 @@ fn thumbnails_follow_a_stroke_and_its_undo() {
         "undone, it shows the layer as it was"
     );
 }
+
+#[test]
+fn a_fast_layer_sweep_includes_rows_between_packets_and_the_lift() {
+    let mut driver = studio("p82-eyes-fast");
+    scroll_to(&mut driver, "L60");
+    let steps = depth(&driver);
+    let shown = look(&mut driver);
+    let pos = |name| eye(&shown, &whole_row(&shown, name).expect("row in sight"));
+    let from = pos("L60");
+    let to = pos("L57");
+    driver.step(vec![egui::Event::PointerMoved(from)]);
+    driver.step(vec![button(from, true, egui::Modifiers::NONE)]);
+    driver.step(vec![
+        egui::Event::PointerMoved(to),
+        button(to, false, egui::Modifiers::NONE),
+    ]);
+    driver.settle(4);
+    let four = ["L60", "L59", "L58", "L57"];
+    for name in four {
+        assert!(!visible(&driver, name), "skipped {name}");
+    }
+    assert!(visible(&driver, "L56"));
+    assert_eq!(depth(&driver), steps + 1);
+    driver.command("edit.undo");
+    driver.settle(3);
+    assert!(four.iter().all(|name| visible(&driver, name)));
+
+    // Leaving and re-entering the icon column is not a vertical sweep.
+    driver.step(vec![egui::Event::PointerMoved(from)]);
+    driver.step(vec![button(from, true, egui::Modifiers::NONE)]);
+    let away = from + vec2(80., 0.);
+    driver.step(vec![
+        egui::Event::PointerMoved(away),
+        egui::Event::PointerMoved(Pos2::new(away.x, to.y)),
+        egui::Event::PointerMoved(to),
+        button(to, false, egui::Modifiers::NONE),
+    ]);
+    driver.settle(4);
+    assert!(!visible(&driver, "L60") && !visible(&driver, "L57"));
+    assert!(visible(&driver, "L59") && visible(&driver, "L58"));
+}

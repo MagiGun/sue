@@ -8,7 +8,7 @@ use sue_core::{Arena, EntityId};
 use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
 
 use super::when;
-use crate::dialogs::{Dialog, PagesDialog};
+use crate::dialogs::{Dialog, PagesDialog, StoryEditor};
 use crate::doc;
 use crate::story;
 use crate::studio::SuePaint;
@@ -344,28 +344,24 @@ fn info(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 /// Story Editor: every text layer of the story's pages, in page order.
 fn editor(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    let arena = &cx.world.arena;
-    let pages = paint.story_here(arena).map_or_else(
-        || paint.picture().into_iter().collect(),
-        |(_, pages, _)| pages,
-    );
-    let mut texts = Vec::new();
-    for (number, page) in pages.iter().enumerate() {
-        for info in doc::layers(arena, *page) {
-            if let Some(lettering) = arena
-                .get_by_id(info.id)
-                .ok()
-                .and_then(crate::lettering::Lettering::of)
-            {
-                texts.push((number + 1, *page, info.id, lettering.content));
-            }
-        }
-    }
-    if texts.is_empty() {
+    open_editor(paint, cx, false);
+}
+
+fn lettering(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    open_editor(paint, cx, true);
+}
+
+fn open_editor(paint: &mut SuePaint, cx: &mut AppletContext<'_>, styles: bool) {
+    paint.finish_typing(cx);
+    let Some(mut editor) = StoryEditor::open(&cx.world.arena, paint.picture(), paint.layer())
+    else {
         cx.notify(tr!("no-text-yet-text-tool-story"));
         return;
+    };
+    if styles {
+        editor.lettering(cx);
     }
-    paint.dialog = Some(Dialog::StoryEditor(texts));
+    paint.dialog = Some(Dialog::StoryEditor(Box::new(editor)));
 }
 
 /// Batch Import Text: asks for the text file.
@@ -517,6 +513,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         info,
     ),
     unrecorded("story.editor", "story-editor", "edit", editor),
+    unrecorded("story.lettering", "lettering-styles", "edit", lettering),
     unrecorded(
         "story.import_text",
         "batch-import-text-ellipsis",
@@ -665,6 +662,7 @@ mod tests {
             unrecorded,
             [
                 "story.editor",
+                "story.lettering",
                 "story.import_text",
                 "story.export_page",
                 "story.export_pages",
@@ -708,6 +706,7 @@ mod tests {
                 "story.duplicate_page",
                 "story.info",
                 "story.editor",
+                "story.lettering",
                 "story.import_text",
                 "story.export_page",
             ] {

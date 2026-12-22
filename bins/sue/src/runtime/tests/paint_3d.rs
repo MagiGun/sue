@@ -7,6 +7,9 @@
 use super::*;
 use egui::pos2;
 
+mod library;
+mod pose;
+
 /// The whole arena as bytes: entities, ids, components, properties and
 /// relations, so two states compare exactly.
 pub(super) fn arena_bytes(paint: &PaintDriver) -> Vec<u8> {
@@ -319,6 +322,293 @@ pub(super) fn one_step(
     check(paint);
 }
 
+fn imported_square(tag: &str) -> (PaintDriver, sue_core::EntityId) {
+    use super::p81_figures::{added, layers};
+    let mut paint = PaintDriver::new(tag);
+    sue_platform::fs::create_dir_all(&paint.root).unwrap();
+    let path = paint.root.join("Square.gltf");
+    sue_platform::fs::write(&path, sue_paint::model3d::sample::painted_gltf(true)).unwrap();
+    let previous = layers(&paint);
+    paint.command("file.import.3d");
+    paint.settle(2);
+    let now = paint.now;
+    let _ = paint.runtime.answer_pick(&path, &mut NoTextures, now);
+    paint.settle(6);
+    let _ = sue_platform::fs::remove_file(&path);
+    let layer = added(&paint, &previous);
+    show_tool_property(&mut paint);
+    (paint, layer)
+}
+
+#[test]
+fn sue_paint_3d_scene_picks_the_top_model_then_the_one_revealed_and_cancel_is_exact() {
+    use super::p81_figures::{added, layers, on_screen};
+    use sue_paint::three::{Placement, View3D};
+    let (mut paint, back) = imported_square("paint-3d-scene-drag");
+    let old = layers(&paint);
+    paint.command("layer.duplicate");
+    paint.settle(4);
+    let front = added(&paint, &old);
+    assert_ne!(model(&paint, front).id(), model(&paint, back).id());
+    let place = |p: &PaintDriver, id| Placement::of(model(p, id));
+    let view =
+        |p: &PaintDriver, id| View3D::of(p.runtime.engine.world.arena.get_by_id(id).unwrap());
+    let initial = place(&paint, back);
+    let camera = view(&paint, back);
+    click_control(&mut paint, "Move objects");
+    let from = on_screen(&paint, front, [-0.4, 0.5, 0.]);
+    let to = from + vec2(84., -8.);
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    paint.step(vec![egui::Event::PointerMoved(from)]);
+    paint.step(vec![press(from, true)]);
+    paint.step(vec![egui::Event::PointerMoved(to)]);
+    assert_ne!(place(&paint, front), initial);
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.step(vec![press(to, false)]);
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    drop(before);
+    one_step(
+        &mut paint,
+        front,
+        "drag the front model",
+        |p| {
+            p.drag(from, to, egui::PointerButton::Primary);
+        },
+        |p| {
+            assert_ne!(place(p, front), initial);
+            assert_eq!(place(p, back), initial);
+            assert_eq!(view(p, front), camera);
+        },
+    );
+    let moved = place(&paint, front);
+    let depth = paint.runtime.engine.history.depth();
+    paint.step(vec![egui::Event::PointerMoved(from)]);
+    paint.step(vec![press(from, true)]);
+    paint.step(vec![press(from, false)]);
+    paint.settle(3);
+    assert_eq!(
+        paint.runtime.engine.history.depth(),
+        depth,
+        "selection is free"
+    );
+    one_step(
+        &mut paint,
+        back,
+        "drag the newly uncovered model",
+        |p| {
+            p.drag(from, from + vec2(0., 36.), egui::PointerButton::Primary);
+        },
+        |p| {
+            assert_eq!(place(p, front), moved);
+            assert_ne!(place(p, back), initial);
+            assert_eq!(view(p, back), camera);
+        },
+    );
+}
+
+#[test]
+fn sue_paint_3d_scene_selects_other_layers_to_share_a_camera_in_one_step() {
+    use super::p81_figures::{added, layers};
+    use sue_paint::three::View3D;
+    let mut paint = PaintDriver::new("paint-3d-scene-camera");
+    let back = new_3d(&mut paint, "layer.new.3d");
+    let old = layers(&paint);
+    paint.command("layer.duplicate");
+    paint.settle(4);
+    let front = added(&paint, &old);
+    let view =
+        |p: &PaintDriver, id| View3D::of(p.runtime.engine.world.arena.get_by_id(id).unwrap());
+    drag_control(&mut paint, "Orbit", vec2(45., 4.));
+    let source = view(&paint, front);
+    assert_ne!(source.yaw, view(&paint, back).yaw);
+    click_control(&mut paint, "Select 3D layers");
+    one_step(
+        &mut paint,
+        back,
+        "copy the current camera",
+        |p| {
+            click_control(p, "Copy Camera to Selected");
+        },
+        |p| {
+            assert_eq!(view(p, front), source);
+            assert_eq!(view(p, back), source);
+        },
+    );
+}
+
+#[test]
+fn sue_paint_3d_scene_reviews_cancels_and_undoes_a_snapshot_with_the_sources_selected() {
+    use super::p81_figures::{added, layers};
+    let (runtime, root) = runtime("paint-3d-depth");
+    last_canvas(&root, 192, 160);
+    let mut paint = PaintDriver::with(runtime, root);
+    let first = new_3d(&mut paint, "layer.new.3d");
+    let previous = layers(&paint);
+    paint.command("layer.duplicate");
+    paint.settle(4);
+    let second = added(&paint, &previous);
+    click_control(&mut paint, "Select 3D layers");
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let sources = layers(&paint);
+    let review = |paint: &mut PaintDriver| {
+        paint.command("figure.scene.snapshot");
+        let start = Instant::now();
+        while paint.rect_of("Add snapshot").is_none() {
+            paint.step(Vec::new());
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "Waiting for the rendered snapshot, visible controls {:?}",
+                paint.texts
+            );
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        paint.settle(3);
+        assert!(
+            arena_bytes(paint) == before,
+            "review does not touch the source stack"
+        );
+        assert_eq!(paint.runtime.engine.history.depth(), depth);
+    };
+    review(&mut paint);
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    review(&mut paint);
+    paint.click_text("Add snapshot");
+    paint.settle(5);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    let snapshot = added(&paint, &sources);
+    for id in [first, second] {
+        let arena = &paint.runtime.engine.world.arena;
+        assert!(sue_paint::three::is_3d(arena, id));
+        assert!(
+            !layers(&paint)
+                .iter()
+                .find(|info| info.id == id)
+                .unwrap()
+                .style
+                .visible
+        );
+    }
+    assert!(
+        pixels(&paint, snapshot)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] > 0)
+    );
+    let after = arena_bytes(&paint);
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+    // Reopening without a new selection requires both source layers to
+    // remain selected. Review and cancel also leave Redo untouched.
+    review(&mut paint);
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.settle(4);
+    paint.command("edit.redo");
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == after);
+}
+
+#[test]
+fn sue_paint_3d_surface_brush_cancel_and_undo_restore_the_whole_arena() {
+    use super::p81_figures::on_screen;
+    use sue_paint::three::paint::{SIDE, texture_of};
+    let (mut paint, layer) = imported_square("paint-3d-surface");
+    let id = model(&paint, layer).id();
+    let camera =
+        sue_paint::three::View3D::of(paint.runtime.engine.world.arena.get_by_id(layer).unwrap());
+    let pose = sue_paint::figure::Pose::of(model(&paint, layer));
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    click_control(&mut paint, "Paint on model");
+    let a = on_screen(&paint, layer, [-0.15, 0.5, 0.]);
+    let b = on_screen(&paint, layer, [0.15, 0.5, 0.]);
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    paint.step(vec![egui::Event::PointerMoved(a), press(a, true)]);
+    paint.step(vec![egui::Event::PointerMoved(b)]);
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.step(vec![press(b, false)]);
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    one_step(
+        &mut paint,
+        layer,
+        "project a brush stroke onto the visible surface",
+        |p| {
+            p.drag(a, b, egui::PointerButton::Primary);
+        },
+        |p| {
+            let arena = &p.runtime.engine.world.arena;
+            let id = texture_of(arena, id, 0).unwrap();
+            let raster = sue_paint::doc::raster(arena, id).unwrap();
+            assert_eq!([raster.width(), raster.height()], [SIDE; 2]);
+            assert!(
+                raster
+                    .bytes()
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] > 0)
+            );
+            assert_eq!(sue_paint::figure::Pose::of(model(p, layer)), pose);
+            assert_eq!(
+                sue_paint::three::View3D::of(arena.get_by_id(layer).unwrap()),
+                camera
+            );
+        },
+    );
+}
+
+#[test]
+fn sue_paint_3d_material_controls_edit_the_import_and_restore_exactly() {
+    use sue_paint::model3d::{Materials, file_of};
+    let (mut paint, layer) = imported_square("paint-3d-material");
+    let source = file_of(model(&paint, layer)).unwrap().0.to_vec();
+    let materials = |p: &PaintDriver| Materials::of(model(p, layer)).unwrap();
+    assert!(materials(&paint).shows_picture(0));
+    one_step(
+        &mut paint,
+        layer,
+        "hide the source texture",
+        |p| click_control(p, "Show texture (2 x 2)"),
+        |p| {
+            assert!(!materials(p).shows_picture(0));
+            assert_eq!(file_of(model(p, layer)).unwrap().0, source.as_slice());
+        },
+    );
+    let before = materials(&paint).color(0);
+    one_step(
+        &mut paint,
+        layer,
+        "change only the base color",
+        |p| click_control(p, "Use drawing color"),
+        |p| {
+            assert_ne!(materials(p).color(0), before);
+            assert!(!materials(p).shows_picture(0));
+        },
+    );
+}
+
 #[test]
 fn sue_paint_3d_tool_property_has_the_object_camera_light_outline_and_body_rows() {
     let mut paint = PaintDriver::new("paint-3d-rows");
@@ -371,6 +661,72 @@ fn sue_paint_3d_tool_property_has_the_object_camera_light_outline_and_body_rows(
             "{name:?} is named"
         );
     }
+}
+
+#[test]
+fn sue_paint_3d_matches_a_ruler_and_controls_the_conversion_without_touching_the_model() {
+    let mut paint = PaintDriver::new("paint-3d-ink");
+    let layer = new_3d(&mut paint, "layer.new.3d");
+    let picture = picture(&paint);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let drawn = pixels(&paint, layer);
+    paint.command("figure.camera.ruler");
+    paint.settle(2);
+    let arena = &paint.runtime.engine.world.arena;
+    let view = sue_paint::three::View3D::of(arena.get_by_id(layer).unwrap());
+    let tile = sue_paint::doc::raster(arena, layer).unwrap();
+    let expected = view.perspective_ruler(
+        [tile.width(), tile.height()],
+        &sue_paint::three::Placement::of(model(&paint, layer)),
+    );
+    assert!(expected.is_some());
+    assert_eq!(
+        sue_paint::rulers::Rulers::of(arena, picture).perspective,
+        expected
+    );
+    assert_eq!(pixels(&paint, layer), drawn);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    paint.command("edit.undo");
+    paint.settle(2);
+    assert!(
+        before == arena_bytes(&paint),
+        "undo restores the original ruler"
+    );
+    paint.command("figure.lines_tones");
+    paint.settle(3);
+    assert!(paint.rect_of("Make editable vector lines").is_some());
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.settle(2);
+    assert!(
+        before == arena_bytes(&paint),
+        "cancel leaves the model alone"
+    );
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    paint.command("figure.lines_tones");
+    paint.settle(3);
+    paint.click_text("Make a layer of tones");
+    paint.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    paint.settle(3);
+    let stack = sue_paint::doc::layers(&paint.runtime.engine.world.arena, picture);
+    assert!(stack.iter().any(|item| item.name == "Lines"));
+    assert!(!stack.iter().any(|item| item.name == "Tones"));
+    assert!(
+        !stack
+            .iter()
+            .find(|item| item.id == layer)
+            .unwrap()
+            .style
+            .visible
+    );
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(pixels(&paint, layer), drawn);
+    paint.command("edit.undo");
+    paint.settle(2);
+    assert!(
+        before == arena_bytes(&paint),
+        "one undo restores the 3D layer"
+    );
 }
 
 #[test]

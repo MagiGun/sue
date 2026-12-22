@@ -1,40 +1,10 @@
-//! Sue START: the page Sue opens on when there is work to go back to.
-//! It shows the recent projects, newest first, as cards with their
-//! pictures, and nothing else.
-//!
-//! The page (spec section 4, all sizes in points): a side bar of buttons
-//! down the left edge ([`SIDEBAR_WIDTH`] wide, a hairline at its right),
-//! then a column in the middle of what is left, at most [`COLUMN`] wide,
-//! [`MARGIN`] from the edges and from the bar. On top the wordmark "Sue
-//! START" with the count of projects at the far right on its baseline,
-//! then a hairline the column's width with [`Space::P24`] above and below
-//! it, then the cards in a grid of whole cards ([`grid`]); the column
-//! scrolls.
-//!
-//! The side bar runs commands Sue already has, as their keys and menus
-//! do: New and Open at its top (making something), Command Palette,
-//! Settings and About Sue at its bottom. Each shows its keys dimmed at
-//! its right end. Narrower than [`ICONS_ONLY`] (or on a phone) it folds
-//! to a strip of its icons, each named in its tooltip.
-//!
-//! A project whose file is gone stays on the list greyed out: it cannot
-//! be opened, and its Remove takes it off at once (only the list forgets
-//! it; no file is touched; the notice that says so offers Undo). Work Sue kept by itself that was never saved
-//! shows among them too, so it can be brought back: a click recovers it,
-//! and its Discard throws it away (the notice that says so offers Undo).
-//! With nothing on the list the page says so under the header, and Sue
-//! opens straight into the workspace instead (see [`Shell::boot`]).
-//!
-//! The keyboard: focus starts on the first card (on New when there is
-//! none); the arrow keys move it through the grid, Enter opens, Delete
-//! takes the card off the list, and the Menu key or Shift+F10 opens the
-//! card's menu. Left from the first column goes into the side bar, whose
-//! buttons Up and Down walk, Enter or Space presses, and Right leaves for
-//! the cards.
-//!
-//! The code keeps the name `hub` (and [`HubRow`], [`Shell::hub_open`])
-//! from the page it replaced, so ids and settings stay stable; people
-//! read Sue START everywhere.
+//! Sue START is a launcher and a way back to the active workspace.
+//! Draw uses the first studio, New and Open use its existing commands.
+//! Studios supply real templates and may offer one editable example.
+//! The keyboard starts at the first recent project or at Draw.
+
+mod library;
+mod welcome;
 
 use std::path::PathBuf;
 
@@ -47,12 +17,12 @@ use crate::icons::Icon;
 use crate::menubar::{ItemState, MenuItem};
 use crate::ui::{
     Density, FocusScope, Roving, RowAction, SIDEBAR_WIDTH, ScrollView, SidebarButton, Space,
-    TextRole, Thumbnail, ThumbnailCard, cap_centered_top, sidebar_button, snap, snap_line,
+    TextRole, Thumbnail, ThumbnailCard, cap_centered_top, sidebar_button, snap,
 };
 use crate::{ShellRequest, Theme};
 
 /// Narrower than this many points, Sue START keeps a margin of 16
-/// instead of 48 (a phone).
+/// instead of 36 (a phone).
 pub const NARROW: f32 = 560.0;
 
 /// How many recent projects Sue START lists at most.
@@ -63,13 +33,14 @@ const COLUMN: f32 = 1200.0;
 
 /// Space between the column and the window's edges, and above the
 /// header.
-const MARGIN: f32 = 48.0;
+const MARGIN: f32 = 36.0;
 
 /// The least and the most width of a card.
 const CARD_WIDTH: std::ops::RangeInclusive<f32> = 232.0..=320.0;
 
 /// Space between cards, both ways.
 const GAP: f32 = 16.0;
+const LIST_HEIGHT: f32 = 68.0;
 
 /// Narrower than this many points, Sue START's side bar shows its
 /// buttons' icons alone.
@@ -100,6 +71,10 @@ pub enum HubRow {
     /// The card's Remove: takes the project off the list at once, with an
     /// Undo.
     Remove(PathBuf),
+    /// Add to or remove from the user's favorites.
+    Star(PathBuf),
+    /// Edit labels for a saved file.
+    Labels(PathBuf),
     /// The card of work Sue kept that was never saved: brings it back.
     Recover(String),
     /// The Discard of work Sue kept: throws it away, with an Undo.
@@ -113,6 +88,10 @@ pub enum HubRow {
 /// A button of Sue START's side bar, by what it runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StartButton {
+    /// Open or return to the main studio.
+    Draw,
+    /// Inspect recovery points without replacing the open project.
+    Recovery,
     /// The workspace's New: the New dialog, as `Ctrl+N`.
     New,
     /// The system's open dialog, as `Ctrl+O`.
@@ -133,6 +112,23 @@ pub(super) struct HubState {
     makers: bool,
     /// Where the last frame drew each button of the side bar.
     buttons: Vec<(StartButton, Rect)>,
+    /// Paint only supplies a preview once. Layers are made on demand.
+    cover: Option<crate::files::Thumb>,
+    quick: Vec<(String, Rect)>,
+    library: library::Library,
+    search: String,
+    search_rect: Option<Rect>,
+    /// None follows the available space, an explicit choice lasts this session.
+    list: Option<bool>,
+    view_rect: Option<Rect>,
+    // Avoid polling a drive on each scroll or pointer move.
+    availability: std::collections::HashMap<
+        PathBuf,
+        (
+            sue_platform::time::Instant,
+            Option<sue_platform::fs::Metadata>,
+        ),
+    >,
 }
 
 impl Default for HubState {
@@ -141,7 +137,26 @@ impl Default for HubState {
             thumbs: Thumbs::new(None),
             makers: false,
             buttons: Vec::new(),
+            cover: None,
+            quick: Vec::new(),
+            library: library::Library::default(),
+            search: String::new(),
+            search_rect: None,
+            list: None,
+            view_rect: None,
+            availability: Default::default(),
         }
+    }
+}
+
+impl HubState {
+    pub(super) fn leave(&mut self) {
+        self.search.clear();
+        self.library = library::Library::default();
+        self.availability.clear();
+        self.quick.clear();
+        self.search_rect = None;
+        self.view_rect = None;
     }
 }
 
@@ -188,6 +203,7 @@ struct Plan {
     /// The grid's columns and the width of a card.
     columns: usize,
     card: Vec2,
+    list: bool,
     /// The page's scrolled part, right of the side bar.
     scroll: Rect,
     /// The side bar, and whether it shows its icons alone.
@@ -196,9 +212,8 @@ struct Plan {
 }
 
 impl Shell {
-    /// The recent projects Sue START lists, newest first, at most
-    /// [`RECENT`].
-    fn start_recents(&self, io: &ShellIo<'_>) -> Vec<Recent> {
+    /// Order and filter before paging. Only check availability on displayed cards.
+    fn start_recents(&mut self, io: &ShellIo<'_>, now: sue_platform::time::Instant) -> Vec<Recent> {
         let mut recent: Vec<Recent> = io
             .work
             .recent()
@@ -212,7 +227,7 @@ impl Shell {
                 } else {
                     Icon::Picture
                 },
-                gone: !sue_platform::fs::exists(&file.path),
+                gone: false,
                 kept: None,
             })
             .collect();
@@ -230,8 +245,26 @@ impl Shell {
                     kept: Some(kept.id.clone()),
                 }),
         );
-        recent.sort_by_key(|item| std::cmp::Reverse(item.when));
-        recent.truncate(RECENT);
+        self.hub
+            .library
+            .filter(io.work, &mut recent, &self.hub.search);
+        let cache = &mut self.hub.availability;
+        cache.retain(|path, _| recent.iter().any(|item| &item.path == path));
+        for file in recent.iter_mut().filter(|item| item.kept.is_none()) {
+            let status = || {
+                sue_platform::fs::metadata(&file.path)
+                    .ok()
+                    .filter(|m| m.is_file())
+            };
+            let (checked, info) = cache
+                .entry(file.path.clone())
+                .or_insert_with(|| (now, status()));
+            if now.saturating_duration_since(*checked).as_millis() >= 500 {
+                *info = status();
+                *checked = now;
+            }
+            file.gone = info.is_none();
+        }
         recent
     }
 
@@ -240,12 +273,6 @@ impl Shell {
         kept.page
             .as_ref()
             .is_some_and(|page| io.applets.manifest(page).is_some())
-    }
-
-    /// `true` when Sue START has a recent project to show.
-    pub(super) fn start_has_recents(&self, io: &ShellIo<'_>) -> bool {
-        io.work.recent().next().is_some()
-            || io.work.unsaved().any(|kept| Self::kept_is_ours(io, kept))
     }
 
     /// The side bar's buttons, those that make something first and
@@ -260,6 +287,20 @@ impl Shell {
             keys,
         };
         let mut make = Vec::new();
+        if io
+            .applets
+            .with_role(crate::AppletRole::Studio)
+            .next()
+            .is_some()
+        {
+            make.push(side(
+                StartButton::Draw,
+                Icon::ToolPen,
+                tr!("start-draw"),
+                tr!("start-draw-hint"),
+                String::new(),
+            ));
+        }
         if let Some((_, keys)) = Self::start_new_command(io) {
             let keys = keys
                 .and_then(|keys| keys.chords().first().map(ToString::to_string))
@@ -278,6 +319,13 @@ impl Shell {
             tr!("start-key-open"),
             tr!("start-open-hint"),
             Self::shown_key(&[], &[&keymap.open_file]),
+        ));
+        make.push(side(
+            StartButton::Recovery,
+            Icon::Recover,
+            tr!("recovery-points"),
+            tr!("start-recovery-hint"),
+            String::new(),
         ));
         // The palette's key has two chords; the bar names the shorter
         // (Tab).
@@ -342,6 +390,10 @@ impl Shell {
         root.painter().rect_filled(area, 0.0, theme.surface(0));
         self.hub_rows.clear();
         self.hub.buttons.clear();
+        self.hub.quick.clear();
+        self.hub.search_rect = None;
+        self.hub.view_rect = None;
+        self.hub.library.begin_frame();
         if !self.hub.makers {
             for (manifest, applet) in io.applets.iter() {
                 if let Some(maker) = applet.thumbnail() {
@@ -351,7 +403,7 @@ impl Shell {
             self.hub.makers = true;
         }
         // A page on its way in takes no clicks on the page under it.
-        let live = self.page.is_none();
+        let live = self.page.is_none() && !self.hub.library.editing();
         let form = self.form_factor();
         let touch = form != FormFactor::Desktop;
         let mut ui = root.new_child(
@@ -369,10 +421,10 @@ impl Shell {
         } else {
             Density::Regular
         };
-        let recents = self.start_recents(io);
+        let recents = self.start_recents(io, now);
         let (make, about) = self.start_side(io);
         let icons_only = form == FormFactor::Mobile || area.width() < ICONS_ONLY;
-        let plan = Self::start_plan(area, density, icons_only);
+        let plan = Self::start_plan(area, density, icons_only, self.hub.list);
         let mut acts = Vec::new();
         let mut walk = Vec::new();
         let mut side = Vec::new();
@@ -404,13 +456,16 @@ impl Shell {
                 self.hub_act(act, io, now);
             }
         }
+        if self.page.is_none() {
+            self.hub.library.editor(root.ctx(), io, theme);
+        }
     }
 
     /// Where the side bar, the column and the grid go in `area`.
-    fn start_plan(area: Rect, density: Density, icons_only: bool) -> Plan {
+    fn start_plan(area: Rect, density: Density, icons_only: bool, choice: Option<bool>) -> Plan {
         let inset = Space::P8.pt();
         let bar_width = if icons_only {
-            SidebarButton::height(density) + inset * 2.0
+            SidebarButton::height(density).max(44.) + inset * 2.0
         } else {
             SIDEBAR_WIDTH
         };
@@ -423,22 +478,26 @@ impl Shell {
         };
         let width = (rest.width() - margin * 2.0).clamp(0.0, COLUMN).floor();
         let left = snap(rest.center().x - width / 2.0);
-        let (columns, card) = grid(width);
+        let list = choice.unwrap_or(width < 480. || area.height() < 430.);
+        let (columns, card) = if list {
+            (1, vec2(width, LIST_HEIGHT))
+        } else {
+            let (columns, card) = grid(width);
+            (columns, ThumbnailCard::size_for(card, true))
+        };
         Plan {
             left,
             width,
             columns,
-            card: ThumbnailCard::size_for(card, true),
+            card,
+            list,
             scroll: rest,
             bar,
             icons_only,
         }
     }
 
-    /// The side bar: the buttons that make something from its top (level
-    /// with the wordmark), those about Sue at its bottom, a hairline at
-    /// its right edge. What was pressed goes to `acts`; every button's
-    /// response to `side`, in reading order.
+    /// All actions stay reachable even in a short landscape window.
     fn start_sidebar(
         ui: &mut Ui,
         plan: &Plan,
@@ -448,113 +507,97 @@ impl Shell {
         acts: &mut Vec<HubRow>,
         side: &mut Vec<(StartButton, egui::Response)>,
     ) {
+        use crate::ui::{ButtonKind, button, icon_button};
         let bar = plan.bar;
-        let x = snap(bar.right()) - 0.5;
         ui.painter()
-            .vline(x, bar.top()..=bar.bottom(), theme.hairline());
+            .rect_filled(bar, egui::CornerRadius::ZERO, theme.surface(1));
+        ui.painter()
+            .vline(snap(bar.right()) - 0.5, bar.y_range(), theme.hairline());
         let density = Density::of(ui);
-        let height = SidebarButton::height(density);
-        let inset = Space::P8.pt();
-        let gap = Space::P4.pt();
-        let left = bar.left() + inset;
-        let width = bar.width() - inset * 2.0;
-        let group = |count: usize| count as f32 * height + count.saturating_sub(1) as f32 * gap;
-        let top = if plan.icons_only {
-            bar.top() + Space::P16.pt()
+        let compact = plan.icons_only;
+        let inset = if compact {
+            theme.space(Space::P8)
         } else {
-            // Level with the wordmark's row.
-            bar.top() + MARGIN + (TextRole::Display.line_height() - height) / 2.0
+            theme.space(Space::P16)
         };
-        // The bottom group sits a margin above the bottom, but never over
-        // the top one in a short window.
-        let below = top + group(make.len()) + Space::P24.pt();
-        let bottom = (bar.bottom() - Space::P16.pt() - group(about.len())).max(below);
-        for (start, buttons) in [(top, make), (bottom, about)] {
-            for (index, button) in buttons.iter().enumerate() {
-                let rect = Rect::from_min_size(
-                    pos2(left, snap(start + index as f32 * (height + gap))),
-                    vec2(if plan.icons_only { height } else { width }, height),
-                );
-                let response =
-                    sidebar_button(("sue-hub-side", button.what), button.icon, &button.label)
-                        .hint(&button.hint)
-                        .shortcut(&button.keys)
-                        .icon_only(plan.icons_only)
-                        .show_at(ui, rect, theme);
-                if response.clicked() {
-                    acts.push(HubRow::Button(button.what));
+        let width = bar.width() - inset * 2.;
+        let height = if compact {
+            width
+        } else {
+            density.control_height().max(36.)
+        };
+        let gap = theme.space(Space::P4);
+        let top = if compact { 12. } else { 26. };
+        let head = if compact { 0. } else { 60. };
+        let draw_height = if compact { height } else { 46. };
+        let group = |n: usize| n as f32 * (height + gap);
+        let needed = top + head + group(make.len() + about.len()) + draw_height - height + 30.;
+        let mut frame = ui.new_child(UiBuilder::new().id_salt("start-rail").max_rect(bar));
+        frame.set_clip_rect(bar.intersect(ui.clip_rect()));
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(&mut frame, |ui| {
+                let origin = ui.cursor().min;
+                let full = needed.max(bar.height());
+                ui.set_min_size(vec2(bar.width(), full));
+                let left = origin.x + inset;
+                if !compact {
+                    let logo = Rect::from_min_size(
+                        pos2(left, origin.y + top),
+                        vec2(width, theme.line_height(TextRole::Display)),
+                    )
+                    .shrink2(Vec2::X * gap);
+                    Self::wordmark(ui, logo, theme);
                 }
-                side.push((button.what, response));
-            }
-        }
+                let mut y = origin.y + top + head;
+                for action in make.iter().chain(about) {
+                    if action.what == StartButton::Palette {
+                        y = (origin.y + full - group(about.len()) - 12.).max(y + 10.);
+                    }
+                    let draw = action.what == StartButton::Draw;
+                    let rect = Rect::from_min_size(
+                        pos2(left, snap(y)),
+                        vec2(width, if draw { draw_height } else { height }),
+                    );
+                    let salt = ("sue-hub-side", action.what);
+                    let response = if draw && compact {
+                        icon_button(salt, action.icon, &action.label)
+                            .kind(ButtonKind::Primary)
+                            .caption(&action.label)
+                            .show_at(ui, rect, theme)
+                    } else if draw {
+                        button(salt, &action.label)
+                            .icon(action.icon)
+                            .primary()
+                            .hint(&action.hint)
+                            .show_at(ui, rect, theme)
+                    } else {
+                        sidebar_button(salt, action.icon, &action.label)
+                            .hint(&action.hint)
+                            .shortcut(&action.keys)
+                            .icon_only(compact)
+                            .show_at(ui, rect, theme)
+                    };
+                    if response.clicked() {
+                        acts.push(HubRow::Button(action.what));
+                    }
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    side.push((action.what, response));
+                    y = rect.bottom() + gap + if draw && !compact { 12. } else { 0. };
+                }
+            });
     }
 
-    /// The scrolled part of the page: the header, then the cards or the
-    /// line that says there are none.
-    #[allow(clippy::too_many_arguments, reason = "one page and what it reads")]
-    fn start_page(
-        &mut self,
-        ui: &mut Ui,
-        plan: &Plan,
-        recents: &[Recent],
-        io: &mut ShellIo<'_>,
-        theme: &Theme,
-        acts: &mut Vec<HubRow>,
-        walk: &mut Vec<egui::Response>,
-    ) {
-        let top = ui.cursor().top();
-        let header = Rect::from_min_size(
-            pos2(plan.left, top + MARGIN),
-            vec2(plan.width, TextRole::Display.line_height()),
-        );
-        let rule = snap_line(header.bottom() + Space::P24.pt());
-        let grid_top = rule + Space::P24.pt();
-        let rows = recents.len().div_ceil(plan.columns.max(1));
-        let grid_height = if rows == 0 {
-            0.0
-        } else {
-            rows as f32 * plan.card.y + (rows - 1) as f32 * GAP
-        };
-        // The empty page fills what the window shows; a full one ends a
-        // margin under its last row (or clear of the notices).
-        let bottom_room = MARGIN.max(self.toasts.covered());
-        let height = if recents.is_empty() {
-            (plan.scroll.bottom() - top).max(grid_top - top + MARGIN * 2.0)
-        } else {
-            grid_top - top + grid_height + bottom_room
-        };
-        let (content, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::hover());
-        Self::start_header(ui, header, recents.len(), theme);
-        ui.painter()
-            .hline(plan.left..=plan.left + plan.width, rule, theme.hairline());
-        if recents.is_empty() {
-            let rest = Rect::from_min_max(pos2(content.left(), grid_top), content.max);
-            Self::start_empty(ui, rest, theme);
-            return;
-        }
-        for (index, item) in recents.iter().enumerate() {
-            let (row, column) = (index / plan.columns, index % plan.columns);
-            let at = pos2(
-                plan.left + column as f32 * (plan.card.x + GAP),
-                grid_top + row as f32 * (plan.card.y + GAP),
-            );
-            let rect = Rect::from_min_size(at, plan.card);
-            let mut cell = ui.new_child(UiBuilder::new().max_rect(rect));
-            self.start_card(&mut cell, item, io, theme, acts, walk);
-        }
-    }
-
-    /// The wordmark, "Sue" in the text color and "START" in two-tone
-    /// silver, and the count of projects at the far right on its
-    /// baseline.
-    fn start_header(ui: &Ui, row: Rect, count: usize, theme: &Theme) {
+    /// The wordmark scales with the rest of Sue's type.
+    fn wordmark(ui: &Ui, row: Rect, theme: &Theme) {
         let painter = ui.painter();
         let size = TextRole::Display.size();
         let font = theme.text_font(TextRole::Display);
         let top = cap_centered_top(row.center().y, size);
         let sue = painter.layout_no_wrap(tr!("start-title-sue"), font.clone(), theme.text);
-        let baseline = top + baseline_in(&sue);
         let space = painter
             .layout_no_wrap(" ".to_owned(), font.clone(), theme.text)
             .size()
@@ -571,37 +614,6 @@ impl Shell {
         painter
             .with_clip_rect(shine.intersect(painter.clip_rect()))
             .galley_with_override_text_color(at, start, theme.silver_shine());
-        if count > 0 {
-            let caption = TextRole::Caption;
-            let galley = painter.layout_no_wrap(
-                tr!("start-count", count = count),
-                theme.text_font(caption),
-                theme.text_muted(),
-            );
-            let at = pos2(
-                snap(row.right() - galley.size().x),
-                snap(baseline - baseline_in(&galley)),
-            );
-            painter.galley(at, galley, theme.text_muted());
-        }
-    }
-
-    /// No recent project: "No recent projects" in the middle of `rest`
-    /// (the side bar beside it makes and opens files).
-    fn start_empty(ui: &Ui, rest: Rect, theme: &Theme) {
-        let title = ui.painter().layout_no_wrap(
-            tr!("start-no-recent"),
-            theme.text_font(TextRole::Title),
-            theme.text_muted(),
-        );
-        let line = TextRole::Title.line_height();
-        let top = (rest.center().y - line / 2.0).max(rest.top());
-        let center = cap_centered_top(top + line / 2.0, TextRole::Title.size());
-        ui.painter().galley(
-            pos2(snap(rest.center().x - title.size().x / 2.0), center),
-            title,
-            theme.text_muted(),
-        );
     }
 
     /// One card: its picture, name and line, its Remove, its menu.
@@ -616,32 +628,45 @@ impl Shell {
     ) {
         let now = crate::unix_now();
         let mut source = None;
-        let thumbnail = if item.gone {
-            Thumbnail::Placeholder(item.icon)
+        let thumb = if !ui.is_rect_visible(ui.max_rect()) {
+            None
+        } else if item.kept.is_some() {
+            self.hub.thumbs.get_for(&item.path, item.page.as_ref())
         } else {
+            let file = self
+                .hub
+                .availability
+                .get(&item.path)
+                .and_then(|(_, entry)| *entry);
             self.hub
                 .thumbs
-                .get_for(&item.path, item.page.as_ref())
-                .and_then(|(at, thumb)| {
-                    source = thumb.source;
-                    io.textures
-                        .texture(
-                            texture_key(&item.path.display().to_string()),
-                            at.max(1),
-                            thumb.size,
-                            4,
-                            &thumb.pixels,
-                            false,
-                        )
-                        .map(|texture| Thumbnail::Picture(texture, thumb.size))
-                })
-                .unwrap_or(Thumbnail::Placeholder(item.icon))
+                .get_for_metadata(&item.path, item.page.as_ref(), file)
         };
+        let thumbnail = thumb
+            .and_then(|(at, thumb)| {
+                source = thumb.source;
+                io.textures
+                    .texture(
+                        texture_key(&item.path.display().to_string()),
+                        at.max(1),
+                        thumb.size,
+                        4,
+                        &thumb.pixels,
+                        false,
+                    )
+                    .map(|texture| Thumbnail::Picture(texture, thumb.size))
+            })
+            .unwrap_or(Thumbnail::Placeholder(item.icon));
         let ago = crate::ago(item.when, now);
+        let labels = io.work.labels_for(&item.path).collect::<Vec<_>>();
         let detail = if item.gone {
             tr!("start-missing")
         } else if item.kept.is_some() {
             tr!("start-not-saved", ago = ago)
+        } else if !labels.is_empty() {
+            labels.join(", ")
+        } else if item.when == 0 {
+            tr!("hub-favorites")
         } else if let Some([width, height]) = source {
             tr!(
                 "start-size-ago",
@@ -652,11 +677,37 @@ impl Shell {
         } else {
             ago
         };
-        let label = if item.kept.is_some() {
+        let favorite = io.work.is_favorite(&item.path);
+        let only_stars = self.hub.library.favorites;
+        let label = if only_stars {
+            tr!("start-star-off")
+        } else if item.kept.is_some() {
             tr!("start-discard")
         } else {
             tr!("start-remove")
         };
+        if ui.max_rect().height() <= LIST_HEIGHT + 0.5 {
+            let row = welcome::project_row(ui, item, thumbnail, &detail, &label, theme);
+            let action = row
+                .action
+                .and_then(|rect| self.library_action(ui, theme, item, favorite, rect, false));
+            if let Some(act) = Self::start_card_menu(ui, &row.menu, item, only_stars, theme) {
+                acts.push(act);
+            }
+            let (open, remove) = item.acts();
+            let remove = self.hub.library.trailing(item, remove);
+            self.hub_rows.push((open.clone(), row.main.rect));
+            self.hub_rows.push((remove.clone(), row.remove.rect));
+            if let Some(change) = action {
+                acts.push(change);
+            } else if row.remove.clicked() {
+                acts.push(remove)
+            } else if !item.gone && row.main.clicked() {
+                acts.push(open)
+            }
+            walk.push(row.main);
+            return;
+        }
         let actions = [RowAction::new(Icon::Close, &label)];
         let size = ui.max_rect().size();
         let out = ThumbnailCard::new(("sue-hub-recent", &item.path), &item.title)
@@ -673,8 +724,12 @@ impl Shell {
         let card = response.rect;
         // Where the card's Remove sits when it shows: the end of its
         // footer, as the card lays its actions out.
-        let side = Density::Compact.icon_button();
         let footer = ThumbnailCard::footer_height(true);
+        let side = if Density::of(ui) == Density::Touch {
+            Density::Touch.min_hit().min(footer)
+        } else {
+            Density::Compact.icon_button()
+        };
         let remove_at = Rect::from_center_size(
             pos2(
                 card.right() - Space::P8.pt() - side / 2.0,
@@ -683,6 +738,7 @@ impl Shell {
             Vec2::splat(side),
         );
         let (open, remove) = item.acts();
+        let remove = self.hub.library.trailing(item, remove);
         self.hub_rows.push((open.clone(), card));
         self.hub_rows.push((remove.clone(), remove_at));
         walk.push(response.clone());
@@ -695,10 +751,25 @@ impl Shell {
         } else {
             response.clone()
         };
-        if let Some(act) = Self::start_card_menu(ui, &menu_on, item, theme) {
+        if let Some(act) = Self::start_card_menu(ui, &menu_on, item, only_stars, theme) {
             acts.push(act);
         }
-        if out.action == Some(0) {
+        let hot = response.hovered() || response.has_focus() || ui.rect_contains_pointer(card);
+        let action = if item.kept.is_none()
+            && (hot || favorite || self.hub.library.tags || Density::of(ui) == Density::Touch)
+        {
+            let side = Density::of(ui).min_hit().max(crate::ui::TOOL_BUTTON);
+            let at = Rect::from_min_size(
+                card.min + Vec2::splat(theme.space(Space::P8)),
+                Vec2::splat(side),
+            );
+            self.library_action(ui, theme, item, favorite, at, true)
+        } else {
+            None
+        };
+        if let Some(change) = action {
+            acts.push(change);
+        } else if out.action == Some(0) {
             acts.push(remove);
         } else if response.clicked() && !item.gone {
             acts.push(open);
@@ -795,6 +866,7 @@ impl Shell {
         };
         if let Some(target) = target {
             walk[target].request_focus();
+            walk[target].scroll_to_me(None);
         }
         if delete && let Some(item) = recents.get(focused) {
             acts.push(item.acts().1);
@@ -821,13 +893,16 @@ impl Shell {
         ui: &Ui,
         response: &egui::Response,
         item: &Recent,
+        only_stars: bool,
         theme: &Theme,
     ) -> Option<HubRow> {
-        let items = Self::start_card_items(item);
+        let items = Self::start_card_items(item, only_stars);
         let picked = crate::ui::context_menu(ui, response, &items, &|_| ItemState::on(), theme)?;
         match picked.as_str() {
             "open" => Some(HubRow::Open(item.path.clone())),
             "reveal" => Some(HubRow::Reveal(item.path.clone())),
+            "star" => Some(HubRow::Star(item.path.clone())),
+            "labels" => Some(HubRow::Labels(item.path.clone())),
             "copy-path" => {
                 ui.ctx().copy_text(item.path.display().to_string());
                 None
@@ -840,7 +915,7 @@ impl Shell {
     }
 
     /// The rows of a card's right-click menu.
-    fn start_card_items(item: &Recent) -> Vec<MenuItem> {
+    fn start_card_items(item: &Recent, only_stars: bool) -> Vec<MenuItem> {
         let mut items = Vec::new();
         if item.kept.is_some() {
             items.push(MenuItem::action(tr!("start-recover"), "recover"));
@@ -851,9 +926,18 @@ impl Shell {
                 items.push(MenuItem::action(tr!("start-open"), "open"));
                 items.push(MenuItem::action(tr!("start-menu-show-in-folder"), "reveal"));
             }
+            let favorite = if only_stars {
+                tr!("start-star-off")
+            } else {
+                tr!("start-star-toggle")
+            };
+            items.push(MenuItem::action(favorite, "star"));
+            items.push(MenuItem::action(tr!("start-label-edit"), "labels"));
             items.push(MenuItem::action(tr!("start-copy-path"), "copy-path"));
-            items.push(MenuItem::Separator);
-            items.push(MenuItem::action(tr!("start-remove"), "remove"));
+            if !only_stars {
+                items.push(MenuItem::Separator);
+                items.push(MenuItem::action(tr!("start-remove"), "remove"));
+            }
         }
         items
     }
@@ -869,6 +953,13 @@ impl Shell {
             }
             // Off the list at once: no question, and no file is touched.
             // The notice's Undo puts it back where it stood.
+            HubRow::Remove(path) if self.hub.library.favorites => {
+                io.requests
+                    .push(ShellRequest::Labels(crate::LabelEdit::Favorite {
+                        path,
+                        on: false,
+                    }));
+            }
             HubRow::Remove(path) => {
                 let name = path.file_name().map_or_else(
                     || path.display().to_string(),
@@ -880,6 +971,15 @@ impl Shell {
                 );
                 io.requests.push(ShellRequest::Forget(path));
             }
+            HubRow::Star(path) => {
+                let on = !io.work.is_favorite(&path);
+                io.requests
+                    .push(ShellRequest::Labels(crate::LabelEdit::Favorite {
+                        path,
+                        on,
+                    }));
+            }
+            HubRow::Labels(path) => self.hub.library.start_editor(path, io.work),
             HubRow::Recover(id) => io.requests.push(ShellRequest::Recover(id)),
             HubRow::Discard(id) => io.requests.push(ShellRequest::Discard(id)),
             HubRow::Reveal(path) => io.requests.push(ShellRequest::Command(format!(
@@ -899,6 +999,18 @@ impl Shell {
         now: sue_platform::time::Instant,
     ) {
         let request = match button {
+            StartButton::Draw => {
+                let studio = io
+                    .applets
+                    .with_role(crate::AppletRole::Studio)
+                    .next()
+                    .map(|manifest| manifest.id.clone());
+                if let Some(studio) = studio {
+                    self.open(studio, io.applets);
+                }
+                return;
+            }
+            StartButton::Recovery => ShellRequest::RecoveryPoints,
             StartButton::New => {
                 if let Some((studio, _)) = Self::start_new_command(io) {
                     self.start_new(studio, io, now);
@@ -931,15 +1043,6 @@ impl Shell {
     }
 }
 
-/// How far below its top `galley` has its first baseline.
-fn baseline_in(galley: &egui::Galley) -> f32 {
-    galley
-        .rows
-        .first()
-        .and_then(|row| row.row.glyphs.first().map(|glyph| row.pos.y + glyph.pos.y))
-        .unwrap_or_else(|| galley.size().y)
-}
-
 #[cfg(test)]
 mod menu_tests {
     use super::*;
@@ -969,17 +1072,22 @@ mod menu_tests {
     #[test]
     fn a_cards_right_click_menu_fits_what_the_card_is() {
         assert_eq!(
-            commands(&Shell::start_card_items(&recent(false, None))),
-            ["open", "reveal", "copy-path", "remove"]
+            commands(&Shell::start_card_items(&recent(false, None), false)),
+            ["open", "reveal", "star", "labels", "copy-path", "remove"]
         );
-        // A gone file cannot be opened or shown, only copied or forgotten.
+        // Removing a star leaves the recent list alone.
         assert_eq!(
-            commands(&Shell::start_card_items(&recent(true, None))),
-            ["copy-path", "remove"]
+            commands(&Shell::start_card_items(&recent(false, None), true)),
+            ["open", "reveal", "star", "labels", "copy-path"]
+        );
+        // A missing file still has editable catalog information.
+        assert_eq!(
+            commands(&Shell::start_card_items(&recent(true, None), false)),
+            ["star", "labels", "copy-path", "remove"]
         );
         // Work Sue kept is recovered, or thrown away.
         assert_eq!(
-            commands(&Shell::start_card_items(&recent(false, Some("k")))),
+            commands(&Shell::start_card_items(&recent(false, Some("k")), false)),
             ["recover", "discard"]
         );
     }

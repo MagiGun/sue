@@ -46,7 +46,14 @@ impl SuePaint {
             .or_else(|| current.and_then(|id| self.docs.iter().position(|doc| doc.picture == id)))
             .unwrap_or(0)
             .min(self.docs.len().saturating_sub(1));
-        for doc in &mut self.docs {
+        for (index, doc) in self.docs.iter_mut().enumerate() {
+            // The version drives the modified dot and quit prompt even
+            // when another picture is active. Track only changed linked
+            // sources here and defer the actual rendering until shown.
+            if index != self.active && doc.compositor.artwork_changed(arena) {
+                doc.compositor.park();
+                doc.compositor.sync(arena);
+            }
             let stack = doc::layers(arena, doc.picture);
             if doc
                 .layer
@@ -117,7 +124,9 @@ impl SuePaint {
         {
             self.nudge_release(gesture, cx);
         }
-        if let Some(Gesture::Move { layers, .. }) = self.gesture.take() {
+        if matches!(self.gesture, Some(Gesture::Move { .. }))
+            && let Some(Gesture::Move { layers, .. }) = self.gesture.take()
+        {
             let mut steps = Batch::new(tr!("move-layer"));
             for (layer, _, old) in layers {
                 for (key, before) in [(picture::X, old[0].clone()), (picture::Y, old[1].clone())] {
@@ -129,6 +138,12 @@ impl SuePaint {
             }
             cx.record(ArenaEdit(steps));
         }
+        // Leaving Studio mid-drag must release preview-only writes
+        // before another window edits or saves the same document.
+        if self.gesture.is_some() {
+            self.abandon_touch(cx);
+        }
+        self.clear_canvas_contacts();
         if let Some(live) = self.live.take() {
             let label = cx
                 .world
@@ -187,6 +202,26 @@ impl SuePaint {
     }
 
     pub(super) fn frame(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
+        // Android can rotate or lose focus without delivering the
+        // matching pointer release. Discard old coordinates before any
+        // new input, changing the active document or hiding the dock.
+        let room = ui.max_rect();
+        let resized = self.touch.room.replace(room).is_some_and(|old| old != room);
+        let blurred = ui.input(|i| {
+            !i.focused
+                || i.events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::WindowFocused(false)))
+        });
+        let present = cx.view.page.as_ref().map(AppletId::as_str) == Some(ID);
+        let shown = cx.view.reveal > 0.0;
+        if resized || blurred || !present || !shown || self.new_canvas.category.is_some() {
+            self.interrupt_canvas_contacts(cx);
+            self.dock.cancel_drag();
+            if blurred || !present {
+                self.touch.release();
+            }
+        }
         // A lifted stroke its worker is still laying lands before
         // anything is pressed or typed, so whatever that starts finds
         // the picture and the history in order.
@@ -230,9 +265,6 @@ impl SuePaint {
             .get_str(crate::dialogs::PEN_PRESSURE)
             .and_then(|text| text.parse().ok())
             .unwrap_or_default();
-        let present = cx.view.page.as_ref().map(AppletId::as_str) == Some(ID);
-        // The page is shown (reveal 1) or not (0).
-        let shown = cx.view.reveal > 0.0;
         (self.hide, self.cover) = if shown { (0.0, 1.0) } else { (1.0, 0.0) };
         self.ready = present && shown;
         self.present = present;
@@ -315,6 +347,35 @@ impl SuePaint {
         }
         // Simple Mode, unless Studio Mode was chosen.
         self.bare = form != sue_platform::FormFactor::Desktop && !crate::simple::studio_mode(cx);
+        let was_handheld = self.touch.handheld;
+        self.touch.handheld = !self.bare
+            && form != sue_platform::FormFactor::Desktop
+            && !self.touch.use_docks(ui.ctx().content_rect());
+        if self.bare
+            || self.touch.handheld
+            || (form != sue_platform::FormFactor::Desktop && self.touch.fullscreen)
+        {
+            self.dock.cancel_drag();
+        }
+        if was_handheld && !self.touch.handheld && !self.bare {
+            // Rotation from a compact workspace can leave a full palette
+            // open. Bring that very palette to the front of the dock.
+            use crate::dock::Palette;
+            use crate::phone::Sheet;
+            let reopen = match self.sheet {
+                Some(Sheet::Desktop(p)) => Some(p),
+                Some(Sheet::Timeline) => Some(Palette::Timeline),
+                Some(Sheet::Reference) => Some(Palette::SubView),
+                Some(Sheet::Navigator) => Some(Palette::Navigator),
+                Some(Sheet::Materials) => Some(Palette::Material),
+                Some(Sheet::LayerProperty) => Some(Palette::LayerProperty),
+                _ => None,
+            };
+            if let Some(panel) = reopen {
+                self.sheet = None;
+                self.show_palette(panel);
+            }
+        }
         if form != sue_platform::FormFactor::Desktop {
             if self.bare {
                 self.simple_frame(ui, full, cx, &theme);
@@ -324,80 +385,58 @@ impl SuePaint {
             }
             // New on a touch screen: the New canvas page over it all.
             self.new_canvas_ui(ui, full, cx, &theme);
-            if self.ready {
-                self.dialog_ui(&ctx, cx, &theme);
-                self.files_ui(&ctx, cx, &theme);
-            }
-            return;
+        } else {
+            // The desktop has the New dialog. Menus are in the top bar.
+            self.new_canvas.category = None;
+            self.body(ui, full, cx, &theme);
         }
-        // The New canvas page is a touch screen's; the desktop has the
-        // New dialog.
-        self.new_canvas.category = None;
-
-        // The menus are in Sue's top bar (`bar_ui`); the command bar is a
-        // palette, in the dock's top row until people move it. While the
-        // studio comes in or goes out, every palette slides in from or out
-        // to its edge of the window.
-        self.body(ui, full, cx, &theme);
         if self.ready {
+            // Search, naming and per-brush settings must run even while
+            // the desktop dock is collapsed into sheets or hidden.
+            self.tool_palettes_frame(&ctx, cx, &theme);
             self.dialog_ui(&ctx, cx, &theme);
             self.files_ui(&ctx, cx, &theme);
         }
         self.screen_pick_frame(&ctx, cx);
     }
 
-    /// Puts the palettes where `form`'s layout wants them, once, when the
-    /// studio first shows in it or the interface changes: a tablet keeps the
-    /// tool strip and the layers docked and the rest as icons beside the
-    /// canvas, ready to pop out over it.
+    /// The workspace belongs to the project window across form factors.
+    /// Dock layout already folds columns into strips according to actual
+    /// space. Never replace the user's dock on a resize or a mode change.
     pub(super) fn lay_out_for(&mut self, form: sue_platform::FormFactor) {
-        use crate::dock::Palette;
+        use sue_platform::FormFactor;
+        let was_touch = self.laid_for.is_some_and(|old| old != FormFactor::Desktop);
         self.laid_for = Some(form);
-        self.sheet = None;
-        match form {
-            sue_platform::FormFactor::Tablet => {
-                if self.desk_dock.is_none() {
-                    self.desk_dock = Some(self.dock.clone());
-                }
-                self.dock = self.style_layout();
-                // Every palette but the tools and the layers as icons, a
-                // group's tabs sharing one.
-                for palette in [
-                    Palette::SubTool,
-                    Palette::ToolProperty,
-                    Palette::BrushGrid,
-                    Palette::Color,
-                    Palette::Navigator,
-                    Palette::LayerProperty,
-                ] {
-                    self.dock.iconize_group(palette);
-                }
-            }
-            // Back from a tablet: the desktop's layout as it was.
-            sue_platform::FormFactor::Desktop => {
-                if let Some(dock) = self.desk_dock.take() {
-                    self.dock = dock;
-                }
-            }
-            sue_platform::FormFactor::Mobile => {}
+        if !was_touch || form == FormFactor::Desktop {
+            self.sheet = None;
+            self.touch.hide_keys();
+            self.touch.reveal = None;
+            self.touch.visible = 0;
         }
+        self.menubar.close();
     }
 
     /// Lays out the palettes around the canvas: docked, tabbed, collapsed
     /// or floating (`dock`), the timeline and other palettes under the
     /// canvas, and the canvas; and keeps the layout for the next run.
-    pub(super) fn body(
+    pub(crate) fn body(
         &mut self,
         ui: &mut Ui,
         body: Rect,
         cx: &mut AppletContext<'_>,
         theme: &sue_wm::Theme,
     ) {
-        let center = self.dock_ui(ui, body, cx, theme);
-        self.canvas_area(ui, center, cx, theme);
+        let laid = self.dock_ui(ui, body, cx, theme);
+        // A shortcut may have hidden the Layer palette mid-gesture.
+        if self.layer_palette.eye_sweep.is_some() && !ui.input(|i| i.pointer.primary_down()) {
+            self.end_eye_sweep(cx);
+        }
+        self.canvas_area(ui, laid.center, cx, theme);
         if self.ready {
+            // A divider straddles its two neighbours. Register it last so
+            // the canvas cannot take the inner half of the grab area.
+            self.dock.splitters(ui, &laid, theme);
             self.keep_layout(ui.ctx(), cx);
-            self.tool_palettes_frame(ui.ctx(), cx, theme);
         }
     }
 }

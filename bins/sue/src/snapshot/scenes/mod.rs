@@ -12,7 +12,10 @@
 mod canvas_feedback;
 mod dials;
 mod fit;
+mod flight;
 mod gallery;
+mod gauntlet;
+mod gauntlet_3d;
 mod gpu_compare;
 mod hub;
 mod icons;
@@ -53,12 +56,16 @@ mod paint_tools;
 mod paint_touch;
 mod paint_vector;
 mod paint_view;
+mod place;
 mod readme;
 mod readme_art;
 mod scanner;
 mod settings;
 mod shell;
 mod shell_polish;
+mod stamps;
+mod studio_touch;
+mod touch_actions;
 mod ui_buttons;
 mod ui_dialogs;
 mod ui_export;
@@ -72,6 +79,39 @@ use super::Tour;
 
 /// Runs every scene, in the order of the tour.
 pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-models") {
+        return gauntlet_3d::models(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-3d") {
+        return gauntlet_3d::run(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-place") {
+        return place::run(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-studio-touch") {
+        return studio_touch::run(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-touch-actions") {
+        return touch_actions::run(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-touch") {
+        return paint_touch::inspection(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-stamps") {
+        return stamps::run(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-artwork") {
+        return flight::run(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-publishing") {
+        return gauntlet::publishing(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-tools") {
+        return gauntlet::tools(tour);
+    }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet") {
+        return gauntlet::scenes(tour);
+    }
     // `SUE_SNAPSHOT_ONLY=scanner` runs the Hand Scanner's and Packages'
     // scenes alone, on a sample canvas, for a quick look at them; they
     // also end the whole tour.

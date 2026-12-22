@@ -1,6 +1,8 @@
 //! Audio: decoding MP3, FLAC, WAV, Ogg Vorbis and AAC / M4A with `symphonia`
 //! into interleaved `f32` (`PCMFloat1D`), and writing 16-bit PCM WAV files.
 
+mod stream;
+
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
@@ -290,26 +292,7 @@ fn decode_shared(bytes: &Arc<Vec<u8>>, extension: Option<&str>) -> Result<Decode
 /// Encodes audio as a 16-bit PCM WAV file (samples are clamped to ±1).
 #[must_use]
 pub fn encode_wav(pcm: &PCMFloat1D) -> Vec<u8> {
-    let channels = pcm.channels();
-    let data_len = u32::try_from(pcm.samples().len() * 2).unwrap_or(u32::MAX - 36);
-    let mut out = Vec::with_capacity(44 + data_len as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16_u32.to_le_bytes());
-    out.extend_from_slice(&1_u16.to_le_bytes());
-    out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(&pcm.sample_rate().to_le_bytes());
-    out.extend_from_slice(&(pcm.sample_rate() * u32::from(channels) * 2).to_le_bytes());
-    out.extend_from_slice(&(channels * 2).to_le_bytes());
-    out.extend_from_slice(&16_u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    for &sample in pcm.samples() {
-        let value = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-    out
+    encode_wav_as(pcm, SampleDepth::Int16)
 }
 
 /// How many bits each sample of a written file has.
@@ -344,36 +327,54 @@ impl SampleDepth {
 /// A WAV file of `pcm` at `depth`.
 #[must_use]
 pub fn encode_wav_as(pcm: &PCMFloat1D, depth: SampleDepth) -> Vec<u8> {
-    if depth == SampleDepth::Int16 {
-        return encode_wav(pcm);
+    let data_len = pcm
+        .samples()
+        .len()
+        .saturating_mul(usize::from(depth.bits() / 8));
+    let mut out = Vec::with_capacity(44 + data_len);
+    wav_header(
+        &mut out,
+        pcm.sample_rate(),
+        pcm.channels(),
+        depth,
+        data_len.min((u32::MAX - 37) as usize) as u32,
+    );
+    wav_samples(&mut out, pcm.samples(), depth);
+    if data_len % 2 == 1 {
+        out.push(0);
     }
-    let channels = pcm.channels();
-    let bytes_per_sample = u32::from(depth.bits() / 8);
-    let data_len = u32::try_from(pcm.samples().len() as u64 * u64::from(bytes_per_sample))
-        .unwrap_or(u32::MAX - 36);
+    out
+}
+
+fn wav_header(out: &mut Vec<u8>, rate: u32, channels: u16, depth: SampleDepth, data_len: u32) {
     let format: u16 = if depth == SampleDepth::Float32 { 3 } else { 1 };
-    let mut out = Vec::with_capacity(44 + data_len as usize);
+    let bytes_per_sample = depth.bits() / 8;
+    let block = channels.saturating_mul(bytes_per_sample);
     out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(&(36 + data_len + data_len % 2).to_le_bytes());
     out.extend_from_slice(b"WAVEfmt ");
     out.extend_from_slice(&16_u32.to_le_bytes());
     out.extend_from_slice(&format.to_le_bytes());
     out.extend_from_slice(&channels.to_le_bytes());
-    out.extend_from_slice(&pcm.sample_rate().to_le_bytes());
-    out.extend_from_slice(
-        &(pcm.sample_rate() * u32::from(channels) * bytes_per_sample).to_le_bytes(),
-    );
-    out.extend_from_slice(&(channels * depth.bits() / 8).to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&rate.saturating_mul(u32::from(block)).to_le_bytes());
+    out.extend_from_slice(&block.to_le_bytes());
     out.extend_from_slice(&depth.bits().to_le_bytes());
     out.extend_from_slice(b"data");
     out.extend_from_slice(&data_len.to_le_bytes());
-    for &sample in pcm.samples() {
+}
+
+fn wav_samples(out: &mut Vec<u8>, samples: &[f32], depth: SampleDepth) {
+    for &sample in samples {
         match depth {
+            SampleDepth::Int16 => {
+                let value = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                out.extend_from_slice(&value.to_le_bytes());
+            }
             SampleDepth::Float32 => out.extend_from_slice(&sample.clamp(-1.0, 1.0).to_le_bytes()),
-            _ => out.extend_from_slice(&depth.integer(sample).to_le_bytes()[..3]),
+            SampleDepth::Int24 => out.extend_from_slice(&depth.integer(sample).to_le_bytes()[..3]),
         }
     }
-    out
 }
 
 /// An 80-bit extended float, as AIFF writes its sample rate.
@@ -402,24 +403,50 @@ pub fn encode_aiff(pcm: &PCMFloat1D, depth: SampleDepth) -> Vec<u8> {
     let channels = pcm.channels();
     let frames = u32::try_from(pcm.frames()).unwrap_or(u32::MAX);
     let data = pcm.samples().len() * bytes;
-    let ssnd = 8 + data as u32;
     let mut out = Vec::with_capacity(54 + data);
+    aiff_header(
+        &mut out,
+        pcm.sample_rate(),
+        channels,
+        depth,
+        frames,
+        data.min((u32::MAX - 47) as usize) as u32,
+    );
+    aiff_samples(&mut out, pcm.samples(), depth);
+    if data % 2 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+fn aiff_header(
+    out: &mut Vec<u8>,
+    rate: u32,
+    channels: u16,
+    depth: SampleDepth,
+    frames: u32,
+    data: u32,
+) {
+    let ssnd = 8 + data;
     out.extend_from_slice(b"FORM");
-    out.extend_from_slice(&(4 + 26 + 8 + ssnd).to_be_bytes());
+    out.extend_from_slice(&(4 + 26 + 8 + ssnd + data % 2).to_be_bytes());
     out.extend_from_slice(b"AIFFCOMM");
     out.extend_from_slice(&18_u32.to_be_bytes());
     out.extend_from_slice(&channels.to_be_bytes());
     out.extend_from_slice(&frames.to_be_bytes());
     out.extend_from_slice(&depth.bits().to_be_bytes());
-    out.extend_from_slice(&extended(f64::from(pcm.sample_rate())));
+    out.extend_from_slice(&extended(f64::from(rate)));
     out.extend_from_slice(b"SSND");
     out.extend_from_slice(&ssnd.to_be_bytes());
     out.extend_from_slice(&[0; 8]);
-    for &sample in pcm.samples() {
+}
+
+fn aiff_samples(out: &mut Vec<u8>, samples: &[f32], depth: SampleDepth) {
+    let bytes = usize::from(depth.bits() / 8);
+    for &sample in samples {
         let value = depth.integer(sample).to_be_bytes();
         out.extend_from_slice(&value[4 - bytes..]);
     }
-    out
 }
 
 /// A FLAC file of `pcm` with 16 or 24-bit samples (32-bit floats are
@@ -428,8 +455,6 @@ pub fn encode_aiff(pcm: &PCMFloat1D, depth: SampleDepth) -> Vec<u8> {
 /// # Errors
 /// If the encoder refuses the stream (too many channels, say).
 pub fn encode_flac(pcm: &PCMFloat1D, depth: SampleDepth) -> Result<Vec<u8>, String> {
-    use flacenc::component::BitRepr;
-    use flacenc::error::Verify;
     let depth = if depth == SampleDepth::Float32 {
         SampleDepth::Int24
     } else {
@@ -440,14 +465,25 @@ pub fn encode_flac(pcm: &PCMFloat1D, depth: SampleDepth) -> Result<Vec<u8>, Stri
         .iter()
         .map(|&sample| depth.integer(sample))
         .collect();
+    flac_samples(&samples, pcm.channels(), pcm.sample_rate(), depth)
+}
+
+fn flac_samples(
+    samples: &[i32],
+    channels: u16,
+    rate: u32,
+    depth: SampleDepth,
+) -> Result<Vec<u8>, String> {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
     let config = flacenc::config::Encoder::default()
         .into_verified()
         .map_err(|(_, error)| format!("{error:?}"))?;
     let source = flacenc::source::MemSource::from_samples(
-        &samples,
-        usize::from(pcm.channels()),
+        samples,
+        usize::from(channels),
         usize::from(depth.bits()),
-        pcm.sample_rate() as usize,
+        rate as usize,
     );
     let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
         .map_err(|error| format!("{error:?}"))?;
@@ -509,21 +545,25 @@ impl Default for SoundOptions {
 
 /// Resamples interleaved `samples` of `channels` by `ratio` (new rate over
 /// old rate) with a Lanczos window.
-fn resample(samples: &[f32], channels: usize, ratio: f64) -> Vec<f32> {
-    let channels = channels.max(1);
-    let frames = samples.len() / channels;
-    if frames == 0 || (ratio - 1.0).abs() < 1e-9 {
-        return samples.to_vec();
-    }
-    let out_frames = ((frames as f64) * ratio).round().max(1.0) as usize;
+fn resample(
+    samples: &[f32],
+    channels: usize,
+    ratio: f64,
+    source_first: usize,
+    output: std::ops::Range<usize>,
+) -> Vec<f32> {
+    // The sample buffer includes neighbouring samples on either side of
+    // a block. Work in absolute frame coordinates to keep filter phase.
+    let source_end = source_first + samples.len() / channels;
     let cutoff = ratio.min(1.0);
     let taps = 8.0 / cutoff;
-    let mut out = Vec::with_capacity(out_frames * channels);
-    for frame in 0..out_frames {
+    let mut out = Vec::with_capacity(output.len() * channels);
+    let mut sums = vec![0.0_f64; channels];
+    for frame in output {
         let center = frame as f64 / ratio;
-        let first = (center - taps).floor().max(0.0) as usize;
-        let last = ((center + taps).ceil() as usize).min(frames - 1);
-        let mut sums = vec![0.0_f64; channels];
+        let first = ((center - taps).floor() as usize).max(source_first);
+        let last = ((center + taps).ceil() as usize).min(source_end - 1);
+        sums.fill(0.0);
         let mut total = 0.0;
         for index in first..=last {
             let x = (index as f64 - center) * cutoff;
@@ -537,10 +577,10 @@ fn resample(samples: &[f32], channels: usize, ratio: f64) -> Vec<f32> {
             };
             total += weight;
             for (channel, sum) in sums.iter_mut().enumerate() {
-                *sum += f64::from(samples[index * channels + channel]) * weight;
+                *sum += f64::from(samples[(index - source_first) * channels + channel]) * weight;
             }
         }
-        for sum in sums {
+        for &sum in &sums {
             out.push(if total.abs() > 1e-9 {
                 (sum / total) as f32
             } else {
@@ -586,36 +626,60 @@ pub fn transform_sound(pcm: &PCMFloat1D, options: &SoundOptions) -> Result<PCMFl
     // The sample rate.
     let out_rate = options.sample_rate.unwrap_or(rate).clamp(1_000, 384_000);
     let ratio = f64::from(out_rate) / f64::from(rate);
-    samples = resample(&samples, out_channels, ratio);
-    // Loudness.
-    let gain = if options.normalize {
-        let peak = samples
-            .iter()
-            .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-        if peak > 1e-6 { 0.891 / peak } else { 1.0 }
-    } else {
-        10_f32.powf(options.gain_db / 20.0)
-    };
-    // Fades.
-    let out_frames = samples.len() / out_channels;
-    let fade_in = (options.fade_in.max(0.0) * out_rate as f32) as usize;
-    let fade_out = (options.fade_out.max(0.0) * out_rate as f32) as usize;
-    for (frame, chunk) in samples.chunks_exact_mut(out_channels).enumerate() {
-        let mut level = gain;
-        if fade_in > 0 && frame < fade_in {
-            level *= frame as f32 / fade_in as f32;
-        }
-        if fade_out > 0 && frame + fade_out > out_frames {
-            level *= (out_frames - frame) as f32 / fade_out as f32;
-        }
-        for sample in chunk {
-            *sample = (*sample * level).clamp(-1.0, 1.0);
-        }
+    if !samples.is_empty() && (ratio - 1.0).abs() >= 1e-9 {
+        let output = ((end - start) as f64 * ratio).round().max(1.0) as usize;
+        samples = resample(&samples, out_channels, ratio, 0, 0..output);
     }
+    let peak = if options.normalize {
+        peak_level(&samples)
+    } else {
+        0.0
+    };
+    let out_frames = samples.len() / out_channels;
+    options.levels(&mut samples, out_channels, out_rate, 0, out_frames, peak);
     if samples.is_empty() {
         return Err(NO_SOUND_LEFT.to_owned());
     }
     PCMFloat1D::new(out_rate, out_channels as u16, samples).map_err(|error| error.to_string())
+}
+
+fn peak_level(samples: &[f32]) -> f32 {
+    samples
+        .iter()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
+}
+
+impl SoundOptions {
+    fn levels(
+        &self,
+        samples: &mut [f32],
+        channels: usize,
+        rate: u32,
+        first: usize,
+        frames: usize,
+        peak: f32,
+    ) {
+        let gain = if self.normalize {
+            if peak > 1e-6 { 0.891 / peak } else { 1.0 }
+        } else {
+            10_f32.powf(self.gain_db / 20.0)
+        };
+        let fade_in = (self.fade_in.max(0.0) * rate as f32) as usize;
+        let fade_out = (self.fade_out.max(0.0) * rate as f32) as usize;
+        for (index, chunk) in samples.chunks_exact_mut(channels).enumerate() {
+            let frame = first + index;
+            let mut level = gain;
+            if frame < fade_in {
+                level *= frame as f32 / fade_in as f32;
+            }
+            if frames - frame < fade_out {
+                level *= (frames - frame) as f32 / fade_out as f32;
+            }
+            for sample in chunk {
+                *sample = (*sample * level).clamp(-1.0, 1.0);
+            }
+        }
+    }
 }
 
 /// Writes a sound as a file of `extension`: `wav`, `flac` or `aiff`.

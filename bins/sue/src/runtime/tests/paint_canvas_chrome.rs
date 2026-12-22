@@ -491,6 +491,102 @@ fn a_picture_dropped_on_the_canvas_becomes_a_layer_and_on_the_tabs_a_canvas() {
 }
 
 #[test]
+fn photoshop_canvas_drop_places_one_image_while_tab_drop_preserves_masks_and_dpi() {
+    use sue_io::psd::{Psd, PsdLayer, PsdMask, encode_psd_at};
+    let mut driver = PaintDriver::new("chrome-drop-photoshop");
+    let original = current(&driver);
+    let dpi = |driver: &PaintDriver, page| {
+        driver
+            .runtime
+            .engine
+            .world
+            .arena
+            .get_by_id(page)
+            .unwrap()
+            .property(sue_model::picture::DPI)
+            .and_then(sue_core::Value::as_f64)
+    };
+    let before = dpi(&driver, original);
+    let count = sue_paint::doc::layers(&driver.runtime.engine.world.arena, original).len();
+    let mut ink = PsdLayer::pixels("Dropped ink", -1, 1, 3, 1, [1, 2, 3, 255].repeat(3));
+    ink.mask = Some(PsdMask {
+        left: 0,
+        top: 1,
+        width: 2,
+        height: 1,
+        pixels: vec![72, 255],
+        outside: 0,
+        enabled: true,
+        linked: true,
+    });
+    let document = Psd {
+        width: 4,
+        height: 3,
+        layers: vec![ink],
+        merged: [48, 24, 10, 255].repeat(12),
+    };
+    let file = driver.root.join("Dropped.psd");
+    std::fs::create_dir_all(&driver.root).unwrap();
+    std::fs::write(&file, encode_psd_at(&document, false, Some(600.0)).unwrap()).unwrap();
+    let check = |driver: &PaintDriver| {
+        let arena = &driver.runtime.engine.world.arena;
+        let layers = sue_paint::doc::layers(arena, current(driver));
+        let ink = layers
+            .iter()
+            .find(|layer| layer.name == "Dropped ink")
+            .unwrap();
+        assert_eq!(ink.style.offset, [-1, 0]);
+        assert!(sue_paint::doc::mask_of(arena, ink.id).is_some());
+        assert_eq!(sue_paint::doc::mask_offset(arena, ink.id), Some([0, 1]));
+    };
+    let canvas = pictures_drawn(&main_frame(&mut driver, Vec::new(), &[]))[0];
+    main_frame(
+        &mut driver,
+        vec![egui::Event::PointerMoved(canvas.center())],
+        &[],
+    );
+    main_frame(&mut driver, Vec::new(), std::slice::from_ref(&file));
+    driver.settle(6);
+    assert_eq!(current(&driver), original);
+    assert_eq!(dpi(&driver, original), before);
+    let arena = &driver.runtime.engine.world.arena;
+    let layers = sue_paint::doc::layers(arena, original);
+    assert_eq!(layers.len(), count + 1);
+    let placed = layers.iter().find(|l| l.name == "Dropped").unwrap().id;
+    assert_eq!(
+        sue_paint::doc::raster(arena, placed)
+            .unwrap()
+            .bytes()
+            .unwrap(),
+        document.merged.as_slice()
+    );
+    driver.command("file.import.layers");
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&file, &mut NoTextures, driver.now)
+    );
+    driver.settle(6);
+    check(&driver);
+    let name = name_of(&driver, original);
+    let tab = tabs_named(&driver, &name)[0];
+    main_frame(
+        &mut driver,
+        vec![egui::Event::PointerMoved(tab.center())],
+        &[],
+    );
+    main_frame(&mut driver, Vec::new(), std::slice::from_ref(&file));
+    driver.settle(10);
+    assert_ne!(current(&driver), original);
+    assert_eq!(dpi(&driver, current(&driver)), Some(600.0));
+    check(&driver);
+    driver.command("file.import_report");
+    driver.settle(6);
+    assert!(driver.rect_of("Dropped ink").is_some());
+    assert!(driver.rect_of("Copy report").is_some());
+}
+
+#[test]
 fn a_picture_dropped_on_a_floating_canvas_becomes_one_layer_of_that_canvas() {
     let mut driver = PaintDriver::new("chrome-drop-float");
     let first = current(&driver);
@@ -670,4 +766,273 @@ fn a_tab_dragged_along_the_strip_changes_the_order_of_the_canvases() {
     driver.command("window.canvas.1");
     driver.settle(2);
     assert_eq!(current(&driver), first);
+}
+
+/// Drop through the shell. Check layer coordinates in picture pixels,
+/// independently of the UI's canvas offset and zoom.
+#[test]
+fn placed_picture_follows_drop_position_and_is_one_undoable_layer() {
+    let mut driver = PaintDriver::new("place-at-pointer");
+    let id = current(&driver);
+    let [w, h] =
+        sue_model::picture::size(driver.runtime.engine.world.arena.get_by_id(id).unwrap()).unwrap();
+    let files = [picture_file(&driver.root, "leaf.png")];
+    let canvas = pictures_drawn(&main_frame(&mut driver, Vec::new(), &[]))[0];
+    let at = canvas.min + canvas.size() * vec2(0.32, 0.68);
+    main_frame(&mut driver, vec![egui::Event::PointerMoved(at)], &files);
+    driver.settle(5);
+    let layers =
+        |driver: &PaintDriver| sue_paint::doc::layers(&driver.runtime.engine.world.arena, id);
+    let layer = layers(&driver)
+        .into_iter()
+        .find(|l| l.name == "leaf")
+        .expect("new layer named from the file");
+    let [x, y] = layer.style.offset;
+    assert!((x as f32 + 2.0 - w as f32 * 0.32).abs() < 1.1, "{x} at {w}");
+    assert!((y as f32 + 2.0 - h as f32 * 0.68).abs() < 1.1, "{y} at {h}");
+    let raster = sue_paint::doc::raster(&driver.runtime.engine.world.arena, layer.id).unwrap();
+    assert_eq!(
+        [raster.width(), raster.height()],
+        [4, 4],
+        "keep the source resolution"
+    );
+    assert!(driver.texts.iter().any(|(s, _)| s == "Transform"));
+    driver.command("edit.undo");
+    driver.settle(5);
+    assert!(layers(&driver).iter().all(|l| l.id != layer.id));
+    driver.command("edit.redo");
+    driver.settle(4);
+    assert!(
+        layers(&driver)
+            .iter()
+            .any(|l| l.id == layer.id && l.style.offset == [x, y])
+    );
+}
+
+#[test]
+fn placed_picture_belongs_to_the_tile_under_the_pointer() {
+    let mut driver = PaintDriver::new("place-on-tile");
+    let first = current(&driver);
+    let before = pictures_drawn(&main_frame(&mut driver, Vec::new(), &[]))[0];
+    // The center of the left tile, independent of the zoom the active
+    // view keeps when the column splits.
+    let destination = before.center() - vec2(before.width() / 4., 0.);
+    let second = second_canvas(&mut driver);
+    driver.command("window.tile");
+    driver.settle(6);
+    let files = [picture_file(&driver.root, "sky.png")];
+    main_frame(
+        &mut driver,
+        vec![egui::Event::PointerMoved(destination)],
+        &files,
+    );
+    driver.settle(6);
+    let arena = &driver.runtime.engine.world.arena;
+    assert_eq!(
+        current(&driver),
+        first,
+        "the tile at {destination:?} becomes active, first view {before:?}"
+    );
+    assert!(
+        sue_paint::doc::layers(arena, first)
+            .iter()
+            .any(|l| l.name == "sky")
+    );
+    assert!(
+        !sue_paint::doc::layers(arena, second)
+            .iter()
+            .any(|l| l.name == "sky")
+    );
+}
+
+fn placed_card(driver: &mut PaintDriver) -> sue_core::EntityId {
+    let id = current(driver);
+    let card = driver.root.join("card.png");
+    let png = sue_io::encode_png_rgba(320, 200, &[172, 43, 30, 255].repeat(320 * 200)).unwrap();
+    std::fs::write(&card, png).expect("card");
+    let canvas = pictures_drawn(&main_frame(driver, Vec::new(), &[]))[0];
+    main_frame(
+        driver,
+        vec![egui::Event::PointerMoved(canvas.center())],
+        &[card],
+    );
+    driver.settle(6);
+    sue_paint::doc::layers(&driver.runtime.engine.world.arena, id)
+        .into_iter()
+        .find(|l| l.name == "card")
+        .unwrap()
+        .id
+}
+
+fn placed_bounds(driver: &PaintDriver, layer: sue_core::EntityId) -> [i64; 4] {
+    let arena = &driver.runtime.engine.world.arena;
+    let info = sue_paint::doc::layers(arena, current(driver))
+        .into_iter()
+        .find(|l| l.id == layer)
+        .unwrap();
+    let raster = sue_paint::doc::raster(arena, layer).unwrap();
+    let [x, y] = info.style.offset;
+    let [x0, y0, x1, y1] =
+        sue_paint::warp::bounds(raster.bytes().unwrap(), raster.width(), raster.height())
+            .unwrap()
+            .map(i64::from);
+    [x + x0, y + y0, x + x1, y + y1]
+}
+
+#[test]
+fn placed_picture_mesh_can_reach_past_all_four_image_edges_and_undo() {
+    let mut driver = PaintDriver::new("placed-mesh");
+    let layer = placed_card(&mut driver);
+    let before = placed_bounds(&driver, layer);
+    driver.click_text("Mesh");
+    driver.settle(4);
+    let point = |driver: &PaintDriver, n| {
+        let name = format!("mark.transform.point.{n}");
+        sue_paint::shown_buttons(&driver.ctx)
+            .into_iter()
+            .find(|(key, _)| key == &name)
+            .expect("mesh handle")
+            .1
+            .center()
+    };
+    for (index, delta) in [(0, vec2(-42., -38.)), (15, vec2(33., 46.))] {
+        let p = point(&driver, index);
+        driver.drag(p, p + delta, egui::PointerButton::Primary);
+        driver.settle(3);
+    }
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    driver.settle(3);
+    let after = placed_bounds(&driver, layer);
+    assert!(
+        after[0] + 10 < before[0]
+            && after[1] + 10 < before[1]
+            && after[2] > before[2] + 10
+            && after[3] > before[3] + 10,
+        "preserve the stretched edges {before:?} -> {after:?}"
+    );
+    driver.command("edit.undo");
+    driver.settle(3);
+    assert_eq!(placed_bounds(&driver, layer), before);
+    driver.command("edit.redo");
+    driver.settle(3);
+    assert_eq!(placed_bounds(&driver, layer), after);
+}
+
+#[test]
+fn placed_picture_fit_scales_to_the_page_and_can_be_cancelled() {
+    let mut driver = PaintDriver::new("placed-fit");
+    let layer = placed_card(&mut driver);
+    let before = placed_bounds(&driver, layer);
+    driver.click_text("Fit");
+    driver.settle(4);
+    let [w, h] = sue_model::picture::size(
+        driver
+            .runtime
+            .engine
+            .world
+            .arena
+            .get_by_id(current(&driver))
+            .unwrap(),
+    )
+    .unwrap();
+    let width = (w as f32).min(h as f32 * 1.6);
+    let at = |index| {
+        sue_paint::shown_buttons(&driver.ctx)
+            .into_iter()
+            .find(|(key, _)| key == &format!("mark.transform.corner.{index}"))
+            .expect("corner")
+            .1
+            .center()
+    };
+    let extent = (at(2) - at(0)).x;
+    let page = pictures_drawn(&main_frame(&mut driver, vec![], &[]))[0];
+    assert!(
+        (extent - page.width() * width / w as f32).abs() < 1.2,
+        "shown width {extent}"
+    );
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(4);
+    assert_eq!(placed_bounds(&driver, layer), before);
+}
+
+#[test]
+fn placed_picture_pin_moves_the_whole_card_past_its_edge_without_losing_ink() {
+    let mut driver = PaintDriver::new("placed-pin");
+    let layer = placed_card(&mut driver);
+    let before = placed_bounds(&driver, layer);
+    driver.click_text("Pins");
+    driver.settle(5);
+    let at = pictures_drawn(&main_frame(&mut driver, vec![], &[]))[0].center();
+    driver.step(vec![egui::Event::PointerMoved(at)]);
+    driver.step(vec![primary(at, true)]);
+    driver.step(vec![primary(at, false)]);
+    driver.settle(3);
+    driver.drag(at, at + vec2(77., 43.), egui::PointerButton::Primary);
+    driver.settle(4);
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    driver.settle(5);
+    let after = placed_bounds(&driver, layer);
+    assert!(
+        after[0] > before[0] + 35 && after[1] > before[1] + 20,
+        "{before:?} -> {after:?}"
+    );
+    assert!(
+        ((after[2] - after[0]) - 320).abs() <= 2 && ((after[3] - after[1]) - 200).abs() <= 2,
+        "{after:?}"
+    );
+    driver.command("edit.undo");
+    driver.settle(4);
+    assert_eq!(before, placed_bounds(&driver, layer));
+    driver.command("edit.redo");
+    driver.settle(4);
+    assert_eq!(after, placed_bounds(&driver, layer));
+}
+
+#[test]
+fn start_drop_opens_one_new_canvas_and_keeps_the_one_already_open() {
+    let mut driver = PaintDriver::new("start-open-drop");
+    let first = current(&driver);
+    let count = |driver: &PaintDriver| {
+        driver
+            .runtime
+            .engine
+            .world
+            .arena
+            .iter()
+            .filter(|(_, e)| sue_model::picture::is_picture(e))
+            .count()
+    };
+    let before = count(&driver);
+    driver.command("file.start_page");
+    driver.settle(5);
+    assert!(driver.runtime.shell.hub_open());
+    let file = picture_file(&driver.root, "start-dropped.png");
+    main_frame(
+        &mut driver,
+        vec![egui::Event::PointerMoved(egui::pos2(700., 240.))],
+        &[file],
+    );
+    driver.settle(6);
+    assert!(!driver.runtime.shell.hub_open());
+    assert_eq!(count(&driver), before + 1);
+    assert_ne!(first, current(&driver));
+    assert!(driver.runtime.engine.world.arena.get_by_id(first).is_ok());
+}
+
+#[test]
+fn start_launch_checkbox_is_a_setting_and_its_undo_leaves_painting_alone() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = PaintDriver::new("start-launch-option");
+    let before = current(&driver);
+    driver.command("file.start_page");
+    driver.settle(5);
+    let goes_straight_to_paint =
+        |d: &PaintDriver| sue_wm::opens_in_workspace(&d.runtime.engine.world.rice);
+    assert!(!goes_straight_to_paint(&driver));
+    driver.click_text("Show Sue START at launch");
+    assert!(goes_straight_to_paint(&driver));
+    driver.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
+    driver.settle(4);
+    assert!(!goes_straight_to_paint(&driver));
+    assert!(driver.runtime.engine.world.arena.get_by_id(before).is_ok());
 }

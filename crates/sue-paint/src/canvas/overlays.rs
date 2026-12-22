@@ -16,13 +16,6 @@ use crate::tools::Tool;
 /// New's preview shows it).
 const TITLE_SAFE: f32 = 0.8;
 
-/// A pinned joint's square, in small rings across.
-const PIN_SIDE: f32 = 2.6;
-/// How far back an arrow head of the translate manipulator reaches and
-/// how wide half of it is, in small rings.
-const ARROW_BACK: f32 = 0.6;
-const ARROW_HALF: f32 = 0.8;
-
 impl SuePaint {
     pub(super) fn overlays(
         &mut self,
@@ -205,6 +198,35 @@ impl SuePaint {
         }
         // What a drag is drawing.
         match &self.gesture {
+            Some(Gesture::Surface { stroke, offset }) => {
+                // A guide only. Occlusion, lighting and UV seams are
+                // resolved together when the pen lifts.
+                let (brush, points) = stroke.guide();
+                let [r, g, b] = if brush.erase { [255; 3] } else { brush.color };
+                let color = Color32::from_rgba_unmultiplied(r, g, b, (brush.opacity * 200.) as u8);
+                let at = |p: crate::three::paint::Point| {
+                    screen([p.pos[0] + offset[0], p.pos[1] + offset[1]])
+                };
+                let width =
+                    |p: crate::three::paint::Point| (p.diameter(brush) * view.zoom).max(0.5);
+                let step = points.len().div_ceil(1024).max(1);
+                for (index, group) in points.chunks(step).enumerate() {
+                    let Some(&end) = group.last() else { continue };
+                    let start = points[(index * step).saturating_sub(1)];
+                    if start.pos != end.pos {
+                        painter.line_segment([at(start), at(end)], Stroke::new(width(end), color));
+                    }
+                }
+                if let Some(&last) = points.last() {
+                    let radius = width(last) * 0.5;
+                    painter.circle_filled(at(last), radius, color);
+                    painter.circle_stroke(
+                        at(last),
+                        radius,
+                        Stroke::new(marks::hair(theme), theme.border_active),
+                    );
+                }
+            }
             Some(Gesture::Shape {
                 tool: Tool::Figure,
                 sub,
@@ -569,146 +591,7 @@ impl SuePaint {
                 theme,
             );
         }
-        if tool == Tool::Operation
-            && let Some(layer) = doc.layer
-            && let Some(model) = crate::figure::of_layer(&cx.world.arena, layer)
-            && let (Ok(model), Ok(entity), Some(raster)) = (
-                cx.world.arena.get_by_id(model),
-                cx.world.arena.get_by_id(layer),
-                doc::raster(&cx.world.arena, layer),
-            )
-        {
-            // The figure's skeleton: its bones faint, its joints as dots,
-            // the one being posed lit.
-            let pose = crate::figure::Pose::of(model);
-            let body = crate::figure::Body::of(model);
-            let lens = crate::three::Camera::new(
-                &crate::three::View3D::of(entity),
-                [raster.width(), raster.height()],
-                body.frame(),
-            );
-            let offset = doc::layers(&cx.world.arena, doc.picture)
-                .into_iter()
-                .find(|info| info.id == layer)
-                .map_or([0, 0], |info| info.style.offset);
-            let place = |point: [f32; 3]| {
-                lens.project(point)
-                    .map(|[x, y]| screen([x + offset[0] as f32, y + offset[1] as f32]))
-            };
-            let chosen = self.figure_joint;
-            let joints = body.joints();
-            let pins = crate::figure::pins_of(model);
-            // A body's fingers show their bones only while one of that
-            // hand's is picked, so the hand is not a knot of dots.
-            let hand_of = |joint: usize| -> Option<usize> {
-                (body.kind == crate::figure::Kind::Body && (21..51).contains(&joint))
-                    .then(|| (joint - 21) / 15)
-            };
-            let open_hand = chosen.and_then(|joint| {
-                hand_of(joint).or(match joint {
-                    7 => Some(0),
-                    10 => Some(1),
-                    _ => None,
-                })
-            });
-            for (joint, (start, end)) in crate::figure::bones(&pose, &body).iter().enumerate() {
-                if joints.get(joint).is_some_and(|joint| joint.name.is_empty())
-                    || hand_of(joint).is_some_and(|hand| open_hand != Some(hand))
-                {
-                    continue;
-                }
-                let (Some(a), Some(b)) = (place(*start), place(*end)) else {
-                    continue;
-                };
-                if pins.contains(&joint) {
-                    // A pinned hand or foot: a square round its joint.
-                    let side = marks::ring_small(theme) * PIN_SIDE;
-                    painter.rect_stroke(
-                        egui::Rect::from_center_size(a, egui::Vec2::new(side, side)),
-                        egui::CornerRadius::ZERO,
-                        Stroke::new(marks::heavy(theme), Color32::from_rgb(255, 170, 40)),
-                        egui::StrokeKind::Middle,
-                    );
-                }
-                let lit = chosen == Some(joint);
-                painter.line_segment(
-                    [a, b],
-                    Stroke::new(
-                        if lit {
-                            marks::heavy(theme)
-                        } else {
-                            marks::hair(theme)
-                        },
-                        if lit {
-                            Color32::from_rgb(255, 170, 40)
-                        } else {
-                            Color32::from_rgba_unmultiplied(80, 160, 255, 150)
-                        },
-                    ),
-                );
-                painter.circle_filled(
-                    a,
-                    if lit {
-                        marks::ring_small(theme)
-                    } else {
-                        marks::knob_small(theme)
-                    },
-                    if lit {
-                        Color32::from_rgb(255, 170, 40)
-                    } else {
-                        Color32::from_rgb(80, 160, 255)
-                    },
-                );
-            }
-            // The rotation manipulator: a ring for each of the picked
-            // joint's own axes, to turn it about that axis alone.
-            if let Some(rings) = chosen.and_then(|joint| crate::figure::rings(&pose, &body, joint))
-            {
-                for (ring, color) in rings.iter().zip([
-                    Color32::from_rgb(235, 80, 80),
-                    Color32::from_rgb(80, 190, 90),
-                    Color32::from_rgb(80, 130, 245),
-                ]) {
-                    let points: Vec<egui::Pos2> =
-                        ring.iter().filter_map(|point| place(*point)).collect();
-                    painter.add(egui::Shape::line(
-                        points,
-                        Stroke::new(marks::heavy(theme), color),
-                    ));
-                }
-            }
-            // The translate manipulator at the root: an arrow along
-            // each of the world's axes, to move the whole body.
-            if let Some(arrows) =
-                chosen.and_then(|joint| crate::figure::arrows(&pose, &body, joint))
-            {
-                for ([from, to], color) in arrows.iter().zip([
-                    Color32::from_rgb(235, 80, 80),
-                    Color32::from_rgb(80, 190, 90),
-                    Color32::from_rgb(80, 130, 245),
-                ]) {
-                    let (Some(a), Some(b)) = (place(*from), place(*to)) else {
-                        continue;
-                    };
-                    let stroke = Stroke::new(marks::heavy(theme), color);
-                    painter.line_segment([a, b], stroke);
-                    // The arrow's head.
-                    let along = (b - a).normalized();
-                    let across = egui::Vec2::new(-along.y, along.x);
-                    let head = marks::ring_small(theme);
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![
-                            b + along * head,
-                            b - along * head * ARROW_BACK + across * head * ARROW_HALF,
-                            b - along * head * ARROW_BACK - across * head * ARROW_HALF,
-                        ],
-                        color,
-                        Stroke::NONE,
-                    ));
-                }
-            }
-        }
-        if tool == Tool::Operation {
+        if tool == Tool::Operation && self.transform.is_none() {
             // The picked vector lines, their box and the loop being drawn.
             self.lines_overlay(&painter, &screen, &cx.world.arena, theme);
         }

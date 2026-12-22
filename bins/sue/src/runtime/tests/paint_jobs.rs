@@ -379,3 +379,44 @@ fn sue_paint_quitting_while_an_export_runs_asks_and_stopping_writes_nothing() {
     assert_eq!(last, Some(sue_wm::TransferState::Cancelled));
     assert!(!gif.exists(), "nothing written");
 }
+
+#[test]
+fn sue_paint_a_book_export_is_cancellable_and_reads_its_starting_artwork() {
+    let mut paint = PaintDriver::new("paint-book-transfer");
+    let root = paint.root.clone();
+    std::fs::create_dir_all(&root).unwrap();
+    let before = root.join("before.pdf");
+    sue_paint::export_at_once(true);
+    pick(&mut paint, "book-pdf", &before);
+    sue_paint::export_at_once(false);
+    let expected = std::fs::read(&before).unwrap();
+    let background = root.join("background.pdf");
+    sue_paint::hold_export_starts(&background, true);
+    pick(&mut paint, "book-pdf", &background);
+    frame(&mut paint);
+    assert!(!background.exists());
+    paint.command("select.all");
+    paint.command("edit.fill");
+    paint.command("select.none");
+    paint.settle(3);
+    sue_paint::hold_export_starts(&background, false);
+    paint.finish_exports();
+    assert!(std::fs::read(&background).unwrap() == expected);
+    let after = root.join("after.pdf");
+    pick(&mut paint, "book-pdf", &after);
+    paint.finish_exports();
+    assert!(std::fs::read(&after).unwrap() != expected);
+    for (purpose, file) in [("book-pdf", "book.pdf"), ("book-epub", "book.epub")] {
+        let path = root.join(file);
+        std::fs::write(&path, b"old book").unwrap();
+        sue_paint::hold_exports_to(&path, true);
+        pick(&mut paint, purpose, &path);
+        frame(&mut paint);
+        paint.click_text("Cancel");
+        paint.finish_exports();
+        sue_paint::hold_exports_to(&path, false);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old book");
+        assert!(names_in(&root).iter().all(|name| !name.ends_with(".tmp")));
+    }
+    let _ = std::fs::remove_dir_all(root);
+}

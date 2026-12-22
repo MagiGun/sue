@@ -903,3 +903,108 @@ fn png(width: usize, height: usize, pixels: &[[u8; 3]]) -> Vec<u8> {
     chunk(&mut out, b"IEND", &[]);
     out
 }
+
+/// Measures input work alone, including a provisional tail every four
+/// packets, without allocating any canvas. The fingerprint covers every
+/// committed point. Unit tests compare the full values between batches.
+#[test]
+#[ignore = "manual input latency benchmark"]
+fn pen_packets_per_frame() {
+    use std::hint::black_box;
+    use sue_core::clock::Instant;
+    let registry = BrushRegistry::standard();
+    let mut samples = stroke(
+        |t| {
+            [
+                (535.0 + 490.0 * (t * 24.).sin()) as f32,
+                (600. + 270. * (t * 37.).sin()) as f32,
+            ]
+        },
+        6.,
+        0.04,
+        71,
+        |t| Some((0.52 + 0.45 * (t * 30.).cos()) as f32),
+    );
+    for (i, s) in samples.iter_mut().enumerate() {
+        s.tilt = Some([0.4, (i % 43) as f32 / 60.]);
+        s.twist = Some((i % 360) as f32);
+    }
+    lift(&mut samples);
+    for (name, preset) in [
+        ("fine", pen(5.0, 0)),
+        ("steady", pen(12.0, 25)),
+        ("taper", with_end_taper(pen(8.0, 12), 16., 140.)),
+    ] {
+        let mut times = Vec::new();
+        let mut tails = Vec::new();
+        let mut fingerprint = 0u64;
+        let mut count = 0;
+        for pass in 0..17 {
+            let mut input = Pipeline::new(&preset, &registry, Settings::new(Device::Pen));
+            for batch in samples.chunks(4) {
+                let begin = Instant::now();
+                input.push_all(black_box(batch));
+                let elapsed = begin.elapsed().as_nanos();
+                let after = Instant::now();
+                black_box(input.tail());
+                let measured = after.elapsed().as_nanos();
+                if pass > 0 {
+                    times.push(elapsed);
+                    tails.push(measured);
+                }
+                let emitted = input.take_committed();
+                if pass == 0 {
+                    count += emitted.len();
+                    for point in &emitted {
+                        for value in [
+                            point.pos[0],
+                            point.pos[1],
+                            point.size,
+                            point.pressure,
+                            point.taper,
+                            point.arc,
+                            point.direction,
+                        ] {
+                            fingerprint = fingerprint.rotate_left(7) ^ u64::from(value.to_bits());
+                        }
+                    }
+                }
+                black_box(emitted);
+            }
+        }
+        times.sort_unstable();
+        tails.sort_unstable();
+        let p = |table: &[u128], pct: usize| table[table.len() * pct / 100];
+        eprintln!(
+            "{name}: 4 packets (ns) p50 {} p95 {} | tail p50 {} p95 {} | {count} points {fingerprint:016x}",
+            p(&times, 50),
+            p(&times, 95),
+            p(&tails, 50),
+            p(&tails, 95)
+        );
+    }
+}
+
+#[test]
+fn a_bad_clock_and_an_invalid_lift_still_finish_the_contact() {
+    for stabilization in [0, 40] {
+        let preset = pen(8., stabilization);
+        let mut settings = Settings::new(Device::Pen);
+        settings.step = Some(f32::MIN_POSITIVE);
+        let samples = [
+            Sample::new(Kind::Down, [4., 3.], 1e90).pressing(0.4),
+            Sample::new(Kind::Move, [9., 5.], 1e90).pressing(0.6),
+            Sample::new(Kind::Move, [f32::MAX, 1.], 1e90).pressing(0.8),
+            Sample::new(Kind::Move, [16., 7.], 1e90).pressing(0.5),
+            Sample::new(Kind::Up, [f32::NAN, 1.], 1e90),
+        ];
+        let (points, _) = run(&preset, settings, &samples, 1);
+        assert!(!points.is_empty() && points.len() < 512);
+        assert!(
+            points
+                .iter()
+                .all(|p| p.pos.iter().all(|v| v.is_finite()) && p.time.is_finite())
+        );
+        assert_eq!(points, run(&preset, settings, &samples, 8).0);
+    }
+}

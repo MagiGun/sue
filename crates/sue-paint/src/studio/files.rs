@@ -1,10 +1,15 @@
 //! Opening, importing, saving, exporting and printing pictures.
 
+mod clip_review;
+mod comic;
+mod photo;
+mod photoshop;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sue_core::txn::{Batch, SpawnEntity};
-use sue_core::{CHILD, ComponentKind, Entity, EntityId, Properties, RasterTile2D, Relation, Value};
+use sue_core::{CHILD, Entity, EntityId, RasterTile2D, Relation};
 use sue_model::class;
 use sue_model::picture;
 use sue_platform::write_atomic;
@@ -13,7 +18,9 @@ use sue_wm::job_list::{JobList, JobListRequest};
 use sue_wm::ui::Answer;
 use sue_wm::{AppletContext, AppletId, FilePick, FileType, ShellRequest};
 
-use super::{BRUSHES, ID, OPENS, SOUNDS, SuePaint, has_extension, me_id, opens, to_rgba};
+use super::{
+    BRUSHES, CanvasImport, ID, OPENS, SuePaint, canvas_import, has_extension, me_id, opens,
+};
 use crate::composite::{self, RenderOptions};
 use crate::doc;
 
@@ -23,6 +30,19 @@ use crate::doc;
 /// in Folder).
 #[derive(Debug, Default)]
 pub(crate) struct Files {
+    /// Positions and display versions of the snapshot being written.
+    pub(super) project_marks: HashMap<EntityId, super::saving::ProjectMark>,
+    /// An exact File, Revert waiting for its first redraw.
+    pub(super) reverted: Option<(EntityId, u64)>,
+    /// An encoded .clip waiting for a decision about conversion losses.
+    clip_review: Option<clip_review::Review>,
+    comic: Option<comic::Loading>,
+    import_details: bool,
+    issues_only: bool,
+    /// The canvas and revision that asked for a duplicate's destination.
+    clip_pick: Option<(EntityId, u64)>,
+    photoshop_pick: Option<(EntityId, u64, bool)>,
+    photoshop_review: Option<photoshop::Review>,
     /// The export settings dialog while it is open.
     pub(crate) export: Option<ExportDialog>,
     /// The picture page as the last export left it, so the next one
@@ -36,17 +56,28 @@ pub(crate) struct Files {
     /// Batch Convert Pictures' dialog shows.
     pub(crate) batch_open: bool,
     /// The file each canvas was last opened from or written to.
-    written: HashMap<EntityId, PathBuf>,
+    pub(super) written: HashMap<EntityId, PathBuf>,
 }
 
 impl Files {
     /// `true` while one of these dialogs is open, so it owns the keys.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.export.is_some() || self.batch_open
+        self.export.is_some()
+            || self.batch_open
+            || self.clip_review.is_some()
+            || self.photoshop_review.is_some()
+            || self.comic.is_some()
+            || self.import_details
     }
 
     /// Closes the dialogs (a run of the batch list goes on).
     pub(crate) fn close(&mut self) {
+        self.comic = None;
+        self.import_details = false;
+        self.clip_review = None;
+        self.clip_pick = None;
+        self.photoshop_pick = None;
+        self.photoshop_review = None;
         self.export = None;
         self.batch_open = false;
     }
@@ -224,6 +255,9 @@ impl SuePaint {
     ) {
         // The tick polls too, while Sue Paint is not shown.
         self.poll_batch(cx);
+        if self.photoshop_review_ui(ctx, cx, theme) {
+            return;
+        }
         if let Some(mut dialog) = self.files.export.take() {
             match dialog.show(ctx, theme) {
                 Some(Answer::Accept) => self.exported(cx, &dialog),
@@ -300,21 +334,6 @@ impl SuePaint {
         true
     }
 
-    /// Layered Photoshop document export (`.psd`, or `.psb` when `big`).
-    pub(crate) fn export_psd(&mut self, cx: &mut AppletContext<'_>, big: bool) {
-        let Some(picture) = self.picture() else {
-            return;
-        };
-        let Some(psd) = crate::psd_io::to_psd(&cx.world.arena, picture) else {
-            cx.fail(tr!("this-picture-has-no-size"));
-            return;
-        };
-        match sue_io::psd::encode_psd(&psd, big) {
-            Ok(bytes) => self.export_bytes(cx, bytes, if big { "psb" } else { "psd" }),
-            Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
-        }
-    }
-
     /// Asks where to write the exported `bytes` (`ext` files), or writes
     /// them to the exports folder when nobody is there to ask.
     pub(crate) fn export_bytes(&mut self, cx: &mut AppletContext<'_>, bytes: Vec<u8>, ext: &str) {
@@ -373,6 +392,7 @@ impl SuePaint {
                 &tr!("save-as"),
                 &format!("{name}.{}", if saves_clip { "clip" } else { "sue" }),
             )
+            .for_document(picture)
             .types(types)
             .starting_in(Some(start)),
         ));
@@ -385,17 +405,14 @@ impl SuePaint {
             .extension()
             .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
-        if let Some(dir) = path.parent() {
-            self.last_dir = Some(dir.to_path_buf());
-        }
         if extension == "clip" {
             if let Some(picture) = self.picture() {
-                // Chosen here: Save exports to it from now on.
-                self.save_targets
-                    .insert(picture, super::saving::SaveTarget::Clip(path.to_path_buf()));
                 self.write_clip(cx, picture, path);
             }
             return;
+        }
+        if let Some(dir) = path.parent() {
+            self.last_dir = Some(dir.to_path_buf());
         }
         if extension == "sue" || extension.is_empty() {
             let path = if extension.is_empty() {
@@ -404,38 +421,16 @@ impl SuePaint {
                 path.to_path_buf()
             };
             // The project is the shell's to write.
-            cx.request(ShellRequest::Picked {
-                pick: FilePick::save(None, "save-project", &tr!("save-project"), ""),
-                path,
-            });
+            let mut pick = FilePick::save(None, "save-project", &tr!("save-project"), "");
+            pick.project_document = self.picture();
+            cx.request(ShellRequest::Picked { pick, path });
             return;
         }
         let Some(picture) = self.picture() else {
             return;
         };
         if matches!(extension.as_str(), "psd" | "psb") {
-            // A Photoshop document keeps the layers.
-            let written = crate::psd_io::to_psd(&cx.world.arena, picture)
-                .ok_or_else(|| tr!("this-picture-has-no-size"))
-                .and_then(|psd| sue_io::psd::encode_psd(&psd, extension == "psb"));
-            match written {
-                Ok(bytes) => {
-                    if self.write_export(cx, path, &bytes, true) {
-                        cx.request(ShellRequest::Remember {
-                            path: path.to_path_buf(),
-                            saved: true,
-                        });
-                    }
-                }
-                Err(error) => fail_save(
-                    cx,
-                    &tr!(
-                        "cannot-save-as",
-                        extension = extension,
-                        error = crate::why(&error)
-                    ),
-                ),
-            }
+            self.photoshop_copy(cx, picture, path, true);
             return;
         }
         let options = RenderOptions {
@@ -466,66 +461,6 @@ impl SuePaint {
         }
     }
 
-    /// File, Export Back to the Same .clip: the canvas into the `.clip`
-    /// it was opened from or last exported to, in one step; the save
-    /// dialog asks where for a canvas that has none.
-    pub(crate) fn export_clip_back(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(picture) = self.picture() else {
-            return;
-        };
-        match self.clip_paths.get(&picture).cloned() {
-            Some(path) => self.write_clip(cx, picture, &path),
-            None => match crate::clip_io::encode(&cx.world.arena, picture) {
-                Ok(bytes) => self.export_bytes(cx, bytes, "clip"),
-                Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
-            },
-        }
-    }
-
-    /// Writes `picture` as a `.clip` at `path`, remembers it there, and
-    /// says what became of layers that did not convert exactly.
-    pub(super) fn write_clip(
-        &mut self,
-        cx: &mut AppletContext<'_>,
-        picture: EntityId,
-        path: &Path,
-    ) {
-        let (bytes, report) = match crate::clip_io::encode_with_report(&cx.world.arena, picture) {
-            Ok(written) => written,
-            Err(error) => {
-                fail_save(
-                    cx,
-                    &tr!(
-                        "cannot-save-as",
-                        extension = "clip",
-                        error = crate::why(&error)
-                    ),
-                );
-                return;
-            }
-        };
-        if self.write_export(cx, path, &bytes, true) {
-            if !report.exact() {
-                cx.notify(tr!(
-                    "clip-report-wrote",
-                    file = file_name(path),
-                    summary = report.summary()
-                ));
-            }
-            self.clip_paths.insert(picture, path.to_path_buf());
-            if matches!(
-                self.save_targets.get(&picture),
-                Some(super::saving::SaveTarget::Clip(_))
-            ) {
-                self.saved_now(cx, picture);
-            }
-            cx.request(ShellRequest::Remember {
-                path: path.to_path_buf(),
-                saved: true,
-            });
-        }
-    }
-
     /// Writes an encoded export to `path` and says where it went. Returns
     /// `true` once written. When it is a save (`saving`) and fails, the
     /// notice says the canvas is still open and offers Save As....
@@ -536,15 +471,27 @@ impl SuePaint {
         bytes: &[u8],
         saving: bool,
     ) -> bool {
-        if let Some(dir) = path.parent() {
-            self.last_dir = Some(dir.to_path_buf());
-        }
-        match write_atomic(path, bytes) {
+        self.export_result(cx, path, bytes.len(), saving, write_atomic(path, bytes))
+    }
+
+    /// The same notices and Show in Folder for new copies and replacements.
+    fn export_result(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        length: usize,
+        saving: bool,
+        result: std::io::Result<()>,
+    ) -> bool {
+        match result {
             Ok(()) => {
+                if let Some(dir) = path.parent() {
+                    self.last_dir = Some(dir.to_path_buf());
+                }
                 if let Some(picture) = self.picture() {
                     self.files.written.insert(picture, path.to_path_buf());
                 }
-                cx.saved(path, tr!("kib", value = bytes.len().div_ceil(1024)));
+                cx.saved(path, tr!("kib", value = length.div_ceil(1024)));
                 true
             }
             Err(error) => {
@@ -563,25 +510,24 @@ impl SuePaint {
         }
     }
 
-    /// Remembers every open picture as saved, for the tabs' modified dot.
-    pub(crate) fn mark_clean(&mut self) {
-        for doc in &self.docs {
-            let (_, _, version) = doc.compositor.display();
-            self.clean.insert(doc.picture, version);
-        }
-    }
-
     /// Asks for a picture file and opens it as a new canvas, or as a new
     /// layer of the current one.
     pub(crate) fn pick_image(&mut self, cx: &mut AppletContext<'_>, as_layer: bool) {
+        self.image_dialog(cx, as_layer, false);
+    }
+
+    /// Place an image as a new layer with the full source resolution.
+    pub(crate) fn image_dialog(&mut self, cx: &mut AppletContext<'_>, as_layer: bool, place: bool) {
         let start = self
             .last_dir
             .clone()
             .or_else(|| cx.catalog.folders.get("home").cloned());
-        let (purpose, title) = if as_layer {
+        let (purpose, title) = if place {
+            ("place-image", tr!("place-image"))
+        } else if as_layer {
             ("layer", tr!("import-picture-as-a-layer"))
         } else {
-            ("open", tr!("open-picture"))
+            ("open", tr!("open-picture-project"))
         };
         cx.request(ShellRequest::PickFile(
             FilePick::open(
@@ -589,7 +535,18 @@ impl SuePaint {
                 purpose,
                 &title,
             )
-            .extensions(OPENS)
+            .types(if purpose == "open" {
+                let mut all = vec!["sue", "cmc"];
+                all.extend_from_slice(OPENS);
+                vec![
+                    FileType::new(&title, &all),
+                    FileType::new(&tr!("open-native-project"), &["sue"]),
+                    FileType::new(&tr!("open-comic-index"), &["cmc"]),
+                    FileType::new(&tr!("open-picture"), OPENS),
+                ]
+            } else {
+                vec![FileType::new(&title, OPENS)]
+            })
             .starting_in(start)
             // Several pictures can be chosen at once.
             .many(),
@@ -630,28 +587,74 @@ impl SuePaint {
         cx.notify(tr!("batch-imported", count = count));
     }
 
-    /// A file handed to Sue that Sue Paint takes (see `opens_file`): a
-    /// brush file becomes sub tools, a sound file goes on the timeline,
-    /// and a picture opens as a new canvas.
+    /// Route a file handed to the studio using the same importers as
+    /// the menus. An action set is imported, never played by a drop.
     pub(super) fn take_file(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
         if has_extension(path, BRUSHES) {
             self.import_brushes(cx, path);
-        } else if has_extension(path, SOUNDS) {
-            let timeline = self
-                .picture()
-                .and_then(|picture| crate::anim::timeline(&cx.world.arena, picture))
-                .is_some();
-            if timeline {
-                self.import_audio(cx, path);
-            } else {
-                cx.fail(tr!("make-timeline-first-animation-timeline-new"));
+            return;
+        }
+        match canvas_import(path) {
+            Some(CanvasImport::Model) => self.import_3d(cx, path),
+            Some(CanvasImport::Vector) => self.import_file(cx, "import-vector", path),
+            Some(CanvasImport::Movie) => self.import_file(cx, "import-movie", path),
+            Some(CanvasImport::Actions) => {
+                self.auto_picked("auto-import", path, cx);
             }
-        } else {
-            self.open_picked(cx, path, false);
+            Some(CanvasImport::Audio) => {
+                let timeline = self
+                    .picture()
+                    .and_then(|picture| crate::anim::timeline(&cx.world.arena, picture))
+                    .is_some();
+                if timeline {
+                    self.import_audio(cx, path);
+                } else {
+                    cx.fail(tr!("make-timeline-first-animation-timeline-new"));
+                }
+            }
+            None => self.open_picked(cx, path, false),
         }
     }
 
     pub(crate) fn open_picked(&mut self, cx: &mut AppletContext<'_>, path: &Path, as_layer: bool) {
+        self.open_picked_at(cx, path, as_layer, None);
+    }
+
+    /// A placement keeps the image's pixels intact. Its position belongs
+    /// to the same transaction as the new layer, including on redo.
+    pub(crate) fn open_picked_at(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        as_layer: bool,
+        at: Option<egui::Pos2>,
+    ) {
+        if let Some(bytes) = sue_platform::fs::image_drop::bytes(path) {
+            if let Err(error) = self.open_bytes_at(cx, path, &bytes, as_layer, at) {
+                cx.fail(error);
+            }
+            return;
+        }
+        if has_extension(path, &["clip"]) {
+            // Begin indexing fonts before decoding the layer tree.
+            let _ = sue_wm::fonts::ready();
+        }
+        if has_extension(path, &["cmc"]) {
+            if as_layer {
+                cx.fail(tr!("open-comic-layer"));
+            } else {
+                self.start_comic(cx, vec![path.to_path_buf()]);
+            }
+            return;
+        }
+        if has_extension(path, &["sue"]) {
+            if as_layer {
+                cx.fail(tr!("project-is-not-layer"));
+            } else {
+                cx.request(ShellRequest::OpenFile(path.to_path_buf()));
+            }
+            return;
+        }
         if let Some(dir) = path.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }
@@ -668,7 +671,7 @@ impl SuePaint {
             return;
         }
         match sue_platform::fs::read(path) {
-            Ok(bytes) => match self.open_bytes(cx, path, &bytes, as_layer) {
+            Ok(bytes) => match self.open_bytes_at(cx, path, &bytes, as_layer, at) {
                 Ok(()) => {
                     if !as_layer {
                         if let Some(picture) = self.picture() {
@@ -699,6 +702,17 @@ impl SuePaint {
         bytes: &[u8],
         as_layer: bool,
     ) -> Result<(), String> {
+        self.open_bytes_at(cx, path, bytes, as_layer, None)
+    }
+
+    fn open_bytes_at(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        bytes: &[u8],
+        as_layer: bool,
+        at: Option<egui::Pos2>,
+    ) -> Result<(), String> {
         let name = path.file_stem().map_or_else(
             || tr!("picture"),
             |stem| stem.to_string_lossy().into_owned(),
@@ -706,36 +720,142 @@ impl SuePaint {
         let file = path
             .file_name()
             .map_or_else(String::new, |file| file.to_string_lossy().into_owned());
-        if bytes.starts_with(b"8BPS") {
-            return self.open_psd(cx, &name, &file, bytes, as_layer);
+        let layered = bytes.starts_with(b"8BPS") || sue_io::clip::sniff(bytes);
+        let place = layered && as_layer && at.is_some() && self.picture().is_some();
+        if layered && !place {
+            // A multi-layer drop must update the insertion point too.
+            // Otherwise the next file lands underneath this one and a
+            // lingering mask/selection can target the previous layer.
+            let prior = self.picture().filter(|_| as_layer).map(|picture| {
+                let layers: std::collections::HashSet<_> = doc::layers(&cx.world.arena, picture)
+                    .iter()
+                    .map(|info| info.id)
+                    .collect();
+                (picture, layers)
+            });
+            if bytes.starts_with(b"8BPS") {
+                self.open_psd(cx, &name, &file, bytes, as_layer)?;
+            } else {
+                self.open_clip(cx, path, &name, &file, bytes, as_layer)?;
+            }
+            if let Some((picture, known)) = prior
+                && let Some(id) = doc::layers(&cx.world.arena, picture)
+                    .iter()
+                    .rev()
+                    .find(|info| !known.contains(&info.id))
+                    .map(|info| info.id)
+                && let Some(doc) = self.doc_mut()
+            {
+                doc.layer = Some(id);
+                doc.picked.clear();
+                doc.mask_edit = false;
+                if at.is_some() {
+                    doc.set_selection(None);
+                }
+            }
+            return Ok(());
         }
-        if sue_io::clip::sniff(bytes) {
-            return self.open_clip(cx, path, &name, &file, bytes, as_layer);
-        }
-        let (format, rgba) = read_pixels(path, &file, bytes)?;
+        let photo::Photo {
+            format,
+            rgba,
+            metadata,
+        } = if place {
+            let rgba = if bytes.starts_with(b"8BPS") {
+                let source = sue_io::psd::decode_psd(bytes)
+                    .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?;
+                RasterTile2D::from_bytes(
+                    source.width,
+                    source.height,
+                    sue_core::PixelFormat::Rgba8,
+                    source.merged,
+                )
+                .map_err(|e| {
+                    tr!(
+                        "cannot-open",
+                        file = file,
+                        error = crate::why(&e.to_string())
+                    )
+                })?
+            } else {
+                let (arena, id) = crate::clip_io::picture_arena(bytes)
+                    .ok_or_else(|| tr!("comic-cannot-place"))?;
+                composite::flatten(
+                    &arena,
+                    id,
+                    RenderOptions {
+                        paper: true,
+                        drafts: false,
+                    },
+                )
+                .ok_or_else(|| tr!("comic-cannot-place"))?
+            };
+            photo::Photo {
+                format: rgba.format(),
+                rgba,
+                metadata: sue_io::PhotoInfo::default(),
+            }
+        } else {
+            photo::read(path, &file, bytes)?
+        };
+
+        let ignored = metadata.icc_ignored;
         let target = self.picture().filter(|_| as_layer);
         match target {
             Some(picture) => {
-                let layer = Entity::new(name, rgba).with_class(class::LAYER);
+                let size = [rgba.width(), rgba.height()];
+                let mut layer = Entity::new(name, rgba).with_class(class::LAYER);
+                // Source print size belongs to the imported photo. Placing
+                // it must not alter the destination canvas resolution.
+                metadata.attach(&mut layer);
+                if let Some(at) = at
+                    && let Some(page) = cx
+                        .world
+                        .arena
+                        .get_by_id(picture)
+                        .ok()
+                        .and_then(picture::size)
+                {
+                    let offset = Self::image_offset(at, page, size);
+                    for (key, value) in [picture::X, picture::Y].into_iter().zip(offset) {
+                        if value != 0 {
+                            layer = layer.with_property(key, value);
+                        }
+                    }
+                }
                 let id = layer.id();
                 let spawn = doc::landed(&cx.world.arena, picture, self.layer(), layer);
-                if Self::apply(cx, spawn)
-                    && let Some(doc) = self.doc_mut()
-                {
-                    doc.layer = Some(id);
+                if Self::apply(cx, spawn) {
+                    if let Some(doc) = self.doc_mut() {
+                        doc.layer = Some(id);
+                        doc.picked.clear();
+                        doc.mask_edit = false;
+                        if at.is_some() {
+                            doc.set_selection(None);
+                        }
+                    }
+                    if at.is_some() {
+                        self.show_placed(picture, id);
+                        if place {
+                            cx.notify(tr!("comic-placed"));
+                        }
+                    }
                 }
             }
             None => {
                 let (width, height) = (rgba.width(), rgba.height());
-                // The canvas says which file it came from and how large
-                // that was, as a picture read by ingest does. Nothing else
-                // of the file is kept: the canvas holds its pixels.
-                let image = Entity::empty(name.clone(), class::IMAGE)
+                let virtual_image = sue_platform::fs::image_drop::bytes(path).is_some();
+                let mut image = Entity::empty(name.clone(), class::IMAGE)
                     .with_property(picture::WIDTH, i64::from(width))
                     .with_property(picture::HEIGHT, i64::from(height))
-                    .with_property(picture::DPI, 72.0)
-                    .with_meta(sue_io::meta::SOURCE, path.display().to_string())
                     .with_meta(sue_io::meta::BYTES, bytes.len().to_string());
+                if !virtual_image {
+                    image.set_meta(sue_io::meta::SOURCE, path.display().to_string());
+                }
+                sue_io::PhotoInfo {
+                    dpi: Some(metadata.dpi.unwrap_or(72.0)),
+                    ..metadata
+                }
+                .attach(&mut image);
                 let picture_id = image.id();
                 let layer = Entity::new(name.clone(), rgba).with_class(class::LAYER);
                 let layer_id = layer.id();
@@ -749,8 +869,14 @@ impl SuePaint {
                     );
                 if Self::apply(cx, edit) {
                     self.activate(&cx.world.arena, picture_id);
-                    self.saved_at.insert(picture_id, cx.history.cursor());
-                    if super::saving::writes_back(path, bytes, format) {
+                    if virtual_image {
+                        // This new canvas has no backing file. The first
+                        // composite must not establish a clean version.
+                        self.clean.insert(picture_id, u64::MAX);
+                    } else {
+                        self.saved_at.insert(picture_id, cx.history.cursor());
+                    }
+                    if !virtual_image && super::saving::writes_back(path, bytes, format) {
                         self.opened_from(
                             picture_id,
                             super::saving::SaveTarget::Picture {
@@ -762,23 +888,10 @@ impl SuePaint {
                 }
             }
         }
+        if ignored {
+            cx.notify(tr!("photo-profile-ignored", file = file));
+        }
         Ok(())
-    }
-
-    /// Opens a Photoshop document with its layers and folders kept: as a
-    /// new canvas, or into the current one above the current layer.
-    pub(super) fn open_psd(
-        &mut self,
-        cx: &mut AppletContext<'_>,
-        name: &str,
-        file: &str,
-        bytes: &[u8],
-        as_layer: bool,
-    ) -> Result<(), String> {
-        let psd = sue_io::psd::decode_psd(bytes)
-            .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?;
-        self.open_layers(cx, name, file, &psd, 72.0, as_layer)
-            .map(|_| ())
     }
 
     /// Opens a Clip Studio file as a new canvas with its layers, or into
@@ -835,21 +948,22 @@ impl SuePaint {
                     summary = report.summary()
                 ));
             }
+            cx.notify(tr!("open-comic-available", file = file));
         }
         Ok(())
     }
 
     /// Opens layered `psd` as a new canvas at `dpi`, or into the current
     /// one above the current layer. Answers the new canvas.
-    pub(super) fn open_layers(
+    fn open_layers(
         &mut self,
         cx: &mut AppletContext<'_>,
         name: &str,
         file: &str,
-        psd: &sue_io::psd::Psd,
-        dpi: f64,
+        source: photoshop::Source<'_>,
         as_layer: bool,
     ) -> Result<Option<EntityId>, String> {
+        let psd = source.document;
         if let Some(picture) = self.picture().filter(|_| as_layer) {
             let below = self.doc().and_then(|doc| doc.layer);
             let edit = crate::psd_io::import(&cx.world.arena, picture, below, psd)?;
@@ -859,7 +973,8 @@ impl SuePaint {
         let image = Entity::empty(name.to_owned(), class::IMAGE)
             .with_property(picture::WIDTH, i64::from(psd.width))
             .with_property(picture::HEIGHT, i64::from(psd.height))
-            .with_property(picture::DPI, dpi);
+            .with_property(picture::DPI, source.dpi)
+            .with_property("sue.paint.psd_import", source.report());
         let picture = image.id();
         let layers = crate::psd_io::import(&cx.world.arena, picture, None, psd)?;
         let edit = Batch::new(tr!("open-3", file = file))
@@ -914,6 +1029,7 @@ impl SuePaint {
             .ok()
             .and_then(picture::size)
             .unwrap_or([1, 1]);
+        let mut ignored = false;
         let made: Result<(doc::Edit, Option<EntityId>), String> = match purpose {
             "import-vector" => String::from_utf8(bytes)
                 .map_err(|_| tr!("the-file-is-not-text"))
@@ -938,26 +1054,24 @@ impl SuePaint {
                 }
                 Ok((edit, None))
             }),
-            _ => sue_io::decode_picture(&bytes, None)
-                .map(|tile| to_rgba(&tile))
-                .and_then(|tile| {
-                    crate::materials::tiled(&tile, size)
-                        .ok_or_else(|| tr!("the-picture-has-no-pixels"))
-                })
-                .and_then(|raster| {
-                    let (spawn, id) =
-                        doc::add_layer_pixels(arena, picture, below, name.clone(), raster)?;
-                    Ok((
-                        doc::Edit::new(tr!("pattern-from", name = name)).then(spawn),
-                        Some(id),
-                    ))
-                }),
+            _ => photo::pattern(path, &bytes, size).and_then(|(raster, profile_ignored)| {
+                ignored = profile_ignored;
+                let (spawn, id) =
+                    doc::add_layer_pixels(arena, picture, below, name.clone(), raster)?;
+                Ok((
+                    doc::Edit::new(tr!("pattern-from", name = name)).then(spawn),
+                    Some(id),
+                ))
+            }),
         };
         match made {
             Ok((edit, layer)) => {
                 if Self::apply(cx, edit) {
                     if purpose == "import-movie" {
                         self.panels.timeline = true;
+                    }
+                    if ignored {
+                        cx.notify(tr!("photo-profile-ignored", file = file_name(path)));
                     }
                     if let Some(layer) = layer
                         && let Some(doc) = self.doc_mut()
@@ -971,50 +1085,6 @@ impl SuePaint {
                 name = name,
                 error = crate::why(&error)
             )),
-        }
-    }
-
-    /// File, Print: the pages (every page of a story, or the canvas) laid
-    /// on paper as Print Settings says, written as a PDF and opened in the
-    /// system's viewer to print.
-    pub(crate) fn print_now(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(picture) = self.picture() else {
-            return;
-        };
-        let arena = &cx.world.arena;
-        let ids = match self.story_here(arena) {
-            Some((_, pages, _)) if self.print.all_pages => pages,
-            _ => vec![picture],
-        };
-        let options = RenderOptions {
-            paper: true,
-            drafts: false,
-        };
-        let pages: Vec<RasterTile2D> = ids
-            .iter()
-            .filter_map(|page| composite::flatten(arena, *page, options))
-            .collect();
-        let entity = arena.get_by_id(picture).ok();
-        let dpi = entity
-            .and_then(|entity| entity.property(picture::DPI))
-            .and_then(Value::as_f64)
-            .unwrap_or(72.0) as f32;
-        let name = entity.map_or_else(|| tr!("print"), |entity| entity.name().to_owned());
-        let folder = crate::colorsets::folder(cx)
-            .map_or_else(std::env::temp_dir, |folder| folder.join("print"));
-        let path = folder.join(format!("{}.pdf", name.replace(['/', '\\', ':'], "_")));
-        let printed = crate::print::pdf(&self.print, &pages, dpi, &name).and_then(|bytes| {
-            sue_platform::fs::create_dir_all(&folder)
-                .and_then(|()| sue_platform::fs::write(&path, bytes))
-                .map_err(|error| error.to_string())?;
-            sue_platform::open_document(&path).map_err(|error| error.to_string())
-        });
-        match printed {
-            Ok(()) => cx.notify(tr!(
-                "pages-ready-print-your-pdf-viewer",
-                count = pages.len()
-            )),
-            Err(error) => cx.fail(tr!("cannot-print", error = crate::why(&error))),
         }
     }
 
@@ -1107,6 +1177,7 @@ impl SuePaint {
             }
         }
         self.sync_docs(&cx.world.arena);
+        self.files.reverted = Some((picture, cx.world.arena.revision()));
         cx.notify(tr!("reverted-changes-redo-brings-them-back", steps = steps));
     }
 
@@ -1140,7 +1211,6 @@ impl SuePaint {
     }
 }
 
-/// The JPEG quality Settings has for exports.
 /// The pixels of the picture file `bytes` (read from `path`, named
 /// `file`) as straight RGBA, and the format they had in the file.
 ///
@@ -1151,45 +1221,8 @@ pub(super) fn read_pixels(
     file: &str,
     bytes: &[u8],
 ) -> Result<(sue_core::PixelFormat, RasterTile2D), String> {
-    let formats = sue_io::formats(sue_model::registry());
-    let imported = formats.import(bytes, file, &Properties::new());
-    // Some pictures (WebP, GIF, TIFF, ...) come in kept as their file,
-    // and some (TGA, QOI, ...) no format handler reads; Sue Paint
-    // decodes those itself.
-    let read = imported.as_ref().ok().and_then(|bundle| {
-        bundle
-            .entities
-            .iter()
-            .find_map(|entity| entity.component(ComponentKind::RasterTile2D)?.as_raster())
-            .map(|raster| (raster.format(), to_rgba(raster)))
-    });
-    // Float pixels come in as an 8-bit copy: Save must not write that
-    // over the file.
-    let format = read
-        .as_ref()
-        .map_or(sue_core::PixelFormat::Rgba8, |(format, _)| *format);
-    let read = read.map(|(_, rgba)| rgba);
-    let rgba: RasterTile2D = match read {
-        Some(rgba) => rgba,
-        None => sue_io::decode_png(bytes)
-            .map(|decoded| decoded.tile)
-            .or_else(|_| sue_io::decode_jpeg(bytes).map(|decoded| decoded.tile))
-            // The extension names the format where the bytes cannot
-            // (TGA has no signature).
-            .or_else(|_| {
-                let hint = path
-                    .extension()
-                    .and_then(|extension| extension.to_str())
-                    .and_then(sue_io::PictureFormat::from_extension);
-                sue_io::decode_picture(bytes, hint)
-            })
-            .map(|raster| to_rgba(&raster))
-            .map_err(|_| match &imported {
-                Ok(_) => tr!("has-no-pixels-sue-paint-can", file = file),
-                Err(error) => tr!("cannot-open", file = file, error = crate::why(error)),
-            })?,
-    };
-    Ok((format, rgba))
+    let photo = photo::read(path, file, bytes)?;
+    Ok((photo.format, photo.rgba))
 }
 
 /// A save that failed: `text` (what happened, in plain words), then that

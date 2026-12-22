@@ -110,6 +110,50 @@ impl SuePaint {
         }
     }
 
+    /// Match the 3D layer once, keeping the Operation tool active. The
+    /// resulting ruler is editable and independent of later camera moves.
+    pub(crate) fn ruler_from_camera(&mut self, cx: &mut AppletContext<'_>) {
+        let arena = &cx.world.arena;
+        let (Some(picture), Some((layer, model))) = (self.picture(), self.object_3d(arena)) else {
+            return;
+        };
+        let (Ok(entity), Ok(model), Some(raster)) = (
+            arena.get_by_id(layer),
+            arena.get_by_id(model),
+            crate::doc::raster(arena, layer),
+        ) else {
+            return;
+        };
+        let view = crate::three::View3D::of(entity);
+        let Some(mut perspective) = view.perspective_ruler(
+            [raster.width(), raster.height()],
+            &crate::three::Placement::of(model),
+        ) else {
+            cx.fail(tr!("camera-ruler-invalid"));
+            return;
+        };
+        let [x, y] = picture::LayerStyle::of(entity).offset;
+        for point in &mut perspective.points {
+            point[0] += x as f32;
+            point[1] += y as f32;
+        }
+        let count = perspective.points.len();
+        let edit = crate::rulers::edit_shown(
+            arena,
+            picture,
+            crate::rulers::PERSPECTIVE,
+            Some(perspective.to_text()),
+            &tr!("camera-ruler"),
+        );
+        if Self::apply(cx, edit)
+            && let Some(doc) = self.doc_mut()
+        {
+            doc.show_rulers = true;
+            doc.ruler_on = true;
+            cx.notify(tr!("camera-ruler-created", count = count));
+        }
+    }
+
     /// Lays a perspective ruler of `count` vanishing points on the
     /// picture, as Create Perspective Ruler does.
     pub(crate) fn make_perspective(&mut self, cx: &mut AppletContext<'_>, count: u32) {

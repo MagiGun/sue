@@ -220,6 +220,44 @@ pub struct TabsOutput {
     pub places: Vec<Rect>,
 }
 
+/// Start with a square target for every palette. Give the active tab its
+/// name first, then the others in reading order. Spare space goes to
+/// wider icon targets. A narrow header never cuts a label in half.
+fn fit_palettes(widths: &[Widths], chosen: Option<usize>, room: f32, side: f32) -> Vec<Fitted> {
+    let mut fitted: Vec<_> = widths
+        .iter()
+        .map(|width| Fitted {
+            width: width.icon.unwrap_or(width.full).min(side),
+            named: false,
+        })
+        .collect();
+    let mut left = room - fitted.iter().map(|tab| tab.width).sum::<f32>();
+    for index in chosen
+        .into_iter()
+        .filter(|i| *i < widths.len())
+        .chain((0..widths.len()).filter(|i| Some(*i) != chosen))
+    {
+        let cost = widths[index].full - fitted[index].width;
+        if cost <= left {
+            fitted[index] = Fitted {
+                width: widths[index].full,
+                named: true,
+            };
+            left -= cost;
+        }
+    }
+    let icons = fitted.iter().filter(|tab| !tab.named).count();
+    if icons > 0 && left > 0.0 {
+        let padding = (left / icons as f32).floor();
+        for (fitted, width) in fitted.iter_mut().zip(widths) {
+            if !fitted.named {
+                fitted.width = (fitted.width + padding).min((side + 14.0).min(width.full));
+            }
+        }
+    }
+    fitted
+}
+
 /// What a tab being dragged remembers.
 #[derive(Clone, Copy, Debug)]
 struct Grab {
@@ -238,6 +276,7 @@ pub struct TabStrip<'a> {
     chosen: Option<usize>,
     reorder: bool,
     tear: bool,
+    palette: bool,
     label: &'a str,
 }
 
@@ -256,8 +295,15 @@ impl<'a> TabStrip<'a> {
             chosen: (chosen < tabs.len()).then_some(chosen),
             reorder: false,
             tear: false,
+            palette: false,
             label: "",
         }
+    }
+
+    /// Dock headers get compact square targets when names do not fit.
+    pub(crate) const fn palette(mut self) -> Self {
+        self.palette = true;
+        self
     }
 
     /// Whether a tab can be dragged to another place in the strip.
@@ -341,7 +387,11 @@ impl<'a> TabStrip<'a> {
             places: Vec::new(),
         };
         let widths = self.widths(ui, theme, density);
-        let fitted = fit(&widths, self.chosen, strip.width());
+        let fitted = if self.palette && widths.iter().all(|width| width.icon.is_some()) {
+            fit_palettes(&widths, self.chosen, strip.width(), height)
+        } else {
+            fit(&widths, self.chosen, strip.width())
+        };
         let gap = 0.0;
         let enabled = ui.is_enabled();
         let painter = ui.painter().with_clip_rect(strip.intersect(ui.clip_rect()));
@@ -505,6 +555,8 @@ impl<'a> TabStrip<'a> {
         }
         let hot = if selected || under_pointer(response) {
             1.0
+        } else if !named {
+            0.32
         } else {
             0.0
         };
@@ -611,7 +663,13 @@ fn paint_content(
     pad: f32,
     close: bool,
 ) {
-    let side = density.icon();
+    let side = if named {
+        density.icon()
+    } else {
+        (density.icon() + 4.0)
+            .min(rect.height() - 4.0)
+            .min(rect.width())
+    };
     let gap = theme.space(Space::P8);
     let middle = rect.center().y;
     let mut left = rect.left() + pad;
@@ -1201,6 +1259,28 @@ mod tests {
             let (_, again) = run.frame(Vec::new(), |ui, theme| draw(ui, theme, x));
             assert!(!again, "the line moved with the strip at {x}");
         }
+    }
+
+    #[test]
+    fn a_palette_with_five_neighbours_still_has_a_readable_title() {
+        let widths = vec![
+            Widths {
+                full: 116.0,
+                icon: Some(32.0),
+                least: 32.0
+            };
+            6
+        ];
+        let result = fit_palettes(&widths, Some(3), 258.0, 26.0);
+        assert!(result[3].named);
+        assert_eq!(result[3].width, 116.0);
+        assert!(result.iter().all(|tab| tab.width >= 26.0));
+        assert!(result.iter().map(|tab| tab.width).sum::<f32>() <= 258.0);
+        assert!(
+            fit_palettes(&widths, Some(2), 720.0, 26.0)
+                .iter()
+                .all(|tab| tab.named)
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use crate::time::SystemTime;
 
+pub mod image_drop;
+
 /// One entry of a directory listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirEntryInfo {
@@ -118,6 +120,79 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, |out| out.write_all(bytes))
 }
 
+/// Writes a **new** file, never replacing one that another writer may
+/// have created since the name was chosen. Makes parent folders as needed.
+/// On disk the new name is visible while the bytes are being written.
+/// If a write fails, the incomplete copy is removed when possible.
+///
+/// # Errors
+/// [`io::ErrorKind::AlreadyExists`] when the name is taken, or any I/O error.
+pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The page's own file store runs synchronously on one thread.
+        if exists(path) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        write(path, bytes)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        write_new_with(path, |out| out.write_all(bytes))
+    }
+}
+
+/// Streams the contents of a new file. A competing writer that already
+/// owns the destination always keeps it. Failed writes remove the partial
+/// file when possible. The web file store needs one complete buffer.
+///
+/// # Errors
+/// Returns the error from `fill`, any I/O error, or
+/// [`io::ErrorKind::AlreadyExists`] for an existing path.
+pub fn write_new_with(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    // A recovery point copied to a new Android project needs the same
+    // provider confirmation as Save, while retaining exclusive creation.
+    #[cfg(target_os = "android")]
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("sue"))
+        && provider_project(path)
+    {
+        return crate::picks::project::save_new(crate::picks::native_state(), path, fill);
+    }
+    write_new_then(path, fill, |_| Ok(()))
+}
+
+pub(crate) fn write_new_then(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    deliver: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if cfg!(target_arch = "wasm32") {
+        if exists(path) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let mut bytes = Vec::new();
+        fill(&mut bytes)?;
+        return write_new(path, &bytes);
+    }
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        fs::create_dir_all(dir)?;
+    }
+    // Only a successful exclusive create can ever reach the cleanup.
+    let mut file = fs::File::create_new(path)?;
+    let result = fill(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| deliver(path));
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
 /// Writes a file to `path` atomically, as [`write_atomic`] does, its bytes
 /// streamed by `fill` into the temporary file, so a large file needs no
 /// second copy in memory. When `fill` fails, the old file stays as it was
@@ -130,11 +205,89 @@ pub fn write_atomic_with(
     path: &Path,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_atomic_then(path, fill, |_| Ok(()))
+}
+
+/// Saves a project on its worker. A picked Android document must accept
+/// the entire stream before the local copy or the save cursor advances.
+///
+/// # Errors
+/// Any error from the writer, local file system or document provider.
+pub fn write_project_with(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        crate::picks::project::save(crate::picks::native_state(), path, fill)
+    }
+    #[cfg(not(target_os = "android"))]
+    write_atomic_with(path, fill)
+}
+
+/// Whether this project path may have a separate document provider.
+#[must_use]
+pub fn provider_project(path: &Path) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        crate::picks::native().stages(path)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Refreshes a project opened from Recents after a restart. A deferred
+/// answer comes back just like a file pick. Local files need no refresh.
+pub fn refresh_project(path: &Path) -> Option<crate::Picking> {
+    #[cfg(target_os = "android")]
+    {
+        crate::picks::native().refresh_project(path)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Run a fallible delivery on the complete, flushed file before committing
+/// it locally. Never expose an unconfirmed project as a recent save.
+pub(crate) fn write_atomic_then(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    deliver: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    stage_seekable(path, |out| fill(out), deliver)
+}
+
+/// A temporary output that can be revisited to fill container headers.
+pub trait SeekWriter: Write + io::Seek {}
+
+impl<W: Write + io::Seek> SeekWriter for W {}
+
+/// Stream a seekable file, replacing the destination after all writes succeed.
+///
+/// # Errors
+/// Fails on a callback, flush or replacement error.
+pub fn write_atomic_seekable(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn SeekWriter) -> io::Result<()>,
+) -> io::Result<()> {
+    stage_seekable(path, fill, |_| Ok(()))
+}
+
+fn stage_seekable(
+    path: &Path,
+    fill: impl FnOnce(&mut dyn SeekWriter) -> io::Result<()>,
+    deliver: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     if cfg!(target_arch = "wasm32") {
-        // The page's files are written whole or not at all.
-        let mut bytes = Vec::new();
+        let mut bytes = io::Cursor::new(Vec::new());
         fill(&mut bytes)?;
-        return write(path, bytes);
+        return write(path, bytes.into_inner());
     }
     let file_name = path
         .file_name()
@@ -145,17 +298,29 @@ pub fn write_atomic_with(
     {
         fs::create_dir_all(parent)?;
     }
-    let temporary = path.with_file_name(format!(
-        ".{}.{}.tmp",
-        file_name.to_string_lossy(),
-        std::process::id()
-    ));
+    // Concurrent exports in the same process need separate staging
+    // files. Never truncate or clean up a name owned by another writer.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let (temporary, file) = loop {
+        let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temporary = path.with_file_name(format!(
+            ".{}.{}.{next}.tmp",
+            file_name.to_string_lossy(),
+            std::process::id()
+        ));
+        match fs::File::create_new(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
     let result = (|| {
-        let file = fs::File::create(&temporary)?;
         let mut out = io::BufWriter::new(file);
         fill(&mut out)?;
         let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
         file.sync_all()?;
+        drop(file);
+        deliver(&temporary)?;
         fs::rename(&temporary, path)
     })();
     if result.is_err() {
@@ -197,6 +362,39 @@ impl io::Seek for FileReader {
             Reader::Memory(bytes) => bytes.seek(to),
         }
     }
+}
+
+/// Resolve a file explicitly named by a local project. Only plain
+/// sibling files are eligible. A shortcut or link cannot point the
+/// reader at a different project directory.
+///
+/// # Errors
+/// Returns an error for a missing file or directory, a path component,
+/// an alternate stream, a symlink or a file outside the given folder.
+pub fn local_sibling(project: &Path, name: &str) -> io::Result<std::path::PathBuf> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name))
+        || name.contains(['/', '\\', ':', '\0'])
+    {
+        return Err(invalid());
+    }
+    let dir = project
+        .parent()
+        .filter(|v| !v.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file = dir.join(name);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if !fs::symlink_metadata(&file)?.file_type().is_file()
+            || file.canonicalize()?.parent() != Some(dir.canonicalize()?.as_path())
+        {
+            return Err(invalid());
+        }
+    }
+    if !metadata(&file)?.is_file() {
+        return Err(invalid());
+    }
+    Ok(file)
 }
 
 /// Opens the file at `path` for reading.
@@ -512,6 +710,55 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_new_copy_never_replaces_a_file_and_cleans_up_a_failed_write() {
+        let unique = crate::time::system_now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let dir = std::env::temp_dir().join(format!("sue-fs-copy-{}-{unique}", std::process::id()));
+        let path = dir.join("copy.clip");
+        write_new(&path, b"original").unwrap();
+        let error = write_new(&path, b"other").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(read(&path).unwrap(), b"original");
+        let failed = dir.join("failed.clip");
+        let result = write_new_with(&failed, |out| {
+            out.write_all(b"partial")?;
+            Err(io::Error::other("out of space"))
+        });
+        assert!(result.is_err());
+        assert!(!exists(&failed));
+        remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn simultaneous_streams_to_one_target_cannot_mix_or_delete_each_other() {
+        let dir = std::env::temp_dir().join(format!("sue-overlap-{}", std::process::id()));
+        let file = dir.join("book.pdf");
+        // Keep the outer stream open while the second one completes.
+        // Either final writer may win, but only with its own whole file.
+        let failure = write_atomic_with(&file, |out| {
+            out.write_all(b"unfinished")?;
+            write_atomic(&file, b"inner")?;
+            out.write_all(b" abandoned")?;
+            Err(io::Error::other("cancelled"))
+        });
+        assert!(failure.is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"inner");
+        write_atomic_with(&file, |out| {
+            out.write_all(b"one ")?;
+            write_atomic(&file, b"another")?;
+            out.write_all(b"complete document")
+        })
+        .unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"one complete document");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
     fn writes_replace_files_atomically() {
         let unique = crate::time::system_now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -542,6 +789,22 @@ mod tests {
         assert!(failed.is_err());
         assert_eq!(fs::read(&file).unwrap(), b"old");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file");
+        let failed = write_atomic_seekable(&file, |out| {
+            out.write_all(b"0000payload")?;
+            out.rewind()?;
+            out.write_all(b"0007")?;
+            Err(io::Error::other("encoder stopped while indexing"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        write_atomic_seekable(&file, |out| {
+            out.write_all(b"0000payload")?;
+            out.rewind()?;
+            out.write_all(b"0007")
+        })
+        .unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"0007payload");
         let journal = dir.join("work.journal");
         append(&journal, b"ab").unwrap();
         append(&journal, b"cd").unwrap();

@@ -1,8 +1,10 @@
 //! The story's dialogs: 3D Preview for Binding, Change Page Settings,
-//! Change Story Information, the Story Editor and Export Webtoon.
+//! Change Story Information and the Story Editor.
 
-use egui::{RichText, Ui};
-use sue_core::EntityId;
+mod editor;
+
+pub(crate) use editor::StoryEditor;
+use egui::Ui;
 use sue_wm::{AppletContext, Theme};
 
 use super::{Outcome, ok_cancel};
@@ -202,62 +204,6 @@ pub(super) fn story_info_ui(ui: &mut Ui, info: &mut StoryInfo, theme: &Theme) ->
     outcome
 }
 
-/// The Story Editor: every text layer's words, page by page.
-pub(super) fn story_editor_ui(
-    ui: &mut Ui,
-    texts: &mut [(usize, EntityId, EntityId, String)],
-    size: egui::Vec2,
-    theme: &Theme,
-) -> Outcome {
-    let mut outcome = Outcome::Open;
-    // Room under the pages for OK and Cancel.
-    let footer = theme.space(sue_wm::ui::Space::P8) * 10.0;
-    egui::ScrollArea::vertical()
-        .max_height(size.y - footer)
-        .show(ui, |ui| {
-            let mut last_page = 0;
-            for (number, _, _, words) in texts.iter_mut() {
-                if *number != last_page {
-                    last_page = *number;
-                    ui.add_space(theme.space(sue_wm::ui::Space::P4));
-                    ui.label(
-                        RichText::new(tr!("page", number = number))
-                            .color(theme.text)
-                            .strong(),
-                    );
-                }
-                ui.add(
-                    egui::TextEdit::multiline(words)
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
-            }
-        });
-    ok_cancel(ui, &mut outcome);
-    outcome
-}
-
-/// Export Webtoon: where it is cut and how wide the pieces are.
-pub(super) fn webtoon_ui(ui: &mut Ui, height: &mut u32, width: &mut u32, theme: &Theme) -> Outcome {
-    let mut outcome = Outcome::Open;
-    let px = tr!("px");
-    sue_wm::ui::form_grid(ui, "sue-paint-webtoon", theme, |form| {
-        form.row(&tr!("split-every"), |ui| {
-            let mut split = f64::from(*height);
-            whole_field(ui, "split", &mut split, (200.0, 20_000.0), &px, theme);
-            *height = split as u32;
-        });
-        form.row(&tr!("output-width"), |ui| {
-            let mut wide = f64::from(*width);
-            whole_field(ui, "webtoon-width", &mut wide, (100.0, 4000.0), &px, theme);
-            *width = wide as u32;
-        });
-    });
-    note(ui, &tr!("tall-canvas-cut-into-numbered-pictures"), theme);
-    ok_cancel(ui, &mut outcome);
-    outcome
-}
-
 impl SuePaint {
     /// Changes every page of the story.
     pub(super) fn page_settings_ok(&mut self, cx: &mut AppletContext<'_>, settings: &PageSettings) {
@@ -325,39 +271,5 @@ impl SuePaint {
             edit = edit.then(sue_core::txn::Rename::new(info.story, info.title.trim()));
         }
         Self::apply(cx, edit);
-    }
-
-    /// Puts the words that changed back on their layers, as one undo step.
-    pub(super) fn story_editor_ok(
-        cx: &mut AppletContext<'_>,
-        texts: Vec<(usize, EntityId, EntityId, String)>,
-    ) {
-        let mut edit = crate::doc::Edit::new(tr!("story-editor"));
-        let mut changed = false;
-        for (_, page, layer, words) in texts {
-            let arena = &cx.world.arena;
-            let same = arena
-                .get_by_id(layer)
-                .ok()
-                .and_then(crate::lettering::Lettering::of)
-                .is_some_and(|lettering| lettering.content == words);
-            if same {
-                continue;
-            }
-            let Some([width, height]) = arena
-                .get_by_id(page)
-                .ok()
-                .and_then(sue_model::picture::size)
-            else {
-                continue;
-            };
-            if let Some(step) = crate::lettering::retext(arena, layer, &words, width, height) {
-                edit = edit.then(step);
-                changed = true;
-            }
-        }
-        if changed {
-            Self::apply(cx, edit);
-        }
     }
 }

@@ -891,3 +891,45 @@ fn every_brush_sheet() {
     std::fs::write(folder.join("rows.txt"), names.join("\n")).unwrap();
     println!("brush sheet: {}", folder.display());
 }
+
+#[test]
+fn a_deliberate_stop_cancels_run_out_and_keeps_the_vector_replay_exact() {
+    let mut driver = PaintDriver::new("paint-flick-stop");
+    driver.command("view.actual");
+    driver.command("subtool.pen.G-pen");
+    driver.command("layer.new.vector");
+    driver.settle(4);
+    let mut time = 50.0;
+    let mut tips = Vec::new();
+    for rest in [0, 2, 0] {
+        let start = paint_middle(&driver.runtime) - vec2(120.0, 0.0);
+        let legs = [(vec2(28.0, 0.0), 0.82); 8];
+        draw(&mut driver, start, &legs, Route::Pen, rest, &mut time);
+        let (layer, width, bytes) = top_layer(&driver);
+        let profile = profile(&amounts(&bytes, false), width);
+        tips.push(profile.last().expect("ink").0);
+        let arena = &driver.runtime.engine.world.arena;
+        let lines = sue_paint::vector::lines(&sue_paint::vector::geometry(arena, layer));
+        assert_eq!(lines.len(), 1);
+        let engine = lines[0].engine.as_ref().unwrap();
+        let brush = engine.brush.as_ref().unwrap();
+        assert_eq!(brush.hash(), engine.brush_hash);
+        assert_eq!(engine.pen.len(), 34, "down, 32 device moves, up");
+        let again =
+            sue_paint::vector::render(&lines, width as u32, (bytes.len() / 4 / width) as u32)
+                .unwrap();
+        assert!(
+            again.bytes().unwrap() == bytes.as_slice(),
+            "replay changed pixels"
+        );
+        driver.command("edit.undo");
+        driver.settle(3);
+        time += 0.5;
+    }
+    eprintln!("G-pen rightmost half-coverage column, fast / 34 ms stop / fast: {tips:?}");
+    assert!(
+        tips[0] > tips[1] + 12,
+        "a deliberate stop must not flick: {tips:?}"
+    );
+    assert_eq!(tips[0], tips[2], "the tool's Flick preference stays on");
+}

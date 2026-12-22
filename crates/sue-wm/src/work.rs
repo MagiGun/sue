@@ -21,6 +21,9 @@ use sue_platform::time::UNIX_EPOCH;
 
 use crate::AppletId;
 
+mod recovery;
+pub use recovery::{RecoveryPoint, RecoveryPoints};
+
 /// The first line of `recent.txt`.
 const RECENT_HEADER: &str = "# Sue recent files, format 1";
 /// The first line of an autosave's note.
@@ -476,6 +479,13 @@ pub enum LabelEdit {
         /// On or off.
         on: bool,
     },
+    /// Set the labels on one file together, including any new names.
+    ForFile {
+        /// The project whose catalog entry is being organized.
+        path: PathBuf,
+        /// The complete set to show.
+        names: Vec<String>,
+    },
     /// Marks a file as a favorite (`on`) or not.
     Favorite {
         /// The file.
@@ -559,6 +569,19 @@ impl WorkList {
         self.labels.favorites.iter().any(|marked| marked == path)
     }
 
+    /// A favorite may still be in the library after the recent list rolls over.
+    pub(crate) fn favorite_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.labels.favorites.iter()
+    }
+
+    /// Names on this project, in assignment order.
+    pub(crate) fn labels_for<'a>(&'a self, path: &'a Path) -> impl Iterator<Item = &'a str> {
+        self.labels
+            .marks
+            .iter()
+            .filter_map(move |(label, marked)| (marked == path).then_some(label.as_str()))
+    }
+
     /// Changes the labels and writes them.
     ///
     /// # Errors
@@ -599,6 +622,19 @@ impl WorkList {
                     .retain(|(name, marked)| !(name == label && marked == path));
                 if *on && labels.names.contains(label) {
                     labels.marks.push((label.clone(), path.clone()));
+                }
+            }
+            LabelEdit::ForFile { path, names } => {
+                let mut seen = std::collections::HashSet::new();
+                labels.marks.retain(|(_, marked)| marked != path);
+                for name in names {
+                    let name = label_name(name);
+                    if !name.is_empty() && seen.insert(name.clone()) {
+                        if !labels.names.contains(&name) {
+                            labels.names.push(name.clone());
+                        }
+                        labels.marks.push((name, path.clone()));
+                    }
                 }
             }
             LabelEdit::Favorite { path, on } => {
@@ -680,6 +716,9 @@ impl WorkList {
                 autosave
                     .project
                     .as_ref()
+                    // A cached provider document may have been refreshed
+                    // from elsewhere. Only a confirmed save releases it.
+                    .filter(|project| !sue_platform::fs::provider_project(project))
                     .and_then(|project| sue_platform::fs::metadata(project).ok())
                     .and_then(|metadata| metadata.modified())
                     .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
@@ -1054,6 +1093,107 @@ mod tests {
         ));
         sue_platform::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn recovery_points_rotate_per_project_and_reopen_without_the_original() {
+        let root = temp("recovery-points-rotation");
+        let store = WorkList::open(root.clone()).recovery_points().unwrap();
+        let mut file = SueFile::new();
+        file.set_arena(&sue_core::Arena::default());
+        let first = sue_core::EntityId::new();
+        let second = sue_core::EntityId::new();
+        let other = store
+            .create("Other", None, (second, "Untitled"), &file)
+            .unwrap();
+        let path = root.join("a").join("scene.sue");
+        let sibling = root.join("b").join("scene.sue");
+        let saved = store
+            .create("Sibling", Some(&sibling), (first, ""), &file)
+            .unwrap();
+        for project in [None, Some(path.as_path())] {
+            for index in 0..RecoveryPoints::KEEP + 2 {
+                let point = store
+                    .create(
+                        &format!("Pass {index}"),
+                        project,
+                        (first, "Untitled"),
+                        &file,
+                    )
+                    .unwrap();
+                store.rotate(&point).unwrap();
+            }
+        }
+        let reopened = WorkList::open(root.clone()).recovery_points().unwrap();
+        let (points, broken) = reopened.list().unwrap();
+        assert_eq!(broken, 0);
+        assert_eq!(points.len(), RecoveryPoints::KEEP * 2 + 2);
+        assert!(points.contains(&other));
+        assert!(points.contains(&saved));
+        assert!(
+            points
+                .iter()
+                .all(|p| !matches!(p.name(), "Pass 0" | "Pass 1"))
+        );
+        let recovered = root.join("copy.sue");
+        reopened.copy_to(other.id, &recovered).unwrap();
+        assert_eq!(sue_platform::fs::read(&recovered).unwrap(), file.to_bytes());
+        assert!(!path.exists() && !sibling.exists());
+        let _ = sue_platform::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recovery_points_skip_cut_or_foreign_notes_and_refuse_corrupt_documents() {
+        use sue_platform::fs;
+        let root = temp("recovery-points-damage");
+        let store = WorkList::open(root.clone()).recovery_points().unwrap();
+        let mut file = SueFile::new();
+        file.set_arena(&sue_core::Arena::default());
+        let anchor = (sue_core::EntityId::new(), "Study");
+        for name in [" ", "bad\nlabel", &"界".repeat(101)] {
+            assert!(store.create(name, None, anchor, &file).is_err());
+        }
+        let good = store
+            .create("  First / 第二  ", None, anchor, &file)
+            .unwrap();
+        assert_eq!(good.name(), "First / 第二");
+        let dir = root.join("points");
+        let path = |id| dir.join(format!("{id}.suepoint"));
+        let point_file = path(good.id);
+        let mut bytes = fs::read(&point_file).unwrap();
+        let forged = path(sue_core::EntityId::new());
+        fs::write(&forged, &bytes).unwrap();
+        let foreign = dir.join("family.sue");
+        fs::write(&foreign, b"family project").unwrap();
+        let cut = path(sue_core::EntityId::new());
+        fs::write(&cut, &bytes[..bytes.len() - 5]).unwrap();
+        let (list, broken) = store.list().unwrap();
+        assert_eq!(list.as_slice(), std::slice::from_ref(&good));
+        assert_eq!(broken, 2);
+        assert!(store.copy_to(good.id, &foreign).is_err());
+        assert_eq!(fs::read(&foreign).unwrap(), b"family project");
+        // The note still reads, but a project chunk no longer checks out.
+        let n = file.to_bytes().len();
+        bytes[n - 21] ^= 1;
+        fs::write(&point_file, &bytes).unwrap();
+        let destination = root.join("unsafe.sue");
+        assert!(store.copy_to(good.id, &destination).is_err());
+        assert!(!destination.exists());
+        // A torn note cannot become visible or be used to authorize pruning.
+        bytes[n] ^= 1;
+        fs::write(&point_file, &bytes).unwrap();
+        assert_eq!(store.list().unwrap(), (Vec::new(), 3));
+        assert!(store.rotate(&good).is_err());
+        for index in 0..=RecoveryPoints::KEEP {
+            let new = store
+                .create(&index.to_string(), None, anchor, &file)
+                .unwrap();
+            store.rotate(&new).unwrap();
+        }
+        assert_eq!(fs::read(&point_file).unwrap(), bytes);
+        assert!(forged.exists() && cut.exists());
+        assert_eq!(fs::read(&foreign).unwrap(), b"family project");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

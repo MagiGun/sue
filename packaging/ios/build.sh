@@ -18,6 +18,7 @@ cd "$root"
 version="${SUE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')}"
 version="${version#v}"
 export SUE_VERSION="$version"
+build="$(bash packaging/package-version.sh "$version")"
 out="$root/dist"
 work="$root/target/ios-package"
 rm -rf "$work"
@@ -28,7 +29,7 @@ bundle() {
   cargo build --release -p sue --bin sue --target "$target"
   mkdir -p "$app"
   cp "target/$target/release/sue" "$app/sue"
-  sed "s/@VERSION@/$version/g" packaging/ios/Info.plist > "$app/Info.plist"
+  sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${build%%[-+]*}/g" packaging/ios/Info.plist > "$app/Info.plist"
   cp LICENSE NOTICE "$app/"
   sips -z 120 120 assets/icons/sue_icon.png --out "$app/AppIcon60x60@2x.png" >/dev/null
   sips -z 152 152 assets/icons/sue_icon.png --out "$app/AppIcon76x76@2x~ipad.png" >/dev/null

@@ -147,6 +147,18 @@ struct Parts<R> {
     body_shown: f32,
 }
 
+/// Geometry chosen before laying out the body. A wide child must not
+/// move the footer, and a second row of answers needs room of its own.
+#[derive(Clone, Copy)]
+struct Embedded {
+    width: f32,
+    outside: f32,
+    margin: f32,
+    footer_gap: f32,
+    split: bool,
+    chrome: f32,
+}
+
 impl<'a> Dialog<'a> {
     /// A dialog named by `salt` (which has to differ from every other
     /// dialog's on screen) with `title`. It has a close button and no
@@ -337,23 +349,54 @@ impl<'a> Dialog<'a> {
         self.id.with("sue-dialog-close")
     }
 
-    /// The height of everything around the body: the header (when it
-    /// has one, its title bar and the margin under it, else the top
-    /// margin), the gap above the footer, the footer and the bottom
-    /// margin, as [`parts`](Self::parts) lays them out.
-    fn chrome(&self, density: Density, header: bool) -> f32 {
+    /// Height outside the body, excluding the host's title and border.
+    fn chrome(&self, density: Density, margin: f32, gap: f32, split: bool) -> f32 {
+        let mut height = margin * 2.0;
+        if self.has_footer() {
+            height += gap + density.control_height();
+            if split {
+                height += self.theme.space(Space::P8) + density.control_height();
+            }
+        }
+        height
+    }
+
+    fn embedded(&self, ctx: &Context, wanted: f32) -> Embedded {
+        let screen = ctx.content_rect();
         let theme = self.theme;
-        let top = if header {
-            title_bar_height(density, theme) + theme.dialog_margin()
+        let density = touch_or(ctx, Density::Regular);
+        let touch = density == Density::Touch;
+        let compact = touch && screen.width().min(screen.height()) < 480.0;
+        let gap = theme.space(Space::P8);
+        let outside = if compact {
+            gap
         } else {
-            theme.dialog_margin()
+            theme.space(Space::P16)
         };
-        let footer = if self.has_footer() {
-            theme.space(Space::P16) + density.control_height()
+        let margin = if compact { gap } else { theme.dialog_margin() }.round();
+        let width = wanted.min(screen.width() - outside * 2.0).max(outside);
+        let stroke = theme.hairline().width * 2.0;
+        let room = width - stroke - margin * 2.0;
+        let split = touch && self.has_footer() && {
+            let labels = self.footer_labels(ctx);
+            labels.len() > 1 && Self::footer_width(&labels, gap) > room
+        };
+        let footer_gap = if compact {
+            gap
         } else {
-            0.0
+            theme.space(Space::P16)
         };
-        top + footer + theme.dialog_margin()
+        let chrome = title_bar_height(density, theme)
+            + stroke
+            + self.chrome(density, margin, footer_gap, split);
+        Embedded {
+            width,
+            outside,
+            margin,
+            footer_gap,
+            split,
+            chrome,
+        }
     }
 
     /// How tall the dialog drawn inside the window is around its body:
@@ -361,7 +404,7 @@ impl<'a> Dialog<'a> {
     /// of a sheet less this fills that sheet exactly.
     #[must_use]
     pub fn chrome_height(&self, ctx: &Context) -> f32 {
-        self.chrome(touch_or(ctx, Density::Regular), true) + self.theme.hairline().width * 2.0
+        self.embedded(ctx, self.width).chrome
     }
 
     /// The dialog inside the window: a scrim and a panel in its middle.
@@ -397,18 +440,38 @@ impl<'a> Dialog<'a> {
         }
         let placed: Option<Rect> = ctx.data(|data| data.get_temp(kept));
         let moved: Option<Pos2> = ctx.data(|data| data.get_temp(moved_key));
-        let margin = theme.space(Space::P16);
-        let density = touch_or(ctx, Density::Regular);
-        let chrome = self.chrome(density, true);
+        let sized: Option<egui::Vec2> = ctx.data(|data| data.get_temp(sized_key));
+        let embedded = self.embedded(ctx, sized.map_or(self.width, |size| size.x));
+        let Embedded {
+            width,
+            outside: margin,
+            chrome,
+            ..
+        } = embedded;
         let room = (screen.height() - margin * 2.0 - chrome).max(0.0);
         let largest = vec2((screen.width() - margin * 2.0).max(margin), room);
-        let sized: Option<egui::Vec2> = ctx
-            .data(|data| data.get_temp::<egui::Vec2>(sized_key))
-            .map(|size| size.min(largest));
+        let sized = sized.map(|size| size.min(largest));
         let area = Area::new(self.id)
             .kind(UiKind::Modal)
             .order(Layer::Dialog.order());
         let area = match (moved, placed) {
+            // A remembered desktop position or a rotation must leave
+            // the answers and the title bar in reach on touch screens.
+            _ if crate::widgets::is_touch(ctx) && (moved.is_some() || settled) => {
+                let height = sized
+                    .map(|size| size.y)
+                    .or(self.height)
+                    .map(|height| height.min(room) + chrome)
+                    .or_else(|| placed.map(|rect| rect.height().min(room + chrome)));
+                if let (Some(at), Some(height)) = (moved.or_else(|| placed.map(|r| r.min)), height)
+                {
+                    let safe = screen.shrink(margin);
+                    let end = safe.max - vec2(width, height);
+                    area.fixed_pos(at.min(end).max(safe.min))
+                } else {
+                    area.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                }
+            }
             (Some(at), _) => {
                 let size = placed.map_or(vec2(self.width, chrome), |rect| rect.size());
                 area.fixed_pos(keep_in(at, size, screen, chrome.min(size.y)))
@@ -437,10 +500,6 @@ impl<'a> Dialog<'a> {
             true
         };
         let popup_open = egui::Popup::is_any_open(ctx);
-        let width = sized
-            .map_or(self.width, |size| size.x)
-            .min(screen.width() - margin * 2.0)
-            .max(margin);
         let frame = Frame::new()
             .fill(self.fill())
             .stroke(theme.hairline())
@@ -467,11 +526,17 @@ impl<'a> Dialog<'a> {
                             // The outline is part of the width asked for.
                             ui.set_width(width - frame.stroke.width * 2.0);
                             match sized {
-                                Some(size) => self.parts(ui, true, size.y, true, body),
+                                Some(size) => self.parts(ui, Some(embedded), size.y, true, body),
                                 None => {
                                     let height =
                                         self.height.map_or(room, |height| height.min(room));
-                                    self.parts(ui, true, height, self.height.is_some(), body)
+                                    self.parts(
+                                        ui,
+                                        Some(embedded),
+                                        height,
+                                        self.height.is_some(),
+                                        body,
+                                    )
                                 }
                             }
                         })
@@ -548,7 +613,13 @@ impl<'a> Dialog<'a> {
             0.0
         };
         let density = touch_or(ctx, Density::Regular);
-        let chrome = bar + self.chrome(density, false);
+        let chrome = bar
+            + self.chrome(
+                density,
+                theme.dialog_margin(),
+                theme.space(Space::P16),
+                false,
+            );
         // What is known of the window while it is open: where it was put,
         // how tall its body turned out, the size last asked of it and
         // whether someone resized it.
@@ -649,7 +720,7 @@ impl<'a> Dialog<'a> {
             };
             let fixed = placed.user_sized || self.height.is_some();
             let popup_open = egui::Popup::is_any_open(ui.ctx());
-            let mut parts = self.parts(ui, false, height, fixed, body);
+            let mut parts = self.parts(ui, None, height, fixed, body);
             let mut resized = false;
             if own_frame && self.resizable {
                 resized = crate::widgets::resize_edges(ui, rect);
@@ -737,7 +808,7 @@ impl<'a> Dialog<'a> {
     fn parts<R>(
         &self,
         ui: &mut Ui,
-        header: bool,
+        embedded: Option<Embedded>,
         height: f32,
         fixed: bool,
         body: impl FnOnce(&mut Ui) -> R,
@@ -746,12 +817,12 @@ impl<'a> Dialog<'a> {
         let regular = touch_or(ui.ctx(), Density::Regular);
         regular.scope(ui, |ui| {
             let density = Density::of(ui);
-            let margin = theme.dialog_margin();
+            let margin = embedded.map_or(theme.dialog_margin(), |frame| frame.margin);
             let width = ui.available_width();
             let mut answer = None;
             let mut dragged = egui::Vec2::ZERO;
             ui.spacing_mut().item_spacing = vec2(theme.space(Space::P8), 0.0);
-            if header {
+            if embedded.is_some() {
                 // The title bar: DIALOG_TITLE_HEIGHT (36) high, the title
                 // in Title at the body's margin, the close button square
                 // at the right end.
@@ -814,16 +885,26 @@ impl<'a> Dialog<'a> {
             let inner = Frame::new()
                 .inner_margin(Margin::symmetric(margin.round().clamp(0.0, 127.0) as i8, 0))
                 .show(ui, |ui| {
-                    let mut scroll = ScrollArea::vertical()
-                        .id_salt(self.id.with("sue-dialog-body"))
-                        .max_height(height.max(0.0));
-                    scroll = if fixed {
-                        scroll
-                            .auto_shrink([false, false])
-                            .min_scrolled_height(height.max(0.0))
+                    // A vertical-only scroll area grows as wide as its
+                    // widest child. Keep desktop panels inside the touch
+                    // viewport, allowing a pan only if wrapping fails.
+                    // A horizontal bar takes space *inside* this height.
+                    let height = height.max(0.0);
+                    let touch = embedded.is_some() && density == Density::Touch;
+                    let scroll = if touch {
+                        ui.set_max_height(height);
+                        ScrollArea::both()
+                            .min_scrolled_width(0.0)
+                            .min_scrolled_height(0.0)
+                            .scroll_source(egui::scroll_area::ScrollSource::ALL)
+                    } else if fixed {
+                        ScrollArea::vertical().min_scrolled_height(height)
                     } else {
-                        scroll.auto_shrink([false, true])
-                    };
+                        ScrollArea::vertical()
+                    }
+                    .auto_shrink([false, !fixed])
+                    .id_salt(self.id.with("sue-dialog-body"))
+                    .max_height(height);
                     // A body taller than its room says so: its scrollbar
                     // always shows (egui's own floats in on hover only),
                     // and it is shaded where it is cut. People did not
@@ -834,7 +915,11 @@ impl<'a> Dialog<'a> {
                         ui.spacing_mut().scroll = scroll_style;
                         ui.spacing_mut().item_spacing =
                             vec2(theme.space(Space::P8), theme.form_row_gap());
-                        body(ui)
+                        let result = body(ui);
+                        if touch {
+                            self.follow_focus(ui);
+                        }
+                        result
                     });
                     ui.spacing_mut().scroll = scroll_style;
                     body_height = shown.content_size.y;
@@ -854,10 +939,11 @@ impl<'a> Dialog<'a> {
                 .inner;
             let mut buttons = Vec::new();
             if self.has_footer() {
-                ui.add_space(theme.space(Space::P16));
+                ui.add_space(embedded.map_or(theme.space(Space::P16), |frame| frame.footer_gap));
+                let split = embedded.is_some_and(|frame| frame.split);
                 let footer = Frame::new()
                     .inner_margin(Margin::symmetric(margin.round().clamp(0.0, 127.0) as i8, 0))
-                    .show(ui, |ui| self.footer(ui, density))
+                    .show(ui, |ui| self.footer(ui, density, split))
                     .inner;
                 answer = answer.or(footer.0);
                 buttons = footer.1;
@@ -874,31 +960,99 @@ impl<'a> Dialog<'a> {
         })
     }
 
-    /// The footer's buttons, in their one order. Returns the button
-    /// pressed and where each was drawn.
-    fn footer(&self, ui: &mut Ui, density: Density) -> (Option<Answer>, Vec<(Answer, Rect)>) {
+    /// The on-screen keyboard can reduce the viewport *after* a field
+    /// takes focus. Revisit that field when the screen changes, but never
+    /// fight someone deliberately scrolling away from it.
+    fn follow_focus(&self, ui: &Ui) {
+        let screen = ui.ctx().content_rect();
+        let key = self.id.with("sue-dialog-screen");
+        let resized = ui.data_mut(|data| {
+            let previous = data.get_temp::<Rect>(key);
+            if previous != Some(screen) {
+                data.insert_temp(key, screen);
+            }
+            previous.is_some_and(|before| before != screen)
+        });
+        if let Some(id) = ui.memory(|memory| memory.focused())
+            && id != self.close_id()
+            && !Answer::ORDER
+                .iter()
+                .any(|answer| id == self.button_id(*answer))
+            && let Some(field) = ui.ctx().read_response(id)
+            && field.layer_id == ui.layer_id()
+            && (resized || field.gained_focus())
+            && ui.min_rect().intersects(field.rect)
+        {
+            field.scroll_to_me(None);
+        }
+    }
+
+    fn footer_labels(&self, ctx: &Context) -> Vec<(Answer, &str, f32)> {
         let theme = self.theme;
-        let height = density.control_height();
-        let gap = theme.space(Space::P8);
         let font = theme.text_font(TextRole::BodyStrong);
-        let labels: Vec<(Answer, &str, f32)> = Answer::ORDER
+        Answer::ORDER
             .into_iter()
             .filter_map(|answer| {
                 let label = self.label(answer)?;
-                let text = ui
-                    .painter()
-                    .layout_no_wrap(label.to_owned(), font.clone(), theme.text);
+                let text = ctx.fonts_mut(|fonts| {
+                    fonts.layout(label.to_owned(), font.clone(), theme.text, f32::INFINITY)
+                });
                 let width = (text.size().x + super::BUTTON_PADDING * 2.0)
                     .max(super::BUTTON_MIN_WIDTH)
                     .ceil();
                 Some((answer, label, width))
             })
-            .collect();
+            .collect()
+    }
+
+    fn footer_width(labels: &[(Answer, &str, f32)], gap: f32) -> f32 {
+        labels.iter().map(|(_, _, width)| *width).sum::<f32>()
+            + gap * labels.len().saturating_sub(1) as f32
+    }
+
+    /// The footer's buttons, in their one order. Returns the button
+    /// pressed and where each was drawn.
+    fn footer(
+        &self,
+        ui: &mut Ui,
+        density: Density,
+        split: bool,
+    ) -> (Option<Answer>, Vec<(Answer, Rect)>) {
+        let theme = self.theme;
+        let height = density.control_height();
+        let gap = theme.space(Space::P8);
+        let labels = self.footer_labels(ui.ctx());
         let room = ui.available_width();
-        let needed: f32 = labels.iter().map(|(_, _, width)| *width).sum::<f32>()
-            + gap * labels.len().saturating_sub(1) as f32;
+        let needed = Self::footer_width(&labels, gap);
         let mut places = Vec::with_capacity(labels.len());
-        if needed <= room {
+        if split {
+            // Two rows at most on touch. Preserve reading order, with
+            // the last two answers together and Cancel last.
+            let first = (labels.len() / 2).max(1);
+            for row in [&labels[..first], &labels[first..]] {
+                let (_, line) = ui.allocate_space(vec2(room, height));
+                if row.len() == 1 {
+                    places.push(line);
+                } else {
+                    let space = (room - gap).max(0.0);
+                    let hand = height.min(space / 2.0);
+                    let (a, b) = (row[0].2, row[1].2);
+                    let left = if a + b <= space {
+                        (space / 2.0).clamp(a, (space - b).max(a))
+                    } else {
+                        (space * a / (a + b)).clamp(hand, space - hand)
+                    };
+                    places.push(Rect::from_min_size(line.min, vec2(left, height)));
+                    places.push(Rect::from_min_max(
+                        pos2(line.left() + left + gap, line.top()),
+                        line.max,
+                    ));
+                }
+                if places.len() < labels.len() {
+                    ui.add_space(gap);
+                }
+            }
+        } else if needed <= room {
             // One row: the extra action at the leading edge, the others
             // together at the trailing one.
             let (_, row) = ui.allocate_space(vec2(room, height));
@@ -1306,6 +1460,9 @@ pub struct Sheet<'a> {
     title: &'a str,
     theme: &'a Theme,
     max_width: f32,
+    touch_header: bool,
+    palette_height: Option<f32>,
+    adjust: Option<(bool, bool)>,
 }
 
 /// What showing a sheet gave.
@@ -1319,6 +1476,8 @@ pub struct SheetResponse<R> {
     pub rect: Rect,
     /// Where its top can be grabbed to drag it.
     pub grip: Rect,
+    /// The title's resize button or an upward/downward drag was used.
+    pub toggle_expansion: bool,
 }
 
 /// What a sheet remembers between frames.
@@ -1338,6 +1497,9 @@ impl<'a> Sheet<'a> {
             title,
             theme,
             max_width: SHEET_WIDTH,
+            touch_header: false,
+            palette_height: None,
+            adjust: None,
         }
     }
 
@@ -1345,6 +1507,29 @@ impl<'a> Sheet<'a> {
     /// screen.
     pub fn max_width(mut self, width: f32) -> Self {
         self.max_width = width;
+        self
+    }
+
+    /// Put a finger-sized Close button beside the title and combine
+    /// title and drag grip into a single row. Other sheets keep their
+    /// usual margins and height limit.
+    pub fn touch_header(mut self) -> Self {
+        self.touch_header = true;
+        self
+    }
+
+    /// Give a palette which scrolls its own contents a bounded body of
+    /// up to `height` points. The sheet does not add a second scroller.
+    pub fn palette_height(mut self, height: f32) -> Self {
+        self.palette_height = Some(height.max(0.0));
+        self
+    }
+
+    /// Offer a compact and an expanded size for a palette. The caller
+    /// retains its current choice and decides the room it needs. On a wide
+    /// display, tuck the compact palette against the right side.
+    pub fn expandable(mut self, expanded: bool, landscape: bool) -> Self {
+        self.adjust = Some((expanded, landscape));
         self
     }
 
@@ -1362,8 +1547,12 @@ impl<'a> Sheet<'a> {
                 height: 0.0,
             });
 
-        // Where it is this frame: as far down as it is dragged.
-        let down = state.offset;
+        let (expanded, side) = self.adjust.unwrap_or_default();
+        let beside = side && !expanded;
+        let mut toggle_expansion = false;
+        // The drag can also request the next size. Keep the bottom
+        // attached to the screen when pulling up to expand.
+        let down = state.offset.max(0.);
         let there = if state.height > 0.0 {
             (1.0 - down / state.height).clamp(0.0, 1.0)
         } else {
@@ -1373,7 +1562,14 @@ impl<'a> Sheet<'a> {
         let area = Area::new(self.id)
             .kind(UiKind::Modal)
             .order(Layer::Dialog.order())
-            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, down))
+            .anchor(
+                if beside {
+                    Align2::RIGHT_BOTTOM
+                } else {
+                    Align2::CENTER_BOTTOM
+                },
+                vec2(0.0, down),
+            )
             .constrain(false)
             .sense(Sense::hover())
             .interactable(true)
@@ -1397,14 +1593,32 @@ impl<'a> Sheet<'a> {
                 se: 0,
             })
             .shadow(theme.elevation(Elevation::Modal));
-        let margin = theme.dialog_margin();
-        let grip_height = theme.space(Space::P24);
-        let title_height = if self.title.is_empty() {
+        let margin = if self.touch_header {
+            theme.space(Space::P8)
+        } else {
+            theme.dialog_margin()
+        };
+        let grip_height = theme.space(if self.touch_header {
+            Space::P8
+        } else {
+            Space::P24
+        });
+        let title_height = if self.touch_header {
+            Density::Touch.control_height()
+        } else if self.title.is_empty() {
             0.0
         } else {
             density.control_height()
         };
-        let room = screen.height() * 0.85 - grip_height - title_height - margin;
+        let limit = if beside {
+            screen.height() - frame.stroke.width * 2.
+        } else if self.touch_header {
+            (screen.height() - theme.space(Space::P16)).min(screen.height() * 0.94)
+                - frame.stroke.width * 2.0
+        } else {
+            screen.height() * 0.85
+        };
+        let room = (limit - grip_height - title_height - margin).max(0.0);
         let mut leave = false;
         let shown_area = area.show(ctx, |ui| {
             let mut scrim = ui.new_child(
@@ -1413,8 +1627,18 @@ impl<'a> Sheet<'a> {
                     .max_rect(screen),
             );
             scrim.set_min_size(screen.size());
-            ui.painter()
-                .rect_filled(screen, 0.0, theme.scrim().gamma_multiply(there));
+            ui.painter().rect_filled(
+                screen,
+                0.0,
+                theme.scrim().gamma_multiply(
+                    there
+                        * if self.adjust.is_some() && !expanded {
+                            0.18
+                        } else {
+                            1.
+                        },
+                ),
+            );
             leave |= scrim.response().clicked();
             let panel =
                 ui.scope_builder(UiBuilder::new().sense(Sense::CLICK | Sense::DRAG), |ui| {
@@ -1427,8 +1651,41 @@ impl<'a> Sheet<'a> {
                             ui.spacing_mut().item_spacing = vec2(theme.space(Space::P8), 0.0);
                             let (_, top) =
                                 ui.allocate_space(vec2(width, grip_height + title_height));
+                            let mut drag = top;
+                            if self.touch_header {
+                                let side = Density::Touch.icon_button().min(top.width());
+                                let close = Rect::from_min_size(
+                                    pos2(top.right() - side, top.bottom() - side),
+                                    vec2(side, side),
+                                );
+                                drag.max.x = close.left();
+                                if self.adjust.is_some() && drag.width() > side * 2. {
+                                    let button = close.translate(vec2(-side, 0.));
+                                    drag.max.x = button.left();
+                                    let (symbol, label) = if expanded {
+                                        (crate::icons::Icon::ChevronDown, tr!("sheet-reduce"))
+                                    } else {
+                                        (crate::icons::Icon::ChevronUp, tr!("sheet-enlarge"))
+                                    };
+                                    toggle_expansion = super::icon_button(
+                                        self.id.with("sheet-adjust"),
+                                        symbol,
+                                        &label,
+                                    )
+                                    .show_at(ui, button, theme)
+                                    .clicked();
+                                }
+                                leave |= close_button(
+                                    ui,
+                                    self.id.with("sue-sheet-close"),
+                                    close,
+                                    &tr!("dialog-close"),
+                                    theme,
+                                )
+                                .clicked();
+                            }
                             let grip =
-                                ui.interact(top, self.id.with("sue-sheet-grip"), Sense::DRAG);
+                                ui.interact(drag, self.id.with("sue-sheet-grip"), Sense::DRAG);
                             let bar = Rect::from_center_size(
                                 pos2(top.center().x, top.top() + grip_height / 2.0),
                                 vec2(theme.space(Space::P48), theme.space(Space::P4)),
@@ -1444,7 +1701,7 @@ impl<'a> Sheet<'a> {
                                     self.title,
                                     TextRole::Title,
                                     theme.text,
-                                    width - margin * 2.0,
+                                    (drag.width() - margin * 2.0).max(0.0),
                                     theme,
                                 );
                                 let row = Rect::from_min_max(
@@ -1466,9 +1723,21 @@ impl<'a> Sheet<'a> {
                                     0,
                                 ))
                                 .show(ui, |ui| {
+                                    if let Some(height) = self.palette_height {
+                                        let (_, rect) = ui.allocate_space(vec2(
+                                            ui.available_width(),
+                                            height.min(room),
+                                        ));
+                                        let mut inner =
+                                            ui.new_child(UiBuilder::new().max_rect(rect));
+                                        inner.set_clip_rect(rect.intersect(ui.clip_rect()));
+                                        inner.spacing_mut().item_spacing =
+                                            vec2(theme.space(Space::P8), theme.form_row_gap());
+                                        return body(&mut inner);
+                                    }
                                     ScrollArea::vertical()
                                         .id_salt(self.id.with("sue-sheet-body"))
-                                        .max_height(room.max(0.0))
+                                        .max_height(room)
                                         .auto_shrink([false, true])
                                         .show(ui, |ui| {
                                             ui.spacing_mut().item_spacing =
@@ -1491,11 +1760,21 @@ impl<'a> Sheet<'a> {
         // The drag, Escape and the scrim. Let go too early, it is back in
         // place at once.
         if grip.dragged() {
-            state.offset = (state.offset + grip.drag_delta().y).max(0.0);
+            let min = if self.adjust.is_some() && !expanded {
+                -state.height
+            } else {
+                0.
+            };
+            state.offset = (state.offset + grip.drag_delta().y).max(min);
         }
         if grip.drag_stopped() {
             let speed = ctx.input(|input| input.pointer.velocity().y);
-            if state.offset > state.height * SHEET_LEAVES || speed > SHEET_FLICK {
+            if self.adjust.is_some()
+                && ((!expanded && state.offset < -32.) || (expanded && state.offset > 36.))
+            {
+                toggle_expansion = true;
+                state.offset = 0.;
+            } else if state.offset > state.height * SHEET_LEAVES || speed > SHEET_FLICK {
                 leave = true;
             } else {
                 state.offset = 0.0;
@@ -1518,6 +1797,7 @@ impl<'a> Sheet<'a> {
             dismissed,
             rect,
             grip: grip.rect,
+            toggle_expansion,
         }
     }
 }
@@ -1758,6 +2038,9 @@ pub fn form_grid<R>(
 }
 
 pub mod places;
+
+#[cfg(test)]
+mod compact_tests;
 
 #[cfg(test)]
 pub(super) mod tests;

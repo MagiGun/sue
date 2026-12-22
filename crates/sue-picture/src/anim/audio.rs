@@ -1,0 +1,576 @@
+//! Animation sound edits live on the clip. Playback, scrubbing, the
+//! waveform and exports all read the same part of the original recording.
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use sue_core::{PCMFloat1D, Time, Value};
+use sue_model::Clip;
+
+use super::{MIX_RATE, VOLUME};
+
+const FADES: [&str; 2] = ["audio.fade_in", "audio.fade_out"];
+
+/// Complete sample frames before a video frame at this rational rate.
+/// Use the absolute frame at both ends of a cut to avoid rounding drift.
+#[must_use]
+pub fn sample_at(frame: u32, rate: sue_core::Rate) -> u64 {
+    let count = u128::from(frame) * u128::from(MIX_RATE) * u128::from(rate.denominator());
+    u64::try_from(count / u128::from(rate.numerator())).unwrap_or(u64::MAX)
+}
+
+/// Fade lengths in seconds, measured from the cut edges.
+#[must_use]
+pub fn fades(clip: &Clip) -> [f64; 2] {
+    FADES.map(|key| {
+        clip.properties
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or_default()
+    })
+}
+
+/// Change the gain of just this use of the recording.
+pub fn set_volume(clip: &mut Clip, volume: f32) {
+    if !volume.is_finite() || (volume - 1.0).abs() < 1e-6 {
+        clip.properties.remove(VOLUME);
+    } else {
+        clip.properties
+            .set(VOLUME, f64::from(volume.clamp(0.0, 2.0)));
+    }
+}
+
+/// Apply absolute cuts from the original ends and fades from the new
+/// ends, all in seconds. Reject empty or invalid edits without changing
+/// the clip. The clip stays at the same place on the timeline.
+#[must_use]
+pub fn set_timing(clip: &mut Clip, pcm: &PCMFloat1D, cuts: [f64; 2], fades: [f64; 2]) -> bool {
+    if cuts
+        .into_iter()
+        .chain(fades)
+        .any(|v| !v.is_finite() || v < 0.0)
+    {
+        return false;
+    }
+    let rate = pcm.sample_rate();
+    let [head, tail] = cuts.map(|seconds| frames_at(seconds, rate));
+    let left = pcm.frames().saturating_sub(head).saturating_sub(tail);
+    if left == 0 {
+        return false;
+    }
+    clip.source_in = Time::from_samples(head as i64, rate);
+    clip.duration = Time::from_samples(left as i64, rate);
+    for (key, seconds) in FADES.into_iter().zip(fades) {
+        if seconds == 0.0 {
+            clip.properties.remove(key);
+        } else {
+            clip.properties
+                .set(key, seconds.min(pcm.duration_seconds()));
+        }
+    }
+    true
+}
+
+// Time is rounded to a whole flick. Round back to the nearest source
+// sample so repeated edits also keep their bounds at unusual rates.
+fn frames_at(seconds: f64, rate: u32) -> usize {
+    (seconds * f64::from(rate)).round() as usize
+}
+
+/// A borrowed view of one clip, in source sample frames. It includes the
+/// fades. Volume stays separate because file formats may carry it live.
+#[derive(Clone, Copy)]
+pub struct Window<'a> {
+    pcm: &'a PCMFloat1D,
+    trim: Trim,
+}
+
+#[derive(Clone, Copy)]
+struct Trim {
+    first: usize,
+    frames: usize,
+    fade_in: usize,
+    fade_out: usize,
+}
+
+impl<'a> Window<'a> {
+    /// Intersect the clip's bounds with the recording, even when another
+    /// studio has shortened that recording since this clip was placed.
+    #[must_use]
+    pub fn new(clip: &Clip, pcm: &'a PCMFloat1D) -> Self {
+        let rate = pcm.sample_rate();
+        let first = frames_at(clip.source_in.seconds(), rate).min(pcm.frames());
+        let frames = frames_at(clip.duration.seconds(), rate).min(pcm.frames() - first);
+        let [fade_in, fade_out] = fades(clip).map(|s| frames_at(s, rate).min(frames));
+        Self {
+            pcm,
+            trim: Trim {
+                first,
+                frames,
+                fade_in,
+                fade_out,
+            },
+        }
+    }
+
+    /// The two cuts, in seconds of original audio.
+    #[must_use]
+    pub fn cuts(self) -> [f64; 2] {
+        [
+            self.trim.first,
+            self.pcm.frames() - self.trim.first - self.trim.frames,
+        ]
+        .map(|n| n as f64 / f64::from(self.pcm.sample_rate()))
+    }
+
+    /// Number of source sample frames that play.
+    #[must_use]
+    pub fn frames(self) -> usize {
+        self.trim.frames
+    }
+
+    fn channels(self) -> usize {
+        usize::from(self.pcm.channels())
+    }
+
+    fn samples(self) -> &'a [f32] {
+        let channels = self.channels();
+        &self.pcm.samples()
+            [self.trim.first * channels..(self.trim.first + self.trim.frames) * channels]
+    }
+
+    /// A linear ramp reaches silence on its outermost sample, including
+    /// a one-sample fade. When the two ramps overlap both apply.
+    fn level(self, frame: usize) -> f32 {
+        let mut gain = 1.0;
+        if frame < self.trim.fade_in {
+            gain *= frame as f32 / (self.trim.fade_in - 1).max(1) as f32;
+        }
+        let remaining = self.trim.frames - 1 - frame;
+        if remaining < self.trim.fade_out {
+            gain *= remaining as f32 / (self.trim.fade_out - 1).max(1) as f32;
+        }
+        gain
+    }
+
+    /// The largest absolute sample in a clip-relative range, all channels.
+    #[must_use]
+    pub fn peak(self, range: Range<usize>) -> f32 {
+        let end = range.end.min(self.trim.frames);
+        let first = range.start.min(end);
+        let channels = self.channels();
+        let samples = &self.samples()[first * channels..end * channels];
+        let peak = |frame: &[f32]| frame.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        if first >= self.trim.fade_in && end <= self.trim.frames - self.trim.fade_out {
+            return peak(samples);
+        }
+        samples
+            .chunks_exact(channels)
+            .enumerate()
+            .map(|(index, frame)| peak(frame) * self.level(first + index))
+            .fold(0.0, f32::max)
+    }
+
+    /// Source-rate sound for formats without editable cuts or fades.
+    /// A whole, unaltered sound is passed through by reference.
+    #[must_use]
+    pub fn rendered(self) -> Option<Cow<'a, PCMFloat1D>> {
+        if self.trim.frames == 0 {
+            return None;
+        }
+        if self.trim.frames == self.pcm.frames()
+            && self.trim.fade_in == 0
+            && self.trim.fade_out == 0
+        {
+            return Some(Cow::Borrowed(self.pcm));
+        }
+        let mut out = Vec::with_capacity(self.samples().len());
+        for (frame, values) in self.samples().chunks_exact(self.channels()).enumerate() {
+            let gain = self.level(frame);
+            out.extend(values.iter().map(|sample| sample * gain));
+        }
+        PCMFloat1D::new(self.pcm.sample_rate(), self.pcm.channels(), out)
+            .ok()
+            .map(Cow::Owned)
+    }
+
+    fn mixed_frames(self) -> u64 {
+        (self.trim.frames as f64 * f64::from(MIX_RATE) / f64::from(self.pcm.sample_rate())).ceil()
+            as u64
+    }
+
+    /// Interpolate faded samples inside this clip only. The last sample
+    /// holds until the cut and never borrows from the discarded tail.
+    fn add(self, frame: &mut [f32], t: f64, volume: f32) {
+        let samples = self.samples();
+        let channels = self.channels();
+        let first = (t as usize).min(self.trim.frames - 1);
+        let second = (first + 1).min(self.trim.frames - 1);
+        let fraction = (t - first as f64) as f32;
+        let a = self.level(first);
+        let b = self.level(second);
+        for (channel, output) in frame.iter_mut().enumerate() {
+            let channel = channel.min(channels - 1);
+            let left = samples[first * channels + channel] * a;
+            let right = samples[second * channels + channel] * b;
+            *output += (left + (right - left) * fraction) * volume;
+        }
+    }
+}
+
+struct Placed {
+    pcm: PCMFloat1D,
+    trim: Trim,
+    start: u64,
+    end: u64,
+    // Latest end of any clip up to and including this one on its track.
+    // This stays monotonic even when a shorter clip lies inside another.
+    through: u64,
+    ratio: f64,
+    volume: f32,
+}
+
+impl Placed {
+    fn sound(&self) -> Window<'_> {
+        Window {
+            pcm: &self.pcm,
+            trim: self.trim,
+        }
+    }
+}
+
+/// A snapshot of the enabled sounds, sharing the recordings' sample
+/// buffers. A live transport can retain it across ticks without borrowing
+/// the arena or producing a complete timeline-sized recording.
+pub struct Mixer {
+    tracks: Vec<Vec<Placed>>,
+}
+
+impl Mixer {
+    /// Gather enabled clips on unmuted tracks once. Each keeps its own
+    /// source window, fades and gain, even if a recording appears twice.
+    #[must_use]
+    pub fn new(arena: &sue_core::Arena, sequence: &sue_model::Sequence) -> Self {
+        let mut tracks = Vec::new();
+        for index in super::audio_tracks(sequence) {
+            let track = &sequence.tracks[index];
+            if track.muted {
+                continue;
+            }
+            let mut clips = Vec::new();
+            let mut through = 0;
+            for clip in track.clips().iter().filter(|clip| clip.enabled) {
+                let Some(pcm) = arena
+                    .get_by_id(clip.source)
+                    .ok()
+                    .and_then(|entity| entity.component(sue_core::ComponentKind::PCMFloat1D))
+                    .and_then(|component| component.as_pcm())
+                else {
+                    continue;
+                };
+                let sound = Window::new(clip, pcm);
+                if sound.frames() == 0 {
+                    continue;
+                }
+                let start = clip.start.sample(MIX_RATE).max(0) as u64;
+                let end = start.saturating_add(sound.mixed_frames());
+                through = through.max(end);
+                clips.push(Placed {
+                    pcm: pcm.clone(),
+                    trim: sound.trim,
+                    start,
+                    end,
+                    through,
+                    ratio: f64::from(pcm.sample_rate()) / f64::from(MIX_RATE),
+                    volume: super::volume_of(clip),
+                });
+            }
+            if !clips.is_empty() {
+                tracks.push(clips);
+            }
+        }
+        Self { tracks }
+    }
+
+    /// Exclusive output frame at the end of the last clip, or no sound.
+    #[must_use]
+    pub fn end(&self) -> Option<u64> {
+        self.tracks
+            .iter()
+            .filter_map(|track| track.last().map(|clip| clip.through))
+            .max()
+    }
+
+    /// Seek into each sorted track, preserving the original order of
+    /// summation where clips overlap. No allocation on the render path.
+    fn active(&self, range: Range<u64>) -> impl Iterator<Item = &Placed> {
+        let (from, to) = (range.start, range.end);
+        self.tracks.iter().flat_map(move |track| {
+            let first = track.partition_point(|clip| clip.through <= from);
+            track[first..]
+                .iter()
+                .take_while(move |clip| clip.start < to)
+                .filter(move |clip| clip.volume > 0.0 && clip.end > from)
+        })
+    }
+
+    /// True when a nonzero-gain clip overlaps this half-open interval
+    /// of stereo sample frames at [`MIX_RATE`].
+    #[must_use]
+    pub fn intersects(&self, range: Range<u64>) -> bool {
+        !range.is_empty() && self.active(range).next().is_some()
+    }
+
+    /// Fill an interleaved stereo block at [`MIX_RATE`]. Empty parts of
+    /// the range are silent, including the tail beyond the final clip.
+    pub fn render(&self, first: u64, out: &mut [f32]) {
+        let end = first.saturating_add((out.len() / 2) as u64);
+        out.fill(0.0);
+        for clip in self.active(first..end) {
+            let sound = clip.sound();
+            let from = first.max(clip.start);
+            let until = end.min(clip.end);
+            let block = &mut out[(from - first) as usize * 2..(until - first) as usize * 2];
+            for (i, frame) in block.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let t = ((from - clip.start) + i as u64) as f64 * clip.ratio;
+                sound.add(frame, t, clip.volume);
+            }
+        }
+        limit(out);
+    }
+
+    /// The caller maps a monotonic run of output samples into the source
+    /// timeline. Evaluate each sample at the original recording rate to
+    /// avoid a second resampling pass or a temporary mix of the whole cut.
+    pub(super) fn mapped(&self, out: &mut [f32], position: impl Fn(usize) -> f64) {
+        out.fill(0.0);
+        if out.len() < 2 {
+            return;
+        }
+        let (a, b) = (position(0), position(out.len() / 2 - 1));
+        let range = a.min(b) as u64..(b.max(a) as u64).saturating_add(1);
+        for clip in self.active(range) {
+            let sound = clip.sound();
+            let start = clip.start as f64;
+            let end = clip.end as f64;
+            for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                let at = position(i);
+                if (start..end).contains(&at) {
+                    sound.add(frame, (at - start) * clip.ratio, clip.volume);
+                }
+            }
+        }
+        limit(out);
+    }
+}
+
+fn limit(out: &mut [f32]) {
+    for value in out {
+        *value = value.clamp(-1.0, 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anim::{self, AUDIO};
+    use sue_core::{
+        Arena, ComponentKind, ComponentRegistry, Entity, EntityId, Rate, SueFile, UndoStack,
+    };
+    use sue_model::{Sequence, SequenceEdit, Track};
+
+    fn source(arena: &Arena, id: EntityId) -> &PCMFloat1D {
+        arena
+            .get_by_id(id)
+            .unwrap()
+            .component(ComponentKind::PCMFloat1D)
+            .unwrap()
+            .as_pcm()
+            .unwrap()
+    }
+
+    #[test]
+    fn indexed_mix_keeps_overlapping_cues_and_pinned_samples_after_source_changes() {
+        let mut arena = Arena::new();
+        let original = Entity::new(
+            "Take",
+            PCMFloat1D::new(MIX_RATE, 1, vec![0.25; 1024]).unwrap(),
+        );
+        let id = original.id();
+        let handle = arena.insert(original);
+        let mut sequence = Sequence::new(Rate::FPS_24, MIX_RATE);
+        let mut track = Track::new("Timing", AUDIO);
+        let time = |samples| Time::from_samples(samples, MIX_RATE);
+        // The nested clip ends first. A seek past it must still find the long take.
+        for (start, length) in [(0, 1024), (10, 4), (250, 11), (2000, 5)] {
+            track.insert(Clip::new(id, time(start), time(length)));
+        }
+        sequence.tracks.push(track);
+        let mixer = Mixer::new(&arena, &sequence);
+        let old = source(&arena, id).samples().as_ptr();
+        assert_eq!(mixer.tracks[0][0].pcm.samples().as_ptr(), old);
+        assert!(mixer.intersects(1023..1024));
+        assert!(!mixer.intersects(1024..2000));
+        assert!(mixer.intersects(1999..2001));
+        let mut block = [0.0; 16];
+        mixer.render(12, &mut block);
+        assert_eq!(block[..4], [0.5; 4]);
+        assert_eq!(block[4..], [0.25; 12]);
+        mixer.mapped(&mut block, |index| (17 - index) as f64);
+        assert_eq!(block[..8], [0.25; 8]);
+        assert_eq!(block[8..], [0.5; 8]);
+
+        let before = sue_core::shared_copies();
+        arena
+            .get_mut(handle)
+            .unwrap()
+            .component_mut(ComponentKind::PCMFloat1D)
+            .unwrap()
+            .as_pcm_mut()
+            .unwrap()
+            .samples_mut()
+            .fill(-0.25);
+        assert_eq!(sue_core::shared_copies(), before + 1);
+        mixer.render(1018, &mut block);
+        assert_eq!(block[..12], [0.25; 12]);
+        assert_eq!(block[12..], [0.0; 4]);
+        Mixer::new(&arena, &sequence).render(1018, &mut block);
+        assert_eq!(block[..12], [-0.25; 12]);
+    }
+
+    #[test]
+    fn audio_edits_share_the_recording_undo_redo_and_reset_after_reopening() {
+        let mut arena = Arena::new();
+        let picture = Entity::empty("Animation", sue_model::class::IMAGE);
+        let id = picture.id();
+        arena.insert(picture);
+        let mut history = UndoStack::new();
+        let sequence = Sequence::new(Rate::FPS_24, MIX_RATE);
+        let original = [0.5, -0.25].repeat(12);
+        let pcm = PCMFloat1D::new(MIX_RATE, 2, original.clone()).unwrap();
+        let (edit, sound) = anim::add_audio(id, &sequence, "Tone", pcm, 0);
+        history.apply(&mut arena, edit).unwrap();
+        let revision = arena.get_by_id(sound).unwrap().revision();
+        let mut before = anim::timeline(&arena, id).unwrap().clone();
+        let mut second = before.tracks[0].clone();
+        second.clips_mut()[0].start = Time::from_samples(16, MIX_RATE);
+        before.tracks.push(second);
+        history
+            .apply(&mut arena, anim::set(id, before.clone(), "Reuse sound"))
+            .unwrap();
+        let mut after = before.clone();
+        let clip = &mut after.tracks[0].clips_mut()[0];
+        let sample = 1.0 / f64::from(MIX_RATE);
+        assert!(set_timing(
+            clip,
+            source(&arena, sound),
+            [2.0 * sample; 2],
+            [3.0 * sample; 2]
+        ));
+        set_volume(clip, 0.5);
+        let edit = SequenceEdit::between(id, "Trim and fade", &before, &after).unwrap();
+        assert_eq!(edit.tracks_held(), 1);
+        history.apply(&mut arena, edit).unwrap();
+        let mix = anim::mix(&arena, anim::timeline(&arena, id).unwrap()).unwrap();
+        assert_eq!(
+            &mix.samples()[..6],
+            &[0.0, 0.0, 0.125, -0.0625, 0.25, -0.125]
+        );
+        assert!(mix.samples()[14..32].iter().all(|&v| v == 0.0));
+        assert_eq!(
+            &mix.samples()[32..],
+            original,
+            "the other clip still plays in full"
+        );
+        history.undo(&mut arena).unwrap();
+        assert_eq!(anim::timeline(&arena, id), Some(&before));
+        history.redo(&mut arena).unwrap();
+        assert_eq!(anim::timeline(&arena, id), Some(&after));
+        assert_eq!(arena.get_by_id(sound).unwrap().revision(), revision);
+
+        let mut file = SueFile::new();
+        file.set_arena(&arena);
+        let mut types = ComponentRegistry::new();
+        sue_model::register(&mut types);
+        let reopened = SueFile::from_bytes(&file.to_bytes())
+            .unwrap()
+            .arena(&types)
+            .unwrap();
+        let mut read = anim::timeline(&reopened, id).unwrap().clone();
+        assert_eq!(read, after);
+        assert_eq!(anim::mix(&reopened, &read).unwrap(), mix);
+        let stored = source(&reopened, sound);
+        assert_eq!(stored.samples(), original);
+        let clip = &mut read.tracks[0].clips_mut()[0];
+        assert!(set_timing(clip, stored, [0.0; 2], [0.0; 2]));
+        set_volume(clip, 1.0);
+        assert_eq!(
+            read, before,
+            "reset restores every sample without an undo history"
+        );
+    }
+
+    #[test]
+    fn audio_edits_resample_inside_the_cuts_and_keep_the_last_sample() {
+        let mut arena = Arena::new();
+        let pcm = PCMFloat1D::new(24_000, 1, vec![1.0, 0.25, 0.5, -1.0]).unwrap();
+        let entity = Entity::new("Tone", pcm);
+        let id = entity.id();
+        arena.insert(entity);
+        let mut clip = Clip::new(id, Time::ZERO, Time::SECOND);
+        assert!(set_timing(
+            &mut clip,
+            source(&arena, id),
+            [1.0 / 24_000.0; 2],
+            [0.0; 2]
+        ));
+        let mut track = Track::new("Track", AUDIO);
+        track.insert(clip);
+        let mut sequence = Sequence::new(Rate::FPS_24, MIX_RATE);
+        sequence.tracks.push(track);
+        let expected = [0.25, 0.25, 0.375, 0.375, 0.5, 0.5, 0.5, 0.5];
+        assert_eq!(anim::mix(&arena, &sequence).unwrap().samples(), &expected);
+        assert_eq!(
+            anim::scrub(&arena, &sequence, 0).unwrap().samples(),
+            &expected
+        );
+        assert_eq!(
+            anim::mix_range(&arena, &sequence, 1, 2).unwrap(),
+            &expected[2..6]
+        );
+        assert!(
+            anim::mix_range(&arena, &sequence, 4, 99)
+                .unwrap()
+                .is_empty()
+        );
+        sequence.tracks[0].clips_mut()[0].enabled = false;
+        assert!(anim::mix(&arena, &sequence).is_none());
+    }
+
+    #[test]
+    fn audio_edits_are_absolute_and_invalid_cuts_change_nothing() {
+        let pcm = PCMFloat1D::new(44_099, 1, vec![1.0; 19]).unwrap();
+        let mut clip = Clip::new(EntityId::new(), Time::SECOND, Time::SECOND);
+        let cuts = [8.0 / 44_099.0, 6.0 / 44_099.0];
+        let ramps = [5.0 / 44_099.0; 2];
+        assert!(set_timing(&mut clip, &pcm, cuts, ramps));
+        let once = clip.clone();
+        let window = Window::new(&clip, &pcm);
+        assert_eq!(window.cuts(), cuts);
+        assert_eq!(window.frames(), 5);
+        assert_eq!(
+            window.rendered().unwrap().samples(),
+            &[0.0, 0.1875, 0.25, 0.1875, 0.0]
+        );
+        assert!(set_timing(&mut clip, &pcm, window.cuts(), ramps));
+        for bad in [[1.0, 0.0], [0.0, f64::NAN], [-0.1, 0.0]] {
+            assert!(!set_timing(&mut clip, &pcm, bad, [0.0; 2]));
+        }
+        assert_eq!(clip, once);
+        let shortened = PCMFloat1D::new(44_099, 1, vec![0.5; 3]).unwrap();
+        let empty = Window::new(&clip, &shortened);
+        assert!(empty.rendered().is_none());
+        assert_eq!(empty.peak(0..5), 0.0);
+    }
+}

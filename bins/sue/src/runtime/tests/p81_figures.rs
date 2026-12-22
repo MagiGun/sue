@@ -374,6 +374,20 @@ pub(super) fn material_folder(paint: &mut PaintDriver, folder: &str) -> Vec<(Str
         .collect()
 }
 
+fn scroll_materials(paint: &mut PaintDriver, over: egui::Pos2, by: f32) {
+    paint.step(vec![
+        egui::Event::PointerMoved(over),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, by),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        },
+    ]);
+    paint.settle(3);
+}
+
 /// The thumbnail named `name` of the Material palette's open folder,
 /// brought near the top of the list (where `first`, the first thumbnail,
 /// was before any scrolling) with the wheel.
@@ -390,13 +404,16 @@ pub(super) fn scrolled_to(paint: &mut PaintDriver, name: &str, first: egui::Rect
             .collect()
     };
     let over = first.center();
+    // Only visible rows have widgets. Begin with the first row even when
+    // a previous drag left the palette scrolled to a much later entry.
+    scroll_materials(paint, over, 2400.);
     for _ in 0..80 {
         let shown = thumbs(paint);
-        let found = shown
-            .iter()
-            .find(|(shown, _)| shown == name)
-            .unwrap_or_else(|| panic!("{name} among {shown:?}"))
-            .1;
+        let Some((_, found)) = shown.iter().find(|(shown, _)| shown == name) else {
+            scroll_materials(paint, over, -56.);
+            continue;
+        };
+        let found = *found;
         if found.top() < first.top() + first.height() * 1.6 && found.top() >= first.top() - 1.0 {
             return found;
         }
@@ -405,17 +422,7 @@ pub(super) fn scrolled_to(paint: &mut PaintDriver, name: &str, first: egui::Rect
         } else {
             30.0
         };
-        paint.step(vec![
-            egui::Event::PointerMoved(over),
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, by),
-                modifiers: egui::Modifiers::NONE,
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Wheel,
-            },
-        ]);
-        paint.settle(2);
+        scroll_materials(paint, over, by);
     }
     panic!("{name} never scrolled into view");
 }
@@ -428,7 +435,36 @@ fn p81_a_hand_pose_material_closes_the_hands_of_a_body() {
     paint.settle(6);
     let layer = added(&paint, &had);
     let poses = material_folder(&mut paint, "Poses");
-    let names: Vec<&str> = poses.iter().map(|(name, _)| name.as_str()).collect();
+    let mut names = poses
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<std::collections::HashSet<_>>();
+    // Later hand presets only exist as widgets after a scroll.
+    let over = poses
+        .iter()
+        .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+        .unwrap()
+        .1
+        .center();
+    for _ in 0..8 {
+        if names.contains("OK sign")
+            && names.contains("Claw")
+            && names.contains("Questioning shrug")
+        {
+            break;
+        }
+        scroll_materials(&mut paint, over, -110.);
+        names.extend(
+            step_told(&mut paint, Vec::new())
+                .into_iter()
+                .filter(|(_, role, rect)| {
+                    *role == egui::accesskit::Role::Button
+                        && rect.width() > 40.
+                        && (rect.width() - rect.height()).abs() < 2.
+                })
+                .map(|(name, _, _)| name),
+        );
+    }
     // Sue's own library: the body poses and the hand poses.
     for name in [
         "Contrapposto",
@@ -438,8 +474,9 @@ fn p81_a_hand_pose_material_closes_the_hands_of_a_body() {
         "Fist",
         "OK sign",
         "Claw",
+        "Questioning shrug",
     ] {
-        assert!(names.contains(&name), "{name} among {names:?}");
+        assert!(names.contains(name), "{name} among {names:?}");
     }
     assert!(names.len() >= 12 + 12, "{}", names.len());
     let first = poses

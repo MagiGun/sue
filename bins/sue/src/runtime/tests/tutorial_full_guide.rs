@@ -2447,6 +2447,7 @@ fn step_00_49_08_transform_settings_and_mesh() {
     paint.step(vec![key(egui::Key::T, egui::Modifiers::COMMAND)]);
     paint.settle(4);
     show_tool_property(&mut paint);
+    super::paint_handles::transform_settings(&mut paint);
     let seen = names(&mut paint);
     shows_all(
         &seen,

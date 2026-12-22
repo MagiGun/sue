@@ -38,15 +38,15 @@ use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
 
 use sue_core::txn::{RasterEdit, RasterPatch};
-use sue_core::{EntityId, JobHandle, JobPool, RasterTile2D};
+use sue_core::{EntityId, JobHandle, JobPool, PixelFormat, RasterTile2D};
 use sue_model::BrushPreset;
 use sue_model::brush::{BrushRegistry, EngineKind, TipSource};
 
-use crate::buffer::{Combine, Counters, MergeError, TILE, TileKey};
+use crate::buffer::{AREA, Combine, Counters, MergeError, TILE, TileKey};
 use crate::input::{Pipeline, Sample, Settings};
 use crate::paint::{Colors, Resources};
 use crate::raster::PixelRect;
-use crate::raster::kernel::Ink;
+use crate::raster::kernel::{Ink, paint_row};
 
 use self::bands::{Bands, MOST_BANDS, Work};
 pub use self::live::LiveView;
@@ -253,8 +253,8 @@ impl Stroke {
     /// Works out what merging the finished stroke into `raster` (layer
     /// `layer`, the stroke's pixel `(0, 0)` its pixel `(0, 0)`) changes,
     /// without writing to it: the edit [`Self::commit`] would answer,
-    /// patch for patch, kept until [`Self::take_edit`]. It is made on a
-    /// copy of the part of the raster the stroke spans, so it can be
+    /// patch for patch, kept until [`Self::take_edit`]. It is made on
+    /// copies of the affected tiles of the raster, so it can be
     /// done on a worker thread while the interface goes on, and the
     /// interface then only writes the patches (`RasterEdit::apply`).
     /// Lets go of the stroke's snapshot of the layer, as
@@ -278,14 +278,87 @@ impl Stroke {
         self.ready.is_some()
     }
 
-    /// [`Self::commit`] on a copy of the part of `raster` the stroke
-    /// spans, its patches placed where they lie in `raster`.
+    /// Tiles to merge in order. A watercolor edge still needs the
+    /// complete field so its blur keeps the same summation order.
+    fn edit_keys(&self) -> Option<Vec<TileKey>> {
+        match &self.painting {
+            Painting::Round(round) => Some(round.bands.keys()),
+            Painting::Paint(painter) => painter.edit_keys(),
+        }
+    }
+
+    /// Copy and merge just the tiles touched by the stroke. A narrow
+    /// diagonal across a large canvas can leave most of its bounds blank.
+    fn edit_tiles(
+        &self,
+        raster: &RasterTile2D,
+        layer: EntityId,
+        label: &str,
+        keys: Vec<TileKey>,
+    ) -> Result<RasterEdit, MergeError> {
+        let format = raster.format();
+        let mut patches = Vec::new();
+        let mut coverage = vec![0_u16; AREA];
+        for key in keys {
+            let [ox, oy] = key.origin();
+            let (x, y) = (ox as u32, oy as u32);
+            if ox < 0 || oy < 0 || x >= raster.width() || y >= raster.height() {
+                continue;
+            }
+            let width = (raster.width() - x).min(TILE as u32);
+            let height = (raster.height() - y).min(TILE as u32);
+            if format != PixelFormat::Rgba8 {
+                return Err(MergeError::Format(format));
+            }
+            let before =
+                RasterPatch::read(raster, x, y, width, height).ok_or(MergeError::Format(format))?;
+            let after = match &self.painting {
+                Painting::Round(round) => {
+                    if !round.bands.tile_coverage(key, &mut coverage) {
+                        continue;
+                    }
+                    let mut after = before.clone();
+                    let width = width as usize;
+                    for (row, covers) in after
+                        .chunks_exact_mut(width * 4)
+                        .zip(coverage.as_chunks::<{ TILE as usize }>().0)
+                    {
+                        paint_row(row, &covers[..width], self.live.ink());
+                    }
+                    after
+                }
+                Painting::Paint(painter) => {
+                    let mut part = RasterTile2D::from_bytes(width, height, format, before.clone())
+                        .map_err(|_| MergeError::Format(format))?;
+                    painter.merge_tile(&mut part, key)?;
+                    part.bytes().ok_or(MergeError::Format(format))?.to_vec()
+                }
+            };
+            if before != after {
+                patches.push(RasterPatch {
+                    x,
+                    y,
+                    width,
+                    height,
+                    before,
+                    after,
+                });
+            }
+        }
+        Ok(RasterEdit::new(layer, label, patches))
+    }
+
+    /// [`Self::commit`] on private copies, its patches placed where
+    /// they lie in `raster`.
     fn edit_apart(
         &self,
         raster: &RasterTile2D,
         layer: EntityId,
         label: &str,
     ) -> Result<RasterEdit, MergeError> {
+        if let Some(keys) = self.edit_keys() {
+            return self.edit_tiles(raster, layer, label, keys);
+        }
         let empty = || Ok(RasterEdit::new(layer, label, Vec::new()));
         let Some(bounds) = self.bounds() else {
             return empty();
@@ -454,7 +527,7 @@ impl Stroke {
                 work.tail = if self.closed {
                     Some(Vec::new())
                 } else if queue.is_empty() {
-                    Some(round.tail(&pipeline.tail()))
+                    Some(round.tail(&pipeline.preview_tail()))
                 } else {
                     // A slice that leaves samples for the next one: the
                     // tail is drawn once they are laid, not again for
@@ -462,13 +535,17 @@ impl Stroke {
                     // slice for a big brush).
                     None
                 };
+                let provisional = work
+                    .tail
+                    .as_ref()
+                    .map(|tail| tail.iter().map(bands::reach).fold(0, u64::saturating_add));
                 bands.lay(&Arc::new(work), pool)?;
                 if self.closed {
                     bands.settle();
                 }
                 let dirty = bands.take_dirty();
                 self.live.show(bands, &dirty);
-                self.live.went_on(taken, reach);
+                self.live.went_on(taken, reach, provisional);
                 self.dirty.extend(dirty);
             }
             Painting::Paint(painter) => {
@@ -486,16 +563,20 @@ impl Stroke {
                         break;
                     }
                 }
-                if !self.closed && queue.is_empty() {
-                    painter.tail();
-                }
+                let provisional = if self.closed {
+                    Some(0)
+                } else if queue.is_empty() {
+                    Some(painter.tail())
+                } else {
+                    None
+                };
                 if let Some(error) = painter.failure() {
                     return Err(error);
                 }
                 let dirty = painter.take_dirty();
                 self.live
                     .show_pixels(painter.laid(&dirty)?, painter.bounds());
-                self.live.went_on(taken, reach);
+                self.live.went_on(taken, reach, provisional);
                 self.dirty.extend(dirty);
             }
         }
@@ -538,6 +619,7 @@ impl Stroke {
             }
         }
         self.closed = true;
+        self.live.went_on(0, 0, Some(0));
         Ok(())
     }
 
@@ -628,6 +710,8 @@ pub struct StrokeWorker {
     dirty: Vec<TileKey>,
     /// Samples pushed so far.
     pushed: u64,
+    /// Applied as soon as the job preceding the lift returns.
+    suppress_flick: bool,
     /// Where the finished stroke goes, once the pen has lifted and the
     /// stroke is to settle without the interface waiting for it.
     landing: Option<Landing>,
@@ -657,6 +741,7 @@ impl StrokeWorker {
             state: State::Idle(Box::new(stroke)),
             dirty: Vec::new(),
             pushed: 0,
+            suppress_flick: false,
             landing: None,
         }
     }
@@ -691,13 +776,17 @@ impl StrokeWorker {
     /// About how many pixels of work are left before the stroke has
     /// laid every sample pushed so far: the samples not laid yet, each
     /// taken to cost what the laid ones did on average (`guess` pixels
-    /// each while none is laid). What an interface asks before it
+    /// each while none is laid), plus any provisional work that must be
+    /// repainted to finish a stroke. What an interface asks before it
     /// decides to wait for the stroke or to let it settle on its own.
     #[must_use]
     pub fn work_left(&self, guess: u64) -> u64 {
         let (laid, work) = self.live.progress();
         let each = work.checked_div(laid).unwrap_or(guess);
-        self.pushed.saturating_sub(laid).saturating_mul(each.max(1))
+        self.pushed
+            .saturating_sub(laid)
+            .saturating_mul(each.max(1))
+            .saturating_add(self.live.provisional())
     }
 
     /// What the compositor shows of the stroke.
@@ -793,9 +882,30 @@ impl StrokeWorker {
         };
     }
 
+    /// Prevent this stroke from extending on lift. Call before pushing
+    /// the up sample. A job still laying earlier contacts can continue.
+    pub fn suppress_flick(&mut self) {
+        self.suppress_flick = true;
+    }
+
+    /// Every route that can lay the pending lift goes through here,
+    /// including inline strokes and a synchronous finish without a poll.
+    fn take_idle(&mut self) -> Option<Box<Stroke>> {
+        let State::Idle(mut stroke) = std::mem::replace(&mut self.state, State::Failed) else {
+            return None;
+        };
+        if std::mem::take(&mut self.suppress_flick) {
+            match &mut stroke.painting {
+                Painting::Round(round) => round.pipeline.suppress_flick(),
+                Painting::Paint(painter) => painter.suppress_flick(),
+            }
+        }
+        Some(stroke)
+    }
+
     /// Sends the queued samples to be laid.
     fn kick(&mut self) {
-        let State::Idle(mut stroke) = std::mem::replace(&mut self.state, State::Failed) else {
+        let Some(mut stroke) = self.take_idle() else {
             return;
         };
         if self.pool.threads() == 0 {
@@ -847,9 +957,7 @@ impl StrokeWorker {
     #[must_use]
     pub fn finish(mut self) -> Option<Stroke> {
         self.harvest(true);
-        let State::Idle(mut stroke) = std::mem::replace(&mut self.state, State::Failed) else {
-            return None;
-        };
+        let mut stroke = self.take_idle()?;
         let pool = (self.pool.threads() > 0).then_some(self.pool.as_ref());
         stroke.update(&mut self.queue, None, pool).ok()?;
         stroke.close(pool).ok()?;
@@ -880,6 +988,37 @@ impl Drop for StrokeWorker {
             // is laying.
             job.cancel();
             self.harvest(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{Device, Kind};
+    use sue_model::brush::param;
+
+    #[test]
+    fn preparation_visits_the_diagonal_not_the_whole_square() {
+        for build_up in [false, true] {
+            let mut preset = BrushPreset::new("Pen");
+            preset.set(param::SIZE, 8.0);
+            preset.build_up = build_up;
+            let brush = Brush::new(preset, [0.0; 3]);
+            let mut stroke = Stroke::new(&brush, Settings::new(Device::MOUSE), 1);
+            let mut queue = [
+                Sample::new(Kind::Down, [8.0, 8.0], 0.0),
+                Sample::new(Kind::Move, [1016.0, 1016.0], 0.15),
+                Sample::new(Kind::Up, [1016.0, 1016.0], 0.16),
+            ]
+            .into();
+            stroke.update(&mut queue, None, None).unwrap();
+            let keys = stroke.edit_keys().expect("no watercolor edge");
+            // A 16 by 16 square. Only the diagonal and its immediate
+            // neighbours can contain paint.
+            assert!((16..=46).contains(&keys.len()), "{keys:?}");
+            assert!(keys.iter().all(|key| (key.x - key.y).abs() <= 1));
+            assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         }
     }
 }

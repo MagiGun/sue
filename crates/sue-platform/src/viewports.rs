@@ -51,6 +51,9 @@ struct Drawn {
 /// Every viewport window, shared between the host and egui's renderer.
 #[derive(Default)]
 pub(crate) struct Viewports {
+    /// If OLE failed on this thread, avoid winit's panic on the next dialog.
+    #[cfg(target_os = "windows")]
+    pub(crate) disable_ole: bool,
     children: HashMap<ViewportId, Child>,
     /// Viewports shown that have no window yet.
     wanted: HashMap<ViewportId, ViewportBuilder>,
@@ -204,6 +207,12 @@ impl Viewports {
             if self.children.contains_key(&id) {
                 continue;
             }
+            #[cfg(target_os = "windows")]
+            let builder = if self.disable_ole {
+                builder.with_drag_and_drop(false)
+            } else {
+                builder
+            };
             let Ok(window) = egui_winit::create_window(ctx, event_loop, &builder) else {
                 continue;
             };

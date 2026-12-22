@@ -1,6 +1,6 @@
 //! Bending a figure's skin to a pose so its joints keep their volume.
 //!
-//! Each point follows up to four joints. Blending the joints' moves as
+//! Each point follows up to eight joints. Blending the joints' moves as
 //! matrices (linear blend skinning) pulls the skin toward the joint's
 //! middle as it bends, so elbows and knees pinch and a twisted wrist
 //! turns into a candy wrapper. Here the moves are blended as dual
@@ -11,8 +11,10 @@
 //! its top and turns with the elbow at its foot, the forearm's turns
 //! with the wrist, as the bones under real skin do.
 
+mod correct;
 use super::human::Shaped;
 use super::{Mat3, Pose, euler};
+pub(crate) use correct::{Patch, patches};
 
 /// A part whose twist is spread along its length.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,10 +132,6 @@ fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-/// How far the point of a folded hinge stands out, in the limb's own
-/// thickness there, when it is folded right up.
-const BULGE: f32 = 0.5;
-
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -195,11 +193,6 @@ pub(crate) fn along(
 /// ends (radians).
 type Twisting = ([f32; 3], [f32; 3], [f32; 3], [f32; 2]);
 
-/// A folded hinge for a pose: the hinge and the joint above it, where
-/// it is, the way out of its bend, how far its point is pushed out and
-/// how far along the limb that reaches.
-type Bulge = (usize, usize, [f32; 3], [f32; 3], f32, f32);
-
 /// One joint's move for a pose, ready to blend.
 #[derive(Clone, Copy)]
 struct Move {
@@ -243,6 +236,16 @@ pub(crate) fn skinned(
     placed: &[([f32; 3], Mat3)],
     size: f32,
 ) -> Vec<[f32; 3]> {
+    let mut points = blended(shaped, pose, placed, size);
+    if !is_plain() {
+        for patch in &shaped.patches {
+            patch.apply(&mut points, placed, shaped, size);
+        }
+    }
+    points
+}
+
+fn blended(shaped: &Shaped, pose: &Pose, placed: &[([f32; 3], Mat3)], size: f32) -> Vec<[f32; 3]> {
     let mut moves: Vec<Move> = placed
         .iter()
         .zip(&shaped.bind)
@@ -305,33 +308,6 @@ pub(crate) fn skinned(
             twist: None,
         });
     }
-    // The hinges that are bent: where each is, the way out of its bend
-    // (toward the point of the elbow, the cap of the knee) and how far
-    // the flesh there is pushed out.
-    let bulges: Vec<Bulge> = shaped
-        .hinges
-        .iter()
-        .filter(|_| !plain_only)
-        .filter_map(|&hinge| {
-            let joint = shaped.joints.get(hinge)?;
-            let parent = joint.parent?;
-            let (at, frame) = placed.get(hinge)?;
-            let up = sub3(placed.get(parent)?.0, *at);
-            let down = super::apply(frame, joint.bone);
-            let reach = dot(down, down).sqrt();
-            let (up, down) = (unit(up), unit(down));
-            // The angle the hinge is folded by: none when straight.
-            let fold = (-dot(up, down)).clamp(-1.0, 1.0).acos();
-            let inside = [0, 1, 2].map(|axis| up[axis] + down[axis]);
-            if fold < 0.2 || dot(inside, inside) < 1e-6 {
-                return None;
-            }
-            let out = unit(inside).map(|value| -value);
-            let thick = joint.start[0] * size;
-            let push = BULGE * thick * (1.0 - (fold * 0.5).cos());
-            Some((hinge, parent, *at, out, push, reach.max(thick)))
-        })
-        .collect();
     shaped
         .rest
         .iter()
@@ -345,7 +321,8 @@ pub(crate) fn skinned(
             let mut pivot: Option<Quat> = None;
             let mut total = 0.0;
             let mut share = 0.0;
-            for (slot, (joint, weight)) in skin.iter().enumerate() {
+            let extra = shaped.extra_skin.get(index).into_iter().flatten();
+            for (slot, (joint, weight)) in skin.iter().chain(extra).enumerate() {
                 if *weight <= 0.0 {
                     continue;
                 }
@@ -354,7 +331,12 @@ pub(crate) fn skinned(
                 };
                 let (mut turn, mut shift) = (mv.turn, mv.shift);
                 if let Some((axis, from, at, [near, far])) = mv.twist {
-                    let t = shaped.along.get(index).map_or(0.0, |along| along[slot]);
+                    let t = shaped
+                        .along
+                        .get(index)
+                        .and_then(|along| along.get(slot))
+                        .copied()
+                        .unwrap_or_default();
                     let angle = near * (1.0 - t) + far * t;
                     if angle.abs() > 1e-5 {
                         turn = quat_mul(turn, quat_about(axis, angle));
@@ -410,30 +392,7 @@ pub(crate) fn skinned(
             let c = cross(u, d);
             let out: [f32; 3] = [0, 1, 2]
                 .map(|axis| turned[axis] + 2.0 * (real[0] * d[axis] - dual[0] * u[axis] + c[axis]));
-            let mut out: [f32; 3] =
-                [0, 1, 2].map(|axis| plain[axis] + (out[axis] - plain[axis]) * share / total);
-            for (hinge, parent, at, way, push, reach) in &bulges {
-                let weight = |joint: usize| {
-                    skin.iter()
-                        .filter(|(j, _)| usize::from(*j) == joint)
-                        .map(|(_, w)| *w)
-                        .sum::<f32>()
-                };
-                let (below, above) = (weight(*hinge), weight(*parent));
-                if below + above < 0.5 {
-                    continue;
-                }
-                // Only the skin on the outside of the bend, near it.
-                let from = sub3(out, *at);
-                let far = dot(from, from).sqrt();
-                let facing = dot(from, *way) / far.max(1e-6);
-                let near = 1.0 - smoothstep(0.25 * reach, 0.6 * reach, far);
-                let amount = push * near * smoothstep(0.0, 0.7, facing);
-                if amount > 0.0 {
-                    out = [0, 1, 2].map(|axis| out[axis] + way[axis] * amount);
-                }
-            }
-            out
+            [0, 1, 2].map(|axis| plain[axis] + (out[axis] - plain[axis]) * share / total)
         })
         .collect()
 }

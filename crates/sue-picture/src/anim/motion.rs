@@ -13,6 +13,11 @@ use sue_model::{Animation, Curve, Interpolation, Key};
 
 use super::Edit;
 
+pub mod graph;
+pub mod pins;
+pub mod presets;
+pub(super) mod range;
+
 /// Keyframes count on this layer (`Bool`): Enable keyframes on this
 /// layer.
 pub const KEYFRAMES: &str = "anim.keyframes";
@@ -232,6 +237,16 @@ pub type Poses = (Vec<(EntityId, [f32; 6])>, Vec<(EntityId, f32)>);
 /// maps and opacities a frame view shows them with.
 #[must_use]
 pub fn poses(arena: &Arena, picture: EntityId, time: Time, size: [u32; 2]) -> Poses {
+    collect_poses(arena, picture, time, size, None)
+}
+
+pub(super) fn collect_poses(
+    arena: &Arena,
+    picture: EntityId,
+    time: Time,
+    size: [u32; 2],
+    mut pins: Option<&mut Vec<(EntityId, crate::composite::PinWarp)>>,
+) -> Poses {
     let mut moves = Vec::new();
     let mut opacities = Vec::new();
     for info in crate::doc::layers(arena, picture) {
@@ -243,6 +258,11 @@ pub fn poses(arena: &Arena, picture: EntityId, time: Time, size: [u32; 2]) -> Po
         }
         if let Some(opacity) = pose.opacity {
             opacities.push((info.id, opacity));
+        }
+        if let Some(pins) = pins.as_mut()
+            && let Some(bend) = pins::sample(arena, info.id, time)
+        {
+            pins.push((info.id, bend));
         }
     }
     (moves, opacities)
@@ -258,39 +278,34 @@ fn animation_of(arena: &Arena, layer: EntityId) -> Animation {
         .unwrap_or_default()
 }
 
-/// `animation` with every channel's Smooth handles set again.
-fn resmoothed(mut animation: Animation) -> Animation {
-    let names: Vec<String> = animation
-        .channels()
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    for name in names {
-        let smooth = animation.channel(&name).map(smoothed).unwrap_or_default();
-        *animation.channel_mut(&name) = smooth;
-    }
-    animation
-}
-
 /// The edit that keys `values` (channel and value) of `layer` at `time`
 /// with `ease`, replacing keys there. Keys turn keyframes on, as adding a
 /// keyframe does in Clip Studio Paint.
 #[must_use]
 pub fn key(arena: &Arena, layer: EntityId, time: Time, values: &[(&str, f64)], ease: Ease) -> Edit {
-    let mut animation = animation_of(arena, layer);
-    for (channel, value) in values {
-        animation.channel_mut(channel).insert(Key {
-            time,
-            value: *value,
-            interpolation: ease.interpolation(),
-        });
-    }
-    let mut edit =
-        Edit::new(tr!("add-keyframe")).then(SetExtension::set(layer, resmoothed(animation)));
-    let on = arena.get_by_id(layer).is_ok_and(keyframes_on);
-    if !on {
+    let mut edit = put_keys(arena, layer, time, values, ease, tr!("add-keyframe"));
+    if !arena.get_by_id(layer).is_ok_and(keyframes_on) {
         edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
     }
     edit
+}
+
+pub(crate) fn put_keys(
+    arena: &Arena,
+    layer: EntityId,
+    time: Time,
+    values: &[(&str, f64)],
+    ease: Ease,
+    label: String,
+) -> Edit {
+    let mut tracks = graph::Tracks::new(arena, layer);
+    for &(channel, value) in values {
+        tracks.update(channel, |data| {
+            data.put(time, value, ease);
+            true
+        });
+    }
+    tracks.finish(arena, layer, label)
 }
 
 /// The edit that keys every value of `layer` at `time` as `pose` stands.
@@ -331,19 +346,24 @@ pub fn delete_key(
     time: Time,
     channel: Option<&str>,
 ) -> Option<Edit> {
-    let mut animation = animation_of(arena, layer);
-    let names: Vec<String> = animation
-        .channels()
-        .map(|(name, _)| name.to_owned())
-        .filter(|name| channel.is_none_or(|only| only == name))
-        .collect();
-    let mut any = false;
-    for name in names {
-        any |= animation.channel_mut(&name).remove(time).is_some();
-    }
-    any.then(|| {
-        Edit::new(tr!("delete-keyframe")).then(SetExtension::set(layer, resmoothed(animation)))
+    delete_where(arena, layer, time, tr!("delete-keyframe"), |name| {
+        channel.is_none_or(|only| only == name)
     })
+}
+
+pub(crate) fn delete_where(
+    arena: &Arena,
+    layer: EntityId,
+    time: Time,
+    label: String,
+    matches: impl Fn(&str) -> bool,
+) -> Option<Edit> {
+    let mut tracks = graph::Tracks::new(arena, layer);
+    let mut any = false;
+    for name in tracks.names().into_iter().filter(|name| matches(name)) {
+        any |= tracks.update(&name, |data| data.curve.remove(time).is_some());
+    }
+    any.then(|| tracks.finish(arena, layer, label))
 }
 
 /// The edit that moves `layer`'s keys at `from` (every value) to `to`, a
@@ -354,36 +374,21 @@ pub fn move_key(arena: &Arena, layer: EntityId, from: Time, to: Time) -> Option<
     if from == to {
         return None;
     }
-    let mut animation = animation_of(arena, layer);
-    let names: Vec<String> = animation
-        .channels()
-        .map(|(name, _)| name.to_owned())
-        .collect();
+    let mut tracks = graph::Tracks::new(arena, layer);
     let mut any = false;
-    for name in names {
-        let curve = animation.channel_mut(&name);
-        if let Some(mut key) = curve.remove(from) {
-            curve.remove(to);
-            key.time = to;
-            curve.insert(key);
-            any = true;
-        }
+    for name in tracks.names() {
+        any |= tracks.update(&name, |data| data.move_to(from, to, None));
     }
-    any.then(|| {
-        Edit::new(tr!("move-keyframe")).then(SetExtension::set(layer, resmoothed(animation)))
-    })
+    any.then(|| tracks.finish(arena, layer, tr!("move-keyframe")))
 }
 
 /// The edit that takes every key of `layer` away (Delete all keyframes).
 #[must_use]
 pub fn delete_all_keys(arena: &Arena, layer: EntityId) -> Option<Edit> {
-    let animation = arena.get_by_id(layer).ok()?.ext::<Animation>()?;
-    let mut empty = animation.clone();
-    let names: Vec<String> = empty.channels().map(|(name, _)| name.to_owned()).collect();
-    for name in &names {
-        empty.remove_channel(name);
-    }
-    Some(Edit::new(tr!("delete-all-keyframes")).then(SetExtension::set(layer, empty)))
+    arena.get_by_id(layer).ok()?.ext::<Animation>()?;
+    let mut tracks = graph::Tracks::new(arena, layer);
+    tracks.clear();
+    Some(tracks.finish(arena, layer, tr!("delete-all-keyframes")))
 }
 
 /// The edit that switches `layer`'s keys at `times` to `ease` (Switch
@@ -391,27 +396,36 @@ pub fn delete_all_keys(arena: &Arena, layer: EntityId) -> Option<Edit> {
 /// change.
 #[must_use]
 pub fn set_ease(arena: &Arena, layer: EntityId, times: &[Time], ease: Ease) -> Option<Edit> {
-    let mut animation = animation_of(arena, layer);
-    let names: Vec<String> = animation
-        .channels()
-        .map(|(name, _)| name.to_owned())
-        .collect();
+    ease_where(arena, layer, times, ease, |_| true)
+}
+
+pub(crate) fn ease_where(
+    arena: &Arena,
+    layer: EntityId,
+    times: &[Time],
+    ease: Ease,
+    matches: impl Fn(&str) -> bool,
+) -> Option<Edit> {
+    let mut tracks = graph::Tracks::new(arena, layer);
     let mut any = false;
-    for name in names {
-        let curve = animation.channel_mut(&name);
-        let keys: Vec<Key> = curve.keys().to_vec();
-        for mut key in keys {
-            if times.contains(&key.time) && Ease::of(key.interpolation) != ease {
-                key.interpolation = ease.interpolation();
-                curve.insert(key);
-                any = true;
+    for name in tracks.names().into_iter().filter(|name| matches(name)) {
+        any |= tracks.update(&name, |data| {
+            let mut changed = false;
+            for &time in times {
+                let keys = data.curve.keys();
+                if let Ok(index) = keys.binary_search_by_key(&time, |key| key.time) {
+                    let mut key = keys[index];
+                    if data.manual.remove(&time) || Ease::of(key.interpolation) != ease {
+                        key.interpolation = ease.interpolation();
+                        data.curve.insert(key);
+                        changed = true;
+                    }
+                }
             }
-        }
+            changed
+        });
     }
-    any.then(|| {
-        Edit::new(tr!("switch-keyframe-interpolation"))
-            .then(SetExtension::set(layer, resmoothed(animation)))
-    })
+    any.then(|| tracks.finish(arena, layer, tr!("switch-keyframe-interpolation")))
 }
 
 /// A key of one value as Copy Frames takes it: its frame from the first
@@ -426,6 +440,8 @@ pub struct CopiedKey {
     pub value: f64,
     /// How it moves on to the next key.
     pub interpolation: sue_model::Interpolation,
+    /// The outgoing segment keeps its hand-shaped handles.
+    pub manual: bool,
 }
 
 /// The keys of `layer` on frames `start` to before `end` at `rate` (Copy
@@ -439,7 +455,13 @@ pub fn copy_keys(
     end: u32,
 ) -> Vec<CopiedKey> {
     let mut out = Vec::new();
-    for (name, curve) in animation_of(arena, layer).channels() {
+    let Ok(entity) = arena.get_by_id(layer) else {
+        return out;
+    };
+    let Some(animation) = entity.ext::<Animation>() else {
+        return out;
+    };
+    for (name, curve) in animation.channels() {
         for key in curve.keys() {
             let frame = key.time.frame(rate);
             if frame >= i64::from(start) && frame < i64::from(end) {
@@ -448,6 +470,7 @@ pub fn copy_keys(
                     channel: name.to_owned(),
                     value: key.value,
                     interpolation: key.interpolation,
+                    manual: graph::manual(entity, name, key.time),
                 });
             }
         }
@@ -466,20 +489,34 @@ pub fn paste_keys(
     at: u32,
     keys: &[CopiedKey],
 ) -> Option<Edit> {
-    if keys.is_empty() {
+    if keys.is_empty() || !pins::accepts(arena, layer, keys) {
         return None;
     }
-    let mut animation = animation_of(arena, layer);
+    let mut tracks = graph::Tracks::new(arena, layer);
+    let mut grouped = std::collections::BTreeMap::<&str, Vec<&CopiedKey>>::new();
     for key in keys {
-        animation.channel_mut(&key.channel).insert(Key {
-            time: Time::from_frames(i64::from(at + key.offset), rate),
-            value: key.value,
-            interpolation: key.interpolation,
+        grouped.entry(&key.channel).or_default().push(key);
+    }
+    for (name, keys) in grouped {
+        tracks.update(name, |data| {
+            for key in keys {
+                let time = Time::from_frames(i64::from(at.saturating_add(key.offset)), rate);
+                data.curve.insert(Key {
+                    time,
+                    value: key.value,
+                    interpolation: key.interpolation,
+                });
+                if key.manual {
+                    data.manual.insert(time);
+                } else {
+                    data.manual.remove(&time);
+                }
+            }
+            true
         });
     }
-    let mut edit =
-        Edit::new(tr!("paste-frames")).then(SetExtension::set(layer, resmoothed(animation)));
-    if !arena.get_by_id(layer).is_ok_and(keyframes_on) {
+    let mut edit = tracks.finish(arena, layer, tr!("paste-frames"));
+    if !arena.get_by_id(layer).is_ok_and(keyframes_on) && !crate::camera::is_camera(arena, layer) {
         edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
     }
     Some(edit)
@@ -499,35 +536,62 @@ pub fn ease_at(arena: &Arena, layer: EntityId, time: Time) -> Option<Ease> {
         })
 }
 
-/// `animation` with every key after `frame` moved `by` frames at `rate`; a
-/// key moved onto or before `frame` by a deletion goes.
+fn shifted_channel(data: &mut graph::Channel, frame: u32, by: i64, rate: Rate) -> bool {
+    let mut moved = graph::Channel::default();
+    for key in data.curve.keys() {
+        let at = key.time.frame(rate);
+        let manual = data.manual.contains(&key.time);
+        let mut key = *key;
+        if at > i64::from(frame) {
+            let to = at.saturating_add(by);
+            if to <= i64::from(frame) {
+                continue;
+            }
+            key.time = Time::from_frames(to, rate);
+        }
+        moved.curve.insert(key);
+        if manual {
+            moved.manual.insert(key.time);
+        } else {
+            moved.manual.remove(&key.time);
+        }
+    }
+    let changed = moved.curve != data.curve || moved.manual != data.manual;
+    *data = moved;
+    changed
+}
+
+/// `animation` with every automatic key after `frame` moved `by` frames at
+/// `rate`. For a document edit, use `shift_edit` to carry hand-shaped
+/// segments along with their keys.
 #[must_use]
 pub fn shifted(animation: &Animation, frame: u32, by: i64, rate: Rate) -> Animation {
-    let mut out = animation.clone();
-    let names: Vec<String> = animation
-        .channels()
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    for name in names {
-        let Some(curve) = animation.channel(&name) else {
-            continue;
+    let mut out = Animation::new();
+    for (name, curve) in animation.channels() {
+        let mut data = graph::Channel {
+            curve: curve.clone(),
+            ..Default::default()
         };
-        let mut moved = Curve::new();
-        for key in curve.keys() {
-            let at = key.time.frame(rate);
-            let mut key = *key;
-            if at > i64::from(frame) {
-                let to = at + by;
-                if to <= i64::from(frame) {
-                    continue;
-                }
-                key.time = Time::from_frames(to, rate);
-            }
-            moved.insert(key);
-        }
-        *out.channel_mut(&name) = smoothed(&moved);
+        shifted_channel(&mut data, frame, by, rate);
+        *out.channel_mut(name) = smoothed(&data.curve);
     }
     out
+}
+
+pub(super) fn shift_edit(
+    arena: &Arena,
+    layer: EntityId,
+    frame: u32,
+    by: i64,
+    rate: Rate,
+) -> Option<Edit> {
+    arena.get_by_id(layer).ok()?.ext::<Animation>()?;
+    let mut tracks = graph::Tracks::new(arena, layer);
+    let mut any = false;
+    for name in tracks.names() {
+        any |= tracks.update(&name, |data| shifted_channel(data, frame, by, rate));
+    }
+    any.then(|| tracks.finish(arena, layer, tr!("move-keyframe")))
 }
 
 #[cfg(test)]

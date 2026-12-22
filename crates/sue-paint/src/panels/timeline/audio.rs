@@ -1,55 +1,124 @@
-//! The timeline's sound: Audio Clip Settings (volume, cuts and fades
-//! through `sue_io::transform_sound`), the waveform drawn on an audio
-//! clip, and File, Export Animation, Audio (the mixed sound through the
-//! export dialog's sound page).
+//! Audio Clip Settings, the waveform drawn on each audio clip and
+//! File, Export Animation, Audio.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::path::Path;
 
-use sue_core::txn::ReplaceComponent;
-use sue_core::{EntityId, PCMFloat1D, Time};
-use sue_platform::write_atomic;
+use crate::studio::exports::{Done, What, before_writing};
+use sue_core::{Arena, EntityId, PCMFloat1D};
+use sue_model::{Clip, SequenceEdit};
 use sue_wm::export::ExportDialog;
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
 
-use super::Edit;
 use super::forms::AudioClipForm;
 use crate::anim;
+use crate::anim::audio::Window;
 use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 
-/// The loudest sample in each of `columns` equal stretches of `pcm`, all
-/// channels together: what a clip's waveform draws.
-#[must_use]
-pub(crate) fn peaks(pcm: &PCMFloat1D, columns: usize) -> Vec<f32> {
-    let channels = usize::from(pcm.channels().max(1));
-    let frames = pcm.frames();
-    let samples = pcm.samples();
-    (0..columns)
-        .map(|column| {
-            let from = frames * column / columns.max(1);
-            let to = (frames * (column + 1) / columns.max(1))
-                .max(from + 1)
-                .min(frames);
-            samples[from * channels..to * channels]
-                .iter()
-                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
-        })
+/// Moving a clip or changing its volume reuses the same source peaks.
+pub(super) fn waveform_key(clip: &Clip, revision: u64) -> u64 {
+    let mut hash = DefaultHasher::new();
+    clip.source.hash(&mut hash);
+    revision.hash(&mut hash);
+    clip.source_in.hash(&mut hash);
+    clip.duration.hash(&mut hash);
+    anim::audio::fades(clip).map(f64::to_bits).hash(&mut hash);
+    hash.finish()
+}
+
+/// All inputs used by the mix, including a fade or a slip that changes
+/// neither the clip length nor the recording's revision.
+pub(super) fn signature(clip: &Clip, revision: u64) -> u64 {
+    let mut hash = DefaultHasher::new();
+    waveform_key(clip, revision).hash(&mut hash);
+    clip.id.hash(&mut hash);
+    clip.enabled.hash(&mut hash);
+    clip.start.hash(&mut hash);
+    anim::volume_of(clip).to_bits().hash(&mut hash);
+    hash.finish()
+}
+
+pub(super) fn clip_sound(arena: &Arena, source: EntityId) -> Option<(&PCMFloat1D, u64)> {
+    let entity = arena.get_by_id(source).ok()?;
+    let pcm = entity
+        .component(sue_core::ComponentKind::PCMFloat1D)?
+        .as_pcm()?;
+    Some((pcm, entity.revision()))
+}
+
+/// A muted or empty timeline needs no audio stream. Checking for one
+/// before opening the export dialog should not allocate a full mix.
+pub(super) fn mix_signature(arena: &Arena, sequence: &sue_model::Sequence) -> Option<u64> {
+    let mut hash = DefaultHasher::new();
+    let mut any = false;
+    for track in &sequence.tracks {
+        if track.kind != anim::AUDIO || track.muted {
+            continue;
+        }
+        for clip in track.clips().iter().filter(|clip| clip.enabled) {
+            if let Some((pcm, revision)) = clip_sound(arena, clip.source)
+                && Window::new(clip, pcm).frames() != 0
+            {
+                signature(clip, revision).hash(&mut hash);
+                any = true;
+            }
+        }
+    }
+    any.then(|| hash.finish())
+}
+
+// Cache one peak per 64 sample frames. At any zoom, take the maximum
+// over whole blocks and read only the partial blocks at either end.
+const BLOCK: usize = 64;
+
+pub(super) fn peak_blocks(sound: Window<'_>) -> Vec<f32> {
+    (0..sound.frames())
+        .step_by(BLOCK)
+        .map(|first| sound.peak(first..first + BLOCK))
         .collect()
 }
 
-/// The sound of an audio clip: its entity's samples.
-fn clip_sound(arena: &sue_core::Arena, source: EntityId) -> Option<&PCMFloat1D> {
-    arena
-        .get_by_id(source)
-        .ok()?
-        .component(sue_core::ComponentKind::PCMFloat1D)?
-        .as_pcm()
+fn peak(sound: Window<'_>, blocks: &[f32], range: Range<usize>) -> f32 {
+    let first = range.start.div_ceil(BLOCK);
+    let end = range.end / BLOCK;
+    if first >= end {
+        return sound.peak(range);
+    }
+    let head = sound.peak(range.start..first * BLOCK);
+    let tail = sound.peak(end * BLOCK..range.end);
+    blocks[first..end]
+        .iter()
+        .copied()
+        .fold(head.max(tail), f32::max)
+}
+
+/// Clip-relative columns, anchored to the whole clip even when only
+/// part of it is visible. No offscreen columns are produced.
+pub(super) fn visible_peaks<'a>(
+    sound: Window<'a>,
+    blocks: &'a [f32],
+    width: f32,
+    visible: Range<f32>,
+) -> impl Iterator<Item = (usize, f32)> + 'a {
+    let first = visible.start.floor().max(0.0) as usize;
+    let last = visible.end.min(width).ceil() as usize;
+    let frames = sound.frames();
+    let at = move |column: usize| {
+        ((column as f64 * frames as f64 / f64::from(width)) as usize).min(frames)
+    };
+    (first..last).map(move |column| {
+        let from = at(column);
+        let end = at(column + 1).max(from + 1).min(frames);
+        (column, peak(sound, blocks, from..end))
+    })
 }
 
 impl SuePaint {
     /// Opens Audio Clip Settings for audio track `track` of the timeline.
     pub(crate) fn ask_audio_clip(&mut self, cx: &mut AppletContext<'_>, track: usize) {
-        let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
+        let Some((picture, sequence, _)) = self.timeline_here(&cx.world.arena) else {
             return;
         };
         let Some(clip) = sequence
@@ -61,19 +130,28 @@ impl SuePaint {
             cx.fail(tr!("pick-an-audio-clip-first"));
             return;
         };
-        let seconds = clip_sound(&cx.world.arena, clip.source).map_or_else(
-            || clip.duration.seconds(),
-            |pcm| pcm.frames() as f64 / f64::from(pcm.sample_rate().max(1)),
-        );
+        if sequence.tracks[track].locked {
+            cx.fail(tr!("is-locked", name = &sequence.tracks[track].name));
+            return;
+        }
+        let Some((pcm, revision)) = clip_sound(&cx.world.arena, clip.source) else {
+            cx.fail(tr!("pick-an-audio-clip-first"));
+            return;
+        };
+        let [cut_start, cut_end] = Window::new(clip, pcm).cuts();
+        let [fade_in, fade_out] = anim::audio::fades(clip);
         self.dialog = Some(Dialog::Anim(Box::new(AnimDialog::AudioClip(
             AudioClipForm {
+                lips: Default::default(),
+                picture,
+                signature: signature(clip, revision),
                 track,
                 volume_db: AudioClipForm::decibels(anim::volume_of(clip)),
-                cut_start: 0.0,
-                cut_end: 0.0,
-                fade_in: 0.0,
-                fade_out: 0.0,
-                seconds,
+                cut_start,
+                cut_end,
+                fade_in,
+                fade_out,
+                seconds: pcm.duration_seconds(),
             },
         ))));
     }
@@ -96,66 +174,55 @@ impl SuePaint {
         }
     }
 
-    /// Keeps Audio Clip Settings: the volume on the clip, and the cuts and
-    /// fades into its sound, all as one undo step.
+    /// Keep only the changed track in history. The recording may also
+    /// belong to another clip or another studio.
     pub(crate) fn audio_clip_ok(&mut self, cx: &mut AppletContext<'_>, form: &AudioClipForm) {
-        let Some((picture, sequence, _)) = self.timeline_here(&cx.world.arena) else {
-            return;
-        };
-        let Some(clip) = sequence
-            .tracks
-            .get(form.track)
-            .and_then(|track| track.clips().first())
-            .cloned()
+        let arena = &cx.world.arena;
+        let Some(before) =
+            anim::timeline(arena, form.picture).filter(|_| self.picture() == Some(form.picture))
         else {
+            cx.fail(tr!("audio-clip-changed"));
             return;
         };
-        let label = tr!("audio-clip-settings");
-        let mut changed =
-            anim::with_volume(&sequence, form.track, AudioClipForm::factor(form.volume_db));
-        let mut edit = Edit::new(label.clone());
-        if form.changes_sound() {
-            let Some(pcm) = clip_sound(&cx.world.arena, clip.source) else {
-                return;
-            };
-            let sound = match sue_io::transform_sound(pcm, &form.options()) {
-                Ok(sound) => sound,
-                Err(error) => {
-                    cx.fail(sue_lang::translate("io", &error));
-                    return;
-                }
-            };
-            // The clip lasts as long as its sound now.
-            let duration = Time::from_samples(sound.frames() as i64, sound.sample_rate());
-            if let Some(track) = changed.tracks.get_mut(form.track) {
-                let clips: Vec<_> = track.clips().to_vec();
-                while track.remove(0).is_some() {}
-                for mut each in clips {
-                    if each.source == clip.source {
-                        each.duration = duration;
-                    }
-                    track.insert(each);
-                }
-            }
-            edit = edit.then(ReplaceComponent::new(clip.source, sound, label.clone()));
-        }
-        if changed == sequence && !form.changes_sound() {
+        let mut after = before.clone();
+        let Some(clip) = after
+            .tracks
+            .get_mut(form.track)
+            .filter(|track| track.kind == anim::AUDIO && !track.locked)
+            .and_then(|track| track.clips_mut().first_mut())
+        else {
+            cx.fail(tr!("audio-clip-changed"));
+            return;
+        };
+        let Some((pcm, _)) = clip_sound(arena, clip.source)
+            .filter(|(_, revision)| signature(clip, *revision) == form.signature)
+        else {
+            cx.fail(tr!("audio-clip-changed"));
+            return;
+        };
+        if !form.apply(clip, pcm) {
+            cx.fail(tr!("audio-empty-cut"));
             return;
         }
-        Self::apply(
-            cx,
-            edit.then(sue_core::txn::SetExtension::set(picture, changed)),
-        );
+        if let Err(error) = form.apply_lips(arena, &mut after) {
+            cx.fail(error);
+            return;
+        }
+        if let Some(edit) =
+            SequenceEdit::between(form.picture, tr!("audio-clip-settings"), before, &after)
+        {
+            Self::apply(cx, edit);
+        }
     }
 
     /// File, Export Animation, Audio: the timeline's sound mixed, through
     /// the export dialog's sound page.
     pub(crate) fn ask_export_audio(&mut self, cx: &mut AppletContext<'_>) {
-        let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
+        let Some((_, sequence, _)) = self.current_timeline(&cx.world.arena) else {
             cx.fail(tr!("make-timeline-first-animation-timeline-new"));
             return;
         };
-        if anim::mix(&cx.world.arena, &sequence).is_none() {
+        if mix_signature(&cx.world.arena, sequence).is_none() {
             cx.fail(tr!("the-timeline-has-no-sound"));
             return;
         }
@@ -206,40 +273,157 @@ impl SuePaint {
     /// Writes the timeline's sound to `path` with the sound page's
     /// settings.
     pub(crate) fn write_audio(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
-        let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
+        let Some((_, sequence, _)) = self.current_timeline(&cx.world.arena) else {
             return;
         };
-        let Some(pcm) = anim::mix(&cx.world.arena, &sequence) else {
+        let mix = anim::audio::Mixer::new(&cx.world.arena, sequence);
+        let Some(length) = mix.end() else {
             cx.fail(tr!("the-timeline-has-no-sound"));
             return;
         };
-        if let Some(dir) = path.parent() {
-            self.last_dir = Some(dir.to_path_buf());
-        }
         let settings = self.anim_ui.sound_settings.clone().unwrap_or_default();
-        match settings.export(&pcm).and_then(|bytes| {
-            write_atomic(path, &bytes)
-                .map_err(|error| error.to_string())
-                .map(|()| bytes.len())
-        }) {
-            Ok(size) => cx.saved(path, tr!("kib", value = size.div_ceil(1024))),
-            Err(error) => cx.fail(tr!(
-                "cannot-export",
-                error = sue_lang::translate("io", &error)
-            )),
-        }
+        let target = path.to_path_buf();
+        self.run_export(cx, What::Sound, path, move |steps| {
+            let mut bytes = 0;
+            sue_platform::fs::write_atomic_seekable(&target, |writer| {
+                bytes = settings
+                    .options()
+                    .write_stereo(
+                        writer,
+                        settings.extension(),
+                        anim::MIX_RATE,
+                        length,
+                        |first, samples, progress| {
+                            steps.go_on()?;
+                            steps.set(progress * 0.95);
+                            mix.render(first, samples);
+                            Ok(())
+                        },
+                    )
+                    .map_err(std::io::Error::other)?;
+                before_writing(&target, steps).map_err(std::io::Error::other)
+            })
+            .map_err(|error| error.to_string())?;
+            Ok(Done {
+                files: 1,
+                bytes,
+                ..Done::default()
+            })
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::peaks;
-    use sue_core::PCMFloat1D;
+    use super::*;
+    use sue_core::{Entity, Rate, Time};
+    use sue_model::{Sequence, Track};
+
+    fn full(pcm: &PCMFloat1D) -> Clip {
+        Clip::new(
+            EntityId::new(),
+            Time::ZERO,
+            Time::from_samples(pcm.frames() as i64, pcm.sample_rate()),
+        )
+    }
 
     #[test]
     fn peaks_take_the_loudest_sample_of_each_stretch() {
         let pcm = PCMFloat1D::new(8, 2, vec![0.1, -0.5, 0.2, 0.0, -0.9, 0.3, 0.0, 0.0]).unwrap();
-        assert_eq!(peaks(&pcm, 2), vec![0.5, 0.9]);
-        assert_eq!(peaks(&pcm, 4).len(), 4);
+        let window = Window::new(&full(&pcm), &pcm);
+        let blocks = peak_blocks(window);
+        assert_eq!(
+            visible_peaks(window, &blocks, 2.0, 0.0..2.0).collect::<Vec<_>>(),
+            [(0, 0.5), (1, 0.9)]
+        );
+        assert_eq!(visible_peaks(window, &blocks, 4.0, 0.0..4.0).count(), 4);
+    }
+
+    #[test]
+    fn waveform_panning_crops_the_full_waveform_and_preserves_single_sample_peaks() {
+        let mut samples = vec![0.0; 8_192];
+        for (frame, value) in [(3, -0.5), (2051, 0.75), (2458, -1.0), (8191, 0.25)] {
+            samples[frame] = value;
+        }
+        let pcm = PCMFloat1D::new(8_192, 1, samples).unwrap();
+        let sound = Window::new(&full(&pcm), &pcm);
+        let blocks = peak_blocks(sound);
+        let peaks = |width, range| visible_peaks(sound, &blocks, width, range).collect::<Vec<_>>();
+        assert_eq!(peaks(8.0, 2.0..4.0), [(2, 1.0), (3, 0.0)]);
+        assert_eq!(peaks(8.0, 2.2..3.9), peaks(8.0, 0.0..8.0)[2..4]);
+        assert_eq!(peaks(8.0, 7.0..8.0), [(7, 0.25)]);
+        assert_eq!(
+            peaks(8_192.0, 2050.0..2053.0),
+            [(2050, 0.0), (2051, 0.75), (2052, 0.0)]
+        );
+        assert!(peaks(8.0, 9.0..10.0).is_empty());
+        assert_eq!(peaks(1_000_000.0, 2000.0..2064.0).len(), 64);
+    }
+
+    #[test]
+    fn waveform_partial_blocks_match_the_faded_samples_after_a_trim() {
+        let pcm = PCMFloat1D::new(1000, 1, vec![1.0; 1200]).unwrap();
+        let mut clip = full(&pcm);
+        assert!(anim::audio::set_timing(
+            &mut clip,
+            &pcm,
+            [0.1; 2],
+            [0.25, 0.45]
+        ));
+        let sound = Window::new(&clip, &pcm);
+        let blocks = peak_blocks(sound);
+        let rendered = sound.rendered().unwrap();
+        for width in [1, 3, 9, 64, 97, 1000] {
+            for (column, shown) in visible_peaks(sound, &blocks, width as f32, 0.0..width as f32) {
+                let start = column * 1000 / width;
+                let end = (column + 1) * 1000 / width;
+                let heard = rendered.samples()[start..end]
+                    .iter()
+                    .copied()
+                    .fold(0.0_f32, f32::max);
+                assert_eq!(shown, heard, "column {column} of {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn audio_edits_invalidate_playback_even_when_the_length_is_unchanged() {
+        let mut arena = Arena::new();
+        let pcm = PCMFloat1D::new(1000, 1, vec![0.25; 1000]).unwrap();
+        let entity = Entity::new("Tone", pcm);
+        let id = entity.id();
+        arena.insert(entity);
+        let (pcm, revision) = clip_sound(&arena, id).unwrap();
+        let mut track = Track::new("Tone", anim::AUDIO);
+        track.insert(Clip::new(id, Time::ZERO, Time::SECOND));
+        let mut sequence = Sequence::new(Rate::FPS_24, anim::MIX_RATE);
+        sequence.tracks.push(track);
+        let key = |sequence: &Sequence| mix_signature(&arena, sequence).unwrap();
+        let original = key(&sequence);
+        let edit = |sequence: &mut Sequence, cuts, fades| {
+            assert!(anim::audio::set_timing(
+                &mut sequence.tracks[0].clips_mut()[0],
+                pcm,
+                cuts,
+                fades
+            ));
+        };
+        edit(&mut sequence, [0.0; 2], [0.2, 0.0]);
+        assert_ne!(key(&sequence), original);
+        edit(&mut sequence, [0.2, 0.0], [0.0; 2]);
+        let head = key(&sequence);
+        edit(&mut sequence, [0.0, 0.2], [0.0; 2]);
+        assert_ne!(key(&sequence), head);
+        edit(&mut sequence, [0.0; 2], [0.0; 2]);
+        assert_eq!(key(&sequence), original);
+        let clip = &sequence.tracks[0].clips()[0];
+        assert_ne!(signature(clip, revision), signature(clip, revision + 1));
+        let mut moved = clip.clone();
+        moved.start = Time::SECOND;
+        anim::audio::set_volume(&mut moved, 0.5);
+        assert_eq!(waveform_key(clip, revision), waveform_key(&moved, revision));
+        assert_ne!(signature(clip, revision), signature(&moved, revision));
+        sequence.tracks[0].muted = true;
+        assert_eq!(mix_signature(&arena, &sequence), None);
     }
 }

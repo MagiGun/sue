@@ -285,8 +285,13 @@ fn rulers_out(
     }
     // Shown with the layers of the same folder: the file knows only its
     // own layer or every layer.
-    let lost = range == ShowRange::SameFolder && owner.is_some();
-    match path {
+    let lost = (range == ShowRange::SameFolder && owner.is_some())
+        || owner.is_some_and(|owner| !path_of.contains_key(&owner))
+        || !found.guides.is_empty()
+        || found.linear_scale.is_some()
+        || rulers::layer_linked(arena, picture)
+        || rulers::guides_linked(arena, picture);
+    match path.filter(|_| !list.is_empty()) {
         Some(path) => {
             out.rulers = Some((path, list));
             out.lines
@@ -301,12 +306,17 @@ fn rulers_out(
 /// `curve`'s keys on frames at `rate`, and whether one sat between
 /// frames.
 fn keys_out(curve: &Curve, rate: Rate) -> (Vec<ClipKey>, bool) {
-    let mut lost = false;
+    // Smooth is one preset. Hand-tuned handles are rebuilt on import.
+    let mut lost = curve
+        .keys()
+        .iter()
+        .any(|key| Ease::of(key.interpolation) == Ease::Smooth)
+        && motion::smoothed(curve) != *curve;
     let keys = curve
         .keys()
         .iter()
         .map(|key| {
-            let frame = key.time.frame(rate).max(0);
+            let frame = key.time.frame(rate).clamp(0, i64::from(u32::MAX));
             lost |= Time::from_frames(frame, rate) != key.time;
             ClipKey {
                 frame: u32::try_from(frame).unwrap_or(u32::MAX),
@@ -319,6 +329,55 @@ fn keys_out(curve: &Curve, rate: Rate) -> (Vec<ClipKey>, bool) {
             }
         })
         .collect();
+    (keys, lost)
+}
+
+/// A layer shows at a frame if any of its clips covers the frame's start.
+/// Merge overlaps before emitting hold keys. An inner clip ending must not
+/// cut off a longer one, and a fractional start belongs on the next frame.
+fn shown_keys(track: &Track, rate: Rate, length: u32) -> (Vec<ClipKey>, bool) {
+    let mut lost = false;
+    let mut boundary = |time: Time| {
+        let frame = time.frame(rate).clamp(0, i64::from(length));
+        let next = frame + i64::from(Time::from_frames(frame, rate) < time);
+        let next = next.min(i64::from(length));
+        lost |= Time::from_frames(next, rate) != time;
+        next as u32
+    };
+    let mut spans: Vec<_> = track
+        .clips()
+        .iter()
+        .map(|clip| (boundary(clip.start), boundary(clip.end())))
+        .collect();
+    spans.sort_unstable();
+    let key = |frame, value| ClipKey {
+        frame,
+        value,
+        interpolation: ClipInterpolation::Hold,
+    };
+    let mut keys = Vec::new();
+    let mut end = 0;
+    for (start, stop) in spans {
+        if start >= stop {
+            lost = true;
+            continue;
+        }
+        if start > end {
+            keys.push(key(end, 0.0));
+        }
+        if keys.is_empty() || start > end {
+            keys.push(key(start, 1.0));
+        } else {
+            // The frame result survives, but not the individual cuts.
+            lost = true;
+        }
+        end = end.max(stop);
+    }
+    if end < length {
+        keys.push(key(end, 0.0));
+    } else if keys.len() == 1 {
+        keys.clear(); // The layer shows for the entire timeline.
+    }
     (keys, lost)
 }
 
@@ -380,37 +439,14 @@ fn timeline_out(
             }
             setup::LAYER => {
                 let Some(path) = setup::track_layer(track).and_then(|id| path_of.get(&id)) else {
+                    lost = true;
                     continue;
                 };
-                let whole = Time::from_frames(i64::from(length), rate);
-                let clips = track.clips();
-                let always =
-                    clips.len() == 1 && clips[0].start <= Time::ZERO && clips[0].end() >= whole;
-                if always {
+                let (keys, cuts_lost) = shown_keys(track, rate, length);
+                lost |= cuts_lost;
+                if keys.is_empty() {
                     continue;
                 }
-                // Where it shows, as keys that hold: 1 from a clip's
-                // start, 0 from its end.
-                let mut keys: Vec<ClipKey> = Vec::new();
-                let mut put = |frame: i64, value: f64| {
-                    let frame = u32::try_from(frame.max(0)).unwrap_or(u32::MAX);
-                    keys.retain(|key| key.frame != frame);
-                    keys.push(ClipKey {
-                        frame,
-                        value,
-                        interpolation: ClipInterpolation::Hold,
-                    });
-                };
-                put(0, 0.0);
-                let mut sorted: Vec<&Clip> = clips.iter().collect();
-                sorted.sort_by_key(|clip| clip.start);
-                for clip in sorted {
-                    put(clip.start.frame(rate), 1.0);
-                    if clip.end() < whole {
-                        put(clip.end().frame(rate), 0.0);
-                    }
-                }
-                keys.sort_by_key(|key| key.frame);
                 tracks.push(ClipTrack {
                     layer: (*path).clone(),
                     property: SHOWN.to_owned(),
@@ -464,15 +500,19 @@ fn timeline_out(
                         lost = true;
                         continue;
                     };
-                    // Only the sound from its start, whole, plays again.
-                    let whole = Time::from_samples(pcm.frames() as i64, pcm.sample_rate());
-                    lost |= clip.source_in != Time::ZERO || clip.duration < whole;
+                    // This format can store gain and mute, but has no
+                    // editable cuts or fades. Embed only what plays.
+                    let Some(sound) = anim::audio::Window::new(clip, pcm).rendered() else {
+                        lost = true;
+                        continue;
+                    };
+                    lost |= matches!(&sound, std::borrow::Cow::Owned(_)) || !clip.enabled;
                     audio.push(ClipAudio {
                         name: track.name.clone(),
                         start: u32::try_from(clip.start.frame(rate).max(0)).unwrap_or(0),
                         volume: anim::volume_of(clip),
-                        muted: track.muted,
-                        file: sue_io::encode_wav_as(pcm, sue_io::SampleDepth::Float32),
+                        muted: track.muted || !clip.enabled,
+                        file: sue_io::encode_wav_as(&sound, sue_io::SampleDepth::Float32),
                     });
                 }
                 lost |= track.clips().len() > 1;
@@ -517,7 +557,11 @@ fn timeline_out(
     // Other timelines, labels, the output frame, scene and shot numbers,
     // onion skin and playback settings have no place in the file yet.
     let picture_entity = arena.get_by_id(picture).ok();
-    lost |= setup::timelines(arena, picture).len() > 1
+    let defaults = setup::Settings::named("");
+    lost |= settings.scene != defaults.scene
+        || settings.shot != defaults.shot
+        || settings.division != defaults.division
+        || setup::timelines(arena, picture).len() > 1
         || picture_entity.is_some_and(|entity| {
             [setup::LABELS, setup::OUTPUT, setup::PLAYBACK, anim::ONION]
                 .iter()
@@ -797,8 +841,11 @@ fn timeline_into(
     parts: &mut Vec<Line>,
 ) -> Edit {
     let rate = rate_of(timeline.fps);
-    let mut lost = !near_rate(rate, timeline.fps);
     let length = timeline.frames.clamp(1, 100_000);
+    let mut lost = !near_rate(rate, timeline.fps)
+        || length != timeline.frames
+        || timeline.playback[0] > timeline.playback[1]
+        || timeline.playback[1] >= length;
     let mut sequence = Sequence::new(rate, anim::MIX_RATE);
     // Tracks as a new timeline gives them, top layer first: an animation
     // folder its cels, a camera folder its camera, every other layer

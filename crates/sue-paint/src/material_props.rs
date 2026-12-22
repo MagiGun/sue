@@ -231,10 +231,78 @@ pub(crate) fn scaled(tile: &RasterTile2D, ratio: f32) -> Option<RasterTile2D> {
     RasterTile2D::from_bytes(nw, nh, PixelFormat::Rgba8, out).ok()
 }
 
-/// The papers registered from materials: each one's name and picture.
-fn papers_lock() -> &'static RwLock<Vec<(String, BrushPicture)>> {
-    static PAPERS: RwLock<Vec<(String, BrushPicture)>> = RwLock::new(Vec::new());
+/// Pictures shared by brush presets. A second tip is available by hash
+/// like a paper, without showing it among the texture choices.
+struct Registered {
+    name: String,
+    hash: ContentHash,
+    picture: BrushPicture,
+    paper: bool,
+}
+
+fn papers_lock() -> &'static RwLock<Vec<Registered>> {
+    static PAPERS: RwLock<Vec<Registered>> = RwLock::new(Vec::new());
     &PAPERS
+}
+
+fn register(name: &str, picture: BrushPicture, paper: bool) -> ContentHash {
+    let hash = picture.hash();
+    let mut pictures = papers_lock()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    pictures.retain(|known| known.name != name || known.paper != paper);
+    pictures.push(Registered {
+        name: name.to_owned(),
+        hash,
+        picture,
+        paper,
+    });
+    hash
+}
+
+/// Bring a paper or dual tip in from its PNG, converting once from
+/// encoded bytes to the coverage hash a live brush and vector line use.
+pub(crate) fn register_brush_picture(name: &str, png: &[u8], paper: bool) -> Option<ContentHash> {
+    let tile = sue_io::decode_png(png).ok()?.tile;
+    let shape = crate::brush::TipShape::from_imported_rgba(
+        name,
+        tile.bytes()?,
+        tile.width(),
+        tile.height(),
+    )?;
+    let mut picture = BrushPicture::of_shape(&shape)?;
+    if paper && tile.width() != tile.height() {
+        // Tip padding centers a stamp. Keeping it in a repeating paper
+        // would add a blank stripe between every pair of tiles.
+        let side = shape.side;
+        let long = tile.width().max(tile.height());
+        let scaled = |n: u32| {
+            ((u64::from(n) * u64::from(side) + u64::from(long / 2)) / u64::from(long)).max(1) as u32
+        };
+        let (width, height) = (scaled(tile.width()), scaled(tile.height()));
+        let (x, y) = ((side - width) / 2, (side - height) / 2);
+        let coverage = (y..y + height)
+            .flat_map(|row| {
+                let at = (row * side + x) as usize;
+                picture.coverage[at..at + width as usize].iter().copied()
+            })
+            .collect();
+        picture = BrushPicture {
+            width,
+            height,
+            coverage,
+            rgb: None,
+        };
+    }
+    Some(register(name, picture, paper))
+}
+
+/// Brush resources live beside the ordinary materials, separate from
+/// the primary tips the palette offers.
+pub(crate) fn brush_pictures(folder: &Path, paper: bool) -> PathBuf {
+    folder
+        .join("brush-pictures")
+        .join(if paper { "paper" } else { "dual" })
 }
 
 /// Makes the picture `pixels` (straight RGBA8, `width` by `height`) a
@@ -247,14 +315,7 @@ pub(crate) fn register_paper(
     height: u32,
 ) -> Option<ContentHash> {
     let shape = crate::brush::TipShape::from_rgba(name, pixels, width, height)?;
-    let picture = BrushPicture::of_shape(&shape)?;
-    let hash = picture.hash();
-    let mut papers = papers_lock()
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    papers.retain(|(known, _)| known != name);
-    papers.push((name.to_owned(), picture));
-    Some(hash)
+    Some(register(name, BrushPicture::of_shape(&shape)?, true))
 }
 
 /// Every paper registered from materials: its name and hash.
@@ -263,24 +324,39 @@ pub(crate) fn papers() -> Vec<(String, ContentHash)> {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .map(|(name, picture)| (name.clone(), picture.hash()))
+        .filter(|entry| entry.paper)
+        .map(|entry| (entry.name.clone(), entry.hash))
         .collect()
 }
 
-/// The registered paper whose hash is `hash`.
+/// The registered paper or second tip whose hash is `hash`.
 pub(crate) fn paper(hash: &ContentHash) -> Option<BrushPicture> {
     papers_lock()
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .find(|(_, picture)| picture.hash() == *hash)
-        .map(|(_, picture)| picture.clone())
+        .find(|entry| entry.hash == *hash)
+        .map(|entry| entry.picture.clone())
 }
 
 /// Registers as papers the materials in `folder` (a materials location)
 /// whose settings say so. Returns how many.
 pub(crate) fn load_papers(folder: &Path) -> usize {
     let mut found = 0;
+    for paper in [true, false] {
+        let Ok(entries) = sue_platform::list_dir(&brush_pictures(folder, paper), true) else {
+            continue;
+        };
+        for path in entries.into_iter().map(|entry| entry.path) {
+            if path.extension().and_then(|s| s.to_str()) == Some("png")
+                && let Some(name) = path.file_stem().and_then(|s| s.to_str())
+                && let Ok(bytes) = sue_platform::fs::read(&path)
+                && register_brush_picture(name, &bytes, paper).is_some()
+            {
+                found += usize::from(paper);
+            }
+        }
+    }
     for keep in Keep::ALL {
         let Ok(entries) = sue_platform::list_dir(&folder.join(keep.dir()), true) else {
             continue;
@@ -313,6 +389,19 @@ pub(crate) fn load_papers(folder: &Path) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rectangular_sut_paper_repeats_without_padded_rows() {
+        let ink = [0, 0, 0, 88].repeat(18);
+        let png = sue_io::encode_png_rgba(9, 2, &ink).unwrap();
+        let id = register_brush_picture("fine weave", &png, true).unwrap();
+        let texture = paper(&id).unwrap();
+        assert_eq!((texture.width, texture.height), (9, 2));
+        assert!(texture.coverage.iter().all(|sample| *sample == 88));
+        let tip = register_brush_picture("fine detail", &png, false).unwrap();
+        assert_eq!(paper(&tip).unwrap().height, 9);
+        assert!(!papers().iter().any(|(name, _)| name == "fine detail"));
+    }
 
     #[test]
     fn the_settings_file_round_trips_and_keeps_what_it_does_not_know() {

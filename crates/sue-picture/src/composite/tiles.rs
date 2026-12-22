@@ -55,6 +55,9 @@ fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
     )
     .hash(&mut hasher);
     layer.live.is_some().hash(&mut hasher);
+    if let Some(bend) = &layer.bend {
+        bend.stamp(&mut hasher);
+    }
     if let Some(mask) = layer.mask {
         stamp(mask, &mut hasher);
     }
@@ -75,6 +78,8 @@ fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
             offset.hash(&mut hasher);
         }
         Source::Paper(rgb) => rgb.map(f32::to_bits).hash(&mut hasher),
+        // A project color can change while the fill's own revision stays put.
+        Source::Solid(rgba) => rgba.map(f32::to_bits).hash(&mut hasher),
         Source::Material { image, .. } => {
             stamp(image, &mut hasher);
             revision(&mut hasher);
@@ -82,7 +87,7 @@ fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
         // A source whose content is not cheap to tell apart counts as
         // changed whenever its entity changed at all; so do a folder's
         // own settings (how it is composited).
-        Source::Group(_) | Source::Correction(_) | Source::Solid(_) | Source::Gradient(_) => {
+        Source::Group(_) | Source::Correction(_) | Source::Gradient(_) => {
             revision(&mut hasher);
         }
     }
@@ -468,6 +473,20 @@ impl Compositor {
     /// unless told; 0 keeps none).
     pub fn set_tile_memory(&mut self, bytes: usize) {
         self.tiles.set_limit(bytes);
+    }
+
+    /// Cached pixel bytes and the configured limit, excluding map overhead.
+    /// Reads counters only, even when a large picture has many tiles.
+    #[must_use]
+    pub fn tile_memory(&self) -> (usize, usize) {
+        (self.tiles.bytes, self.tiles.limit)
+    }
+
+    /// The last timed batch of CPU tiles, in tiles per second. A sync
+    /// without a time budget need not collect any timing at all.
+    #[must_use]
+    pub fn measured_tile_rate(&self) -> Option<f64> {
+        (self.rate.is_finite() && self.rate > 0.0).then_some(self.rate)
     }
 
     /// Composites `pieces` (each within one tile) from `layers` on every

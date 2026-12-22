@@ -30,17 +30,16 @@ impl SuePaint {
             size,
             ..
         } = *press;
-        let Some(before) = doc::raster(&cx.world.arena, layer)
-            .and_then(|raster| raster.bytes())
-            .map(<[u8]>::to_vec)
-        else {
-            return;
-        };
         let geometry = crate::vector::geometry(&cx.world.arena, layer);
+        let lines = crate::vector::lines(&geometry);
+        if !crate::vector::can_replay(&lines) {
+            cx.fail(tr!("lines-cannot-replay"));
+            return;
+        }
         self.gesture = Some(Gesture::VectorErase {
             layer,
-            before,
-            lines: crate::vector::lines(&geometry),
+            before: Vec::new(),
+            lines,
             geometry,
             last: [p.x - offset[0] as f32, p.y - offset[1] as f32],
             radius: (tip_size / 2.0).max(0.5),
@@ -68,6 +67,7 @@ impl SuePaint {
         let p = view.to_picture(viewport, size, pos);
         let Some(Gesture::VectorErase {
             layer,
+            before,
             lines,
             last,
             radius,
@@ -80,33 +80,23 @@ impl SuePaint {
             return;
         };
         let to = [p.x - offset[0] as f32, p.y - offset[1] as f32];
-        let step = (*radius * 0.5).max(0.5);
-        let length = (to[0] - last[0]).hypot(to[1] - last[1]);
-        let count = (length / step).ceil().max(1.0) as usize;
-        let mut erased = false;
-        for n in 1..=count {
-            let t = n as f32 / count as f32;
-            let at = [
-                last[0] + (to[0] - last[0]) * t,
-                last[1] + (to[1] - last[1]) * t,
-            ];
-            if let Some(left) = crate::vector::erase(lines, at, *radius, *mode) {
-                *lines = left;
-                erased = true;
-            }
-        }
+        let erased = Self::erased_between(lines, *last, to, [0.0; 2], *radius, *mode);
         *last = to;
-        if !erased {
+        let Some(left) = erased else {
+            return;
+        };
+        // A gesture that misses every line needs no copy of the page.
+        if before.is_empty() {
+            let Some(bytes) = doc::raster(&cx.world.arena, *layer).and_then(|r| r.bytes()) else {
+                return;
+            };
+            before.extend_from_slice(bytes);
+        }
+        if !Self::paint_lines(cx, *layer, &left) {
             return;
         }
+        *lines = left;
         *changed = true;
-        let layer = *layer;
-        if let Some(raster) = doc::raster_mut(&mut cx.world.arena, layer)
-            && let Some(painted) = crate::vector::render(lines, raster.width(), raster.height())
-            && let (Some(into), Some(from)) = (raster.bytes_mut(), painted.bytes())
-        {
-            into.copy_from_slice(from);
-        }
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, size[0], size[1]]);
@@ -128,19 +118,11 @@ impl SuePaint {
         else {
             return;
         };
-        if !changed {
-            return;
+        if changed
+            && let Some(edit) =
+                Self::painted_edit(cx, layer, &before, geometry, &lines, &label, false)
+        {
+            cx.record(ArenaEdit(edit));
         }
-        let pixels = doc::raster(&cx.world.arena, layer).and_then(|raster| {
-            let patch = doc::diff_patch(&before, raster.bytes()?, raster.width(), raster.height())?;
-            Some(sue_core::txn::RasterEdit::new(
-                layer,
-                label.clone(),
-                vec![patch],
-            ))
-        });
-        let edit =
-            crate::vector::keep(&mut cx.world.arena, layer, geometry, &lines, pixels, &label);
-        cx.record(ArenaEdit(edit));
     }
 }

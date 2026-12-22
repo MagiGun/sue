@@ -68,7 +68,14 @@ impl DialLayout {
         let full = sue_wm::ui::dial_side(density);
         let between = theme.space(Space::P12);
         let width = |side: f32| 2.0 * (button + gap) + side;
-        let stacked = 2.0 * width(full) + between > body.width();
+        // A short, narrow dock fits the dials side by side at a
+        // smaller diameter. Leave their buttons full sized.
+        let compact = if density == Density::Compact && body.height() < 264. {
+            (full * 0.70).ceil()
+        } else {
+            full
+        };
+        let stacked = 2.0 * width(compact) + between > body.width();
         let field = |side: f32| vec2(density.number_box().min(width(side)), density.row());
         let side = if stacked {
             // Too narrow even for one: the dial shrinks, the buttons do not.
@@ -80,7 +87,7 @@ impl DialLayout {
             // height.
             let room = (body.width() - between) / 2.0 - 2.0 * (button + gap);
             let tall = body.height() / 2.0 - gap - density.row();
-            room.min(tall).min(MOST_SIDE).max(full).round()
+            room.min(tall).min(MOST_SIDE).max(full.min(room)).floor()
         };
         Self {
             body,
@@ -193,7 +200,42 @@ impl SuePaint {
         }
         // Under the picture: the zoom and rotation dials with their
         // numbers and buttons, side by side or one above the other.
-        let layout = DialLayout::new(Density::of(ui), body, theme);
+        if !body.is_positive() {
+            return;
+        }
+        let density = Density::of(ui);
+        let layout = DialLayout::new(density, body, theme);
+        let minimum = layout.height() + theme.space(Space::P8) + density.row() * 1.5;
+        if body.height() < minimum {
+            let mut page = child(ui, body, "nav-compact-scroll");
+            sue_wm::ui::ScrollView::vertical("navigator-controls")
+                .min_scrolled_height(0.)
+                .on(theme.panel)
+                .show(&mut page, theme, |ui| {
+                    let width = ui.available_width();
+                    let picture = (width * 0.56).clamp(72., 168.);
+                    let first = Rect::from_min_size(ui.cursor().min, vec2(width, body.height()));
+                    let needed = DialLayout::new(density, first, theme).height()
+                        + theme.space(Space::P8)
+                        + picture;
+                    let (_, area) = ui.allocate_space(vec2(width, needed));
+                    let mut layout = DialLayout::new(density, first, theme);
+                    layout.body = area;
+                    self.navigator_contents(ui, layout, cx, theme);
+                });
+        } else {
+            self.navigator_contents(ui, layout, cx, theme);
+        }
+    }
+
+    fn navigator_contents(
+        &mut self,
+        ui: &mut Ui,
+        layout: DialLayout,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let body = layout.body;
         let controls = theme.space(Space::P8) + layout.height();
         let thumb_area = sue_wm::ui::snap_rect(Rect::from_min_max(
             body.min,
@@ -429,6 +471,11 @@ mod tests {
         );
         // A short palette keeps the picture: the dials stay small.
         assert_eq!(layout(290.0, 160.0).side, full);
+        let tablet = layout(206., 164.);
+        assert!(!tablet.stacked);
+        let [first, second] = tablet.groups(0.);
+        assert!(first.corners[0].left() >= 0. && second.corners[1].right() <= 206.);
+        assert!(first.field.bottom() < 164.);
         // Narrow: one above the other, as small as before, then smaller.
         let narrow = layout(150.0, 400.0);
         assert!(narrow.stacked);

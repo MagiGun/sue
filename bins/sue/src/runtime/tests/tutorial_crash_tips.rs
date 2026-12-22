@@ -818,6 +818,90 @@ fn cc_0437_pen_pressure_settings_adjust_by_drawing() {
     assert_ne!(after, before, "a light hand gets a new curve");
 }
 
+/// Pen calibration uses actual packet intervals, even when many packets
+/// arrive in one frame. Lifting the pen keeps the readings, a mouse
+/// does not look like a full press, and Cancel discards the test.
+#[test]
+fn pressure_pad_shows_the_input_stream_and_clears_it_when_reopened() {
+    use sue_platform::stylus::{self, PenKind, PenSample, PenSource};
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = open("pressure-stream");
+    run(&mut driver, "file.pressure");
+    driver.settle(6);
+    let check = widget(&mut driver, "Check adjusted settings").unwrap();
+    let at = egui::pos2(check.center().x, check.bottom() + 60.0);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let packet = |kind, i: i32| {
+        let mut sample = PenSample::at(
+            PenSource::WaylandTablet,
+            [at.x + i as f32, at.y],
+            f64::from(i) / 200.0,
+        );
+        sample.kind = kind;
+        sample.pressure = Some(0.37);
+        sample.tilt = Some([0.25, 0.5]);
+        sample.twist = Some(146.0);
+        sample.eraser = true;
+        stylus::push_for_test(sample);
+    };
+    packet(PenKind::Down, 0);
+    driver.step(vec![Event::PointerMoved(at), button(at, true)]);
+    for i in 1..=24 {
+        packet(PenKind::Move, i);
+    }
+    let end = at + vec2(24.0, 0.0);
+    driver.step(vec![Event::PointerMoved(end)]);
+    let live = driver.texts.clone();
+    packet(PenKind::Up, 25);
+    driver.step(vec![button(end, false)]);
+    driver.settle(3);
+    let last = driver.texts.clone();
+    let mouse = |kind, pos: Pos2, time| {
+        let mut sample = PenSample::at(PenSource::Mouse, [pos.x, pos.y], time);
+        sample.kind = kind;
+        sample.pressure = Some(1.0);
+        stylus::push_for_test(sample);
+    };
+    mouse(PenKind::Down, at, 1.0);
+    driver.step(vec![Event::PointerMoved(at), button(at, true)]);
+    mouse(PenKind::Move, end, 1.1);
+    driver.step(vec![Event::PointerMoved(end)]);
+    mouse(PenKind::Up, end, 1.2);
+    driver.step(vec![button(end, false)]);
+    stylus::forget_for_test();
+    for text in [
+        "Wayland tablet (eraser)",
+        "37%",
+        "25% / 50%",
+        "146°",
+        "200 Hz",
+    ] {
+        for frame in [&live, &last] {
+            assert!(
+                frame.iter().any(|(shown, _)| shown == text),
+                "{text}: {frame:?}"
+            );
+        }
+    }
+    assert!(live.iter().any(|(text, _)| text == "Live input"));
+    assert!(last.iter().any(|(text, _)| text == "Last stroke"));
+    assert!(shows(&driver, "Mouse"));
+    assert!(shows(&driver, "This pointer reports no pen pressure"));
+    assert!(!shows(&driver, "200 Hz"));
+    click_widget(&mut driver, "Cancel");
+    driver.settle(3);
+    run(&mut driver, "file.pressure");
+    driver.settle(5);
+    assert!(shows(&driver, "Sample rate"));
+    assert!(!shows(&driver, "Last stroke"));
+    assert!(!shows(&driver, "Mouse"));
+}
+
 // ----- Crash Course: the sketch -------------------------------------------------
 
 /// Opens Settings at the page `id`.
@@ -3889,6 +3973,7 @@ fn v13_mesh_transformation_has_its_point_counts() {
     ink_line(&mut driver);
     run(&mut driver, "edit.transform.mesh");
     driver.settle(4);
+    super::paint_handles::transform_settings(&mut driver);
     for row in ["Across", "Down", "Keep original image"] {
         assert!(shows(&driver, row), "{row}: {:?}", driver.texts);
     }

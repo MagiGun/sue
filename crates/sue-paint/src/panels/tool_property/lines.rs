@@ -1,16 +1,17 @@
 //! Tool Property for picked vector lines (the Object tool on a vector
-//! layer): their main and sub color, brush size and brush shape, and how
+//! layer): their colors, brush size, shape and recorded input, and how
 //! the box round them works. A change shows on the lines while its
 //! control is dragged and is kept as one step when it is let go; a hex
 //! code typed recolors them as soon as it is whole.
 
 use egui::Ui;
-use sue_wm::Theme;
 use sue_wm::ui::{
-    Density, Tip, checkbox, dropdown, heading, segmented, slider, text_field, tooltip,
+    Check, Density, Space, Tip, checkbox, dropdown, heading, segmented, slider, text_field, tooltip,
 };
+use sue_wm::{Theme, widgets};
 
 use crate::canvas::lines::LineChange;
+use crate::dialogs::note;
 use crate::studio::SuePaint;
 use crate::tools::Tool;
 use crate::vector::{self, Restyle};
@@ -47,8 +48,23 @@ impl SuePaint {
             &[tr!("main-color"), tr!("sub-color"), tr!("brush-shape")],
             theme,
         );
-        let lines = vector::lines(&vector::geometry(arena, layer));
+        // Until release, geometry holds the pre-drag settings. Follow
+        // the visible preview, including points just added to a curve.
         let picked = self.picked_on(layer).unwrap_or_default();
+        let saved;
+        let lines: &[vector::Line] = if picked.is_empty() {
+            &[]
+        } else if let Some(shown) = self.line_lines_shown.as_deref()
+            && self
+                .line_preview
+                .as_ref()
+                .is_some_and(|preview| preview.layer == layer)
+        {
+            shown
+        } else {
+            saved = vector::layer_lines(arena, layer);
+            &saved
+        };
         // Mode and Adjust line thickness when scaling: how the box works.
         let modes = [tr!("scale"), tr!("free-transform")];
         // On the palettes' grid: its two segments share the row's
@@ -106,6 +122,16 @@ impl SuePaint {
                 .font(theme.text_font(sue_wm::ui::TextRole::Caption))
                 .color(theme.text_muted()),
         );
+        if let Err(reason) = self.drawable(arena) {
+            note(ui, &reason, theme);
+            return true;
+        }
+        // A restyle repaints the layer. Never erase an unknown stroke
+        // while replaying a selected neighbor.
+        if !vector::can_replay(lines) {
+            note(ui, &tr!("lines-cannot-replay"), theme);
+            return true;
+        }
         let mut change: Option<LineChange> = None;
         // Main and sub color: a swatch with the wheel, and the hex code.
         for (slot, name) in [(0, tr!("main-color")), (1, tr!("sub-color"))] {
@@ -258,8 +284,9 @@ impl SuePaint {
                 theme,
             );
         });
-        if change.is_some() {
-            self.pending_lines = change;
+        let input = input_rows(ui, &shown, self.pen_curve, theme);
+        if let Some(change) = change.or(input) {
+            self.pending_lines = Some(change);
         }
         true
     }
@@ -312,6 +339,167 @@ impl SuePaint {
             theme,
         );
     }
+}
+
+/// Replay input changes go through the same preview and undo step as
+/// brush size. A mixed selection leaves every ineligible line alone.
+fn input_rows(
+    ui: &mut Ui,
+    shown: &[&vector::Line],
+    current: sue_model::Response,
+    theme: &Theme,
+) -> Option<LineChange> {
+    let mut recorded = shown.iter().filter_map(|line| line.recorded_input());
+    let Some(first) = recorded.next() else {
+        note(ui, &tr!("lines-no-input"), theme);
+        return None;
+    };
+    let mut available = 1;
+    let mut mixed_level = false;
+    let mut by_speed = Check::from(first.by_speed);
+    let mut flick = Check::from(first.flick);
+    for input in recorded {
+        available += 1;
+        mixed_level |= input.stabilization != first.stabilization;
+        if input.by_speed != first.by_speed {
+            by_speed = Check::Mixed;
+        }
+        if input.flick != first.flick {
+            flick = Check::Mixed;
+        }
+    }
+    if available != shown.len() {
+        note(
+            ui,
+            &tr!(
+                "lines-recorded-count",
+                count = available,
+                picked = shown.len()
+            ),
+            theme,
+        );
+    }
+    let mut change = None;
+    let mut level = f64::from(first.stabilization.min(100));
+    let label = tr!("stabilization");
+    let row = sue_wm::ui::property_grid().row(ui, theme, &label);
+    let response = slider("sue-paint-lines-stabilization", &mut level, 0.0..=100.0)
+        .name(&label)
+        .decimals(0)
+        .step(1.0)
+        .show_at(ui, row.field(), theme);
+    if response.changed() {
+        change = Some(LineChange {
+            restyle: Restyle {
+                stabilization: Some(level as u32),
+                ..Restyle::default()
+            },
+            keep: !response.dragged(),
+        });
+    }
+    tooltip(
+        response,
+        &Tip::new(&label).help(&tr!("lines-stabilization-help")),
+        theme,
+    );
+    let label = tr!("adjust-by-speed");
+    let speed = checkbox("sue-paint-lines-stabilization-speed", &label, by_speed).show(ui, theme);
+    if speed.clicked() {
+        change = Some(LineChange {
+            restyle: Restyle {
+                by_speed: Some(by_speed != Check::On),
+                ..Restyle::default()
+            },
+            keep: true,
+        });
+    }
+    tooltip(
+        speed,
+        &Tip::new(&label).help(&tr!("less-smoothing-as-pen-moves-faster")),
+        theme,
+    );
+    let label = tr!("flick-into-a-point");
+    let run_out = checkbox("sue-paint-lines-flick", &label, flick).show(ui, theme);
+    if run_out.clicked() {
+        change = Some(LineChange {
+            restyle: Restyle {
+                flick: Some(flick != Check::On),
+                ..Restyle::default()
+            },
+            keep: true,
+        });
+    }
+    tooltip(
+        run_out,
+        &Tip::new(&label).help(&tr!("lines-flick-help")),
+        theme,
+    );
+    if mixed_level {
+        note(ui, &tr!("lines-mixed-input"), theme);
+    }
+
+    let mut curves = shown.iter().filter_map(|line| line.pressure_curve());
+    let Some(mut curve) = curves.next() else {
+        note(ui, &tr!("lines-no-pressure"), theme);
+        return change;
+    };
+    let pens = 1 + curves.clone().count();
+    heading(ui, &tr!("lines-pressure-curve"), theme);
+    if pens != shown.len() {
+        note(
+            ui,
+            &tr!("lines-pressure-count", count = pens, picked = shown.len()),
+            theme,
+        );
+    }
+    let mixed = curves.any(|other| other != curve);
+    let choices = [tr!("linear"), tr!("lines-current-pen")];
+    let selected = if mixed {
+        None
+    } else if curve == sue_model::Response::LINEAR {
+        Some(0)
+    } else if curve == current {
+        Some(1)
+    } else {
+        None
+    };
+    let strip = segmented("sue-paint-lines-curve-source", &choices, selected)
+        .full_width()
+        .show(ui, theme);
+    tooltip(
+        strip.response,
+        &Tip::new(&tr!("lines-pressure-curve")).help(&tr!("lines-curve-help")),
+        theme,
+    );
+    let side = (ui.available_width() - 52.0).clamp(60.0, theme.space(Space::P8) * 19.0);
+    let edited = widgets::response_curve(
+        ui,
+        "sue-paint-lines-pressure-graph",
+        &mut curve,
+        side,
+        widgets::CurveLabels::pressure(),
+        theme,
+    );
+    if mixed {
+        note(ui, &tr!("lines-mixed-curves"), theme);
+    }
+    if let Some(index) = strip.picked {
+        curve = if index == 0 {
+            sue_model::Response::LINEAR
+        } else {
+            current
+        };
+    }
+    if edited || strip.picked.is_some() {
+        change = Some(LineChange {
+            restyle: Restyle {
+                pressure_curve: Some(curve),
+                ..Restyle::default()
+            },
+            keep: !ui.input(|input| input.pointer.any_down()),
+        });
+    }
+    change
 }
 
 /// The widest of the row labels `names`, in points.

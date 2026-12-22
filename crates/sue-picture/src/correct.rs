@@ -373,8 +373,8 @@ pub fn split(lines: &mut Vec<Line>, line: usize, along: f32) -> bool {
     if along <= 0.5 || total - along <= 0.5 {
         return false;
     }
-    let first = this.along(vector::part(&this.samples, &arcs, 0.0, along), false);
-    let second = this.along(vector::part(&this.samples, &arcs, along, total), true);
+    let first = this.part(&arcs, 0.0, along, false);
+    let second = this.part(&arcs, along, total, true);
     lines.splice(line..=line, [first, second]);
     true
 }

@@ -38,8 +38,10 @@ struct Page {
     written: BTreeSet<PathBuf>,
     /// Files the save dialog chose, by their staged path.
     handles: HashMap<PathBuf, JsValue>,
-    /// Files dropped on the page, staged.
-    dropped: Vec<PathBuf>,
+    /// Complete drops in CSS pixels. Reading large files can take many frames.
+    dropped: VecDeque<(egui::Pos2, Vec<PathBuf>)>,
+    /// Point of the drop delivered this frame, in the layout's coordinates.
+    drop_position: Option<egui::Pos2>,
     /// Clipboard events for egui.
     events: Vec<egui::Event>,
     /// Draws a frame, so news is seen.
@@ -482,14 +484,30 @@ impl egui::DroppedFile for Staged {
     }
 }
 
-/// The clipboard events and dropped files since the last frame.
-pub(crate) fn take_input() -> (Vec<egui::Event>, Vec<PathBuf>) {
-    with(|page| {
+/// Where this frame's dropped files landed. Loading a file is asynchronous,
+/// so the current cursor could already be over a different document.
+pub fn drop_position() -> Option<egui::Pos2> {
+    with(|page| page.drop_position)
+}
+
+/// Deliver exactly one batch per frame. Never move the pointer or interrupt
+/// a pen stroke just because a file read finished in the background.
+pub(crate) fn take_input(ctx: &egui::Context) -> (Vec<egui::Event>, Vec<PathBuf>) {
+    let (events, dropped, more) = with(|page| {
+        let batch = page.dropped.pop_front();
+        page.drop_position = batch
+            .as_ref()
+            .map(|(pos, _)| *pos / ctx.zoom_factor().max(0.01));
         (
             std::mem::take(&mut page.events),
-            std::mem::take(&mut page.dropped),
+            batch.map_or_else(Vec::new, |(_, paths)| paths),
+            !page.dropped.is_empty(),
         )
-    })
+    });
+    if more {
+        ctx.request_repaint();
+    }
+    (events, dropped)
 }
 
 fn listen(
@@ -624,8 +642,14 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
         let Some(event) = event.dyn_ref::<ClipboardEvent>() else {
             return;
         };
-        event.prevent_default();
         waiting.set(false);
+        // The page handles a copied image as a file drop in the capture
+        // phase. It still counts as an answer to Ctrl+V. Do not request
+        // clipboard text or also paste the source URL into a text layer.
+        if event.default_prevented() {
+            return;
+        }
+        event.prevent_default();
         if let Some(text) = event
             .clipboard_data()
             .and_then(|data| data.get_data("text/plain").ok())
@@ -647,13 +671,15 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
         };
         event.prevent_default();
         let dropped = files(event.data_transfer().and_then(|data| data.files()));
+        let at = egui::pos2(event.client_x() as f32, event.client_y() as f32);
         spawn_local(async move {
+            let mut batch = Vec::new();
             for file in dropped {
                 let path = slot().join(safe_name(&file.name()));
                 match read_file(&file).await {
                     Ok(bytes) => {
                         stage(&path, &bytes);
-                        with(|page| page.dropped.push(path));
+                        batch.push(path);
                     }
                     Err(why) => with(|page| {
                         page.news.push_back(PickNews::Failed(format!(
@@ -662,6 +688,9 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
                         )));
                     }),
                 }
+            }
+            if !batch.is_empty() {
+                with(|page| page.dropped.push_back((at, batch)));
             }
             wake();
         });

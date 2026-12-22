@@ -72,6 +72,14 @@ struct Show {
 }
 
 impl GpuShows {
+    /// Page storage held by this tab, including any live preview. This
+    /// walks page metadata, so Information calls it only on a slow refresh.
+    pub(crate) fn page_memory(&self, doc: &Doc) -> Option<u64> {
+        self.shows
+            .get(&doc.gpu_key)
+            .map(|show| show.compositor.memory())
+    }
+
     /// Whether tab `doc` was drawn by the GPU in the last frame.
     pub(crate) fn shows(&self, doc: &Doc) -> bool {
         self.shows.get(&doc.gpu_key).is_some_and(|show| show.shown)
@@ -169,6 +177,87 @@ enum Why {
     Unmeasured,
 }
 
+/// A tab can be presented on the CPU even after the GPU won the probe.
+/// Remember what happened at that decision, without probing again when
+/// the Information palette opens or asking the device for its state.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Path {
+    #[default]
+    Unknown,
+    Chosen(bool, Why),
+    Proof,
+    Recording,
+    Busy,
+    Unsupported(&'static str),
+    Waiting,
+    Lost,
+    Failed,
+    MissingTexture,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CanvasReport {
+    path: Path,
+    watch: Option<Instant>,
+    elapsed: Option<std::time::Duration>,
+}
+
+impl CanvasReport {
+    /// Subscribe while this tab's details are visible. A dormant or
+    /// closed palette does not add timer calls to normal painting.
+    pub(crate) fn watch(&mut self, now: Instant) {
+        self.watch = Some(now);
+    }
+
+    fn begin(&mut self, now: Instant) -> Option<Instant> {
+        self.watch
+            .take()
+            .filter(|seen| {
+                now.saturating_duration_since(*seen) <= std::time::Duration::from_millis(500)
+            })
+            .map(|_| Instant::now())
+    }
+
+    fn finish(&mut self, path: Path, start: Option<Instant>, changed: bool) {
+        if self.path != path {
+            self.path = path;
+            self.elapsed = None;
+        }
+        // Only time work which refreshed the screen, not repeated idle
+        // syncs. No device waits, so GPU time is explicitly excluded.
+        if changed {
+            self.elapsed = start.map(|start| start.elapsed());
+        }
+    }
+
+    pub(crate) fn last_sync(&self) -> Option<std::time::Duration> {
+        self.elapsed
+    }
+
+    pub(crate) fn on_gpu(&self) -> Option<bool> {
+        match self.path {
+            Path::Unknown => None,
+            Path::Chosen(true, _) => Some(true),
+            _ => Some(false),
+        }
+    }
+
+    pub(crate) fn reason(&self) -> String {
+        match self.path {
+            Path::Unknown => tr!("canvas-decided-when-shown"),
+            Path::Chosen(on_gpu, why) => explain(on_gpu, why),
+            Path::Proof => tr!("info-cpu-proof"),
+            Path::Recording => tr!("info-cpu-recording"),
+            Path::Busy => tr!("info-cpu-busy"),
+            Path::Unsupported(reason) => tr!("info-cpu-unsupported", reason = reason),
+            Path::Waiting => tr!("info-cpu-waiting"),
+            Path::Lost => tr!("info-cpu-lost"),
+            Path::Failed => tr!("info-cpu-failed"),
+            Path::MissingTexture => tr!("info-cpu-texture"),
+        }
+    }
+}
+
 /// The decision of this launch, its reason and a count of its changes.
 static STATUS: Mutex<(bool, Why)> = Mutex::new((false, Why::Unknown));
 static STATUS_REVISION: AtomicU64 = AtomicU64::new(0);
@@ -199,6 +288,10 @@ pub fn status() -> String {
     let (on_gpu, why) = *STATUS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    explain(on_gpu, why)
+}
+
+fn explain(on_gpu: bool, why: Why) -> String {
     match why {
         Why::Unknown => tr!("canvas-decided-when-shown"),
         Why::Off => tr!("canvas-cpu-setting-off"),
@@ -344,7 +437,7 @@ impl GpuShows {
     /// Whether the setting, the device and the measurement let pictures
     /// composite on the GPU, asked for the tab with GPU canvas `key`;
     /// notes why for Settings.
-    pub(crate) fn wanted(&mut self, cx: &mut AppletContext<'_>, key: Option<u64>) -> bool {
+    fn wanted(&mut self, cx: &mut AppletContext<'_>, key: Option<u64>) -> (bool, Why) {
         // A tab not asked about before: a picture opened.
         let opened = key.is_some_and(|key| self.asked.insert(key));
         let suits = cx.textures.canvas_gpu_suits();
@@ -367,7 +460,7 @@ impl GpuShows {
             },
         };
         set_status(on_gpu, why);
-        on_gpu
+        (on_gpu, why)
     }
 }
 
@@ -383,12 +476,14 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) {
         let key = self.docs.get(index).map(|doc| doc.gpu_key);
-        let use_gpu =
-            self.gpu.wanted(cx, key) && !self.proof_on && !self.timelapse_recording(index, cx);
+        let (wanted, why) = self.gpu.wanted(cx, key);
+        let use_gpu = wanted && !self.proof_on && !self.timelapse_recording(index, cx);
         let Some(doc) = self.docs.get_mut(index) else {
             return;
         };
         let arena = &cx.world.arena;
+        let timed = doc.canvas_report.begin(cx.view.now);
+        let before = doc.compositor.display().2;
         // Parked, this only notes what changed (the tabs' modified dot
         // follows it).
         doc.compositor.sync(arena);
@@ -398,6 +493,19 @@ impl SuePaint {
         let shown = self.gpu.shows.get(&key).is_some_and(|show| show.shown);
         let busy = doc.compositor.live().is_some() || within.is_some();
         let failed = self.gpu.shows.get(&key).is_some_and(|show| show.failed);
+        let mut path = if !wanted {
+            Path::Chosen(false, why)
+        } else if self.proof_on {
+            Path::Proof
+        } else if !use_gpu {
+            Path::Recording
+        } else if failed {
+            Path::Failed
+        } else if busy && !shown {
+            Path::Busy
+        } else {
+            Path::Chosen(false, Why::NoGpu)
+        };
         if use_gpu && !failed && (shown || !busy) {
             if let Some(gpu) = cx.textures.canvas_gpu() {
                 let show = self.gpu.shows.entry(key).or_insert_with(|| Show {
@@ -427,6 +535,7 @@ impl SuePaint {
                 let lost = gpu.is_lost();
                 match result {
                     Ok(drawn) => {
+                        let changed = !drawn.is_empty() || doc.compositor.display().2 != before;
                         if !show.shown {
                             show.mips = None;
                         }
@@ -435,16 +544,21 @@ impl SuePaint {
                         }
                         show.shown = true;
                         doc.compositor.park();
+                        doc.canvas_report
+                            .finish(Path::Chosen(true, why), timed, changed);
                         return;
                     }
-                    Err(GpuRenderError::Unsupported(_)) => {
+                    Err(GpuRenderError::Unsupported(reason)) => {
+                        path = Path::Unsupported(reason);
                         show.shown = false;
                     }
                     Err(GpuRenderError::Waiting) => {
+                        path = Path::Waiting;
                         show.shown = false;
                         self.gpu.waiting = true;
                     }
                     Err(GpuRenderError::Gpu(_)) if lost => {
+                        path = Path::Lost;
                         // Nothing on that device is any use now; a new
                         // device gets every page again.
                         show.shown = false;
@@ -452,6 +566,7 @@ impl SuePaint {
                         self.gpu.tell("the graphics card was lost");
                     }
                     Err(GpuRenderError::Gpu(error)) => {
+                        path = Path::Failed;
                         show.shown = false;
                         show.failed = true;
                         show.compositor.release(gpu);
@@ -466,6 +581,9 @@ impl SuePaint {
             show.shown = false;
         }
         self.cpu_screen(index, within, cx);
+        let doc = &mut self.docs[index];
+        let changed = doc.compositor.display().2 != before;
+        doc.canvas_report.finish(path, timed, changed);
     }
 
     /// Brings tab `index` up to the arena on the CPU, taking the screen
@@ -526,7 +644,8 @@ impl SuePaint {
         };
         if texture.is_none() {
             show.shown = false;
-            if cx.textures.canvas_gpu().is_some_and(|gpu| gpu.is_lost()) {
+            let lost = cx.textures.canvas_gpu().is_some_and(|gpu| gpu.is_lost());
+            if lost {
                 show.compositor.forget();
                 self.gpu.tell("the graphics card was lost");
             } else {
@@ -535,6 +654,15 @@ impl SuePaint {
                     .tell("the graphics card no longer shows the canvas");
             }
             self.cpu_screen(index, None, cx);
+            self.docs[index].canvas_report.finish(
+                if lost {
+                    Path::Lost
+                } else {
+                    Path::MissingTexture
+                },
+                None,
+                true,
+            );
         }
         texture
     }
@@ -592,5 +720,37 @@ impl Doc {
         } else {
             self.compositor.pixel(x, y)
         }
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn information_times_only_requested_changed_syncs_and_resets_on_fallback() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut report = CanvasReport::default();
+        let now = Instant::now();
+        assert!(report.begin(now).is_none());
+        report.watch(now);
+        let start = report.begin(now);
+        assert!(start.is_some());
+        assert!(report.begin(now).is_none());
+        report.finish(Path::Chosen(true, Why::On), start, true);
+        assert_eq!(report.on_gpu(), Some(true));
+        let measured = report.last_sync();
+        assert!(measured.is_some());
+        report.finish(Path::Chosen(true, Why::On), None, false);
+        assert_eq!(report.last_sync(), measured);
+        report.finish(Path::Proof, None, false);
+        assert_eq!(report.on_gpu(), Some(false));
+        assert!(report.last_sync().is_none());
+        assert!(report.reason().contains("proofing"));
+        report.finish(Path::Unsupported("large picture"), None, true);
+        assert!(report.reason().contains("large picture"));
+        report.watch(now);
+        let late = now.checked_add(std::time::Duration::from_secs(1)).unwrap();
+        assert!(report.begin(late).is_none());
     }
 }

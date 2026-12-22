@@ -15,6 +15,9 @@
 
 use sue_core::{PixelFormat, RasterTile2D};
 
+mod avi;
+pub use avi::MjpegAvi;
+
 /// "MP4 (H.264)", the name a dialog shows for [`MovieFormat::Mp4H264`].
 const MP4_NAME: &str = "MP4 (H.264)";
 /// "AVI (Motion JPEG)", the name for [`MovieFormat::MjpegAvi`].
@@ -32,6 +35,10 @@ const BAD_RATE: &str = "the frame rate is not usable";
 const BAD_SOUND: &str = "the sound's rate or channel count does not fit the format";
 const NO_PIXELS: &str = "the frame has no 8-bit RGBA pixels";
 const NO_FRAMES: &str = "the movie has no frames";
+const AVI_FULL: &str =
+    "this AVI exceeds the 4 GiB RIFF limit or available storage. Export a shorter range";
+const SOUND_AHEAD: &str =
+    "the sound runs too far ahead of the video. Send the movie in shorter blocks";
 const ENCODER_FAILED: &str = "the system encoder failed";
 /// What a movie dialog says when it pads an odd size by one pixel.
 pub const PADDED_NOTE: &str = "MP4 needs an even width and height: one pixel is added";
@@ -48,7 +55,7 @@ pub enum MovieFormat {
     /// H.264 High video and AAC-LC sound in MP4, encoded by the operating
     /// system (`sue_platform::movie` says whether this system has it).
     Mp4H264,
-    /// Motion JPEG in AVI, Sue's own writer: everywhere, no sound.
+    /// Motion JPEG in AVI with optional 16-bit PCM sound on every system.
     MjpegAvi,
 }
 
@@ -92,7 +99,7 @@ impl MovieFormat {
     /// Whether the format carries a sound track.
     #[must_use]
     pub fn carries_sound(self) -> bool {
-        matches!(self, Self::Mp4H264)
+        !self.sound_rates().is_empty()
     }
 
     /// The sound rates the format takes: Windows' AAC encoder takes 44100
@@ -100,8 +107,7 @@ impl MovieFormat {
     #[must_use]
     pub fn sound_rates(self) -> &'static [u32] {
         match self {
-            Self::Mp4H264 => &[44_100, 48_000],
-            Self::MjpegAvi => &[],
+            Self::Mp4H264 | Self::MjpegAvi => &[44_100, 48_000],
         }
     }
 
@@ -272,6 +278,16 @@ impl MovieSettings {
         f64::from(self.rate.0) / f64::from(self.rate.1.max(1))
     }
 
+    /// Number of complete sample frames under the first `frames` video
+    /// frames. Divide the accumulated duration once, so adjacent cuts
+    /// meet exactly even at fractional video rates.
+    #[must_use]
+    pub fn sound_frames(&self, frames: usize) -> u64 {
+        let Some(sound) = self.sound else { return 0 };
+        let samples = frames as u128 * u128::from(sound.rate) * u128::from(self.rate.1);
+        u64::try_from(samples / u128::from(self.rate.0.max(1))).unwrap_or(u64::MAX)
+    }
+
     /// Checks the settings against `format`.
     ///
     /// # Errors
@@ -325,6 +341,10 @@ pub enum MovieError {
     NoPixels,
     /// No frame was pushed.
     NoFrames,
+    /// The AVI would exceed the classic RIFF limit or available storage.
+    AviFull,
+    /// More than 16 MiB of audio was queued before its frames.
+    SoundAhead,
     /// The system encoder refused; the detail is the system's own text.
     Encoder(String),
 }
@@ -343,6 +363,8 @@ impl MovieError {
             Self::BadSound => BAD_SOUND,
             Self::NoPixels => NO_PIXELS,
             Self::NoFrames => NO_FRAMES,
+            Self::AviFull => AVI_FULL,
+            Self::SoundAhead => SOUND_AHEAD,
             Self::Encoder(_) => ENCODER_FAILED,
         }
     }
@@ -540,225 +562,6 @@ pub fn rgba_to_nv12(tile: &RasterTile2D) -> Result<Nv12, MovieError> {
         height: out_height,
         bytes: out,
     })
-}
-
-/// A Motion JPEG AVI being written, frame by frame. It is also a
-/// [`MovieSink`] (no sound track), begun with [`MjpegAvi::sink`].
-#[derive(Debug)]
-pub struct MjpegAvi {
-    width: u32,
-    height: u32,
-    /// Frames a second as numerator and denominator.
-    rate: (u32, u32),
-    /// The JPEG quality frames are pushed at as a [`MovieSink`].
-    quality: u8,
-    /// The settings, when begun as a [`MovieSink`].
-    settings: MovieSettings,
-    /// The `movi` list's chunks so far.
-    movi: Vec<u8>,
-    /// Each frame's offset in `movi` (from the `movi` tag) and length.
-    index: Vec<(u32, u32)>,
-    largest: u32,
-}
-
-fn put(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) {
-    out.extend_from_slice(tag);
-    put(out, body.len() as u32);
-    out.extend_from_slice(body);
-    if body.len() % 2 == 1 {
-        out.push(0);
-    }
-}
-
-fn list(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
-    out.extend_from_slice(b"LIST");
-    put(out, body.len() as u32 + 4);
-    out.extend_from_slice(kind);
-    out.extend_from_slice(body);
-}
-
-impl MjpegAvi {
-    /// A video of `width` by `height` pictures, `fps` a second.
-    #[must_use]
-    pub fn new(width: u32, height: u32, fps: u32) -> Self {
-        let settings = MovieSettings::new(width, height, fps.max(1));
-        Self {
-            width,
-            height,
-            rate: (fps.max(1), 1),
-            quality: MovieQuality::Normal.jpeg_quality(),
-            settings,
-            movi: Vec::new(),
-            index: Vec::new(),
-            largest: 0,
-        }
-    }
-
-    /// Begins a Motion JPEG AVI as a [`MovieSink`].
-    ///
-    /// # Errors
-    /// Settings [`MovieSettings::check`] refuses for this format; a sound
-    /// track, which an AVI of Sue's does not carry.
-    pub fn sink(settings: MovieSettings) -> Result<Self, MovieError> {
-        settings.check(MovieFormat::MjpegAvi)?;
-        Ok(Self {
-            rate: settings.rate,
-            quality: settings.quality.jpeg_quality(),
-            settings,
-            ..Self::new(settings.width, settings.height, 1)
-        })
-    }
-
-    /// Adds a frame already encoded as a JPEG of the video's size.
-    pub fn push_jpeg(&mut self, jpeg: &[u8]) {
-        // Offsets count from the `movi` tag, which is 4 bytes before.
-        let offset = self.movi.len() as u32 + 4;
-        chunk(&mut self.movi, b"00dc", jpeg);
-        self.index.push((offset, jpeg.len() as u32));
-        self.largest = self.largest.max(jpeg.len() as u32);
-    }
-
-    /// Adds `tile` as a frame, a JPEG at `quality` over white.
-    ///
-    /// # Errors
-    /// If the tile is not the video's size or will not encode.
-    pub fn push_frame(&mut self, tile: &RasterTile2D, quality: u8) -> Result<(), String> {
-        if tile.width() != self.width || tile.height() != self.height {
-            return Err(format!(
-                "every frame is {} by {} pixels",
-                self.width, self.height
-            ));
-        }
-        let jpeg = crate::encode_as(tile, "jpg", quality, 1)?;
-        self.push_jpeg(&jpeg);
-        Ok(())
-    }
-
-    /// How many frames it has.
-    #[must_use]
-    pub fn frames(&self) -> usize {
-        self.index.len()
-    }
-
-    /// The finished file.
-    #[must_use]
-    pub fn finish(self) -> Vec<u8> {
-        let frames = self.index.len() as u32;
-        let (numerator, denominator) = (self.rate.0.max(1), self.rate.1.max(1));
-        // Frames a second, rounded, where the header wants a whole number.
-        let fps = numerator.div_ceil(denominator).max(1);
-        let micros = u64::from(denominator) * 1_000_000 / u64::from(numerator);
-        let mut avih = Vec::with_capacity(56);
-        put(&mut avih, u32::try_from(micros).unwrap_or(u32::MAX));
-        put(&mut avih, self.largest.saturating_mul(fps));
-        put(&mut avih, 0);
-        put(&mut avih, 0x10); // It has an index.
-        put(&mut avih, frames);
-        put(&mut avih, 0);
-        put(&mut avih, 1);
-        put(&mut avih, self.largest);
-        put(&mut avih, self.width);
-        put(&mut avih, self.height);
-        for _ in 0..4 {
-            put(&mut avih, 0);
-        }
-        let mut strh = Vec::with_capacity(56);
-        strh.extend_from_slice(b"vids");
-        strh.extend_from_slice(b"MJPG");
-        put(&mut strh, 0);
-        put(&mut strh, 0); // Priority and language.
-        put(&mut strh, 0);
-        put(&mut strh, denominator); // Scale over rate is the frame time.
-        put(&mut strh, numerator);
-        put(&mut strh, 0);
-        put(&mut strh, frames);
-        put(&mut strh, self.largest);
-        put(&mut strh, u32::MAX);
-        put(&mut strh, 0);
-        let (w, h) = (
-            self.width.min(0x7FFF) as u16,
-            self.height.min(0x7FFF) as u16,
-        );
-        for value in [0_u16, 0, w, h] {
-            strh.extend_from_slice(&value.to_le_bytes());
-        }
-        let mut strf = Vec::with_capacity(40);
-        put(&mut strf, 40);
-        put(&mut strf, self.width);
-        put(&mut strf, self.height);
-        strf.extend_from_slice(&1_u16.to_le_bytes());
-        strf.extend_from_slice(&24_u16.to_le_bytes());
-        strf.extend_from_slice(b"MJPG");
-        put(
-            &mut strf,
-            self.width.saturating_mul(self.height).saturating_mul(3),
-        );
-        for _ in 0..4 {
-            put(&mut strf, 0);
-        }
-        let mut strl = Vec::new();
-        chunk(&mut strl, b"strh", &strh);
-        chunk(&mut strl, b"strf", &strf);
-        let mut hdrl = Vec::new();
-        chunk(&mut hdrl, b"avih", &avih);
-        list(&mut hdrl, b"strl", &strl);
-        let mut idx1 = Vec::with_capacity(self.index.len() * 16);
-        for (offset, length) in &self.index {
-            idx1.extend_from_slice(b"00dc");
-            put(&mut idx1, 0x10); // A key frame.
-            put(&mut idx1, *offset);
-            put(&mut idx1, *length);
-        }
-        let mut body = Vec::with_capacity(self.movi.len() + idx1.len() + 512);
-        body.extend_from_slice(b"AVI ");
-        list(&mut body, b"hdrl", &hdrl);
-        list(&mut body, b"movi", &self.movi);
-        chunk(&mut body, b"idx1", &idx1);
-        let mut out = Vec::with_capacity(body.len() + 8);
-        out.extend_from_slice(b"RIFF");
-        put(&mut out, body.len() as u32);
-        out.extend_from_slice(&body);
-        out
-    }
-}
-
-impl MovieSink for MjpegAvi {
-    fn format(&self) -> MovieFormat {
-        MovieFormat::MjpegAvi
-    }
-
-    fn settings(&self) -> &MovieSettings {
-        &self.settings
-    }
-
-    fn push_frame(&mut self, frame: &RasterTile2D) -> Result<(), MovieError> {
-        if frame.width() != self.width || frame.height() != self.height {
-            return Err(MovieError::WrongSize);
-        }
-        if frame.format() != PixelFormat::Rgba8 || frame.bytes().is_none() {
-            return Err(MovieError::NoPixels);
-        }
-        MjpegAvi::push_frame(self, frame, self.quality).map_err(MovieError::Encoder)
-    }
-
-    fn push_sound(&mut self, _samples: &[f32]) -> Result<(), MovieError> {
-        Err(MovieError::NoSoundTrack)
-    }
-
-    fn frames(&self) -> usize {
-        self.index.len()
-    }
-
-    fn finish(self: Box<Self>) -> Result<Vec<u8>, MovieError> {
-        if self.index.is_empty() {
-            return Err(MovieError::NoFrames);
-        }
-        Ok(MjpegAvi::finish(*self))
-    }
 }
 
 /// One top-level box of an MP4: where it starts and how long it is.
@@ -1429,10 +1232,7 @@ mod tests {
             channels: 2,
         });
         assert!(settings.check(MovieFormat::Mp4H264).is_ok());
-        assert_eq!(
-            settings.check(MovieFormat::MjpegAvi),
-            Err(MovieError::NoSoundTrack)
-        );
+        assert!(settings.check(MovieFormat::MjpegAvi).is_ok());
         settings.sound = Some(MovieSound {
             rate: 48_000,
             channels: 6,
@@ -1484,7 +1284,7 @@ mod tests {
         assert_eq!(MovieFormat::from_id("mov"), None);
         assert_eq!(MovieFormat::Mp4H264.extension(), "mp4");
         assert!(MovieFormat::Mp4H264.carries_sound());
-        assert!(!MovieFormat::MjpegAvi.carries_sound());
+        assert!(MovieFormat::MjpegAvi.carries_sound());
         // Higher quality never squeezes harder.
         for pair in MovieQuality::ALL.windows(2) {
             assert!(pair[0].h264_quality() < pair[1].h264_quality());
@@ -1519,10 +1319,12 @@ mod tests {
             rate: 48_000,
             channels: 2,
         });
-        assert_eq!(
-            MjpegAvi::sink(settings).err(),
-            Some(MovieError::NoSoundTrack)
-        );
+        let mut scored: Box<dyn MovieSink> = Box::new(MjpegAvi::sink(settings).unwrap());
+        scored.push_frame(&solid(16, 8, [90, 90, 90, 255])).unwrap();
+        scored.push_sound(&[0.5, -0.5]).unwrap();
+        let bytes = scored.finish().unwrap();
+        assert!(bytes.windows(4).any(|tag| tag == b"auds"));
+        assert_eq!(decode_frames(&bytes).unwrap().0.len(), 1);
         // The sink writes what the plain writer writes.
         let mut plain = MjpegAvi::new(16, 8, 12);
         plain
@@ -1687,6 +1489,8 @@ mod tests {
             MovieError::BadSound,
             MovieError::NoPixels,
             MovieError::NoFrames,
+            MovieError::AviFull,
+            MovieError::SoundAhead,
             MovieError::Encoder(String::new()),
         ] {
             texts.push(error.text());

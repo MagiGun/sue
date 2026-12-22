@@ -30,7 +30,7 @@ fn png(path: &Path) {
 }
 
 #[test]
-fn sue_opens_in_the_workspace_with_nothing_recent_and_on_start_with_recents() {
+fn sue_starts_on_the_launcher_with_or_without_recent_projects() {
     let (host, root) = temp_host("start-boot");
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
@@ -40,15 +40,17 @@ fn sue_opens_in_the_workspace_with_nothing_recent_and_on_start_with_recents() {
             .unwrap()
             .remembering(true)
     };
-    // A first start: nothing recent, so the workspace and its empty page
-    // with New and Open, never an empty Sue START.
+    // The first start offers Draw directly, even with no recent files.
     let mut runtime = boot();
     frame_with(&mut runtime, &ctx, start, Vec::new());
+    assert!(runtime.shell.hub_open());
+    assert_eq!(runtime.shell.page(), None);
+    let draw = side(&runtime, StartButton::Draw);
+    frames(&mut runtime, &ctx, size, start, click_at(draw.center()));
     assert_eq!(
         runtime.shell.page().map(AppletId::as_str),
         Some(sue_paint::ID)
     );
-    assert!(!runtime.shell.hub_open(), "already in place");
     std::fs::create_dir_all(&root).unwrap();
     let photo = root.join("photo.png");
     png(&photo);
@@ -177,7 +179,7 @@ fn start_lists_recent_projects_greys_gone_ones_and_brings_kept_work_back() {
         .hub_rows()
         .iter()
         .map(|(row, _)| row.clone())
-        .filter(|row| !matches!(row, HubRow::Remove(_) | HubRow::Discard(_)))
+        .filter(|row| matches!(row, HubRow::Open(_) | HubRow::Recover(_)))
         .collect();
     // Newest first: the album was saved after the photo was opened.
     assert_eq!(cards.len(), 3, "{cards:?}");
@@ -505,8 +507,7 @@ fn on_start(tag: &str, size: egui::Vec2, recent: bool) -> (Runtime, PathBuf, Pat
     std::fs::create_dir_all(&root).unwrap();
     let photo = root.join("photo.png");
     png(&photo);
-    // Sue boots on its first frame, into the workspace with nothing
-    // recent; Sue START comes after.
+    // Sue boots on its first frame. Add the fixture after that.
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     if recent {
         runtime.request(
@@ -535,8 +536,10 @@ fn starts_side_bar_buttons_run_the_commands_sue_has() {
     assert_eq!(
         side_buttons(&runtime),
         [
+            StartButton::Draw,
             StartButton::New,
             StartButton::Open,
+            StartButton::Recovery,
             StartButton::Palette,
             StartButton::Settings,
             StartButton::About
@@ -618,15 +621,17 @@ fn the_keyboard_reaches_the_side_bar() {
             }
         });
     };
-    // With nothing recent, focus starts on New; Down walks to Open, and
+    // With nothing recent, focus starts on Draw. Down walks to Open, and
     // Space presses it.
     let (mut runtime, root, photo) = on_start("start-side-keys", size, false);
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
     assert_eq!(
         focused_rect(&ctx),
-        Some(side(&runtime, StartButton::New)),
-        "focus starts on New"
+        Some(side(&runtime, StartButton::Draw)),
+        "focus starts on Draw"
     );
+    press(&mut runtime, egui::Key::ArrowDown);
+    assert_eq!(focused_rect(&ctx), Some(side(&runtime, StartButton::New)));
     press(&mut runtime, egui::Key::ArrowDown);
     assert_eq!(focused_rect(&ctx), Some(side(&runtime, StartButton::Open)));
     press(&mut runtime, egui::Key::Space);
@@ -653,7 +658,7 @@ fn the_keyboard_reaches_the_side_bar() {
     let card = hub_row(&runtime, &HubRow::Open(photo.clone())).unwrap();
     assert_eq!(focused_rect(&ctx), Some(card), "focus starts on the card");
     press(&mut runtime, egui::Key::ArrowLeft);
-    assert_eq!(focused_rect(&ctx), Some(side(&runtime, StartButton::New)));
+    assert_eq!(focused_rect(&ctx), Some(side(&runtime, StartButton::Draw)));
     // Up from the first wraps to the last, About Sue.
     press(&mut runtime, egui::Key::ArrowUp);
     assert_eq!(focused_rect(&ctx), Some(side(&runtime, StartButton::About)));
@@ -676,7 +681,7 @@ fn a_narrow_start_folds_the_side_bar_to_its_icons() {
     let start = Instant::now();
     let (mut runtime, root, photo) = on_start("start-side-narrow", size, true);
     frames(&mut runtime, &ctx, size, start, |_| Vec::new());
-    assert_eq!(side_buttons(&runtime).len(), 5);
+    assert_eq!(side_buttons(&runtime).len(), 7);
     for (what, rect) in runtime.shell.start_buttons() {
         assert!(
             (rect.width() - rect.height()).abs() < 0.5,
@@ -712,7 +717,7 @@ fn a_narrow_start_folds_the_side_bar_to_its_icons() {
         runtime.shell.form_factor(),
         sue_platform::FormFactor::Mobile
     );
-    assert_eq!(side_buttons(&runtime).len(), 5);
+    assert_eq!(side_buttons(&runtime).len(), 7);
     for (what, rect) in runtime.shell.start_buttons() {
         assert!(rect.height() >= 44.0, "{what:?} takes a finger: {rect:?}");
         assert!(rect.right() < 70.0, "{what:?} keeps to the edge: {rect:?}");
@@ -765,10 +770,12 @@ fn every_side_bar_button_shows_a_focus_ring_and_a_tooltip() {
         look(&mut runtime, &ctx, now, Vec::new());
     }
     let buttons = runtime.shell.start_buttons().to_vec();
-    assert_eq!(buttons.len(), 5);
+    assert_eq!(buttons.len(), 7);
     let hints = [
+        (StartButton::Draw, "Open Sue Paint or return to your canvas"),
         (StartButton::New, "Make a new canvas"),
         (StartButton::Open, "Open a picture or a project from a file"),
+        (StartButton::Recovery, "Open a copy of an earlier save"),
         (StartButton::Palette, "Find any command by its name"),
         (StartButton::Settings, "Change how Sue looks and works"),
         (
@@ -832,4 +839,358 @@ fn every_side_bar_button_shows_a_focus_ring_and_a_tooltip() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn draw_resumes_the_exact_current_canvas_and_sample_opens_editable_layers() {
+    let ctx = egui::Context::default();
+    let size = vec2(1366., 768.);
+    let start = Instant::now();
+    let (mut runtime, root, _) = on_start("start-sample", size, false);
+    let paint = AppletId::new(sue_paint::ID).unwrap();
+    let focus = |rt: &Runtime| rt.applets.get(&paint).and_then(|a| a.focus()).unwrap();
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    let choose = |rt: &mut Runtime, key: &str| {
+        let rect = rt
+            .shell
+            .start_templates()
+            .iter()
+            .find(|(id, _)| id == key)
+            .unwrap()
+            .1;
+        frames(rt, &ctx, size, start, click_at(rect.center()));
+        assert_eq!(rt.shell.page(), Some(&paint));
+    };
+    choose(&mut runtime, "sample.sailing");
+    let first = focus(&runtime);
+    let before = sue_paint::doc::layers(&runtime.engine.world.arena, first)
+        .iter()
+        .map(|l| l.id)
+        .collect::<Vec<_>>();
+    assert_eq!(before.len(), 5);
+    let to_start = |rt: &mut Runtime| {
+        rt.request(ShellRequest::Hub, &mut NoTextures, start);
+        frames(rt, &ctx, size, start, |_| Vec::new());
+    };
+    to_start(&mut runtime);
+    let draw = side(&runtime, StartButton::Draw);
+    frames(&mut runtime, &ctx, size, start, click_at(draw.center()));
+    assert_eq!(focus(&runtime), first);
+    assert_eq!(runtime.shell.page(), Some(&paint));
+    to_start(&mut runtime);
+    choose(&mut runtime, "Transparent Sprite");
+    let second = focus(&runtime);
+    assert_ne!(first, second);
+    let arena = &runtime.engine.world.arena;
+    let layers = sue_paint::doc::layers(arena, second);
+    assert_eq!(layers.len(), 1);
+    let tile = sue_paint::doc::raster(arena, layers[0].id).unwrap();
+    assert_eq!((tile.width(), tile.height()), (512, 512));
+    assert!(before.iter().all(|id| arena.get_by_id(*id).is_ok()));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn start_search_filters_by_folder_and_enter_opens_the_right_picture() {
+    let ctx = egui::Context::default();
+    let size = vec2(1440., 900.);
+    let start = Instant::now();
+    let (mut runtime, root, first) = on_start("start-find", size, true);
+    let folder = root.join("Aurora");
+    std::fs::create_dir_all(&folder).unwrap();
+    let next = folder.join("photo.png");
+    png(&next);
+    runtime.request(
+        ShellRequest::Remember {
+            path: next.clone(),
+            saved: true,
+        },
+        &mut NoTextures,
+        start,
+    );
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    press(
+        &mut runtime,
+        &ctx,
+        start,
+        egui::Key::F,
+        egui::Modifiers::COMMAND,
+    );
+    frames(&mut runtime, &ctx, size, start, |f| {
+        if f == 0 {
+            vec![egui::Event::Text("aurora".into())]
+        } else {
+            vec![]
+        }
+    });
+    assert!(hub_row(&runtime, &HubRow::Open(first.clone())).is_none());
+    assert!(hub_row(&runtime, &HubRow::Open(next)).is_some());
+    press(
+        &mut runtime,
+        &ctx,
+        start,
+        egui::Key::Enter,
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(
+        runtime.shell.page().map(AppletId::as_str),
+        Some(sue_paint::ID)
+    );
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+    assert!(
+        hub_row(&runtime, &HubRow::Open(first)).is_some(),
+        "returning clears the filter"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn start_buttons_do_not_overlap_the_templates_at_phone_or_tablet_width() {
+    let size = vec2(390., 844.);
+    let (mut runtime, root, _) = on_start("start-touch", size, false);
+    let ctx = egui::Context::default();
+    let start = Instant::now();
+    for (form, size) in [
+        ("phone", vec2(320., 568.)),
+        ("phone", vec2(390., 844.)),
+        ("phone", vec2(712., 320.)),
+        ("tablet", vec2(768., 1024.)),
+        ("tablet", vec2(1180., 820.)),
+    ] {
+        runtime
+            .engine
+            .history
+            .apply(
+                &mut runtime.engine.world,
+                sue_wm::RiceEdit(sue_rice::SetRiceValue::new(
+                    sue_wm::INTERFACE_KEY,
+                    sue_rice::RiceValue::Text(form.to_owned()),
+                )),
+            )
+            .unwrap();
+        frames(&mut runtime, &ctx, size, start, |_| vec![]);
+        let draw = side(&runtime, StartButton::Draw);
+        assert!(
+            runtime.shell.page_rect().contains_rect(draw),
+            "{form} {size:?} {draw:?}"
+        );
+        let buttons = runtime.shell.start_buttons();
+        for (i, (_, rect)) in buttons.iter().enumerate() {
+            assert!(rect.height() >= 44.);
+            assert!(
+                buttons[i + 1..]
+                    .iter()
+                    .all(|(_, other)| !other.intersects(*rect))
+            );
+        }
+        let choices = runtime.shell.start_templates();
+        assert_eq!(choices.len(), 7);
+        for (i, (_, rect)) in choices.iter().enumerate() {
+            assert!(
+                rect.height() >= 44. && rect.right() <= size.x,
+                "{form}: {rect:?}"
+            );
+            assert!(
+                choices[i + 1..]
+                    .iter()
+                    .all(|(_, other)| !other.intersects(*rect))
+            );
+            assert!(buttons.iter().all(|(_, other)| !other.intersects(*rect)));
+        }
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn start_list_opens_files_and_keeps_remove_separate() {
+    let size = vec2(1440., 900.);
+    let (mut runtime, root, path) = on_start("start-list", size, true);
+    let ctx = egui::Context::default();
+    let start = Instant::now();
+    frames(&mut runtime, &ctx, size, start, |_| vec![]);
+    let mode = runtime.shell.start_view_button().unwrap();
+    let photo = HubRow::Open(path.clone());
+    let card = hub_row(&runtime, &photo).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(mode.center()));
+    let row = hub_row(&runtime, &photo).unwrap();
+    let remove = hub_row(&runtime, &HubRow::Remove(path.clone())).unwrap();
+    assert!(row.height() < card.height() * 0.5);
+    assert!(row.width() > card.width());
+    assert!(remove.width() >= 44. && !row.contains(remove.center()));
+    frames(&mut runtime, &ctx, size, start, click_at(row.center()));
+    assert_eq!(
+        runtime.shell.page().map(AppletId::as_str),
+        Some(sue_paint::ID)
+    );
+    runtime.request(ShellRequest::Hub, &mut NoTextures, start);
+    frames(&mut runtime, &ctx, size, start, |_| vec![]);
+    let remove = hub_row(&runtime, &HubRow::Remove(path.clone())).unwrap();
+    frames(&mut runtime, &ctx, size, start, click_at(remove.center()));
+    assert!(hub_row(&runtime, &photo).is_none());
+    assert!(path.exists());
+    assert!(runtime.shell.hub_open());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn start_favorites_and_labels_survive_a_new_view_and_dont_open_a_project() {
+    use sue_wm::LabelEdit;
+    let size = vec2(1440., 900.);
+    let (mut rt, root, path) = on_start("start-library", size, true);
+    let start = Instant::now();
+    let ctx = egui::Context::default();
+    let draw = |rt: &mut Runtime| frames(rt, &ctx, size, start, |_| vec![]);
+    let click =
+        |rt: &mut Runtime, at: egui::Rect| frames(rt, &ctx, size, start, click_at(at.center()));
+    let button = |rt: &Runtime, key: &str| {
+        rt.shell
+            .start_library_control(key)
+            .unwrap_or_else(|| panic!("missing {key}"))
+    };
+    let row = |rt: &Runtime, what: HubRow| {
+        hub_row(rt, &what).unwrap_or_else(|| panic!("missing {what:?}"))
+    };
+    let saved = std::fs::read(&path).unwrap();
+    draw(&mut rt);
+    let mode = rt.shell.start_view_button().unwrap();
+    click(&mut rt, mode);
+    let star = row(&rt, HubRow::Star(path.clone()));
+    assert!(star.width() >= 44.);
+    assert!(!row(&rt, HubRow::Open(path.clone())).contains(star.center()));
+    assert!(!row(&rt, HubRow::Remove(path.clone())).contains(star.center()));
+    click(&mut rt, star);
+    assert!(rt.work().is_favorite(&path));
+    let label = button(&rt, "labels");
+    click(&mut rt, label);
+    let open = |rt: &mut Runtime| {
+        let tag = row(rt, HubRow::Labels(path.clone()));
+        click(rt, tag);
+        let input = button(rt, "input");
+        click(rt, input);
+        frames(rt, &ctx, size, start, |f| {
+            if f == 0 {
+                vec![egui::Event::Text("Night studies".to_owned())]
+            } else {
+                vec![]
+            }
+        });
+    };
+    open(&mut rt);
+    press(
+        &mut rt,
+        &ctx,
+        start,
+        egui::Key::Escape,
+        egui::Modifiers::NONE,
+    );
+    if rt.shell.start_library_control("save").is_some() {
+        press(
+            &mut rt,
+            &ctx,
+            start,
+            egui::Key::Escape,
+            egui::Modifiers::NONE,
+        );
+    }
+    assert!(!rt.work().has_label(&path, "Night studies"));
+    open(&mut rt);
+    let save = button(&rt, "save");
+    click(&mut rt, save);
+    draw(&mut rt);
+    assert!(rt.work().has_label(&path, "Night studies"));
+    let other = root.join("New.png");
+    png(&other);
+    rt.request(
+        ShellRequest::Remember {
+            path: other.clone(),
+            saved: true,
+        },
+        &mut NoTextures,
+        start,
+    );
+    draw(&mut rt);
+    let search = rt.shell.start_search().unwrap();
+    click(&mut rt, search);
+    frames(&mut rt, &ctx, size, start, |f| {
+        if f == 0 {
+            vec![egui::Event::Text("nigHt".to_owned())]
+        } else {
+            vec![]
+        }
+    });
+    assert!(hub_row(&rt, &HubRow::Open(path.clone())).is_some());
+    assert!(hub_row(&rt, &HubRow::Open(other.clone())).is_none());
+    press(
+        &mut rt,
+        &ctx,
+        start,
+        egui::Key::Escape,
+        egui::Modifiers::NONE,
+    );
+    draw(&mut rt);
+    rt.request(ShellRequest::Forget(path.clone()), &mut NoTextures, start);
+    draw(&mut rt);
+    assert!(hub_row(&rt, &HubRow::Open(path.clone())).is_none());
+    let starred = button(&rt, "favorites");
+    click(&mut rt, starred);
+    assert!(hub_row(&rt, &HubRow::Open(path.clone())).is_some());
+    assert!(hub_row(&rt, &HubRow::Open(other.clone())).is_none());
+    let off = row(&rt, HubRow::Star(path.clone()));
+    click(&mut rt, off);
+    draw(&mut rt);
+    assert!(!rt.work().is_favorite(&path));
+    assert!(rt.work().has_label(&path, "Night studies"));
+    assert!(rt.shell.hub_open());
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    rt.request(
+        ShellRequest::Labels(LabelEdit::ForFile {
+            path: path.clone(),
+            names: vec!["".into(), "Plants".into(), "  Plants ".into()],
+        }),
+        &mut NoTextures,
+        start,
+    );
+    assert!(rt.work().has_label(&path, "Plants"));
+    assert!(!rt.work().has_label(&path, "Night studies"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn start_more_projects_goes_beyond_the_first_twelve_on_a_phone() {
+    let size = vec2(390., 844.);
+    let (mut rt, root, path) = on_start("start-page", size, true);
+    let ctx = egui::Context::default();
+    let start = Instant::now();
+    for i in 0..16 {
+        let next = root.join(format!("Image-{i}.png"));
+        png(&next);
+        rt.request(
+            ShellRequest::Remember {
+                path: next,
+                saved: true,
+            },
+            &mut NoTextures,
+            start,
+        );
+    }
+    frames(&mut rt, &ctx, size, start, |_| vec![]);
+    let count = |rt: &Runtime| {
+        rt.shell
+            .hub_rows()
+            .iter()
+            .filter(|(key, _)| matches!(key, HubRow::Open(_)))
+            .count()
+    };
+    assert_eq!(count(&rt), 12);
+    assert!(hub_row(&rt, &HubRow::Open(path)).is_none());
+    let more = rt.shell.start_library_control("more").unwrap();
+    assert!(more.width() >= 44.);
+    assert!(more.height() >= 44.);
+    for key in ["favorites", "labels"] {
+        let area = rt.shell.start_library_control(key).unwrap();
+        assert!(area.width() >= 36. && area.right() <= size.x);
+        assert!(!area.intersects(rt.shell.start_search().unwrap()));
+    }
+    let _ = std::fs::remove_dir_all(root);
 }

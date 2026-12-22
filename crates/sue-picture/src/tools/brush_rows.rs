@@ -12,7 +12,8 @@
 //! [`BrushRows::read_from`]) that a build which does not know them keeps
 //! untouched.
 
-use sue_model::brush::{Mixing, Spacing, param};
+use sue_brush::paint::wet::{MixingSpace, SplitLoad};
+use sue_model::brush::{Binding, Combine, Mixing, Spacing, input, param};
 use sue_model::{BlendMode, BrushPreset};
 
 /// The tagged fields [`BrushRows`] keeps in a brush preset.
@@ -79,6 +80,100 @@ impl Gap {
     }
 }
 
+/// What changes the short side of a dab independently of its diameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThicknessSource {
+    Fixed,
+    Tilt,
+    Pressure,
+    Speed,
+    /// An imported curve, chain or other input the simple controls cannot
+    /// represent. Keep it exactly as authored.
+    Custom,
+}
+
+/// Original ASPECT bindings, including disabled and unfamiliar ones.
+/// Editing the two endpoints writes a standard linear additive binding,
+/// so a stroke only needs its usual preset and recorded pen samples.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ThicknessDynamics(Vec<Binding>);
+
+impl ThicknessDynamics {
+    fn of_preset(preset: &BrushPreset) -> Self {
+        Self(preset.bindings(param::ASPECT).cloned().collect())
+    }
+
+    #[must_use]
+    pub fn source(&self) -> ThicknessSource {
+        let [binding] = self.0.as_slice() else {
+            return if self.0.is_empty() {
+                ThicknessSource::Fixed
+            } else {
+                ThicknessSource::Custom
+            };
+        };
+        if !binding.on
+            || binding.combine != Combine::Add
+            || binding.min != 0.0
+            || binding.curve != sue_model::Response::LINEAR
+            || !binding.extra.is_empty()
+            || !(-1.0..=1.0).contains(&binding.max)
+        {
+            return ThicknessSource::Custom;
+        }
+        match binding.input.as_str() {
+            input::TILT => ThicknessSource::Tilt,
+            input::PRESSURE => ThicknessSource::Pressure,
+            input::SPEED => ThicknessSource::Speed,
+            _ => ThicknessSource::Custom,
+        }
+    }
+
+    /// Short side at full tilt, pressure or speed, as a share of the diameter.
+    #[must_use]
+    pub fn endpoint(&self, base: f32) -> f32 {
+        (base + self.0.first().map_or(0.0, |b| b.max)).clamp(0.01, 1.0)
+    }
+
+    /// Returns whether a setting changed. A custom binding is read-only.
+    pub fn set(&mut self, source: ThicknessSource, base: f32, end: f32) -> bool {
+        if self.source() == ThicknessSource::Custom || !base.is_finite() || !end.is_finite() {
+            return false;
+        }
+        let input = match source {
+            ThicknessSource::Tilt => input::TILT,
+            ThicknessSource::Pressure => input::PRESSURE,
+            ThicknessSource::Speed => input::SPEED,
+            ThicknessSource::Fixed => return !std::mem::take(&mut self.0).is_empty(),
+            ThicknessSource::Custom => return false,
+        };
+        let difference = end.clamp(0.01, 1.0) - base.clamp(0.01, 1.0);
+        let binding = Binding::new(param::ASPECT, input)
+            .range(0.0, difference)
+            .added();
+        if self.0.first() == Some(&binding) {
+            return false;
+        }
+        self.0 = vec![binding];
+        true
+    }
+
+    fn apply(&self, preset: &mut BrushPreset) {
+        if preset.bindings(param::ASPECT).eq(self.0.iter()) {
+            return;
+        }
+        // Applying an unrelated row over a custom brush must never clear
+        // its existing curves. A fresh preset can take the saved chain.
+        if Self::of_preset(preset).source() == ThicknessSource::Custom {
+            return;
+        }
+        preset
+            .dynamics
+            .retain(|binding| binding.param != param::ASPECT);
+        preset.dynamics.extend(self.0.iter().cloned());
+    }
+}
+
 /// The settings of a brush preset that a sub tool's tip has no word for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PresetRows {
@@ -94,8 +189,14 @@ pub struct PresetRows {
     /// How much it softens what is under it, 0 to 1 (blur intensity,
     /// `Mixing::blur`).
     pub blur: f32,
+    /// How the wet brush combines its colors and the paint on the canvas.
+    pub mixing_space: MixingSpace,
+    /// Independently carried main and sub paint on the two sides of the nib.
+    pub split_load: Option<SplitLoad>,
     /// The tip's thickness: its short side over its long one, 0.01 to 1.
     pub thickness: f32,
+    /// How the thickness changes while drawing.
+    pub thickness_by: ThicknessDynamics,
     /// The thickness runs up and down (the tip is narrow across) instead
     /// of across (the tip is low).
     pub vertical: bool,
@@ -119,7 +220,10 @@ impl Default for PresetRows {
             amount: 1.0,
             stretch: 0.0,
             blur: 0.0,
+            mixing_space: MixingSpace::Classic,
+            split_load: None,
             thickness: 1.0,
+            thickness_by: ThicknessDynamics::default(),
             vertical: false,
             density: 1.0,
             gap: Gap::Normal,
@@ -171,7 +275,10 @@ impl PresetRows {
             amount: mix.load,
             stretch: mix.pull,
             blur: mix.blur,
+            mixing_space: MixingSpace::of_preset(preset),
+            split_load: SplitLoad::of_preset(preset),
             thickness: preset.value(param::ASPECT).unwrap_or(1.0).clamp(0.01, 1.0),
+            thickness_by: ThicknessDynamics::of_preset(preset),
             vertical: flag_of(preset, field::VERTICAL, false),
             density: preset.value(param::DENSITY).unwrap_or(1.0).clamp(0.0, 1.0),
             gap,
@@ -189,6 +296,8 @@ impl PresetRows {
     /// are the caller's: they need the shapes' pictures.
     pub fn apply(&self, preset: &mut BrushPreset, spacing: f32) {
         preset.blend = self.blend;
+        self.mixing_space.write(preset);
+        SplitLoad::write(preset, self.split_load);
         if let Some(mix) = &mut preset.mix {
             mix.load = self.amount.clamp(0.0, 1.0);
             mix.pull = self.stretch.clamp(0.0, 1.0);
@@ -196,8 +305,9 @@ impl PresetRows {
         }
         let thickness = self.thickness.clamp(0.01, 1.0);
         preset.set(param::ASPECT, thickness);
+        self.thickness_by.apply(preset);
         put(preset, field::VERTICAL, flag(self.vertical));
-        if self.vertical && thickness < 1.0 {
+        if self.vertical && self.directional() {
             // Narrow across: the same low tip turned a quarter.
             let angle = preset.value(param::ANGLE).unwrap_or(0.0);
             preset.set(param::ANGLE, angle + 90.0);
@@ -223,12 +333,18 @@ impl PresetRows {
         }
     }
 
+    /// A circular tip can turn into an ellipse partway through the stroke.
+    #[must_use]
+    pub fn directional(&self) -> bool {
+        self.thickness < 1.0 || self.thickness_by.0.iter().any(|b| b.on)
+    }
+
     /// The angle a tip read back from a preset these settings were laid
     /// on ([`Self::apply`]) had before: the quarter turn of a vertical
     /// thickness taken off `angle`.
     #[must_use]
     pub fn unturned(&self, angle: f32) -> f32 {
-        if self.vertical && self.thickness < 1.0 {
+        if self.vertical && self.directional() {
             angle - 90.0
         } else {
             angle
@@ -263,6 +379,8 @@ impl Default for AntiOverflow {
     reason = "switches of Tool Property, one each"
 )]
 pub struct BrushRows {
+    /// How the stroke responds to movement and shapes its ends.
+    pub response: sue_brush::input::StrokeResponse,
     /// The preset's settings a person changed; `None` while they are as
     /// the sub tool's brush has them.
     pub preset: Option<PresetRows>,
@@ -283,6 +401,7 @@ pub struct BrushRows {
 impl Default for BrushRows {
     fn default() -> Self {
         Self {
+            response: sue_brush::input::StrokeResponse::default(),
             preset: None,
             snapping: true,
             correction_by_speed: false,
@@ -297,6 +416,7 @@ impl BrushRows {
     /// Writes the settings that are not the preset's own into `preset`
     /// as tagged fields.
     pub fn write_to(&self, preset: &mut BrushPreset) {
+        self.response.write_to(preset);
         put(preset, field::SNAPPING, flag(self.snapping));
         put(preset, field::BY_SPEED, flag(self.correction_by_speed));
         put(preset, field::BY_SCALE, flag(self.correction_by_scale));
@@ -324,6 +444,7 @@ impl BrushRows {
                 })
             });
         Self {
+            response: sue_brush::input::StrokeResponse::from_preset(preset),
             preset: Some(PresetRows::of_preset(preset)),
             snapping: flag_of(preset, field::SNAPPING, true),
             correction_by_speed: flag_of(preset, field::BY_SPEED, false),
@@ -345,13 +466,80 @@ mod tests {
     }
 
     #[test]
+    fn nib_endpoints_use_one_standard_binding_and_can_widen_or_flatten() {
+        for (source, input, start, end) in [
+            (ThicknessSource::Tilt, input::TILT, 1.0, 0.2),
+            (ThicknessSource::Pressure, input::PRESSURE, 0.25, 0.9),
+            (ThicknessSource::Speed, input::SPEED, 0.7, 0.15),
+        ] {
+            let mut preset = mixing();
+            let mut rows = PresetRows::of_preset(&preset);
+            rows.thickness = start;
+            rows.vertical = true;
+            assert!(rows.thickness_by.set(source, start, end));
+            assert!(rows.directional());
+            rows.apply(&mut preset, 0.1);
+            let back = BrushPreset::from_bytes(&preset.to_bytes()).unwrap();
+            let read = PresetRows::of_preset(&back);
+            assert_eq!(read, rows);
+            assert_eq!(read.thickness_by.source(), source);
+            assert_eq!(read.unturned(back.value(param::ANGLE).unwrap()), 10.0);
+            let bindings: Vec<_> = back.bindings(param::ASPECT).collect();
+            assert_eq!(bindings.len(), 1);
+            assert_eq!(bindings[0].input, input);
+            assert_eq!(bindings[0].apply(start, 0.0), start);
+            assert!((bindings[0].apply(start, 1.0) - end).abs() < 1e-6);
+            assert!((read.thickness_by.endpoint(start) - end).abs() < 1e-6);
+            rows.vertical = false;
+            assert!(rows.thickness_by.set(ThicknessSource::Fixed, start, end));
+            rows.apply(&mut preset, 0.1);
+            assert!(preset.bindings(param::ASPECT).next().is_none());
+        }
+    }
+
+    #[test]
+    fn nib_custom_curves_survive_an_unrelated_edit_and_a_fresh_preset() {
+        let mut preset = mixing();
+        let mut future = Binding::new(param::ASPECT, "future-input").switched(false);
+        future.extra.push(("future-field".to_owned(), vec![42]));
+        let chain = vec![
+            Binding::new(param::ASPECT, input::TILT)
+                .curve(sue_model::Response::new(&[
+                    [0.0, 0.0],
+                    [0.4, 0.8],
+                    [1.0, 1.0],
+                ]))
+                .range(0.2, 0.8),
+            future,
+        ];
+        preset.dynamics.extend(chain.clone());
+        let mut rows = PresetRows::of_preset(&preset);
+        assert_eq!(rows.thickness_by.source(), ThicknessSource::Custom);
+        assert!(!rows.thickness_by.set(ThicknessSource::Tilt, 1.0, 0.3));
+        rows.density = 0.4;
+        for mut target in [preset, mixing()] {
+            rows.apply(&mut target, 0.1);
+            rows.apply(&mut target, 0.1);
+            assert!(target.bindings(param::ASPECT).eq(chain.iter()));
+            let back = BrushPreset::from_bytes(&target.to_bytes()).unwrap();
+            assert!(back.bindings(param::ASPECT).eq(chain.iter()));
+        }
+    }
+
+    #[test]
     fn every_row_reads_back_from_the_preset_it_was_laid_on() {
         let rows = PresetRows {
             blend: BlendMode::Multiply,
             amount: 0.4,
             stretch: 0.7,
             blur: 0.25,
+            mixing_space: MixingSpace::Pigment,
+            split_load: Some(SplitLoad {
+                softness: 0.38,
+                angle: -48.0,
+            }),
             thickness: 0.3,
+            thickness_by: ThicknessDynamics::default(),
             vertical: true,
             density: 0.55,
             gap: Gap::Fixed,
@@ -401,6 +589,15 @@ mod tests {
     #[test]
     fn the_canvas_switches_round_trip_and_default_when_unsaid() {
         let rows = BrushRows {
+            response: sue_brush::input::StrokeResponse {
+                correct_velocity: true,
+                full_speed: 950.0,
+                stroke_preview: true,
+                hold_lift: true,
+                size_min: 0.12,
+                opacity_min: 0.3,
+                density_min: Some(0.4),
+            },
             preset: None,
             snapping: false,
             correction_by_speed: true,

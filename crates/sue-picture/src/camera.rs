@@ -16,9 +16,9 @@
 
 use sue_core::txn::{SetExtension, SpawnEntity};
 use sue_core::{Arena, CHILD, Entity, EntityId, Relation, Time, Value};
-use sue_model::{Animation, Interpolation, Key, Sequence};
+use sue_model::{Animation, Sequence};
 
-use crate::anim::motion::{Ease, smoothed};
+use crate::anim::motion::{self, Ease};
 
 use crate::doc::{self, Edit};
 
@@ -313,45 +313,21 @@ pub fn key_value(
     value: f64,
     ease: Ease,
 ) -> Edit {
-    let mut animation = arena
-        .get_by_id(folder)
-        .ok()
-        .and_then(|entity| entity.ext::<Animation>())
-        .cloned()
-        .unwrap_or_default();
-    animation.channel_mut(channel).insert(Key {
+    motion::put_keys(
+        arena,
+        folder,
         time,
-        value,
-        interpolation: ease.interpolation(),
-    });
-    let curve = animation.channel(channel).map(smoothed).unwrap_or_default();
-    *animation.channel_mut(channel) = curve;
-    Edit::new(tr!("camera-keyframe")).then(SetExtension::set(folder, animation))
+        &[(channel, value)],
+        ease,
+        tr!("camera-keyframe"),
+    )
 }
 
 /// The edit that switches `folder`'s camera keys at `time` to `ease`;
 /// `None` when none change.
 #[must_use]
 pub fn set_ease(arena: &Arena, folder: EntityId, time: Time, ease: Ease) -> Option<Edit> {
-    let mut animation = arena.get_by_id(folder).ok()?.ext::<Animation>()?.clone();
-    let mut any = false;
-    for channel in VALUES {
-        let Some(curve) = animation.channel(channel) else {
-            continue;
-        };
-        let mut curve = curve.clone();
-        if let Some(mut key) = curve.keys().iter().find(|key| key.time == time).copied()
-            && Ease::of(key.interpolation) != ease
-        {
-            key.interpolation = ease.interpolation();
-            curve.insert(key);
-            *animation.channel_mut(channel) = smoothed(&curve);
-            any = true;
-        }
-    }
-    any.then(|| {
-        Edit::new(tr!("switch-keyframe-interpolation")).then(SetExtension::set(folder, animation))
-    })
+    motion::ease_where(arena, folder, &[time], ease, |name| VALUES.contains(&name))
 }
 
 /// The times `folder`'s camera has keyframes at.
@@ -389,28 +365,22 @@ pub fn unswung_at(arena: &Arena, folder: EntityId, time: Time, camera: &Camera) 
 /// The edit that keys `folder`'s camera at `time` standing as `camera`.
 #[must_use]
 pub fn key(arena: &Arena, folder: EntityId, time: Time, camera: Camera) -> Edit {
-    let mut animation = arena
-        .get_by_id(folder)
-        .ok()
-        .and_then(|entity| entity.ext::<Animation>())
-        .cloned()
-        .unwrap_or_default();
-    // The middle of the view is kept before its swing round a centre of
-    // rotation, so the camera stands where it was shown.
+    // Keep the middle of the view before its swing about the pivot.
     let center = unswung_at(arena, folder, time, &camera);
-    for (channel, value) in [
-        (X, center[0]),
-        (Y, center[1]),
-        (SCALE, camera.scale),
-        (ANGLE, camera.angle),
-    ] {
-        animation.channel_mut(channel).insert(Key {
-            time,
-            value: f64::from(value),
-            interpolation: Interpolation::Linear,
-        });
-    }
-    Edit::new(tr!("camera-keyframe")).then(SetExtension::set(folder, animation))
+    let values = [
+        (X, f64::from(center[0])),
+        (Y, f64::from(center[1])),
+        (SCALE, f64::from(camera.scale)),
+        (ANGLE, f64::from(camera.angle)),
+    ];
+    motion::put_keys(
+        arena,
+        folder,
+        time,
+        &values,
+        Ease::Linear,
+        tr!("camera-keyframe"),
+    )
 }
 
 /// The edit that takes the key of `channel` (one of [`VALUES`]) of
@@ -423,26 +393,18 @@ pub fn delete_value_key(
     channel: &str,
     time: Time,
 ) -> Option<Edit> {
-    let mut animation = arena.get_by_id(folder).ok()?.ext::<Animation>()?.clone();
-    animation.channel(channel)?;
-    animation.channel_mut(channel).remove(time)?;
-    let curve = animation.channel(channel).map(smoothed).unwrap_or_default();
-    *animation.channel_mut(channel) = curve;
-    Some(Edit::new(tr!("delete-camera-keyframe")).then(SetExtension::set(folder, animation)))
+    motion::delete_where(arena, folder, time, tr!("delete-camera-keyframe"), |name| {
+        name == channel
+    })
 }
 
 /// The edit that takes `folder`'s camera keyframe at `time` away, if it has
 /// one.
 #[must_use]
 pub fn delete_key(arena: &Arena, folder: EntityId, time: Time) -> Option<Edit> {
-    let mut animation = arena.get_by_id(folder).ok()?.ext::<Animation>()?.clone();
-    let mut any = false;
-    for channel in VALUES {
-        if animation.channel(channel).is_some() {
-            any |= animation.channel_mut(channel).remove(time).is_some();
-        }
-    }
-    any.then(|| Edit::new(tr!("delete-camera-keyframe")).then(SetExtension::set(folder, animation)))
+    motion::delete_where(arena, folder, time, tr!("delete-camera-keyframe"), |name| {
+        VALUES.contains(&name)
+    })
 }
 
 #[cfg(test)]

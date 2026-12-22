@@ -7,7 +7,8 @@ use std::fmt::Write as _;
 use sue_core::RasterTile2D;
 
 use super::xml::escape;
-use crate::pdf::{PdfBookmark, PdfDocument, PdfImage, PdfItem, PdfPage, write_pdf};
+use crate::pdf::{PdfBookmark, PdfDocument, PdfItem, PdfPage, write_pdf_with_pages};
+use crate::press::PressProfile;
 use crate::zip::ZipWriter;
 
 /// A book of pictures.
@@ -29,25 +30,23 @@ pub struct PictureBook {
     pub dpi: f32,
 }
 
-/// A page as 8-bit RGB over white.
-fn rgb_of(page: &RasterTile2D) -> Result<Vec<u8>, String> {
-    let bytes = page.bytes().ok_or("pages are 8-bit RGBA")?;
-    Ok(bytes
-        .chunks(4)
-        .flat_map(|pixel| {
-            let alpha = u32::from(pixel[3]);
-            [0, 1, 2].map(|channel| {
-                ((u32::from(pixel[channel]) * alpha + 255 * (255 - alpha)) / 255) as u8
-            })
-        })
-        .collect())
-}
-
 /// The book as a PDF: a page a picture, at its size on paper.
 ///
 /// # Errors
 /// If a page is not 8-bit RGBA or the PDF will not write.
 pub fn picture_pdf(book: &PictureBook) -> Result<Vec<u8>, String> {
+    picture_pdf_with_profile(book, None)
+}
+
+/// The picture book on white paper, optionally separated through a
+/// CMYK press profile, in reading order and at its original resolution.
+///
+/// # Errors
+/// If a page is not 8-bit RGBA or conversion or PDF writing fails.
+pub fn picture_pdf_with_profile(
+    book: &PictureBook,
+    press: Option<&PressProfile>,
+) -> Result<Vec<u8>, String> {
     let points = 72.0 / book.dpi.max(1.0);
     let mut doc = PdfDocument {
         title: book.title.clone(),
@@ -56,11 +55,6 @@ pub fn picture_pdf(book: &PictureBook) -> Result<Vec<u8>, String> {
     };
     for (index, page) in book.pages.iter().enumerate() {
         let size = [page.width() as f32 * points, page.height() as f32 * points];
-        doc.images.push(PdfImage {
-            width: page.width(),
-            height: page.height(),
-            rgb: rgb_of(page)?,
-        });
         doc.pages.push(PdfPage {
             size,
             items: vec![PdfItem::Image {
@@ -75,7 +69,7 @@ pub fn picture_pdf(book: &PictureBook) -> Result<Vec<u8>, String> {
             y: 0.0,
         });
     }
-    write_pdf(&doc)
+    write_pdf_with_pages(&doc, &book.pages, press)
 }
 
 /// The book as a fixed-layout EPUB 3: each page a JPEG at `quality` on a
@@ -84,6 +78,30 @@ pub fn picture_pdf(book: &PictureBook) -> Result<Vec<u8>, String> {
 /// # Errors
 /// If a page will not encode.
 pub fn picture_epub(book: &PictureBook, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    picture_epub_from(
+        book,
+        quality,
+        book.pages.len(),
+        |n| Ok(book.pages[n].clone()),
+        &mut out,
+    )?;
+    Ok(out)
+}
+
+/// Streams a fixed-layout EPUB, requesting only one page at a time.
+/// Uses the metadata from `book` and the images supplied by `next`.
+/// On failure the caller should discard the partial destination.
+///
+/// # Errors
+/// If a page cannot be rendered, encoded or written.
+pub fn picture_epub_from(
+    book: &PictureBook,
+    quality: u8,
+    count: usize,
+    mut next: impl FnMut(usize) -> Result<RasterTile2D, String>,
+    out: &mut dyn std::io::Write,
+) -> Result<usize, String> {
     let mut zip = ZipWriter::new();
     // The mimetype comes first, stored, as readers expect.
     zip.add("mimetype", b"application/epub+zip", true);
@@ -92,10 +110,12 @@ pub fn picture_epub(book: &PictureBook, quality: u8) -> Result<Vec<u8>, String> 
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"OEBPS/content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>",
     );
     let (mut manifest, mut spine, mut nav) = (String::new(), String::new(), String::new());
-    for (index, page) in book.pages.iter().enumerate() {
+    for index in 0..count {
+        let page = next(index)?;
         let number = index + 1;
-        let jpeg = crate::encode_as(page, "jpg", quality, 1)?;
+        let jpeg = crate::encode_as(&page, "jpg", quality, 1)?;
         zip.add(&format!("OEBPS/images/page-{number:04}.jpg"), &jpeg, true);
+        zip.drain_to(out)?;
         let (w, h) = (page.width(), page.height());
         zip.add_text(
             &format!("OEBPS/page-{number:04}.xhtml"),
@@ -136,7 +156,7 @@ pub fn picture_epub(book: &PictureBook, quality: u8) -> Result<Vec<u8>, String> 
             escape(if book.language.is_empty() { "en" } else { &book.language })
         ),
     );
-    Ok(zip.finish())
+    zip.finish_to(out)
 }
 
 #[cfg(test)]

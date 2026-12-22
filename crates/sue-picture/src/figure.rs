@@ -83,6 +83,8 @@
 //! fingers existed load unchanged. [`hand_onto_body`] lays a hand pose
 //! onto one of a body's hands and [`hand_from_body`] reads it back.
 
+pub mod bvh;
+
 use sue_core::txn::{ReplaceComponent, SetProperty};
 use sue_core::{Arena, Entity, EntityId, MeshBuffer3D, Value};
 use sue_model::{Geometry, PrimKind};
@@ -91,11 +93,15 @@ use crate::doc::Edit;
 
 pub(crate) mod human;
 mod modest;
+mod partial;
 mod posing;
 pub(crate) mod skin;
+pub use partial::{
+    MirrorParts, PosePart, applied_part, applied_part_from, blended_pose, mirrored_parts, pose_part,
+};
 pub use posing::{
-    HandSetup, Limits, aimed_at, hand_from_body, hand_onto_body, hand_pose, hand_setup, hanging,
-    held, leaned, limb_of, limited, limits, moved, reached, retargeted, turned,
+    HandSetup, Limits, aimed_at, dragged, hand_from_body, hand_onto_body, hand_pose, hand_setup,
+    hanging, held, leaned, limb_of, limited, limits, moved, reached, retargeted, swiveled, turned,
 };
 
 /// How far the eyes may look across and up or down, in degrees.
@@ -1430,16 +1436,21 @@ impl Body {
                 // The body's pose, its hands relaxed (or as the pose
                 // holds them).
                 let mut pose = posing::settled(self, index, preset(index));
+                let gesture = gestures::body(index);
                 let hands = match index {
                     15 => [2, 2],
                     10 => [1, 0],
                     5 | 14 => [0, 0],
-                    _ => [1, 1],
+                    _ => gesture.map_or([1, 1], |g| g.hands),
                 };
                 for (side, hand) in [Side::Left, Side::Right].into_iter().zip(hands) {
                     hand_onto_body(self, &mut pose, side, &hand_pose(self, hand));
                 }
-                pose
+                if gesture.is_some() {
+                    limited(&pose, self)
+                } else {
+                    pose
+                }
             }
             Kind::Hand => hand_pose(self, index),
             Kind::Head => head_preset(index),
@@ -1587,8 +1598,10 @@ impl Pose {
     }
 }
 
+mod gestures;
+
 /// What people read for the pose presets, in order.
-pub const PRESETS: [&str; 20] = [
+pub const PRESETS: [&str; 26] = [
     "Stand",
     "T-pose",
     "Walk",
@@ -1609,10 +1622,16 @@ pub const PRESETS: [&str; 20] = [
     "Sit on the floor",
     "Bow",
     "Look back",
+    "Questioning shrug",
+    "Stop signal",
+    "Reading a book",
+    "Shading the eyes",
+    "Boxing guard",
+    "Drawing a bow",
 ];
 
 /// What people read for the hand's preset poses, in order.
-pub const HAND_PRESETS: [&str; 16] = [
+pub const HAND_PRESETS: [&str; 21] = [
     "Open hand",
     "Relaxed",
     "Fist",
@@ -1629,11 +1648,25 @@ pub const HAND_PRESETS: [&str; 16] = [
     "Three",
     "Call me",
     "Finger gun",
+    "Cupped palm",
+    "Beckoning finger",
+    "Pinky promise",
+    "Hook grip",
+    "Page grip",
 ];
 
 /// Hand preset pose `index` (see [`HAND_PRESETS`]).
 #[must_use]
 pub fn hand_preset(index: usize) -> Pose {
+    if (gestures::FIRST_HAND..HAND_PRESETS.len()).contains(&index) {
+        return hand_pose(
+            &Body {
+                kind: Kind::Hand,
+                ..Body::default()
+            },
+            index,
+        );
+    }
     let mut pose = Pose(vec![[0.0; 3]; HAND.len()]);
     // A finger (its first joint) curled by its three bends, spread by
     // `spread` degrees.
@@ -1688,7 +1721,7 @@ pub fn hand_preset(index: usize) -> Pose {
 }
 
 /// What people read for the head's preset poses, in order.
-pub const HEAD_PRESETS: [&str; 7] = [
+pub const HEAD_PRESETS: [&str; 12] = [
     "Front",
     "Three-quarter",
     "Look up",
@@ -1696,12 +1729,20 @@ pub const HEAD_PRESETS: [&str; 7] = [
     "Turn left",
     "Tilt",
     "Open mouth",
+    "Side glance",
+    "Calling out",
+    "Defiant stare",
+    "Startled",
+    "Listening closely",
 ];
 
 /// Head preset pose `index` (see [`HEAD_PRESETS`]): the neck turns and
 /// tilts the head; the jaw opens the mouth.
 #[must_use]
 pub fn head_preset(index: usize) -> Pose {
+    if let Some(pose) = gestures::head(index) {
+        return pose;
+    }
     let mut pose = Pose(vec![[0.0; 3]; HEAD_JOINTS.len()]);
     match index {
         1 => {
@@ -1730,6 +1771,9 @@ pub fn head_preset(index: usize) -> Pose {
 /// Preset pose `index` (see [`PRESETS`]).
 #[must_use]
 pub fn preset(index: usize) -> Pose {
+    if let Some(gesture) = gestures::body(index) {
+        return gesture.pose();
+    }
     let mut pose = Pose::rest();
     let mut set = |joint: usize, turn: [f32; 3]| pose.0[joint] = turn;
     match index {
@@ -2138,7 +2182,15 @@ pub fn bones(pose: &Pose, body: &Body) -> Vec<([f32; 3], [f32; 3])> {
     solve(pose, body)
         .iter()
         .zip(body.joints().iter())
-        .map(|((start, frame), joint)| (*start, add(*start, apply(frame, joint.bone))))
+        .map(|((start, frame), joint)| {
+            // solve mirrors both sides of the frame. Mirror its input
+            // too, especially the thumb's non-vertical tip.
+            let mut bone = joint.bone;
+            if human::is_mirrored(body) {
+                bone[0] = -bone[0];
+            }
+            (*start, add(*start, apply(frame, bone)))
+        })
         .collect()
 }
 
@@ -2355,7 +2407,7 @@ pub fn set_pose(arena: &Arena, layer: EntityId, pose: &Pose, label: &str) -> Opt
     let size = [raster.width(), raster.height()];
     let view = crate::three::View3D::of(arena.get_by_id(layer).ok()?);
     let body = Body::of(arena.get_by_id(model).ok()?);
-    let buffers = render(pose, &body, &view, size);
+    let buffers = crate::three::paint::render_posed(arena, model, pose, &body, &view, size);
     let drawn = crate::three::draw(&buffers, &view)?;
     Some(
         Edit::new(label)
@@ -2380,7 +2432,7 @@ pub fn set_pose_placed(
     let view = crate::three::View3D::of(arena.get_by_id(layer).ok()?);
     let mut body = Body::of(arena.get_by_id(model).ok()?);
     body.place.position = position;
-    let buffers = render(pose, &body, &view, size);
+    let buffers = crate::three::paint::render_posed(arena, model, pose, &body, &view, size);
     let drawn = crate::three::draw(&buffers, &view)?;
     let mut edit = Edit::new(label).then(SetProperty::new(model, POSE, pose.to_text()));
     for (key, value) in [
@@ -2406,7 +2458,7 @@ pub fn set_pose_seen(
     let raster = crate::doc::raster(arena, layer)?;
     let size = [raster.width(), raster.height()];
     let body = Body::of(arena.get_by_id(model).ok()?);
-    let buffers = render(pose, &body, view, size);
+    let buffers = crate::three::paint::render_posed(arena, model, pose, &body, view, size);
     let drawn = crate::three::draw(&buffers, view)?;
     let mut edit = Edit::new(label).then(SetProperty::new(model, POSE, pose.to_text()));
     for set in view.edits(layer) {
@@ -2424,7 +2476,7 @@ pub fn set_body(arena: &Arena, layer: EntityId, body: &Body, label: &str) -> Opt
     let size = [raster.width(), raster.height()];
     let view = crate::three::View3D::of(arena.get_by_id(layer).ok()?);
     let pose = Pose::of(arena.get_by_id(model).ok()?);
-    let buffers = render(&pose, body, &view, size);
+    let buffers = crate::three::paint::render_posed(arena, model, &pose, body, &view, size);
     let drawn = crate::three::draw(&buffers, &view)?;
     let mut edit = Edit::new(label)
         .then(SetProperty::new(model, HEIGHT, f64::from(body.height)))
@@ -2767,7 +2819,12 @@ mod tests {
         // The eyes have an iris and a pupil of their own color, and
         // turn where they are told to look, both together.
         assert_eq!(plain.colors.len(), plain.positions.len());
-        let dark = plain.colors.iter().filter(|color| color[0] < 0.5).count();
+        let mesh = human::shaped(&head);
+        let iris = |i: usize| {
+            let (owner, weight) = mesh.skin[i][0];
+            [5, 6].contains(&owner) && weight == 1.0 && plain.colors[i][0] < 0.5
+        };
+        let dark = (0..plain.colors.len()).filter(|&i| iris(i)).count();
         assert!(dark >= 80, "irises and pupils: {dark}");
         assert_eq!(gaze(&rest, &head), [0.0, 0.0]);
         let looking = with_gaze(&rest, &head, [20.0, 10.0]);
@@ -2782,8 +2839,8 @@ mod tests {
             .positions
             .iter()
             .zip(&plain.positions)
-            .zip(&plain.colors)
-            .filter(|((a, b), color)| color[0] < 0.5 && a != b)
+            .enumerate()
+            .filter(|(i, (a, b))| iris(*i) && a != b)
             .count();
         assert_eq!(moved, dark, "the irises went with the eyes");
         // A body's eyes are its own joints; a hand has none.
@@ -3400,6 +3457,69 @@ mod preview {
         )
         .unwrap();
         std::fs::write(path, png).unwrap();
+    }
+
+    /// Only the new gestures. Both rows follow the preset menu left to
+    /// right. The second body row uses the narrower shoulder build.
+    #[test]
+    #[ignore = "writes gesture contact sheets under SUE_FIGURE_PREVIEW"]
+    fn gesture_sheets() {
+        let Ok(folder) = std::env::var("SUE_FIGURE_PREVIEW") else {
+            return;
+        };
+        std::fs::create_dir_all(&folder).unwrap();
+        for (kind, first, size, distance, views) in [
+            (
+                Kind::Body,
+                gestures::FIRST_BODY,
+                [276, 320],
+                3.15,
+                [(6., 4.), (55., 8.)],
+            ),
+            (
+                Kind::Hand,
+                gestures::FIRST_HAND,
+                [240, 256],
+                3.3,
+                [(16., 9.), (119., 16.)],
+            ),
+            (
+                Kind::Head,
+                gestures::FIRST_HEAD,
+                [240, 256],
+                3.25,
+                [(0., 1.), (-37., 4.)],
+            ),
+        ] {
+            let mut body = Body {
+                kind,
+                guides: false,
+                ..Body::default()
+            };
+            let names = &body.presets()[first..];
+            println!("{}  {}", kind.key(), names.join("  |  "));
+            let mut tiles = Vec::with_capacity(views.len() * names.len());
+            for (row, (yaw, pitch)) in views.into_iter().enumerate() {
+                if kind == Kind::Body && row == 1 {
+                    body.build = Build::Female;
+                }
+                let view = View3D {
+                    yaw,
+                    pitch,
+                    distance,
+                    ..crate::three::figure_view(kind)
+                };
+                for index in first..body.presets().len() {
+                    tiles.push(tile(&body.preset(index), &body, &view, body.frame(), size));
+                }
+            }
+            sheet(
+                &format!("{folder}/gestures-{}.png", kind.key()),
+                &tiles,
+                size,
+                names.len(),
+            );
+        }
     }
 
     /// What a joint sheet turns, which joint it looks at, from where

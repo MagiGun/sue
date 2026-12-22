@@ -113,6 +113,7 @@ web-time = "1"
 # Typography and publishing: reading installed fonts, the deflate inside
 # DOCX, EPUB, ODT and PDF files, and regular expressions in find.
 miniz_oxide = "0.8"
+moxcms = "0.8.1"
 ttf-parser = "0.25"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 

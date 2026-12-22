@@ -1434,6 +1434,7 @@ fn rg_0006_puppet_warp_from_edit_transform_shows_its_mesh_settings_and_bar() {
     press(&mut paint, egui::Key::Escape);
     paint.command("edit.transform.puppet");
     paint.settle(4);
+    super::paint_handles::transform_settings(&mut paint);
     let texts = paint.texts.clone();
     // The mesh follows the drawing: one part a leg (TR-11).
     let layer = top_layer(&paint);

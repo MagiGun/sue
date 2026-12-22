@@ -25,6 +25,8 @@ use sue_wm::{AppletContext, TransferKind, TransferState};
 
 use super::SuePaint;
 
+mod textures;
+
 /// What an export made, told when it ends well.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Done {
@@ -39,8 +41,14 @@ pub(crate) struct Done {
 /// Which export, for what is said when it ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum What {
+    /// A book (PDF or fixed-layout EPUB).
+    Book,
+    /// A book on paper, opened in the PDF viewer after it finishes.
+    Print,
     /// A movie (MP4 or AVI).
     Movie,
+    /// The timeline sound on its own.
+    Sound,
     /// An animated GIF, PNG or WebP.
     Animation,
     /// Numbered pictures, one a frame.
@@ -49,16 +57,21 @@ pub(crate) enum What {
     Cels,
     /// The timelapse video or GIF.
     Timelapse,
+    /// A 3D model's material images, paint and UV maps in a single ZIP.
+    Textures,
 }
 
 impl What {
     /// What a failure says, `error` already in the reader's words.
     fn failed(self, error: &str) -> String {
         match self {
+            Self::Book | Self::Textures => cannot(error),
+            Self::Print => tr!("cannot-print", error = crate::why(&error.to_owned())),
             Self::Movie => tr!(
                 "cannot-export-the-movie",
                 error = sue_lang::translate("io", error)
             ),
+            Self::Sound => tr!("cannot-export", error = sue_lang::translate("io", error)),
             Self::Animation => tr!(
                 "cannot-export-the-animation",
                 error = crate::why(&error.to_owned())
@@ -341,7 +354,9 @@ impl SuePaint {
     ) where
         F: FnOnce(Steps<'_>) -> Result<Done, String> + Send + 'static,
     {
-        if let Some(dir) = path.parent() {
+        if what != What::Print
+            && let Some(dir) = path.parent()
+        {
             self.last_dir = Some(dir.to_path_buf());
         }
         let name = path.file_name().map_or_else(
@@ -437,6 +452,27 @@ fn tell(cx: &mut AppletContext<'_>, what: What, path: &Path, how: Ended) {
         }
         Ended::Wrote(done) => {
             let note = match what {
+                What::Print => {
+                    match sue_platform::open_document(path) {
+                        Ok(()) => cx.notify(tr!(
+                            "pages-ready-print-your-pdf-viewer",
+                            count = done.frames
+                        )),
+                        Err(error) => cx.fail(tr!("cannot-print", error = crate::why(&error))),
+                    }
+                    return;
+                }
+                What::Book => tr!(
+                    "pages-kib",
+                    value = done.bytes.div_ceil(1024),
+                    count = done.frames
+                ),
+                What::Textures => tr!(
+                    "model-textures-saved",
+                    count = done.frames,
+                    size = done.bytes.div_ceil(1024)
+                ),
+                What::Sound => tr!("kib", value = done.bytes.div_ceil(1024)),
                 What::Movie | What::Animation | What::Timelapse => tr!(
                     "frames-kib",
                     value = done.bytes.div_ceil(1024),

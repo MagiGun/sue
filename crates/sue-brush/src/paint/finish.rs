@@ -15,7 +15,7 @@
 use super::color_buffer::ColorBuffer;
 use super::math::{cos_sin, smoothstep, unit};
 use super::overflow::Region;
-use super::settings::{DualMode, Tone, ToneShape, WatercolorEdge};
+use super::settings::{DualMode, Tone, ToneShape, VividEdge, WatercolorEdge};
 use crate::buffer::{AREA, StrokeBuffer, TILE, TileKey};
 use crate::raster::PixelRect;
 use crate::raster::kernel::FULL;
@@ -32,6 +32,10 @@ pub struct Field {
     pub alpha: Vec<f32>,
     /// How much darker each pixel's paint gets.
     pub dark: Vec<f32>,
+    /// Strength of the hue-preserving rim. Zero uses the classic shading.
+    pub pooling: f32,
+    /// Color of a Vivid rim. The per-pixel amount is in `dark`.
+    pub vividness: Option<f32>,
     /// Each pixel's color, for a stroke whose dabs differ in color.
     pub color: Option<Vec<[f32; 3]>>,
 }
@@ -45,6 +49,8 @@ impl Field {
             rect,
             alpha: vec![0.0; n],
             dark: vec![0.0; n],
+            pooling: 0.0,
+            vividness: None,
             color: None,
         }
     }
@@ -132,6 +138,8 @@ impl Field {
             }
         }
         out.color = colors;
+        out.pooling = self.pooling;
+        out.vividness = self.vividness;
         out
     }
 }
@@ -304,6 +312,10 @@ pub struct Finish<'a> {
     pub overflow: Option<&'a Region>,
     /// The watercolor edge.
     pub watercolor: Option<WatercolorEdge>,
+    /// When present, color the rim in the Vivid style.
+    pub vivid: Option<VividEdge>,
+    /// Amount of pigment pooling at the edge.
+    pub pooling: f32,
     /// The halftone.
     pub tone: Option<Tone>,
 }
@@ -313,6 +325,9 @@ impl Finish<'_> {
     #[must_use]
     pub fn apron(&self) -> i32 {
         self.watercolor.map_or(0, |edge| {
+            if self.pooling > 0.0 || self.vivid.is_some() {
+                return edge.pooling_apron();
+            }
             let reach = |v: f32| {
                 if v.is_finite() {
                     v.clamp(0.0, 200.0)
@@ -384,7 +399,26 @@ impl Finish<'_> {
             }
         }
         if let Some(edge) = self.watercolor {
-            watercolor(field, &edge);
+            if let Some(vivid) = self.vivid {
+                field.vividness = Some(unit(vivid.vividness));
+                field.dark = rim(&field.alpha, width, edge, [rect.x0, rect.y0], true);
+                let strength = unit(vivid.strength);
+                for (amount, &alpha) in field.dark.iter_mut().zip(&field.alpha) {
+                    // An empty pixel must not shade a symmetry copy.
+                    *amount = if alpha > 0.0 { *amount * strength } else { 0.0 };
+                }
+            } else if self.pooling > 0.0 {
+                field.pooling = unit(self.pooling);
+                field.dark = rim(&field.alpha, width, edge, [rect.x0, rect.y0], false);
+                let opacity = unit(edge.opacity);
+                let darkness = unit(edge.darkness);
+                for (a, dark) in field.alpha.iter_mut().zip(&mut field.dark) {
+                    *a *= opacity + (1.0 - opacity) * *dark;
+                    *dark *= darkness;
+                }
+            } else {
+                watercolor(field, &edge);
+            }
         }
         if let Some(tone) = self.tone {
             let turn = cos_sin(tone.angle);
@@ -412,6 +446,159 @@ pub fn dual_mix(mode: DualMode, a: f32, d: f32) -> f32 {
         }
         DualMode::Height => a * smoothstep(-0.08, 0.08, d - (1.0 - a)),
     }
+}
+
+impl WatercolorEdge {
+    fn pooling_radii(self) -> (usize, usize) {
+        let radius = |value: f32, max: f32| {
+            if value.is_finite() {
+                value.clamp(0.0, max).round() as usize
+            } else {
+                0
+            }
+        };
+        (radius(self.range, 200.0), radius(self.blur, 50.0))
+    }
+
+    pub(super) fn pooling_apron(self) -> i32 {
+        let (range, blur) = self.pooling_radii();
+        (range + blur) as i32
+    }
+}
+
+/// Relative variation of coverage around the pixel. On a flat wash
+/// this is zero. Where the wash covers only half a window it reaches
+/// one, regardless of pen pressure. The two moments also find soft
+/// edges, where coverage may equal the local mean. Only soften this
+/// mask, so pigment never spills onto empty pixels.
+pub(super) fn rim(
+    alpha: &[f32],
+    width: usize,
+    edge: WatercolorEdge,
+    origin: [i32; 2],
+    vivid: bool,
+) -> Vec<f32> {
+    let (range, blur) = edge.pooling_radii();
+    let mut mask = vec![0.0; alpha.len()];
+    if range == 0 || width == 0 {
+        return mask;
+    }
+    let mut mean = alpha.to_vec();
+    for (v, &a) in mask.iter_mut().zip(alpha) {
+        *v = a * a;
+    }
+    let mut scratch = vec![0.0; alpha.len()];
+    for values in [&mut mean, &mut mask] {
+        for r in [range.div_ceil(2), range / 2] {
+            smooth(values, width, r, &mut scratch);
+        }
+    }
+    for (square, m) in mask.iter_mut().zip(mean) {
+        if *square > 0.0 {
+            let rim = unit(2.0 * (1.0 - m * m / *square));
+            // Tighten the transition before blurring. A gradient at a
+            // feathered tip still forms a rim, even on a pale wash.
+            *square = if vivid {
+                smoothstep(0.10, 0.68, rim)
+            } else {
+                rim
+            };
+        } else {
+            *square = 0.0;
+        }
+    }
+    smooth(&mut mask, width, blur, &mut scratch);
+    if vivid {
+        return mask;
+    }
+    // Pooling follows the tooth of the paper. Sample in canvas space:
+    // wet and dry strokes, tile edges, preview and replay must agree.
+    for (i, value) in mask.iter_mut().enumerate() {
+        if *value > 0.0 && alpha[i] > 0.0 {
+            let x = origin[0] + (i % width) as i32;
+            let y = origin[1] + (i / width) as i32;
+            let tide = tooth(x, y, 16) * 0.75 + tooth(x, y, 4) * 0.34;
+            let spread = *value * (1.0 - *value);
+            *value = unit(*value * (0.94 + 0.18 * tide) + spread * tide * 0.82);
+        }
+    }
+    mask
+}
+
+/// Smoothly sample adjacent cells of the same paper at different scales.
+fn tooth(x: i32, y: i32, pitch: i32) -> f32 {
+    let weight = |p: i32| {
+        let t = p.rem_euclid(pitch) as f32 / pitch as f32;
+        t * t * (3.0 - 2.0 * t)
+    };
+    let (u, v) = (weight(x), weight(y));
+    let (x, y) = (x.div_euclid(pitch), y.div_euclid(pitch));
+    let grain = |x: i32, y: i32| {
+        let k = (x as u32).wrapping_mul(0x9e37_79b9) ^ (y as u32).wrapping_mul(0x85eb_ca6b);
+        let k = (k ^ (k >> 16)).wrapping_mul(0x7feb_352d);
+        (k >> 16) as f32 / 32768.0 - 1.0
+    };
+    let across = |y| grain(x, y) * (1.0 - u) + grain(x + 1, y) * u;
+    across(y) * (1.0 - v) + across(y + 1) * v
+}
+
+/// Transpose on each pass. Accumulate coverage in double precision so
+/// sliding in from another tile does not leave a tint on a light wash.
+fn smooth(values: &mut [f32], width: usize, radius: usize, scratch: &mut [f32]) {
+    if radius == 0 || values.is_empty() {
+        return;
+    }
+    let pass = |src: &[f32], dst: &mut [f32], w: usize| {
+        let h = src.len() / w;
+        let span = (radius * 2 + 1) as f64;
+        for (y, row) in src.chunks_exact(w).enumerate() {
+            let mut sum: f64 = row.iter().take(radius).copied().map(f64::from).sum();
+            for x in 0..w {
+                if x + radius < w {
+                    sum += f64::from(row[x + radius]);
+                }
+                dst[x * h + y] = (sum / span) as f32;
+                if x >= radius {
+                    sum -= f64::from(row[x - radius]);
+                }
+            }
+        }
+    };
+    pass(values, scratch, width);
+    let height = values.len() / width;
+    pass(scratch, values, height);
+}
+
+/// Mix toward a concentrated stain, using the brightest channel as
+/// the pigment's value. Vividness trades shade for more chroma and
+/// light. Roll the middle channel gently toward the dominant hue as
+/// the pigment concentrates. Near-neutral colors stay near neutral.
+pub(super) fn vivid_color(rgb: [f32; 3], amount: f32, vividness: f32) -> [f32; 3] {
+    let [r, g, b] = rgb.map(unit);
+    let floor = r.min(g).min(b);
+    let peak = r.max(g).max(b);
+    let chroma = peak - floor;
+    let light = unit(vividness);
+    let tint = smoothstep(0.0, 0.18, chroma);
+    let top = peak * (0.46 + 0.54 * light) + (1.0 - peak) * tint * light * 0.8;
+    let bottom = top * (1.0 - tint) * (floor / peak.max(1e-6));
+    [r, g, b].map(|v| {
+        let t = (v - floor) / chroma.max(1e-6);
+        let t = t - 0.32 * tint * t * (1.0 - t);
+        let target = bottom + (top - bottom) * t;
+        v + (target - v) * unit(amount)
+    })
+}
+
+/// Take out some neutral light, then deepen all channels equally. The
+/// ratios of the channel differences (hue) survive even at a dark edge.
+pub(super) fn concentrate(rgb: [f32; 3], amount: f32) -> [f32; 3] {
+    let [r, g, b] = rgb.map(unit);
+    let neutral = r.min(g).min(b);
+    let chroma = r.max(g).max(b) - neutral;
+    let shade = unit(amount);
+    let remove = neutral * shade * 0.95 * unit(5.0 * chroma);
+    [r, g, b].map(|v| (v - remove) * (1.0 - 0.3 * shade))
 }
 
 /// The watercolor edge on `field`: the rim keeps its paint and darkens,
@@ -526,6 +713,59 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn pooling_uses_only_covered_pixels_and_is_independent_of_tile_boundaries() {
+        let brush = Finish {
+            watercolor: Some(WatercolorEdge {
+                range: 9.0,
+                blur: 2.0,
+                ..WatercolorEdge::default()
+            }),
+            pooling: 1.0,
+            ..Finish::default()
+        };
+        let buffer = blob();
+        let full = brush.coverage(&buffer, WHOLE);
+        let left = brush.coverage(&buffer, PixelRect { x1: 64, ..WHOLE });
+        for y in 0..128 {
+            assert_eq!(left.at(63, y), full.at(63, y));
+            assert_eq!(
+                left.dark[y as usize * 64 + 63],
+                full.dark[y as usize * 192 + 63]
+            );
+        }
+        assert_eq!(full.at(63, 38), 0.0);
+        assert!(full.at(63, 41) > full.at(63, 60) + 0.2);
+        assert_eq!(concentrate([0.4; 3], 1.0), [0.4 * 0.7; 3]);
+    }
+
+    #[test]
+    fn vivid_edges_keep_the_wash_coverage_and_match_across_tiles() {
+        let brush = Finish {
+            watercolor: Some(WatercolorEdge {
+                range: 12.0,
+                blur: 2.0,
+                ..WatercolorEdge::default()
+            }),
+            vivid: Some(VividEdge {
+                strength: 1.0,
+                vividness: 0.75,
+            }),
+            ..Finish::default()
+        };
+        let buffer = blob();
+        let whole = brush.coverage(&buffer, WHOLE);
+        let plain = Field::from_coverage(&buffer, WHOLE);
+        assert_eq!(whole.alpha, plain.alpha);
+        assert_eq!(whole.vividness, Some(0.75));
+        assert_eq!(whole.dark[60 * 192 + 80], 0.0);
+        assert!(whole.dark[41 * 192 + 80] > 0.65);
+        let right = brush.coverage(&buffer, PixelRect { x0: 64, ..WHOLE });
+        for row in 0..128 {
+            assert_eq!(right.dark[row * 128], whole.dark[row * 192 + 64]);
         }
     }
 

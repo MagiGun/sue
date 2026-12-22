@@ -158,7 +158,7 @@ pub(crate) struct MovieForm {
     pub quality: MovieQuality,
     /// Seen through the 2D camera folders.
     pub camera: bool,
-    /// The timeline's sound goes in (MP4 only).
+    /// Include the timeline's sound when the selected range has audio.
     pub sound: bool,
     /// Whether the timeline has sound at all.
     pub has_sound: bool,
@@ -354,8 +354,12 @@ impl Default for CelsForm {
 }
 
 /// Audio Clip Settings: what changes about one audio clip's sound.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AudioClipForm {
+    pub lips: super::lip_cues::LipCues,
+    /// The picture and clip settings the dialog opened on.
+    pub picture: EntityId,
+    pub signature: u64,
     /// The audio track.
     pub track: usize,
     /// How loud it plays, in decibels (the clip's volume).
@@ -368,7 +372,7 @@ pub(crate) struct AudioClipForm {
     pub fade_in: f64,
     /// Seconds of fade out.
     pub fade_out: f64,
-    /// How long the sound is now, in seconds.
+    /// Original recording length in seconds, before either cut.
     pub seconds: f64,
 }
 
@@ -399,22 +403,20 @@ impl AudioClipForm {
         }
     }
 
-    /// Whether the sound itself changes (a cut or a fade).
-    #[must_use]
-    pub(crate) fn changes_sound(&self) -> bool {
-        self.cut_start > 0.0 || self.cut_end > 0.0 || self.fade_in > 0.0 || self.fade_out > 0.0
-    }
-
-    /// The options `sue_io::transform_sound` takes for the cuts and fades.
-    #[must_use]
-    pub(crate) fn options(&self) -> sue_io::SoundOptions {
-        sue_io::SoundOptions {
-            trim_start: self.cut_start.max(0.0) as f32,
-            trim_end: self.cut_end.max(0.0) as f32,
-            fade_in: self.fade_in.max(0.0) as f32,
-            fade_out: self.fade_out.max(0.0) as f32,
-            ..sue_io::SoundOptions::default()
+    /// Change this one clip. Leaving a field untouched must not round a
+    /// precise gain or a time imported from another studio.
+    pub(crate) fn apply(&self, clip: &mut sue_model::Clip, pcm: &sue_core::PCMFloat1D) -> bool {
+        let cuts = [self.cut_start, self.cut_end];
+        let fades = [self.fade_in, self.fade_out];
+        if (cuts != anim::audio::Window::new(clip, pcm).cuts() || fades != anim::audio::fades(clip))
+            && !anim::audio::set_timing(clip, pcm, cuts, fades)
+        {
+            return false;
         }
+        if self.volume_db != Self::decibels(anim::volume_of(clip)) {
+            anim::audio::set_volume(clip, Self::factor(self.volume_db));
+        }
+        true
     }
 }
 
@@ -462,6 +464,16 @@ pub(crate) struct LabelForm {
     pub frame: u32,
     /// The name; empty takes the label away.
     pub name: String,
+}
+
+/// The selection that the repeat dialog describes, frozen until OK.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RepeatForm {
+    pub picture: EntityId,
+    pub revision: u64,
+    pub length: u32,
+    pub selection: anim::editing::Selection,
+    pub cycle: anim::editing::range::Cycle,
 }
 
 /// Insert Frame: how many frames go in after the frame shown, on which
@@ -535,7 +547,17 @@ mod tests {
         form.keep_shape = false;
         form.set_height(500);
         assert_eq!(form.size, [1280, 500]);
-        // The AVI carries no sound, whatever the box says.
+        assert_eq!(
+            form.settings().sound,
+            Some(sue_io::MovieSound {
+                rate: anim::MIX_RATE,
+                channels: 2
+            })
+        );
+        form.sound = false;
+        assert!(form.settings().sound.is_none());
+        form.sound = true;
+        form.has_sound = false;
         assert!(form.settings().sound.is_none());
     }
 }

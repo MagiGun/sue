@@ -80,14 +80,14 @@ fn transform_frame_speed() {
 
 /// A drag of the transform box costs far less than laying the piece in:
 /// while the handle is held the pieces are a ghost drawn through the box,
-/// and only the frame that lets go does the pixel work. The piece then
-/// stands where it was dragged.
+/// and only committing the off-edge piece grows its layer. Releasing
+/// the handle keeps a live mesh until Enter so overscan is never lost.
 #[test]
 fn dragging_a_transform_does_no_pixel_work_each_frame() {
-    let (mean, _, release, _, bounds) = transform_frames(3000, 2000);
+    let (mean, _, release, keep, bounds) = transform_frames(3000, 2000);
     assert!(
-        mean * 4.0 < release,
-        "a drag frame ({mean:.2} ms) is far cheaper than the release ({release:.2} ms)"
+        mean * 4.0 < keep,
+        "drag {mean:.2} ms, release {release:.2} ms, off-edge pixel commit {keep:.2} ms"
     );
     let [x0, y0, x1, y1] = bounds.expect("the piece is kept");
     assert!(x0 > 0 && y0 > 0, "moved right and down: {:?}", [x0, y0]);

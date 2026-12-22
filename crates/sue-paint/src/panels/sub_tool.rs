@@ -20,6 +20,9 @@ use crate::panels::tool::ToolDrag;
 use crate::studio::SuePaint;
 use crate::tools::SubTool;
 
+mod sample;
+pub(crate) use sample::StrokeSamples;
+
 /// The height of Tool Property's sample stroke.
 const STROKE_PREVIEW: f32 = 48.0;
 
@@ -53,7 +56,18 @@ fn landing(rows: &[(usize, Rect)], pointer: Pos2) -> Option<usize> {
         .or(Some(first.0))
 }
 
+fn followed_sub_tool(slot: usize, group: usize) -> Id {
+    Id::unique(("sue-paint-subs-followed", slot, group))
+}
+
 impl SuePaint {
+    /// Follow even a result picked again after scrolling away by hand.
+    pub(super) fn follow_found_sub_tool(&self, ctx: &egui::Context) {
+        let entry = self.toolbox.current_entry();
+        let id = followed_sub_tool(self.toolbox.current_slot(), entry.group_of(entry.picked()));
+        ctx.data_mut(|data| data.remove::<usize>(id));
+    }
+
     pub(crate) fn tool_panel(
         &mut self,
         ui: &mut Ui,
@@ -180,7 +194,7 @@ impl SuePaint {
                 let chosen = group == shown_group;
                 let response = inner.interact(
                     tab,
-                    Id::unique(("sue-paint-sub-group", slot, group)),
+                    super::panel_id(&inner, Id::unique(("sue-paint-sub-group", slot, group))),
                     Sense::click(),
                 );
                 response.widget_info(|| {
@@ -265,11 +279,22 @@ impl SuePaint {
         // The list scrolls to the chosen sub tool when the choice changes
         // (a key, a click on the canvas's launcher, another tool), once,
         // so it can still be scrolled away by hand.
-        let followed = Id::unique(("sue-paint-subs-followed", slot, shown_group));
+        let followed = followed_sub_tool(slot, shown_group);
         let follow = inner.ctx().data(|data| data.get_temp::<usize>(followed)) != Some(picked);
         // A row holds the sub tool's sample stroke at its left (a painting
         // tool's) and its name after it, left aligned.
-        let tall = Density::Regular.row();
+        // Fit a fourth pen if it costs only a few points per row.
+        // Keep the sample large on taller displays.
+        let four = (inner.available_height() - 3.0 * inner.spacing().item_spacing.y) / 4.0;
+        // A finger swiping the preset list scrolls it. Dragging to
+        // reorder stays with the docked desktop palette.
+        let on_sheet = self.on_touch_sheet(ui);
+        let tall = if on_sheet {
+            Density::Touch.row()
+        } else {
+            four.floor()
+                .clamp(Density::Compact.row(), Density::Regular.row())
+        };
         let height = list_height(
             names.len(),
             tall,
@@ -281,6 +306,7 @@ impl SuePaint {
             .id_salt(("sue-paint-subs", slot, shown_group))
             .auto_shrink([false, false])
             .max_height(height)
+            .min_scrolled_height(0.0)
             .show(&mut inner, |ui| {
                 for (offset, name) in names.iter().enumerate() {
                     let index = range.start + offset;
@@ -288,7 +314,11 @@ impl SuePaint {
                     let chosen = index == picked;
                     let (row, response) = ui.allocate_exact_size(
                         vec2(ui.available_width(), tall),
-                        Sense::click_and_drag(),
+                        if on_sheet {
+                            Sense::click()
+                        } else {
+                            Sense::click_and_drag()
+                        },
                     );
                     rows.push((index, row));
                     if chosen && follow {
@@ -344,8 +374,9 @@ impl SuePaint {
                             ((points.x * scale).round() as u32).clamp(40, 1800),
                             ((points.y * scale).round() as u32).max(8),
                         ];
-                        if let Some(texture) =
-                            Self::sub_preview(&mut self.sub_previews, cx, sub, size, scale)
+                        if let Some((texture, colored)) =
+                            self.stroke_samples
+                                .texture(cx, sub, size, scale, sample::Preview::List)
                         {
                             ui.painter().image(
                                 texture,
@@ -354,7 +385,13 @@ impl SuePaint {
                                     points,
                                 )),
                                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                                if chosen { theme.text } else { muted },
+                                if colored {
+                                    crate::panels::run_button::UNTINTED
+                                } else if chosen {
+                                    theme.text
+                                } else {
+                                    muted
+                                },
                             );
                         }
                         name_left += SAMPLE_WIDTH + pad;
@@ -385,7 +422,7 @@ impl SuePaint {
                         subtool::pick(&mut self.toolbox, slot, index);
                         // Tool Property is a palette of its own beside
                         // this one; a phone's sheet goes to its tab.
-                        if self.sheet.is_some() {
+                        if on_sheet {
                             self.tool_tab = 1;
                         }
                     }
@@ -562,6 +599,7 @@ impl SuePaint {
                 subtool::pick(&mut self.toolbox, slot, index);
                 self.show_palette(crate::dock::Palette::SubToolDetail);
             }
+            "find" => self.find_tool_setting(),
             _ => {}
         }
     }
@@ -578,8 +616,20 @@ impl SuePaint {
     ) {
         let tool = self.toolbox.tool();
         let pad = theme.space(Space::P8);
-        let mut inner = child(ui, body.shrink(pad), "tool-panel");
-        inner.spacing_mut().item_spacing.y = theme.space(Space::P8);
+        // Leave three rows in sight (the pen's Vector magnet, Brush
+        // Size and Opacity). A short palette trims its sample before
+        // it crowds the settings out. The full sample is always in
+        // Sub Tool Detail.
+        let density = Density::of(ui);
+        let settings = density.row() * 3.0 + density.gap() * 2.0;
+        let full = density.icon_button() + STROKE_PREVIEW + settings + pad * 4.0;
+        let gap = if tool.paints() && body.height() < full {
+            density.gap()
+        } else {
+            pad
+        };
+        let mut inner = child(ui, body.shrink2(vec2(pad, gap)), "tool-panel");
+        inner.spacing_mut().item_spacing.y = gap;
         // A gradient layer edited from Tool Property, or an open
         // transform, is named in the title, since the rows below are the
         // layer's or the transform's, not the sub tool's.
@@ -592,32 +642,44 @@ impl SuePaint {
                 .map_or_else(|| tr!("gradient"), |info| info.name),
             (None, None) => crate::localize(&self.toolbox.current().name),
         };
-        inner.horizontal(|ui| {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(&sub_name)
-                        .font(theme.text_font(TextRole::BodyStrong))
-                        .color(theme.text),
-                )
-                .truncate(),
-            );
-            if transforming.is_some() {
-                return;
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let detail = tr!("open-sub-tool-detail");
-                let keys = self.command_keys("sub_tool.detail", cx.rice());
-                if sue_wm::ui::icon_button("sue-paint-open-detail", Icon::Wrench, &detail)
-                    .shortcut(&keys)
-                    .quiet()
-                    .show(ui, theme)
-                    .clicked()
-                {
-                    self.show_palette(crate::dock::Palette::SubToolDetail);
+        if self.on_touch_sheet(ui) && transforming.is_none() {
+            self.touch_tool_header(&mut inner, &sub_name, cx, theme);
+        } else {
+            inner.horizontal(|ui| {
+                let side = Density::of(ui).icon_button();
+                let buttons = if transforming.is_none() {
+                    3. * (side + ui.spacing().item_spacing.x)
+                } else {
+                    0.
+                };
+                let room = (ui.available_width() - buttons).max(1.);
+                ui.add_sized(
+                    vec2(room, side),
+                    egui::Label::new(
+                        RichText::new(&sub_name)
+                            .font(theme.text_font(TextRole::BodyStrong))
+                            .color(theme.text),
+                    )
+                    .truncate(),
+                );
+                if transforming.is_some() {
+                    return;
                 }
-                self.sub_tool_header_buttons(ui, cx.rice(), theme);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let detail = tr!("open-sub-tool-detail");
+                    let keys = self.command_keys("sub_tool.detail", cx.rice());
+                    if sue_wm::ui::icon_button("sue-paint-open-detail", Icon::Wrench, &detail)
+                        .shortcut(&keys)
+                        .quiet()
+                        .show(ui, theme)
+                        .clicked()
+                    {
+                        self.show_palette(crate::dock::Palette::SubToolDetail);
+                    }
+                    self.sub_tool_header_buttons(ui, cx.rice(), theme);
+                });
             });
-        });
+        }
         if self.toolbox.current().locked && transforming.is_none() {
             inner.label(
                 RichText::new(tr!("sub-tool-settings-locked"))
@@ -626,10 +688,14 @@ impl SuePaint {
             );
         }
         if tool.paints() && transforming.is_none() {
-            self.stroke_preview(&mut inner, cx, theme);
+            let high = (inner.available_height() - gap - settings).min(STROKE_PREVIEW);
+            if high >= density.row() {
+                self.stroke_preview_at(&mut inner, cx, theme, high);
+            }
         }
         let command = egui::ScrollArea::vertical()
             .id_salt("sue-paint-props")
+            .min_scrolled_height(0.0)
             .show(&mut inner, |ui| {
                 self.tool_properties(ui, tool, &cx.world.arena, theme)
             })
@@ -677,68 +743,54 @@ impl SuePaint {
         }
     }
 
-    /// The texture of `sub`'s sample stroke for the Sub Tool list, `size`
-    /// pixels at `scale` pixels to the point: white ink on clear, tinted
-    /// when drawn.
-    fn sub_preview(
-        cache: &mut std::collections::HashMap<u64, Vec<u8>>,
-        cx: &mut AppletContext<'_>,
-        sub: &SubTool,
-        size: [u32; 2],
-        scale: f32,
-    ) -> Option<egui::TextureId> {
-        use std::hash::{Hash, Hasher};
-        let sub = Self::list_sample(sub, size, scale);
-        let key = {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            format!("{:?}{}{:?}{size:?}", sub.tool, sub.name, sub.tip).hash(&mut hasher);
-            hasher.finish()
-        };
-        if !cache.contains_key(&key) {
-            if cache.len() > 256 {
-                cache.clear();
-            }
-            cache.insert(key, Self::render_stroke(&sub, size, false)?);
-        }
-        let pixels = cache.get(&key)?;
-        cx.textures
-            .texture(0x5355_4253_5452_4b45 ^ key, 1, size, 4, pixels, false)
-    }
-
     /// `sub` as its sample in the Sub Tool list is drawn, `size` pixels
     /// at `scale` pixels to the point.
     fn list_sample(sub: &SubTool, size: [u32; 2], scale: f32) -> SubTool {
         let mut sub = sub.clone();
         // Thin pens stay thin and big brushes fit the row.
-        sub.tip.size = (sub.tip.size * 0.7 * scale).clamp(scale, size[1] as f32 * 0.4);
+        let cap = size[1] as f32 * 0.4;
+        sub.tip.size = (sub.tip.size * 0.7 * scale).clamp(scale.min(cap), cap);
         // An eraser's sample is drawn as ink, so it shows.
         sub.tip.eraser = false;
         sub
     }
 
-    /// A sample stroke of `sub` in white over nothing, `size` pixels:
+    /// A sample stroke of `sub` over nothing, `size` pixels:
     /// across the whole width when `across` (Tool Property's), else
     /// across most of it (the Sub Tool list's).
-    fn render_stroke(sub: &SubTool, [width, height]: [u32; 2], across: bool) -> Option<Vec<u8>> {
-        let (start, reach) = if across {
+    fn render_stroke(
+        sub: &SubTool,
+        [width, height]: [u32; 2],
+        across: bool,
+        inks: Option<[[u8; 3]; 2]>,
+    ) -> Option<Vec<u8>> {
+        let colored = inks.is_some();
+        let (start, reach) = if colored {
+            let margin = (sub.tip.size * 0.5 + 1.0).min(width as f32 * 0.4);
+            (margin, 1.0 - 2.0 * margin / width as f32)
+        } else if across {
             (width as f32 * 0.06, 0.88)
         } else {
             (10.0, 0.62)
         };
         let mut raster =
             sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
+        let (center, swing) = if colored { (0.50, 0.045) } else { (0.42, 0.20) };
         let points: Vec<[f32; 2]> = (0..=48)
             .map(|step| {
                 let t = step as f32 / 48.0;
                 [
                     start + t * (width as f32 * reach),
-                    height as f32 * (0.42 - 0.2 * (t * std::f32::consts::TAU * 0.8).sin()),
+                    height as f32 * (center - swing * (t * std::f32::consts::TAU * 0.8).sin()),
                 ]
             })
             .collect();
-        sample_stroke(sub, [1.0; 3], &points, &mut raster)?;
-        // White ink by its cover alone, premultiplied as textures are
-        // drawn. The brush engine may leave color in pixels it cleared
+        let inks = inks.unwrap_or([[255; 3]; 2]).map(crate::color::unit);
+        sample_stroke(sub, inks, &points, &mut raster)?;
+        // Ordinary tips use white ink and the theme's tint. Image brushes
+        // keep their source colors and split loads show both swatches.
+        // Premultiply the sample for the texture.
+        // The brush engine may leave color in pixels it cleared
         // again (a watercolor edge does, a tile at a time); sent as they
         // were, those lit up as a comb of bars beside the stroke.
         let bytes = raster.bytes()?;
@@ -747,7 +799,13 @@ impl SuePaint {
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .flat_map(|pixel| [pixel[3]; 4])
+                .flat_map(|&[r, g, b, a]| {
+                    if colored && a > 0 {
+                        Color32::from_rgba_unmultiplied(r, g, b, a).to_array()
+                    } else {
+                        [a; 4]
+                    }
+                })
                 .collect(),
         )
     }
@@ -760,8 +818,17 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), STROKE_PREVIEW), Sense::hover());
+        self.stroke_preview_at(ui, cx, theme, STROKE_PREVIEW);
+    }
+
+    fn stroke_preview_at(
+        &mut self,
+        ui: &mut Ui,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+        high: f32,
+    ) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
         let rect = sue_wm::ui::snap_rect(rect);
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::ZERO, theme.void);
@@ -770,48 +837,38 @@ impl SuePaint {
             ((rect.width() * scale).round() as u32).clamp(40, 1800),
             ((rect.height() * scale).round() as u32).max(8),
         ];
-        let mut sub = self.toolbox.current().clone();
-        sub.tip.size = (sub.tip.size * scale).clamp(scale, size[1] as f32 * 0.4);
-        // An eraser's sample is drawn as ink, so it shows.
-        sub.tip.eraser = false;
-        let key = {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            format!("{:?}{}{:?}{size:?}", sub.tool, sub.name, sub.tip).hash(&mut hasher);
-            hasher.finish()
+        let preview = if self.transparent {
+            sample::Preview::Transparent
+        } else {
+            let alternate = if self.sub_active { self.main } else { self.sub };
+            sample::Preview::Ink([self.drawing_color(), alternate])
         };
-        if self
-            .preview
-            .as_ref()
-            .is_none_or(|(cached, _)| *cached != key)
-        {
-            self.preview = Self::render_stroke(&sub, size, true).map(|pixels| (key, pixels));
-        }
-        let Some((_, shown)) = &self.preview else {
-            return;
-        };
-        if let Some(texture) =
-            cx.textures
-                .texture(0x5355_4550_5245_5649, key, size, 4, shown, false)
+        if let Some((texture, colored)) =
+            self.stroke_samples
+                .texture(cx, self.toolbox.current(), size, scale, preview)
         {
             ui.painter().image(
                 texture,
                 rect,
                 Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                theme.text,
+                if colored {
+                    crate::panels::run_button::UNTINTED
+                } else {
+                    theme.text
+                },
             );
         }
     }
 }
 
-/// Paints a sample stroke of `sub` in `rgb` along `points` onto `raster`
+/// Paints a sample stroke of `sub` in `inks` along `points` onto `raster`
 /// with the brush engine, exactly as the canvas paints the sub tool (its
 /// whole built-in brush: spray, pictures, paper, mixing), pressed lightly
 /// at its ends and fully in its middle. `None` for a sub tool that does
 /// not paint.
 fn sample_stroke(
     sub: &SubTool,
-    rgb: [f32; 3],
+    inks: [[f32; 3]; 2],
     points: &[[f32; 2]],
     raster: &mut sue_core::RasterTile2D,
 ) -> Option<()> {
@@ -819,15 +876,25 @@ fn sample_stroke(
     // A sample is drawn as laid, not steadied or flicked.
     brush.preset.input = sue_model::brush::InputSettings::default();
     brush.preset.erase = sub.tip.eraser;
-    let mut line = crate::vector::figure_engine_line(points, sub.tip, [rgb, rgb], false);
+    let mut line = crate::vector::figure_engine_line(points, sub.tip, inks, false);
     let engine = line.engine.as_mut()?;
     engine.brush_hash = brush.hash();
     engine.brush = Some(std::sync::Arc::new(brush));
     engine.device = sue_brush::input::Device::Pen;
     let count = engine.pen.len().max(2) - 1;
+    let velocity = sub.tip.size_by.velocity || sub.tip.opacity_by.velocity;
+    let mut elapsed = 0.0;
     for (index, part) in engine.pen.iter_mut().enumerate() {
         let t = index as f32 / count as f32;
         part.pressure = Some((t * std::f32::consts::PI).sin().max(0.05));
+        if velocity && index > 0 {
+            // Sweep through the velocity curve, slow on the left and
+            // fast on the right, using the same packets as a real pen.
+            let [a, b] = line.samples[index - 1].at;
+            let [x, y] = line.samples[index].at;
+            elapsed += (x - a).hypot(y - b) / (150.0 + 1850.0 * t);
+            part.time = elapsed;
+        }
     }
     line.paint_into(raster, false, None);
     Some(())
@@ -852,6 +919,7 @@ fn sub_tool_menu() -> Vec<MenuItem> {
         item(tr!("make-into-a-tool"), "tool"),
         MenuItem::Separator,
         item(tr!("sub-tool-detail-menu"), "detail"),
+        item(tr!("find-brush-settings-and-sub-tools-menu"), "find"),
     ]
 }
 
@@ -920,7 +988,8 @@ mod tests {
                     ([40, 8], 1.0),
                 ] {
                     let sample = SuePaint::list_sample(sub, size, scale);
-                    let pixels = SuePaint::render_stroke(&sample, size, false).expect("a sample");
+                    let pixels =
+                        SuePaint::render_stroke(&sample, size, false, None).expect("a sample");
                     // Nothing shows where the stroke is not: no color
                     // without cover.
                     assert!(
@@ -977,7 +1046,8 @@ mod tests {
             for sub in toolbox.subs(tool) {
                 let mut sub = sub.clone();
                 sub.tip.eraser = false;
-                let pixels = SuePaint::render_stroke(&sub, [160, 40], false).expect("a sample");
+                let pixels =
+                    SuePaint::render_stroke(&sub, [160, 40], false, None).expect("a sample");
                 let inked = pixels.chunks(4).filter(|pixel| pixel[3] > 0).count();
                 assert!(inked > 40, "{}: the sample shows ({inked})", sub.name);
                 seen.insert(pixels);
@@ -1011,7 +1081,7 @@ mod tests {
                 let mut sample = sub.clone();
                 sample.tip.size = (sample.tip.size * 0.7).clamp(1.0, cell[1] as f32 * 0.4);
                 sample.tip.eraser = false;
-                let white = SuePaint::render_stroke(&sample, cell, false).unwrap();
+                let white = SuePaint::render_stroke(&sample, cell, false, None).unwrap();
                 for y in 0..cell[1] as usize {
                     let mut row = Vec::with_capacity(width as usize * 4);
                     for (ground, ink) in [

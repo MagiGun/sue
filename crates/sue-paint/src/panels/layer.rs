@@ -1,7 +1,7 @@
 //! The Layer palette and the thumbnail of a layer.
 //!
 //! Its parts, top to bottom: the blend mode and opacity of the current
-//! layer; two rows of buttons, each a command of the Layer menu (its icon,
+//! layer; grouped buttons, each a command of the Layer menu (its icon,
 //! its name and key in the tooltip, grayed with the reason when it cannot
 //! run); the search bar while searching; and the list of layers, in one
 //! pane or two. Each row holds, from the left: the palette color, the eye,
@@ -36,11 +36,15 @@ const GHOST: f32 = 0.7;
 /// What the Layer palette keeps between frames.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LayerPalette {
+    /// Reveal this layer once when jumping to a search result or source.
+    pub(crate) reveal: Option<EntityId>,
     /// The list shows in two panes, one over the other, each scrolled on
     /// its own (Clip Studio Paint's Split Layer List).
     pub two_panes: bool,
     /// Searching, and for what (Search Layer).
     pub search: Option<SearchLayer>,
+    /// Commands that do not fit in a small palette.
+    more: sue_wm::ui::MenuState,
     /// The palette color menu is open.
     pub color_menu: bool,
     /// The ruler menu is open.
@@ -59,41 +63,48 @@ pub(crate) struct LayerPalette {
 /// is one step to undo.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EyeSweep {
+    /// Last point in the previous frame. A fast pen crosses several rows
+    /// between reports and may lift in the frame of the last move.
+    last: Option<Pos2>,
     /// Shown (`true`) or hidden.
     visible: bool,
     /// The layers it changed, each with what it had before.
     old: Vec<(EntityId, Option<Value>)>,
 }
 
-/// The switches over the list, as Clip Studio Paint has them: each a
-/// command, or one of the palette's own (`palette.*`).
-const SWITCHES: [&str; 12] = [
-    "layer.toggle.clip",
-    "layer.toggle.reference",
-    "layer.toggle.draft",
-    "layer.toggle.lock",
-    "layer.toggle.lock_alpha",
-    "layer.mask.toggle",
-    "palette.mask_link",
-    "palette.color",
-    "layer.toggle.layer_color",
-    "palette.ruler",
-    "palette.two_panes",
-    "palette.search",
-];
+mod toolbar;
+mod touch;
 
-/// The actions over the list.
-const ACTIONS: [&str; 9] = [
-    "layer.new",
-    "layer.new.vector",
-    "layer.new.folder",
-    "layer.duplicate",
-    "layer.transfer_down",
-    "layer.merge_down",
-    "layer.mask.outside",
-    "layer.mask.apply",
-    "layer.delete",
-];
+/// Keep turns within a frame. A sideways trip outside the visibility
+/// column must leave the layers it passes alone.
+fn eye_path(ui: &Ui, area: Rect, last: Option<Pos2>) -> Vec<(Pos2, Pos2)> {
+    let mut from = last;
+    let mut path = Vec::new();
+    ui.input(|input| {
+        for event in &input.events {
+            let (to, end) = match event {
+                egui::Event::PointerMoved(pos) => (*pos, false),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } => (*pos, true),
+                egui::Event::PointerGone => break,
+                _ => continue,
+            };
+            if let Some(start) = from {
+                path.push((start, to));
+            }
+            if end {
+                break;
+            }
+            from = Some(to);
+        }
+    });
+    path.retain(|&(_, b)| area.contains(b) && ui.ctx().layer_id_at(b) == Some(ui.layer_id()));
+    path
+}
 
 /// What happened in the list this frame, done once it is drawn.
 #[derive(Default)]
@@ -187,7 +198,7 @@ pub(super) fn keys_of(cx: &AppletContext<'_>, command: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A square button of the palette at `rect`: the icon, the name and keys
+/// A button of the palette at `rect`: the icon, the name and keys
 /// in its tooltip with `why` under them, read out by name. Returns its
 /// response.
 #[allow(clippy::too_many_arguments, reason = "one button and all it says")]
@@ -200,15 +211,29 @@ fn palette_button(
     why: &str,
     on: Option<bool>,
     enabled: bool,
+    label: Option<&str>,
     theme: &Theme,
 ) -> egui::Response {
-    let mut button = sue_wm::ui::icon_button(("sue-paint-layer-button", name), icon, "")
-        .enabled(enabled)
-        .quiet();
-    if let Some(on) = on {
-        button = button.selected(on);
-    }
-    let response = button.show_at(ui, rect, theme);
+    let id = ("sue-paint-layer-button", name);
+    let response = if let Some(label) = label {
+        let control = match on {
+            Some(on) => sue_wm::ui::toggle_button(id, label, on),
+            None => sue_wm::ui::button(id, label),
+        };
+        control
+            .icon(icon)
+            .ghost()
+            .enabled(enabled)
+            .show_at(ui, rect, theme)
+    } else {
+        let mut button = sue_wm::ui::icon_button(id, icon, "")
+            .enabled(enabled)
+            .quiet();
+        if let Some(on) = on {
+            button = button.selected(on);
+        }
+        button.show_at(ui, rect, theme)
+    };
     response.widget_info(|| match on {
         Some(on) => egui::WidgetInfo::selected(egui::Role::Button, enabled, on, name),
         None => egui::WidgetInfo::labeled(egui::Role::Button, enabled, name),
@@ -316,65 +341,6 @@ impl SuePaint {
                 )
             }
         }
-    }
-
-    /// Lays out and draws the palette's buttons from `top`, wrapping to a
-    /// new row when one is full. Returns the command of a clicked button
-    /// and where the buttons end.
-    fn palette_buttons(
-        &mut self,
-        ui: &mut Ui,
-        body: Rect,
-        top: f32,
-        cx: &AppletContext<'_>,
-        theme: &Theme,
-    ) -> (Option<&'static str>, f32) {
-        let metrics = Metrics::of(theme);
-        let step = metrics.button + metrics.gap;
-        let mut clicked = None;
-        let edge = Density::Compact.padding();
-        let (mut x, mut y) = (body.left() + edge, top);
-        let mut buttons = Vec::new();
-        let mut targets = Vec::new();
-        // How many buttons a line holds; a set that needs more than one
-        // line is spread evenly over its lines (six and six, not ten and
-        // two), so no line ends with a lone pair.
-        let room = body.width() - edge * 2.0;
-        let fits = (((room + metrics.gap) / step).floor() as usize).max(1);
-        for (row, commands) in [&SWITCHES[..], &ACTIONS[..]].into_iter().enumerate() {
-            if row > 0 {
-                x = body.left() + edge;
-                y += step;
-            }
-            let lines = commands.len().div_ceil(fits);
-            let per_line = commands.len().div_ceil(lines.max(1));
-            for (index, command) in commands.iter().enumerate() {
-                if index > 0 && index % per_line == 0 {
-                    x = body.left() + edge;
-                    y += step;
-                }
-                let rect = Rect::from_min_size(pos2(x, y), egui::Vec2::splat(metrics.button));
-                x += step;
-                let (name, icon, keys, on, enabled) = self.button_state(command, cx);
-                let why = if enabled {
-                    String::new()
-                } else {
-                    self.why_not(command, &cx.world.arena)
-                };
-                let response =
-                    palette_button(ui, rect, icon, &name, &keys, &why, on, enabled, theme);
-                if response.clicked() && enabled {
-                    clicked = Some(*command);
-                }
-                if matches!(*command, "layer.new" | "layer.new.folder") {
-                    targets.push((rect, *command));
-                }
-                buttons.push((rect, *command));
-            }
-        }
-        self.layer_palette.drop_targets = targets;
-        self.layer_palette.buttons = buttons;
-        (clicked, y + metrics.button + metrics.gap * 2.0)
     }
 
     /// The blend mode and opacity of the current layer, in `area`.
@@ -493,8 +459,9 @@ impl SuePaint {
             egui::Vec2::new(body.width() - edge * 2.0, control),
         );
         self.blend_and_opacity(ui, top, current.as_ref(), cx, theme);
-        let (clicked, below) =
-            self.palette_buttons(ui, body, top.bottom() + metrics.gap * 2.0, cx, theme);
+        let (clicked, below) = Density::Compact.scope(ui, |ui| {
+            self.palette_buttons(ui, body, top.bottom() + metrics.gap * 2.0, cx, theme)
+        });
         let anchor = self
             .layer_palette
             .buttons
@@ -796,7 +763,7 @@ impl SuePaint {
                     .layer_palette
                     .eye_sweep
                     .as_ref()
-                    .map(|sweep| sweep.visible);
+                    .map(|sweep| (sweep.visible, eye_path(ui, area, sweep.last)));
                 let (pressed, down) = ui.input(|input| {
                     (
                         input.pointer.primary_pressed(),
@@ -818,15 +785,24 @@ impl SuePaint {
                     }
                     shown += 1;
                     let depth = if search.is_some() { 0 } else { around.len() };
-                    // On touch screens a drag scrolls the list instead.
+                    // Studio's desktop dock supports layer drags. The touch
+                    // sheet keeps swipe scrolling in its separate list.
                     let (full, response) = ui.allocate_exact_size(
                         egui::Vec2::new(ui.available_width(), metrics.row),
-                        if cx.view.form_factor == sue_platform::FormFactor::Desktop {
+                        if Density::of(ui) != Density::Touch {
                             Sense::click_and_drag()
                         } else {
                             Sense::click()
                         },
                     );
+                    if self.layer_palette.reveal == Some(info.id) {
+                        ui.scroll_to_rect_animation(
+                            full,
+                            Some(egui::Align::Center),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                        self.layer_palette.reveal = None;
+                    }
                     if response.drag_started() {
                         events.dragging = Some(info.id);
                     }
@@ -939,7 +915,12 @@ impl SuePaint {
                     });
                     sue_wm::ui::focus_ring(ui, &response, theme.radius(Radius::Xs), theme);
                     let mid = full.center().y;
-                    let cell = metrics.cell;
+                    let cell = if area.width() >= 240.0 {
+                        Density::Regular.icon_button()
+                    } else {
+                        metrics.cell
+                    };
+                    let target = egui::Vec2::new(cell, metrics.row - metrics.gap * 2.0);
                     // The palette color: the eye's and the box's cells
                     // tinted (only a label, the picture never shows it).
                     let tint = doc::palette_color(arena, info.id).map(|color| {
@@ -1011,32 +992,37 @@ impl SuePaint {
                         crate::anim::cels::shows_at(sequence, folder, info.id, frame)
                     });
                     let visible = shown_cel.unwrap_or(info.style.visible);
-                    let eye = Rect::from_center_size(
-                        pos2(lead.left() + cell / 2.0, mid),
-                        egui::Vec2::splat(cell),
-                    );
+                    let eye = Rect::from_center_size(pos2(lead.left() + cell / 2.0, mid), target);
                     let eye_name = if visible {
                         tr!("hide-layer")
                     } else {
                         tr!("show-layer")
                     };
-                    let eye_response = sue_wm::ui::icon_button(
+                    let button = sue_wm::ui::icon_button(
                         ("sue-paint-eye", info.id.to_u128()),
                         if visible { WmIcon::Eye } else { WmIcon::EyeOff },
                         &eye_name,
                     )
-                    .quiet()
-                    .show_at(ui, eye, theme);
+                    .min_icon_size(20.0);
+                    let button = if visible { button } else { button.quiet() };
+                    let eye_response = button.show_at(ui, eye, theme);
                     if shown_cel.is_none() {
                         let over = ui.rect_contains_pointer(eye);
-                        // On touch screens a drag scrolls the list.
-                        let desktop = cx.view.form_factor == sue_platform::FormFactor::Desktop;
+                        // A docked eye can sweep down a full list on a tablet.
+                        let desktop = Density::of(ui) != Density::Touch;
                         if desktop && pressed && over && eye_response.is_pointer_button_down_on() {
                             // A press shows or hides at once, and held
                             // it goes on over the eyes it is moved to.
                             events.sweep_from = Some((info.id, !info.style.visible));
-                        } else if let Some(visible) = sweeping {
-                            if down && over && info.style.visible != visible {
+                        } else if let Some((visible, path)) = &sweeping {
+                            let crossed = path.iter().any(|&(a, b)| {
+                                eye.contains(b)
+                                    || (area.contains(a)
+                                        && eye.x_range().contains(a.x)
+                                        && eye.x_range().contains(b.x)
+                                        && (a.y.min(b.y)..=a.y.max(b.y)).contains(&mid))
+                            });
+                            if ((down && over) || crossed) && info.style.visible != *visible {
                                 events.swept.push(info.id);
                             }
                         } else if eye_response.clicked() {
@@ -1047,10 +1033,8 @@ impl SuePaint {
                     // The pen on the layer being edited, a box on the rest
                     // to pick several (a cel locked against keyframes shows
                     // a lock beside the pen).
-                    let pick_cell = Rect::from_center_size(
-                        pos2(lead.left() + cell * 1.5, mid),
-                        egui::Vec2::splat(cell),
-                    );
+                    let pick_cell =
+                        Rect::from_center_size(pos2(lead.left() + cell * 1.5, mid), target);
                     if chosen {
                         sue_wm::icons::paint(
                             &painter,
@@ -1559,6 +1543,7 @@ impl SuePaint {
             .map(action),
         );
         items.push(MenuItem::Separator);
+        items.extend(sub_of("layer.link.paste"));
         items.extend(sub_of("layer.mask.apply"));
         items.extend(sub_of("layer.ruler.show"));
         items.extend(sub_of("layer.toggle.draft"));
@@ -1697,6 +1682,7 @@ impl SuePaint {
         if let Some((id, visible)) = events.sweep_from {
             self.end_eye_sweep(cx);
             self.layer_palette.eye_sweep = Some(EyeSweep {
+                last: events.pointer,
                 visible,
                 old: Vec::new(),
             });
@@ -1708,6 +1694,7 @@ impl SuePaint {
             };
         }
         if let Some(sweep) = &mut self.layer_palette.eye_sweep {
+            sweep.last = events.pointer;
             for id in swept {
                 if sweep.old.iter().any(|(known, _)| *known == id) {
                     continue;
@@ -1935,7 +1922,7 @@ impl SuePaint {
 
     /// Ends a sweep over the eyes: what it changed in place becomes one
     /// step to undo.
-    fn end_eye_sweep(&mut self, cx: &mut AppletContext<'_>) {
+    pub(crate) fn end_eye_sweep(&mut self, cx: &mut AppletContext<'_>) {
         let Some(sweep) = self.layer_palette.eye_sweep.take() else {
             return;
         };
@@ -2018,13 +2005,37 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let key = texture_key(id, 0x7448_554d_4253);
+        let arena = &cx.world.arena;
+        let entity = arena.get_by_id(id).ok();
+        let material = entity.is_some_and(|entity| entity.class() == doc::MATERIAL_LAYER);
+        let swatch = entity.and_then(doc::swatches::link);
+        let revision = if material {
+            use std::hash::{Hash, Hasher};
+
+            let mut stamp = std::collections::hash_map::DefaultHasher::new();
+            revision.hash(&mut stamp);
+            if let Some(image) = doc::linked::image_id(arena, id)
+                && let Ok(entity) = arena.get_by_id(image)
+            {
+                (image, entity.revision()).hash(&mut stamp);
+            }
+            stamp.finish()
+        } else if let Some(swatch) = swatch {
+            revision
+                ^ doc::swatches::color(arena, swatch).map_or(u64::MAX, doc::swatches::color_stamp)
+        } else {
+            revision
+        };
         if self
             .thumbs
             .get(&id)
             .is_none_or(|(known, _, _)| *known != revision)
-            && let Some((pixels, size)) = crate::composite::thumbnail(&cx.world.arena, id, [96, 72])
         {
-            self.thumbs.insert(id, (revision, pixels, size));
+            if let Some((pixels, size)) = crate::composite::thumbnail(arena, id, [96, 72]) {
+                self.thumbs.insert(id, (revision, pixels, size));
+            } else {
+                self.thumbs.remove(&id);
+            }
         }
         let texture = self.thumbs.get(&id).and_then(|(revision, pixels, size)| {
             cx.textures.texture(key, *revision, *size, 4, pixels, false)
@@ -2049,6 +2060,24 @@ impl SuePaint {
             );
             ui.painter()
                 .rect_stroke(image, 0.0, theme.hairline(), StrokeKind::Outside);
+        }
+        let linked = if material {
+            doc::linked::source(arena, id)
+                .map(|source| doc::linked::artwork(arena, source).is_some())
+        } else {
+            swatch.map(|swatch| doc::swatches::color(arena, swatch).is_some())
+        };
+        if let Some(available) = linked {
+            let side = (rect.height() * 0.5).clamp(10.0, 16.0);
+            let badge =
+                Rect::from_min_size(rect.max - egui::Vec2::splat(side), egui::Vec2::splat(side));
+            let color = if available {
+                theme.text
+            } else {
+                theme.danger()
+            };
+            ui.painter().rect_filled(badge, 2.0, theme.void);
+            sue_wm::icons::paint(ui.painter(), badge.shrink(1.0), WmIcon::Link, color);
         }
     }
 }

@@ -107,6 +107,49 @@ fn exposure_sheet(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
     }
 }
 
+fn storyboard(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    paint.storyboard_command(cx, call.name);
+}
+
+fn pins(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.open_pins(cx);
+}
+
+fn graph(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint
+        .picture()
+        .and_then(|picture| anim::timeline(&cx.world.arena, picture))
+        .is_none()
+    {
+        cx.fail(tr!("make-timeline-first-animation-timeline-new"));
+        return;
+    }
+    let palette = crate::dock::Palette::Timeline;
+    let open = !paint.anim_ui.graph.open || !paint.palette_showing(palette);
+    paint.end_play_marker(cx);
+    paint.anim_ui.marker = None;
+    paint.anim_ui.press = None;
+    paint.anim_ui.graph.set_open(open);
+    if open {
+        paint.show_palette(palette);
+    }
+}
+
+fn graph_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    let enabled = paint
+        .picture()
+        .and_then(|picture| anim::timeline(facts.arena, picture))
+        .is_some();
+    ItemState {
+        enabled,
+        checked: Some(
+            enabled
+                && paint.anim_ui.graph.open
+                && paint.palette_showing(crate::dock::Palette::Timeline),
+        ),
+    }
+}
+
 /// Enable Timeline: switches the timeline on and off.
 fn timeline_enable(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.here(&cx.world.arena).is_some() {
@@ -747,7 +790,12 @@ fn rename_cels(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>)
 
 /// Works while the canvas has a timeline.
 fn on_timeline(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
-    super::when(paint.timeline_here(facts.arena).is_some())
+    super::when(
+        paint
+            .picture()
+            .and_then(|picture| anim::timeline(facts.arena, picture))
+            .is_some(),
+    )
 }
 
 /// Checked while the timeline is on.
@@ -817,20 +865,28 @@ fn timeline_switch(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<
 
 /// Zooms the frames in or out.
 fn zoom(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
-    let view = &mut paint.timeline_view;
-    let step = view.step.or(view.fitted).unwrap_or(15.0);
     let factor = if call.name == "anim.zoom_in" {
         1.25
     } else {
         1.0 / 1.25
     };
+    if paint.anim_ui.graph.open {
+        paint.anim_ui.graph.zoom(factor);
+        return;
+    }
+    let view = &mut paint.timeline_view;
+    let step = view.step.or(view.fitted).unwrap_or(15.0);
     view.zoom_at(step, 0.0, factor);
 }
 
-/// Cut, Copy, Paste and Delete of the frames picked on the timeline.
+/// Cut, copy, paste, delete or repeat the frames picked on the timeline.
 fn edit_frames(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     let what = call.name.trim_start_matches("anim.edit.");
     paint.timeline_clipboard(cx, what);
+}
+
+fn motion_presets(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.ask_motion(cx);
 }
 
 /// Split Clip, Merge Clips, Set as First and Last Displayed Frame.
@@ -1080,6 +1136,39 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "table",
         exposure_sheet,
     ),
+    c("anim.graph", "graph-editor", "graph", graph)
+        .state(graph_state)
+        .with(Flags::PALETTE),
+    c("anim.pins", "anim-pins-open", "pin", pins)
+        .state(doc_open)
+        .with(Flags::PALETTE),
+    c("anim.storyboard", "board-open", "film", storyboard)
+        .state(on_timeline)
+        .with(Flags::PALETTE),
+    c(
+        "anim.storyboard.add",
+        "board-add-selection",
+        "plus",
+        storyboard,
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
+    c(
+        "anim.storyboard.prev",
+        "board-previous-panel",
+        "chevron-left",
+        storyboard,
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
+    c(
+        "anim.storyboard.next",
+        "board-next-panel",
+        "chevron-right",
+        storyboard,
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
     c(
         "anim.timeline.enable",
         "enable-timeline",
@@ -1296,6 +1385,22 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("anim.edit.paste", "paste-frames", "paste", edit_frames)
         .state(can_paste)
         .with(Flags::PALETTE),
+    c(
+        "anim.edit.repeat",
+        "repeat-selection-ellipsis",
+        "loop",
+        edit_frames,
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
+    c(
+        "anim.motion",
+        "motion-presets-ellipsis",
+        "keyframe-add",
+        motion_presets,
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
     c("anim.edit.delete", "delete-frames", "delete", edit_frames)
         .state(on_timeline)
         .with(Flags::PALETTE),

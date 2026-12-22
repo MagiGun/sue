@@ -72,6 +72,8 @@ impl Category {
 #[derive(Clone, Debug)]
 pub(crate) struct BarDialog {
     target: BarTarget,
+    compact_tab: usize,
+    reveal: bool,
     /// The category shown at the left, by its place in [`Category::ALL`].
     category: usize,
     /// The search over the category's entries.
@@ -93,6 +95,8 @@ impl BarDialog {
     pub(crate) fn new(target: BarTarget) -> Self {
         Self {
             target,
+            compact_tab: 0,
+            reveal: false,
             category: 0,
             query: String::new(),
             picked: None,
@@ -252,7 +256,22 @@ impl SuePaint {
             .min(inside)
             .max(0.0);
         ui.set_max_width(width);
-        if dialog.target == BarTarget::QuickAccess {
+        let compact =
+            width < theme.space(Space::P8) * 75. + gap * 2. + ui.spacing().item_spacing.x * 4.;
+        if compact {
+            let tabs = [tr!("bar-current"), tr!("bar-add"), tr!("bar-more")];
+            if let Some(pick) =
+                sue_wm::ui::segmented("bar-compact-section", &tabs, Some(dialog.compact_tab))
+                    .full_width()
+                    .show(ui, theme)
+                    .picked
+            {
+                dialog.compact_tab = pick;
+                dialog.icons = false;
+                dialog.reveal = pick == 0;
+            }
+        }
+        if dialog.target == BarTarget::QuickAccess && (!compact || dialog.compact_tab == 2) {
             self.quick_set_row(ui, dialog, cx, theme);
             ui.add_space(theme.space(Space::P8));
         }
@@ -266,28 +285,92 @@ impl SuePaint {
                 .min(size.y)
                 .max(middle);
         let column = Layout::top_down(Align::Min);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(side, height), column, |ui| {
-                ui.set_width(side);
-                if dialog.icons {
-                    self.icons_column(ui, dialog, holder, cx, theme);
+        if compact {
+            let tab = dialog.compact_tab;
+            if tab != 2 {
+                let control = Density::of(ui).control_height();
+                let available = visible.bottom() - ui.cursor().min.y;
+                let beside = width >= 430. && available < 6.5 * control;
+                let actions = if beside {
+                    (width * 0.40).clamp(204., 265.)
                 } else {
-                    self.entries_column(ui, dialog, holder, cx, side, theme);
-                }
+                    width
+                };
+                let list_width = if beside {
+                    width - actions - ui.spacing().item_spacing.x - 1.
+                } else {
+                    width
+                };
+                let list_height = if beside {
+                    (available - 2.).max(control * 3.5)
+                } else {
+                    (available - 2. * (control + ui.spacing().item_spacing.y) - 6.)
+                        .clamp(control * 4.5, 420.)
+                };
+                let layout = if beside {
+                    Layout::left_to_right(Align::Min)
+                } else {
+                    column
+                };
+                ui.with_layout(layout, |ui| {
+                    ui.allocate_ui_with_layout(vec2(list_width, list_height), column, |ui| {
+                        ui.set_width(list_width);
+                        ui.set_max_height(list_height);
+                        if dialog.icons {
+                            self.icons_column(ui, dialog, holder, cx, theme);
+                        } else if tab == 0 {
+                            self.bar_column(ui, dialog, holder, list_width, theme);
+                        } else {
+                            self.entries_column(ui, dialog, holder, cx, list_width, theme);
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        ui.set_width(actions);
+                        if !dialog.icons {
+                            ui.horizontal_wrapped(|ui| {
+                                self.middle_buttons(ui, dialog, holder, cx, theme, Some(tab))
+                            });
+                        }
+                        if sue_wm::ui::button("sue-paint-bar-close", &tr!("close"))
+                            .primary()
+                            .full_width()
+                            .show(ui, theme)
+                            .clicked()
+                        {
+                            outcome = Outcome::Ok;
+                        }
+                    });
+                });
+                return outcome;
+            }
+            self.middle_buttons(ui, dialog, holder, cx, theme, Some(tab));
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(vec2(side, height), column, |ui| {
+                    ui.set_width(side);
+                    if dialog.icons {
+                        self.icons_column(ui, dialog, holder, cx, theme);
+                    } else {
+                        self.entries_column(ui, dialog, holder, cx, side, theme);
+                    }
+                });
+                ui.add_space(gap);
+                ui.allocate_ui_with_layout(vec2(middle, height), column, |ui| {
+                    ui.set_width(middle);
+                    self.middle_buttons(ui, dialog, holder, cx, theme, None);
+                });
+                ui.add_space(gap);
+                ui.allocate_ui_with_layout(vec2(side, height), column, |ui| {
+                    ui.set_width(side);
+                    // Wide layouts keep their own list position. Let only the
+                    // compact tab follow the command just added or moved.
+                    dialog.reveal = false;
+                    self.bar_column(ui, dialog, holder, side, theme);
+                });
             });
-            ui.add_space(gap);
-            ui.allocate_ui_with_layout(vec2(middle, height), column, |ui| {
-                ui.set_width(middle);
-                self.middle_buttons(ui, dialog, holder, cx, theme);
-            });
-            ui.add_space(gap);
-            ui.allocate_ui_with_layout(vec2(side, height), column, |ui| {
-                ui.set_width(side);
-                self.bar_column(ui, dialog, holder, side, theme);
-            });
-        });
+        }
         ui.add_space(theme.space(Space::P8));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr!("change-order"));
             let options = [tr!("drag"), tr!("ctrl-drag")];
             let reorder = self.holder_reorder(holder);
@@ -304,7 +387,7 @@ impl SuePaint {
                 };
                 self.set_holder_reorder(holder, reorder);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut files = |ui: &mut Ui| {
                 if sue_wm::ui::button("sue-paint-bar-close", &tr!("close"))
                     .primary()
                     .hint(&tr!("keeps-the-bar-as-it-is-now"))
@@ -346,12 +429,22 @@ impl SuePaint {
                         .extensions(&[SHARE_EXTENSION]),
                     ));
                 }
-            });
+            };
+            if compact {
+                ui.end_row();
+                ui.horizontal_wrapped(&mut files);
+            } else {
+                ui.with_layout(Layout::right_to_left(Align::Center), files);
+            }
         });
         ui.label(
-            egui::RichText::new(tr!("command-bar-settings-hint"))
-                .font(theme.text_font(sue_wm::ui::TextRole::Caption))
-                .color(theme.text_muted()),
+            egui::RichText::new(if compact {
+                tr!("bar-touch-hint")
+            } else {
+                tr!("command-bar-settings-hint")
+            })
+            .font(theme.text_font(sue_wm::ui::TextRole::Caption))
+            .color(theme.text_muted()),
         );
         outcome
     }
@@ -365,7 +458,7 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let names: Vec<String> = self
                 .quick_access
                 .sets
@@ -477,6 +570,8 @@ impl SuePaint {
             });
         if let Some(slot) = add {
             self.add_to_bar(dialog, holder, slot, cx);
+            dialog.compact_tab = 0;
+            dialog.reveal = true;
         }
     }
 
@@ -549,6 +644,7 @@ impl SuePaint {
         holder: Holder,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
+        compact: Option<usize>,
     ) {
         let items = self.holder_items(holder);
         let chosen = dialog.chosen.filter(|index| *index < items.len());
@@ -562,6 +658,36 @@ impl SuePaint {
             .is_some_and(|slot| !matches!(slot.item, Item::Separator | Item::Color(_)));
         let button =
             |ui: &mut Ui, salt: &str, label: String, hint: String, on: bool, icon: Icon| {
+                if let Some(tab) = compact {
+                    let group = match salt {
+                        "sue-paint-bar-add" | "sue-paint-bar-group" | "sue-paint-bar-separator" => {
+                            1
+                        }
+                        "sue-paint-bar-restore" => 2,
+                        _ => 0,
+                    };
+                    if tab != group {
+                        return false;
+                    }
+                    if group == 0 {
+                        return sue_wm::ui::icon_button(salt, icon, &label)
+                            .enabled(on)
+                            .show(ui, theme)
+                            .clicked();
+                    }
+                    if group == 1 {
+                        let title = match salt {
+                            "sue-paint-bar-group" => tr!("group"),
+                            "sue-paint-bar-separator" => tr!("bar-divider"),
+                            _ => label,
+                        };
+                        return sue_wm::ui::button(salt, &title)
+                            .hint(&hint)
+                            .enabled(on)
+                            .show(ui, theme)
+                            .clicked();
+                    }
+                }
                 sue_wm::ui::button(salt, &label)
                     .icon(icon)
                     .hint(&hint)
@@ -570,6 +696,7 @@ impl SuePaint {
                     .show(ui, theme)
                     .clicked()
             };
+        let before = dialog.chosen;
         let picked = dialog.picked.clone();
         if button(
             ui,
@@ -581,6 +708,7 @@ impl SuePaint {
         ) && let Some(slot) = picked.clone()
         {
             self.add_to_bar(dialog, holder, slot, cx);
+            dialog.compact_tab = 0;
         }
         if button(
             ui,
@@ -593,6 +721,8 @@ impl SuePaint {
             && let Some(items) = self.holder_items_mut(holder)
         {
             edit::into_group(items, index, slot);
+            dialog.compact_tab = 0;
+            dialog.reveal = true;
             self.save_bars(cx);
         }
         if button(
@@ -604,8 +734,11 @@ impl SuePaint {
             Icon::Minus,
         ) {
             self.add_to_bar(dialog, holder, Slot::of(Item::Separator), cx);
+            dialog.compact_tab = 0;
         }
-        ui.add_space(theme.space(Space::P8));
+        if compact.is_none() {
+            ui.add_space(theme.space(Space::P8));
+        }
         if button(
             ui,
             "sue-paint-bar-icon",
@@ -655,7 +788,9 @@ impl SuePaint {
                 .or(index.checked_sub(1));
             self.save_bars(cx);
         }
-        ui.add_space(theme.space(Space::P8));
+        if compact.is_none() {
+            ui.add_space(theme.space(Space::P8));
+        }
         if button(
             ui,
             "sue-paint-bar-restore",
@@ -678,6 +813,7 @@ impl SuePaint {
             dialog.chosen = None;
             self.save_bars(cx);
         }
+        dialog.reveal |= dialog.chosen != before;
     }
 
     /// The right: the bar's buttons as they stand, a group's buttons under
@@ -707,22 +843,30 @@ impl SuePaint {
                     if let Some(icon) = slot.shown_icon() {
                         row = row.icon(icon);
                     }
+                    let reveal = dialog.reveal && dialog.chosen == Some(index);
                     if let Item::Group(members) = &slot.item {
                         let names: Vec<String> =
                             members.iter().map(|member| member.item.label()).collect();
                         let detail = names.join(", ");
                         let output = row.detail(&detail).show(ui, theme);
+                        if reveal {
+                            output.response.scroll_to_me(Some(Align::Center));
+                        }
                         if output.response.clicked() {
                             dialog.chosen = Some(index);
                         }
                         continue;
                     }
                     let output = row.show(ui, theme);
+                    if reveal {
+                        output.response.scroll_to_me(Some(Align::Center));
+                    }
                     swatch(ui, output.response.rect, &slot.item, theme);
                     if output.response.clicked() {
                         dialog.chosen = Some(index);
                     }
                 }
+                dialog.reveal = false;
                 if items.is_empty() {
                     ui.label(egui::RichText::new(tr!("no-buttons-yet")).color(theme.text_muted()));
                 }

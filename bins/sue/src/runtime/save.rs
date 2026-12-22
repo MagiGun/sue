@@ -22,6 +22,43 @@ use sue_core::pixels::PixelOptions;
 use sue_core::{Arena, JobContext, SueFile};
 use sue_paint::composite::{RenderOptions, flatten};
 
+use crate::engine::HistoryKey;
+
+#[derive(Clone, Copy)]
+pub(super) enum Event<'a> {
+    Starting(Option<sue_core::EntityId>),
+    Finished(Option<&'a Path>),
+}
+
+impl super::Runtime {
+    /// A queued save gets fresh marks when its turn actually starts.
+    /// Looking at a parked history never switches the active document.
+    pub(super) fn project_save_event(&mut self, event: Event<'_>) {
+        let engine = &self.engine;
+        for (manifest, applet) in self.applets.iter_mut() {
+            let cursor = |scope| {
+                let key = HistoryKey::Applet(manifest.id.clone(), Some(scope));
+                if key == engine.history_key {
+                    engine.history.cursor()
+                } else {
+                    engine
+                        .parked
+                        .get(&key)
+                        .map_or(sue_core::NodeId::ROOT, sue_core::UndoStack::cursor)
+                }
+            };
+            match event {
+                Event::Starting(document) => {
+                    applet.project_saving(&engine.world.arena, document, &cursor)
+                }
+                Event::Finished(path) => {
+                    applet.project_save_finished(&engine.world.arena, path, &cursor)
+                }
+            }
+        }
+    }
+}
+
 /// The version of the `THMB` chunk this build writes: PNG bytes.
 const PREVIEW_VERSION: u32 = 1;
 
@@ -29,10 +66,106 @@ const PREVIEW_VERSION: u32 = 1;
 /// on its paper, at most [`sue_wm::files::thumbs::SIDE`] pixels on its
 /// long edge, as PNG. `None` when the project holds no picture.
 pub(crate) fn preview(arena: &Arena) -> Option<Chunk> {
-    let picture = arena
+    preview_for(arena, None)
+}
+
+const CANVAS: &str = "sue.paint.open_canvas";
+
+/// Some older projects start with an unused blank tab. When a project
+/// has multiple separate canvases and no bookmark, prefer the first one
+/// with work. Never skip a blank page that belongs to a managed story.
+pub(super) fn legacy_canvas(
+    arena: &Arena,
+    path: Option<&std::path::Path>,
+) -> Option<sue_core::EntityId> {
+    let mut pictures = arena
         .iter()
-        .find(|(_, entity)| sue_model::picture::is_picture(entity))
-        .map(|(_, entity)| entity.id())?;
+        .map(|(_, e)| e)
+        .filter(|e| sue_model::picture::is_picture(e))
+        .peekable();
+    let first = pictures.next()?.id();
+    if pictures.peek().is_none() || sue_paint::story::story_of(arena, first).is_some() {
+        return None;
+    }
+    let has_work = |id| {
+        let layers = sue_model::picture::layers(arena, id);
+        if layers.len() > 2 {
+            return true;
+        }
+        layers.iter().any(|&layer| {
+            arena.get_by_id(layer).is_ok_and(|entity| {
+                if entity.class() == sue_model::class::PAPER {
+                    return false;
+                }
+                if entity.class() != sue_model::class::LAYER {
+                    return true;
+                }
+                sue_paint::doc::raster(arena, layer)
+                    .and_then(|r| r.bytes())
+                    .is_some_and(|pixels| pixels.as_chunks::<4>().0.iter().any(|p| p[3] != 0))
+            })
+        })
+    };
+    // In old multi-canvas files only, a unique numbered page can
+    // identify a separately named page copy. Never guess between
+    // multiple numbers, duplicate matches or pages of managed books.
+    if let Some(stem) = path
+        .and_then(std::path::Path::file_stem)
+        .and_then(|s| s.to_str())
+    {
+        let mut numbers = stem
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty());
+        if let Some(n) = numbers.next().and_then(|s| s.parse::<u32>().ok())
+            && n > 0
+            && numbers.next().is_none()
+        {
+            let mut matches = arena
+                .iter()
+                .map(|(_, e)| e)
+                .filter(|e| sue_model::picture::is_picture(e))
+                .filter(|e| {
+                    let name = e.name();
+                    name.get(..4)
+                        .is_some_and(|p| p.eq_ignore_ascii_case("page"))
+                        && name[4..].trim_start_matches([' ', '-', '_']).parse::<u32>() == Ok(n)
+                });
+            if let Some(page) = matches.next()
+                && matches.next().is_none()
+                && sue_paint::story::story_of(arena, page.id()).is_none()
+                && has_work(page.id())
+            {
+                return Some(page.id());
+            }
+        }
+    }
+    if has_work(first) {
+        return None;
+    }
+    pictures.map(sue_core::Entity::id).find(|&id| has_work(id))
+}
+
+/// Ignore an old bookmark if the picture is gone or the metadata was
+/// written by a newer version. Never replace opaque metadata.
+pub(super) fn canvas(file: &SueFile, arena: &Arena) -> Option<sue_core::EntityId> {
+    if file.chunk(sue_core::file::META)?.version != 1 {
+        return None;
+    }
+    let id = file.meta().ok()?.get(CANVAS)?.as_entity()?;
+    arena
+        .get_by_id(id)
+        .ok()
+        .filter(|e| sue_model::picture::is_picture(e))
+        .map(|_| id)
+}
+
+fn preview_for(arena: &Arena, active: Option<sue_core::EntityId>) -> Option<Chunk> {
+    let picture = active.or_else(|| {
+        arena
+            .iter()
+            .find(|(_, entity)| sue_model::picture::is_picture(entity))
+            .map(|(_, entity)| entity.id())
+    })?;
     let flat = flatten(
         arena,
         picture,
@@ -63,7 +196,7 @@ pub(crate) fn fill(
     if let Some(job) = job {
         job.set_progress(0.5);
     }
-    match preview(arena) {
+    match preview_for(arena, canvas(file, arena)) {
         Some(chunk) => file.set(chunk),
         None => {
             file.remove(THUMBNAIL);
@@ -81,6 +214,7 @@ pub(crate) struct SaveInput {
     pub file: Arc<SueFile>,
     /// A snapshot of the document.
     pub arena: Arena,
+    pub active: Option<sue_core::EntityId>,
     /// Where it goes.
     pub path: PathBuf,
     /// A test makes the write fail after this many bytes.
@@ -93,15 +227,31 @@ pub(crate) fn save(input: SaveInput, job: Option<&JobContext>) -> (SueFile, Resu
     let SaveInput {
         file,
         arena,
+        active,
         path,
         fail_after,
     } = input;
     let mut file = Arc::unwrap_or_clone(file);
+    if job.is_some_and(JobContext::is_cancelled) {
+        return (file, Err(tr!("the-save-stopped")));
+    }
+    if let Some(active) = active
+        && arena
+            .iter()
+            .any(|(_, e)| e.id() != active && sue_model::picture::is_picture(e))
+        && file
+            .chunk(sue_core::file::META)
+            .is_none_or(|chunk| chunk.version == 1)
+        && let Ok(mut meta) = file.meta()
+    {
+        meta.set(CANVAS, active);
+        file.set_meta(&meta);
+    }
     fill(&mut file, &arena, &PixelOptions::SAVE, job);
     // The snapshot's pixels are let go before the write, so a stroke made
     // meanwhile copies nothing more than it must.
     drop(arena);
-    let result = write_sue(&path, &file, fail_after).map_err(|error| error.to_string());
+    let result = write_sue(&path, &file, fail_after, job).map_err(|error| error.to_string());
     if let Some(job) = job {
         job.set_progress(1.0);
     }
@@ -109,11 +259,37 @@ pub(crate) fn save(input: SaveInput, job: Option<&JobContext>) -> (SueFile, Resu
 }
 
 /// Writes `file` to `path` atomically, streamed.
-pub(crate) fn write_sue(path: &Path, file: &SueFile, fail_after: Option<u64>) -> io::Result<()> {
-    sue_platform::write_atomic_with(path, |mut out| match fail_after {
-        Some(left) => file.write_to(&mut FailAfter { out, left }),
-        None => file.write_to(&mut out),
-    })
+pub(crate) fn write_sue(
+    path: &Path,
+    file: &SueFile,
+    fail_after: Option<u64>,
+    job: Option<&JobContext>,
+) -> io::Result<()> {
+    let check = || {
+        if job.is_some_and(JobContext::is_cancelled) {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                tr!("the-save-stopped"),
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
+    sue_platform::fs::write_project_with(path, |mut out| {
+        match fail_after {
+            Some(left) => file.write_to(&mut FailAfter { out, left }),
+            None => file.write_to(&mut out),
+        }?;
+        // A cancellation during streaming abandons only the temporary file.
+        check()
+    })?;
+    // A provider may already have accepted a cancelled request. Avoid
+    // marking the project clean if cancellation came during handover.
+    if sue_platform::fs::provider_project(path) {
+        check()?;
+    }
+    Ok(())
 }
 
 /// A writer that fails once it passed `left` bytes on: a full disk or a

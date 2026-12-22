@@ -83,5 +83,9 @@ movie-bad-rate = the frame rate is not usable
 movie-bad-sound = the sound's rate or channel count does not fit the format
 movie-no-pixels = the frame has no 8-bit RGBA pixels
 movie-no-frames = the movie has no frames
+movie-avi-full = this AVI exceeds the 4 GiB RIFF limit or available storage. Export a shorter range
+movie-sound-ahead = the sound runs too far ahead of the video. Send the movie in shorter blocks
 movie-encoder-failed = the system encoder failed
 brush-group-blend = Blend
+
+sound-file-too-large = The sound is too long for this file format or available memory. Try a lower sample rate or fewer channels.

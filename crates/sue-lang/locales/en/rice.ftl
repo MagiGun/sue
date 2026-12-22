@@ -14,7 +14,7 @@ general-autosave_seconds = Autosave Every
 ## [launchpad]
 
 launchpad-open_at_launch = Open At Launch
-    .description = Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace
+    .description = Open on Sue START or go straight to the workspace
     .start = Sue START
     .workspace = Workspace
 
@@ -206,6 +206,8 @@ keys-redo_alt = Redo, Second Key
 
 ## [sue_paint_keys]
 
+sue_paint_keys-sub_tool_find = Sub tool find
+    .description = Find in Sue Paint
 sue_paint_keys-help_shortcuts = Help shortcuts
     .description = Keyboard Shortcuts
 sue_paint_keys-file_preferences = File preferences

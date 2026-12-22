@@ -12,6 +12,27 @@ use super::SuePaint;
 use crate::doc;
 use crate::filters::Filter;
 
+/// The selected material follows its model only. Switching models resets
+/// selection without touching the document or recording an undo step.
+#[derive(Default)]
+pub(crate) struct SurfaceTool {
+    pub(crate) model: Option<EntityId>,
+    pub(crate) slot: usize,
+    pub(crate) paint: bool,
+    pub(crate) move_objects: bool,
+    pub(crate) brush: crate::three::paint::Brush,
+}
+
+impl SurfaceTool {
+    pub(crate) fn target(&mut self, id: EntityId, count: usize) {
+        if self.model != Some(id) || self.slot >= count {
+            self.model = Some(id);
+            self.slot = 0;
+            self.paint = false;
+        }
+    }
+}
+
 impl SuePaint {
     /// Keeps the pose of the figure, hand or head on the current 3D layer
     /// as a pose material, to use again (Clip Studio Paint's Register
@@ -86,6 +107,24 @@ impl SuePaint {
         let fitted = current.and_then(|(layer, now, body)| {
             if body.kind == kind {
                 return Some((layer, pose.clone()));
+            }
+            if body.kind == Kind::Imported
+                && kind == Kind::Body
+                && crate::model3d::is_vrm_humanoid(body.rig)
+            {
+                let model = crate::figure::of_layer(&cx.world.arena, layer)?;
+                let entity = cx.world.arena.get_by_id(model).ok()?;
+                let pins = crate::figure::pins_of(entity);
+                return crate::figure::applied_part(
+                    &now,
+                    &body,
+                    &pose,
+                    kind,
+                    crate::figure::PosePart::All,
+                    &pins,
+                    body.limits,
+                )
+                .map(|next| (layer, next));
             }
             if kind == Kind::Hand && body.kind == Kind::Body {
                 let picked = self.figure_joint.and_then(|joint| {
@@ -229,7 +268,7 @@ impl SuePaint {
         }
     }
 
-    /// Imports the model at `path` (glTF, GLB or OBJ) as a 3D layer: the
+    /// Imports the model at `path` (glTF, GLB, OBJ, VRM or static FBX) as a 3D layer: the
     /// file is kept inside the model, so the picture needs nothing
     /// beside it, and kept among the 3D object materials to use again.
     pub(super) fn import_3d(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
@@ -368,6 +407,57 @@ impl SuePaint {
         self.show_quick(cx, layer, view, size);
     }
 
+    /// Preview a grabbed object with the camera fixed. Only the affected
+    /// coordinates change. Returning to the press restores absent values.
+    pub(crate) fn preview_object_move(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        grab: crate::three::scene::Grab,
+        pixel: [f32; 2],
+    ) {
+        let (layer, model) = (grab.layer(), grab.model());
+        let arena = &cx.world.arena;
+        let position = grab.moved(pixel).position;
+        let original = grab.original().position;
+        if (position == original && self.three_draft.is_none())
+            || !crate::three::scene::editable(arena, layer)
+            || crate::three::model_of(arena, layer) != Some(model)
+        {
+            return;
+        }
+        let (Some(raster), Ok(entity)) = (doc::raster(arena, layer), arena.get_by_id(layer)) else {
+            return;
+        };
+        let size = [raster.width(), raster.height()];
+        let view = crate::three::View3D::of(entity);
+        self.begin_draft(arena, layer);
+        let (Some(draft), Ok(entity)) = (
+            self.three_draft.as_mut(),
+            cx.world.arena.get_by_id_mut(model),
+        ) else {
+            return;
+        };
+        for (i, key) in [
+            crate::three::OBJECT_X,
+            crate::three::OBJECT_Y,
+            crate::three::OBJECT_Z,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if position[i] != original[i] {
+                entity.properties_mut().set(key, f64::from(position[i]));
+            } else if let Some((_, Some(value))) = draft.model_props.iter().find(|(k, _)| *k == key)
+            {
+                entity.properties_mut().set(key, value.clone());
+            } else {
+                entity.properties_mut().remove(key);
+            }
+        }
+        draft.shown = shown_now(&cx.world.arena, layer, Some(model));
+        self.show_quick(cx, layer, &view, size);
+    }
+
     /// Draws 3D layer `layer` as `view` sees it quickly, into its pixels,
     /// while something on it is dragged (finely when it is let go): on a
     /// big canvas smaller, brought up smoothly (`three::Quick`). Only
@@ -432,6 +522,11 @@ impl SuePaint {
         else {
             return false;
         };
+        // The GPU preview samples at vertices. A painted surface needs
+        // its texture sampled per pixel during a pose or camera drag.
+        if crate::three::paint::has_paint(arena, model.id()) {
+            return false;
+        }
         let place = crate::three::Placement::of(model);
         let Some(mesh) = crate::three::gpu::layer_mesh(layer, model, view, size, &place) else {
             return false;
@@ -464,6 +559,25 @@ impl SuePaint {
         }) {
             return;
         }
+        // The canvas gesture or panel control already owns the original
+        // raster. Only a draft restarted after an outside change needs
+        // another set of pixels. That case must restore the new state.
+        let held = match &self.gesture {
+            Some(super::Gesture::Orbit {
+                layer: id, before, ..
+            }) if *id == layer => Some(before),
+            _ => self
+                .view3d_before
+                .as_ref()
+                .filter(|(id, _, _)| *id == layer)
+                .map(|(_, _, before)| before),
+        };
+        let pixels = doc::raster(arena, layer)
+            .and_then(|raster| raster.bytes())
+            .filter(|bytes| {
+                self.three_draft.is_some() || held.is_none_or(|before| before.len() != bytes.len())
+            })
+            .map(<[u8]>::to_vec);
         self.three_draft = Some(Draft3d {
             layer,
             model,
@@ -471,10 +585,7 @@ impl SuePaint {
             model_props: model
                 .map(|model| snapshot(arena, model, &MODEL_KEYS))
                 .unwrap_or_default(),
-            pixels: doc::raster(arena, layer)
-                .and_then(|raster| raster.bytes())
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default(),
+            pixels,
             shown: shown_now(arena, layer, model),
         });
     }
@@ -592,8 +703,7 @@ impl SuePaint {
     /// figure's body shape as one step: everything back as it was before
     /// the drag (exactly, properties it did not have included), then the
     /// properties that changed and the layer drawn anew. `base` and
-    /// `before` are the view and pixels the drag began from, used when no
-    /// draft was kept.
+    /// `before` are the view and pixels the drag began from.
     pub(crate) fn finish_view3d(
         &mut self,
         cx: &mut AppletContext<'_>,
@@ -604,7 +714,9 @@ impl SuePaint {
         self.quick_shown = None;
         self.end_gpu_preview();
         let Some(draft) = self.three_draft.take().filter(|draft| draft.layer == layer) else {
-            self.finish_view3d_plain(cx, layer, base, before);
+            if !before.is_empty() {
+                self.finish_view3d_plain(cx, layer, base, before);
+            }
             return;
         };
         let arena = &cx.world.arena;
@@ -637,11 +749,12 @@ impl SuePaint {
         if let Some(model) = draft.model {
             restore(&mut cx.world.arena, model, &draft.model_props);
         }
+        let before = draft.pixels.as_deref().unwrap_or(before);
         if let Some(into) =
             doc::raster_mut(&mut cx.world.arena, layer).and_then(sue_core::RasterTile2D::bytes_mut)
-            && into.len() == draft.pixels.len()
+            && into.len() == before.len()
         {
-            into.copy_from_slice(&draft.pixels);
+            into.copy_from_slice(before);
         }
         if let Some(doc) = self.doc_mut() {
             doc.compositor
@@ -736,7 +849,11 @@ impl SuePaint {
     pub(crate) fn dragging_3d(&self) -> bool {
         matches!(
             self.gesture,
-            Some(super::Gesture::Orbit { .. } | super::Gesture::Pose { .. })
+            Some(
+                super::Gesture::Orbit { .. }
+                    | super::Gesture::Pose { .. }
+                    | super::Gesture::Surface { .. }
+            )
         ) || self.view3d_before.is_some()
             || self.pose_before.is_some()
     }
@@ -746,11 +863,16 @@ impl SuePaint {
     pub(crate) fn finish_canvas_drag_3d(&mut self, cx: &mut AppletContext<'_>) {
         if !matches!(
             self.gesture,
-            Some(super::Gesture::Orbit { .. } | super::Gesture::Pose { .. })
+            Some(
+                super::Gesture::Orbit { .. }
+                    | super::Gesture::Pose { .. }
+                    | super::Gesture::Surface { .. }
+            )
         ) {
             return;
         }
         match self.gesture.take() {
+            Some(super::Gesture::Surface { stroke, .. }) => self.finish_surface(cx, *stroke),
             Some(super::Gesture::Orbit {
                 layer,
                 base,
@@ -804,7 +926,11 @@ impl SuePaint {
         self.three_held_back = self.view3d_before.is_some() || self.pose_before.is_some();
         let gesture = if matches!(
             self.gesture,
-            Some(super::Gesture::Orbit { .. } | super::Gesture::Pose { .. })
+            Some(
+                super::Gesture::Orbit { .. }
+                    | super::Gesture::Pose { .. }
+                    | super::Gesture::Surface { .. }
+            )
         ) {
             self.gesture.take()
         } else {
@@ -884,8 +1010,9 @@ impl SuePaint {
                 if let Some(model) = draft.model {
                     restore(&mut cx.world.arena, model, &draft.model_props);
                 }
-                self.put_back_pixels(cx, layer, &draft.pixels);
+                self.put_back_pixels(cx, layer, draft.pixels.as_deref().unwrap_or(before));
             }
+            None if before.is_empty() => {}
             None => {
                 let now = cx
                     .world
@@ -912,6 +1039,40 @@ impl SuePaint {
             .layer()
             .filter(|layer| crate::three::is_3d(arena, *layer))?;
         Some((layer, crate::three::model_of(arena, layer)?))
+    }
+
+    /// Use the current model as the source and only the other selected
+    /// models as destinations. Command queries never render or load a mesh.
+    pub(crate) fn can_match_3d(&self, arena: &sue_core::Arena) -> bool {
+        self.doc().is_some_and(|doc| {
+            !doc.picked.is_empty()
+                && self.object_3d(arena).is_some()
+                && doc
+                    .picked
+                    .iter()
+                    .any(|&id| crate::three::scene::editable(arena, id))
+        })
+    }
+
+    pub(crate) fn match_scene(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        group: crate::three::scene::Match,
+    ) {
+        let arena = &cx.world.arena;
+        let Some((source, _)) = self.object_3d(arena) else {
+            return;
+        };
+        let Some(doc) = self.doc().filter(|doc| !doc.picked.is_empty()) else {
+            return;
+        };
+        match crate::three::scene::match_view(arena, source, &doc.picked, group) {
+            Ok(Some(edit)) => {
+                Self::apply(cx, edit);
+            }
+            Ok(None) => cx.notify(tr!("scene-matched")),
+            Err(error) => cx.fail(error),
+        }
     }
 
     /// Places the object of the current 3D layer as `next` says, given its
@@ -1077,98 +1238,37 @@ impl SuePaint {
         layer: EntityId,
         vector: bool,
     ) {
+        let Ok(entity) = cx.world.arena.get_by_id(layer) else {
+            return;
+        };
+        let ink = crate::three::Ink3D {
+            vector,
+            ..crate::three::Ink3D::of(&crate::three::View3D::of(entity))
+        };
+        self.apply_3d_lines_and_tones(cx, layer, &ink, &doc::LinesAndTones::default());
+    }
+
+    /// The two one-click commands and the settings dialog share a
+    /// single conversion. Only accepting the result changes the model.
+    pub(crate) fn apply_3d_lines_and_tones(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        layer: EntityId,
+        ink: &crate::three::Ink3D,
+        settings: &doc::LinesAndTones,
+    ) {
         let Some(picture) = self.picture() else {
             return;
         };
-        let Some(raster) = doc::raster(&cx.world.arena, layer) else {
-            return;
-        };
-        let size = [raster.width(), raster.height()];
-        let Some(view) = cx
-            .world
-            .arena
-            .get_by_id(layer)
-            .ok()
-            .map(crate::three::View3D::of)
-        else {
-            return;
-        };
-        let Some(buffers) = crate::three::buffers_of(&cx.world.arena, layer, &view, size) else {
-            cx.fail(tr!("n-3d-layer-has-no-model"));
-            return;
-        };
-        let line = crate::three::lines(&buffers, view.line_width.max(1.0), view.crease);
-        let lines: Vec<u8> = line
-            .iter()
-            .flat_map(|ink| [0, 0, 0, (ink * 255.0).round() as u8])
-            .collect();
-        let tones: Vec<u8> = (0..line.len())
-            .flat_map(|at| {
-                let shade = if buffers.covered(at) {
-                    1.0 - buffers.light[at]
-                } else {
-                    0.0
-                };
-                [0, 0, 0, (shade.clamp(0.0, 1.0) * 255.0).round() as u8]
-            })
-            .collect();
-        let tile = |pixels: Vec<u8>| {
-            sue_core::RasterTile2D::from_bytes(
-                size[0],
-                size[1],
-                sue_core::PixelFormat::Rgba8,
-                pixels,
-            )
-        };
-        // As vector lines: the drawn lines traced to their middles, each
-        // an editable stroke on a vector layer.
-        let traced = if vector {
-            let traced = crate::vector::trace(&lines, size[0], size[1]);
-            if traced.is_empty() {
-                cx.fail(tr!("there-nothing-layer-trace"));
-                return;
+        match ink.convert(&cx.world.arena, picture, layer, settings) {
+            Ok((edit, active)) => {
+                if Self::apply(cx, edit)
+                    && let Some(doc) = self.doc_mut()
+                {
+                    doc.layer = Some(active);
+                }
             }
-            Some(traced)
-        } else {
-            None
-        };
-        let (Ok(lines), Ok(tones)) = (tile(lines), tile(tones)) else {
-            return;
-        };
-        let rasters = if traced.is_some() {
-            vec![(tr!("tones"), tones)]
-        } else {
-            vec![(tr!("tones"), tones), (tr!("lines"), lines)]
-        };
-        let Ok((spawns, mut ids)) =
-            doc::add_layers_pixels(&cx.world.arena, picture, Some(layer), rasters)
-        else {
-            return;
-        };
-        let mut edit = doc::Edit::new(tr!("convert-to-lines-and-tones"));
-        for spawn in spawns {
-            edit = edit.then(spawn);
-        }
-        if let Some(traced) = traced {
-            let Ok((spawn, id)) = doc::add_vector_lines(
-                &cx.world.arena,
-                picture,
-                Some(ids[0]),
-                tr!("lines"),
-                &traced,
-            ) else {
-                return;
-            };
-            edit = edit.then(spawn);
-            ids.push(id);
-        }
-        let edit = edit
-            .then(SetProperty::new(ids[0], crate::effects::TONE, true))
-            .then(SetProperty::new(layer, picture::VISIBLE, false));
-        if Self::apply(cx, edit)
-            && let Some(doc) = self.doc_mut()
-        {
-            doc.layer = Some(ids[1]);
+            Err(error) => cx.fail(error),
         }
     }
 }
@@ -1182,7 +1282,9 @@ pub(crate) struct Draft3d {
     model: Option<EntityId>,
     layer_props: Vec<(&'static str, Option<Value>)>,
     model_props: Vec<(&'static str, Option<Value>)>,
-    pixels: Vec<u8>,
+    /// Only present for a replacement draft or a caller without an
+    /// original raster. Ordinary drags keep the gesture's one copy.
+    pixels: Option<Vec<u8>>,
     /// The properties as the drag last showed them, to tell a draft whose
     /// drag never ended from one still going.
     shown: Shown,
@@ -1206,8 +1308,9 @@ fn shown_now(arena: &sue_core::Arena, layer: EntityId, model: Option<EntityId>) 
 }
 
 /// The properties that say how an imported model looks and poses.
-const LOOK_KEYS: [&str; 3] = [
+const LOOK_KEYS: [&str; 4] = [
     crate::model3d::COLORS,
+    crate::model3d::MATERIALS,
     crate::model3d::MORPHS,
     crate::figure::LIMITS,
 ];
@@ -1228,8 +1331,9 @@ const BODY_KEYS: [&str; 10] = [
 
 /// The properties of a 3D layer's model a drag may change: its placement
 /// and a figure's body shape.
-const MODEL_KEYS: [&str; 20] = [
+const MODEL_KEYS: [&str; 21] = [
     crate::model3d::COLORS,
+    crate::model3d::MATERIALS,
     crate::model3d::MORPHS,
     crate::figure::LIMITS,
     crate::figure::GROUND,
@@ -1337,5 +1441,47 @@ fn stand_back(entity: &mut sue_core::Entity, stood: [Option<f32>; 3]) {
             Some(value) => entity.properties_mut().set(key, f64::from(value)),
             None => entity.properties_mut().remove(key),
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sue_core::ReversibleTransaction;
+
+    #[test]
+    fn a_camera_drag_keeps_one_copy_until_an_outside_change() {
+        let mut arena = sue_core::Arena::new();
+        let (mut create, picture) = doc::create(&doc::NewPicture {
+            width: 80,
+            height: 60,
+            ..doc::NewPicture::default()
+        })
+        .unwrap();
+        create.apply(&mut arena).unwrap();
+        let model = sue_core::Entity::empty("Cube", sue_model::class::MODEL)
+            .with_ext(crate::three::shape(0));
+        let (mut add, layer) =
+            crate::three::new_layer(&arena, picture, None, "Cube", model).unwrap();
+        add.apply(&mut arena).unwrap();
+        let before = doc::raster(&arena, layer)
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .to_vec();
+        let mut paint = SuePaint {
+            view3d_before: Some((layer, crate::three::View3D::default(), before)),
+            ..SuePaint::default()
+        };
+        paint.begin_draft(&arena, layer);
+        assert!(paint.three_draft.as_ref().unwrap().pixels.is_none());
+        doc::set(layer, crate::three::YAW, 21.0_f64)
+            .apply(&mut arena)
+            .unwrap();
+        paint.begin_draft(&arena, layer);
+        assert_eq!(
+            paint.three_draft.unwrap().pixels.unwrap().len(),
+            80 * 60 * 4
+        );
     }
 }

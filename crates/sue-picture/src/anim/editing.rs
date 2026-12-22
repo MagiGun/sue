@@ -11,9 +11,11 @@
 
 use sue_core::txn::{SetExtension, SetProperty};
 use sue_core::{Arena, EntityId, Rate, Time, Value};
-use sue_model::{Animation, Clip, Sequence, Track};
+use sue_model::{Clip, Sequence, Track};
 
 use super::{BLANK, CELS, Edit, LENGTH, folders, keys, length, tidy, timeline};
+
+pub mod range;
 
 /// A part of the timeline: frames `start` up to `end` (not included) on
 /// some tracks.
@@ -35,7 +37,7 @@ impl Selection {
         Self {
             tracks,
             start: from.min(to),
-            end: from.max(to) + 1,
+            end: from.max(to).saturating_add(1),
         }
     }
 
@@ -164,6 +166,9 @@ pub fn copy(sequence: &Sequence, selection: &Selection) -> Clipboard {
                     .filter(|(frame, _)| (selection.start..selection.end).contains(frame))
                     .map(|(frame, cel)| (frame - selection.start, *cel)),
             );
+            if row.first().is_none_or(|(offset, _)| *offset > 0) && selection.span() > 0 {
+                row.insert(0, (0, None));
+            }
             row
         })
         .collect();
@@ -244,9 +249,15 @@ pub fn paste(
 ) -> (Sequence, u32) {
     let mut out = sequence.clone();
     let rate = sequence.rate;
-    let end = frame + clipboard.span;
+    let end = frame.saturating_add(clipboard.span);
     let length = length.max(end);
-    for (row, index) in clipboard.rows.iter().zip(tracks) {
+    let cel_tracks = tracks.iter().filter(|index| {
+        sequence
+            .tracks
+            .get(**index)
+            .is_some_and(|track| track.kind == CELS)
+    });
+    for (row, index) in clipboard.rows.iter().zip(cel_tracks) {
         let Some(track) = sequence
             .tracks
             .get(*index)
@@ -257,7 +268,7 @@ pub fn paste(
         let new = row
             .iter()
             .map(|(offset, cel)| {
-                let at = frame + offset;
+                let at = frame.saturating_add(*offset);
                 let cel = cel.filter(|cel| may(*index, *cel));
                 (at, key_clip(cel, at, blank_source, rate))
             })
@@ -669,16 +680,10 @@ pub fn insert_frames(
         if moved.as_ref().is_some_and(|ids| !ids.contains(&info.id)) {
             continue;
         }
-        let Some(animation) = arena
-            .get_by_id(info.id)
-            .ok()
-            .and_then(|entity| entity.ext::<Animation>())
-        else {
-            continue;
-        };
-        let shifted = super::motion::shifted(animation, frame, count, sequence.rate);
-        if shifted != *animation {
-            edit = edit.then(SetExtension::set(info.id, shifted));
+        if let Some(shifted) =
+            super::motion::shift_edit(arena, info.id, frame, count, sequence.rate)
+        {
+            edit = edit.then(shifted);
         }
     }
     Some(edit)

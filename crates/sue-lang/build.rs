@@ -6,10 +6,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+    // Cargo runs this script in the package directory. Track relative
+    // paths and bind the root when the library is compiled. Two worktrees
+    // sharing a target directory must not embed each other's translations.
+    let root = Path::new("locales");
     println!("cargo:rerun-if-changed={}", root.display());
     let mut files = Vec::new();
-    let mut languages: Vec<_> = std::fs::read_dir(&root)
+    let mut languages: Vec<_> = std::fs::read_dir(root)
         .expect("crates/sue-lang/locales exists")
         .filter_map(Result::ok)
         .filter(|entry| entry.path().is_dir())
@@ -38,8 +41,8 @@ fn main() {
         String::from("/// Every built-in `.ftl` file: language tag, namespace, source.\n");
     out.push_str("pub(crate) const BUILT_IN: &[(&str, &str, &str)] = &[\n");
     for (tag, namespace, path) in files {
-        let path = path.to_string_lossy().into_owned();
-        writeln!(out, "    ({tag:?}, {namespace:?}, include_str!({path:?})),")
+        let path = path.to_string_lossy();
+        writeln!(out, r#"    ({tag:?}, {namespace:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", {path:?}))),"#)
             .expect("writing to a String");
     }
     out.push_str("];\n");

@@ -146,7 +146,7 @@ impl SuePaint {
 
 use crate::panels::timeline::forms::{
     Animated, AnimatedForm, AssignManyForm, AudioClipForm, CelsForm, InsertForm, LabelForm,
-    MovieForm, Range, SequenceForm, TimelineForm, TrackNoteForm,
+    MovieForm, Range, RepeatForm, SequenceForm, TimelineForm, TrackNoteForm,
 };
 use sue_wm::ui::{self as wm_ui, TextRole};
 
@@ -172,6 +172,14 @@ pub(crate) enum AnimDialog {
     StopTimelapse(bool, usize),
     /// Insert Frame: how many, where and how.
     Insert(InsertForm),
+    /// Repeat the selected exposures and curves on their tracks.
+    Repeat(RepeatForm),
+    /// A saved motion, its timing and its destination preview.
+    Motion(Box<crate::panels::timeline::presets::Form>),
+    /// Raster pin bindings and displacement keys.
+    Pins(Box<crate::panels::timeline::pins::Form>),
+    /// Timeline shots, held panels and the timed animatic preview.
+    Board(Box<crate::panels::timeline::storyboard::Form>),
     /// A named track label: its name and range.
     TrackNote(TrackNoteForm),
     /// Assign Multiple Cels: which cels, from which frame, how long each.
@@ -196,6 +204,10 @@ impl AnimDialog {
             Self::Label(_) => tr!("timeline-label"),
             Self::StopTimelapse(..) => tr!("stop-recording-timelapse"),
             Self::Insert(_) => tr!("insert-frame"),
+            Self::Repeat(_) => tr!("repeat-selection"),
+            Self::Motion(_) => tr!("motion-presets"),
+            Self::Pins(_) => tr!("anim-pins"),
+            Self::Board(_) => tr!("board-title"),
             Self::TrackNote(_) => tr!("track-label"),
             Self::AssignMany(_) => tr!("assign-multiple-cels"),
         }
@@ -204,33 +216,52 @@ impl AnimDialog {
     /// Its size before the screen clamps it: as many rows as it has, each
     /// a regular row and its gap.
     pub(super) fn size(&self) -> egui::Vec2 {
+        let row = wm_ui::Density::Regular.row();
         let rows: f32 = match self {
             Self::Timeline(_) => 11.5,
             Self::Movie(_) => 10.5,
             Self::Sequence(_) => 11.0,
             Self::Animated(_) => 9.0,
             Self::Cels(_) => 5.0,
-            Self::AudioClip(_) => 10.0,
+            Self::AudioClip(_) => 14.0,
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
+            Self::Repeat(_) => 6.5,
+            Self::Motion(_) => return egui::Vec2::new(row * 16.5, row * 15.0),
+            Self::Pins(_) | Self::Board(_) => return egui::Vec2::new(row * 29.0, row * 20.0),
             Self::AssignMany(_) => 9.0,
         };
-        let row = wm_ui::Density::Regular.row();
         egui::Vec2::new(row * 15.0, row * (rows + 2.0) * 1.2)
     }
 
     /// Draws it; the answer says whether it stays open.
-    pub(super) fn ui(&mut self, ui: &mut Ui, theme: &Theme) -> Outcome {
+    pub(super) fn ui(&mut self, ui: &mut Ui, theme: &Theme, arena: &sue_core::Arena) -> Outcome {
         match self {
             Self::Timeline(form) => timeline_form_ui(ui, form, theme),
             Self::Movie(form) => movie_ui(ui, form, theme),
             Self::Sequence(form) => sequence_ui(ui, form, theme),
             Self::Animated(form) => animated_ui(ui, form, theme),
             Self::Cels(form) => cels_ui(ui, form, theme),
-            Self::AudioClip(form) => audio_clip_ui(ui, form, theme),
+            Self::AudioClip(form) => audio_clip_ui(ui, form, theme, arena),
             Self::Label(form) => label_ui(ui, form, theme),
             Self::StopTimelapse(delete, frames) => stop_timelapse_ui(ui, delete, *frames, theme),
             Self::Insert(form) => insert_ui(ui, form, theme),
+            Self::Repeat(form) => repeat_ui(ui, form, theme),
+            Self::Motion(form) => {
+                form.ui(ui, theme);
+                Outcome::Open
+            }
+            Self::Pins(form) => {
+                form.ui(ui, theme, arena);
+                Outcome::Open
+            }
+            Self::Board(form) => {
+                if form.ui(ui, theme, arena) {
+                    Outcome::Ok
+                } else {
+                    Outcome::Open
+                }
+            }
             Self::TrackNote(form) => track_note_ui(ui, form, theme),
             Self::AssignMany(form) => assign_many_ui(ui, form, theme),
         }
@@ -250,6 +281,10 @@ impl SuePaint {
             AnimDialog::Label(form) => self.label_ok(cx, &form),
             AnimDialog::StopTimelapse(delete, _) => self.stop_timelapse(cx, delete),
             AnimDialog::Insert(form) => self.insert_frames(cx, &form),
+            AnimDialog::Repeat(form) => self.repeat_frames(cx, &form),
+            AnimDialog::Motion(form) => self.motion_ok(cx, form),
+            AnimDialog::Pins(form) => self.pins_ok(cx, &form),
+            AnimDialog::Board(form) => self.storyboard_ok(cx, form),
             AnimDialog::TrackNote(form) => self.track_note_ok(cx, &form),
             AnimDialog::AssignMany(form) => self.assign_many_ok(cx, &form),
         }
@@ -529,8 +564,8 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, theme: &Theme) -> Outcome {
     } else if settings.is_padded(format) {
         help(ui, &sue_lang::translate("io", sue_io::PADDED_NOTE), theme);
     }
-    if !format.carries_sound() && form.has_sound {
-        help(ui, &tr!("avi-carries-no-sound"), theme);
+    if format == sue_io::MovieFormat::MjpegAvi && settings.sound.is_some() {
+        help(ui, &tr!("avi-pcm-sound"), theme);
     }
     if !form.formats.contains(&sue_io::MovieFormat::Mp4H264) {
         help(ui, &tr!("mp4-needs-the-media-feature-pack"), theme);
@@ -701,7 +736,12 @@ fn cels_ui(ui: &mut Ui, form: &mut CelsForm, theme: &Theme) -> Outcome {
 }
 
 /// Audio Clip Settings: volume, cuts and fades.
-fn audio_clip_ui(ui: &mut Ui, form: &mut AudioClipForm, theme: &Theme) -> Outcome {
+fn audio_clip_ui(
+    ui: &mut Ui,
+    form: &mut AudioClipForm,
+    theme: &Theme,
+    arena: &sue_core::Arena,
+) -> Outcome {
     let mut outcome = Outcome::Open;
     let length = form.seconds;
     wm_ui::form_grid(ui, "anim-audio-form", theme, |grid| {
@@ -744,8 +784,9 @@ fn audio_clip_ui(ui: &mut Ui, form: &mut AudioClipForm, theme: &Theme) -> Outcom
         ),
         theme,
     );
+    let valid = form.lip_controls(ui, theme, arena);
     ok_cancel(ui, &mut outcome);
-    if outcome == Outcome::Ok && left <= 0.0 {
+    if outcome == Outcome::Ok && (left <= 0.0 || !valid) {
         outcome = Outcome::Open;
     }
     outcome
@@ -928,6 +969,69 @@ fn stop_timelapse_ui(ui: &mut Ui, delete: &mut bool, frames: usize, theme: &Them
             outcome = Outcome::Cancel;
         }
     });
+    outcome
+}
+
+fn repeat_ui(ui: &mut Ui, form: &mut RepeatForm, theme: &Theme) -> Outcome {
+    let mut outcome = Outcome::Open;
+    let span = form.selection.span().max(1);
+    let room = 100_000_u32.saturating_sub(form.length);
+    help(
+        ui,
+        &tr!(
+            "timeline-repeat-source",
+            first = form.selection.start + 1,
+            last = form.selection.end,
+            count = form.selection.tracks.len()
+        ),
+        theme,
+    );
+    wm_ui::form_grid(ui, "anim-repeat-form", theme, |grid| {
+        grid.row(&tr!("timeline-repeat-count"), |ui| {
+            let max = (room / form.cycle.stride(span)).max(1);
+            whole(
+                ui,
+                "anim-repeat-count",
+                &mut form.cycle.copies,
+                1..=max,
+                "",
+                theme,
+            );
+        });
+        if span > 1 {
+            grid.row("", |ui| {
+                if wm_ui::checkbox(
+                    "anim-repeat-reverse",
+                    &tr!("timeline-ping-pong"),
+                    form.cycle.ping_pong,
+                )
+                .enabled(room >= span)
+                .show(ui, theme)
+                .clicked()
+                {
+                    form.cycle.ping_pong = !form.cycle.ping_pong;
+                }
+            });
+        }
+    });
+    let max = (room / form.cycle.stride(span)).max(1);
+    form.cycle.copies = form.cycle.copies.clamp(1, max);
+    let added = form.cycle.extra(span);
+    help(
+        ui,
+        &tr!(
+            "timeline-repeat-result",
+            first = form.selection.end + 1,
+            last = form.selection.end + added,
+            length = form.length + added
+        ),
+        theme,
+    );
+    help(ui, &tr!("timeline-repeat-help"), theme);
+    if form.cycle.ping_pong {
+        help(ui, &tr!("timeline-ping-pong-help"), theme);
+    }
+    ok_cancel(ui, &mut outcome);
     outcome
 }
 

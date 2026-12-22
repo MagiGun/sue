@@ -107,6 +107,43 @@ pub fn paste_text() -> Option<String> {
     }
 }
 
+/// True on desktop systems where Paste can read a bitmap directly.
+/// Browser paste events already deliver images as staged file drops.
+pub const HAS_IMAGE_CLIPBOARD: bool = cfg!(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_arch = "wasm32"
+)));
+
+/// Reads a bitmap only in response to a paste command. Respect the exact
+/// image dimensions rather than expanding or cropping it to the canvas.
+#[must_use]
+pub fn paste_image() -> Option<sue_core::RasterTile2D> {
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    {
+        let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
+        let width = u32::try_from(image.width).ok()?;
+        let height = u32::try_from(image.height).ok()?;
+        if width == 0
+            || height == 0
+            || image.width.checked_mul(image.height)?.checked_mul(4)? != image.bytes.len()
+        {
+            return None;
+        }
+        sue_core::RasterTile2D::from_bytes(
+            width,
+            height,
+            sue_core::PixelFormat::Rgba8,
+            image.bytes.into_owned(),
+        )
+        .ok()
+    }
+    #[cfg(any(target_os = "android", target_os = "ios", target_arch = "wasm32"))]
+    {
+        None
+    }
+}
+
 /// The system opener for files, folders and web addresses, where there is
 /// one (desktops).
 pub(crate) fn open_detached(target: &std::ffi::OsStr) -> io::Result<()> {

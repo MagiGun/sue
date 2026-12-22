@@ -241,6 +241,19 @@ fn auto_chosen(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(paint.auto.sets.get(paint.auto.selected).is_some())
 }
 
+fn auto_previewable(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(
+        paint.picture().is_some()
+            && paint.auto.recording.is_none()
+            && paint.auto.queue.is_empty()
+            && paint
+                .auto
+                .sets
+                .get(paint.auto.selected)
+                .is_some_and(|action| !action.off),
+    )
+}
+
 fn auto_playable(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(
         paint.auto.recording.is_none()
@@ -411,6 +424,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     // Auto Action.
     c("auto.record", "record", "radio-on", auto_record).state(auto_recording),
     c("auto.play", "play", "play", auto_play).state(auto_playable),
+    c(
+        "auto.preview",
+        "auto-preview-open",
+        "eye",
+        |paint, cx, _| paint.auto_preview(cx),
+    )
+    .state(auto_previewable),
     c("auto.new", "auto-new-action", "plus", auto_new),
     c("auto.delete", "auto-delete", "delete", auto_delete).state(auto_chosen),
     c("auto.rename", "auto-rename", "rename", auto_rename).state(auto_chosen),

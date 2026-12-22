@@ -1,12 +1,10 @@
-//! Picking under the pointer: the color, the layer and the drawing
-//! figure's body part, and the current layer's pixels placed on the
-//! picture for the fills that look at it.
+//! Picking under the pointer: the color, the layer, and the current
+//! layer's pixels placed on the picture for the fills that look at it.
 
 use egui::{Pos2, Rect};
 use sue_core::EntityId;
 use sue_wm::AppletContext;
 
-use super::overlays::segment_distance;
 use crate::doc;
 use crate::fill::{Exclude, Refer};
 use crate::select::Op;
@@ -117,12 +115,7 @@ impl SuePaint {
     /// current layer stays current while it is still picked, else the
     /// topmost picked one takes over; when nothing would be left picked,
     /// the current layer stays, alone.
-    pub(in crate::canvas) fn pick_layers(
-        &mut self,
-        arena: &sue_core::Arena,
-        hits: &[EntityId],
-        op: Op,
-    ) {
+    pub(crate) fn pick_layers(&mut self, arena: &sue_core::Arena, hits: &[EntityId], op: Op) {
         let Some(doc) = self.docs.get_mut(self.active) else {
             return;
         };
@@ -327,43 +320,5 @@ impl SuePaint {
             }
         }
         Some(placed)
-    }
-
-    /// The drawing figure's body part (its joint) under picture point `p`
-    /// on 3D layer `layer`, if there is one near enough.
-    pub(crate) fn figure_part_at(
-        &self,
-        arena: &sue_core::Arena,
-        layer: sue_core::EntityId,
-        p: Pos2,
-        size: [u32; 2],
-    ) -> Option<usize> {
-        let model = arena
-            .get_by_id(crate::figure::of_layer(arena, layer)?)
-            .ok()?;
-        let (pose, body) = (
-            crate::figure::Pose::of(model),
-            crate::figure::Body::of(model),
-        );
-        let view = crate::three::View3D::of(arena.get_by_id(layer).ok()?);
-        let raster = doc::raster(arena, layer)?;
-        let lens =
-            crate::three::Camera::new(&view, [raster.width(), raster.height()], body.frame());
-        let offset = self
-            .layer_info(arena)
-            .map_or([0, 0], |info| info.style.offset);
-        let local = [p.x - offset[0] as f32, p.y - offset[1] as f32];
-        let zoom = self.doc().map_or(1.0, |doc| doc.view.zoom).max(0.01);
-        let reach = (16.0 / zoom).max(size[0].min(size[1]) as f32 * 0.004);
-        crate::figure::bones(&pose, &body)
-            .iter()
-            .enumerate()
-            .filter_map(|(joint, (start, end))| {
-                let (a, b) = (lens.project(*start)?, lens.project(*end)?);
-                let distance = segment_distance(local, a, b);
-                (distance <= reach).then_some((joint, distance))
-            })
-            .min_by(|x, y| x.1.total_cmp(&y.1))
-            .map(|(joint, _)| joint)
     }
 }

@@ -17,10 +17,44 @@
 use std::path::PathBuf;
 
 use egui::{Rect, Ui};
+use sue_platform::fs::image_drop;
 use sue_wm::{AppletContext, ShellRequest, Theme};
 
 use super::Column;
 use crate::studio::{SuePaint, me_id};
+
+/// The network request can outlive a tab switch, pan or zoom. Pin its
+/// original document and coordinates, never a mutable tab index.
+#[derive(Clone, Copy, Debug)]
+struct Destination {
+    request: u64,
+    view: u64,
+    picture: sue_core::EntityId,
+    at: egui::Pos2,
+}
+
+impl Destination {
+    fn key(ctx: &egui::Context) -> egui::Id {
+        ctx.viewport_id().0.with("sue-paint-image-destination")
+    }
+    fn remember(self, ctx: &egui::Context) {
+        let key = Self::key(ctx);
+        ctx.data_mut(|d| d.insert_temp(key, self));
+    }
+    fn get(ctx: &egui::Context, request: u64) -> Option<Self> {
+        let key = Self::key(ctx);
+        ctx.data(|d| d.get_temp::<Self>(key))
+            .filter(|d| d.request == request)
+    }
+    fn resolve(ui: &Ui, paint: &SuePaint) -> Option<(usize, egui::Pos2)> {
+        let dest = Self::get(ui.ctx(), image_drop::request_id(ui.ctx())?)?;
+        let index = paint
+            .docs
+            .iter()
+            .position(|doc| doc.gpu_key == dest.view && doc.picture == dest.picture)?;
+        Some((index, dest.at))
+    }
+}
 
 /// What the canvas chrome keeps between frames.
 #[derive(Debug, Default)]
@@ -36,9 +70,13 @@ pub(crate) struct Chrome {
     /// Picture files dropped on a canvas this frame, with that canvas:
     /// when they come back as files handed to Sue Paint they become its
     /// layers.
-    drops: Vec<(PathBuf, usize)>,
+    pub(super) drops: Vec<(PathBuf, usize)>,
     /// How many pictures the drop noted in `drops` held.
     dropped: usize,
+    /// Where the files landed in document pixels, after pan, zoom, flips and rotation.
+    pub(crate) landing: Option<egui::Pos2>,
+    /// A new image layer can be transformed as soon as it lands.
+    pub(super) placed: Option<super::place::Placed>,
     /// The right-click menu of a tab: which canvas it is for, where it
     /// opened, and the menu.
     pub(super) tab_menu: Option<(usize, egui::Pos2)>,
@@ -271,11 +309,10 @@ impl SuePaint {
         // which hands what is dropped on it to Sue Paint by itself: the
         // window only says the drop was on its canvas, when it was.
         let floating = ui.ctx().viewport_id() == egui::ViewportId::ROOT;
-        if floating {
-            let over = ui
-                .input(|input| input.pointer.hover_pos())
-                .is_some_and(|at| area.contains(at));
-            if over {
+        if floating && !image_drop::is_download(ui.ctx()) {
+            let over = drop_position(ui).is_some_and(|at| area.contains(at));
+            if over && !dropped.is_empty() {
+                self.chrome.landing = None;
                 for path in dropped.iter().filter(|path| crate::studio::opens(path)) {
                     self.chrome.drops.retain(|(seen, _)| seen != path);
                     self.chrome.drops.push((path.clone(), index));
@@ -295,13 +332,33 @@ impl SuePaint {
             {
                 entry.1 = viewport;
             }
-            // Pictures dropped on the window become its canvas's layers;
-            // anything else goes where a drop on Sue goes.
-            for path in &dropped {
-                if crate::studio::opens(path) {
-                    paint.open_picked(cx, path, true);
+            // Native windows get their own drop packets outside the
+            // main shell. Match the placement and multi-file dialog there.
+            if !dropped.is_empty() {
+                let at = if image_drop::is_download(ui.ctx()) {
+                    Destination::resolve(ui, paint)
+                        .filter(|(target, _)| *target == paint.active)
+                        .map(|(_, at)| at)
                 } else {
-                    cx.request(ShellRequest::OpenFile(path.clone()));
+                    paint.placement_point(cx, drop_position(ui), viewport)
+                };
+                let mut images = Vec::new();
+                for path in &dropped {
+                    if crate::studio::opens(path) {
+                        images.push(path.clone());
+                    } else {
+                        cx.request(ShellRequest::OpenFile(path.clone()));
+                    }
+                }
+                match images.as_slice() {
+                    [] => {}
+                    [path] => paint.open_picked_at(
+                        cx,
+                        path,
+                        at.is_some() || !image_drop::is_download(ui.ctx()),
+                        at,
+                    ),
+                    _ => paint.ask_place_many(cx, images, at),
                 }
             }
         });
@@ -367,13 +424,28 @@ impl SuePaint {
     /// becomes current.
     pub(super) fn take_drops(&mut self, ui: &Ui, tabs: Rect, cx: &AppletContext<'_>) {
         self.chrome.drops.clear();
+        self.chrome.landing = None;
+        self.chrome.dropped = 0;
         let dropped = dropped_files(ui);
         if dropped.is_empty() || !self.present {
             return;
         }
-        let over_tabs = ui
-            .input(|input| input.pointer.hover_pos())
-            .is_some_and(|at| tabs.contains(at));
+        if image_drop::is_download(ui.ctx()) {
+            if let Some((index, at)) = Destination::resolve(ui, self)
+                && cx.world.arena.get_by_id(self.docs[index].picture).is_ok()
+            {
+                self.chrome.landing = Some(at);
+                self.chrome.drops = dropped
+                    .into_iter()
+                    .filter(|path| crate::studio::opens(path))
+                    .map(|path| (path, index))
+                    .collect();
+                self.chrome.dropped = self.chrome.drops.len();
+            }
+            // If the target was closed, leave the drop to the new-tab path.
+            return;
+        }
+        let over_tabs = drop_position(ui).is_some_and(|at| tabs.contains(at));
         let Some(index) = self.column_doc() else {
             return;
         };
@@ -390,6 +462,43 @@ impl SuePaint {
             .collect();
         self.chrome.drops = pictures.into_iter().map(|path| (path, index)).collect();
         self.chrome.dropped = self.chrome.drops.len();
+    }
+
+    /// A tiled or floating canvas may not be the active one. Resolve the
+    /// destination in the actual view drawn under the pointer.
+    pub(super) fn drop_on_view(
+        &mut self,
+        ui: &Ui,
+        index: usize,
+        viewport: Rect,
+        view: crate::view::View,
+        size: [u32; 2],
+    ) {
+        if let Some(request) = image_drop::request_id(ui.ctx()) {
+            if !image_drop::is_download(ui.ctx())
+                && let Some(at) = drop_position(ui).filter(|p| viewport.contains(*p))
+                && let Some(doc) = self.docs.get(index)
+            {
+                Destination {
+                    request,
+                    view: doc.gpu_key,
+                    picture: doc.picture,
+                    at: view.to_picture(viewport, size, at),
+                }
+                .remember(ui.ctx());
+            }
+            return;
+        }
+        if self.chrome.drops.is_empty() {
+            return;
+        }
+        let Some(at) = drop_position(ui).filter(|p| viewport.contains(*p)) else {
+            return;
+        };
+        for (_, target) in &mut self.chrome.drops {
+            *target = index;
+        }
+        self.chrome.landing = Some(view.to_picture(viewport, size, at));
     }
 
     /// `true` when the drop a picture just came from held several.
@@ -419,6 +528,15 @@ impl SuePaint {
     }
 }
 
+/// The pointer where the batch was released, including asynchronous browser drops.
+fn drop_position(ui: &Ui) -> Option<egui::Pos2> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(at) = sue_platform::web::drop_position() {
+        return Some(at);
+    }
+    sue_platform::fs::image_drop::position(ui.ctx()).or_else(|| ui.input(|i| i.pointer.hover_pos()))
+}
+
 /// The files dropped on the window `ui` is in this frame.
 fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
     ui.input(|input| {
@@ -435,6 +553,28 @@ fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{view_name, window_of};
+
+    #[test]
+    fn download_lands_at_the_original_point_only_for_the_matching_request() {
+        let ctx = egui::Context::default();
+        let original = super::Destination {
+            request: 1,
+            view: 33,
+            picture: sue_core::EntityId::new(),
+            at: egui::pos2(112., 43.),
+        };
+        original.remember(&ctx);
+        assert_eq!(super::Destination::get(&ctx, 1).unwrap().at, original.at);
+        assert!(super::Destination::get(&ctx, 2).is_none());
+        super::Destination {
+            request: 2,
+            view: 34,
+            ..original
+        }
+        .remember(&ctx);
+        assert!(super::Destination::get(&ctx, 1).is_none());
+        assert_eq!(super::Destination::get(&ctx, 2).unwrap().view, 34);
+    }
 
     #[test]
     fn a_canvas_windows_view_is_named_by_its_number() {

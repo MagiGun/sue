@@ -29,6 +29,35 @@
       user-select: none;
       -webkit-user-select: none;
     }
+    #drop-note:not([hidden]) {
+      position: fixed;
+      left: 50%;
+      bottom: max(16px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      width: max-content;
+      max-width: min(540px, calc(100% - 32px));
+      padding: 8px 8px 8px 16px;
+      box-sizing: border-box;
+      border: 1px solid #646464;
+      border-radius: 6px;
+      background: #242424;
+      box-shadow: 0 4px 16px #0006;
+      font-size: 14px;
+    }
+    #drop-message { flex: 1 1 200px; }
+    #drop-note button {
+      min-height: 42px;
+      border: 0;
+      border-radius: 4px;
+      background: #444;
+      color: inherit;
+      padding: 0 12px;
+      cursor: pointer;
+    }
     #loading {
       position: fixed;
       inset: 0;
@@ -87,6 +116,13 @@
     <div class="bar"></div>
     <noscript><p>Sue needs JavaScript to run in the browser.</p></noscript>
   </div>
+  <div id="drop-note" hidden>
+    <span id="drop-message" role="status"></span>
+    <button id="choose-drop" type="button" hidden>Choose file</button>
+    <input id="local-drop" type="file" multiple hidden>
+    <button id="dismiss-drop" type="button">Dismiss</button>
+  </div>
+  <script src="./image-drop.js"></script>
   <script type="module">
     const screen = document.getElementById("loading");
     const message = document.getElementById("loading-message");

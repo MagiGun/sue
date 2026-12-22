@@ -489,6 +489,37 @@ enum Reach {
     Within,
 }
 
+/// Whole vector strokes that cross a selected area, including symmetry
+/// copies. Reuse Select Overlapping Vectors' half-pixel sampler.
+pub(crate) fn overlapping_lines(
+    selection: &Selection,
+    lines: &[crate::vector::Line],
+    offset: [i64; 2],
+) -> Vec<usize> {
+    let offset = offset.map(|v| v as f32);
+    let mut path = Vec::new();
+    let mut picked = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let copies = if line.copies.is_empty() {
+            &[crate::brush::SAME][..]
+        } else {
+            &line.copies
+        };
+        for copy in copies {
+            path.clear();
+            path.extend(line.samples.iter().map(|sample| {
+                let [x, y] = crate::brush::copied(copy, sample.at);
+                [x + offset[0], y + offset[1]]
+            }));
+            if reaches_path(selection, &path, Reach::Overlapping) {
+                picked.push(index);
+                break;
+            }
+        }
+    }
+    picked
+}
+
 /// Picks the lines of the current vector layer the selected area reaches
 /// as `reach` says, and takes up the Object tool, which shows them, moves
 /// them and deletes them. The selection stays; nothing in the document
@@ -545,27 +576,60 @@ fn take_up_object(paint: &mut SuePaint) {
 /// two of its samples is found too; a point counts as selected where the
 /// selection is at least half on.
 fn reached(selection: &Selection, paths: &[Vec<[f32; 2]>], reach: Reach) -> Vec<usize> {
-    let [width, height] = selection.size();
-    let selected = |[x, y]: [f32; 2]| {
-        let (x, y) = (x.floor(), y.floor());
-        x >= 0.0
-            && y >= 0.0
-            && x < width as f32
-            && y < height as f32
-            && selection.at(x as u32, y as u32) >= 0.5
-    };
     paths
         .iter()
         .enumerate()
-        .filter(|(_, path)| {
-            let mut points = along(path);
-            match reach {
-                Reach::Overlapping => points.any(selected),
-                Reach::Within => !path.is_empty() && points.all(selected),
-            }
-        })
+        .filter(|(_, path)| reaches_path(selection, path, reach))
         .map(|(index, _)| index)
         .collect()
+}
+
+fn reaches_path(selection: &Selection, path: &[[f32; 2]], reach: Reach) -> bool {
+    let [width, height] = selection.size();
+    let inside = |[x, y]: [f32; 2]| x >= 0.0 && y >= 0.0 && x < width as f32 && y < height as f32;
+    let selected = |p: [f32; 2]| inside(p) && selection.at(p[0] as u32, p[1] as u32) >= 0.5;
+    // Ink can be far off the canvas after moving, pasting or importing.
+    // Only sample the portion inside the page, with work bounded by
+    // its diagonal even if the original coordinates are enormous.
+    if !path.iter().copied().all(inside) {
+        if reach == Reach::Within {
+            return false;
+        }
+        return path.windows(2).any(|pair| {
+            let a = pair[0].map(f64::from);
+            let b = pair[1].map(f64::from);
+            let mut start = 0.0_f64;
+            let mut end = 1.0_f64;
+            let bounds = [width, height].map(f64::from);
+            for axis in 0..2 {
+                let by = b[axis] - a[axis];
+                if !by.is_finite()
+                    || a[axis].max(b[axis]) < 0.
+                    || a[axis].min(b[axis]) >= bounds[axis]
+                {
+                    return false;
+                }
+                if by != 0. {
+                    let enter = -a[axis] / by;
+                    let exit = (bounds[axis] - a[axis]) / by;
+                    start = start.max(enter.min(exit));
+                    end = end.min(enter.max(exit));
+                }
+            }
+            if start > end {
+                return false;
+            }
+            let segment = [start, end].map(|t| {
+                std::array::from_fn(|i| (a[i] + (b[i] - a[i]) * t).clamp(0., bounds[i]) as f32)
+            });
+            along(&segment).any(selected)
+        });
+    }
+    let mut points = along(path);
+    match reach {
+        Reach::Overlapping => points.any(selected),
+        Reach::Within => !path.is_empty() && points.all(selected),
+    }
 }
 
 /// The points of `path`, with points put in between so that no two in a
@@ -592,6 +656,18 @@ mod tests {
         let mut selection = Selection::new(20, 10);
         selection.rect([5, 2, 15, 8], Op::Add);
         selection
+    }
+
+    #[test]
+    fn an_off_page_segment_samples_only_what_crosses_the_canvas() {
+        let line = [[-1_000_000_000., 5.], [1_000_000_000., 5.]];
+        assert!(reaches_path(&boxed(), &line, Reach::Overlapping));
+        assert!(!reaches_path(&boxed(), &line, Reach::Within));
+        assert!(!reaches_path(
+            &boxed(),
+            &[[0., -100.], [0., -20.]],
+            Reach::Overlapping
+        ));
     }
 
     #[test]

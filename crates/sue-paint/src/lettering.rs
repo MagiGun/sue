@@ -4,14 +4,17 @@
 //! and editable. Clicked inside a balloon, the words center in it.
 
 use egui::{Pos2, pos2};
-use sue_core::txn::{ReplaceComponent, SetProperty};
-use sue_core::{Color, EntityId, PixelFormat, RasterTile2D, Value};
+use sue_core::txn::{ReplaceComponent, SetExtension, SetProperty};
+use sue_core::{Color, ComponentType, EntityId, PixelFormat, RasterTile2D, Value};
+use sue_model::TextMarks;
 use sue_wm::AppletContext;
 
 use crate::manga;
 use crate::studio::SuePaint;
 use crate::tools::{STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE};
 use sue_type::raster::Justify;
+
+mod spans;
 
 /// The class of a text layer.
 pub use crate::doc::TEXT;
@@ -46,6 +49,31 @@ const STRIKE: &str = "text.strike";
 
 type Edit = sue_core::txn::Batch<sue_core::Arena>;
 
+/// Readings use the same representation on a live text layer and on
+/// a saved language of that layer.
+pub(crate) fn decode_readings(text: &str) -> Vec<sue_type::raster::Ruby> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, ',');
+            let start = parts.next()?.trim().parse().ok()?;
+            let end = parts.next()?.trim().parse().ok()?;
+            let text = parts.next()?.to_owned();
+            (start < end && !text.is_empty()).then_some(sue_type::raster::Ruby {
+                range: start..end,
+                text,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn encode_readings(readings: &[sue_type::raster::Ruby]) -> String {
+    readings
+        .iter()
+        .map(|ruby| format!("{},{},{}", ruby.range.start, ruby.range.end, ruby.text))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What a text layer says and how.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Lettering {
@@ -68,6 +96,8 @@ pub(crate) struct Lettering {
     pub ruby: Vec<sue_type::raster::Ruby>,
     /// Bold, italic, underline and strike through.
     pub style: sue_type::raster::TextStyle,
+    /// Inline overrides, in byte offsets of `content`.
+    pub marks: TextMarks,
 }
 
 impl Lettering {
@@ -87,6 +117,7 @@ impl Lettering {
             path: Vec::new(),
             ruby: Vec::new(),
             style: sue_type::raster::TextStyle::default(),
+            marks: TextMarks::new(),
         }
     }
 
@@ -112,7 +143,7 @@ impl Lettering {
     /// `before`: readings past the change move with it, readings in it
     /// go.
     pub(crate) fn follow_edit(&mut self, before: &str) {
-        if self.ruby.is_empty() || before == self.content {
+        if !self.has_ranges() || before == self.content {
             return;
         }
         let old: Vec<char> = before.chars().collect();
@@ -125,17 +156,61 @@ impl Lettering {
             .take_while(|(a, b)| a == b)
             .count();
         let (old_end, new_end) = (old.len() - tail, new.len() - tail);
+        self.move_readings(head, old_end, new_end);
+        if !self.marks.marks().is_empty() {
+            let bytes = |chars: &[char]| chars.iter().map(|ch| ch.len_utf8()).sum::<usize>();
+            self.move_marks(
+                &[bytes(&old[..head])],
+                bytes(&old[head..old_end]),
+                bytes(&new[head..new_end]),
+            );
+        }
+    }
+
+    fn move_readings(&mut self, head: usize, old_end: usize, new_end: usize) {
+        let shift = |n: usize| (n - old_end).saturating_add(new_end);
         self.ruby.retain_mut(|ruby| {
             if ruby.range.end <= head {
                 true
             } else if ruby.range.start >= old_end {
-                ruby.range =
-                    ruby.range.start + new_end - old_end..ruby.range.end + new_end - old_end;
+                ruby.range = shift(ruby.range.start)..shift(ruby.range.end);
                 true
             } else {
                 false
             }
         });
+    }
+
+    /// Apply all literal matches, preserving the readings on the words
+    /// between them. Byte offsets from matching become character offsets.
+    pub(crate) fn replace_words(&mut self, find: &str, replacement: &str) {
+        if find.is_empty() || find == replacement {
+            return;
+        }
+        if !self.marks.marks().is_empty() {
+            let starts = self
+                .content
+                .match_indices(find)
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>();
+            self.move_marks(&starts, find.len(), replacement.len());
+        }
+        if !self.ruby.is_empty() {
+            let old = find.chars().count();
+            let new = replacement.chars().count();
+            let (mut byte, mut index) = (0, 0);
+            let mut starts = Vec::new();
+            for (at, _) in self.content.match_indices(find) {
+                index += self.content[byte..at].chars().count();
+                starts.push(index);
+                index += old;
+                byte = at + find.len();
+            }
+            for from in starts.into_iter().rev() {
+                self.move_readings(from, from + old, from + new);
+            }
+        }
+        self.content = self.content.replace(find, replacement);
     }
 
     /// The words as `sue_type` lays them out.
@@ -187,6 +262,7 @@ impl Lettering {
         };
         Some(Self {
             content: text(CONTENT),
+            marks: entity.ext::<TextMarks>().cloned().unwrap_or_default(),
             font: text(FONT),
             size: number(SIZE, 48.0),
             rgb,
@@ -210,19 +286,7 @@ impl Lettering {
                     Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
                 })
                 .collect(),
-            ruby: text(RUBY)
-                .lines()
-                .filter_map(|line| {
-                    let mut parts = line.splitn(3, ',');
-                    let start = parts.next()?.trim().parse().ok()?;
-                    let end = parts.next()?.trim().parse().ok()?;
-                    let text = parts.next()?.to_owned();
-                    (start < end && !text.is_empty()).then_some(sue_type::raster::Ruby {
-                        range: start..end,
-                        text,
-                    })
-                })
-                .collect(),
+            ruby: decode_readings(&text(RUBY)),
             style: sue_type::raster::TextStyle {
                 bold: flag(BOLD),
                 italic: flag(ITALIC),
@@ -236,7 +300,8 @@ impl Lettering {
     /// text is.
     fn draw(&self, width: u32, height: u32) -> (Vec<u8>, Option<[f32; 4]>) {
         let mut pixels = vec![0; (width * height * 4) as usize];
-        let covered = sue_type::raster::draw_text(&mut pixels, width, height, &self.spec());
+        let covered =
+            sue_type::raster::draw_runs(&mut pixels, width, height, &self.spec(), &self.runs());
         (pixels, covered)
     }
 
@@ -274,18 +339,7 @@ impl Lettering {
                     Justify::End => "end",
                 }),
             ),
-            (
-                RUBY,
-                Value::from(
-                    self.ruby
-                        .iter()
-                        .map(|ruby| {
-                            format!("{},{},{}", ruby.range.start, ruby.range.end, ruby.text)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-            ),
+            (RUBY, Value::from(encode_readings(&self.ruby))),
             (BOX, Value::from(area)),
             (BOLD, Value::from(self.style.bold)),
             (ITALIC, Value::from(self.style.italic)),
@@ -314,30 +368,71 @@ pub(crate) fn text_layer(
         .take(24)
         .collect();
     let mut entity = sue_core::Entity::new(name, raster).with_class(TEXT);
+    if !lettering.marks.marks().is_empty() {
+        entity = entity.with_ext(lettering.marks.clone());
+    }
     for (key, value) in lettering.properties(covered) {
         entity.properties_mut().set(key, value);
     }
     Some(entity)
 }
 
-/// The edit that changes text layer `layer` (on a `width` by `height`
-/// page) to say `content` (the Story Editor).
+/// A folder's lock also protects its lettering. A layer that went away
+/// while an editor was open cannot receive an edit either.
+pub(crate) fn locked(arena: &sue_core::Arena, layer: EntityId) -> bool {
+    std::iter::once(layer)
+        .chain(crate::doc::folders_around(arena, layer))
+        .any(|id| {
+            arena
+                .get_by_id(id)
+                .ok()
+                .is_none_or(sue_model::picture::is_locked)
+        })
+}
+
+/// Writes the new words and their readings together. Only the changed
+/// pixel rectangle belongs in history, especially for a whole story.
 #[must_use]
 pub(crate) fn retext(
     arena: &sue_core::Arena,
     layer: EntityId,
-    content: &str,
+    lettering: &Lettering,
     width: u32,
     height: u32,
 ) -> Option<Edit> {
-    let mut lettering = Lettering::of(arena.get_by_id(layer).ok()?)?;
-    lettering.content = content.to_owned();
-    let (pixels, covered) = lettering.draw(width, height);
-    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
-    let mut edit = Edit::new(tr!("edit-text"));
-    for (key, value) in lettering.properties(covered) {
-        edit = edit.then(SetProperty::new(layer, key, value));
+    let entity = arena.get_by_id(layer).ok()?;
+    if entity.class() != TEXT || locked(arena, layer) {
+        return None;
     }
+    let (pixels, covered) = lettering.draw(width, height);
+    let mut edit = Edit::new(tr!("edit-text"));
+    let before = entity.ext::<TextMarks>();
+    if lettering.marks.marks().is_empty() {
+        if before.is_some() {
+            edit = edit.then(SetExtension::remove(layer, TextMarks::NAME));
+        }
+    } else if before != Some(&lettering.marks) {
+        edit = edit.then(SetExtension::set(layer, lettering.marks.clone()));
+    }
+    for (key, value) in lettering.properties(covered) {
+        if entity.property(key) != Some(&value) {
+            edit = edit.then(SetProperty::new(layer, key, value));
+        }
+    }
+    if let Some(before) = crate::doc::raster(arena, layer)
+        && before.format() == PixelFormat::Rgba8
+        && (before.width(), before.height()) == (width, height)
+    {
+        if let Some(patch) = crate::doc::diff_patch(before.bytes()?, &pixels, width, height) {
+            edit = edit.then(sue_core::txn::RasterEdit::new(
+                layer,
+                tr!("edit-text"),
+                vec![patch],
+            ));
+        }
+        return Some(edit);
+    }
+    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
     Some(edit.then(ReplaceComponent::new(layer, raster, tr!("edit-text"))))
 }
 
@@ -475,25 +570,17 @@ impl SuePaint {
         if lettering.content.trim().is_empty() {
             return;
         }
-        let (pixels, covered) = lettering.draw(width, height);
-        let properties = lettering.properties(covered);
         match layer {
             Some(layer) => {
-                let Ok(raster) =
-                    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
-                else {
-                    return;
-                };
-                let mut edit = Edit::new(tr!("edit-text"));
-                for (key, value) in properties {
-                    edit = edit.then(SetProperty::new(layer, key, value));
+                if let Some(edit) = retext(&cx.world.arena, layer, lettering, width, height) {
+                    Self::apply(cx, edit);
+                } else {
+                    cx.fail(tr!("story-text-protected"));
                 }
-                Self::apply(
-                    cx,
-                    edit.then(ReplaceComponent::new(layer, raster, tr!("edit-text"))),
-                );
             }
             None => {
+                let (pixels, covered) = lettering.draw(width, height);
+                let properties = lettering.properties(covered);
                 let name: String = lettering
                     .content
                     .lines()
@@ -559,7 +646,7 @@ impl Typing {
 }
 
 /// The Text tool's style bits (`tools::STYLE_*`) of `style`.
-fn style_bits(style: sue_type::raster::TextStyle) -> u8 {
+pub(crate) fn style_bits(style: sue_type::raster::TextStyle) -> u8 {
     [
         (style.bold, STYLE_BOLD),
         (style.italic, STYLE_ITALIC),
@@ -571,23 +658,47 @@ fn style_bits(style: sue_type::raster::TextStyle) -> u8 {
     .fold(0, |bits, (_, bit)| bits | bit)
 }
 
+pub(crate) fn text_style(bits: u8) -> sue_type::raster::TextStyle {
+    sue_type::raster::TextStyle {
+        bold: bits & STYLE_BOLD != 0,
+        italic: bits & STYLE_ITALIC != 0,
+        underline: bits & STYLE_UNDERLINE != 0,
+        strike: bits & STYLE_STRIKE != 0,
+    }
+}
+
 /// How the Text tool letters: everything but the words and where.
 #[derive(Clone, Debug, PartialEq)]
-struct Look {
-    font: String,
-    size: f32,
-    vertical: bool,
-    center: bool,
-    rgb: [u8; 3],
-    tracking: f32,
-    leading: f32,
-    justify: Justify,
-    style: sue_type::raster::TextStyle,
+pub(crate) struct Look {
+    pub font: String,
+    pub size: f32,
+    pub vertical: bool,
+    pub center: bool,
+    pub rgb: [u8; 3],
+    pub tracking: f32,
+    pub leading: f32,
+    pub justify: Justify,
+    pub style: sue_type::raster::TextStyle,
 }
 
 impl Look {
+    /// The actual typography of an existing layer or draft.
+    pub(crate) fn of(text: &Lettering) -> Self {
+        Self {
+            font: text.font.clone(),
+            size: text.size,
+            vertical: text.vertical,
+            center: text.center,
+            rgb: text.rgb,
+            tracking: text.tracking,
+            leading: text.leading,
+            justify: text.justify,
+            style: text.style,
+        }
+    }
+
     /// `lettering` lettered this way.
-    fn put(&self, lettering: &mut Lettering) {
+    pub(crate) fn put(&self, lettering: &mut Lettering) {
         lettering.font.clone_from(&self.font);
         lettering.size = self.size;
         lettering.vertical = self.vertical;
@@ -605,11 +716,15 @@ impl Typing {
         self.lettering.spec()
     }
 
+    fn slots(&self) -> Vec<sue_type::raster::CaretSlot> {
+        sue_type::raster::caret_slots_runs(&self.spec(), &self.lettering.runs())
+    }
+
     /// The picture area the words take, with room for letters that lean
     /// out of their places.
     fn area(&self) -> Option<[f32; 4]> {
         let room = self.lettering.size * 0.6;
-        sue_type::raster::caret_slots(&self.spec())
+        self.slots()
             .iter()
             .flat_map(|slot| [slot.top, slot.bottom])
             .fold(None, |area: Option<[f32; 4]>, [x, y]| {
@@ -629,7 +744,7 @@ impl Typing {
             )
             .distance_sq(p)
         };
-        sue_type::raster::caret_slots(&self.spec())
+        self.slots()
             .iter()
             .min_by(|a, b| far(a).total_cmp(&far(b)))
             .map_or(0, |slot| slot.index)
@@ -658,6 +773,10 @@ impl SuePaint {
         place: Option<Pos2>,
     ) {
         self.finish_typing(cx);
+        if layer.is_some_and(|layer| locked(&cx.world.arena, layer)) {
+            cx.fail(tr!("story-text-protected"));
+            return;
+        }
         let Some(picture) = self.picture() else {
             return;
         };
@@ -761,12 +880,7 @@ impl SuePaint {
                 2 => Justify::End,
                 _ => Justify::Start,
             },
-            style: sue_type::raster::TextStyle {
-                bold: sub.text_style & STYLE_BOLD != 0,
-                italic: sub.text_style & STYLE_ITALIC != 0,
-                underline: sub.text_style & STYLE_UNDERLINE != 0,
-                strike: sub.text_style & STYLE_STRIKE != 0,
-            },
+            style: text_style(sub.text_style),
         }
     }
 
@@ -827,7 +941,7 @@ impl SuePaint {
                 )));
             state.store(&ctx, id);
         }
-        let slots = sue_type::raster::caret_slots(&typing.spec());
+        let slots = typing.slots();
         let last = slots.len().saturating_sub(1);
         let range = egui::text_edit::TextEditState::load(&ctx, id)
             .and_then(|state| state.cursor.char_range());
@@ -987,6 +1101,7 @@ mod tests {
     fn lettering_reads_back_from_its_layer() {
         let lettering = Lettering {
             content: "Hello\nthere".to_owned(),
+            marks: TextMarks::new(),
             font: String::new(),
             size: 30.0,
             rgb: [20, 40, 60],

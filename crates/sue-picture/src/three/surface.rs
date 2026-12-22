@@ -4,6 +4,9 @@
 //! Drawing figures and imported models are drawn this way; Sue Paint's
 //! plain shapes keep the flat renderer in the parent module.
 
+mod finish;
+pub use finish::Finish;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{Buffers, Camera, ShadowMap, View3D, cross, dot, normalized, sub};
@@ -83,6 +86,8 @@ pub struct Surface {
     pub skins: Vec<u32>,
     /// The pictures laid over the surface.
     pub textures: Vec<Arc<Texture>>,
+    /// Reflective materials by triangle. Empty for plain matte surfaces.
+    pub finishes: Arc<[Finish]>,
 }
 
 /// A picture laid over a surface.
@@ -268,9 +273,9 @@ pub(crate) fn in_bands<T: Send>(
 /// A 5 by 5 box blur of `values` (`width` across), each value the mean
 /// of those round it that lie inside, worked as a pass across and a pass
 /// down, both in bands on the shared workers.
-fn box_blur(values: &[f32], width: usize) -> Vec<f32> {
+fn box_blur(mut values: Vec<f32>, width: usize) -> Vec<f32> {
     if values.is_empty() || width == 0 {
-        return values.to_vec();
+        return values;
     }
     let height = values.len() / width;
     let mut across = vec![0.0_f32; values.len()];
@@ -283,8 +288,9 @@ fn box_blur(values: &[f32], width: usize) -> Vec<f32> {
             }
         }
     });
-    let mut out = vec![0.0_f32; values.len()];
-    in_bands(&mut out, width, |first, band| {
+    // The across pass has finished reading the source. The pass down
+    // writes into its storage, saving one whole page of floats.
+    in_bands(&mut values, width, |first, band| {
         for (row, line) in band.chunks_mut(width).enumerate() {
             let y = first + row;
             let (from, to) = (y.saturating_sub(2), (y + 3).min(height));
@@ -295,7 +301,7 @@ fn box_blur(values: &[f32], width: usize) -> Vec<f32> {
             }
         }
     });
-    out
+    values
 }
 
 /// A triangle as it lies on the finer picture: its corners there (and
@@ -337,13 +343,23 @@ struct Sample {
 /// surface covers (so its edge is soft), its guide lines and its shadow
 /// on the floor. `view.fast` draws without the finer picture, for while
 /// something is dragged.
-#[allow(clippy::needless_range_loop)]
 #[must_use]
 pub fn render_surface(
     surface: &Surface,
     view: &View3D,
     size: [u32; 2],
     frame: ([f32; 3], f32),
+) -> Buffers {
+    render_coated(surface, view, size, frame, None)
+}
+
+#[allow(clippy::needless_range_loop)]
+pub(super) fn render_coated(
+    surface: &Surface,
+    view: &View3D,
+    size: [u32; 2],
+    frame: ([f32; 3], f32),
+    coats: Option<&super::paint::Coats<'_>>,
 ) -> Buffers {
     // The canvas's pixels, or fewer when it is drawn smaller; the camera
     // still sees the canvas whole.
@@ -394,7 +410,10 @@ pub fn render_surface(
     if x1 <= x0 || y1 <= y0 {
         return buffers;
     }
-    if surface.colors.len() == surface.positions.len()
+    let finished = !surface.finishes.is_empty();
+    if coats.is_some()
+        || finished
+        || surface.colors.len() == surface.positions.len()
         || (surface.uvs.len() == surface.positions.len() && !surface.textures.is_empty())
     {
         // Only covered pixels have a color, each one written below, so
@@ -408,7 +427,7 @@ pub fn render_surface(
     // laid over its triangles, or both.
     let tinted = surface.colors.len() == surface.positions.len();
     let pictured = surface.uvs.len() == surface.positions.len() && !surface.textures.is_empty();
-    let colored = tinted || pictured;
+    let colored = tinted || pictured || finished || coats.is_some();
     let (low, high) = seen
         .iter()
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), (p, _)| {
@@ -612,13 +631,19 @@ pub fn render_surface(
             let key = ((dot(normal, light) + wrap) / (1.0 + wrap)).max(0.0);
             let fill = 0.12 * facing_eye;
             let rim = 0.86 + 0.14 * facing_eye.sqrt();
-            let lit = (view.ambient
+            let mut lit = (view.ambient
                 + (1.0 - view.ambient) * view.intensity * (key * sunlit * 0.92 + fill))
                 * rim;
             let mut color = if tinted {
                 mix(surface.colors[ia], surface.colors[ib], surface.colors[ic])
             } else {
                 [1.0; 3]
+            };
+            let uv = if pictured {
+                let [ua, ub, uc] = [ia, ib, ic].map(|i| surface.uvs[i]);
+                [0, 1].map(|k| ka * ua[k] + kb * ub[k] + kc * uc[k])
+            } else {
+                [0.; 2]
             };
             if pictured
                 && let Some(texture) = surface
@@ -627,16 +652,34 @@ pub fn render_surface(
                     .or(surface.skins.is_empty().then_some(&0))
                     .and_then(|skin| surface.textures.get(*skin as usize))
             {
-                let [ua, ub, uc] = [ia, ib, ic].map(|i| surface.uvs[i]);
-                let u = ka * ua[0] + kb * ub[0] + kc * uc[0];
-                let v = ka * ua[1] + kb * ub[1] + kc * uc[1];
-                let seen = texture.at(u, v);
+                let seen = texture.at(uv[0], uv[1]);
                 color = [0, 1, 2].map(|k| color[k] * seen[k]);
+            }
+            if let Some(coats) = coats {
+                color = coats.over(face, [ka, kb, kc], color);
+            }
+            // Paint and textures supply the pigment under the finish.
+            // Leave matte clay and the original comic shading untouched.
+            if let Some(finish) = surface.finishes.get(face) {
+                let material = finish.sample(&surface.textures, uv);
+                (color, lit) = finish::shade(
+                    color,
+                    material,
+                    lit,
+                    finish::Lighting {
+                        normal,
+                        toward,
+                        light,
+                        sunlit,
+                        ambient: view.ambient,
+                        intensity: view.intensity,
+                    },
+                );
             }
             samples[at] = Sample {
                 depth,
                 normal,
-                light: lit.clamp(0.0, 1.0),
+                light: lit.clamp(0., 1.),
                 fog: fog_at(world[1]),
                 color,
             };
@@ -692,7 +735,10 @@ pub fn render_surface(
                             lit += sample.light;
                             fog += sample.fog;
                             for k in 0..3 {
-                                color[k] += sample.color[k];
+                                // Average the reflected light, including across
+                                // edges between different finishes.
+                                color[k] +=
+                                    sample.color[k] * if finished { sample.light } else { 1. };
                             }
                             hits += 1.0;
                         }
@@ -709,7 +755,8 @@ pub fn render_surface(
                     out.fog[to] = fog / hits;
                     out.cover[to] = hits * share;
                     if colored {
-                        out.color[to] = color.map(|value| value / hits);
+                        let divisor = if finished { lit.max(1e-8) } else { hits };
+                        out.color[to] = color.map(|value| value / divisor);
                     }
                     if guided {
                         out.guide[to] = line * share;
@@ -790,7 +837,7 @@ fn occlude(buffers: &mut Buffers, lens: &Camera, [x0, y0, x1, y1]: [usize; 4]) {
         }
     });
     // Smoothed, so the shade lies soft and shows no grain.
-    let shade = box_blur(&box_blur(&shade, span), span);
+    let shade = box_blur(box_blur(shade, span), span);
     for y in y0..y1 {
         for x in x0..x1 {
             buffers.light[y * w + x] *= shade[(y - y0) * span + (x - x0)];
@@ -800,7 +847,7 @@ fn occlude(buffers: &mut Buffers, lens: &Camera, [x0, y0, x1, y1]: [usize; 4]) {
 
 /// How dark the model's shadow lies on the floor (the height of its
 /// lowest point) at each pixel the model does not cover, softened.
-fn floor_shadow(
+pub(super) fn floor_shadow(
     lens: &Camera,
     shadow: &ShadowMap,
     floor: f32,
@@ -833,5 +880,5 @@ fn floor_shadow(
         }
     });
     // Softened a little, so the shadow's edge is not a stair.
-    box_blur(&dark, w)
+    box_blur(dark, w)
 }

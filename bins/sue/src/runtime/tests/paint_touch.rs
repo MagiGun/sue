@@ -7,6 +7,12 @@
 use super::*;
 use egui::pos2;
 
+mod actions;
+mod mobile;
+mod navigation;
+mod sheets;
+mod workspace;
+
 /// One control a frame told assistive technology about: its name, where
 /// it is and whether it is on.
 type Told = (String, egui::Rect, Option<bool>);
@@ -105,13 +111,18 @@ impl TouchDriver {
         }
     }
 
-    /// The control called `name`, the lowest when there are several (a
-    /// sheet lies over the bars).
+    /// A touch button or sheet row takes precedence over a duplicate
+    /// desktop command or tab. For equal targets prefer the lower row.
     fn find(&self, name: &str) -> Option<&Told> {
         self.told
             .iter()
             .filter(|(label, rect, _)| label == name && rect.area() > 0.0)
-            .max_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+            .max_by(|a, b| {
+                let target = |r: egui::Rect| r.width() >= 43.5 && r.height() >= 43.5;
+                target(a.1)
+                    .cmp(&target(b.1))
+                    .then_with(|| a.1.top().total_cmp(&b.1.top()))
+            })
     }
 
     /// Where `name` is.
@@ -284,9 +295,10 @@ fn with_draw_with_fingers_off_a_finger_moves_the_view_and_only_the_pen_draws() {
     paint.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
     paint.settle(4);
 
-    // A finger now leaves no paint and no step to undo: it moves the view.
+    // An Android finger can report exactly the same force as the pen.
+    // It moves the view and adds no undo step.
     let start = depth(&paint);
-    stroke(&mut paint, 1, None, middle, middle + vec2(120.0, 0.0));
+    stroke(&mut paint, 1, Some(0.6), middle, middle + vec2(120.0, 0.0));
     assert_eq!(depth(&paint), start, "a finger adds nothing to undo");
     assert_eq!(
         layer_bytes(&paint.runtime).0,
@@ -323,7 +335,7 @@ fn with_draw_with_fingers_off_a_finger_moves_the_view_and_only_the_pen_draws() {
     paint.command("touch.finger_draws");
     paint.settle(2);
     let start = depth(&paint);
-    stroke(&mut paint, 1, None, from, to);
+    stroke(&mut paint, 1, Some(0.6), from, to);
     assert_eq!(depth(&paint), start + 1);
     sue_platform::stylus::forget_for_test();
 }
@@ -482,27 +494,33 @@ fn the_two_finger_swipe_and_rotation_move_the_view_only_while_set_to() {
     }
 }
 
-// FG-36 (01:04:50): the edge key bar from either side; once see-through,
+// FG-36 (01:04:50): the edge key bar from either side; once docked,
 // twice pinned.
 #[test]
-fn the_edge_key_bar_swipes_in_see_through_then_pins_from_either_side() {
+fn the_edge_key_bar_swipes_in_then_pins_from_either_side() {
     let mut tablet = TouchDriver::new("touch-key-bar", "tablet", "studio", vec2(1180.0, 820.0));
     let pin = sue_lang::text("paint", "edge-key-bar-pin");
     let hide = sue_lang::text("paint", "edge-key-bar-hide");
     let ctrl = sue_lang::text("paint", "studio-key-ctrl");
     let tab = tablet.rect(&sue_lang::text("paint", "edge-key-bar"));
     assert!(tablet.find("Esc").is_none(), "the bar starts away");
-    // Its tab sits on the right edge of the canvas; a finger swipes in
-    // from just inside that edge.
+    // The keyboard sits at the right of the Studio header. Swipe
+    // from just inside that edge, halfway down the workspace.
     let edge = tab.right() - 4.0;
-    let y = tab.top() - 120.0;
+    let y = tablet.size.y * 0.5;
     tablet.finger(1, pos2(edge, y), pos2(edge - 90.0, y));
     assert!(tablet.find("Esc").is_some(), "one swipe brings the bar in");
-    assert_eq!(tablet.on(&pin), Some(false), "see-through, not pinned");
+    assert_eq!(tablet.on(&pin), Some(false), "open, not pinned");
     let peek = tablet.rect("Esc");
     assert!(peek.center().x > tablet.size.x / 2.0, "on the right");
-    // A second swipe from the same edge, over the see-through bar, pins
-    // it, and the canvas makes room.
+    // The very first swipe has already made room for the keys.
+    let view = tablet
+        .ctx
+        .read_response(egui::Id::unique("sue-paint-canvas"))
+        .unwrap()
+        .rect;
+    assert!(peek.left() >= view.right());
+    // A second swipe from that same edge pins the keys.
     tablet.finger(2, pos2(edge, y), pos2(edge - 90.0, y));
     assert_eq!(tablet.on(&pin), Some(true), "two swipes pin it");
     // A latched key.
@@ -511,19 +529,18 @@ fn the_edge_key_bar_swipes_in_see_through_then_pins_from_either_side() {
     tablet.tap(&ctrl);
     assert_eq!(tablet.on(&ctrl), Some(false));
     // A swipe from the left edge takes it there.
-    let column = tablet.rect(&sue_lang::text("paint", "studio-lasso"));
-    let left = column.right() + 8.0;
+    let left = 8.0;
     tablet.finger(3, pos2(left, y), pos2(left + 100.0, y));
     assert!(
         tablet.rect("Esc").center().x < tablet.size.x / 2.0,
         "the bar moved to the left: {:?}",
         tablet.rect("Esc")
     );
-    // Put away, the tab brings it back see-through.
+    // Put away, the keyboard button brings it back.
     tablet.tap(&hide);
     assert!(tablet.find("Esc").is_none(), "put away");
     tablet.tap(&sue_lang::text("paint", "edge-key-bar"));
-    assert_eq!(tablet.on(&pin), Some(false), "back, see-through");
+    assert_eq!(tablet.on(&pin), Some(false), "back, still temporary");
     // Its last button opens Settings, where T1 to T7 are chosen.
     tablet.tap(&sue_lang::text("paint", "edge-key-bar-choose"));
     assert!(

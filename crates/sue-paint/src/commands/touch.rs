@@ -23,11 +23,11 @@ fn finger_draws_on(_: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
 
 /// The edge key bar: pinned beside the canvas, or put away.
 fn key_bar(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.touch.bar = if paint.touch.bar == KeyBar::Hidden {
-        KeyBar::Pinned
+    if paint.touch.bar == KeyBar::Hidden {
+        paint.touch.bar = KeyBar::Pinned;
     } else {
-        KeyBar::Hidden
-    };
+        paint.touch.hide_keys();
+    }
 }
 
 fn key_bar_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {

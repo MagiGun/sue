@@ -1,4 +1,4 @@
-//! File, Save: where it writes each canvas, and the one question it asks.
+//! File, Save: where it writes each canvas and what it asks before writing.
 //!
 //! A canvas belongs to the Sue project and Save writes the project
 //! (through the shell), unless it was opened from a file of another
@@ -7,7 +7,8 @@
 //! - From a `.clip`: the first Save asks once whether to export back to
 //!   that `.clip` or to keep working in a Sue project beside it, and
 //!   never writes a file the person did not choose. Once answered, Save
-//!   does that without asking.
+//!   does that without asking about the path again. A conversion that
+//!   changes the picture in Clip Studio still gets a review before writing.
 //! - From a flat picture Sue writes (PNG, JPEG, ...): Save writes it back
 //!   in its format, as Clip Studio Paint does. When the canvas has more
 //!   than one layer by then, the first Save says the layers will be
@@ -17,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sue_core::{Arena, EntityId, PixelFormat};
+use sue_core::{Arena, EntityId, NodeId, PixelFormat};
 use sue_model::picture::LayerKind;
 use sue_wm::ui::{Answer, Dialog as UiDialog, Tone, confirm};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest, Theme};
@@ -26,9 +27,11 @@ use super::SuePaint;
 use crate::composite::{self, RenderOptions};
 use crate::doc;
 
-/// Where Save writes a canvas that is not kept in the project.
+/// The destination explicitly chosen for a canvas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SaveTarget {
+    /// A canvas moved from an external file into the project.
+    Project(PathBuf),
     /// The `.clip` it was opened from; Save has not asked yet.
     ClipAsk(PathBuf),
     /// That `.clip`: the person chose to export back to it.
@@ -42,9 +45,27 @@ impl SaveTarget {
     /// The file Save writes, or asks about.
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::ClipAsk(path) | Self::Clip(path) | Self::Picture { path, .. } => path,
+            Self::Project(path)
+            | Self::ClipAsk(path)
+            | Self::Clip(path)
+            | Self::Picture { path, .. } => path,
         }
     }
+}
+
+/// A project save captures each picture once, even with several views.
+/// Clearing its history may invalidate the old node before the write ends.
+#[derive(Debug)]
+pub(super) struct ProjectMark {
+    scope: EntityId,
+    node: Option<NodeId>,
+    display: u64,
+    revision: u64,
+    adopt: bool,
+}
+
+fn scope_of(arena: &Arena, picture: EntityId) -> EntityId {
+    crate::story::story_of(arena, picture).unwrap_or(picture)
 }
 
 /// The question Save asks about one canvas.
@@ -228,13 +249,41 @@ pub(crate) fn writes_back(path: &Path, bytes: &[u8], format: PixelFormat) -> boo
         && !holds_more(&ext, bytes)
 }
 
-/// How many layers of `picture` would be merged into one flat picture:
-/// every layer but paper and folders.
-fn drawn_layers(arena: &Arena, picture: EntityId) -> usize {
-    doc::layers(arena, picture)
-        .iter()
-        .filter(|info| info.kind != LayerKind::Paper && !doc::is_folder(arena, info.id))
-        .count()
+/// Re-encoding a photo can lose its source tags or introduce compression
+/// artifacts, even with no additional layers. Likewise for a hidden,
+/// masked, cropped or offset layer. Offer a project copy before replacing.
+fn flat_review(arena: &Arena, picture: EntityId, path: &Path) -> bool {
+    if matches!(
+        extension(path).as_str(),
+        "jpg" | "jpeg" | "jxl" | "tif" | "tiff" | "webp" | "ppm"
+    ) {
+        return true;
+    }
+    let Ok(image) = arena.get_by_id(picture) else {
+        return true;
+    };
+    if image.property(sue_model::picture::SOURCE_ICC).is_some()
+        || image
+            .property(sue_model::picture::DPI)
+            .and_then(sue_core::Value::as_f64)
+            .is_some_and(|dpi| (dpi - 72.).abs() > 0.01)
+    {
+        return true;
+    }
+    let layers = doc::layers(arena, picture);
+    let [layer] = layers.as_slice() else {
+        return true;
+    };
+    let style = &layer.style;
+    layer.kind != LayerKind::Raster
+        || !style.visible
+        || style.draft
+        || style.clip
+        || style.opacity < 1.
+        || style.offset != [0, 0]
+        || doc::mask_of(arena, layer.id).is_some()
+        || doc::raster(arena, layer.id)
+            .is_none_or(|r| Some([r.width(), r.height()]) != sue_model::picture::size(image))
 }
 
 impl SuePaint {
@@ -245,13 +294,14 @@ impl SuePaint {
             return;
         };
         match self.save_targets.get(&picture).cloned() {
+            Some(SaveTarget::Project(_)) => self.save_project(cx),
             Some(SaveTarget::Clip(path)) => self.write_clip(cx, picture, &path),
             Some(target @ SaveTarget::ClipAsk(_)) => {
                 self.save_ask = Some(SaveAsk { picture, target });
             }
             Some(SaveTarget::Picture { path, merge_ok }) => {
-                if merge_ok || drawn_layers(&cx.world.arena, picture) <= 1 {
-                    self.write_picture(cx, picture, &path);
+                if merge_ok || !flat_review(&cx.world.arena, picture, &path) {
+                    self.write_picture(cx, picture, &path, false);
                 } else {
                     self.save_ask = Some(SaveAsk {
                         picture,
@@ -274,10 +324,127 @@ impl SuePaint {
     /// where when it has none).
     fn save_project(&mut self, cx: &mut AppletContext<'_>) {
         cx.request(ShellRequest::Command("file.save".to_owned()));
-        self.mark_clean();
-        let at = cx.history.cursor();
+    }
+
+    pub(super) fn capture_project_marks(
+        &mut self,
+        arena: &Arena,
+        document: Option<EntityId>,
+        cursor: &dyn Fn(EntityId) -> NodeId,
+    ) {
+        self.files.project_marks.clear();
         for doc in &self.docs {
-            self.saved_at.insert(doc.picture, at);
+            let picture = doc.picture;
+            if arena.get_by_id(picture).is_err() {
+                continue;
+            }
+            self.files.project_marks.entry(picture).or_insert_with(|| {
+                let scope = scope_of(arena, picture);
+                ProjectMark {
+                    scope,
+                    node: Some(cursor(scope)),
+                    display: doc.compositor.display().2,
+                    revision: arena.revision(),
+                    adopt: document == Some(picture)
+                        || matches!(
+                            self.save_targets.get(&picture),
+                            Some(SaveTarget::Project(_))
+                        ),
+                }
+            });
+        }
+    }
+
+    pub(super) fn finish_project_marks(
+        &mut self,
+        arena: &Arena,
+        path: Option<&Path>,
+        cursor: &dyn Fn(EntityId) -> NodeId,
+    ) {
+        let marks = std::mem::take(&mut self.files.project_marks);
+        let Some(path) = path else { return };
+        for (picture, mark) in marks {
+            if arena.get_by_id(picture).is_err() {
+                continue;
+            }
+            if mark.adopt {
+                self.save_targets
+                    .insert(picture, SaveTarget::Project(path.to_owned()));
+                self.files.written.insert(picture, path.to_owned());
+            }
+            let node = mark.node.filter(|_| scope_of(arena, picture) == mark.scope);
+            match node {
+                Some(at) => {
+                    self.saved_at.insert(picture, at);
+                }
+                None => {
+                    self.saved_at.remove(&picture);
+                }
+            }
+            let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture) else {
+                continue;
+            };
+            let display = doc.compositor.display().2;
+            if node == Some(cursor(mark.scope))
+                && (arena.revision() == mark.revision || display == mark.display)
+            {
+                self.mark_display_saved(picture, display);
+            } else {
+                // A later edit can precede its first repaint. Even then
+                // the tab and the quit prompt must still show it as dirty.
+                let before = if mark.display == display {
+                    u64::MAX
+                } else {
+                    mark.display
+                };
+                self.clean.insert(picture, before);
+            }
+        }
+    }
+
+    fn mark_display_saved(&mut self, picture: EntityId, display: u64) {
+        if display == 0 {
+            // The first composite will establish the initial clean version.
+            self.clean.remove(&picture);
+        } else {
+            self.clean.insert(picture, display);
+        }
+    }
+
+    /// The new root represents only the current state. Never accidentally
+    /// match a node number that a future edit reuses in the new tree.
+    pub(crate) fn clear_saved_history(&mut self, arena: &Arena, current: NodeId) {
+        self.history_tips.clear();
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        let scope = scope_of(arena, picture);
+        self.saved_at.retain(|&id, at| {
+            if scope_of(arena, id) != scope {
+                return true;
+            }
+            if *at != current {
+                return false;
+            }
+            *at = NodeId::ROOT;
+            true
+        });
+        for mark in self
+            .files
+            .project_marks
+            .values_mut()
+            .filter(|mark| mark.scope == scope)
+        {
+            mark.node = (mark.node == Some(current)).then_some(NodeId::ROOT);
+        }
+    }
+
+    pub(super) fn finish_revert(&mut self, arena: &Arena) {
+        if let Some((picture, revision)) = self.files.reverted.take()
+            && revision == arena.revision()
+            && let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture)
+        {
+            self.mark_display_saved(picture, doc.compositor.display().2);
         }
     }
 
@@ -322,8 +489,7 @@ impl SuePaint {
         }
     }
 
-    /// The file name the window title shows for `picture`: the file Save
-    /// writes when that is not the project.
+    /// The file name shown when a canvas has an explicit Save target.
     #[must_use]
     pub(crate) fn save_title(&self, picture: EntityId) -> Option<String> {
         let target = self.save_targets.get(&picture)?;
@@ -333,16 +499,24 @@ impl SuePaint {
     /// Marks `picture` saved now: its tab loses the modified dot and
     /// Revert comes back here.
     pub(super) fn saved_now(&mut self, cx: &AppletContext<'_>, picture: EntityId) {
+        // A later successful export-to-source wins over an earlier
+        // project snapshot that might still be in flight.
+        self.files.project_marks.remove(&picture);
         self.saved_at.insert(picture, cx.history.cursor());
         if let Some(doc) = self.docs.iter().find(|doc| doc.picture == picture) {
-            let (_, _, version) = doc.compositor.display();
-            self.clean.insert(picture, version);
+            self.mark_display_saved(picture, doc.compositor.display().2);
         }
     }
 
     /// Writes `picture` flattened over the picture file at `path`, in the
     /// format of its extension.
-    fn write_picture(&mut self, cx: &mut AppletContext<'_>, picture: EntityId, path: &Path) {
+    fn write_picture(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        picture: EntityId,
+        path: &Path,
+        confirmed_merge: bool,
+    ) {
         let options = RenderOptions {
             paper: true,
             drafts: false,
@@ -361,6 +535,12 @@ impl SuePaint {
         match bytes {
             Ok(bytes) => {
                 if self.write_export(cx, path, &bytes, true) {
+                    if confirmed_merge
+                        && let Some(SaveTarget::Picture { merge_ok, .. }) =
+                            self.save_targets.get_mut(&picture)
+                    {
+                        *merge_ok = true;
+                    }
                     self.saved_now(cx, picture);
                     cx.request(ShellRequest::Remember {
                         path: path.to_path_buf(),
@@ -382,7 +562,6 @@ impl SuePaint {
     /// Asks where to keep `picture` as a Sue project, offering a `.sue`
     /// named after `beside` in its folder.
     fn keep_in_project(&mut self, cx: &mut AppletContext<'_>, picture: EntityId, beside: &Path) {
-        self.save_targets.remove(&picture);
         let name = beside.file_stem().map_or_else(
             || tr!("picture"),
             |stem| stem.to_string_lossy().into_owned(),
@@ -394,6 +573,7 @@ impl SuePaint {
                 &tr!("save-project"),
                 &format!("{name}.sue"),
             )
+            .for_document(picture)
             .types(vec![FileType::new(&tr!("sue-project"), &["sue"])])
             .starting_in(beside.parent().map(Path::to_path_buf)),
         ));
@@ -402,24 +582,15 @@ impl SuePaint {
     /// What answering the question does.
     pub(crate) fn answer_save(&mut self, cx: &mut AppletContext<'_>, ask: SaveAsk, answer: Answer) {
         let SaveAsk { picture, target } = ask;
-        if cx.world.arena.get_by_id(picture).is_err() {
+        if self.picture() != Some(picture) || cx.world.arena.get_by_id(picture).is_err() {
             return;
         }
         match (answer, target) {
             (Answer::Accept, SaveTarget::ClipAsk(path)) => {
-                self.save_targets
-                    .insert(picture, SaveTarget::Clip(path.clone()));
                 self.write_clip(cx, picture, &path);
             }
             (Answer::Accept, SaveTarget::Picture { path, .. }) => {
-                self.save_targets.insert(
-                    picture,
-                    SaveTarget::Picture {
-                        path: path.clone(),
-                        merge_ok: true,
-                    },
-                );
-                self.write_picture(cx, picture, &path);
+                self.write_picture(cx, picture, &path, true);
             }
             (Answer::Alternate, target) => self.keep_in_project(cx, picture, target.path()),
             _ => {}
@@ -433,6 +604,9 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        if self.comic_ui(ctx, cx, theme) || self.clip_review_ui(ctx, cx, theme) {
+            return;
+        }
         let Some(ask) = self.save_ask.clone() else {
             return;
         };
@@ -445,7 +619,7 @@ impl SuePaint {
             SaveTarget::Picture { path, .. } => (
                 tr!("save-merge-title"),
                 tr!(
-                    "save-merge-message",
+                    "save-flat-review",
                     file = file.as_str(),
                     format = extension(path).to_ascii_uppercase()
                 ),

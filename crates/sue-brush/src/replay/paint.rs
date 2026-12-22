@@ -94,18 +94,15 @@ pub fn painted(
         stroke.seed,
         pipeline.extra_keys(),
     );
-    let mut done = 0;
     for sample in &stroke.samples {
         let sample = copy.map_or(*sample, |copy| through(sample, copy));
         pipeline.push(sample);
-        let committed = pipeline.committed();
-        if committed.len() > done {
-            paint.commit(&committed[done..], backdrop);
-            done = committed.len();
+        let committed = pipeline.take_committed();
+        if !committed.is_empty() {
+            paint.commit(&committed, backdrop);
         }
         if sample.kind != Kind::Up {
-            let tail = pipeline.tail();
-            paint.hold(sample.time, tail.last(), backdrop);
+            paint.hold_from(sample.time, &pipeline, backdrop);
         }
     }
     paint.finish(backdrop);
@@ -124,6 +121,8 @@ pub(crate) fn strongest(fields: &[Field]) -> Option<Field> {
         y1: r.y1.max(f.rect.y1),
     });
     let mut out = Field::empty(rect);
+    out.pooling = first.pooling;
+    out.vividness = first.vividness;
     let colored = fields.iter().all(|f| f.color.is_some());
     let mut colors = colored.then(|| vec![[0.0_f32; 3]; out.alpha.len()]);
     let width = (rect.x1 - rect.x0) as usize;

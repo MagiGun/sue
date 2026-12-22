@@ -297,23 +297,38 @@ pub enum Density {
 
 /// The tag a [`Density::scope`] leaves on its `Ui`.
 const DENSITY_TAG: &str = "sue-density";
+const DESKTOP_TAG: &str = "sue-desktop-panes";
 
 impl Density {
     /// Every density.
     pub const ALL: [Self; 3] = [Self::Compact, Self::Regular, Self::Touch];
 
     /// The density `ui` draws at: [`Touch`](Self::Touch) on a touch
-    /// layout, else what the nearest [`scope`](Self::scope) around it
+    /// layout outside a desktop workspace, else what the nearest [`scope`](Self::scope) around it
     /// said, else [`Regular`](Self::Regular).
     #[must_use]
     pub fn of(ui: &Ui) -> Self {
-        if crate::widgets::is_touch(ui.ctx()) {
+        if crate::widgets::is_touch(ui.ctx())
+            && !ui
+                .stack()
+                .iter()
+                .any(|node| node.tags().get_downcast::<bool>(DESKTOP_TAG).is_some())
+        {
             return Self::Touch;
         }
         ui.stack()
             .iter()
             .find_map(|node| node.tags().get_downcast::<Self>(DENSITY_TAG).copied())
             .unwrap_or_default()
+    }
+
+    /// Respect the palette and tab sizes of a desktop dock on a touch
+    /// device. Scopes in this subtree can still opt into Touch. Popups,
+    /// dialogs and other roots keep finger targets by default.
+    pub fn desktop_workspace<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+        let info = UiStackInfo::default().with_tag_value(DESKTOP_TAG, true);
+        ui.scope_builder(UiBuilder::new().ui_stack_info(info), add_contents)
+            .inner
     }
 
     /// Draws `add_contents` at this density: every [`Density::of`] inside

@@ -593,6 +593,7 @@ fn sue_paint_selections_shrink_become_layers_and_quick_masks() {
             start,
         );
     }
+    until_exports_end(&mut runtime, |runtime| step(runtime, Vec::new()));
     assert!(
         std::fs::read(root.join("Book.pdf"))
             .unwrap()
@@ -631,6 +632,64 @@ fn sue_paint_selections_shrink_become_layers_and_quick_masks() {
     let tile = sue_io::decode_png(&piece).unwrap().tile;
     assert_eq!(tile.width(), 800);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn webtoon_preview_and_guide_changes_leave_the_work_untouched() {
+    let mut driver = PaintDriver::fresh("paint-webtoon-reader");
+    let depth = driver.runtime.engine.history.depth();
+    let revision = driver.runtime.engine.world.arena.revision();
+    driver.command("file.export.webtoon");
+    driver.settle(6);
+    assert!(driver.rect_of("Reader preview").is_some());
+    assert!(
+        driver
+            .texts
+            .iter()
+            .any(|(text, _)| text.contains("One file"))
+    );
+    driver.click_text("Show file boundaries");
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(4);
+    assert!(driver.rect_of("Reader preview").is_none());
+    assert_eq!(driver.runtime.engine.history.depth(), depth);
+    assert_eq!(driver.runtime.engine.world.arena.revision(), revision);
+}
+
+#[test]
+fn preflight_visits_a_page_only_when_requested_and_print_checks_cancel_cleanly() {
+    let mut driver = PaintDriver::fresh("paint-preflight");
+    let active = |driver: &PaintDriver| {
+        driver
+            .runtime
+            .applets
+            .get(&AppletId::new(sue_paint::ID).unwrap())
+            .and_then(|paint| paint.focus())
+            .unwrap()
+    };
+    let first = active(&driver);
+    driver.command("story.add");
+    driver.settle(4);
+    let second = active(&driver);
+    assert_ne!(first, second);
+    let depth = driver.runtime.engine.history.depth();
+    let revision = driver.runtime.engine.world.arena.revision();
+    driver.command("file.preflight");
+    driver.settle(6);
+    assert!(driver.rect_of("Copy report").is_some());
+    driver.click_text("Next issue");
+    assert_eq!(active(&driver), second, "inspect without switching pages");
+    driver.click_text("Show page");
+    assert_eq!(active(&driver), first);
+    driver.command("file.print_settings");
+    driver.settle(5);
+    driver.click_text("Check before printing");
+    assert!(driver.rect_of("Hide print checks").is_some());
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(4);
+    assert_eq!(active(&driver), first);
+    assert_eq!(driver.runtime.engine.history.depth(), depth);
+    assert_eq!(driver.runtime.engine.world.arena.revision(), revision);
 }
 
 #[test]

@@ -186,31 +186,42 @@ impl PuppetMesh {
         let spacing = spacing.max(2);
         let (columns, rows) = (width.div_ceil(spacing), height.div_ceil(spacing));
         let (w, h) = (width as usize, height as usize);
-        // A table of opaque pixel counts, to ask any rectangle at once.
-        let mut table = vec![0_u32; (w + 1) * (h + 1)];
-        for y in 0..h {
-            let mut row = 0;
-            for x in 0..w {
-                row += u32::from(source.get((y * w + x) * 4 + 3).is_some_and(|a| *a > 0));
-                table[(y + 1) * (w + 1) + x + 1] = table[y * (w + 1) + x + 1] + row;
-            }
-        }
-        let reach = expansion.max(0.0).ceil() as i64;
-        let any = |x0: i64, y0: i64, x1: i64, y1: i64| {
-            let clamp = |value: i64, top: usize| value.clamp(0, top as i64) as usize;
-            let (x0, y0, x1, y1) = (clamp(x0, w), clamp(y0, h), clamp(x1, w), clamp(y1, h));
-            if x1 <= x0 || y1 <= y0 {
-                return false;
-            }
-            table[y1 * (w + 1) + x1] + table[y0 * (w + 1) + x0]
-                > table[y0 * (w + 1) + x1] + table[y1 * (w + 1) + x0]
-        };
+        // For each column remember the last inked scanline plus one.
+        // When visiting a row of cells, every rectangle has the same
+        // y extent. Scan the columns once, remembering the last x in
+        // that band. This keeps the scratch space to one row of pixels.
+        let reach = (expansion.max(0.).ceil() as usize).min(w.max(h));
+        let step = spacing as usize;
+        let mut last = vec![0_usize; w];
         let mut cells = Vec::new();
+        let mut read = 0;
         for row in 0..rows {
+            let y = row as usize * step;
+            let top = y.saturating_sub(reach);
+            let bottom = y.saturating_add(step).saturating_add(reach).min(h);
+            while read < bottom {
+                let start = read * w * 4;
+                if let Some(line) = source.get(start..start + w * 4) {
+                    for (seen, pixel) in last.iter_mut().zip(line.as_chunks::<4>().0) {
+                        if pixel[3] != 0 {
+                            *seen = read + 1;
+                        }
+                    }
+                }
+                read += 1;
+            }
+            let mut edge = 0;
+            let mut next = 0;
             for column in 0..columns {
-                let (x, y) = (i64::from(column * spacing), i64::from(row * spacing));
-                let s = i64::from(spacing);
-                if any(x - reach, y - reach, x + s + reach, y + s + reach) {
+                let x = column as usize * step;
+                let right = x.saturating_add(step).saturating_add(reach).min(w);
+                while next < right {
+                    if last[next] > top {
+                        edge = next + 1;
+                    }
+                    next += 1;
+                }
+                if edge > x.saturating_sub(reach) {
                     cells.push((column, row));
                 }
             }
@@ -281,7 +292,15 @@ impl PuppetMesh {
     pub fn part_at(&self, point: [f32; 2]) -> Option<usize> {
         let s = self.spacing as f32;
         let mut best: Option<(f32, usize)> = None;
-        for (index, (column, row)) in self.cells.iter().enumerate() {
+        // Cells are ordered by row. Only rows intersecting the two-cell
+        // reach can participate, including the far boundary.
+        let first = self
+            .cells
+            .partition_point(|&(_, row)| (row as f32 + 3.) * s < point[1]);
+        for (index, (column, row)) in self.cells.iter().enumerate().skip(first) {
+            if (*row as f32 - 2.) * s > point[1] {
+                break;
+            }
             let center = [(*column as f32 + 0.5) * s, (*row as f32 + 0.5) * s];
             let (dx, dy) = (
                 ((point[0] - center[0]).abs() - s / 2.0).max(0.0),
@@ -329,6 +348,9 @@ impl PuppetMesh {
             let part = self.part[index];
             for triangle in self.cell_triangles(*cell) {
                 let carried = triangle.map(|corner| {
+                    if pairs[part].len() <= 1 {
+                        return deform(corner, &pairs[part]);
+                    }
                     let key = (part, corner[0] as u32 / s, corner[1] as u32 / s);
                     *moved
                         .entry(key)
@@ -367,7 +389,7 @@ pub fn puppet(
         draw_triangle(
             &mut out,
             [width, height],
-            source,
+            (source, [width, height]),
             &from,
             &to,
             settings.interpolation,
@@ -384,7 +406,7 @@ pub fn puppet(
 fn draw_triangle(
     out: &mut [u8],
     [width, height]: [u32; 2],
-    source: &[u8],
+    (source, [sw, sh]): (&[u8], [u32; 2]),
     from: &Triangle,
     to: &Triangle,
     interpolation: Interpolation,
@@ -417,13 +439,13 @@ fn draw_triangle(
             let sx = l0 * from[0][0] + l1 * from[1][0] + l2 * from[2][0];
             let sy = l0 * from[0][1] + l1 * from[1][1] + l2 * from[2][1];
             let pixel = match interpolation {
-                Interpolation::Smooth => sample(source, width, height, sx, sy),
+                Interpolation::Smooth => sample(source, sw, sh, sx, sy),
                 Interpolation::Nearest => {
                     let (nx, ny) = (sx.floor(), sy.floor());
-                    if nx < 0.0 || ny < 0.0 || nx >= width as f32 || ny >= height as f32 {
+                    if nx < 0.0 || ny < 0.0 || nx >= sw as f32 || ny >= sh as f32 {
                         [0; 4]
                     } else {
-                        let at = ((ny as u32 * width + nx as u32) * 4) as usize;
+                        let at = ((ny as u32 * sw + nx as u32) * 4) as usize;
                         [source[at], source[at + 1], source[at + 2], source[at + 3]]
                     }
                 }
@@ -463,10 +485,37 @@ pub fn lattice(
     to: &[[f32; 2]],
     interpolation: Interpolation,
 ) -> Vec<u8> {
-    let mut out = vec![0; source.len()];
-    if columns < 2 || rows < 2 || from.len() != columns * rows || to.len() != from.len() {
+    let faces = lattice_faces([columns, rows], from, to);
+    if faces.is_empty() {
         return source.to_vec();
     }
+    let mut out = vec![0; source.len()];
+    draw_bend(
+        (&mut out, [width, height]),
+        (source, [width, height]),
+        &faces,
+        interpolation,
+        false,
+    );
+    out
+}
+
+/// The two triangles in each cell of a lattice paired with their destinations.
+/// A malformed grid has no faces.
+#[must_use]
+pub fn lattice_faces(
+    [columns, rows]: [usize; 2],
+    from: &[[f32; 2]],
+    to: &[[f32; 2]],
+) -> Vec<(Triangle, Triangle)> {
+    if columns < 2
+        || rows < 2
+        || columns.checked_mul(rows) != Some(from.len())
+        || to.len() != from.len()
+    {
+        return Vec::new();
+    }
+    let mut faces = Vec::with_capacity((rows - 1) * (columns - 1) * 2);
     for row in 0..rows - 1 {
         for column in 0..columns - 1 {
             let corner = |points: &[[f32; 2]], dx: usize, dy: usize| {
@@ -480,19 +529,42 @@ pub fn lattice(
                         corner(points, r.0, r.1),
                     ]
                 };
-                draw_triangle(
-                    &mut out,
-                    [width, height],
-                    source,
-                    &pick(from),
-                    &pick(to),
-                    interpolation,
-                    false,
-                );
+                faces.push((pick(from), pick(to)));
             }
         }
     }
-    out
+    faces
+}
+
+/// Rasterize each triangle in source pixels onto the corresponding
+/// triangle in a possibly larger destination. No padding of the source
+/// is needed. Invalid buffer dimensions leave the destination intact.
+pub fn draw_bend(
+    (pixels, target): (&mut [u8], [u32; 2]),
+    (source, size): (&[u8], [u32; 2]),
+    faces: &[(Triangle, Triangle)],
+    interpolation: Interpolation,
+    over: bool,
+) {
+    let valid = |[w, h]: [u32; 2], len| {
+        w.checked_mul(h)
+            .and_then(|n| n.checked_mul(4))
+            .is_some_and(|n| n as usize == len && n > 0)
+    };
+    if !valid(size, source.len()) || !valid(target, pixels.len()) {
+        return;
+    }
+    for (from, to) in faces {
+        draw_triangle(
+            pixels,
+            target,
+            (source, size),
+            from,
+            to,
+            interpolation,
+            over,
+        );
+    }
 }
 
 /// Where `v` goes under the rigid moving least squares bend that carries
@@ -655,6 +727,41 @@ pub fn bounds(source: &[u8], width: u32, height: u32) -> Option<[u32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rolling_silhouette_matches_full_rectangles_including_partial_cells() {
+        let (w, h) = (47_u32, 35_u32);
+        let mut rgba = vec![0; (w * h * 4) as usize];
+        for (x, y) in [
+            (0, 0),
+            (15, 9),
+            (17, 13),
+            (32, 5),
+            (46, 31),
+            (41, 34),
+            (5, 34),
+        ] {
+            rgba[((y * w + x) * 4 + 3) as usize] = 1;
+        }
+        for step in [2, 3, 8, 17, 50] {
+            for reach in [0, 1, 4, 13, 50] {
+                let mesh = PuppetMesh::build(&rgba, w, h, step, reach as f32);
+                let mut expected = Vec::new();
+                for row in 0..h.div_ceil(step) {
+                    for col in 0..w.div_ceil(step) {
+                        let x =
+                            (col * step).saturating_sub(reach)..((col + 1) * step + reach).min(w);
+                        let mut y =
+                            (row * step).saturating_sub(reach)..((row + 1) * step + reach).min(h);
+                        if y.any(|j| x.clone().any(|i| rgba[((j * w + i) * 4 + 3) as usize] != 0)) {
+                            expected.push((col, row));
+                        }
+                    }
+                }
+                assert_eq!(mesh.cells, expected, "spacing {step} reach {reach}");
+            }
+        }
+    }
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3

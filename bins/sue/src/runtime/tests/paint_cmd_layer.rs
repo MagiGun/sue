@@ -77,12 +77,30 @@ fn arena(driver: &PaintDriver) -> Content {
 }
 
 const CASES: &[Case] = &[
+    case("layer.link.copy", &[], 0),
+    case("layer.link.paste", &["layer.link.copy"], 1),
+    case(
+        "layer.link.source",
+        &["layer.link.copy", "layer.link.paste"],
+        0,
+    ),
+    case(
+        "layer.link.detach",
+        &["layer.link.copy", "layer.link.paste"],
+        1,
+    ),
+    case(
+        "layer.link.relink",
+        &["layer.link.copy", "layer.link.paste", "layer.link.detach"],
+        1,
+    ),
     case("layer.new.raster_top", &[], 1),
     case("layer.new", &[], 1),
     case("layer.new.vector", &[], 1),
     case("layer.new.text", &[], 0),
     case("layer.new.balloon", &[], 1),
     case("layer.new.gradient", &[], 1),
+    confirmed("layer.new.pattern", 1),
     case("layer.new.fill", &[], 1),
     // Simple Tone Settings: Enter makes the layer of tone.
     confirmed("layer.new.tone", 1),

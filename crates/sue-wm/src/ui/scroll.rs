@@ -30,6 +30,7 @@ pub struct ScrollView {
     id: Id,
     axes: [bool; 2],
     max_size: [Option<f32>; 2],
+    min_scrolled_height: Option<f32>,
     auto_shrink: [bool; 2],
     stick_to_bottom: bool,
     fades: bool,
@@ -43,6 +44,7 @@ impl ScrollView {
             id: salted("sue-scroll-view", salt),
             axes,
             max_size: [None, None],
+            min_scrolled_height: None,
             auto_shrink: [false, false],
             stick_to_bottom: false,
             fades: true,
@@ -77,6 +79,14 @@ impl ScrollView {
     /// The most it is high, whatever room there is.
     pub const fn max_height(mut self, height: f32) -> Self {
         self.max_size[1] = Some(height);
+        self
+    }
+
+    /// The least room the view reserves vertically. Set to zero for
+    /// a panel that can be dragged shorter than egui's minimum: the
+    /// last row must still scroll into the room that actually shows.
+    pub const fn min_scrolled_height(mut self, height: f32) -> Self {
+        self.min_scrolled_height = Some(height);
         self
     }
 
@@ -248,6 +258,9 @@ impl ScrollView {
         }
         if let Some(height) = self.max_size[1] {
             area = area.max_height(height);
+        }
+        if let Some(height) = self.min_scrolled_height {
+            area = area.min_scrolled_height(height);
         }
         let mut slot = None;
         let output = show(area, ui, outside.clone(), &mut slot);

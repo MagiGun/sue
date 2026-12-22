@@ -68,6 +68,38 @@ pub(super) enum Source<'a> {
     },
 }
 
+/// Live color for the canvas and layer thumbnail.
+pub(super) fn fill(arena: &Arena, entity: &sue_core::Entity) -> Source<'static> {
+    let color =
+        crate::doc::swatches::fill_color(arena, entity).to_space(sue_core::ColorSpace::Srgb);
+    Source::Solid([color.rgb[0], color.rgb[1], color.rgb[2], color.alpha])
+}
+
+/// A placed image uses the direct raster path at native size when its
+/// top left lies on the pixel grid. No resampling or GPU rebake is needed.
+pub(super) fn material<'a>(arena: &'a Arena, entity: &sue_core::Entity) -> Option<Source<'a>> {
+    let image = crate::doc::material_image(arena, entity.id())?;
+    let place = crate::doc::Placement::of(entity);
+    let corner = [
+        place.at[0] - image.width() as f32 * 0.5,
+        place.at[1] - image.height() as f32 * 0.5,
+    ];
+    if !place.tile
+        && place.angle == 0.0
+        && place.scale.to_bits() == 1.0_f32.to_bits()
+        && corner
+            .iter()
+            .all(|x| x.fract() == 0.0 && x.abs() <= i32::MAX as f32)
+    {
+        Some(Source::Raster {
+            raster: image,
+            offset: corner.map(|value| value as i64),
+        })
+    } else {
+        Some(Source::Material { image, place })
+    }
+}
+
 pub(super) struct Layer<'a> {
     /// The layer's entity (none for a thumbnail's stand-in).
     pub(super) id: Option<EntityId>,
@@ -85,6 +117,8 @@ pub(super) struct Layer<'a> {
     pub(super) outer: Vec<(&'a RasterTile2D, [i64; 2])>,
     /// Seen through a camera: where each picture pixel looks on the layer.
     pub(super) warp: Option<[f32; 6]>,
+    /// An additional inverse bend in raster coordinates.
+    pub(super) bend: Option<super::PinWarp>,
     /// Its Layer Property effects.
     pub(super) effects: crate::effects::Effects,
     /// Its border's cover over the rectangle being drawn.
@@ -113,6 +147,7 @@ impl<'a> Layer<'a> {
             mask_offset: style.offset,
             outer: Vec::new(),
             warp: None,
+            bend: None,
             effects: crate::effects::Effects::default(),
             edge: None,
             rim: None,
@@ -301,10 +336,8 @@ impl Layer<'_> {
         }
         // Bilinear, premultiplied, at the point the camera sees.
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        let (wx, wy) = (
-            m[0] * px + m[1] * py + m[4] - 0.5,
-            m[2] * px + m[3] * py + m[5] - 0.5,
-        );
+        let [wx, wy] = super::bend::map(m, self.bend.as_ref(), self.style.offset, [px, py]);
+        let (wx, wy) = (wx - 0.5, wy - 0.5);
         let (x0, y0) = (wx.floor(), wy.floor());
         let (tx, ty) = (wx - x0, wy - y0);
         let mut sum = [0.0_f32; 4];
@@ -338,10 +371,8 @@ impl Layer<'_> {
             return Some((x, y));
         };
         let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        let (wx, wy) = (
-            m[0] * px + m[1] * py + m[4] + NEAREST_NUDGE,
-            m[2] * px + m[3] * py + m[5] + NEAREST_NUDGE,
-        );
+        let [wx, wy] = super::bend::map(m, self.bend.as_ref(), self.style.offset, [px, py]);
+        let (wx, wy) = (wx + NEAREST_NUDGE, wy + NEAREST_NUDGE);
         (wx >= 0.0 && wy >= 0.0).then_some((wx as u32, wy as u32))
     }
 
@@ -522,23 +553,13 @@ fn gather_layer<'a>(
             let color = picture::paper_color(entity).to_space(sue_core::ColorSpace::Srgb);
             Source::Paper(color.rgb)
         }
-        LayerKind::Other if entity.class() == crate::doc::FILL_LAYER => {
-            let color = match entity.property(crate::doc::FILL_COLOR) {
-                Some(sue_core::Value::Color(color)) => {
-                    let srgb = color.to_space(sue_core::ColorSpace::Srgb);
-                    [srgb.rgb[0], srgb.rgb[1], srgb.rgb[2], srgb.alpha]
-                }
-                _ => [1.0; 4],
-            };
-            Source::Solid(color)
-        }
+        LayerKind::Other if entity.class() == crate::doc::FILL_LAYER => fill(arena, entity),
         LayerKind::Other if entity.class() == crate::doc::GRADIENT_LAYER => {
             Source::Gradient(Box::new(crate::doc::Gradient::of(entity)))
         }
-        LayerKind::Other if entity.class() == crate::doc::MATERIAL_LAYER => Source::Material {
-            image: crate::doc::material_image(arena, entity.id())?,
-            place: crate::doc::Placement::of(entity),
-        },
+        LayerKind::Other if entity.class() == crate::doc::MATERIAL_LAYER => {
+            material(arena, entity)?
+        }
         LayerKind::Other if entity.class() == crate::doc::CORRECTION => {
             let filter = entity
                 .property(crate::doc::CORRECTION_FILTER)
@@ -554,8 +575,12 @@ fn gather_layer<'a>(
     };
     // Seen through the camera and keyed folders around it and its own
     // keyframes.
-    let warp = placed.or_else(|| how.view?.warp(arena, entity.id()));
-    let effects = if matches!(source, Source::Raster { .. }) {
+    let bend = how.view.and_then(|view| view.bend(entity.id())).cloned();
+    // A bend alone also needs bilinear sampling and invalidates occupancy.
+    let warp = placed
+        .or_else(|| how.view?.warp(arena, entity.id()))
+        .or_else(|| bend.as_ref().map(|_| [1., 0., 0., 1., 0., 0.]));
+    let effects = if LayerKind::of(entity) == LayerKind::Raster {
         let mut effects = crate::effects::Effects::of(entity, how.dpi);
         if effects.color.is_none() {
             let around = inherited_color(arena, entity.id(), how.dpi);
@@ -580,6 +605,7 @@ fn gather_layer<'a>(
         mask_offset,
         outer,
         warp,
+        bend,
         effects,
         ..Layer::new(source, style)
     })

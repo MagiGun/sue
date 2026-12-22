@@ -12,7 +12,7 @@
 # `wix extension add -g WixToolset.BootstrapperApplications.wixext/5.0.2`;
 # without it only the zip is made. The version is SUE_VERSION when set (the
 # Release workflow sets it from the version typed or the tag pushed), else
-# Cargo.toml's.
+# Cargo.toml's. Binaries and staging use CARGO_TARGET_DIR when set.
 #
 # Signing: Windows calls unsigned programs "Unknown publisher" and warns
 # before running them. With SUE_SIGN set to the signtool arguments that
@@ -31,18 +31,31 @@ param(
     [string]$Arch = "x64"
 )
 $ErrorActionPreference = "Stop"
-$root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
-Set-Location $root
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
+Set-Location -LiteralPath $root
 $version = if ($env:SUE_VERSION) { $env:SUE_VERSION.TrimStart("v") } else {
     (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
 }
 $env:SUE_VERSION = $version
+$numbers = & (Join-Path $PSScriptRoot "..\package-version.ps1") $version
 $target = @{ x64 = "x86_64-pc-windows-msvc"; x86 = "i686-pc-windows-msvc"; arm64 = "aarch64-pc-windows-msvc" }[$Arch]
 $out = Join-Path $root "dist"
-$work = Join-Path $root "target\windows-package\$Arch\Sue"
-$art = Join-Path $root "target\windows-package\$Arch\installer"
-Remove-Item -Recurse -Force (Split-Path $work) -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $out, $work, $art | Out-Null
+$paths = & (Join-Path $PSScriptRoot "package-paths.ps1") -Root $root -Target $target -CargoTargetDir $env:CARGO_TARGET_DIR
+$work = Join-Path $paths.Stage "Sue"
+$art = Join-Path $paths.Stage "installer"
+
+# A fresh, private staging folder avoids deleting a previous build. Leave a
+# failed build for inspection. Never follow links or descend into subfolders.
+function Clear-SuePackageStage {
+    foreach ($folder in $paths.Stage, $work, $art) {
+        if ((Get-Item -LiteralPath $folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    }
+    foreach ($folder in $work, $art) {
+        Get-ChildItem -LiteralPath $folder -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+        [IO.Directory]::Delete($folder)
+    }
+    [IO.Directory]::Delete($paths.Stage)
+}
 
 $signing = [bool]$env:SUE_SIGN
 if ($signing) {
@@ -69,8 +82,11 @@ function Sign-Files([string[]]$Paths) {
 # Both carry Sue's icon (bins/sue/build.rs).
 cargo build --release -p sue --bins --target $target
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Copy-Item "target\$target\release\sue.exe" (Join-Path $work "Sue.exe")
-Copy-Item "target\$target\release\sue-cli.exe" (Join-Path $work "sue-cli.exe")
+[IO.Directory]::CreateDirectory($out) | Out-Null
+New-Item -ItemType Directory -Path $paths.Stage | Out-Null
+New-Item -ItemType Directory -Path $work, $art | Out-Null
+Copy-Item -LiteralPath (Join-Path $paths.Binaries "sue.exe") -Destination (Join-Path $work "Sue.exe")
+Copy-Item -LiteralPath (Join-Path $paths.Binaries "sue-cli.exe") -Destination (Join-Path $work "sue-cli.exe")
 Sign-Files (Join-Path $work "Sue.exe"), (Join-Path $work "sue-cli.exe")
 Copy-Item README.md $work
 Copy-Item LICENSE (Join-Path $work "LICENSE.txt")
@@ -78,13 +94,13 @@ Copy-Item NOTICE (Join-Path $work "NOTICE.txt")
 Copy-Item assets\icons\sue_icon.ico $work
 
 $zip = Join-Path $out "Sue-$version-windows-$Arch-portable.zip"
-Remove-Item $zip -ErrorAction SilentlyContinue
-Compress-Archive -Path (Join-Path $work "*") -DestinationPath $zip
+Compress-Archive -LiteralPath ([IO.Directory]::GetFiles($work)) -DestinationPath $zip -Force
 
 $wix = Get-Command wix -ErrorAction SilentlyContinue
 if (-not $wix) {
     Write-Warning "WiX is not installed: no .msi or setup .exe this time"
-    Get-ChildItem $out -Filter "Sue-$version-windows-$Arch*"
+    Clear-SuePackageStage
+    Get-ChildItem -LiteralPath $out -Filter "Sue-$version-windows-$Arch*"
     exit 0
 }
 
@@ -97,7 +113,7 @@ $text = ((Get-Content NOTICE -Raw) + "`n`n" + (Get-Content LICENSE -Raw)) -repla
 $paragraphs = @($text.Trim() -split "\r?\n\s*\r?\n" | ForEach-Object { ($_.Trim() -split "\s*\r?\n\s*") -join " " })
 $paragraphs[0] = "{\b " + $paragraphs[0] + "}"
 $rtf = "{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Segoe UI;}}\pard\sa180\f0\fs18 " + ($paragraphs -join "\par`r`n") + "\par}"
-Set-Content -Path (Join-Path $art "LICENSE.rtf") -Value $rtf -Encoding ascii
+Set-Content -LiteralPath (Join-Path $art "LICENSE.rtf") -Value $rtf -Encoding ascii
 Copy-Item assets\icons\sue_icon.ico $art
 
 Add-Type -AssemblyName System.Drawing
@@ -146,8 +162,7 @@ New-Picture 64 64 {
 } (Join-Path $art "logo.png") ([System.Drawing.Imaging.ImageFormat]::Png)
 $icon.Dispose()
 
-# The .msi. Its versions are three numbers: 0.0.1-beta installs as 0.0.1.
-$numbers = ($version -split "[^0-9.]")[0]
+# The .msi and the setup program must agree on the upgrade order.
 $msi = Join-Path $out "Sue-$version-windows-$Arch.msi"
 & $wix.Source build packaging\windows\sue.wxs -arch $Arch -ext WixToolset.UI.wixext `
     -d "Version=$numbers" -d "Source=$work" -d "Art=$art" -o $msi
@@ -164,7 +179,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if ($signing) {
     $engine = Join-Path $art "engine.exe"
     $unsigned = Join-Path $art "setup.exe"
-    Move-Item -Force $setup $unsigned
+    Move-Item -LiteralPath $setup -Destination $unsigned
     & $wix.Source burn detach $unsigned -engine $engine
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Sign-Files $engine
@@ -172,5 +187,8 @@ if ($signing) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Sign-Files $setup
 }
-Remove-Item (Join-Path $out "*.wixpdb") -ErrorAction SilentlyContinue
-Get-ChildItem $out -Filter "Sue-$version-windows-$Arch*"
+foreach ($installer in $msi, $setup) {
+    Remove-Item -LiteralPath ([IO.Path]::ChangeExtension($installer, "wixpdb")) -ErrorAction SilentlyContinue
+}
+Clear-SuePackageStage
+Get-ChildItem -LiteralPath $out -Filter "Sue-$version-windows-$Arch*"

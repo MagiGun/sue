@@ -5,6 +5,8 @@
 //! drag or Shift and a click; what is picked moves by a drag; a right
 //! click opens the commands for that frame.
 
+use std::collections::{HashMap, HashSet};
+
 use egui::{
     Align2, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
 };
@@ -85,19 +87,20 @@ fn rows(
     sequence: &Sequence,
     row: f32,
     thumbs: Thumbs,
-    place: impl Fn(&Track) -> Place,
+    place: impl FnMut(&Track) -> Place,
 ) -> Vec<Row> {
     let mut out = Vec::new();
     let mut top = 0.0;
+    let places: Vec<_> = sequence.tracks.iter().map(place).collect();
     let mut pictured: Vec<usize> = (0..sequence.tracks.len())
         .filter(|index| kind_of(&sequence.tracks[*index]) != Kind::Audio)
-        .filter(|index| !place(&sequence.tracks[*index]).folded)
+        .filter(|index| !places[*index].folded)
         .collect();
     pictured.sort_by_key(|index| {
         let track = &sequence.tracks[*index];
         (
             kind_of(track) != Kind::Camera,
-            place(track)
+            places[*index]
                 .stack
                 .map_or(usize::MAX, |place| usize::MAX - 1 - place),
         )
@@ -105,7 +108,7 @@ fn rows(
     let order = pictured.into_iter().chain(anim::audio_tracks(sequence));
     for track in order {
         let kind = kind_of(&sequence.tracks[track]);
-        let at = place(&sequence.tracks[track]);
+        let at = places[track];
         // Named track labels and in-between marks get a strip of their
         // own over the cels (as in Clip Studio Paint), so they never run
         // over a cel's name or picture.
@@ -263,7 +266,22 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let Ok(entity) = cx.world.arena.get_by_id(id) else {
+        self.track_thumb(painter, rect, id, &cx.world.arena, cx.textures, theme);
+    }
+
+    fn track_thumb(
+        &mut self,
+        painter: &egui::Painter,
+        rect: Rect,
+        id: EntityId,
+        arena: &sue_core::Arena,
+        textures: &mut dyn sue_platform::TextureUpload,
+        theme: &Theme,
+    ) {
+        if !rect.intersects(painter.clip_rect()) || !rect.is_positive() {
+            return;
+        }
+        let Ok(entity) = arena.get_by_id(id) else {
             return;
         };
         let revision = entity.revision();
@@ -276,7 +294,7 @@ impl SuePaint {
             .get(&id)
             .is_none_or(|(had, _, _)| *had != revision)
             && let Some((pixels, size)) =
-                composite::thumbnail(&cx.world.arena, id, pixels_wanted.map(|side| side.max(96)))
+                composite::thumbnail(arena, id, pixels_wanted.map(|side| side.max(96)))
         {
             self.thumbs.insert(id, (revision, pixels, size));
         }
@@ -292,7 +310,7 @@ impl SuePaint {
         let image = Rect::from_min_size(rect.min, fit);
         let cell = theme.space(Space::P2);
         sue_wm::checker_fill(painter, image, 0.0, cell);
-        if let Some(texture) = cx.textures.texture(
+        if let Some(texture) = textures.texture(
             crate::studio::texture_key(id, 0x7448_554d_4253),
             *revision,
             *size,
@@ -317,45 +335,44 @@ impl SuePaint {
         );
     }
 
-    /// The waveform of the sound `source` across `rect`, from its peaks
-    /// (kept until the sound changes).
+    /// Draw only visible columns, always measured against the complete
+    /// clip. Vertical scrolling must not change the apparent amplitude.
     fn waveform(
         &mut self,
         painter: &egui::Painter,
         rect: Rect,
-        source: EntityId,
+        (track, clip): (usize, &sue_model::Clip),
         cx: &AppletContext<'_>,
         ink: egui::Color32,
     ) {
-        let Ok(entity) = cx.world.arena.get_by_id(source) else {
+        use super::audio::{clip_sound, peak_blocks, visible_peaks, waveform_key};
+        let visible = rect.intersect(painter.clip_rect());
+        if !visible.is_positive() {
+            return;
+        }
+        let Some((pcm, revision)) = clip_sound(&cx.world.arena, clip.source) else {
             return;
         };
-        let revision = entity.revision();
-        if self
+        let sound = anim::audio::Window::new(clip, pcm);
+        let key = waveform_key(clip, revision);
+        let cache = self
             .anim_ui
             .peaks
-            .get(&source)
-            .is_none_or(|(had, _)| *had != revision)
-            && let Some(pcm) = entity
-                .component(sue_core::ComponentKind::PCMFloat1D)
-                .and_then(|component| component.as_pcm())
-        {
-            // Enough columns for a wide clip; drawn thinned to the room.
-            let peaks = super::audio::peaks(pcm, 2048);
-            self.anim_ui.peaks.insert(source, (revision, peaks));
+            .entry(track)
+            .or_insert_with(|| (key, peak_blocks(sound)));
+        if cache.0 != key {
+            *cache = (key, peak_blocks(sound));
         }
-        let Some((_, peaks)) = self.anim_ui.peaks.get(&source) else {
-            return;
-        };
-        let columns = rect.width().max(1.0) as usize;
+        let columns = visible.left() - rect.left()..visible.right() - rect.left();
         let middle = rect.center().y;
         let half = rect.height() / 2.0;
         let width = painter.pixels_per_point().recip().max(1.0);
         let pen = Stroke::new(width, ink);
-        for column in 0..columns {
-            let peak = peaks[column * peaks.len() / columns.max(1)].min(1.0);
+        let volume = anim::volume_of(clip);
+        let painter = painter.with_clip_rect(rect);
+        for (column, peak) in visible_peaks(sound, &cache.1, rect.width(), columns) {
             let x = rect.left() + column as f32 + 0.5;
-            let reach = (peak * half).max(half / 16.0);
+            let reach = ((peak * volume).min(1.0) * half).max(width / 2.0);
             painter.line_segment([pos2(x, middle - reach), pos2(x, middle + reach)], pen);
         }
     }
@@ -454,6 +471,8 @@ impl SuePaint {
             item("anim.edit.cut"),
             item("anim.edit.copy"),
             item("anim.edit.paste"),
+            item("anim.edit.repeat"),
+            item("anim.motion"),
             MenuItem::Separator,
             item("anim.clip.split"),
             item("anim.clip.merge"),
@@ -542,46 +561,36 @@ impl SuePaint {
         let settings = anim::setup::Settings::of(arena, picture);
         let (play_start, play_end) = settings.range(length);
         let thumbs = self.anim_ui.thumbs;
-        let stack = sue_model::picture::layers(arena, picture);
-        // The folders that have rows: a layer inside one is indented under
-        // it, and has no row while it is folded (as in the Layer palette).
-        let with_rows: Vec<EntityId> = sequence.tracks.iter().filter_map(keyed).collect();
-        let place_of = |layer: EntityId| {
-            let around: Vec<EntityId> = crate::doc::folders_around(arena, layer)
-                .into_iter()
-                .filter(|folder| with_rows.contains(folder))
-                .collect();
-            (
-                around.len(),
-                around
-                    .iter()
-                    .any(|folder| !crate::doc::is_open(arena, *folder)),
-            )
-        };
+        let stack: HashMap<_, _> = sue_model::picture::layers(arena, picture)
+            .into_iter()
+            .enumerate()
+            .map(|(index, layer)| (layer, index))
+            .collect();
+        // Compute nesting and the set of foldable rows once. A deep
+        // stack must not walk every ancestor again for each comparison.
+        let with_rows: HashSet<_> = sequence.tracks.iter().filter_map(keyed).collect();
+        let mut parents = HashSet::new();
         let layout = rows(&sequence, row_size, thumbs, |track| {
             let Some(layer) = keyed(track) else {
                 return Place::default();
             };
-            let (depth, folded) = place_of(layer);
+            let mut depth = 0;
+            let mut folded = false;
+            for folder in crate::doc::folders_around(arena, layer) {
+                if with_rows.contains(&folder) {
+                    depth += 1;
+                    folded |= !crate::doc::is_open(arena, folder);
+                    parents.insert(folder);
+                }
+            }
             Place {
-                stack: stack.iter().position(|id| *id == layer),
+                stack: stack.get(&layer).copied(),
                 depth,
                 folded,
                 keys: track.kind == anim::CELS
                     && arena.get_by_id(layer).is_ok_and(anim::motion::keyframes_on),
             }
         });
-        // The folders whose rows have rows inside them: they fold.
-        let parents: Vec<EntityId> = with_rows
-            .iter()
-            .copied()
-            .filter(|folder| {
-                crate::doc::is_folder(arena, *folder)
-                    && with_rows
-                        .iter()
-                        .any(|layer| crate::doc::folders_around(arena, *layer).contains(folder))
-            })
-            .collect();
         let ruler = row_size * 1.5;
         let ruler_half = ruler / 2.0;
         // The shape of the cels' pictures: the canvas's, kept in reason.
@@ -842,6 +851,8 @@ impl SuePaint {
             ),
         ];
         let mut on_marker = false;
+        let mut drag_marker = None;
+        let mut end_marker = false;
         for (start, rect) in markers {
             let response = ui
                 .interact(
@@ -870,11 +881,11 @@ impl SuePaint {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
                 let to = at_pointer(pos);
                 let to = if start { to } else { to.saturating_sub(1) };
-                self.drag_play_marker(cx, start, to);
+                drag_marker = Some((start, to));
             }
             if response.drag_stopped() {
                 self.anim_ui.marker = None;
-                self.end_play_marker(cx);
+                end_marker = true;
             }
         }
         // Timeline labels: a tag and the name over their frame.
@@ -917,6 +928,19 @@ impl SuePaint {
         let rows_area = Rect::from_min_max(pos2(names.left(), rows_top), names.max);
         let names_painter = ui.painter().with_clip_rect(rows_area);
         let cells_painter = painter.with_clip_rect(below);
+        if self.anim_ui.selection_picture != Some(picture)
+            || self.anim_ui.selection.as_ref().is_some_and(|selection| {
+                selection.end > length
+                    || selection
+                        .tracks
+                        .iter()
+                        .any(|&row| row >= sequence.tracks.len())
+            })
+        {
+            self.anim_ui.selection_picture = Some(picture);
+            self.anim_ui.selection = None;
+            self.anim_ui.press = None;
+        }
         let selection = self.anim_ui.selection.clone();
         let press = self.anim_ui.press;
         let hover_frame = hover.filter(|pos| below.contains(*pos)).map(at_pointer);
@@ -928,6 +952,12 @@ impl SuePaint {
         let hovered_row = hover.and_then(|pos| row_at(pos.y));
         let mut menu_picked: Option<String> = None;
         self.anim_ui.cel_rows.clear();
+        self.anim_ui.peaks.retain(|index, _| {
+            sequence
+                .tracks
+                .get(*index)
+                .is_some_and(|track| track.kind == anim::AUDIO)
+        });
         self.anim_ui.frames_at = Some((frames_area.left(), origin, step, length));
         let mut audio_drop: Option<(usize, i64)> = None;
         for (index, row) in layout.iter().copied().enumerate() {
@@ -1123,7 +1153,7 @@ impl SuePaint {
                     vec2(height * aspect, height),
                 )
                 .intersect(rows_area);
-                self.cel_thumb(&names_painter, rect, cel, cx, theme);
+                self.track_thumb(&names_painter, rect, cel, arena, cx.textures, theme);
             }
             let name_click = ui.interact(
                 Rect::from_min_max(pos2(kind_rect.left(), name_rect.top()), name_rect.max)
@@ -1143,33 +1173,19 @@ impl SuePaint {
             let clip_tint = tint.filter(|_| !self.anim_ui.palette_clips_hidden);
             match row.kind {
                 Kind::Cels => {
-                    let keys = anim::keys(track, sequence.rate);
-                    for (key, (at, cel)) in keys.iter().enumerate() {
-                        if *at >= last_seen || *at >= length {
-                            continue;
-                        }
-                        let end = keys
-                            .get(key + 1)
-                            .map_or(length, |(next, _)| *next)
-                            .min(last_seen);
-                        let x = column(*at);
-                        // A blank key that names a cel to come reads its
-                        // name, muted, until the cel is made.
-                        let wanted = if cel.is_none() {
-                            anim::editing::wanted_cels(track, sequence.rate)
-                                .into_iter()
-                                .find(|(frame, _)| frame == at)
-                                .map(|(_, name)| name)
-                        } else {
-                            None
-                        };
+                    let until = last_seen.min(length);
+                    let mut keys =
+                        anim::visible_keys(track, sequence.rate, first..until).peekable();
+                    while let Some((at, cel, wanted)) = keys.next() {
+                        let end = keys.peek().map_or(until, |(next, _, _)| *next);
+                        let x = column(at);
                         let ink = if wanted.is_some() {
                             theme.text_muted()
                         } else {
                             theme.text
                         };
                         let name = cel.map_or_else(
-                            || wanted.unwrap_or_else(|| "x".to_owned()),
+                            || wanted.unwrap_or("x").to_owned(),
                             |cel| {
                                 cx.world.arena.get_by_id(cel).map_or_else(
                                     |_| "?".to_owned(),
@@ -1201,7 +1217,14 @@ impl SuePaint {
                                     pos2(x + pad / 4.0, top + row_size + row.band),
                                     vec2(width, thumb_height - pad),
                                 );
-                                self.cel_thumb(&cells_painter, rect, *cel, cx, theme);
+                                self.track_thumb(
+                                    &cells_painter,
+                                    rect,
+                                    cel,
+                                    arena,
+                                    cx.textures,
+                                    theme,
+                                );
                             }
                         }
                     }
@@ -1209,6 +1232,9 @@ impl SuePaint {
                     // in-between to draw an open circle, one drawn a
                     // filled circle, a reverse sheet a bar.
                     for (at, label) in anim::editing::track_labels(track) {
+                        if !(first..last_seen).contains(&at) {
+                            continue;
+                        }
                         let center = pos2(column(at) + step / 2.0, top + row.notes / 2.0);
                         let radius = (step / 4.0).min(pad / 2.0 + 1.0);
                         if below.contains(center) {
@@ -1263,7 +1289,13 @@ impl SuePaint {
                     // Its clips: the frames it shows on.
                     for clip in track.clips() {
                         let from = clip.start.frame(sequence.rate).max(0) as u32;
+                        if from >= last_seen {
+                            break;
+                        }
                         let to = clip.end().frame(sequence.rate).max(0) as u32;
+                        if to <= first {
+                            continue;
+                        }
                         let bar = Rect::from_min_max(
                             pos2(column(from) + 1.0, top + pad / 2.0),
                             pos2(column(to) - 1.0, top + row.height - pad / 2.0),
@@ -1348,7 +1380,7 @@ impl SuePaint {
                     continue;
                 };
                 let begin = clip.start.frame(sequence.rate);
-                let span = ((clip.duration.seconds() * anim::fps(&sequence)).ceil() as i64).max(1);
+                let span = (clip.duration.seconds() * anim::fps(&sequence)) as f32;
                 let moved = match self.audio_drag {
                     Some((dragging, from, _)) if dragging == row.track => {
                         ui.ctx().pointer_latest_pos().map_or(0, |pos| {
@@ -1358,12 +1390,19 @@ impl SuePaint {
                     _ => 0,
                 };
                 let shown_at = (begin + moved).max(0);
-                let x0 = frames_area.left() + (shown_at as f32 - origin) * step;
+                // A rate change can leave a sound between frame lines.
+                // Only a move on the ruler snaps it to a new whole frame.
+                let start = if moved == 0 {
+                    (clip.start.seconds().max(0.0) * anim::fps(&sequence)) as f32
+                } else {
+                    shown_at as f32
+                };
+                let x0 = frames_area.left() + (start - origin) * step;
                 let bar = Rect::from_min_max(
                     pos2(x0, top + pad / 2.0),
-                    pos2(x0 + span as f32 * step, top + row.height - pad / 2.0),
+                    pos2(x0 + (span * step).max(1.0), top + row.height - pad / 2.0),
                 );
-                let ink = if track.muted {
+                let ink = if track.muted || !clip.enabled {
                     theme.text_disabled(theme.panel)
                 } else {
                     theme.text
@@ -1376,9 +1415,10 @@ impl SuePaint {
                 let wave =
                     Rect::from_min_max(pos2(bar.left(), bar.top() + row_size / 2.0), bar.max)
                         .shrink2(egui::Vec2::Y * half_pad);
-                self.waveform(&cells_painter, wave.intersect(below), clip.source, cx, ink);
-                cells_painter.text(
-                    bar.left_top() + vec2(pad, quarter_row),
+                self.waveform(&cells_painter, wave, (row.track, clip), cx, ink);
+                let shown_bar = bar.intersect(below);
+                cells_painter.with_clip_rect(bar).text(
+                    pos2(shown_bar.left() + pad, bar.top() + quarter_row),
                     Align2::LEFT_CENTER,
                     format!(
                         "{}  {}",
@@ -1602,7 +1642,7 @@ impl SuePaint {
                     .as_ref()
                     .is_some_and(|selection| selection.contains(row.track, at));
                 if !inside {
-                    self.anim_ui.selection = None;
+                    self.anim_ui.selection = Some(Selection::dragged(vec![row.track], at, at));
                 }
                 if let Some(doc) = self.doc_mut() {
                     doc.track = row.track;
@@ -1781,6 +1821,12 @@ impl SuePaint {
         );
         if let Some((track, to)) = audio_drop {
             actions.push(Action::AudioTo(track, to));
+        }
+        if let Some((start, to)) = drag_marker {
+            self.drag_play_marker(cx, start, to);
+        }
+        if end_marker {
+            self.end_play_marker(cx);
         }
         for action in actions {
             self.timeline_action(cx, action);

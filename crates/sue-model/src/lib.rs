@@ -202,6 +202,12 @@ pub fn register_properties(schema: &mut PropertySchema) {
         PropertyDef::new(picture::DPI, "Resolution (dpi)", 72.0)
             .range(1.0, 10_000.0)
             .group("Image"),
+        PropertyDef::new(
+            picture::SOURCE_ICC,
+            "Original photo ICC profile",
+            sue_core::Value::Bytes(Vec::new()),
+        )
+        .group("Image"),
         PropertyDef::new(picture::VISIBLE, "Visible", true)
             .typed(ValueType::Bool)
             .group("Layer"),
@@ -316,6 +322,11 @@ mod tests {
         assert!(schema.validate("style.blend", &"color-burn".into()).is_ok());
         assert!(schema.validate("layer.visible", &false.into()).is_ok());
         assert!(schema.validate("image.dpi", &0.0.into()).is_err());
+        assert!(
+            schema
+                .validate(picture::SOURCE_ICC, &Value::Bytes(vec![1]))
+                .is_ok()
+        );
         assert_eq!(schema.with_prefix("audio.").count(), 2);
     }
 }

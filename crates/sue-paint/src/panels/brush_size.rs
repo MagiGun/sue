@@ -2,10 +2,10 @@
 
 use egui::{Align2, Id, Rect, Sense, Stroke, Ui, pos2};
 use sue_wm::Theme;
-use sue_wm::ui::{Radius, Space};
+use sue_wm::ui::{Radius, ScrollView, Space};
 
 use crate::dock::Palette;
-use crate::panels::{header, tall_slider};
+use crate::panels::{child, header, tall_slider};
 use crate::studio::SuePaint;
 use crate::tools::Tool;
 
@@ -45,34 +45,57 @@ impl SuePaint {
     pub(super) fn brush_size_grid(&mut self, ui: &mut Ui, body: Rect, theme: &Theme) {
         // Without a brush size the dock gives the room away
         // (`dock::give_room_away`) and nothing is drawn.
-        if !self.has_brush_size() {
+        if !self.has_brush_size() || !body.is_positive() {
             return;
         }
+        // Keep the dots and their numbers together. Let a short grid
+        // use square cells when it would otherwise lose a whole row.
+        let minimum = if self.on_touch_sheet(ui) {
+            sue_wm::ui::Density::Touch.control_height()
+        } else {
+            CELL.x
+        };
+        let rows = (body.height() / minimum).floor().max(1.0);
+        let height = (body.height() / rows).clamp(minimum, CELL.y.max(minimum));
+        let cell = egui::vec2(minimum, height);
+        let view = Rect::from_min_size(
+            body.min,
+            egui::vec2(body.width(), (height * rows).min(body.height())),
+        );
+        let mut inner = child(ui, view, "size-grid");
+        ScrollView::vertical("sue-paint-brush-sizes")
+            .min_scrolled_height(0.0)
+            .fades(false)
+            .always_bars(true)
+            .on(theme.panel)
+            .show(&mut inner, theme, |ui| self.size_cells(ui, cell, theme));
+    }
+
+    fn size_cells(&mut self, ui: &mut Ui, cell: egui::Vec2, theme: &Theme) {
         let locked = self.toolbox.current().locked;
-        // Cells of [`CELL`], as many across as fit, the grid centered.
-        let columns = ((body.width() / CELL.x).floor() as usize).max(1);
-        let left = body.left() + ((body.width() - columns as f32 * CELL.x) / 2.0).max(0.0);
+        let columns = ((ui.available_width() / cell.x).floor() as usize).max(1);
+        let high = SIZES.len().div_ceil(columns) as f32 * cell.y;
+        let (body, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), high), Sense::hover());
+        let left = body.left() + ((body.width() - columns as f32 * cell.x) / 2.0).max(0.0);
         let now = self.toolbox.current().tip.size;
         let mut take = None;
-        let painter = ui.painter().with_clip_rect(body);
+        let painter = ui.painter();
         for (index, size) in SIZES.iter().enumerate() {
             let (row, column) = (index / columns, index % columns);
             let rect = sue_wm::ui::snap_rect(Rect::from_min_size(
                 pos2(
-                    left + column as f32 * CELL.x,
-                    body.top() + row as f32 * CELL.y,
+                    left + column as f32 * cell.x,
+                    body.top() + row as f32 * cell.y,
                 ),
-                CELL,
+                cell,
             ));
-            // Whole rows only: a row the palette would cut through is
-            // left out rather than shown as half dots (the first row
-            // always shows).
-            if row > 0 && rect.bottom() > body.bottom() + 0.5 {
-                break;
+            if !ui.is_rect_visible(rect) {
+                continue;
             }
             let response = ui.interact(
                 rect,
-                Id::unique(("sue-paint-size-cell", index)),
+                super::panel_id(ui, Id::unique(("sue-paint-size-cell", index))),
                 if locked {
                     Sense::hover()
                 } else {
@@ -107,9 +130,13 @@ impl SuePaint {
                 pos2(rect.center().x, rect.bottom() - theme.space(Space::P2)),
                 Align2::CENTER_BOTTOM,
                 size_text(*size),
-                egui::FontId::proportional(sue_wm::ui::BRUSH_SIZE_NUMBER),
+                egui::FontId::proportional(sue_wm::ui::MIN_TEXT_SIZE),
                 // The chosen size reads on its fill in every preset.
-                fill.map_or_else(|| theme.text_muted(), |fill| theme.text_muted_on(fill)),
+                if chosen {
+                    theme.text
+                } else {
+                    fill.map_or_else(|| theme.text_muted(), |fill| theme.text_muted_on(fill))
+                },
             );
             sue_wm::ui::focus_ring(ui, &response, radius, theme);
             if response.clicked() {

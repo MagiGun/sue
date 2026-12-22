@@ -197,14 +197,10 @@ impl Placement {
     }
 }
 
-/// The raster an image material layer shows.
+/// The live source of linked artwork, or the material's own image.
 #[must_use]
 pub fn material_image(arena: &Arena, layer: EntityId) -> Option<&RasterTile2D> {
-    let image = arena
-        .relations()
-        .targets(layer, MATERIAL_IMAGE)
-        .into_iter()
-        .next()?;
+    let image = super::linked::image_id(arena, layer)?;
     super::raster(arena, image)
 }
 

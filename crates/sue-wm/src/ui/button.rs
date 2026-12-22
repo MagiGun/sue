@@ -667,7 +667,17 @@ impl<'a> Button<'a> {
         let radius = theme.radius(Radius::Md);
         paint_body(painter, rect, radius, &skin, visual);
         let lead_width = self.lead_width(theme, density);
-        let room = rect.width() - side_padding(theme, density) * 2.0 - lead_width;
+        // A key in a touch keyboard may have exactly one finger's
+        // width. Keep the hit area while giving the text its full room.
+        let padding = if density == Density::Touch
+            && self.lead().is_none()
+            && rect.width() < least_width(density)
+        {
+            theme.space(Space::P2)
+        } else {
+            side_padding(theme, density)
+        };
+        let room = rect.width() - padding * 2.0 - lead_width;
         let text = line(
             painter,
             self.label,
@@ -692,11 +702,13 @@ impl<'a> Button<'a> {
     }
 }
 
-/// A square button that shows only an icon. Made by [`icon_button`].
+/// An icon button with an optional short caption. Made by [`icon_button`].
 #[derive(Clone, Debug)]
 #[must_use = "a button is drawn by `show`"]
 pub struct IconButton<'a> {
     salt: IdSalt,
+    min_icon: f32,
+    caption: Option<&'a str>,
     icon: Icon,
     name: &'a str,
     kind: ButtonKind,
@@ -712,6 +724,8 @@ pub struct IconButton<'a> {
 pub fn icon_button(salt: impl AsIdSalt, icon: Icon, name: &str) -> IconButton<'_> {
     IconButton {
         salt: IdSalt::new(salt),
+        min_icon: 0.0,
+        caption: None,
         icon,
         name,
         kind: ButtonKind::Ghost,
@@ -723,6 +737,20 @@ pub fn icon_button(salt: impl AsIdSalt, icon: Icon, name: &str) -> IconButton<'_
 }
 
 impl<'a> IconButton<'a> {
+    /// A short caption below the icon when there is room. The full
+    /// accessible name and the entire hit target stay unchanged.
+    pub fn caption(mut self, label: &'a str) -> Self {
+        self.caption = Some(label);
+        self
+    }
+
+    /// Gives a small glyph extra room within the same target. It still
+    /// fits the button and respects larger touch icons.
+    pub fn min_icon_size(mut self, points: f32) -> Self {
+        self.min_icon = points;
+        self
+    }
+
     /// Makes it a button of `kind`.
     pub fn kind(mut self, kind: ButtonKind) -> Self {
         self.kind = kind;
@@ -816,6 +844,7 @@ impl<'a> IconButton<'a> {
         };
         let side = density
             .icon()
+            .max(self.min_icon)
             .min(rect.width().min(rect.height()) * 0.75)
             .round();
         let style = if on {
@@ -823,9 +852,34 @@ impl<'a> IconButton<'a> {
         } else {
             IconStyle::Line
         };
+        let mut center = rect.center();
+        let mut glyph = side;
+        if let Some(caption) = self
+            .caption
+            .filter(|s| !s.is_empty() && rect.height() >= 42.)
+        {
+            let mut font = theme.text_font(TextRole::Caption);
+            font.size = font.size.min(13.);
+            let room = (rect.width() - 3.).max(0.);
+            let mut text = painter.layout_no_wrap(caption.to_owned(), font.clone(), ink);
+            if text.size().x > room {
+                font.size = (font.size * room / text.size().x).floor().max(10.);
+                text = painter.layout_no_wrap(caption.to_owned(), font, ink);
+            }
+            // Avoid a tiny or clipped translation. Keep the full icon
+            // centered when the short caption is still too long.
+            let size = text.size();
+            if size.x <= room && size.y <= rect.height() - 22. {
+                let top = rect.bottom() - size.y - 2.;
+                let left = center.x - size.x * 0.5;
+                painter.galley(pos2(left, top), text, ink);
+                center.y = (rect.top() + top) * 0.5;
+                glyph = glyph.min(top - rect.top() - 4.);
+            }
+        }
         icons::paint_styled(
             painter,
-            Rect::from_center_size(rect.center(), Vec2::splat(side)),
+            Rect::from_center_size(center, Vec2::splat(glyph)),
             self.icon,
             style,
             ink,

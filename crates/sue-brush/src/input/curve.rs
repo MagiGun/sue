@@ -26,7 +26,7 @@ const GROW: f32 = 0.02;
 const PIECE: f32 = 0.5;
 
 /// The most pieces in a segment's table.
-const MOST_PIECES: f32 = 64.0;
+const MOST_PIECES: usize = 64;
 
 /// The distance between knots for a stroke drawn at `scale` screen
 /// points per layer pixel: one screen point, from a quarter of a layer
@@ -171,17 +171,22 @@ impl Curve {
             return;
         }
         let spline = Spline::new([p0, p1, p2, p3]);
-        let pieces = (chord / PIECE).ceil().clamp(2.0, MOST_PIECES) as usize;
-        let mut table = Vec::with_capacity(pieces + 1);
+        let pieces = (chord / PIECE).ceil().clamp(2.0, MOST_PIECES as f32) as usize;
+        let mut table = [(0.0_f32, p1); MOST_PIECES + 1];
         let mut length = 0.0_f32;
         let mut at = p1;
-        table.push((0.0_f32, p1));
-        for k in 1..=pieces {
+        for (k, entry) in table.iter_mut().enumerate().take(pieces + 1).skip(1) {
             let next = spline.at(k as f32 / pieces as f32);
             length += distance(at, next);
             at = next;
-            table.push((length, next));
+            *entry = (length, next);
         }
+        // A corrupt jump should have a finite cost even when replaying
+        // at a very fine spacing. Preserve normal segments bit for bit.
+        if !length.is_finite() {
+            return;
+        }
+        let step = self.step.max(length / 131_072.);
         let mut piece = 0;
         while self.next <= self.arc + length {
             let local = self.next - self.arc;
@@ -200,7 +205,9 @@ impl Curve {
             record.pos = spline.at(u);
             let direction = math::direction(sub(b, a)).unwrap_or(self.last_direction);
             self.emit(record, self.next, direction, out);
-            self.next += self.step;
+            // The cumulative arc on a long, uninterrupted stroke can
+            // reach a magnitude where one step rounds back to itself.
+            self.next = (self.next + step).max(self.next.next_up());
         }
         self.arc += length;
         if length < self.step && to.pressure > self.last_pressure + GROW * 0.5 {
@@ -265,4 +272,32 @@ fn sub(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 pub(crate) fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
     let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
     (dx * dx + dy * dy).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_arc_past_single_precision_step_resolution_keeps_moving() {
+        let mut curve = Curve::new(0.25, 1.);
+        let mut out = Vec::new();
+        let record = |x| Record {
+            pos: [x, 2.],
+            time: 0.1,
+            pressure: 0.5,
+            tilt: [0.; 2],
+            twist: 0.,
+            speed: 10.,
+        };
+        // A quarter pixel no longer advances a value this large.
+        curve.arc = 4_194_304.;
+        curve.next = curve.arc;
+        curve.count = 16_777_216;
+        assert_eq!(curve.next + curve.step, curve.next);
+        curve.segment(None, record(0.), record(8.), None, &mut out);
+        assert_eq!(out.len(), 17);
+        assert!(out.windows(2).all(|p| p[0].arc < p[1].arc));
+        assert!(curve.next > curve.arc);
+    }
 }

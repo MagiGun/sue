@@ -335,26 +335,27 @@ pub fn duplicate_page(
     story: EntityId,
     page: EntityId,
 ) -> Result<(Edit, EntityId), String> {
-    let source = arena.get_by_id(page).map_err(|error| error.to_string())?;
-    let mut copy = source.clone().with_id(EntityId::new());
-    copy.set_name(tr!("copy", source = source.name()));
-    let id = copy.id();
+    // Keep a page's masks and embedded images with their owners. Renew
+    // references within the page together, leaving artwork in another
+    // picture linked to the original source.
+    let mut ids = vec![page];
+    for layer in picture::layers(arena, page) {
+        ids.push(layer);
+        ids.extend(doc::mask_of(arena, layer));
+        ids.extend(doc::linked::embedded(arena, layer));
+    }
+    let mut copy =
+        sue_core::Bundle::copy_from(arena, &ids, false).map_err(|error| error.to_string())?;
+    let id = copy.renew_ids()[&page];
+    if let Some(front) = copy.entities.iter_mut().find(|entity| entity.id() == id) {
+        front.set_name(tr!("copy", source = front.name()));
+    }
     let index = pages(arena, story)
         .iter()
         .position(|known| *known == page)
         .map_or(usize::MAX, |at| at + 1);
-    let mut edit = Edit::new(tr!("duplicate-page")).then(SpawnEntity::new(copy));
-    for info in doc::layers(arena, page) {
-        let layer = arena
-            .get_by_id(info.id)
-            .map_err(|error| error.to_string())?;
-        let layer = layer.clone().with_id(EntityId::new());
-        let layer_id = layer.id();
-        edit = edit.then(
-            SpawnEntity::new(layer)
-                .with_relation(Relation::new(id, CHILD, layer_id).ordered(info.order.clone())),
-        );
-    }
+    let label = tr!("duplicate-page");
+    let edit = Edit::new(label.clone()).then(sue_core::InsertBundle::new(label, copy));
     let edit = edit.then(Relate::new(
         Relation::new(story, CHILD, id).ordered(order_at(arena, story, index, None)),
     ));
@@ -577,23 +578,29 @@ pub fn text_blocks(text: &str) -> Vec<Vec<String>> {
             block.clear();
         }
     };
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed == "---" || trimmed == "\u{c}" {
-            if let Some(page) = pages.last_mut() {
-                finish(&mut block, page);
-            }
+    // A form feed is itself whitespace. Split before trimming so a
+    // standalone break and one inside a line both advance the page.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for (index, part) in text.split('\u{c}').enumerate() {
+        if index > 0 {
             pages.push(Vec::new());
-        } else if trimmed.is_empty() {
-            if let Some(page) = pages.last_mut() {
-                finish(&mut block, page);
-            }
-        } else {
-            block.push(line.trim_end());
         }
-    }
-    if let Some(page) = pages.last_mut() {
-        finish(&mut block, page);
+        for line in part.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed == "---" {
+                if let Some(page) = pages.last_mut() {
+                    finish(&mut block, page);
+                }
+                if trimmed == "---" {
+                    pages.push(Vec::new());
+                }
+            } else {
+                block.push(line.trim_end());
+            }
+        }
+        if let Some(page) = pages.last_mut() {
+            finish(&mut block, page);
+        }
     }
     while pages.last().is_some_and(Vec::is_empty) && pages.len() > 1 {
         pages.pop();
@@ -606,6 +613,17 @@ pub fn text_blocks(text: &str) -> Vec<Vec<String>> {
 pub fn delete_page(arena: &Arena, page: EntityId) -> Edit {
     let mut edit = Edit::new(tr!("delete-page"));
     for info in doc::layers(arena, page) {
+        if let Some(mask) = doc::mask_of(arena, info.id)
+            && arena
+                .get_by_id(mask)
+                .is_ok_and(|entity| entity.class() == doc::MASK_CLASS)
+            && arena.relations().sources(mask, doc::MASK) == [info.id]
+        {
+            edit = edit.then(DespawnEntity::new(mask));
+        }
+        if let Some(image) = doc::linked::embedded(arena, info.id) {
+            edit = edit.then(DespawnEntity::new(image));
+        }
         edit = edit.then(DespawnEntity::new(info.id));
     }
     edit.then(DespawnEntity::new(page))
@@ -836,6 +854,17 @@ mod tests {
                 vec!["Next page".to_owned()]
             ]
         );
+    }
+
+    #[test]
+    fn story_text_keeps_inline_and_standalone_page_breaks() {
+        let pages = text_blocks("\u{feff}First\r\n\u{c}\r\nSecond\u{c}Third\u{c}\u{c}Fifth");
+        assert_eq!(pages.len(), 5);
+        assert_eq!(pages[0], ["First"]);
+        assert_eq!(pages[1], ["Second"]);
+        assert_eq!(pages[2], ["Third"]);
+        assert!(pages[3].is_empty());
+        assert_eq!(pages[4], ["Fifth"]);
     }
 
     #[test]

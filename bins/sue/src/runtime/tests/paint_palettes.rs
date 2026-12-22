@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod branches;
+
 /// Clicking an icon in the strip at the canvas edge opens its palette
 /// next to the strip, and clicking it again closes it; dragging an icon
 /// still floats its palette. The strip's drag grip only senses drags and
@@ -921,4 +923,65 @@ fn sue_paint_quick_access_opens_at_the_pointer_and_runs_what_is_let_go_over() {
         "Delete ran: one step"
     );
     assert!(paint.rect_of("Paste").is_none(), "the pie closed");
+}
+
+/// Make two different layers with the same command, then a nested fork.
+/// Choosing any branch by its row restores the exact layers and sets the
+/// path Redo follows. Looking around the picker changes nothing.
+#[test]
+fn sue_paint_history_restores_branches_and_their_redo_paths() {
+    let mut paint = PaintDriver::fresh("paint-history-branches");
+    let ids = |paint: &PaintDriver| {
+        let mut ids: Vec<_> = paint
+            .runtime
+            .engine
+            .world
+            .arena
+            .iter()
+            .map(|(_, e)| e.id())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let run = |paint: &mut PaintDriver, command: &str| {
+        paint.command(command);
+        paint.settle(4);
+    };
+    run(&mut paint, "layer.new");
+    let original = ids(&paint);
+    run(&mut paint, "edit.undo");
+    run(&mut paint, "layer.new");
+    let fork = ids(&paint);
+    assert_ne!(original, fork);
+    run(&mut paint, "layer.new.vector");
+    let second = ids(&paint);
+    run(&mut paint, "edit.undo");
+    run(&mut paint, "layer.new");
+    let third = ids(&paint);
+    assert_ne!(second, third);
+    let count = paint.runtime.engine.history.len();
+    paint.click_text("History");
+    assert!(paint.rect_of("2 branches").is_some());
+    paint.click_text("View branches");
+    paint.click_text("Back to steps");
+    assert_eq!(ids(&paint), third);
+    for (name, expected) in [
+        ("Branch 1", original),
+        ("Branch 2", second),
+        ("Branch 3", third),
+    ] {
+        paint.click_text("View branches");
+        paint.click_text(name);
+        assert_eq!(ids(&paint), expected, "{name}");
+        run(&mut paint, "edit.undo");
+        if name != "Branch 1" {
+            assert_eq!(ids(&paint), fork);
+        }
+        assert!(paint.rect_of("Undone").is_some());
+        run(&mut paint, "edit.redo");
+        assert_eq!(ids(&paint), expected, "Redo on {name}");
+        assert_eq!(paint.runtime.engine.history.len(), count);
+    }
+    run(&mut paint, "edit.clear_history");
+    assert!(paint.rect_of("View branches").is_none());
 }

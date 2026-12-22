@@ -121,6 +121,20 @@ fn open(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.pick_image(cx, false);
 }
 
+fn comic_pages(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    let label = tr!("open-comic-choose");
+    cx.request(ShellRequest::PickFile(
+        FilePick::open(Some(me_id()), "comic-pages", &label)
+            .types(vec![
+                FileType::new(&label, &["cmc", "clip"]),
+                FileType::new(&tr!("open-comic-index"), &["cmc"]),
+                FileType::new(&tr!("open-comic-page"), &["clip"]),
+            ])
+            .starting_in(open_dir(paint, cx))
+            .many(),
+    ));
+}
+
 fn clear_recent(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     for path in std::mem::take(&mut paint.recent_files) {
         cx.request(ShellRequest::Forget(path));
@@ -160,8 +174,7 @@ fn save(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.save(cx);
 }
 
-/// File, Export Back to the Same .clip: writes the canvas into the
-/// `.clip` it was opened from, in one step.
+/// Export Back to the Same .clip, with a review if conversion is lossy.
 fn export_clip_back(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.export_clip_back(cx);
 }
@@ -181,12 +194,7 @@ fn save_as(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 /// Save Duplicate, `.clip`: the canvas as a Clip Studio file.
 fn duplicate_clip(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if let Some(picture) = paint.picture() {
-        match crate::clip_io::encode(&cx.world.arena, picture) {
-            Ok(bytes) => paint.export_bytes(cx, bytes, "clip"),
-            Err(error) => cx.fail(tr!("export-failed", error = crate::why(&error))),
-        }
-    }
+    paint.duplicate_clip(cx);
 }
 
 /// Export as a flat picture: the format is the last part of the name
@@ -233,6 +241,10 @@ fn export_psb(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn revert(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.revert(cx);
+}
+
+fn place_image(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.image_dialog(cx, true, true);
 }
 
 fn import_image(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
@@ -393,10 +405,8 @@ fn export_book(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>)
     paint.ask_export_book(cx, call.name == "file.export.epub");
 }
 
-fn export_webtoon(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.picture().is_some() {
-        paint.dialog = Some(Dialog::Webtoon(paint.webtoon.0, paint.webtoon.1));
-    }
+fn export_webtoon(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.open_export_webtoon(cx);
 }
 
 /// Clip Studio Paint's Export vectors: the vector layers' lines as an
@@ -414,6 +424,25 @@ fn export_vectors(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>)
             &format!("{name}.svg"),
         )
         .types(vec![FileType::new(&tr!("svg-drawing"), &["svg"])])
+        .starting_in(paint.last_dir.clone()),
+    ));
+}
+
+/// Keep saving separate files out of recorded actions. Replaying a
+/// brush or pose should not start an export on its own.
+fn export_textures(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if !paint.can_export_model_textures(&cx.world.arena) {
+        return;
+    }
+    let name = picture_name(paint, cx, &tr!("picture"));
+    cx.request(ShellRequest::PickFile(
+        FilePick::save(
+            Some(me_id()),
+            "model-textures",
+            &tr!("model-textures-menu"),
+            &format!("{name}.zip"),
+        )
+        .types(vec![FileType::new(&tr!("model-textures-zip"), &["zip"])])
         .starting_in(paint.last_dir.clone()),
     ));
 }
@@ -450,12 +479,16 @@ fn export_timelapse(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_
     paint.open_timelapse_export(cx);
 }
 
+fn preflight(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.open_preflight(&cx.world.arena);
+}
+
 fn print_settings(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::Print(paint.print, false));
+    paint.dialog = Some(Dialog::Print(paint.print, false, None));
 }
 
 fn print(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::Print(paint.print, true));
+    paint.dialog = Some(Dialog::Print(paint.print, true, None));
 }
 
 /// Sue Paint's preferences are its page of Settings.
@@ -576,6 +609,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(clipboard_state),
     on("file.open", "open-picture-ellipsis", "file-open", open).with(Flags::PALETTE),
+    on("file.comic_pages", "open-comic", "doc-comic", comic_pages).with(Flags::PALETTE),
+    c(
+        "file.import_report",
+        "open-comic-report",
+        "info",
+        |paint, _, _| paint.show_import_report(),
+    )
+    .with(Flags::PALETTE),
     c(
         "file.recent.clear",
         "clear-recent-files",
@@ -650,6 +691,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(clip_back_state),
     c("file.revert", "revert", "reload", revert),
+    c(
+        "file.place_image",
+        "place-image-ellipsis",
+        "import",
+        place_image,
+    )
+    .with(Flags::PALETTE),
     c(
         "file.import.image",
         "image-ellipsis",
@@ -754,6 +802,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "book",
         export_book,
     ),
+    c("file.preflight", "preflight-ellipsis", "book", preflight).with(Flags::PALETTE),
     c(
         "file.export.webtoon",
         "export-webtoon-ellipsis",
@@ -772,6 +821,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "layers",
         export_layer_comps,
     ),
+    on(
+        "file.export.textures",
+        "model-textures-menu",
+        "export",
+        export_textures,
+    )
+    .state(|paint, facts, _| when(paint.can_export_model_textures(facts.arena))),
     c(
         "file.timelapse.record",
         "record-timelapse-2",
@@ -962,6 +1018,7 @@ mod tests {
             "file.export.psd",
             "file.export.jxl",
             "file.revert",
+            "file.place_image",
             "file.import.image",
             "file.import.layers",
             "file.import.batch",
@@ -1013,6 +1070,7 @@ mod tests {
             ("file.export.audio", "Audio..."),
             ("file.batch_convert", "Batch Convert Pictures..."),
             ("file.show_in_folder", "Show in Folder"),
+            ("file.preflight", "Preflight..."),
         ] {
             assert_eq!(
                 crate::menus::label_of(&menus, name),

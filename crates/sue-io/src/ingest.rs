@@ -5,8 +5,9 @@ use std::time::Duration;
 use sue_core::{Arena, AssetHandle, ComponentKind, CoreError, Entity, RasterTile2D, StringBuffer};
 
 use crate::{
-    IngestRoute, JxlImageInfo, JxlPipeline, NativeFormat, ProgressiveTarget, byte_map_tile,
-    decode_audio, decode_jpeg, decode_picture, decode_png, shannon_entropy, sniff_stream,
+    DecodedRaster, IngestRoute, JxlImageInfo, JxlPipeline, NativeFormat, PhotoInfo,
+    ProgressiveTarget, byte_map_tile, decode_audio, decode_jpeg, decode_png, shannon_entropy,
+    sniff_stream,
 };
 
 /// Metadata keys set on ingested entities.
@@ -27,6 +28,8 @@ pub mod meta {
     pub const COLOR: &str = "color";
     /// Bits per sample of a decoded image.
     pub const BITS: &str = "bits";
+    /// Present if an embedded color profile could not be applied.
+    pub const ICC_IGNORED: &str = "source_icc_ignored";
     /// Shannon entropy of raw bytes, in bits per byte.
     pub const ENTROPY: &str = "entropy";
     /// Why the bytes were shown raw.
@@ -124,6 +127,7 @@ fn spawn_raster(
     arena: &mut Arena,
     name: &str,
     tile: RasterTile2D,
+    photo: PhotoInfo,
     route: IngestRoute,
     format: &str,
     facts: [(&str, String); 2],
@@ -133,6 +137,7 @@ fn spawn_raster(
     let (width, height) = (tile.width(), tile.height());
     let handle = arena.spawn(name, tile);
     let entity = arena.get_mut(handle)?;
+    photo.attach(entity);
     for (key, value) in [
         (meta::BYTES, length.to_string()),
         (meta::ROUTE, route_label(&route)),
@@ -185,6 +190,7 @@ pub fn ingest_bytes(
                         arena,
                         name,
                         decoded.tile,
+                        PhotoInfo::default(),
                         route,
                         "JPEG XL",
                         [
@@ -212,6 +218,7 @@ pub fn ingest_bytes(
                         arena,
                         name,
                         decoded.tile,
+                        decoded.photo,
                         route,
                         format.name(),
                         [
@@ -239,12 +246,13 @@ pub fn ingest_bytes(
             | NativeFormat::Bmp
             | NativeFormat::Tiff
             | NativeFormat::Ico),
-        ) => match decode_picture(&bytes, None) {
-            Ok(tile) => {
+        ) => match DecodedRaster::decode_picture(&bytes, None) {
+            Ok(decoded) => {
                 return spawn_raster(
                     arena,
                     name,
-                    tile,
+                    decoded.tile,
+                    decoded.photo,
                     route,
                     format.name(),
                     [

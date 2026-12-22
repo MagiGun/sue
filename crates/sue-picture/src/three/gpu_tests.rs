@@ -346,6 +346,18 @@ fn a_hand_on_the_gpu_looks_as_the_quick_drawing() {
 
 #[test]
 fn shapes_on_the_gpu_look_as_the_quick_drawing() {
+    let (cube, view) = shape(0);
+    check(
+        "cube-floor-only",
+        &cube,
+        &View3D {
+            floor: true,
+            shadows: false,
+            light: -60.0,
+            ..view
+        },
+        [640, 480],
+    );
     for (kind, name) in [(0, "cube"), (1, "sphere"), (3, "cone")] {
         let (model, view) = shape(kind);
         check(name, &model, &view, [640, 480]);
@@ -360,4 +372,74 @@ fn shapes_on_the_gpu_look_as_the_quick_drawing() {
             [640, 480],
         );
     }
+}
+
+#[test]
+fn textured_metal_preview_matches_software_between_vertices() {
+    use crate::model3d::{import, sample};
+    use serde_json::json;
+
+    let mut data: serde_json::Value = serde_json::from_slice(&sample::painted_gltf(false)).unwrap();
+    let material = &mut data["materials"][0];
+    material["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({"index":0});
+    material["pbrMetallicRoughness"]["roughnessFactor"] = json!(0.7);
+    material["occlusionTexture"] = json!({"index":0,"strength":0.5});
+    let model = import(
+        serde_json::to_vec(&data).unwrap(),
+        "Coated",
+        "gltf",
+        &|_| None,
+    )
+    .unwrap();
+    let view = View3D {
+        yaw: 0.,
+        pitch: 0.,
+        light: 6.,
+        light_height: 4.,
+        ambient: 0.38,
+        style: 0,
+        ..View3D::default()
+    };
+    let size = [512, 384];
+    let mesh = layer_mesh(
+        sue_core::EntityId::default(),
+        &model,
+        &view,
+        size,
+        &Placement::default(),
+    )
+    .unwrap();
+    assert_eq!(mesh.params[14][0], -1.);
+    assert_eq!(mesh.params[16], [0., 2., 2., 0.]);
+    let (_, pixels) = mesh.relief.as_ref().unwrap();
+    assert_eq!(pixels.as_slice(), &[255., 65280., 16711680., 16777215.]);
+    // One 2 by 2 picture drives all three maps. Reading only the
+    // corners of the square would produce the same gray at all four.
+    assert!(
+        mesh.vertices
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .all(|v| v[3] == 4161.)
+    );
+    check("texture-metal", &model, &view, size);
+}
+
+#[test]
+fn glossy_skinned_material_preview_matches_the_render() {
+    use crate::model3d::{MATERIALS, Materials, import, sample};
+    let model = import(sample::painted_gltf(true), "Gloss", "gltf", &|_| None).unwrap();
+    let mut slots = Materials::of(&model).unwrap();
+    slots.set_finish(0, [0.2, 0.35]);
+    slots.show_picture(0, false);
+    let model = model.with_property(MATERIALS, slots.value());
+    let view = View3D {
+        yaw: 10.,
+        pitch: 6.,
+        light: -12.,
+        light_height: -5.,
+        style: 0,
+        ..View3D::default()
+    };
+    check("gloss-skin", &model, &view, [640, 480]);
 }

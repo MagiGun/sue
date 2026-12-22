@@ -129,6 +129,14 @@ fn sue_paint_runs_every_figure_command() {
             "figure.body.initialize",
             "figure.body.register",
             "figure.slider.",
+            "figure.camera.ruler",
+            "figure.lines_tones",
+            "figure.scene.camera",
+            "figure.scene.light",
+            "figure.scene.snapshot",
+            "figure.views",
+            "figure.library",
+            "figure.motion",
         ]
     );
 
@@ -149,6 +157,14 @@ fn sue_paint_runs_every_figure_command() {
         "figure.object.angle.1",
         "figure.body.initialize",
         "figure.body.register",
+        "figure.camera.ruler",
+        "figure.lines_tones",
+        "figure.scene.camera",
+        "figure.scene.light",
+        "figure.scene.snapshot",
+        "figure.views",
+        "figure.library",
+        "figure.motion",
     ] {
         does_nothing(&mut paint, command);
     }
@@ -173,6 +189,8 @@ fn sue_paint_runs_every_figure_command() {
     // The Pose Scanner asks for a photo of a figure; the Hand Scanner is
     // for hands only.
     does_nothing(&mut paint, "figure.hand_scanner");
+    run(&mut paint, "figure.motion");
+    assert_eq!(take_pick(&mut paint).as_deref(), Some("figure-bvh"));
     run(&mut paint, "figure.pose_scanner");
     assert_eq!(take_pick(&mut paint).as_deref(), Some("pose-scanner"));
 

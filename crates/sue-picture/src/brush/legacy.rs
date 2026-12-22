@@ -406,10 +406,14 @@ pub struct TipShape {
     pub side: u32,
     /// `side * side` coverages, row by row.
     pub cover: Vec<f32>,
-    /// Its own colors, straight sRGB 0 to 1, `side * side` row by row,
-    /// for a picture with colors (a flower, a jewel); `None` for a shape
-    /// that paints in the brush's color.
+    /// Its own colors on a transparent background, straight sRGB 0 to 1,
+    /// `side * side` row by row. The legacy renderer uses this field.
     pub colors: Option<Vec<[f32; 3]>>,
+    /// Straight RGBA8 for a chromatic image on an opaque background.
+    /// Only a new brush set to keep its colors reads this. Old strokes,
+    /// plain stamp presets and papers keep the darkness mask in `cover`.
+    /// Alpha includes the empty margins when a tip is not square.
+    pub opaque_rgba: Option<Vec<[u8; 4]>>,
 }
 
 impl TipShape {
@@ -418,7 +422,23 @@ impl TipShape {
     /// square at most 128 samples a side.
     #[must_use]
     pub fn from_rgba(name: &str, pixels: &[u8], width: u32, height: u32) -> Option<Self> {
-        if width == 0 || height == 0 || pixels.len() != (width * height * 4) as usize {
+        Self::sampled(name, pixels, width, height, 128)
+    }
+
+    /// Keep the detail in a downloaded tip, including every sample of a
+    /// 300 px material preview. Large tips are bounded because all loaded
+    /// shapes remain resident while Sue runs. Existing registered papers
+    /// keep their 128 sample conversion and hence their original hashes.
+    #[must_use]
+    pub fn from_imported_rgba(name: &str, pixels: &[u8], width: u32, height: u32) -> Option<Self> {
+        Self::sampled(name, pixels, width, height, 320)
+    }
+
+    fn sampled(name: &str, pixels: &[u8], width: u32, height: u32, limit: u32) -> Option<Self> {
+        if width == 0
+            || height == 0
+            || pixels.len() != width.checked_mul(height)?.checked_mul(4)? as usize
+        {
             return None;
         }
         let clear = pixels.chunks(4).any(|pixel| pixel[3] < 250);
@@ -435,22 +455,23 @@ impl TipShape {
             }
         };
         let longest = width.max(height);
-        let side = longest.min(128);
+        let side = longest.min(limit);
         let scale = longest as f32 / side as f32;
         let (left, top) = (
             (longest - width) as f32 / 2.0,
             (longest - height) as f32 / 2.0,
         );
         let mut cover = vec![0.0; (side * side) as usize];
-        // A picture on clear with colors in it keeps them (gray ones paint
-        // in the brush's color).
-        let colored = clear
-            && pixels.chunks(4).any(|pixel| {
-                pixel[3] > 32
-                    && pixel[..3].iter().max().unwrap_or(&0) - pixel[..3].iter().min().unwrap_or(&0)
-                        > 24
-            });
-        let mut colors = colored.then(|| vec![[0.0_f32; 3]; (side * side) as usize]);
+        // Keep grayscale masks as masks even if an RGBA file advertises
+        // itself as a color brush. Opaque pictures need their own alpha,
+        // since their usual coverage is darkness, including zero for white.
+        let colored = pixels.as_chunks::<4>().0.iter().any(|pixel| {
+            pixel[3] > 32
+                && pixel[..3].iter().max().unwrap_or(&0) - pixel[..3].iter().min().unwrap_or(&0)
+                    > 24
+        });
+        let mut colors = (colored && clear).then(|| vec![[0.0_f32; 3]; cover.len()]);
+        let mut opaque_rgba = (colored && !clear).then(|| vec![[0_u8; 4]; cover.len()]);
         for y in 0..side {
             for x in 0..side {
                 // The average over the square each sample stands for.
@@ -475,11 +496,20 @@ impl TipShape {
                         }
                     }
                 }
-                cover[(y * side + x) as usize] = sum / count;
+                let at = (y * side + x) as usize;
+                cover[at] = sum / count;
                 if let Some(colors) = colors.as_mut() {
                     let weight = tint[3].max(1e-6);
-                    colors[(y * side + x) as usize] =
-                        [tint[0] / weight, tint[1] / weight, tint[2] / weight];
+                    colors[at] = [tint[0] / weight, tint[1] / weight, tint[2] / weight];
+                } else if let Some(rgba) = opaque_rgba.as_mut() {
+                    let weight = tint[3].max(1e-6);
+                    rgba[at] = [
+                        tint[0] / weight,
+                        tint[1] / weight,
+                        tint[2] / weight,
+                        tint[3] / count,
+                    ]
+                    .map(|c| (c * 255.0).round() as u8);
                 }
             }
         }
@@ -488,6 +518,7 @@ impl TipShape {
             side,
             cover,
             colors,
+            opaque_rgba,
         })
     }
 

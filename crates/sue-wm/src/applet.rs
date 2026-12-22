@@ -90,6 +90,8 @@ pub struct FileTemplate {
     pub label: String,
     /// What the applet's [`SueApplet::create`] gets back.
     pub key: String,
+    /// Optional canvas size in pixels, for the new canvas choices on Sue START.
+    pub canvas: Option<[u32; 2]>,
 }
 
 impl FileTemplate {
@@ -103,6 +105,7 @@ impl FileTemplate {
             category: category.into(),
             label: label.into(),
             key: key.into(),
+            canvas: None,
         }
     }
 }
@@ -322,6 +325,12 @@ pub enum ShellRequest {
     /// Bring a file this run forgot back to its place in the work Sue
     /// remembers (the Undo of Sue START's Remove from the List).
     PutBack(PathBuf),
+    /// List the named recovery points in this workspace.
+    RecoveryPoints,
+    /// Keep this project separately, without marking any document saved.
+    CreateRecoveryPoint(String),
+    /// Ask where to create an independent project from this point.
+    CopyRecoveryPoint(sue_core::EntityId),
     /// Bring back work Sue kept by itself (an autosave, by its id) and open
     /// it in its studio.
     Recover(String),
@@ -364,6 +373,9 @@ pub struct FilePick {
     /// Who gets the file: an applet, or `None` for the shell and engine
     /// (opening a file, saving the project).
     pub requester: Option<AppletId>,
+    /// The document choosing to move its Save target to the project.
+    /// The choice takes effect only when that project write succeeds.
+    pub project_document: Option<sue_core::EntityId>,
     /// What the file is for, handed back with it, e.g. `open` or `layer`.
     pub purpose: String,
     /// The dialog's title, e.g. `Open Picture`.
@@ -434,6 +446,13 @@ impl FilePick {
             save_as: Some(name.to_owned()),
             ..Self::open(requester, purpose, title)
         }
+    }
+
+    /// Carries the initiating document through a deferred save picker.
+    #[must_use]
+    pub fn for_document(mut self, document: sue_core::EntityId) -> Self {
+        self.project_document = Some(document);
+        self
     }
 
     /// The same request, taking only these extensions.
@@ -815,6 +834,17 @@ impl AppletContext<'_> {
     }
 }
 
+/// An optional editable example for Sue START. The studio provides its own
+/// thumbnail and opens a fresh project through [`SueApplet::create`].
+pub struct StartSample {
+    /// The key to pass to the studio when the example is chosen.
+    pub key: &'static str,
+    /// Display name of the example.
+    pub title: String,
+    /// Runs once, when the launcher first needs the picture.
+    pub preview: fn() -> Option<crate::files::Thumb>,
+}
+
 /// The trait every studio, tool and window implements.
 pub trait SueApplet: Send {
     /// Static facts about the applet.
@@ -855,6 +885,11 @@ pub trait SueApplet: Send {
         false
     }
 
+    /// An editable example, if the studio has one.
+    fn start_sample(&self) -> Option<StartSample> {
+        None
+    }
+
     /// The kinds of new files it makes.
     fn templates(&self) -> Vec<FileTemplate> {
         Vec::new()
@@ -879,6 +914,31 @@ pub trait SueApplet: Send {
         let _ = arena;
         self.focus()
     }
+
+    /// A project snapshot is being taken now. Each document can record
+    /// its own undo position, including a history parked in another tab.
+    /// Only a successful [`Self::project_save_finished`] commits the marks.
+    fn project_saving(
+        &mut self,
+        _arena: &Arena,
+        _document: Option<sue_core::EntityId>,
+        _cursor: &dyn Fn(sue_core::EntityId) -> sue_core::NodeId,
+    ) {
+    }
+
+    /// The write has ended. A missing path means it failed or was stopped.
+    /// The live cursors may have advanced while the write was in progress.
+    fn project_save_finished(
+        &mut self,
+        _arena: &Arena,
+        _path: Option<&Path>,
+        _cursor: &dyn Fn(sue_core::EntityId) -> sue_core::NodeId,
+    ) {
+    }
+
+    /// Replacing the whole project also replaces all document histories,
+    /// even if an incoming entity has the same id as one that was open.
+    fn project_replaced(&mut self, _arena: &Arena, _path: Option<&Path>) {}
 
     /// Draws the applet's part of the top bar, right after the Sue button:
     /// its menus (with a [`crate::MenuBar`]), or on a phone a row of large

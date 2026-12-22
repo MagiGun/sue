@@ -1393,6 +1393,194 @@ fn alpha(layer: &RasterTile2D, x: u32, y: u32) -> u8 {
     layer.bytes().expect("bytes")[((y * W + x) * 4 + 3) as usize]
 }
 
+/// Textured Pen as shipped with Multiply, before the paper reached the
+/// edge. Its stored preset carries the mode independently of the library.
+fn original_textured_pen() -> BrushPreset {
+    use sue_brush::paint::field;
+    use sue_model::brush::{Texture, TextureSource};
+    let mut brush = sue_brush::presets::find("sue.pen.textured_pen").unwrap();
+    brush.texture = Some(Texture::new(TextureSource::Grain));
+    brush
+        .extra
+        .retain(|(key, _)| key != field::TEXTURE_PAPER && key != field::TEXTURE_MODE);
+    brush.set(param::TEXTURE_STRENGTH, 0.35);
+    brush
+}
+
+/// A stationary press, a pressure sweep, and a full-width ruler stroke.
+/// Keep each sample as a vector line does. Reopening the embedded brush
+/// and replaying the saved samples must give the worker's exact bytes.
+fn textured_row(preset: &BrushPreset, resources: &Resources) -> RasterTile2D {
+    use sue_brush::replay::{self, Recorder, StoredStroke};
+    use sue_brush::worker::{Brush as WorkerBrush, Stroke};
+    let brush = WorkerBrush::new(preset.clone(), BLACK).with(resources.clone(), [1.0; 3]);
+    let colors = Colors {
+        main: BLACK,
+        sub: [1.0; 3],
+    };
+    let mut layer = clear();
+    let mut reopened = clear();
+    let saved = BrushPreset::from_bytes(&preset.to_bytes()).expect("the embedded Textured Pen");
+    let paths = [
+        (Device::Pen, pen(|_| [44.0, 75.0], 0.08, |_| 1.0)),
+        (Device::Pen, pen(wave(92.0, 556.0, 75.0, 42.0), 0.55, swell)),
+        (
+            Device::MOUSE,
+            pen(wave(600.0, 860.0, 75.0, 0.0), 0.45, |_| 1.0),
+        ),
+    ];
+    for (device, samples) in paths {
+        let settings = Settings::new(device);
+        let mut record = Recorder::new(1, [1; 32], &settings, colors, Vec::new());
+        let mut stroke = Stroke::new(&brush, record.settings(), 1);
+        for chunk in samples.chunks(5) {
+            let mut batch = chunk.iter().filter_map(|s| record.take(*s)).collect();
+            stroke.update(&mut batch, None, None).expect("draw");
+        }
+        stroke
+            .commit(&mut layer, [0, 0], sue_core::EntityId::NIL, "Pen")
+            .expect("lay");
+        let line = StoredStroke::from_bytes(&record.finish().to_bytes()).expect("the saved line");
+        replay::paint(
+            &line,
+            &saved,
+            resources.clone(),
+            &mut reopened,
+            [0, 0],
+            false,
+        )
+        .expect("replay");
+        assert!(
+            reopened.bytes() == layer.bytes(),
+            "the saved Textured Pen must replay unchanged"
+        );
+    }
+    assert!(alpha(&layer, 44, 75) > 100, "the press leaves a dot");
+    layer
+}
+
+/// At the right of a row, show a nearest-neighbour enlargement of the
+/// actual edge. Neither the paper nor the brush is drawn a second time.
+fn magnified_edge(layer: &RasterTile2D, zoom: usize) -> Vec<u8> {
+    let mut rgb = flatten(&[layer]);
+    for y in 0..128 {
+        for x in 0..352 {
+            let from = ((75 + y / zoom - 64 / zoom) * W as usize + 680 + x / zoom) * 3;
+            let to = ((11 + y) * W as usize + 910 + x) * 3;
+            rgb.copy_within(from..from + 3, to);
+        }
+    }
+    rgb
+}
+
+/// `SUE_BRUSH_SHOTS` also writes a blind pair and its key. The first
+/// row in each picture is the default size, the second a wider nib.
+#[test]
+fn textured_pen_grain_breaks_the_outline_but_keeps_the_ink() {
+    let mut old = original_textured_pen();
+    let mut new = sue_brush::presets::find("sue.pen.textured_pen").unwrap();
+    let resources = Resources {
+        paper: Some(Arc::new(Paper::builtin("grain").unwrap())),
+        ..Resources::default()
+    };
+    let output = std::env::var_os("SUE_BRUSH_SHOTS").map(std::path::PathBuf::from);
+    let mut sheets = [Vec::new(), Vec::new()];
+    for (size, zoom) in [(12, 8), (28, 4)] {
+        old.set(param::SIZE, size as f32);
+        new.set(param::SIZE, size as f32);
+        let before = textured_row(&old, &resources);
+        let after = textured_row(&new, &resources);
+        if size == 12 {
+            // The default Multiply preset on d5267bb6. Keep its paper
+            // and every saved stroke byte-for-byte across library changes.
+            assert_eq!(crc(before.bytes().unwrap()), 0xb081_f14e);
+        }
+        // Count changes in silhouette, excluding the round caps. A
+        // barely visible edge is still ink, so measure down to 8/255.
+        let turns = |layer: &RasterTile2D| {
+            let width = |x| (40..110).filter(|&y| alpha(layer, x, y) >= 8).count();
+            (639..830).filter(|&x| width(x) != width(x - 1)).count()
+        };
+        let (mut cut, mut original, mut remaining) = (0_u32, 0_u32, 0_u32);
+        for x in 638..830 {
+            let center = alpha(&after, x, 75);
+            assert!(center >= 150 && center.abs_diff(alpha(&before, x, 75)) <= 1);
+            for y in 40..110 {
+                let (a, b) = (alpha(&before, x, y), alpha(&after, x, y));
+                cut += u32::from(a >= 8 && b == 0);
+                original += u32::from(a);
+                remaining += u32::from(b);
+            }
+        }
+        let (smooth, broken) = (turns(&before), turns(&after));
+        println!(
+            "Textured Pen {size} px, width changes {smooth} -> {broken}, paper openings {cut}, ink {original} -> {remaining}, original CRC {:08x}",
+            crc(before.bytes().unwrap())
+        );
+        assert!(
+            broken >= smooth + 12,
+            "the outline should vary along the stroke"
+        );
+        assert!(cut >= 5, "paper must show through at the edge");
+        assert!(
+            remaining * 10 >= original * 9,
+            "the stroke lost too much ink"
+        );
+        if output.is_some() {
+            sheets[0].extend(magnified_edge(&before, zoom));
+            sheets[1].extend(magnified_edge(&after, zoom));
+        }
+    }
+    if let Some(folder) = output {
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = (crc(&sheets[1]) & 1) as usize;
+        for (letter, index) in [("a", first), ("b", 1 - first)] {
+            let file = folder.join(format!("textured-pen-{letter}.png"));
+            std::fs::write(file, png(&sheets[index], W, 2 * H)).unwrap();
+        }
+        let key = if first == 0 {
+            "A = Multiply, B = Subtract"
+        } else {
+            "A = Subtract, B = Multiply"
+        };
+        std::fs::write(folder.join("textured-pen-key.txt"), key).unwrap();
+    }
+}
+
+/// Run alone in a fresh process so the first request for a tool or
+/// paper is cold. No timing assertion depends on system load.
+#[test]
+#[ignore = "times cold and warm brush setup, run alone with --nocapture"]
+fn builtin_setup_cold_and_warm() {
+    use std::hint::black_box;
+    use std::time::Duration;
+    use sue_core::clock::Instant;
+
+    fn measure<T>(name: &str, get: impl Fn() -> T) {
+        let start = Instant::now();
+        drop(black_box(get()));
+        let cold = start.elapsed();
+        let mut count = 0;
+        let start = Instant::now();
+        // Amortize the timer on warm calls. A slow generator only
+        // needs a handful of runs, even on an unoptimized build.
+        loop {
+            drop(black_box(get()));
+            count += 1;
+            if count == 4096 || (count >= 3 && start.elapsed() >= Duration::from_millis(3)) {
+                break;
+            }
+        }
+        let warm = start.elapsed() / count;
+        println!("{name}: first {cold:?}, warm mean {warm:?} ({count} calls)");
+    }
+
+    measure("Pen presets", || sue_brush::presets::of_tool("pen"));
+    for name in sue_brush::texture::BUILTIN {
+        measure(name, || Paper::builtin(name).unwrap());
+    }
+}
+
 #[test]
 fn build_up_darkens_where_a_stroke_crosses_itself_and_a_pen_does_not() {
     // A stroke there and back over the same line.

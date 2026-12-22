@@ -50,7 +50,7 @@ mod object;
 mod ruler;
 mod select;
 mod text;
-mod three;
+pub(in crate::canvas) mod three;
 mod vector;
 pub(super) mod view;
 
@@ -139,7 +139,8 @@ impl SuePaint {
             Some(Gesture::VectorErase { .. }) => self.vector_erase_drag(pos, viewport, size, cx),
             Some(Gesture::MoveLines { .. }) => self.move_lines_drag(pos, viewport, size, cx),
             Some(Gesture::Pose { .. }) => self.pose_drag(pos, viewport, size, cx),
-            Some(Gesture::Orbit { .. }) => self.orbit_drag(pos, cx),
+            Some(Gesture::Surface { .. }) => self.surface_drag(pos, viewport, size),
+            Some(Gesture::Orbit { .. }) => self.orbit_drag(pos, viewport, size, cx),
             Some(Gesture::Camera { .. }) => self.camera_drag(pos, viewport, size),
             Some(Gesture::Correct { .. }) => self.correct_drag(pos, viewport, size, cx),
             Some(Gesture::Transform { .. }) => self.transform_box_drag(pos, viewport, size, cx),
@@ -252,7 +253,9 @@ impl SuePaint {
             gesture @ Gesture::MoveLines { .. } => self.move_lines_release(gesture, cx),
             gesture @ Gesture::RulerPen { .. } => self.ruler_pen_release(gesture, cx),
             Gesture::Camera { .. } => self.camera_release(cx),
+            Gesture::Surface { stroke, .. } => self.finish_surface(cx, *stroke),
             Gesture::SelectPaint { .. } => self.select_paint_release(),
+            Gesture::Pose { ref before, .. } if before.is_empty() => {}
             Gesture::Orbit {
                 layer,
                 base,

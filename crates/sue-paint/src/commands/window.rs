@@ -1,7 +1,7 @@
 //! The Window menu's commands: canvases, workspaces, the interface and
 //! the palettes.
 //!
-//! Each command is one entry of [`COMMANDS`] with its own `run` and
+//! Each entry in [`COMMANDS`] or [`PRESET_COMMANDS`] has its own `run` and
 //! `state`, its label, its default keys, its icon and its flags. No
 //! Window command changes a document: they show and hide palettes, move
 //! between canvases and keep workspaces, so none has a document undo
@@ -13,6 +13,7 @@ use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
 use super::{doc_open, flag, when};
 use crate::dialogs::Dialog;
 use crate::dock::Palette;
+use crate::extras::PRESETS;
 use crate::studio::{Doc, Panels, SuePaint};
 
 /// The commands of this group that Auto Actions may record: none. They
@@ -24,11 +25,14 @@ pub(super) const RECORDABLE: [&str; 0] = [];
 /// The commands of this group that go outside the canvas, so a test that
 /// runs every command on a canvas skips them: New Window opens a second
 /// view of the canvas, Canvas in Its Own Window moves the canvas out of
-/// the column, and each interface choice changes the setting
+/// the column, workspace transfers open a system file picker, and each
+/// interface choice changes the setting
 /// `display.interface`, which lays the whole studio out anew.
-pub(super) const LEAVES_CANVAS: [&str; 6] = [
+pub(super) const LEAVES_CANVAS: [&str; 8] = [
     "window.new",
     "window.float",
+    "window.workspace.import",
+    "window.workspace.export",
     "window.interface.auto",
     "window.interface.desktop",
     "window.interface.tablet",
@@ -207,7 +211,7 @@ fn workspace_save(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) 
     )));
 }
 
-/// Manage Workspaces...: the list of registered workspaces.
+/// Manage Workspaces...: built-in and registered workspaces.
 fn workspace_manage(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     paint.dialog = Some(Dialog::Workspaces);
 }
@@ -221,6 +225,10 @@ fn workspace_default(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'
 /// Current Workspace as Default), or Sue Paint's own when there is none
 /// or the palettes already are as it says.
 fn workspace_reset(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.dock_trail = crate::dock::Trail::default();
+    paint.reveal_desktop_layout();
+    paint.remember_workspace(None);
+    paint.workspace_trail.preset = None;
     let saved = paint
         .default_workspace
         .clone()
@@ -233,8 +241,10 @@ fn workspace_reset(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>)
         // The layout style's own arrangement.
         paint.dock = paint.style_layout();
         paint.panels = Panels::default();
+        paint.panels_seen = paint.panels;
         paint.menus_hidden = false;
     }
+    paint.refresh_workspace_menu();
 }
 
 /// One registered workspace of Window, Workspace: its palettes come back.
@@ -274,19 +284,53 @@ fn workspace_reload_state(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemS
     )
 }
 
-/// A workspace Sue Paint ships (Illustration, Animation).
-fn workspace_preset(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
-    paint.use_preset(call.arg);
+/// Return to the previous arrangement, including unsaved changes.
+fn workspace_back(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.previous_workspace(cx);
 }
 
-/// A preset works when Sue Paint ships one of that name.
-fn workspace_preset_state(_: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState {
-    when(
-        crate::extras::PRESETS
-            .iter()
-            .any(|preset| preset.id == call.arg),
-    )
+fn workspace_back_state(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(paint.workspace_trail.can_return())
 }
+
+fn step_layout(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
+    paint.step_layout(call.name == "window.layout.redo");
+}
+
+fn step_layout_state(paint: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState {
+    when(paint.can_step_layout(call.name == "window.layout.redo"))
+}
+
+fn workspace_preset(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
+    paint.use_preset(call.name);
+}
+
+fn workspace_preset_state(paint: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState {
+    flag(paint.workspace_trail.preset == Some(call.name))
+}
+
+/// Individual commands let people find and bind each built-in workspace.
+const fn preset_command(index: usize) -> Command<SuePaint> {
+    let preset = &PRESETS[index];
+    c(
+        preset.command,
+        preset.command_label,
+        "layout-style",
+        workspace_preset,
+        workspace_preset_state,
+    )
+    .with(Flags::PALETTE)
+}
+
+pub(super) const PRESET_COMMANDS: &[Command<SuePaint>] = &{
+    let mut commands = [preset_command(0); PRESETS.len()];
+    let mut index = 1;
+    while index < commands.len() {
+        commands[index] = preset_command(index);
+        index += 1;
+    }
+    commands
+};
 
 // Layout styles.
 
@@ -439,6 +483,21 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "settings",
         workspace_manage,
         doc_open,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "window.workspace.import",
+        "workspace-import-ellipsis",
+        "import",
+        |paint, cx, _| paint.pick_workspace_file(cx, true),
+        doc_any,
+    ),
+    c(
+        "window.workspace.export",
+        "workspace-export-ellipsis",
+        "export",
+        |paint, cx, _| paint.pick_workspace_file(cx, false),
+        doc_any,
     ),
     c(
         "window.workspace.default",
@@ -671,13 +730,30 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         workspace_reload,
         workspace_reload_state,
     ),
-    family(
-        "window.workspace.preset.",
-        "workspace-preset",
-        "layout-style",
-        workspace_preset,
-        workspace_preset_state,
-    ),
+    c(
+        "window.layout.undo",
+        "window-dock-undo",
+        "undo",
+        step_layout,
+        step_layout_state,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "window.layout.redo",
+        "window-dock-redo",
+        "redo",
+        step_layout,
+        step_layout_state,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "window.workspace.back",
+        "workspace-back",
+        "reset",
+        workspace_back,
+        workspace_back_state,
+    )
+    .with(Flags::PALETTE),
     family(
         crate::layout_style::COMMAND_PREFIX,
         "layout-style",
@@ -849,7 +925,7 @@ mod tests {
     #[test]
     fn every_entry_has_its_label_icon_and_group() {
         let _english = sue_lang::scope(sue_lang::ENGLISH);
-        for command in COMMANDS {
+        for command in COMMANDS.iter().chain(PRESET_COMMANDS) {
             assert!(command.name.starts_with("window."), "{}", command.name);
             assert_eq!(command.group, "window", "{}", command.name);
             assert!(
@@ -899,7 +975,7 @@ mod tests {
                 "{name} is listed but not an entry"
             );
         }
-        for command in COMMANDS {
+        for command in COMMANDS.iter().chain(PRESET_COMMANDS) {
             let name = command.name;
             assert_eq!(
                 command.flags.has(Flags::RECORDABLE),
@@ -911,11 +987,17 @@ mod tests {
                 LEAVES_CANVAS.contains(&name),
                 "{name}"
             );
-            // Only the interface choices are offered in the command palette:
-            // the Window menu no longer lists them (the Sue menu does).
             assert_eq!(
                 command.flags.has(Flags::PALETTE),
-                name.starts_with("window.interface."),
+                name.starts_with("window.interface.")
+                    || name.starts_with("window.workspace.preset.")
+                    || matches!(
+                        name,
+                        "window.workspace.manage"
+                            | "window.workspace.back"
+                            | "window.layout.undo"
+                            | "window.layout.redo"
+                    ),
                 "{name}"
             );
         }
@@ -934,7 +1016,7 @@ mod tests {
         // history stay as they were, so no command needs an undo pair.
         let mut paint = paint_with(2);
         let ((), world, history) = with_context(|cx| {
-            for command in COMMANDS {
+            for command in COMMANDS.iter().chain(PRESET_COMMANDS) {
                 let name = runnable(command);
                 let entities = cx.world.arena.len();
                 let revision = cx.world.arena.revision();
@@ -1000,9 +1082,11 @@ mod tests {
             registry().run(&mut paint, cx, "window.tile");
             assert!(paint.tiled);
         });
-        // With no canvas, New Window and the workspaces are grayed.
+        // Sharing a layout is independent of any open canvas.
         let paint = paint_with(0);
         with_context(|cx| {
+            assert!(enabled(&paint, cx, "window.workspace.import"));
+            assert!(enabled(&paint, cx, "window.workspace.export"));
             for name in [
                 "window.new",
                 "window.workspace.save",
@@ -1170,6 +1254,91 @@ mod tests {
             assert!(matches!(paint.dialog, Some(Dialog::Workspace(_))));
             registry().run(&mut paint, cx, "window.workspace.manage");
             assert!(matches!(paint.dialog, Some(Dialog::Workspaces)));
+        });
+    }
+
+    #[test]
+    fn workspace_presets_keep_all_palettes_and_round_trip_their_active_tabs() {
+        use sue_wm::dock::DockPanel;
+
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut paint = paint_with(1);
+        let model = paint.style_layout();
+        let mut layouts = Vec::new();
+        with_context(|cx| {
+            for preset in &PRESETS {
+                assert!(sue_lang::has("paint", preset.label));
+                assert!(sue_lang::has("paint", preset.detail));
+                assert!(registry().run(&mut paint, cx, preset.command));
+                assert!(checked(&paint, cx, preset.command));
+                for former in &PRESETS {
+                    if former.command != preset.command {
+                        assert!(!checked(&paint, cx, former.command));
+                    }
+                }
+                for &palette in Palette::all() {
+                    assert_eq!(model.has(palette), paint.dock.has(palette), "{palette:?}");
+                }
+                let lines = paint.dock.to_lines();
+                assert!(!layouts.contains(&lines), "{}", preset.command);
+                let loaded = SuePaint::read_layout(&lines, &model).unwrap();
+                assert_eq!(loaded.to_lines(), lines);
+                layouts.push(lines);
+            }
+        });
+    }
+
+    #[test]
+    fn workspace_back_restores_a_locked_unsaved_layout_and_the_registered_choice() {
+        let mut paint = paint_with(1);
+        paint.default_workspace = Some(paint.workspace_now("Default"));
+        let default = paint.default_workspace.clone();
+        with_context(|cx| {
+            let mut inking = paint.workspace_now("Inking");
+            inking
+                .lines
+                .extend(paint.workspace_settings_lines(cx.rice()));
+            paint.workspaces = vec![inking];
+            let registered = paint.workspaces.clone();
+            let back = "window.workspace.back";
+            assert!(!enabled(&paint, cx, back));
+            registry().run(&mut paint, cx, "window.workspace.use.0");
+            registry().run(&mut paint, cx, "window.workspace.reload");
+            paint.close_palette(Palette::Navigator);
+            paint.dock.float(Palette::History, egui::pos2(150.0, 80.0));
+            paint.dock.locked = true;
+            paint.strip_as_tab = true;
+            paint.menus_hidden = true;
+            let customized = paint.workspace_now("");
+            let comics = "window.workspace.preset.comics";
+            registry().run(&mut paint, cx, comics);
+            assert!(paint.dock.locked);
+            assert!(paint.dock.find(Palette::Material).is_some());
+            assert_eq!(
+                paint.dock.find(Palette::Material),
+                paint.dock.find(Palette::Navigator)
+            );
+            let lettering = "window.workspace.preset.lettering";
+            registry().run(&mut paint, cx, lettering);
+            registry().run(&mut paint, cx, lettering);
+            assert!(paint.dock.iconized.contains(&Palette::BrushGrid));
+            assert_eq!(
+                paint.dock.find(Palette::ToolProperty),
+                paint.dock.find(Palette::SubTool)
+            );
+            registry().run(&mut paint, cx, back);
+            assert!(checked(&paint, cx, comics));
+            registry().run(&mut paint, cx, back);
+            assert!(checked(&paint, cx, "window.workspace.use.0"));
+            assert!(enabled(&paint, cx, "window.workspace.reload"));
+            assert_eq!(paint.workspace_now(""), customized);
+            assert_eq!(paint.workspaces, registered);
+            assert_eq!(paint.default_workspace, default);
+            registry().run(&mut paint, cx, "window.workspace.reset");
+            registry().run(&mut paint, cx, back);
+            assert_eq!(paint.workspace_now(""), customized);
+            registry().run(&mut paint, cx, back);
+            assert!(!enabled(&paint, cx, back));
         });
     }
 

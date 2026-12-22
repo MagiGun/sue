@@ -9,6 +9,8 @@
 //! that paint it. Painting a line again from these gives the same pixels,
 //! since strokes take their chances from their own path.
 
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use sue_brush::input::{Device, Kind, Sample as PenSample, Settings};
@@ -20,11 +22,13 @@ use sue_brush::replay::{self, StoredStroke};
 use sue_brush::texture::Paper;
 use sue_core::txn::{RasterEdit, SetExtension};
 use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
-use sue_model::brush::{ContentHash, PictureRef, TipSource};
+use sue_model::brush::{ContentHash, InputSettings, PictureRef, TipSource};
 use sue_model::{AttributeData, BrushPreset, Domain, Geometry, PrimKind, Response};
 
 use crate::brush::{Copy2D, Finish, SAME, Sample, Stroke, Tip, TipShape};
 use crate::doc::Edit;
+
+pub mod transform;
 
 /// The class of a vector layer.
 pub const CLASS: &str = "sue.paint.vector";
@@ -48,6 +52,18 @@ pub fn geometry(arena: &Arena, layer: EntityId) -> Geometry {
         .unwrap_or_default()
 }
 
+/// The layer's lines for a read-only view. Borrow the geometry so a
+/// palette does not copy its pictures just to read the brush settings.
+#[must_use]
+pub fn layer_lines(arena: &Arena, layer: EntityId) -> Vec<Line> {
+    arena
+        .get_by_id(layer)
+        .ok()
+        .and_then(|entity| entity.ext::<Geometry>())
+        .map(lines)
+        .unwrap_or_default()
+}
+
 /// Keeps `lines` on the vector `layer` in place (its pixels, `pixels`,
 /// already painted), returning the edit that records both as one step
 /// named `label`; `old` is the geometry from before.
@@ -63,6 +79,39 @@ pub fn keep(
     if let Ok(entity) = arena.get_by_id_mut(layer) {
         entity.set_ext(Box::new(to_geometry(lines)));
     }
+    line_edit(layer, old, pixels, label)
+}
+
+/// Like [`keep`] for an input adjustment alone. Reuse the layer's points,
+/// raw samples, embedded pictures and any attributes unknown to Sue.
+#[must_use]
+pub fn keep_input(
+    arena: &mut Arena,
+    layer: EntityId,
+    old: Geometry,
+    lines: &[Line],
+    pixels: Option<RasterEdit>,
+    label: &str,
+) -> Edit {
+    let Some(geometry) = arena
+        .get_by_id_mut(layer)
+        .ok()
+        .and_then(|entity| entity.ext_mut::<Geometry>())
+        .filter(|geometry| geometry.prims().len() == lines.len())
+    else {
+        return keep(arena, layer, old, lines, pixels, label);
+    };
+    let mut input = EngineAttributes::default();
+    for line in lines {
+        input.prim(line.engine.as_ref());
+    }
+    if input.any {
+        input.write_input(geometry);
+    }
+    line_edit(layer, old, pixels, label)
+}
+
+fn line_edit(layer: EntityId, old: Geometry, pixels: Option<RasterEdit>, label: &str) -> Edit {
     let mut edit = Edit::new(label);
     if let Some(pixels) = pixels {
         edit = edit.then(pixels);
@@ -225,21 +274,44 @@ impl Line {
         }
     }
 
-    /// The same line along other samples.
-    pub(crate) fn along(&self, samples: Vec<Sample>, keep_flick: bool) -> Self {
-        let engine = self
-            .engine
-            .as_ref()
-            .map(|engine| engine.along(&self.samples, &samples));
+    /// The part of the line between two arc lengths. Retain the exact
+    /// packets in that range, including pauses and repeated visits to a
+    /// crossing. Only the cut points may need interpolation.
+    pub(crate) fn part(&self, arcs: &[f32], from: f32, to: f32, keep_flick: bool) -> Self {
+        let samples = part(&self.samples, arcs, from, to, |at| {
+            at_arc(&self.samples, arcs, at)
+        });
+        let mut engine = self.engine.as_ref().map(|engine| {
+            let pen = engine.pen_view(&self.samples);
+            let parts = part(&pen, arcs, from, to, |at| {
+                let (index, t) = arc_segment(arcs, at);
+                pen[index - 1].mix(&pen[index], t)
+            });
+            engine.with_pen(parts)
+        });
+        // Only the piece that still ends at the pen lift can flick.
+        // A cut is not a fast lift, even in a very quick stroke.
+        if !keep_flick
+            && let Some(engine) = &mut engine
+            && engine.engine == replay::ENGINE
+            && let Some(brush) = &mut engine.brush
+            && brush.preset.input.flick
+        {
+            let cut = Arc::make_mut(brush);
+            cut.preset.input.flick = false;
+            engine.brush_hash = cut.hash();
+        }
         Self {
             engine,
             samples,
+            tip: self.tip,
+            colors: self.colors,
+            copies: self.copies.clone(),
             marks: Vec::new(),
             finish: Finish {
                 flick: self.finish.flick.filter(|_| keep_flick),
                 ..self.finish
             },
-            ..self.clone()
         }
     }
 }
@@ -705,7 +777,7 @@ pub fn to_geometry(lines: &[Line]) -> Geometry {
         let raw = line
             .engine
             .as_ref()
-            .map(|engine| engine.pen_for(&line.samples));
+            .map(|engine| engine.pen_view(&line.samples));
         let mut indices: Vec<u32> = line
             .samples
             .iter()
@@ -900,22 +972,27 @@ pub(crate) fn touch(samples: &[Sample], arcs: &[f32], at: [f32; 2], reach: f32) 
     best.map(|(along, _)| along)
 }
 
-/// The sample `along` the line, between its samples.
-pub(crate) fn at_arc(samples: &[Sample], arcs: &[f32], along: f32) -> Sample {
-    // A line of one sample is that sample (and `clamp` below would panic).
-    if let [only] = samples {
-        return *only;
-    }
+/// The segment containing `along` and the fraction of the way along it.
+fn arc_segment(arcs: &[f32], along: f32) -> (usize, f32) {
     let index = arcs
         .partition_point(|arc| *arc < along)
-        .clamp(1, samples.len() - 1);
-    let (a, b) = (samples[index - 1], samples[index]);
+        .clamp(1, arcs.len() - 1);
     let span = arcs[index] - arcs[index - 1];
     let t = if span > 0.0 {
         ((along - arcs[index - 1]) / span).clamp(0.0, 1.0)
     } else {
         0.0
     };
+    (index, t)
+}
+
+/// The sample `along` the line, between its samples.
+pub(crate) fn at_arc(samples: &[Sample], arcs: &[f32], along: f32) -> Sample {
+    if let [only] = samples {
+        return *only;
+    }
+    let (index, t) = arc_segment(arcs, along);
+    let (a, b) = (samples[index - 1], samples[index]);
     let mix = |x: f32, y: f32| x + (y - x) * t;
     Sample {
         at: [mix(a.at[0], b.at[0]), mix(a.at[1], b.at[1])],
@@ -928,17 +1005,18 @@ pub(crate) fn at_arc(samples: &[Sample], arcs: &[f32], along: f32) -> Sample {
     }
 }
 
-/// The part of the line from `from` to `to` along it, cut exactly.
-pub(crate) fn part(samples: &[Sample], arcs: &[f32], from: f32, to: f32) -> Vec<Sample> {
-    let mut out = vec![at_arc(samples, arcs, from)];
-    out.extend(
-        samples
-            .iter()
-            .zip(arcs)
-            .filter(|(_, arc)| **arc > from && **arc < to)
-            .map(|(sample, _)| *sample),
-    );
-    out.push(at_arc(samples, arcs, to));
+/// Keep the same interval of both the path and its synchronized pen data.
+fn part<T: Copy>(values: &[T], arcs: &[f32], from: f32, to: f32, at: impl Fn(f32) -> T) -> Vec<T> {
+    let start = arcs.partition_point(|arc| *arc < from);
+    let end = arcs.partition_point(|arc| *arc <= to).max(start);
+    let mut out = Vec::with_capacity(end - start + 2);
+    if arcs.get(start) != Some(&from) {
+        out.push(at(from));
+    }
+    out.extend_from_slice(&values[start..end]);
+    if arcs[..end].last() != Some(&to) {
+        out.push(at(to));
+    }
     out
 }
 
@@ -984,10 +1062,22 @@ pub fn erase(lines: &[Line], at: [f32; 2], radius: f32, mode: Erase) -> Option<V
         // The eraser reaches the line's edge, not only its middle.
         let reach = radius + line.tip.size * 0.25;
         let Some(hit) = touch(&line.samples, &arcs, at, reach) else {
-            out.push(line.clone());
+            if touched {
+                out.push(line.clone());
+            }
             continue;
         };
-        touched = true;
+        if !touched {
+            // Most eraser positions miss. Do not copy any strokes until
+            // we know there is a change to return.
+            out.extend(
+                lines[..index]
+                    .iter()
+                    .filter(|line| !line.samples.is_empty())
+                    .cloned(),
+            );
+            touched = true;
+        }
         let total = arcs.last().copied().unwrap_or(0.0);
         match mode {
             Erase::Whole => {}
@@ -1009,10 +1099,10 @@ pub fn erase(lines: &[Line], at: [f32; 2], radius: f32, mode: Erase) -> Option<V
                     .filter(|cut| *cut > hit)
                     .reduce(f32::min);
                 if let Some(low) = below.filter(|low| *low > 0.5) {
-                    out.push(line.along(part(&line.samples, &arcs, 0.0, low), false));
+                    out.push(line.part(&arcs, 0.0, low, false));
                 }
                 if let Some(high) = above.filter(|high| total - *high > 0.5) {
-                    out.push(line.along(part(&line.samples, &arcs, high, total), true));
+                    out.push(line.part(&arcs, high, total, true));
                 }
             }
             Erase::Touched => {
@@ -1028,9 +1118,7 @@ pub fn erase(lines: &[Line], at: [f32; 2], radius: f32, mode: Erase) -> Option<V
                         (true, None) => start = Some(along),
                         (false, Some(from)) => {
                             if along - from > 0.5 {
-                                out.push(
-                                    line.along(part(&line.samples, &arcs, from, along), false),
-                                );
+                                out.push(line.part(&arcs, from, along, false));
                             }
                             start = None;
                         }
@@ -1038,7 +1126,7 @@ pub fn erase(lines: &[Line], at: [f32; 2], radius: f32, mode: Erase) -> Option<V
                     }
                 }
                 if let Some(from) = start.filter(|from| total - *from > 0.5) {
-                    out.push(line.along(part(&line.samples, &arcs, from, total), true));
+                    out.push(line.part(&arcs, from, total, true));
                 }
             }
         }
@@ -1058,12 +1146,16 @@ pub struct BrushPicture {
     /// Its height in texels.
     pub height: u32,
     /// `width * height` coverages, row by row, 0 (none) to 255 (full).
-    pub coverage: Vec<u8>,
+    /// A change of brush settings shares the immutable tip and paper.
+    pub coverage: Arc<[u8]>,
+    /// Straight sRGB8, three bytes per texel, only for tips explicitly
+    /// set to keep their own colors. A mask or a paper has no RGB data.
+    pub rgb: Option<Arc<[u8]>>,
 }
 
 impl BrushPicture {
     /// The picture's hash: SHA-256 of its width and height (little
-    /// endian `u32`s) and its coverage.
+    /// endian `u32`s) and its coverage. A colored tip adds its RGB bytes.
     #[must_use]
     pub fn hash(&self) -> ContentHash {
         use sha2::{Digest, Sha256};
@@ -1071,30 +1163,76 @@ impl BrushPicture {
         hasher.update(self.width.to_le_bytes());
         hasher.update(self.height.to_le_bytes());
         hasher.update(&self.coverage);
+        if let Some(rgb) = &self.rgb {
+            hasher.update(b"rgb8");
+            hasher.update(rgb);
+        }
         hasher.finalize().into()
     }
 
-    /// The legacy engine's tip shape `shape` as a picture (its own
-    /// colors, which only the legacy engine paints, are left behind).
+    /// The coverage of a shape, as a paper or a secondary tip uses it.
     #[must_use]
     pub fn of_shape(shape: &TipShape) -> Option<Self> {
+        Self::of_tip(shape, false)
+    }
+
+    /// A tip to stamp, including its colors when the brush asks for them.
+    #[must_use]
+    pub fn of_tip(shape: &TipShape, keep_colors: bool) -> Option<Self> {
         let side = shape.side;
         let count = (side as usize).checked_mul(side as usize)?;
         if side == 0 || shape.cover.len() != count {
             return None;
         }
+        if keep_colors
+            && let Some(rgba) = &shape.opaque_rgba
+            && rgba.len() == count
+        {
+            return Some(Self {
+                width: side,
+                height: side,
+                coverage: rgba.iter().map(|pixel| pixel[3]).collect(),
+                rgb: Some(
+                    rgba.iter()
+                        .flat_map(|&[r, g, b, a]| if a == 0 { [0; 3] } else { [r, g, b] })
+                        .collect(),
+                ),
+            });
+        }
+        let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let coverage: Arc<[u8]> = shape.cover.iter().copied().map(byte).collect();
+        let rgb = shape
+            .colors
+            .as_ref()
+            .filter(|colors| keep_colors && colors.len() == count)
+            .map(|colors| {
+                colors
+                    .iter()
+                    .zip(coverage.iter())
+                    .flat_map(
+                        |(color, alpha)| {
+                            if *alpha == 0 { [0; 3] } else { color.map(byte) }
+                        },
+                    )
+                    .collect()
+            });
         Some(Self {
             width: side,
             height: side,
-            coverage: shape
-                .cover
-                .iter()
-                .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)
-                .collect(),
+            coverage,
+            rgb,
         })
     }
 
-    fn tip(&self) -> Option<TipImage> {
+    fn tip(&self, keep_colors: bool) -> Option<TipImage> {
+        if keep_colors && let Some(rgb) = &self.rgb {
+            return TipImage::from_rgb8(
+                self.width as usize,
+                self.height as usize,
+                &self.coverage,
+                rgb,
+            );
+        }
         TipImage::from_coverage(self.width as usize, self.height as usize, &self.coverage)
     }
 
@@ -1134,11 +1272,25 @@ impl LineBrush {
     #[must_use]
     pub fn resources(&self) -> Resources {
         let behaviours = Behaviours::from_preset(&self.preset);
+        // A sequence can repeat a picture many times to tune its rhythm.
+        // Decode that picture's pyramids just once and share them.
+        let mut decoded = BTreeMap::new();
         let tips: Vec<TipImage> = match &self.preset.tip {
-            TipSource::Images { pictures, .. } => pictures
+            TipSource::Images {
+                pictures,
+                keep_colors,
+                ..
+            } => pictures
                 .iter()
                 .filter_map(|picture| match picture {
-                    PictureRef::Hash(hash) => self.picture(hash)?.tip(),
+                    PictureRef::Hash(hash) => {
+                        let decode = || self.picture(hash)?.tip(*keep_colors && !self.preset.erase);
+                        if pictures.len() == 1 {
+                            decode()
+                        } else {
+                            decoded.entry(*hash).or_insert_with(decode).clone()
+                        }
+                    }
                     PictureRef::Named(_) => None,
                 })
                 .collect(),
@@ -1150,7 +1302,7 @@ impl LineBrush {
             .map(|dual| {
                 dual.pictures
                     .iter()
-                    .filter_map(|hash| self.picture(hash)?.tip())
+                    .filter_map(|hash| self.picture(hash)?.tip(false))
                     .collect()
             })
             .unwrap_or_default();
@@ -1228,6 +1380,16 @@ pub struct EngineLine {
 }
 
 impl EngineLine {
+    /// Already aligned for a stored line. Only tools that changed the
+    /// number of samples need a replacement.
+    fn pen_view(&self, samples: &[Sample]) -> Cow<'_, [PenPart]> {
+        if self.pen.len() == samples.len() {
+            Cow::Borrowed(&self.pen)
+        } else {
+            Cow::Owned(self.pen_for(samples))
+        }
+    }
+
     /// What the pen said at each of `samples`: its own record when it
     /// has one a sample, else (a tool that knows nothing of the engine
     /// changed the samples) made again from them, time spread by arc
@@ -1261,12 +1423,11 @@ impl EngineLine {
             .collect()
     }
 
-    /// The same line along `new` samples cut from `old` (the vector
-    /// eraser): each takes what the pen said at its place along the old
-    /// line.
+    /// Project the pen data onto a new path without known arc positions.
+    /// Cuts with known endpoints instead retain the packets directly.
     #[must_use]
     pub fn along(&self, old: &[Sample], new: &[Sample]) -> Self {
-        let pen = self.pen_for(old);
+        let pen = self.pen_view(old);
         let arcs = arcs(old);
         let parts = new
             .iter()
@@ -1280,21 +1441,23 @@ impl EngineLine {
                     });
                 }
                 let along = touch(old, &arcs, sample.at, f32::INFINITY).unwrap_or(0.0);
-                let index = arcs
-                    .partition_point(|arc| *arc < along)
-                    .clamp(1, old.len() - 1);
-                let span = arcs[index] - arcs[index - 1];
-                let t = if span > 0.0 {
-                    ((along - arcs[index - 1]) / span).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let (index, t) = arc_segment(&arcs, along);
                 pen[index - 1].mix(&pen[index], t)
             })
             .collect();
+        self.with_pen(parts)
+    }
+
+    fn with_pen(&self, parts: Vec<PenPart>) -> Self {
         Self {
             pen: parts,
-            ..self.clone()
+            engine: self.engine,
+            seed: self.seed,
+            brush_hash: self.brush_hash,
+            brush: self.brush.clone(),
+            device: self.device,
+            scale: self.scale,
+            curve: self.curve,
         }
     }
 
@@ -1302,11 +1465,11 @@ impl EngineLine {
     /// lean) from what the pen said, a part it did not say from the one
     /// before (or after) it.
     pub fn show(&self, samples: &mut [Sample]) {
-        let pen = self.pen_for(samples);
+        let pen = self.pen_view(samples);
         let first = pen.iter().find_map(|p| p.pressure).unwrap_or(1.0);
         let mut pressure = first;
         let mut lean = [0.0; 2];
-        for (sample, part) in samples.iter_mut().zip(&pen) {
+        for (sample, part) in samples.iter_mut().zip(pen.iter()) {
             pressure = part.pressure.filter(|p| p.is_finite()).unwrap_or(pressure);
             lean = part.tilt.unwrap_or(lean);
             sample.pressure = pressure;
@@ -1343,12 +1506,12 @@ impl EngineLine {
             },
             copies,
         );
-        let pen = self.pen_for(&line.samples);
+        let pen = self.pen_view(&line.samples);
         let last = line.samples.len().saturating_sub(1);
         stroke.samples = line
             .samples
             .iter()
-            .zip(&pen)
+            .zip(pen.iter())
             .enumerate()
             .map(|(at, (sample, part))| PenSample {
                 pos: sample.at,
@@ -1515,11 +1678,29 @@ impl EngineAttributes {
         }
     }
 
+    /// The only attributes an adjustment of recorded input changes.
+    fn write_input(&mut self, geometry: &mut Geometry) {
+        let brushes = self
+            .brushes
+            .iter()
+            .map(|(_, brush)| hex(&brush.preset.to_bytes()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for (domain, name, values) in [
+            (Domain::Primitive, "brush", std::mem::take(&mut self.brush)),
+            (Domain::Primitive, "curve", std::mem::take(&mut self.curve)),
+            (Domain::Detail, "brushes", vec![brushes]),
+        ] {
+            let _ = geometry.set_attribute(domain, name, AttributeData::Text(values));
+        }
+    }
+
     /// Writes the attributes into `geometry`, when a line needs them.
-    fn write(self, geometry: &mut Geometry) {
+    fn write(mut self, geometry: &mut Geometry) {
         if !self.any {
             return;
         }
+        self.write_input(geometry);
         let mut pictures: Vec<(ContentHash, &BrushPicture)> = Vec::new();
         for (_, brush) in &self.brushes {
             for (hash, picture) in &brush.pictures {
@@ -1528,22 +1709,23 @@ impl EngineAttributes {
                 }
             }
         }
-        let brushes = self
-            .brushes
-            .iter()
-            .map(|(_, brush)| hex(&brush.preset.to_bytes()))
-            .collect::<Vec<_>>()
-            .join("\n");
         let pictures = pictures
             .iter()
             .map(|(hash, p)| {
-                format!(
+                let mut row = format!(
                     "{} {} {} {}",
                     hex(hash),
                     p.width,
                     p.height,
                     hex(&p.coverage)
-                )
+                );
+                // Older readers stop after the mask. Preserve the first
+                // four fields byte-for-byte and append the optional RGB.
+                if let Some(rgb) = &p.rgb {
+                    row.push_str(" rgb8=");
+                    row.push_str(&hex(rgb));
+                }
+                row
             })
             .collect::<Vec<_>>()
             .join("\n");
@@ -1558,17 +1740,10 @@ impl EngineAttributes {
                 },
             ),
             (Domain::Primitive, "seed", AttributeData::Text(self.seed)),
-            (Domain::Primitive, "brush", AttributeData::Text(self.brush)),
             (Domain::Primitive, "device", float(self.device)),
             (Domain::Primitive, "scale", float(self.scale)),
-            (Domain::Primitive, "curve", AttributeData::Text(self.curve)),
             (Domain::Point, "time", float(self.time)),
             (Domain::Point, "twist", float(self.twist)),
-            (
-                Domain::Detail,
-                "brushes",
-                AttributeData::Text(vec![brushes]),
-            ),
             (
                 Domain::Detail,
                 "pictures",
@@ -1618,7 +1793,7 @@ impl EngineAttributes {
             .map_or_else(|| vec![f32::NAN; count * 2], <[f32]>::to_vec);
         let detail = |name: &str| {
             texts(geometry, Domain::Detail, name)
-                .and_then(|v| v.first().cloned())
+                .and_then(|v| v.first().map(String::as_str))
                 .unwrap_or_default()
         };
         let pictures: Vec<(ContentHash, BrushPicture)> = detail("pictures")
@@ -1628,13 +1803,25 @@ impl EngineAttributes {
                 let hash = hash_of(words.next()?)?;
                 let width: u32 = words.next()?.parse().ok()?;
                 let height: u32 = words.next()?.parse().ok()?;
-                let coverage = unhex(words.next().unwrap_or(""))?;
-                (coverage.len() == width as usize * height as usize).then_some((
+                let count = (width as usize).checked_mul(height as usize)?;
+                let coverage = words.next()?;
+                if count == 0 || coverage.len() != count.checked_mul(2)? {
+                    return None;
+                }
+                let rgb = match words.next().and_then(|word| word.strip_prefix("rgb8=")) {
+                    Some(bytes) if bytes.len() == count.checked_mul(6)? => {
+                        Some(unhex(bytes)?.into())
+                    }
+                    Some(_) => return None,
+                    None => None,
+                };
+                Some((
                     hash,
                     BrushPicture {
                         width,
                         height,
-                        coverage,
+                        coverage: unhex(coverage)?.into(),
+                        rgb,
                     },
                 ))
             })
@@ -1852,9 +2039,8 @@ pub struct Updated {
     pub kept: usize,
 }
 
-/// `true` when the brush engine draws `line` with everything the legacy
-/// engine gave it: engine 1 has no flick and no post correction, so a
-/// line finished with either would lose it.
+/// Engine 1 infers a flick from the sample times. It cannot reproduce
+/// the legacy engine's explicit flick velocity or post correction.
 #[must_use]
 pub fn updates_unchanged(line: &Line) -> bool {
     line.finish.flick.is_none() && line.finish.correction == 0
@@ -1936,11 +2122,13 @@ pub fn relined(
     let after = change(&before)?;
     let raster = crate::doc::raster_mut(arena, layer)?;
     let (width, height) = (raster.width(), raster.height());
-    let was = raster.bytes()?.to_vec();
     let painted = render(&after, width, height)?;
-    raster.bytes_mut()?.copy_from_slice(painted.bytes()?);
-    let pixels = crate::doc::diff_patch(&was, painted.bytes()?, width, height)
+    if painted.format() != raster.format() {
+        return None;
+    }
+    let pixels = crate::doc::diff_patch(raster.bytes()?, painted.bytes()?, width, height)
         .map(|patch| RasterEdit::new(layer, label, vec![patch]));
+    *raster = painted;
     Some(keep(arena, layer, old, &after, pixels, label))
 }
 
@@ -1959,6 +2147,14 @@ pub struct Restyle {
     /// The brush shape: a sub tool's brush, taken with each line's own
     /// size and its eraser setting.
     pub shape: Option<Tip>,
+    /// Replay a recorded line with this stabilization, 0 to 100.
+    pub stabilization: Option<u32>,
+    /// Whether stabilization loosens with the speed of a recorded line.
+    pub by_speed: Option<bool>,
+    /// Whether a fast lift carries a recorded stroke into a point.
+    pub flick: Option<bool>,
+    /// A new response to the raw pressure recorded with a pen line.
+    pub pressure_curve: Option<Response>,
 }
 
 impl Restyle {
@@ -1966,6 +2162,130 @@ impl Restyle {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether [`keep_input`] can record the change on the old geometry.
+    #[must_use]
+    pub fn input_only(&self) -> bool {
+        self.main.is_none()
+            && self.sub.is_none()
+            && self.size.is_none()
+            && self.shape.is_none()
+            && !self.is_empty()
+    }
+}
+
+/// Can Sue replay every line on this layer? The layer is painted back
+/// as a whole, so one missing brush matters when editing a neighbor.
+#[must_use]
+pub fn can_replay(lines: &[Line]) -> bool {
+    let mut checked = BTreeSet::new();
+    for line in lines {
+        let Some(engine) = &line.engine else {
+            continue;
+        };
+        let Some(brush) = &engine.brush else {
+            return false;
+        };
+        if engine.engine != replay::ENGINE {
+            return false;
+        }
+        // Pictures are embedded once per layer. Resolve the preset's
+        // tip, paper and dual brush only once per distinct brush.
+        if !checked.insert(engine.brush_hash) {
+            continue;
+        }
+        if let TipSource::Images { pictures, .. } = &brush.preset.tip
+            && (pictures.is_empty() || pictures.iter().any(|p| matches!(p, PictureRef::Named(_))))
+        {
+            return false;
+        }
+        if named_hashes(&brush.preset)
+            .iter()
+            .any(|hash| brush.picture(hash).is_none())
+        {
+            return false;
+        }
+    }
+    true
+}
+
+impl Line {
+    /// Input settings for a stored brush stroke. Neither legacy lines
+    /// nor lines of unknown engines gain invented input by being picked.
+    #[must_use]
+    pub fn recorded_input(&self) -> Option<InputSettings> {
+        let engine = self.engine.as_ref()?;
+        let brush = engine.brush.as_ref()?;
+        (engine.engine == replay::ENGINE
+            && !self.samples.is_empty()
+            && engine.pen.len() == self.samples.len())
+        .then_some(brush.preset.input)
+    }
+
+    /// Only a pen stroke with actual pressure samples uses the curve.
+    #[must_use]
+    pub fn pressure_curve(&self) -> Option<Response> {
+        self.recorded_input()?;
+        let engine = self.engine.as_ref()?;
+        (matches!(engine.device, Device::Pen)
+            && engine
+                .pen
+                .iter()
+                .any(|part| part.pressure.is_some_and(f32::is_finite)))
+        .then_some(engine.curve)
+    }
+
+    fn restyle_input(
+        &mut self,
+        change: &Restyle,
+        brushes: &mut BTreeMap<ContentHash, (ContentHash, Arc<LineBrush>)>,
+    ) {
+        if change.stabilization.is_none()
+            && change.by_speed.is_none()
+            && change.flick.is_none()
+            && change.pressure_curve.is_none()
+        {
+            return;
+        }
+        let Some(mut input) = self.recorded_input() else {
+            return;
+        };
+        let curve = change
+            .pressure_curve
+            .filter(|_| self.pressure_curve().is_some());
+        let Some(engine) = &mut self.engine else {
+            return;
+        };
+        if let Some(curve) = curve
+            && engine.curve.points() != curve.points()
+        {
+            // Dropping a point can leave an unused slot in a Response.
+            // Keep the same curve that will be read back from its points.
+            engine.curve = Response::new(curve.points());
+        }
+        if let Some(value) = change.stabilization {
+            input.stabilization = value.min(100);
+        }
+        if let Some(value) = change.by_speed {
+            input.by_speed = value;
+        }
+        if let Some(value) = change.flick {
+            input.flick = value;
+        }
+        if let Some(brush) = &mut engine.brush
+            && brush.preset.input != input
+        {
+            // Adjust each distinct preset once, sharing its images and
+            // keeping every other field, including unknown ones.
+            let (hash, adjusted) = brushes.entry(engine.brush_hash).or_insert_with(|| {
+                let mut own = (**brush).clone();
+                own.preset.input = input;
+                (own.hash(), Arc::new(own))
+            });
+            *brush = Arc::clone(adjusted);
+            engine.brush_hash = *hash;
+        }
     }
 }
 
@@ -1976,7 +2296,15 @@ const MIN_SIZE: f32 = 0.1;
 /// to `size`: its preset made again, its hash with it.
 fn rebrushed(engine: &mut EngineLine, tip: Option<&Tip>, finish: Finish, size: f32) {
     let mut brush = match (tip, &engine.brush) {
-        (Some(tip), _) => legacy_brush(tip, finish),
+        (Some(tip), previous) => {
+            let mut shape = legacy_brush(tip, finish);
+            if let Some(previous) = previous {
+                shape.preset.input.stabilization = previous.preset.input.stabilization;
+                shape.preset.input.by_speed = previous.preset.input.by_speed;
+                shape.preset.input.flick = previous.preset.input.flick;
+            }
+            shape
+        }
         (None, Some(brush)) => (**brush).clone(),
         // A brush the layer lacks paints nothing; nothing to resize.
         (None, None) => return,
@@ -1990,6 +2318,7 @@ fn rebrushed(engine: &mut EngineLine, tip: Option<&Tip>, finish: Finish, size: f
 #[must_use]
 pub fn restyled(lines: &[Line], picked: &[usize], restyle: &Restyle) -> Vec<Line> {
     let mut out = lines.to_vec();
+    let mut brushes = BTreeMap::new();
     for index in picked {
         let Some(line) = out.get_mut(*index) else {
             continue;
@@ -2001,6 +2330,7 @@ pub fn restyled(lines: &[Line], picked: &[usize], restyle: &Restyle) -> Vec<Line
             line.colors[1] = sub.map(|value| value.clamp(0.0, 1.0));
         }
         if restyle.shape.is_none() && restyle.size.is_none() {
+            line.restyle_input(restyle, &mut brushes);
             continue;
         }
         let size = restyle.size.unwrap_or(line.tip.size).max(MIN_SIZE);
@@ -2022,6 +2352,7 @@ pub fn restyled(lines: &[Line], picked: &[usize], restyle: &Restyle) -> Vec<Line
                 size,
             );
         }
+        line.restyle_input(restyle, &mut brushes);
     }
     out
 }
@@ -2835,6 +3166,224 @@ mod tests {
     }
 
     #[test]
+    fn a_colored_sut_tip_replays_from_the_vector_layer_after_the_material_changes() {
+        use sue_io::brushes::sut::{self, TipPicture};
+        use sue_model::brush::{EngineKind, Pick, param};
+
+        let pixels: Vec<u8> = (0..16 * 16)
+            .flat_map(|i| match i % 16 {
+                0 | 15 => [0, 255, 0, 0],
+                1..=7 => [255, 0, 0, 255],
+                _ => [0, 0, 255, 255],
+            })
+            .collect();
+        let image = TipPicture {
+            png: sue_io::encode_png_rgba(16, 16, &pixels).unwrap(),
+        };
+        let hash = image.hash();
+        let mut preset = BrushPreset::new("Test red and blue vector stamp");
+        preset.engine = EngineKind::Dab;
+        preset.set(param::SIZE, 32.0);
+        preset.tip = TipSource::Images {
+            pictures: vec![PictureRef::Hash(hash)],
+            pick: Pick::Random,
+            keep_colors: true,
+        };
+        let data = sut::export(&preset, &|key: &[u8; 32]| {
+            (*key == hash).then(|| image.png.clone())
+        })
+        .unwrap();
+        let brush = sue_io::brushes::read("Stamp.sut", &data).unwrap().remove(0);
+        let tip = crate::decoration::imported_tip(&brush, None).unwrap();
+        assert!(tip.keep_colors);
+        let ink = [[0.0, 1.0, 0.0]; 2];
+        let stamp = figure_engine_line(&[[48.0, 48.0], [49.0, 48.0]], tip, ink, false);
+        let first = render(std::slice::from_ref(&stamp), 96, 96).unwrap();
+        let pixels = first.bytes().unwrap();
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 230 && p[1] == 0 && p[3] > 160)
+        );
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[2] > 230 && p[1] == 0 && p[3] > 160)
+        );
+        let geometry = to_geometry(&[stamp]);
+        let resources = texts(&geometry, Domain::Detail, "pictures").unwrap();
+        assert!(resources[0].contains(" rgb8="));
+
+        // Simulate the same-named material being replaced after saving.
+        let name = crate::brush::shape(tip.shape).unwrap().name.clone();
+        let replaced = crate::brush::register_shape(TipShape {
+            name,
+            side: 2,
+            cover: vec![0.0; 4],
+            colors: None,
+            opaque_rgba: None,
+        });
+        assert_eq!(replaced, tip.shape);
+        let restored = lines(&geometry);
+        let again = render(&restored, 96, 96).unwrap();
+        assert_eq!(again.bytes(), first.bytes());
+        let kept = restored[0].engine.as_ref().unwrap().brush.as_ref().unwrap();
+        let (hash, picture) = &kept.pictures[0];
+        assert_eq!(*hash, picture.hash());
+        assert!(kept.resources().pictures[0].has_color());
+        assert_eq!(&picture.rgb.as_ref().unwrap()[..3], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn color_distinguishes_matching_masks_without_changing_a_mask_only_hash() {
+        let make = |rgb| TipShape {
+            name: "same silhouette".into(),
+            side: 2,
+            cover: vec![0.0, 0.5, 1.0, 1.0],
+            colors: Some(vec![rgb; 4]),
+            opaque_rgba: None,
+        };
+        let red = make([1.0, 0.0, 0.0]);
+        let blue = make([0.0, 0.0, 1.0]);
+        let mask = BrushPicture::of_shape(&red).unwrap();
+        assert_eq!(mask, BrushPicture::of_tip(&blue, false).unwrap());
+        assert_eq!(mask.rgb, None);
+        assert_eq!(
+            mask.hash(),
+            sue_io::brushes::sut::sha256(&[2, 0, 0, 0, 2, 0, 0, 0, 0, 128, 255, 255])
+        );
+        let red = BrushPicture::of_tip(&red, true).unwrap();
+        let blue = BrushPicture::of_tip(&blue, true).unwrap();
+        assert_ne!(red.hash(), mask.hash());
+        assert_ne!(red.hash(), blue.hash());
+        assert_eq!(red.coverage, blue.coverage);
+        assert!(!blue.tip(false).unwrap().has_color());
+    }
+
+    #[test]
+    fn opaque_color_uses_source_alpha_only_on_request_and_survives_png_reload() {
+        let row = [
+            255, 0, 0, 255, 255, 255, 255, 255, 0, 0, 255, 252, 0, 255, 0, 255,
+        ];
+        let pixels = row.repeat(2);
+        let shape = TipShape::from_imported_rgba("Opaque crop", &pixels, 4, 2).unwrap();
+        // Legacy vector strokes consult color_at, even after a PNG reload.
+        assert_eq!(shape.color_at(-0.75, -0.25), None);
+        let mask = BrushPicture::of_shape(&shape).unwrap();
+        assert_eq!(mask, BrushPicture::of_tip(&shape, false).unwrap());
+        assert_eq!(mask.rgb, None);
+        assert_eq!(&mask.coverage[4..8], &[179, 0, 226, 105]);
+        let own = BrushPicture::of_tip(&shape, true).unwrap();
+        assert_eq!(
+            &*own.coverage,
+            &[
+                0, 0, 0, 0, 255, 255, 252, 255, 255, 255, 252, 255, 0, 0, 0, 0
+            ]
+        );
+        let rgb = own.rgb.as_deref().unwrap();
+        assert_eq!(&rgb[..12], &[0; 12]);
+        assert_eq!(
+            &rgb[12..24],
+            &[255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 255, 0]
+        );
+        assert_ne!(mask.hash(), own.hash());
+        let png = sue_io::encode_png_rgba(4, 2, &pixels).unwrap();
+        let tile = sue_io::decode_png(&png).unwrap().tile;
+        let loaded = TipShape::from_imported_rgba(
+            "Opaque crop",
+            tile.bytes().unwrap(),
+            tile.width(),
+            tile.height(),
+        )
+        .unwrap();
+        assert_eq!(loaded.color_at(-0.75, -0.25), None);
+        assert_eq!(BrushPicture::of_tip(&loaded, false).unwrap(), mask);
+        assert_eq!(BrushPicture::of_tip(&loaded, true).unwrap(), own);
+    }
+
+    #[test]
+    fn opaque_stamp_replays_both_the_white_and_the_recolored_mask() {
+        let rgba: Vec<u8> = (0..16 * 16)
+            .flat_map(|i| {
+                if i % 16 < 8 {
+                    [255, 255, 255, 255]
+                } else {
+                    [255, 0, 0, 255]
+                }
+            })
+            .collect();
+        let shape = TipShape::from_imported_rgba("Two opaque halves", &rgba, 16, 16).unwrap();
+        let id = crate::brush::register_shape(shape);
+        for keep_colors in [false, true] {
+            let tip = Tip {
+                shape: id,
+                size: 32.0,
+                keep_colors,
+                ..Tip::default()
+            };
+            let stamp = figure_engine_line(
+                &[[48.0, 48.0], [49.0, 48.0]],
+                tip,
+                [[0.0, 1.0, 0.0]; 2],
+                false,
+            );
+            let image = render(std::slice::from_ref(&stamp), 96, 96).unwrap();
+            let mut painted = image
+                .bytes()
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 90);
+            if keep_colors {
+                assert!(
+                    painted.clone().any(|p| p[..3] == [255; 3]),
+                    "white survives"
+                );
+                assert!(painted.any(|p| p[0] > 230 && p[1] == 0), "red survives");
+            } else {
+                assert!(painted.clone().any(|p| p[1] > 0));
+                assert!(
+                    painted.all(|p| p[0] == 0 && p[2] == 0),
+                    "only the selected green"
+                );
+            }
+            let geometry = to_geometry(&[stamp]);
+            let stored = texts(&geometry, Domain::Detail, "pictures").unwrap();
+            assert_eq!(stored[0].contains(" rgb8="), keep_colors);
+            let again = render(&lines(&geometry), 96, 96).unwrap();
+            assert_eq!(image.bytes(), again.bytes());
+        }
+    }
+
+    #[test]
+    fn opaque_grayscale_stays_a_mask_even_in_a_four_channel_brush() {
+        let check = |width, height, pixels: &[u8]| {
+            let shape = TipShape::from_imported_rgba("Gray bars", pixels, width, height).unwrap();
+            assert!(shape.opaque_rgba.is_none());
+            let mask = BrushPicture::of_shape(&shape).unwrap();
+            assert!(mask.coverage.iter().any(|&c| c > 100));
+            assert!(mask.coverage.contains(&0));
+            assert_eq!(BrushPicture::of_tip(&shape, true).unwrap(), mask);
+            assert_eq!(mask.rgb, None);
+        };
+        check(2, 1, &[42, 42, 42, 255, 255, 255, 255, 255]);
+        let Some(folder) = std::env::var_os("SUE_COLOR_TIP_FIXTURES") else {
+            return;
+        };
+        let name = "testing_brush_512_bars.gbr";
+        let bytes = std::fs::read(std::path::Path::new(&folder).join(name)).unwrap();
+        let source = sue_io::brushes::read(name, &bytes).unwrap().remove(0);
+        assert!(source.keep_colors);
+        let (width, height, pixels) = &source.tips[0];
+        check(*width, *height, pixels);
+    }
+
+    #[test]
     fn a_line_of_the_new_engine_saved_and_opened_paints_the_same_bytes() {
         let (mut arena, layer) = drawn_layer();
         let _ = update_lines(&mut arena, layer, "Update lines").expect("legacy lines");
@@ -2913,6 +3462,128 @@ mod tests {
     }
 
     #[test]
+    fn stroke_input_flick_stops_at_cuts_and_keeps_the_original_lift() {
+        // A fast horizontal stroke normally runs on for another 32 px.
+        // A stale flick on its first piece would fill this entire gap.
+        let mut path = line([8.0, 30.0], [108.0, 30.0]);
+        for sample in &mut path.samples {
+            sample.speed = 1.0;
+            sample.pressure = 1.0;
+        }
+        let mut fast = to_engine(&path).unwrap();
+        let engine = fast.engine.as_mut().unwrap();
+        let brush = Arc::make_mut(engine.brush.as_mut().unwrap());
+        brush.preset.input.stabilization = 0;
+        brush.preset.input.flick = true;
+        engine.brush_hash = brush.hash();
+        let (mut arena, layer) = drawn_layer();
+        let _ = relined(&mut arena, layer, "Fast stroke", |_| Some(vec![fast])).unwrap();
+        let before = saved(&arena);
+        let source = lines(&geometry(&arena, layer));
+        let has_ink = |image: &RasterTile2D, left: usize, right: usize| {
+            image
+                .bytes()
+                .unwrap()
+                .chunks_exact(4 * image.width() as usize)
+                .any(|row| {
+                    row[4 * left..4 * right]
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[3] != 0)
+                })
+        };
+        let mut edit = relined(&mut arena, layer, "Cut", |lines| {
+            erase(lines, [58.0, 30.0], 8.0, Erase::Touched)
+        })
+        .unwrap();
+        let after = saved(&arena);
+        let stored = opened(&after);
+        let pieces = lines(&geometry(&stored, layer));
+        assert_eq!(pieces.len(), 2);
+        assert!(!pieces[0].recorded_input().unwrap().flick);
+        assert!(pieces[1].recorded_input().unwrap().flick);
+        let original = source[0].engine.as_ref().unwrap().brush_hash;
+        let first = pieces[0].engine.as_ref().unwrap();
+        assert_ne!(first.brush_hash, original);
+        assert_eq!(first.brush_hash, first.brush.as_ref().unwrap().hash());
+        assert_eq!(pieces[1].engine.as_ref().unwrap().brush_hash, original);
+        let raster = crate::doc::raster(&stored, layer).unwrap();
+        assert!(has_ink(raster, 15, 42) && has_ink(raster, 75, 100));
+        assert!(!has_ink(raster, 52, 64), "the erased gap stays clear");
+        assert!(has_ink(raster, 112, 119), "the original lift still flicks");
+        assert!(render(&pieces, 120, 80).unwrap().bytes() == raster.bytes());
+
+        // The artist can deliberately switch the first piece back on.
+        let on = Restyle {
+            flick: Some(true),
+            ..Restyle::default()
+        };
+        let allowed = restyled(&pieces, &[0], &on);
+        assert_eq!(allowed[0].engine.as_ref().unwrap().brush_hash, original);
+        assert_eq!(allowed[0].samples, pieces[0].samples);
+        assert_eq!(allowed[1], pieces[1]);
+        assert!(has_ink(&render(&allowed, 120, 80).unwrap(), 52, 64));
+        let off = Restyle {
+            flick: Some(false),
+            ..Restyle::default()
+        };
+        assert_eq!(restyled(&allowed, &[0], &off), pieces);
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(saved(&arena), before);
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(saved(&arena), after);
+
+        let crossed = [
+            source[0].clone(),
+            line([49.0, 10.0], [49.0, 60.0]),
+            line([67.0, 10.0], [67.0, 60.0]),
+        ];
+        let cut = erase(&crossed, [58.0, 30.0], 2.0, Erase::Intersection).unwrap();
+        assert_eq!(cut.len(), 4);
+        assert!(!has_ink(&render(&cut, 120, 80).unwrap(), 52, 64));
+        assert!(cut[1].recorded_input().unwrap().flick);
+
+        let mut split = source;
+        assert!(crate::correct::split(&mut split, 0, 50.0));
+        assert!(!has_ink(&render(&split[..1], 120, 80).unwrap(), 62, 105));
+        assert!(split[1].recorded_input().unwrap().flick);
+    }
+
+    #[test]
+    fn stroke_input_cuts_keep_each_visit_and_the_time_of_the_lift() {
+        let mut path = line([10.0, 20.0], [40.0, 35.0]);
+        let positions = [
+            [10.0, 20.0],
+            [20.0, 20.0],
+            [30.0, 20.0],
+            [20.0, 20.0],
+            [20.0, 20.0],
+            [20.0, 35.0],
+            [40.0, 35.0],
+        ];
+        path.samples.truncate(positions.len());
+        for (sample, at) in path.samples.iter_mut().zip(positions) {
+            sample.at = at;
+        }
+        let mut original = to_engine(&path).unwrap();
+        let engine = original.engine.as_mut().unwrap();
+        engine.pen[LANDING + 3].twist = Some(72.0);
+        engine.pen[LANDING + 4].pressure = None;
+        let mut pieces = vec![original.clone()];
+        assert!(crate::correct::split(&mut pieces, 0, 15.0));
+        let pen = &original.engine.as_ref().unwrap().pen;
+        let earlier = &pieces[0].engine.as_ref().unwrap().pen;
+        let later = &pieces[1].engine.as_ref().unwrap().pen;
+        assert_eq!(&earlier[..earlier.len() - 1], &pen[..LANDING + 2]);
+        assert_eq!(&later[1..], &pen[LANDING + 2..]);
+        assert_eq!(earlier.last(), later.first());
+        assert!(later.windows(2).all(|pair| pair[0].time < pair[1].time));
+        let read = lines(&to_geometry(&pieces));
+        assert_eq!(read[1].engine.as_ref().unwrap().pen, *later);
+    }
+
+    #[test]
     fn a_line_whose_samples_a_tool_changed_still_paints() {
         // Correct Line knows nothing of the engine: it changes samples,
         // and what the pen said is made again from them.
@@ -2970,7 +3641,7 @@ mod tests {
             main: Some([0.08, 0.08, 0.08]),
             sub: Some([1.5, -1.0, 0.5]),
             size: Some(12.0),
-            shape: None,
+            ..Restyle::default()
         };
         let out = restyled(&lines, &[1], &restyle);
         assert_eq!(out[0], lines[0], "a line not picked stays");
@@ -3025,6 +3696,206 @@ mod tests {
         // Kept and read again, the line is the same.
         let read = lines(&to_geometry(&out));
         assert_eq!(read[0].engine.as_ref().unwrap().brush_hash, new.brush_hash);
+    }
+
+    #[test]
+    fn stroke_input_replay_preserves_raw_samples_and_undo_bytes() {
+        let (mut arena, layer) = drawn_layer();
+        let mut original = line([12.0, 20.0], [104.0, 20.0]);
+        for (i, sample) in original.samples.iter_mut().enumerate() {
+            sample.at[1] += if i % 2 == 0 { 6.0 } else { -6.0 };
+            sample.lean = [0.25, -0.5];
+        }
+        let mut drawn = to_engine(&original).unwrap();
+        let engine = drawn.engine.as_mut().unwrap();
+        engine.scale = 1.25;
+        engine.pen[5].twist = Some(37.0);
+        let brush = Arc::make_mut(engine.brush.as_mut().unwrap());
+        brush.preset.input.stabilization = 0;
+        brush.preset.input.by_speed = true;
+        engine.brush_hash = brush.hash();
+        let _ = relined(&mut arena, layer, "Draw", |old| {
+            Some(vec![drawn, old[1].clone()])
+        })
+        .unwrap();
+        let ids = AttributeData::Text(vec!["first".into(), "legacy".into()]);
+        let _ = arena
+            .get_by_id_mut(layer)
+            .unwrap()
+            .ext_mut::<Geometry>()
+            .unwrap()
+            .set_attribute(Domain::Primitive, "future.id", ids.clone())
+            .unwrap();
+        let geometry_before = geometry(&arena, layer);
+        let base = lines(&geometry_before);
+        let before = saved(&arena);
+        let steady = Restyle {
+            stabilization: Some(85),
+            by_speed: Some(false),
+            ..Restyle::default()
+        };
+        let smooth = restyled(&base, &[0, 1], &steady);
+        let pixels = |lines: &[Line]| render(lines, 120, 80).unwrap();
+        assert!(
+            pixels(&smooth).bytes() != pixels(&base).bytes(),
+            "stabilization changes the path Sue paints"
+        );
+        let pressure = Response::new(&[[0.0, 0.0], [0.5, 0.1], [1.0, 0.4]]);
+        let change = Restyle {
+            pressure_curve: Some(pressure),
+            ..steady
+        };
+        assert!(change.input_only());
+        let previewed = restyled(&base, &[0, 1], &change);
+        let painted = pixels(&previewed);
+        let raster = crate::doc::raster_mut(&mut arena, layer).unwrap();
+        let patch =
+            crate::doc::diff_patch(raster.bytes().unwrap(), painted.bytes().unwrap(), 120, 80)
+                .unwrap();
+        *raster = painted;
+        let pixel_edit = RasterEdit::new(layer, "Line style", vec![patch]);
+        let mut edit = keep_input(
+            &mut arena,
+            layer,
+            geometry_before,
+            &previewed,
+            Some(pixel_edit),
+            "Line style",
+        );
+        let after = saved(&arena);
+        let changed = lines(&geometry(&arena, layer));
+        assert_eq!(changed, previewed);
+        assert_eq!(changed[1], base[1], "legacy neighbor stays as drawn");
+        assert_eq!(changed[0].samples, base[0].samples);
+        assert_eq!(changed[0].copies, base[0].copies);
+        let was = base[0].engine.as_ref().unwrap();
+        let now = changed[0].engine.as_ref().unwrap();
+        assert_eq!(was.pen, now.pen);
+        assert_eq!(
+            (was.seed, was.scale, was.device),
+            (now.seed, now.scale, now.device)
+        );
+        assert_eq!(changed[0].pressure_curve(), Some(pressure));
+        assert_eq!(changed[0].recorded_input().unwrap().stabilization, 85);
+        assert!(!changed[0].recorded_input().unwrap().by_speed);
+        assert_ne!(now.brush_hash, was.brush_hash);
+        assert_eq!(now.brush_hash, now.brush.as_ref().unwrap().hash());
+        assert!(
+            pixels(&changed).bytes() != pixels(&smooth).bytes(),
+            "pressure changes the ink"
+        );
+        let reopened = opened(&after);
+        let stored = geometry(&reopened, layer);
+        assert_eq!(stored.attribute(Domain::Primitive, "future.id"), Some(&ids));
+        let read = lines(&stored);
+        assert_eq!(read, changed);
+        let layer_pixels = crate::doc::raster(&reopened, layer).unwrap();
+        assert!(
+            pixels(&read).bytes() == layer_pixels.bytes(),
+            "replayed exactly after saving"
+        );
+        let restore = Restyle {
+            stabilization: Some(0),
+            by_speed: Some(true),
+            pressure_curve: Some(was.curve),
+            ..Restyle::default()
+        };
+        assert_eq!(
+            restyled(&read, &[0], &restore),
+            base,
+            "no smoothing baked into the samples"
+        );
+        let shape = Restyle {
+            shape: Some(Tip::default()),
+            ..Restyle::default()
+        };
+        assert!(!shape.input_only());
+        let reshaped = restyled(&read, &[0], &shape);
+        assert_eq!(reshaped[0].recorded_input(), read[0].recorded_input());
+        assert_eq!(reshaped[0].pressure_curve(), read[0].pressure_curve());
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(saved(&arena), before);
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(saved(&arena), after);
+    }
+
+    #[test]
+    fn stroke_input_shares_pictures_and_skips_unsupported_strokes() {
+        let legacy = line([0.0, 0.0], [30.0, 40.0]);
+        let mut pen = to_engine(&legacy).unwrap();
+        let picture = BrushPicture {
+            width: 2,
+            height: 2,
+            coverage: Arc::from([20, 255, 168, 0]),
+            rgb: None,
+        };
+        let hash = picture.hash();
+        let engine = pen.engine.as_mut().unwrap();
+        let brush = Arc::make_mut(engine.brush.as_mut().unwrap());
+        brush.pictures.push((hash, picture.clone()));
+        brush.preset.tip = TipSource::Images {
+            pictures: vec![PictureRef::Hash(hash)],
+            pick: sue_model::brush::Pick::Sequence,
+            keep_colors: false,
+        };
+        brush
+            .preset
+            .extra
+            .push(("sue.future.params".into(), vec![0, 1, 20]));
+        engine.brush_hash = brush.hash();
+        let mut mouse = pen.clone();
+        mouse.engine.as_mut().unwrap().device = Device::MOUSE;
+        let mut future = pen.clone();
+        future.engine.as_mut().unwrap().engine += 1;
+        let mut incomplete = pen.clone();
+        incomplete.engine.as_mut().unwrap().brush = None;
+        let mut missing_picture = pen.clone();
+        Arc::make_mut(
+            missing_picture
+                .engine
+                .as_mut()
+                .unwrap()
+                .brush
+                .as_mut()
+                .unwrap(),
+        )
+        .pictures
+        .clear();
+        assert!(!can_replay(&[missing_picture]));
+        assert!(mouse.pressure_curve().is_none());
+        let source = [legacy, pen.clone(), mouse, future, incomplete, pen];
+        assert!(can_replay(&source[..3]));
+        assert!(!can_replay(&source[..4]));
+        assert!(!can_replay(&source[4..]));
+        let change = Restyle {
+            stabilization: Some(700),
+            pressure_curve: Some(Response::new(&[[0.0, 0.0], [1.0, 0.25]])),
+            ..Restyle::default()
+        };
+        let out = restyled(&source, &[0, 1, 2, 3, 4, usize::MAX], &change);
+        for i in [0, 3, 4, 5] {
+            assert_eq!(out[i], source[i]);
+        }
+        assert_eq!(out[1].pressure_curve(), change.pressure_curve);
+        assert_eq!(out[2].engine.as_ref().unwrap().curve, Response::LINEAR);
+        assert!(Arc::ptr_eq(
+            out[1].engine.as_ref().unwrap().brush.as_ref().unwrap(),
+            out[2].engine.as_ref().unwrap().brush.as_ref().unwrap()
+        ));
+        for i in [1, 2] {
+            assert_eq!(out[i].recorded_input().unwrap().stabilization, 100);
+            let brush = out[i].engine.as_ref().unwrap().brush.as_ref().unwrap();
+            assert!(Arc::ptr_eq(
+                &brush.pictures[0].1.coverage,
+                &picture.coverage
+            ));
+            assert_eq!(
+                brush.preset.extra("sue.future.params"),
+                Some([0, 1, 20].as_slice())
+            );
+        }
+        let read = lines(&to_geometry(&out[..3]));
+        assert_eq!(read.as_slice(), &out[..3]);
     }
 
     #[test]

@@ -99,7 +99,7 @@ impl SuePaint {
     /// light table and cel buttons with the opacity and color mode on the
     /// first, then the cel being drawn and an entry for each layer on its
     /// light table and on the general one.
-    pub(super) fn cels_tab(
+    pub(crate) fn cels_tab(
         &mut self,
         ui: &mut Ui,
         body: Rect,

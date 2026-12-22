@@ -13,28 +13,98 @@ use super::{
 /// smaller, bilinear when larger, premultiplied so edges stay clean.
 #[must_use]
 pub fn resize_rgba(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
+    let to = to.map(|side| side.max(1));
+    let mut out = vec![0; to[0] as usize * to[1] as usize * 4];
+    resize_into(pixels, from, to, 0, 0, &mut out);
+    out
+}
+
+/// Fills consecutive rows of a resized image, starting at output row
+/// `top`. The caller composites just the requested full-width source
+/// rows, including the pixels across either edge needed by the filter.
+/// Every band uses the whole image's scale and pixel centers.
+///
+/// Returns false for an invalid range or buffer length.
+#[must_use]
+pub fn resize_rgba_rows(
+    from: [u32; 2],
+    to: [u32; 2],
+    top: u32,
+    out: &mut [u8],
+    read: impl FnOnce(std::ops::Range<u32>) -> Vec<u8>,
+) -> bool {
+    let Some(stride) = (to[0] as usize).checked_mul(4) else {
+        return false;
+    };
+    if from.contains(&0) || to.contains(&0) || out.is_empty() || !out.len().is_multiple_of(stride) {
+        return false;
+    }
+    let Ok(rows) = u32::try_from(out.len() / stride) else {
+        return false;
+    };
+    let Some(end) = top.checked_add(rows).filter(|end| *end <= to[1]) else {
+        return false;
+    };
+    if from == to {
+        let pixels = read(top..end);
+        if pixels.len() != out.len() {
+            return false;
+        }
+        out.copy_from_slice(&pixels);
+        return true;
+    }
+    let sy = from[1] as f32 / to[1] as f32;
+    let start = ((top as f32 * sy) as u32).saturating_sub(1);
+    let stop = ((end as f32 * sy).ceil() as u32)
+        .saturating_add(1)
+        .min(from[1]);
+    let Some(length) = (from[0] as usize)
+        .checked_mul(4)
+        .and_then(|stride| stride.checked_mul(stop.saturating_sub(start) as usize))
+    else {
+        return false;
+    };
+    if length == 0 || length > u32::MAX as usize {
+        return false;
+    }
+    let source = read(start..stop);
+    if source.len() != length {
+        return false;
+    }
+    resize_into(&source, from, to, start, top, out);
+    true
+}
+
+fn resize_into(pixels: &[u8], from: [u32; 2], to: [u32; 2], first: u32, top: u32, out: &mut [u8]) {
     let (w, h) = (from[0].max(1), from[1].max(1));
     let (nw, nh) = (to[0].max(1), to[1].max(1));
     let (sx, sy) = (w as f32 / nw as f32, h as f32 / nh as f32);
-    let mut out = vec![0; (nw * nh * 4) as usize];
-    for y in 0..nh {
+    let available = (pixels.len() / (w as usize * 4)) as u32;
+    for (index, row) in out.chunks_exact_mut(nw as usize * 4).enumerate() {
+        let y = top + index as u32;
         for x in 0..nw {
             let pixel = if sx <= 1.0 && sy <= 1.0 {
-                crate::warp::sample(pixels, w, h, (x as f32 + 0.5) * sx, (y as f32 + 0.5) * sy)
+                crate::warp::sample(
+                    pixels,
+                    w,
+                    available,
+                    (x as f32 + 0.5) * sx,
+                    (y as f32 + 0.5) * sy - first as f32,
+                )
             } else {
                 // The average of the source pixels this one covers.
                 let (x0, x1) = (
-                    (x as f32 * sx) as u32,
+                    ((x as f32 * sx) as u32).min(w - 1),
                     (((x + 1) as f32 * sx).ceil() as u32).min(w),
                 );
                 let (y0, y1) = (
-                    (y as f32 * sy) as u32,
+                    ((y as f32 * sy) as u32).min(h - 1),
                     (((y + 1) as f32 * sy).ceil() as u32).min(h),
                 );
                 let (mut sum, mut alpha, mut count) = ([0.0_f32; 3], 0.0_f32, 0.0_f32);
                 for py in y0..y1.max(y0 + 1) {
                     for px in x0..x1.max(x0 + 1) {
-                        let at = ((py.min(h - 1) * w + px.min(w - 1)) * 4) as usize;
+                        let at = ((py - first) as usize * w as usize + px as usize) * 4;
                         let a = f32::from(pixels[at + 3]) / 255.0;
                         for (channel, value) in sum.iter_mut().zip(&pixels[at..at + 3]) {
                             *channel += f32::from(*value) * a;
@@ -54,10 +124,9 @@ pub fn resize_rgba(pixels: &[u8], from: [u32; 2], to: [u32; 2]) -> Vec<u8> {
                     ]
                 }
             };
-            out[((y * nw + x) * 4) as usize..][..4].copy_from_slice(&pixel);
+            row[x as usize * 4..][..4].copy_from_slice(&pixel);
         }
     }
-    out
 }
 
 /// `tile` (straight RGBA8) made to fit inside `size` keeping its shape,

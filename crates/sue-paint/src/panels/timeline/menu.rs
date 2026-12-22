@@ -5,8 +5,7 @@
 //! own Time unit and Audio. The dock adds where the palette goes and
 //! "Hide Timeline Palette" under them.
 //!
-//! Left out, with the reason: Show split view and Graph Editor (Sue has
-//! neither, and Clip Studio grays the Graph Editor too), Manage timeline
+//! Left out, with the reason: Show split view, Manage timeline
 //! (the picker left of the ruler lists, switches and names timelines),
 //! Show 2D camera frames, Show camera path and Show all field guides
 //! (the camera's frame and path always show while it is edited), and
@@ -42,6 +41,8 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.edit.cut"),
             Item("anim.edit.copy"),
             Item("anim.edit.paste"),
+            Item("anim.edit.repeat"),
+            Item("anim.motion"),
             Line,
             Item("anim.cel.assign"),
             Item("anim.cel.assign_many"),
@@ -122,6 +123,13 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.frame.delete"),
             Line,
             Item("anim.exposure_sheet"),
+            Item("anim.graph"),
+            Item("anim.pins"),
+            Line,
+            Item("anim.storyboard"),
+            Item("anim.storyboard.add"),
+            Item("anim.storyboard.prev"),
+            Item("anim.storyboard.next"),
         ],
     ),
     Sub(
@@ -267,6 +275,12 @@ mod tests {
                 "anim.frame.insert",
                 "anim.frame.delete",
                 "anim.exposure_sheet",
+                "anim.graph",
+                "anim.pins",
+                "anim.storyboard",
+                "anim.storyboard.add",
+                "anim.storyboard.prev",
+                "anim.storyboard.next",
             ]
         );
     }

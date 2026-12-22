@@ -137,6 +137,16 @@ pub fn new_mask(
         }
     };
     let offset = LayerStyle::of(entity).offset;
+    layer_mask(layer, [width, height], offset, show)
+}
+
+/// Also used while a new layer is still pending in the same transaction.
+pub(super) fn layer_mask(
+    layer: EntityId,
+    [width, height]: [u32; 2],
+    offset: [i64; 2],
+    show: impl Fn(i64, i64) -> f32,
+) -> Result<(Edit, EntityId), String> {
     let mut pixels = vec![255; (width * height) as usize];
     for y in 0..height {
         for x in 0..width {

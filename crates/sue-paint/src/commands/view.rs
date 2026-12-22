@@ -314,9 +314,19 @@ switch!(crop_frame, crop_frame_on, crop_frame);
 switch!(bleed, bleed_on, bleed);
 switch!(page_image, page_image_on, page_image);
 switch!(tone_area, tone_area_on, tone_area);
-switch!(profile_preview, profile_preview_on, proof_on);
 doc_switch!(snap_ruler, snap_ruler_on, snap_ruler);
 doc_switch!(snap_special, snap_special_on, ruler_on);
+
+fn profile_preview(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.proof_on = !paint.proof_on;
+    if !paint.proof_on {
+        paint.proof_cache.invalidate();
+    }
+}
+
+fn profile_preview_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
+    flag(paint.proof_on)
+}
 
 fn flip_h_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
     paint
@@ -532,7 +542,7 @@ fn grid_settings(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
 }
 
 fn profile_settings(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::Proof(paint.proof_profile));
+    paint.dialog = Some(Dialog::Proof(paint.proof_settings.clone()));
 }
 
 fn fit_navigator(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {

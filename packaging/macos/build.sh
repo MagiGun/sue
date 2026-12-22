@@ -18,6 +18,7 @@ cd "$root"
 version="${SUE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')}"
 version="${version#v}"
 export SUE_VERSION="$version"
+build="$(bash packaging/package-version.sh "$version")"
 out="$root/dist"
 work="$root/target/macos-package"
 rm -rf "$work"
@@ -39,7 +40,7 @@ lipo -create -output "$cli/sue-cli" \
 if [ -n "${CI:-}" ]; then
   rm -rf target/aarch64-apple-darwin target/x86_64-apple-darwin
 fi
-sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${build%%[-+]*}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 cp LICENSE NOTICE "$app/Contents/Resources/"
 
 # The icon, every size iconutil wants, from the PNG.

@@ -60,8 +60,11 @@ Sliders), `color` (Color Wheel), `color_slider`, `color_set`,
 | `column <left\|right> <width> <group> <group> ...` | A column of palettes, from the window's edge inward; each group is `<weight>:<key>+<key>@<tab>` (its share of the column's height, its tabs, and the tab showing when it is not the first) |
 | `top <height> <group> ...`, `bottom <height> <group> ...` | The row across the top and the row under the canvas |
 | `float <x> <y> <width> <height> <key>` | A palette floating over the canvas |
+| `float-tabs <group>` | Group palettes with existing float rectangles into one floating window. A group uses the same tab order and active index as a column. |
+| `palette-lock` | Keep palette tabs and dividers from moving on drag. |
 | `window <x> <y> <width> <height> <key>` | A palette in a window of its own, placed from Sue's window |
 | `icon <key>` | A palette collapsed to an icon in the strip at the right |
+| `pin-left <key>` | Keep this collapsed icon on the left side. |
 | `icon-join <key>` | That icon shares a group with the one before it |
 | `fold <left\|right\|top\|bottom>` | A side or row folded into icons |
 | `hide <left\|right\|top\|bottom>` | A side or row closed, leaving a thin bar |
@@ -74,6 +77,10 @@ Sliders), `color` (Color Wheel), `color_slider`, `color_set`,
 | `bar <line>` | A line of `command_bar.txt` after its first ([`paint-command-bar-files.md`](paint-command-bar-files.md)), such as `bar command view.fit`. Sue Paint 0.0.75 wrote `bar hide <command>` and `bar add <command>`, still read: Sue Paint's buttons but those hidden, then those added |
 | `quick` | The workspace holds Quick Access's sets: the `quick` lines after it replace them |
 | `quick <line>` | A line of `quick_access.txt` after its first, such as `quick [Set 1]` |
+
+A palette can occupy one place. If an edited layout lists duplicates, Sue
+keeps the first valid placement, checking columns and rows before floating
+windows and icons. Invalid rectangles and extra group members are skipped.
 
 A palette the lines lack goes where the layout style has it. A workspace kept before it held the command bar (no `bar`
 line, no `quick` line) leaves the command bar and Quick Access as they
@@ -105,3 +112,19 @@ bar command file.new
 bar separator
 bar command view.fit
 ```
+
+## Sharing one layout
+
+Window, Workspace, Export Current Workspace writes a UTF-8 file with
+extension `.sueworkspace`. Its first line is `Sue Workspace 1`. A line
+with the name in square brackets follows. Then come the style, panel
+switches, optionally `strip tab`, and the layout lines in the exact form
+the dock writes. The name comes from the file stem. Limits are 180 bytes
+for the name, 2,048 bytes per dock line, 256 lines and 64 KiB overall.
+
+Import Workspace requires a complete layout for the current style.
+It previews the validated data and offers to switch after adding it.
+Name conflicts receive a suffix. Existing registrations are checked
+again before writing. A layout carries no file locations, command bars,
+menu entries, Quick Access sets, shortcuts, actions or defaults. Use
+Back to Previous Workspace in the same session to return after switching.

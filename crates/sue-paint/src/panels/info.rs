@@ -4,7 +4,9 @@
 //! menu chooses what shows and the unit (gap WS-22 of the 0.0.8 plan);
 //! the choices are kept in Sue Paint's data folder.
 
-use egui::{Align2, Pos2, Rect, Sense, Ui, pos2, vec2};
+mod metrics;
+
+use egui::{Pos2, Rect, Sense, Ui, pos2, vec2};
 use sue_wm::ui::{Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
@@ -136,8 +138,17 @@ impl InfoOptions {
 }
 
 /// The memory `bytes` take, as people read it.
-fn megabytes(bytes: usize) -> String {
-    sue_lang::number(bytes as f64 / (1024.0 * 1024.0), 1)
+fn megabytes(bytes: u64) -> String {
+    // Use decimal units consistently with the detailed readout.
+    sue_lang::number(
+        bytes as f64 / 1_000_000.0,
+        match bytes {
+            0 => 0,
+            1..1_000 => 6,
+            1_000..1_000_000 => 3,
+            _ => 1,
+        },
+    )
 }
 
 /// The canvas's lines: its size, print size, layers, zoom and angle
@@ -188,11 +199,13 @@ impl SuePaint {
     }
 
     /// The lines the Information palette shows now.
-    pub(crate) fn info_lines(
+    fn info_lines(
         &self,
         cx: &AppletContext<'_>,
         pointer: Option<Pos2>,
         pressed: Option<Pos2>,
+        storage: metrics::Storage,
+        pages: Option<u64>,
     ) -> Vec<String> {
         let options = self.extras.info;
         let mut lines = Vec::new();
@@ -208,19 +221,6 @@ impl SuePaint {
             .and_then(|entity| entity.property(sue_model::picture::DPI))
             .and_then(sue_core::Value::as_f64)
             .unwrap_or(72.0);
-        let layers = crate::doc::layers(arena, doc.picture);
-        if options.canvas {
-            let view = (doc.view.zoom, doc.view.rotation);
-            canvas_lines(&mut lines, size, dpi, layers.len(), view);
-        }
-        if options.memory {
-            let bytes: usize = layers
-                .iter()
-                .filter_map(|layer| crate::doc::raster(arena, layer.id))
-                .map(sue_core::RasterTile2D::byte_len)
-                .sum();
-            lines.push(tr!("info-memory", value = megabytes(bytes)));
-        }
         let unit = options.unit;
         if options.coordinates {
             if let Some(pointer) = pointer.filter(|pointer| viewport.contains(*pointer)) {
@@ -258,6 +258,14 @@ impl SuePaint {
             let length = f64::from((b - a).length());
             lines.push(tr!("info-length", value = unit.show(length, dpi)));
         }
+        if options.canvas {
+            let view = (doc.view.zoom, doc.view.rotation);
+            canvas_lines(&mut lines, size, dpi, storage.layers, view);
+        }
+        if options.memory {
+            lines.push(tr!("info-memory", value = megabytes(storage.pixels)));
+            metrics::details(&mut lines, doc, arena, storage, pages);
+        }
         lines
     }
 
@@ -269,7 +277,30 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let painter = ui.painter().with_clip_rect(body);
+        let pad = theme.space(Space::P8);
+        if body.width() <= 2.0 * pad || body.height() <= 2.0 * pad {
+            return;
+        }
+        let options = self.extras.info;
+        if options.memory
+            && let Some(doc) = self.doc_mut()
+        {
+            doc.canvas_report.watch(cx.view.now);
+        }
+        let (storage, pages) = self
+            .doc()
+            .filter(|_| options.canvas || options.memory)
+            .map(|doc| {
+                metrics::sample(
+                    ui.ctx(),
+                    &cx.world.arena,
+                    doc,
+                    &self.gpu,
+                    options.memory,
+                    cx.view.now,
+                )
+            })
+            .unwrap_or_default();
         let pressed = ui.ctx().input(|input| {
             input
                 .pointer
@@ -277,42 +308,55 @@ impl SuePaint {
                 .then(|| input.pointer.press_origin())
                 .flatten()
         });
-        let lines = self.info_lines(cx, self.pointer, pressed);
-        let font = theme.text_font(TextRole::Body);
-        let pad = theme.space(Space::P8);
-        let density = Density::of(ui);
-        let grid = sue_wm::ui::property_grid();
-        let area = body.shrink(pad);
-        // A row each, on the palettes' grid: what it is in the label
-        // column, the value after it (a line is "Label  value").
-        for (index, line) in lines.iter().enumerate() {
-            let top = area.top() + index as f32 * (density.row() + density.gap());
-            let rect =
-                Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), density.row()));
-            let row = grid.cells(rect, density);
-            let (label, value) = match line.split_once("  ") {
-                Some((label, value)) => (label, value),
-                None => ("", line.as_str()),
-            };
-            let at = if label.is_empty() {
-                row.rect
-            } else {
-                row.field()
-            };
-            sue_wm::ui::property_label(ui, theme, row.label, label);
-            painter.text(
-                pos2(at.left(), at.center().y),
-                Align2::LEFT_CENTER,
-                value,
-                font.clone(),
-                theme.text,
-            );
+        let lines = self.info_lines(cx, self.pointer, pressed, storage, pages);
+        let mut inner = super::child(ui, body.shrink(pad), "picture-info");
+        sue_wm::ui::ScrollView::vertical("sue-paint-info")
+            .on(theme.panel)
+            .show(&mut inner, theme, |ui| {
+                ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
+                for line in &lines {
+                    property(ui, theme, line);
+                }
+            });
+        // Pointer motion already requests a new frame. Refresh the
+        // throttled measurements while idle only when they are visible.
+        if self.doc().is_none() || (!options.memory && !options.canvas) {
+            return;
         }
-        // Keep it current while the pointer moves.
-        let _ = ui.interact(body, ui.scope_id().with("sue-paint-info"), Sense::hover());
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(100));
+            .request_repaint_after(std::time::Duration::from_millis(500));
     }
+}
+
+/// A property row may be several lines high on a narrow dock. Give the
+/// complete line to assistive technology even when its label is elided.
+fn property(ui: &mut Ui, theme: &Theme, line: &str) {
+    let Some((label, value)) = line.split_once("  ") else {
+        crate::dialogs::note(ui, line, theme);
+        return;
+    };
+    let density = Density::of(ui);
+    let grid = sue_wm::ui::property_grid();
+    let width = ui.available_width().max(1.0);
+    let trial = Rect::from_min_size(ui.next_widget_position(), vec2(width, density.row()));
+    let room = grid.cells(trial, density).field().width().max(1.0);
+    let font = theme.text_font(TextRole::Body);
+    let galley = ui
+        .painter()
+        .layout(value.to_owned(), font.clone(), theme.text, room);
+    let height = density.row().max(galley.size().y + density.gap());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, line));
+    let row = grid.cells(rect, density);
+    sue_wm::ui::property_label(ui, theme, row.label, label);
+    let field = row.field();
+    let top = if galley.rows.len() == 1 {
+        sue_wm::ui::cap_centered_top(field.center().y, font.size)
+    } else {
+        field.center().y - galley.size().y * 0.5
+    };
+    ui.painter()
+        .galley(pos2(field.left(), top), galley, theme.text);
 }
 
 #[cfg(test)]

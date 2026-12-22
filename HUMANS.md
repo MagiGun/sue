@@ -7,8 +7,8 @@ musicians, filmmakers, makers and coders. It has no technical jargon. When a ter
 needs explaining, it is explained the first time it appears.
 
 > **Where things stand:** This guide describes the experience Sue is built for.
-> Sue already opens its own window on Sue START, the list of your recent
-> projects (or straight in the workspace when there are none). You can
+> Sue opens on Sue START. Choose Draw to enter the workspace, or open
+> a recent project, a sample painting or a new canvas directly. You can
 > paint in Sue Paint, where any picture file opens as a canvas; writing
 > and video editing are disabled for now, to be folded into Sue. Everything you change can be undone, and
 > `Ctrl+S` saves everything you made as one project file. The big studios
@@ -73,9 +73,27 @@ the page leaves room at its end, so you can always scroll past them.
 
 ### Sue START
 
-**Sue START** is the page Sue opens on when you have work to go back to.
-It shows your **recent projects**, newest first, as cards with their
-pictures, and nothing else. Click a card to open it where it belongs.
+**Sue START** opens the first time you run Sue. Press **Draw** to enter
+Sue Paint. If you already have work open, Draw brings you back to the
+same canvas. The Sue menu and File menu both return to Sue START.
+
+**Open sample** creates a new copy of *Evening crossing* with five
+separate layers. Move the boat or repaint the sky. Saving your work
+leaves the example unchanged. The **New canvas** choices make common
+sizes immediately. For a custom page, choose **New** or press `Ctrl+N`.
+
+**Recent projects** starts with twelve pictures and projects, newest
+first. Use **Show more** for older work. Select a card to open it. Press
+`Ctrl+F` or tap the search box to find a name, folder or label. Press `Enter` to open the first available match.
+The button beside search switches between large pictures and a compact
+list. The list opens by default on a small screen. Drop a picture on
+Sue START to open it as a canvas. Drop it on a canvas to add a layer.
+
+Use the star on a project to keep it in **Favorites**. The star beside
+the heading switches between recent and favorite projects. Press the tag
+beside the heading to filter by label. Press a project's tag to edit
+its labels. These changes stay on this device. Removing a favorite leaves
+the file and the recent list alone.
 
 - A project whose file is gone (moved, renamed or deleted) stays on the
   list **greyed out**, with **File not found** under its name. It cannot be
@@ -87,49 +105,27 @@ pictures, and nothing else. Click a card to open it where it belongs.
   the notice that says so has **Undo**, which puts it back where it
   stood. Only the list forgets it: the file itself is never touched.
 - Work Sue kept for you that was never saved (Sue keeps it a minute after
-  you change it, and again when you quit, so a crash loses nothing) shows
+  you change it, and again when you quit) shows
   among the cards too, as **Not saved**. Click it to bring it back. Its
   **x** (or **Discard** in its right-click menu) throws it away at once;
   the notice that says so has **Undo**, which brings it back until Sue
   starts again.
-- With nothing on the list, Sue START says so ("No recent projects").
+**Open** (`Ctrl+O`) asks for a file. **Recovery Points** lists saved
+versions on this device and lets you save one as a separate project.
+**Command Palette** (`Tab`), **Settings** (`Ctrl+,`) and **About Sue**
+are at the foot of the side bar. On a phone or a narrow window the
+icons take less room. Scroll the bar if the screen is short.
 
-**The side bar.** Down the left of Sue START runs a plain side bar of
-buttons, each with its icon, its name and its keys dimmed at its right:
-
-- at the top, what makes something: **New** (`Ctrl+N`: it goes into the
-  workspace and opens the New dialog for the canvas) and **Open**
-  (`Ctrl+O`: the system's open dialog);
-- at the bottom, Sue's own: **Command Palette** (`Tab`), **Settings**
-  (`Ctrl+,`) and **About Sue**.
-
-Each does exactly what its key and its menu item do, and its tooltip
-says what that is. In a window narrower than about 720 points, and on a
-phone, the bar shows only the icons (each as large as a finger needs on
-a touch screen), and the tooltips still name them. A button whose
-command is not there (Settings, if nothing provides it) does not show.
-The keys the buttons name are no longer repeated in a line under the
-cards.
-
-**How you make and open files.** When there is nothing recent, Sue does
-not open on an empty Sue START at all: it opens straight into the
-workspace, whose empty page ("No canvas is open") offers **New** and
-**Open** and says the keys: "Ctrl+N new, Ctrl+O open, or drop a picture
-here". A picture dropped there opens as a canvas. The workspace's File
-menu has New, Open and Open Recent as always. On Sue START itself the
-side bar's New and Open (or `Ctrl+N` and `Ctrl+O`) make and open files,
-and the command palette (`Ctrl+Enter`) finds everything.
-
-The Sue menu goes back to Sue START from the workspace. In Settings,
-General, **Open At Launch** can send Sue straight into the workspace
-every time instead; `Ctrl+Z` undoes that like any other change.
+To open straight in Paint next time, clear **Show Sue START at launch**.
+You can change this again on Sue START or in **Settings**, **General**,
+**Open At Launch**.
 
 The arrow keys walk the cards (up and down by a row), `Enter` opens the
 one in focus, `Delete` takes it off the list, and the Menu key or
 `Shift+F10` opens its right-click menu.
 Left from the first column goes into the side bar, where Up and Down
 walk the buttons, `Enter` or `Space` presses one and Right goes back to
-the cards. With no cards, focus starts on New.
+the cards. With no cards, focus starts on Draw.
 
 ### The Sue button and its menu
 
@@ -316,8 +312,7 @@ the left, as wide as the tablet upright and as tall as it on its side. On a
 computer it is a window that grows with yours up to a comfortable size and
 shrinks into a small one.
 
-Under General, **Open At Launch** is Sue START (Sue opens there when you
-have recent projects, else in the workspace) or the workspace every time.
+Under General, **Open At Launch** chooses Sue START or the workspace.
 Sue START lists your 12 most recent projects. **Autosave Every** says how
 soon after a change Sue keeps unsaved work that Sue START can bring back
 (0 turns it off). Sue picks how smooth and how frugal to be for your
@@ -354,8 +349,8 @@ Sue. CONTRIBUTING.md explains how to add a language or improve one.
 
 ## Sue Paint: painting and illustration
 
-Sue Paint is Sue's workspace: open a recent project on Sue START, or
-start Sue with nothing recent, and the page becomes a painting studio. If you have used a painting app, it will feel familiar.
+Sue Paint is Sue's workspace. Choose **Draw** in Sue START or open a
+recent painting to enter it.
 How close it is to Clip Studio Paint EX is tracked in
 [`docs/paint-parity.md`](docs/paint-parity.md), a row for every feature,
 with percentages and how to check and update it.
@@ -367,10 +362,208 @@ any palette. Your recent pictures and projects are on Sue START, and
 File, **Sue START** goes there (the command palette finds it too).
 Materials are in the Material palette.
 
+**Switching workspaces.** In Window, Workspace, choose Illustration,
+Comics, Animation, Lettering or Concept Art. To try a different layout
+without losing the one you arranged, choose **Back to Previous Workspace**
+in the same session. Register a layout to keep a named version for later.
+A palette menu's **Lock palette dragging** stops accidental drags of tabs,
+palettes and dividers. You can still change tabs, open palettes or move one
+deliberately from its menu. Use the chevron for a list of tabs when a group
+runs out of room. Use the arrows on a long strip of collapsed palettes to
+reach the rest.
+
+**Putting a picture on a page.** Drop an image on the canvas where you
+want it. It gets a new layer of its own. Drop it on the tab strip to open
+a separate canvas. File > Place Image puts it in the middle. For several
+pictures, choose layers, animation frames or separate canvases.
+
+- Choose **Transform** to move, resize, turn, skew or adjust perspective.
+  Drag inside to move the picture, drag a corner to resize it or drag
+  outside to turn it. **Fit** scales the picture to fit your page.
+- Choose **Mesh** to pull on a grid. Change the grid size before pulling
+  points. **Pins** lets you hold one part still while moving another.
+- Open the gear for exact numbers and settings on a small canvas.
+  **OK** keeps the edit. **Cancel** restores the imported picture.
+  The close button on the placement bar simply leaves the layer in place.
+  Once the bar is gone, use Edit > Transform to change it again.
+
+On a vector layer, pick paths with Object, select an area that crosses
+the paths or leave everything unselected to transform the whole layer.
+The box transform keeps strokes editable. Use the line width option to
+scale the ink too, or keep its thickness. **Keep original image** makes
+editable copies. Mesh and Pins need a raster layer.
+
+Opening a photo applies its stored rotation and mirror direction. Sue
+can read the print resolution and convert supported RGB profiles to sRGB.
+Use a Sue project to keep layers when a flat file would lose information.
+The original photo's location tags do not travel with the new project.
+
+**Undoing a palette move.** Use Window, Undo Palette Layout after a
+tear-off, resize, fold or close. Redo Palette Layout goes forward again.
+A long drag counts as one step. Changing the selected tab costs no step,
+and the drag lock stays as you set it. The last 32 steps belong to this
+layout in this session. When switching workspaces, use Back to Previous
+Workspace to get back to the one you left.
+
+**Sharing a layout.** Use Window, Workspace, Export Current Workspace
+to save a named `.sueworkspace` file. Import Workspace previews a file
+before adding it. Use the same layout style on both computers. You can
+register it without switching. Personal shortcuts and commands stay local.
+
+**Working in Layers.** The three rows start with New, Lock and Mask when
+there is room. Look in More layer controls when the panel is narrow.
+Sweep the pen down the eyes to change several layers in one undo step.
+Move out of the column to pass over a layer you want to keep.
+
+**Reusing a drawing.** Select a color raster layer and use Layer, Linked
+Artwork, Copy Layer Link. Use Paste Linked Layer on any canvas in this
+project. Move, scale, rotate or mask a placement on its own. Use Go to
+Source Layer to change the pixels everywhere. A missing source shows
+the picture embedded at the time of linking. Relink to a new source or
+choose Make Independent to keep one placement separate. Rasterize that
+placement to paint directly on it. Keep a `.sue` copy for the links.
+
+**Matching colors across a project.** Under Layer, Project Colors, add
+a drawing color and use New Linked Fill. Edit the swatch to recolor
+every fill tied to it. Existing brush marks keep their color. Use Undo
+Project Color Change for a shared edit. Unlink Fill and Keep Color
+lets one fill keep its current appearance when the swatch changes.
+
+**Finding artwork.** Ctrl+F also finds canvases, layers, materials,
+stamps and personal or project colors. Try a layer name or a hex color.
+Choose a stamp to switch to its brush or make one from a tip.
+
+**Finding a brush control.** In Paint, press Ctrl+F. Search for a brush
+name, a setting or an input such as pressure. Use the arrow keys and Enter
+to pick a match. The settings listed are for the tool you have selected,
+including rows that are hidden from Tool Property. Esc returns to drawing.
+
+**Making a chisel tip.** Open Sub Tool Detail, Brush Tip. Set Thickness,
+then choose Thickness by. Choose Pen tilt to shade sideways, Pen pressure
+for a flexible marker or Stroke speed to try it with a mouse. Adjust the
+second slider for the thickness at full input. A flat tip can also turn
+with your pen or the direction of a line. A custom imported curve keeps
+its original shape.
+
+**Painting with a color stamp.** In Brush Tip, Keep tip colors uses the
+image's own colors. Turn it off to use your drawing color through the
+same brush. A grayscale tip uses the drawing color. When a brush uses
+a full-color picture with an opaque background, white paints white.
+Drawing with transparent color uses the eraser mask. Sub Tool and
+Tool Property show color stamps in their own colors. Use Add Sub Tool
+under the brush list to load a file, or press Ctrl+F to find a brush
+tip in the materials you already have. Checkboxes in the search results
+show On or Off so you can check how a brush will paint before opening
+the full settings.
+
+**Typing a color.** Click the color chip in Color Wheel to open Color
+Settings. Try `#f86`, `#ff8866` or `rgb(255 136 102)`. Where transparency
+is available, add the alpha as the last hex pair. Click the current color
+to restore it. A hue picked while the value is zero will show when you
+raise the value. Main and sub colors remember separate hues.
+
+**Finishing a pen line.** Lift while moving for a flick. To stop the line
+at its tip, rest the pen for a moment before lifting. This also works
+with a tablet that sends no more positions when the nib stops moving.
+
+**Checking a script.** Open Story Editor. Select a line to see where it
+sits on the page. Use Find exact text and Replace all to change matching
+words. Check the draft on each page before using OK. In Language drafts,
+export a sheet, keep its identifiers and source columns, and fill in the
+language columns. Open the finished sheet in the editor, choose a
+language and review its rows. Applying them keeps the original in the
+Sue project. Undo takes back the edit. Make a copy before rasterizing
+lettering, which turns the words and their drafts into pixels.
+
+**Planning a print.** In View, Color Profile, Preview Settings, choose a
+CMYK printer profile supplied by your printer. The canvas preview leaves
+the drawing alone. Turn on Use CMYK for Print and Export PDF if the
+printer also wants CMYK output. The choice lasts for this session.
+In Print Settings, check the paper preview, printed size and effective
+resolution. Orange edges warn of clipping. This thumbnail shows placement.
+Check color on the canvas. Export PDF keeps each page's own size.
+Print prepares a PDF for your viewer. You can keep drawing while Sue
+prepares a book, or cancel it in the progress notice.
+
+**Editing a stroke.** Draw on a vector layer and use the Object tool
+to pick the line. In Tool Property, adjust stabilization, the speed
+response or Flick. A pressure curve is also available on recorded pen
+strokes. You can return to a linear response or apply the pen curve you
+use now. The original samples stay with the line. One undo takes back a
+slider drag. Lines without the necessary recorded input stay as they were.
+
+**Setting up a drawing session.** Drag a palette tab onto another header to
+join its tabs, toward a panel edge to split the space, or onto the canvas
+to float it. The highlight shows where it will land. Hold Ctrl to float
+over a dock. Hold Shift while dragging to keep a group of tabs together.
+Drag a tab onto a floating palette to share the same window. Drag just
+one tab out to separate it. Choose **Pin to the left icon strip** in a
+palette's menu to keep it beside the tools. Esc cancels a move or resize.
+Drag the line between two
+palettes to give one more room. The initial widths adapt to a laptop
+screen and Sue remembers a width you choose yourself.
+
+Try a soft landing and a slow lift in **Pen Pressure Settings**. Raw is
+what the pen reports and Adjusted is what the curve sends to the brush.
+The sample rate counts the packets arriving at Sue during the last half
+second. A short tap may have too few packets for a reading. Imported
+`.sut` tools show a warning when Sue needs to use a preview or cannot
+find an image.
+
+After you undo and try a different edit, open **View branches** in the
+History palette. Pick a diamond to return to the split, or choose the end
+of a branch to restore that version. Recent branches can show small
+previews. The other paths stay available while you work on that canvas.
+
+Try **Load both colors** under **Ink** on a mixing brush. Set your two
+drawing colors, then change **Color transition** and **Load angle**.
+Each side picks up paint independently. **Pigment mixing** lets you blend
+yellow with blue to make green. Turn it off for ordinary RGB mixing.
+
+To fill a shape with a repeat, make a selection and choose **Layer >
+New Layer > Pattern**. Adjust the motif, colors, repeat size and seed.
+Use **Edit Pattern** in Layer Property to change the tile later.
+**Keep as Image Material** keeps the tile and removes its pattern
+controls. You can undo that step.
+
+The **Information** palette reports the renderer in use, canvas update
+time, tile cache and estimated pixel memory. Canvas time includes the
+CPU work to submit a frame. GPU execution takes additional time.
+
+If an export to `.clip` would lose layers or change their appearance or
+editability, check the review before writing. **Write a copy** creates
+the named file alongside your export and leaves the Save destination as
+it was. Keep your original until you have checked the result.
+
 **Help** in Sue Paint's menu bar links to the basic tips, this guide
 online, frequently asked questions, contact and feedback on the Sue
 site and GitHub. Sue Paint's colors, where its materials are kept and the pen
 pressure curve are rows of Settings, Sue Paint.
+
+**Open a comic.** Choose File > Open comic pages and select one .cmc
+with its .clip pages in the same folder, or select several .clip files.
+A story index supplies reading order. Without one, check the order the
+picker returned in Page Manager. Click a thumbnail in the dock to open its page. Use File > Import Report on each
+page to check editable type, approximations and retained source data.
+Copy the report to keep with your notes. Use File > Open for individual
+pictures or native projects. A newly saved project remembers the current
+canvas. A project from an older version can lack that information.
+
+**Exchange Photoshop files.** Opening PSD or PSB brings over supported
+groups, layer masks, locks, off-page pixels and print resolution. Use
+File > Import Report to check live Photoshop features that can change
+or flatten. A Photoshop copy can include rendered adjustments in the
+merged image without preserving the live adjustments in the layers.
+Check the review before replacing an existing file.
+
+**Place an image.** Drop it on the canvas or choose Place Image for
+one layer. To bring over the source layers, choose File > Import >
+Image as Separate Layers. Open the file separately to start a new canvas.
+
+**Prepare the book.** Save a lettering style for repeated dialogue, check
+fit, then run Preflight on the whole story. Review type, page dimensions,
+bleed and resolution before printing. The Webtoon export preview shows
+where the phone screen ends and where files split.
 
 **Saving keeps a Sue project.** File, Save keeps a picture in a Sue
 project (`.sue`), with everything Sue Paint knows about it. Clip Studio
@@ -378,9 +571,8 @@ Paint's `.clip` is a conversion both ways. Sue Paint opens `.clip` files
 however they are opened (its own Open, the Sue menu's Open File, a drop on
 the window, Sue START), with folders and their blend modes,
 clipping, masks, paper, gray layers and pixels past the canvas's edges;
-text and vector layers come in as the pixels Clip Studio last drew for
-them, and correction, gradient and fill layers as empty layers in their
-places, since Sue cannot redo those effects yet. What Sue cannot show is
+recognized text and vectors can remain editable. Check mixed styles,
+substitute fonts and line breaks. What Sue cannot show is
 kept with each layer: a layer you leave alone goes back into the file
 exactly as it came, and a layer you change is written as Sue has it. The
 notice says which layers did not convert exactly. On a canvas opened
@@ -423,24 +615,37 @@ color and the layers. **...** has Export image, Export timelapse, Flip
 horizontal view, See reference images, Create animation, Canvas setting,
 Preferences, Draw with Fingers, Switch to Studio Mode and Help.
 
-**Studio Mode** is closer to the desktop. A column at the left holds the
-menu, the brush and eraser swap, your pen (tap it again for every tool),
-the lasso and the object tool, then the brush size and opacity on
-vertical sliders and your color. Along the bottom a row of palettes
-(navigator, layers, layer property, tool settings, color, materials,
-timeline, reference pictures) sits over a command bar: back, save, undo,
-redo, Draw with Fingers, transform, select all, copy, cut, paste and
-record timelapse. The button at the top right goes fullscreen. The edge
-key bar comes in from either side of the canvas: swipe in from the left
-or right edge (or tap the small tab there) and it comes in see-through,
-over the picture; swipe in again and it is pinned beside the canvas,
-which makes room for it; swipe it back out, or tap its arrow, to put it
-away. On it, Esc, Ctrl, Shift, Alt and Space stay down until you tap them
-again, and T1 to T7 run commands you choose in Settings (Sue Paint, Phones
-and Tablets, Studio Mode key T1 and on); its last button opens that
-page. The menu button opens Sue START, Switch to Simple Mode, App
-Settings and every menu. Settings, Sue Paint, Touch mode switches between
-the two modes too.
+**Studio Mode** uses the desktop workspace. On a tablet you can drag
+tabs, resize the docks, float a group, work with more than one canvas
+and use Window > Workspace. Choose **All palettes** to find a palette by
+name, including one you closed. A palette in a group comes to the front.
+The top bar also has a button for drawing fullscreen.
+
+On a phone, tap the menu and use its search field to find any command.
+Tap the brush again for the tools. Use **All palettes** to open a full
+desktop palette, including its own menu. Pull the top of a palette up
+to expand it, or use the arrow. Turn the phone sideways to keep it
+beside the picture. Swipe through long lists or pan a wide dialog.
+
+**Workspace layout** in the menu follows the available room in Auto.
+Choose Desktop to use the docks even on a phone, or Compact to keep
+the canvas clear even on a large display. Choosing a workspace or
+moving a palette to a dock brings that layout into view. Switch back
+to Auto whenever you like. A resize leaves your dock arrangement alone.
+
+Tap the keyboard to bring up the modifier keys. On a wide display you
+can also swipe in from an edge. Pin the keys to keep them in place.
+Ctrl, Shift, Alt and Space stay down until tapped again. Esc releases
+them. Choose the actions of T1 through T7 under Settings > Sue Paint >
+Phones and Tablets.
+
+**Editing on a touch screen.** Place an image with File > Place Image.
+Use the row above the bottom tools to move it, fit it, bend a mesh or
+set pins. **Settings** holds exact scale, position and rotation, including
+the pivot. **OK** keeps the change. **Cancel** restores the picture.
+Selecting an area brings up a different row. Use More to read the
+commands and choose which buttons you want there. A tap on these rows
+cannot start a stroke. The same rows work in Simple and Studio modes.
 
 **Draw with Fingers** decides what a finger does on the canvas. On, a
 finger draws with the tool. Off, a finger only moves the view and the pen
@@ -645,9 +850,9 @@ Once a canvas is open:
   are as your default, and Reset to Default puts everything back that way
   (choose it again to get the layout style's own layout, as it was at
   first). The workspace in use is checked, and Reload puts it back as you
-  registered it. Illustration and Animation are workspaces Sue Paint
-  ships (Animation opens the Timeline and puts Animation Cels beside the
-  layers). A workspace keeps the command bar's buttons too. The layouts
+  registered it. Illustration, Comics, Lettering, Concept Art and Animation
+  come with Sue Paint. Animation opens the Timeline and puts Animation Cels
+  beside the layers. A workspace keeps the command bar's buttons too. The layouts
   and workspaces are plain text files in Sue Paint's data folder, which
   you can copy, share and edit (`docs/paint-workspace-files.md`).
   `Tab` (Window, Hide All Palettes) hides every palette but the command
@@ -868,7 +1073,9 @@ Once a canvas is open:
   contrast, inverted, emphasized where the stroke is light, in a texture
   mode, and on every dab or on the whole stroke. Watercolor edge gives a
   brush a darker rim (range, opacity, darkness, blurring width, and
-  whether it is made only when the pen lifts); Dual brush lays the
+  whether it is made only when the pen lifts). Raise Pigment pooling to
+  concentrate the brush color around the rim. Zero keeps the old edge.
+  Dual brush lays the
   stroke through a second tip. Open a row's eye to see it in Tool
   Property too. Oil paint and the other mixing brushes carry the paint
   they pick up: white dragged out of black goes gray and takes the black
@@ -988,6 +1195,22 @@ Once a canvas is open:
   rulers show. Correct Line's Pinch can hold the far end, add a control
   point and connect lines, Redraw can leave its end free, connect and
   simplify, and Fill leftover and Select garbage join Remove dust.
+- **Plan a shot.** On a page with a timeline, choose Animation >
+  Timeline > Add Selection to Storyboard. Without a selection the
+  current drawing holds for a second. Use Storyboard to reorder panels,
+  edit notes, preview timing with sound or export a PDF or movie.
+- **Time dialogue.** In Audio Clip Settings, try Lip cues on with an
+  unlocked animation folder. O and C suggest open and closed mouths
+  from sound levels. Existing labels stay in place. Background sounds
+  can trigger a cue. Undo before trying a different level.
+- **Control movement.** Under Animation > Timeline, open Graph Editor
+  to move a key or pull its handles. Try Animate Pins on an unlocked
+  raster layer. Pin the part that should stay put, add a second pin,
+  switch to Pose Pins and drag that pin at a later frame. Use Space
+  to preview. OK applies the rig in one undo step.
+- **Reuse motion.** Under Animation > Edit Track, choose Repeat Selection
+  for a loop or Motion Presets to keep a move for another layer or camera.
+  Use the timeline's sound option in Movie export for stereo audio.
 - **Animation:** File, New, Animation (or New Animation Cel on any picture)
   starts a timeline. The Timeline palette, laid out as Clip Studio Paint's,
   makes folders and cels, plays and stops (with loop), steps frame by frame
@@ -1077,6 +1300,56 @@ Once a canvas is open:
   Convert to Lines and Tones makes line art from the pose to draw over;
   Convert to Vector Lines and Tones makes those lines strokes you can
   reshape with the vector tools.
+- **File > Import > 3D Data** accepts static FBX 7.x meshes. Embed PNG
+  or JPEG textures before export. For a rigged character use GLB or VRM.
+  Sue keeps the converted model inside your drawing.
+- **Pose library** in Tool Property or **Layer > 3D scene** shows the
+  figure before you change it. Drag the preview to turn it. Try choosing
+  **Upper body** on a seated figure or selecting one hand and opening
+  the Hands collection. **Strength** mixes the gesture with your starting
+  pose. **Mirror** copies or swaps arms, legs and hands independently.
+  Left and right belong to the figure. **Apply pose** makes one change.
+  Cancel leaves the figure as it was.
+- **Pose** and **Camera** separate joint picks from camera drags. Select
+  a wrist or ankle, then pin it to hold it in place. Use the red swivel
+  handle or the five degree steps to turn the elbow or knee around the
+  limb. When several parts overlap, use Next to reach the one behind.
+  On a phone these actions have a row under the drawing.
+- **File > Import > Pose from BVH motion** opens a local motion clip on
+  the selected body or compatible VRM avatar. Play it, pause or drag to
+  the frame you want, then choose the part and strength. This takes one
+  pose from the clip. It keeps the size and position of your character.
+- **All Sides View** lets you examine a model from four directions. Click
+  a pane or press `1` to `4`, drag to orbit, Shift-drag to pan and scroll
+  or pinch to zoom. Press `F` to fit, `R` to reset. **Use as Camera**
+  applies only the chosen view. The other views are for reference.
+- **Move objects** in Tool Property lets you pick a visible model on
+  the page and move it while the camera stays put. Use **Select 3D layers**
+  or choose consecutive layers yourself. **Copy camera to selected** and
+  **Copy lighting to selected** take settings from the active layer.
+  **Render 3D snapshot** shows which surfaces are in front of the others.
+  Each object keeps its own shadows. **Add snapshot** hides the editable
+  sources and puts their picture above them. Undo shows them again.
+- With a mapped imported model in a shaded view, select its **Material**
+  and tick **Paint on model**. Pick your drawing color, brush size,
+  hardness and opacity. Draw on a visible part of that material and lift
+  to apply. Erasing reveals the original surface. Esc cancels the current
+  stroke. If the model uses the same part of a texture twice, your paint
+  appears in both places. The added paint travels with the model.
+- Select an imported model, then choose **File > Special Export > Batch
+  Export Textures**. Give the ZIP a new name. Each mapped material has a
+  Color image and a transparent UV guide. Where you painted, place Paint
+  over Base to work on the brush marks separately. An Original paint file
+  preserves the original stroke pixels when the export size differs. The
+  color map has the material tint without vertex colors or scene lights.
+- On the separate drawing head, adjust gaze, eyelids and jaw, then turn
+  the head to check the overlap of the lids and the shape of the mouth.
+  The rounded upper arch is a guide to the teeth as a group.
+- Choose **Match perspective ruler to 3D** in the Layer menu to draw in
+  the same perspective as the selected object. The ruler captures that
+  camera angle. Run the command again after changing the camera. For
+  an inked result, preview **3D lines and tones** and adjust the edges
+  before making the layers.
 - **3D Tool Property:** with the Object tool on a 3D layer, Tool
   Property is in sections. **3D object**: drag its buttons to move the
   object, turn it, or slide it along the ground (or focus one and use
@@ -1101,13 +1374,12 @@ Once a canvas is open:
 - **3D hands and heads:** Layer, New Layer, **3D Hand** and **3D Head**
   pose the same way: drag a finger joint to curl it, or the neck or jaw
   to turn, tilt or open the mouth. The hand is a detailed model with
-  knuckles, tendons, veins and nails, left or right. Sue has sixteen
+  knuckles, tendons, veins and nails, left or right. Sue has 21
   hand poses (a fist, pointing, a peace sign, thumbs up, holding, OK,
-  pinch, claw and more) and twenty body poses; a hand pose dropped on a
-  body closes its hands (the one whose arm is picked, or both). The
-  head's poses are front,
-  three-quarter, looking up or down, turned, tilted and an open mouth for
-  the head. **Register pose as material** in Tool Property keeps any
+  pinch, claw and more) and 26 body poses. A hand pose dropped on a
+  body sets its hands (the one whose arm is picked, or both). The 12
+  head poses include a three-quarter turn and sideways glances.
+  **Register pose as material** in Tool Property keeps any
   pose in the Material palette's Poses, with a picture of it; double-click
   one to pose the figure, hand or head you have picked, or to add a new
   one in that pose.
@@ -1140,8 +1412,8 @@ Once a canvas is open:
   another program, not allowed by Windows' privacy settings, unplugged)
   and offers Try Again. Windows only for now.
 - **3D layers:** Layer, New Layer, 3D Layer puts a cube, sphere, cylinder,
-  cone, plane, prism or pyramid on the canvas, and File, Import, 3D Data brings in an OBJ
-  model. With the Object tool (O), drag to turn the camera, Shift and drag
+  cone, plane, prism or pyramid on the canvas, and File, Import, 3D Data brings in OBJ,
+  glTF, GLB and supported VRM models. With the Object tool (O), drag to turn the camera, Shift and drag
   to move it, Ctrl and drag to come nearer; Tool Property sets the camera
   (or picks Front, Back, Left, Right, Top or Bottom), the light, its
   intensity, ambient light and cast shadows, the light following the
@@ -1299,6 +1571,84 @@ phone, tablet or desktop ends down a webtoon, and View, **Fit Width**
 fits the canvas's width to the window. Preferences' **Adjust density**
 makes the interface color darker or lighter; text always stays readable.
 
+**Checking an update.** Sue compares release and build dates where both
+are available. When a date is missing, Sue also understands the
+[version shown by installers](packaging/package-version.md). On a
+previously installed version, a missing date can still hide an update.
+Keep a copy of your projects before changing installations.
+
+**Try an action before you commit.** Open Auto Action, select an action
+and choose Preview and Edit Action. For supported filters, compare a
+sample of the selected layer with the result. Change a setting or turn a
+step off. Apply Once edits the full image in one undo step. Save a Copy
+keeps a new action without changing the picture. The small preview can
+differ in fine detail at full size. For a set you can edit in a text
+editor, see [Paper Studies](docs/paint-action-scripts.md).
+
+**Apply a look across a comic.** In Preview and Edit Action, select
+**Story pages** to match the current layer's name across a book. Start
+on a visible, unlocked raster layer with a unique name and no selection.
+Review the list and turn off pages to leave untouched. Preview shows
+that page's whole layer. Apply processes the checked pages together.
+Undo restores the batch. Hidden, locked, ambiguous and absent matches
+are skipped. For large layers, choose smaller groups of pages.
+
+**Inspecting a filter.** Click a point on either preview to see a
+full-resolution sample there. Click again for the whole layer. The
+detail view is available without an active selection. Scaled previews
+and filters near the edges of a crop are approximate.
+
+**Windows browser drops.** Drag the picture onto a drawing for a
+new layer. Drop on the tabs for a new drawing. If the browser sends a
+link, check the host before choosing Download. Sue fetches a public
+image without sending your browser login. A closed canvas cannot receive
+a delayed download. If the site blocks access, copy the image and paste
+it into Sue, or save it to disk first. Ordinary file drops from Explorer
+still support several files at once.
+
+**Setting up a small Studio screen.** In Command Bar Settings or
+Quick Access Settings choose Buttons and select a row. Use the arrows
+to move it. Open Add to insert a command, a group member or a divider.
+Options has sharing, reset and the pointer drag preference. On a wide
+screen all three columns remain available together.
+
+**Pen and wash.** Correct velocity input follows sharp turns. Full
+velocity sets the speed used for maximum response. Set the minimum
+size, opacity and density independently when tapering. The line
+preview follows a stabilized stroke until the last input arrives.
+Choose Keep pressure on lift under Start/End to stop a final zero
+pressure packet from leaving a small dot inside a broad wash. The
+setting still respects changes in pressure while drawing.
+Try Vivid in Watercolor Edge and change Vividness to adjust the rim.
+These settings travel with Sue brush data. Another program may use
+only its own supported settings from a brush file.
+
+**Posing and materials.** Reach up with a wrist and watch the shoulder
+follow. Drag the tip of a finger to curl it, or a joint to bend it.
+Shift-drag twists. Ctrl-drag a limb to move the figure. On an imported
+model, choose a material and adjust Metallic and Gloss. On a built-in
+figure, select a wrist or finger and choose Focus hand. Use Restore
+canvas view to go back. This only changes the drawing view in that tab. Check the
+final render for fine texture details that the preview may simplify.
+
+**Editing comic text.** Bold, italic and ink changes within the same
+caption follow the words as you edit them. Font and size still use the
+layer settings for drawing. Emoji use monochrome outlines. A replacement
+mark means Sue could not draw a character. Compare fonts and line breaks
+in the target application before replacing a master file.
+
+**Long takes.** Use the in and out markers to review playback. Choose
+File, Export Animation, Audio to save the sound mix. WAV and AIFF are
+written in blocks. Use the jobs list to watch progress or cancel.
+FLAC can use more memory. On a narrow Studio screen open the timeline
+as a sheet when a dock row cannot fit. A pen identified by the device
+takes priority over resting fingers.
+
+**Pasting a picture from another desktop app.** Copy the image itself,
+then use Edit, Paste in an open illustration. The full picture lands
+on a new layer with placement controls. A selection copied in Sue keeps
+its original position when the clipboard still matches.
+
 **Auto Actions that remember your hands.** While an action records, a
 layer you drag in the Layer palette and the strokes you draw are kept as
 steps too, and a step keeps the settings its dialog had when you
@@ -1308,6 +1658,18 @@ plays: the action waits for you to press OK, and Cancel stops it.
 ---
 
 ## Projects: one file for everything
+
+Before a large change, open **Recovery Points** in the Sue menu. Give the
+point a name and choose **Create Recovery Point**. It includes all pages of
+the current project. Your open work, undo path, unsaved marks and Save
+destination stay in place. The list keeps the latest ten points for each
+project on this device. An untitled project has its own set until you give
+the project a path.
+
+To try an earlier version, select its point, choose **Save a Copy...** and
+give it a new `.sue` name. Open the new file when you are ready. An existing
+file is never replaced by this command. Points use local space. Keep an
+independent backup of important work on another device.
 
 Press `Ctrl+S` to save your work as a **project**, a single `.sue` file. It
 holds everything you made in every studio and tool: your documents, pictures,
@@ -1350,9 +1712,8 @@ now, so nobody waits for them:
   exposure sheet entries of the Timeline menu, OpenToonz Scene File
   under Export Animation, and Edit, Shading Assist. Sue's own exposure
   sheet, as a CSV file in and out, is there.
-- **The desktop layout on a phone, for now.** A phone gets Simple Mode
-  and Studio Mode, whose palettes come up as sheets. The layout with
-  docked palettes needs more room than a phone has.
+- **Desktop docks on a phone.** Studio Mode can show the desktop docks
+  on a phone. Compact keeps more space for drawing when the screen is narrow.
 
 The list for engineers, with every other row of Sue Paint's parity, is
 `docs/paint-parity.md`.
@@ -1437,7 +1798,16 @@ Paint.
   the desktop layout. Tablets keep the tablet layout, since their browsers
   ask for desktop sites by themselves. The Sue menu switches layouts too.
 - **Opening** a file brings up the browser's own file chooser, or drop files
-  from your computer onto the page.
+  from your computer onto the page. Drop a picture onto an open canvas
+  to position it as a new layer. Press Enter to place it and Undo to
+  remove it. You can also drag an image or a direct file link from a web
+  page. Some sites block downloads from other pages. In that case use
+  Copy image on the original page and paste in Sue, or save the file
+  and use **Choose file**. Both reuse the spot where you dropped it.
+  With a canvas open, you can drop an SVG line drawing, 3D model,
+  APNG or AVI animation, sound file or Auto Action set. Sounds need
+  a timeline. A standalone GLB is a good choice for a model with
+  textures. If a model needs other files, use the desktop importer.
 - **Saving** asks where to save in Chrome and Edge, and later saves go to that
   same file. Other browsers save a download each time.
 - **Settings and unsaved work** stay in the browser, for this site only, until

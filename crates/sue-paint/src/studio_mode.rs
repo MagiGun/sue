@@ -1,20 +1,21 @@
 //! Studio Mode, Sue Paint's fuller touch layout on phones and tablets,
 //! closer to the desktop: a tool column at the left (the menu, swap with
 //! the eraser, the pen, the lasso, the object tool, then size and opacity
-//! on tall sliders and the color), a row of palettes and a command bar
+//! on tall sliders and the color), a row of palettes and editing tools
 //! along the bottom, a fullscreen toggle, and the edge key bar: Esc,
 //! Ctrl, Shift, Alt, Space and seven keys of your own (T1 to T7, commands
 //! kept in the rice).
 //!
-//! The edge key bar comes in from either side of the canvas. A swipe in
-//! from an edge (or a tap on the tab there) brings it in see-through,
-//! over the canvas; a second swipe pins it beside the canvas, which
-//! makes room for it. A swipe back out, or its close button, puts it
-//! away.
+//! The keyboard button opens the shortcut keys in their own space.
+//! A narrow, upright phone uses two rows. A wide display can also bring
+//! the keys in from either side with an edge swipe. Pin keeps them in
+//! place after running a custom command.
 //!
 //! What fingers do on the canvas is here too ([`Gestures`]): with Draw
 //! with Fingers off, a finger moves the view and only the pen draws;
 //! two fingers pan, pinch and turn the view as the settings allow.
+
+mod workspace;
 
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, TouchPhase, Ui, Vec2, pos2, vec2};
 use sue_rice::{RiceDeclaration, RiceParameter, RiceSchema, RiceValue, SetRiceValue};
@@ -22,6 +23,7 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Space, TextRole, Tip};
 use sue_wm::{AppletContext, Facts, ShellRequest, Theme};
 
+use crate::mobile::bars::{self, EDIT, GLYPH, ROW, TARGET};
 use crate::phone::Sheet;
 use crate::studio::SuePaint;
 use crate::tools::Tool;
@@ -49,28 +51,112 @@ pub const PINCH_KEY: &str = "sue_paint.two_finger_pinch";
 /// The rice key of what turning two fingers does: `rotate` or `none`.
 pub const ROTATE_KEY: &str = "sue_paint.two_finger_rotation";
 
-/// The commands of Studio Mode's command bar, after its back button.
-const COMMAND_BAR: [&str; 10] = [
-    "file.save",
-    "edit.undo",
-    "edit.redo",
-    "touch.finger_draws",
-    "edit.transform.scale",
-    "select.all",
-    "edit.copy",
-    "edit.cut",
-    "edit.paste",
-    "file.timelapse.record",
+/// A control can move between the tool column, bottom bar and menu.
+/// Sheet and tool entries are not registry commands.
+#[derive(Clone, Copy, Debug)]
+enum Action {
+    Panel(Sheet, Icon, &'static str),
+    Command(&'static str),
+    Pick(Tool, Icon, &'static str),
+}
+
+const SELECTION: [Action; 2] = [
+    Action::Pick(Tool::Select, Icon::ToolSelectLasso, "studio-lasso"),
+    Action::Pick(Tool::Operation, Icon::ToolOperation, "studio-object"),
 ];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct StripFit {
+    row: usize,
+    selection: usize,
+}
+
+/// Wrap the modifier keys and shortcuts into columns in landscape.
+/// Pinning removes precisely this much room from the drawing surface.
+struct KeyGrid {
+    width: f32,
+    columns: usize,
+    height: f32,
+}
+
+impl KeyGrid {
+    const COUNT: usize = 5 + CUSTOM_KEYS + 3;
+
+    fn new(area: Rect, widest: f32) -> Self {
+        let max_rows = (((area.height() - 6.0) / (TARGET + 2.0)).floor() as usize).max(1);
+        let columns = Self::COUNT.div_ceil(max_rows);
+        let rows = Self::COUNT.div_ceil(columns) as f32;
+        let width =
+            (6.0 + columns as f32 * (widest + 2.0)).min((area.width() - TARGET * 2.0).max(0.0));
+        Self {
+            width,
+            columns,
+            height: ((area.height() - 6.0) / rows - 2.0).clamp(0.0, TARGET),
+        }
+    }
+
+    fn slot(&self, bar: Rect, index: usize) -> Rect {
+        let step = (self.width - 6.0).max(0.0) / self.columns as f32;
+        let x = bar.left() + 4.0 + (index % self.columns) as f32 * step;
+        let y = bar.top() + 4.0 + (index / self.columns) as f32 * (self.height + 2.0);
+        Rect::from_min_size(pos2(x, y), vec2((step - 2.0).max(0.0), self.height))
+    }
+}
+
+impl StripFit {
+    fn new(row: Rect, column: Rect) -> Self {
+        let tools = ((column.height() - 6.0) / (TARGET + 2.0)).floor() as usize;
+        Self {
+            row: (row.width() / TARGET).floor() as usize,
+            selection: tools.saturating_sub(4).min(SELECTION.len()),
+        }
+    }
+
+    fn actions(self) -> impl Iterator<Item = Action> {
+        use Action::{Command, Panel};
+        [
+            Panel(
+                Sheet::ToolSettings,
+                Icon::PaletteToolProperty,
+                "tool-settings",
+            ),
+            Panel(Sheet::Navigator, Icon::PaletteNavigator, "navigator"),
+            Command(EDIT[0]),
+            Command(EDIT[1]),
+            Panel(Sheet::Layers, Icon::Layers, "layers-3"),
+            Panel(Sheet::Palettes, Icon::LayoutStyle, "studio-all-palettes"),
+            Panel(
+                Sheet::Materials,
+                Icon::PaletteMaterials,
+                "start-manage-materials",
+            ),
+            Panel(Sheet::Reference, Icon::PaletteSubView, "simple-reference"),
+            Panel(
+                Sheet::LayerProperty,
+                Icon::LayerProperty,
+                "studio-layer-property",
+            ),
+            Panel(Sheet::Timeline, Icon::PaletteTimeline, "timeline"),
+        ]
+        .into_iter()
+        .chain(SELECTION.into_iter().skip(self.selection))
+        .chain(
+            [
+                "select.all",
+                "edit.copy",
+                "edit.cut",
+                "edit.paste",
+                "file.timelapse.record",
+            ]
+            .map(Command),
+        )
+    }
+}
 
 /// How far a swipe goes in from an edge before it counts.
 const SWIPE: Space = Space::P32;
 /// How far in from an edge a swipe may start.
 const EDGE: Space = Space::P12;
-/// How much of the see-through key bar shows: enough to read its keys,
-/// little enough to see the picture under it.
-const SEE_THROUGH: f32 = 0.8;
-
 /// The rice key of custom key `index` (0 is T1).
 #[must_use]
 pub fn custom_key(index: usize) -> String {
@@ -146,9 +232,9 @@ pub(crate) fn set_bool(cx: &mut AppletContext<'_>, key: &str, on: bool) {
     }
 }
 
-/// `true` when the window's touch `id` is a finger: as the system said,
-/// else (where it does not say) a touch that reports no force, which a
-/// pen always does.
+/// Use the system's tool identity whenever available. Android can
+/// report the same force for a finger and a stylus. Only use the old
+/// pressure fallback on a contact whose source is unknown.
 #[must_use]
 pub(crate) fn is_finger(id: u64, force: Option<f32>) -> bool {
     sue_platform::stylus::touch_is_pen(id).map_or(force.is_none(), |pen| !pen)
@@ -160,9 +246,9 @@ pub(crate) enum KeyBar {
     /// Away: only its tab shows at the edge.
     #[default]
     Hidden,
-    /// In, see-through, over the canvas.
+    /// Open until a custom shortcut is used.
     Peek,
-    /// Pinned beside the canvas, which makes room for it.
+    /// Open until explicitly closed.
     Pinned,
 }
 
@@ -177,6 +263,21 @@ pub(crate) enum Edge {
 /// Studio Mode's state between frames, and what fingers are doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Touch {
+    /// A narrow Studio view presents the same desktop palettes one at a time.
+    pub(crate) handheld: bool,
+    /// Explicit layout choice for this session. None follows available space.
+    pub(crate) docks: Option<bool>,
+    /// A Window command can target a palette collapsed by the available
+    /// width, even though the saved dock still puts it in a column.
+    pub(crate) reveal: Option<crate::dock::Palette>,
+    /// Active, fully visible tabs in the most recently rendered layout.
+    pub(crate) visible: u32,
+    /// The current document's action strip and its sheet.
+    pub(crate) actions: Option<crate::launchers::touch::Band>,
+    /// Simple Mode can leave both sliders to the brush sheet.
+    pub(crate) hide_sliders: bool,
+    /// What fit on this frame. The rest of the actions go into Menu.
+    strip: StripFit,
     /// Only the canvas shows.
     pub(crate) fullscreen: bool,
     /// The edge key bar.
@@ -188,6 +289,11 @@ pub(crate) struct Touch {
     pub(crate) shift: bool,
     pub(crate) alt: bool,
     pub(crate) space: bool,
+    /// The last safe workspace, used to invalidate grabs in old coordinates.
+    pub(crate) room: Option<Rect>,
+    /// A stylus explicitly identified by the host. Its contact owns the
+    /// canvas until lift, even when the primary pointer is a resting hand.
+    pub(crate) pen: Option<u64>,
     /// The touch the pointer follows is a finger, until a press on the
     /// canvas reads it.
     pub(crate) finger: bool,
@@ -216,7 +322,13 @@ impl Touch {
         self.space = false;
     }
 
-    /// A swipe in from `edge`: the bar comes in see-through, a second
+    pub(crate) fn hide_keys(&mut self) {
+        self.release();
+        self.swipe = None;
+        self.bar = KeyBar::Hidden;
+    }
+
+    /// A swipe in from `edge`: the bar comes in temporarily, a second
     /// swipe from the same side pins it, one from the other side moves
     /// it there.
     pub(crate) fn swiped_in(&mut self, edge: Edge) {
@@ -290,6 +402,7 @@ impl SuePaint {
         let state = self.state(command, facts);
         let mut button = ui::icon_button(("sue-paint-touch", command), icon, &name)
             .enabled(state.enabled)
+            .min_icon_size(GLYPH)
             .shortcut(&keys);
         if let Some(on) = state.checked {
             button = button.selected(on);
@@ -297,8 +410,8 @@ impl SuePaint {
         button.show_at(ui, rect, theme).clicked()
     }
 
-    /// The main color as a round swatch at `rect`, which opens the Color
-    /// sheet.
+    /// The active drawing color in front of the other swatch. A slash
+    /// identifies transparent paint even when the active paint is white.
     pub(crate) fn color_swatch(&mut self, ui: &Ui, rect: Rect, theme: &Theme) {
         let response = ui.interact(
             rect,
@@ -306,15 +419,38 @@ impl SuePaint {
             Sense::click(),
         );
         let side = rect.width().min(rect.height());
-        let ring = side / 2.0 - theme.space(Space::P2);
-        let [r, g, b] = self.main;
         let painter = ui.painter();
+        let active = rect.center() - Vec2::splat(side) * 0.075;
+        let other = rect.center() + Vec2::splat(side) * 0.17;
+        let radius = side * 0.32;
+        let secondary_radius = side * 0.24;
+        let color = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+        let back = if self.sub_active { self.main } else { self.sub };
+        painter.circle_filled(other, secondary_radius, color(back));
+        painter.circle_stroke(other, secondary_radius, theme.hairline_active());
+        painter.circle_filled(active, radius + theme.space(Space::P2), theme.panel);
         painter.circle_filled(
-            rect.center(),
-            ring - theme.space(Space::P2),
-            Color32::from_rgb(r, g, b),
+            active,
+            radius,
+            if self.transparent {
+                theme.panel
+            } else {
+                color(self.drawing_color())
+            },
         );
-        painter.circle_stroke(rect.center(), ring, theme.hairline_active());
+        if self.transparent {
+            let offset = vec2(radius, -radius) * 0.7;
+            painter.line_segment([active - offset, active + offset], (2.0, theme.text));
+        }
+        painter.circle_stroke(
+            active,
+            radius,
+            if response.hovered() {
+                theme.focus_stroke()
+            } else {
+                theme.hairline_active()
+            },
+        );
         ui::focus_ring(ui, &response, side / 2.0, theme);
         let name = tr!("color-2");
         response
@@ -324,51 +460,20 @@ impl SuePaint {
         }
     }
 
-    /// Studio Mode's row in Sue's top bar: the picture's name and the
-    /// fullscreen toggle.
     pub(crate) fn studio_bar(
         &mut self,
         ui: &mut Ui,
         bar: Rect,
-        cx: &AppletContext<'_>,
+        cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let side = Density::Touch.icon_button().min(bar.height());
-        let name = self
-            .picture()
-            .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
-            .map(|entity| entity.name().to_owned())
-            .unwrap_or_default();
-        ui.painter().with_clip_rect(bar).text(
-            pos2(bar.left() + theme.space(Space::P12), bar.center().y),
-            Align2::LEFT_CENTER,
-            name,
-            theme.text_font(TextRole::Body),
-            theme.text,
-        );
-        let hint = if self.touch.fullscreen {
-            tr!("studio-leave-fullscreen")
-        } else {
-            tr!("studio-fullscreen")
-        };
-        let at = Rect::from_min_size(
-            pos2(
-                bar.right() - side - theme.space(Space::P2),
-                bar.center().y - side / 2.0,
-            ),
-            Vec2::splat(side),
-        );
-        if ui::icon_button("sue-paint-fullscreen", Icon::Fullscreen, &hint)
-            .selected(self.touch.fullscreen)
-            .show_at(ui, at, theme)
-            .clicked()
-        {
-            self.touch.fullscreen = !self.touch.fullscreen;
-            self.sheet = None;
+        if self.new_canvas.category.is_none() && self.touch.use_docks(ui.ctx().content_rect()) {
+            self.workspace_header(ui, bar, cx, theme);
+        } else if let Some(command) = self.touch_header(ui, bar, cx, theme, true) {
+            self.run(&command, cx);
         }
     }
 
-    /// Studio Mode's page.
     pub(crate) fn studio_frame(
         &mut self,
         ui: &mut Ui,
@@ -376,43 +481,99 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let mut run: Option<String> = None;
-        let button = Density::Touch.icon_button();
-        let pad = theme.space(Space::P4);
-        // The canvas and, when pinned, the key bar beside it share what
-        // the tool column and the bottom bands leave.
-        let (area, column, bands) = if self.touch.fullscreen {
-            (full, None, None)
+        if self.new_canvas.category.is_some() {
+            return;
+        }
+        if !self.touch.handheld {
+            self.workspace_body(ui, full, cx, theme);
+            return;
+        }
+        let mut run = None;
+        let mut area = full;
+        let mut column = full;
+        let mut bottom = full;
+        let mut strip = None;
+        if !self.touch.fullscreen {
+            bottom.min.y = (full.bottom() - ROW).max(full.top());
+            column.max = pos2((full.left() + ROW).min(full.right()), bottom.top());
+            area = Rect::from_min_max(column.right_top(), bottom.right_top());
+            strip = self.key_strip(Rect::from_min_max(full.min, bottom.right_top()));
+            if let Some(keys) = strip {
+                area.max.y = keys.top();
+                column.max.y = keys.top();
+            }
+            let key_width = (bottom.width() / 7.).min(ROW);
+            bottom.max.x -= key_width;
+            self.touch.strip = StripFit::new(bottom, column);
+        }
+        let mut canvas = area;
+        if self.touch.bar != KeyBar::Hidden && strip.is_none() {
+            let width = Self::key_grid(ui, area, theme).width;
+            match self.touch.edge {
+                Edge::Left => canvas.min.x += width,
+                Edge::Right => canvas.max.x -= width,
+            }
+        }
+        // Tabs, status and scroll bars would consume more than a third of a
+        // short phone's canvas. View and document actions stay in Menu.
+        self.bare = self.touch.fullscreen || full.height() < 520.0 || full.width() < 600.0;
+        let page_room = self.beside_palette(ui, canvas);
+        self.canvas_area(ui, page_room, cx, theme);
+        self.bare = false;
+        if !self.touch.fullscreen {
+            let facts = Facts::of(cx);
+            self.tool_column(ui, column, &facts, theme);
+            bars::band(ui, bottom, theme);
+            let fit = self.touch.strip;
+            let count = fit.actions().count().min(fit.row);
+            for (index, action) in fit.actions().take(count).enumerate() {
+                let rect = bars::slot(bottom, count, index);
+                if index == 2 || index == 5 || index == 9 || index == 11 - fit.selection {
+                    bars::divider(ui, rect, theme);
+                }
+                if self.action_button(ui, rect, action, &facts, theme) {
+                    self.choose_action(action, &mut run);
+                }
+            }
+        }
+        if let Some(strip) = strip {
+            self.key_strip_ui(ui, strip, cx, theme, &mut run);
         } else {
-            let rows = button * 2.0 + pad * 2.0;
-            let column = Rect::from_min_max(
-                full.min,
-                pos2(full.left() + button + pad * 2.0, full.bottom() - rows),
-            );
-            let area = Rect::from_min_max(
-                pos2(column.right(), full.top()),
-                pos2(full.right(), column.bottom()),
-            );
-            (area, Some(column), Some((full, column.bottom())))
-        };
-        let width = self.key_bar_width(ui, theme);
-        let canvas = match (self.touch.bar, self.touch.edge) {
-            (KeyBar::Pinned, Edge::Left) => {
-                Rect::from_min_max(pos2(area.left() + width, area.top()), area.max)
+            self.key_bar_body(ui, area, cx, theme, &mut run);
+            if full.width() >= 540. && self.sheet.is_none() && !self.touch_popup() {
+                let mut swipe = area;
+                swipe.min.y = swipe.top().max(self.viewport.top());
+                swipe.max.y = swipe.bottom().min(self.viewport.bottom());
+                if swipe.is_positive() {
+                    self.edge_swipes(ui, swipe, theme);
+                }
             }
-            (KeyBar::Pinned, Edge::Right) => {
-                Rect::from_min_max(area.min, pos2(area.right() - width, area.bottom()))
+        }
+        if !self.touch.fullscreen {
+            let cell = Rect::from_min_max(bottom.right_top(), full.max);
+            bars::band(ui, cell, theme);
+            bars::divider(ui, cell, theme);
+            let open = self.touch.bar != KeyBar::Hidden;
+            let name = if open && strip.is_some() {
+                tr!("edge-key-bar-hide")
+            } else {
+                tr!("edge-key-bar")
+            };
+            if ui::icon_button("sue-paint-key-tab", Icon::Keyboard, &name)
+                .selected(open)
+                .min_icon_size(GLYPH)
+                .shortcut(&self.keys_of("touch.key_bar"))
+                .show_at(ui, bars::slot(cell, 1, 0), theme)
+                .clicked()
+            {
+                if open {
+                    self.touch.hide_keys();
+                } else {
+                    self.touch.bar = KeyBar::Peek;
+                }
+                ui.ctx().request_repaint();
             }
-            _ => area,
-        };
-        self.canvas_area(ui, canvas, cx, theme);
-        if let Some(column) = column {
-            self.tool_column(ui, column, theme);
         }
-        if let Some((full, top)) = bands {
-            self.studio_bands(ui, full, top, cx, theme, &mut run);
-        }
-        self.key_bar(ui, area, canvas, cx, theme, &mut run);
         if let Some(sheet) = self.sheet {
             self.phone_sheet(ui, canvas, sheet, cx, theme, &mut run);
         }
@@ -421,110 +582,62 @@ impl SuePaint {
         }
     }
 
-    /// The row of palettes and the command bar under the canvas, from
-    /// `top` to the bottom of `full`.
-    fn studio_bands(
-        &mut self,
+    fn action_button(
+        &self,
         ui: &Ui,
-        full: Rect,
-        top: f32,
-        cx: &mut AppletContext<'_>,
+        rect: Rect,
+        action: Action,
+        facts: &Facts<'_>,
         theme: &Theme,
-        run: &mut Option<String>,
-    ) {
-        let button = Density::Touch.icon_button();
-        let (gap, pad) = (theme.space(Space::P2), theme.space(Space::P4));
-        let palettes = Rect::from_min_max(
-            pos2(full.left(), top),
-            pos2(full.right(), top + button + pad),
-        );
-        let commands = Rect::from_min_max(pos2(full.left(), palettes.bottom()), full.max);
-        for band in [palettes, commands] {
-            ui.painter()
-                .rect_filled(band, CornerRadius::ZERO, theme.panel);
-            sue_wm::cover::cover(ui.ctx(), ui.layer_id(), band);
-            ui.painter()
-                .hline(band.x_range(), band.top(), theme.hairline());
-        }
-        let slot = |band: Rect, index: usize| {
-            Rect::from_min_size(
-                pos2(
-                    band.left() + pad + index as f32 * (button + gap),
-                    band.center().y - button / 2.0,
-                ),
-                Vec2::splat(button),
-            )
-        };
-        let fits = |band: Rect| {
-            ((band.width() - pad * 2.0) / (button + gap))
-                .floor()
-                .max(1.0) as usize
-        };
-        let sheets = [
-            (Icon::PaletteNavigator, Sheet::Navigator, tr!("navigator")),
-            (Icon::Layers, Sheet::Layers, tr!("layers-3")),
-            (
-                Icon::LayerProperty,
-                Sheet::LayerProperty,
-                tr!("studio-layer-property"),
-            ),
-            (
-                Icon::PaletteToolProperty,
-                Sheet::ToolSettings,
-                tr!("tool-settings"),
-            ),
-            (Icon::PaletteColorWheel, Sheet::Color, tr!("color-2")),
-            (
-                Icon::PaletteMaterials,
-                Sheet::Materials,
-                tr!("start-manage-materials"),
-            ),
-            (Icon::PaletteTimeline, Sheet::Timeline, tr!("timeline")),
-            (
-                Icon::PaletteSubView,
-                Sheet::Reference,
-                tr!("simple-reference"),
-            ),
-        ];
-        for (index, (icon, sheet, name)) in sheets.iter().enumerate().take(fits(palettes)) {
-            if ui::icon_button(("sue-paint-studio-sheet", index), *icon, name)
-                .selected(self.sheet == Some(*sheet))
-                .show_at(ui, slot(palettes, index), theme)
-                .clicked()
-            {
-                self.toggle_sheet(*sheet);
+    ) -> bool {
+        match action {
+            Action::Panel(sheet, icon, name) => {
+                ui::icon_button(("sue-paint-studio-sheet", sheet), icon, &tr!(name))
+                    .selected(self.sheet == Some(sheet))
+                    .min_icon_size(GLYPH)
+                    .show_at(ui, rect, theme)
+                    .clicked()
             }
+            Action::Pick(picked, icon, name) => {
+                ui::icon_button(("sue-paint-studio-tool", picked.id()), icon, &tr!(name))
+                    .selected(self.toolbox.tool() == picked)
+                    .enabled(picked.available())
+                    .min_icon_size(GLYPH)
+                    .show_at(ui, rect, theme)
+                    .clicked()
+            }
+            Action::Command(command) => self.touch_command_button(ui, rect, command, facts, theme),
         }
-        if ui::icon_button("sue-paint-studio-back", Icon::ArrowLeft, &tr!("start-back"))
-            .show_at(ui, slot(commands, 0), theme)
-            .clicked()
-        {
-            cx.request(ShellRequest::Hub);
-            self.sheet = None;
-        }
-        let facts = Facts::of(cx);
-        let room = fits(commands).saturating_sub(1);
-        for (index, command) in COMMAND_BAR.iter().enumerate().take(room) {
-            if self.touch_command_button(ui, slot(commands, index + 1), command, &facts, theme) {
-                *run = Some((*command).to_owned());
+    }
+
+    fn choose_action(&mut self, action: Action, run: &mut Option<String>) {
+        match action {
+            Action::Panel(sheet, ..) => self.toggle_sheet(sheet),
+            Action::Pick(tool, ..) => {
+                self.toolbox.pick(tool);
+                self.sheet = None;
+            }
+            Action::Command(command) => {
+                *run = Some(command.to_owned());
+                self.sheet = None;
             }
         }
     }
 
-    /// The tool column: the menu, swap, pen, lasso, object, then size and
-    /// opacity on tall sliders, and the color at the bottom.
-    fn tool_column(&mut self, ui: &mut Ui, column: Rect, theme: &Theme) {
+    /// Buttons take their own space before allocating the pair of sliders.
+    /// The color button is anchored to the foot of the column.
+    fn tool_column(&mut self, ui: &mut Ui, column: Rect, facts: &Facts<'_>, theme: &Theme) {
         ui.painter()
             .rect_filled(column, CornerRadius::ZERO, theme.panel);
         sue_wm::cover::cover(ui.ctx(), ui.layer_id(), column);
         ui.painter()
             .vline(column.right(), column.y_range(), theme.hairline());
-        let button = Density::Touch.icon_button();
-        let (gap, pad) = (theme.space(Space::P2), theme.space(Space::P4));
+        let (pad, gap) = (4.0, 2.0);
+        let button = ((column.height() - pad * 2.0 - gap * 3.0) / 4.0).clamp(0.0, TARGET);
         let x = column.center().x;
         let mut y = column.top() + pad;
         let mut next = |height: f32| {
-            let rect = Rect::from_min_size(pos2(x - button / 2.0, y), vec2(button, height));
+            let rect = Rect::from_min_size(pos2(x - TARGET / 2.0, y), vec2(TARGET, height));
             y += height + gap;
             rect
         };
@@ -536,12 +649,15 @@ impl SuePaint {
         };
         if ui::icon_button("sue-paint-studio-menu", Icon::Menu, &tr!("menus-2"))
             .selected(self.sheet == Some(Sheet::Menu))
+            .min_icon_size(GLYPH)
             .show_at(ui, next(button), theme)
             .clicked()
         {
             self.toggle_sheet(Sheet::Menu);
         }
         if ui::icon_button("sue-paint-studio-swap", Icon::Swap, &tr!("simple-swap"))
+            .selected(tool == Tool::Eraser)
+            .min_icon_size(GLYPH)
             .show_at(ui, next(button), theme)
             .clicked()
         {
@@ -549,36 +665,46 @@ impl SuePaint {
         }
         if ui::icon_button("sue-paint-studio-pen", tool_glyph(pen), &tr!("simple-pens"))
             .selected(tool == pen)
+            .min_icon_size(GLYPH)
             .show_at(ui, next(button), theme)
             .clicked()
         {
             if tool == pen {
-                // Every tool, as on the desktop.
                 self.toggle_sheet(Sheet::Tools);
             } else {
                 self.toolbox.pick(pen);
             }
         }
-        for (picked, icon, name) in [
-            (Tool::Select, Icon::ToolSelectLasso, tr!("studio-lasso")),
-            (Tool::Operation, Icon::ToolOperation, tr!("studio-object")),
-        ] {
-            if ui::icon_button(("sue-paint-studio-tool", picked.id()), icon, &name)
-                .selected(tool == picked)
-                .enabled(picked.available())
+        let count = self.touch.strip.selection;
+        for action in SELECTION.into_iter().take(count) {
+            if self.action_button(ui, next(button), action, facts, theme) {
+                self.choose_action(action, &mut None);
+            }
+        }
+        let color = Rect::from_center_size(
+            pos2(x, column.bottom() - button / 2.0 - pad),
+            vec2(TARGET, button),
+        );
+        self.color_swatch(ui, color, theme);
+        let caption = theme.text_size(TextRole::Caption) * 2.0 + gap;
+        let remaining = color.top() - column.top() - pad - (button + gap) * (3 + count) as f32;
+        let lane = remaining / 2.0 - caption - 2.0 * gap;
+        if lane < TARGET {
+            if remaining >= button + gap
+                && ui::icon_button(
+                    "sue-paint-studio-size",
+                    Icon::PaletteBrushSize,
+                    &tr!("brush-size"),
+                )
+                .min_icon_size(GLYPH)
                 .show_at(ui, next(button), theme)
                 .clicked()
             {
-                self.toolbox.pick(picked);
+                self.tool_tab = 2;
+                self.sheet = Some(Sheet::ToolSettings);
             }
+            return;
         }
-        // Size and opacity: the number over a tall slider, sharing what
-        // is left above the color.
-        // Five buttons above.
-        let used = pad + (button + gap) * 5.0;
-        let caption = theme.text_size(TextRole::Caption) * 2.0 + gap;
-        let left = (column.height() - used - button - pad * 2.0).max(button * 3.0);
-        let lane = (left / 2.0 - caption - gap).max(button);
         let tip = &mut self.toolbox.current_mut().tip;
         let mut size = f64::from(tip.size);
         let mut opacity = f64::from(tip.opacity) * 100.0;
@@ -608,11 +734,6 @@ impl SuePaint {
         }
         tip.size = size as f32;
         tip.opacity = (opacity / 100.0) as f32;
-        let color = Rect::from_center_size(
-            pos2(x, column.bottom() - button / 2.0 - pad),
-            Vec2::splat(button),
-        );
-        self.color_swatch(ui, color, theme);
     }
 
     /// Swaps the drawing tool for the eraser, and back.
@@ -641,8 +762,7 @@ impl SuePaint {
         keys
     }
 
-    /// How wide the edge key bar is: its widest key, and its margins.
-    fn key_bar_width(&self, ui: &Ui, theme: &Theme) -> f32 {
+    fn key_grid(ui: &Ui, area: Rect, theme: &Theme) -> KeyGrid {
         let density = Density::Touch;
         let widest = Self::key_labels()
             .iter()
@@ -652,69 +772,28 @@ impl SuePaint {
                     .x
             })
             .fold(density.icon_button(), f32::max);
-        widest + theme.space(Space::P4) * 2.0
+        KeyGrid::new(area, widest)
     }
 
-    /// The edge key bar over `area` (the canvas with the room a pinned
-    /// bar takes), the swipes in from its edges, and the tab that shows
-    /// where the bar is while it is away. `canvas` is what the canvas
-    /// has of `area`.
-    fn key_bar(
-        &mut self,
-        ui: &mut Ui,
-        area: Rect,
-        canvas: Rect,
-        cx: &mut AppletContext<'_>,
-        theme: &Theme,
-        run: &mut Option<String>,
-    ) {
-        self.key_bar_body(ui, area, canvas, cx, theme, run);
-        // Over the bar: a swipe in from its edge pins a see-through bar.
-        self.edge_swipes(ui, canvas, theme);
-    }
-
-    /// The bar itself, or its tab while it is away.
+    /// The side dock uses the same width removed from the drawing area.
     fn key_bar_body(
         &mut self,
         ui: &mut Ui,
         area: Rect,
-        canvas: Rect,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
         run: &mut Option<String>,
     ) {
-        let width = self.key_bar_width(ui, theme);
-        let button = Density::Touch.icon_button();
         if self.touch.bar == KeyBar::Hidden {
-            // The tab at the edge: a tap brings the bar in.
-            let (x, icon) = match self.touch.edge {
-                Edge::Left => (canvas.left(), Icon::ChevronRight),
-                Edge::Right => (canvas.right() - button, Icon::ChevronLeft),
-            };
-            let tab = Rect::from_min_size(
-                pos2(x, canvas.center().y - button / 2.0),
-                Vec2::splat(button),
-            );
-            sue_wm::cover::cover(ui.ctx(), ui.layer_id(), tab);
-            if ui::icon_button("sue-paint-key-tab", icon, &tr!("edge-key-bar"))
-                .kind(ui::ButtonKind::Secondary)
-                .shortcut(&self.keys_of("touch.key_bar"))
-                .show_at(ui, tab, theme)
-                .clicked()
-            {
-                self.touch.bar = KeyBar::Peek;
-            }
             return;
         }
+        let grid = Self::key_grid(ui, area, theme);
+        let width = grid.width;
         let bar = match self.touch.edge {
             Edge::Left => Rect::from_min_max(area.min, pos2(area.left() + width, area.bottom())),
             Edge::Right => Rect::from_min_max(pos2(area.right() - width, area.top()), area.max),
         };
-        let peek = self.touch.bar == KeyBar::Peek;
-        let mut keys = ui.new_child(egui::UiBuilder::new().max_rect(bar));
-        if peek {
-            keys.multiply_opacity(SEE_THROUGH);
-        }
+        let keys = ui.new_child(egui::UiBuilder::new().max_rect(bar));
         keys.painter()
             .rect_filled(bar, CornerRadius::ZERO, theme.panel);
         sue_wm::cover::cover(ui.ctx(), ui.layer_id(), bar);
@@ -736,7 +815,7 @@ impl SuePaint {
                 Edge::Right => moved.x,
             };
             if out > 0.0 {
-                self.touch.bar = KeyBar::Hidden;
+                self.touch.hide_keys();
             }
         }
         if let (Some(from), Some(at)) = (
@@ -749,49 +828,97 @@ impl SuePaint {
                 Edge::Right => at.x - from.x,
             };
             if out >= theme.space(SWIPE) {
-                self.touch.bar = KeyBar::Hidden;
+                self.touch.hide_keys();
                 return;
             }
         }
-        let (gap, pad) = (theme.space(Space::P2), theme.space(Space::P4));
-        let labels = Self::key_labels();
-        // The pin and the close button, the keys, then the button that
-        // chooses what T1 to T7 run.
-        let count = labels.len() + 3;
-        let height = ((bar.height() - pad * 2.0) / count as f32 - gap).clamp(
-            Density::Compact.control_height(),
-            Density::Touch.control_height(),
+        self.key_buttons(
+            &keys,
+            (0..KeyGrid::COUNT).map(|index| grid.slot(bar, index)),
+            cx,
+            theme,
+            run,
         );
-        let mut y = bar.top() + pad;
-        let mut next = || {
-            let rect = Rect::from_min_max(
-                pos2(bar.left() + pad, y),
-                pos2(bar.right() - pad, y + height),
-            );
-            y += height + gap;
-            (rect.bottom() <= bar.bottom() - pad).then_some(rect)
-        };
+    }
+
+    /// A narrow, tall screen keeps both rows of keys below the whole
+    /// workspace, including the dock in a forced desktop layout.
+    fn key_strip(&self, room: Rect) -> Option<Rect> {
+        (self.touch.bar != KeyBar::Hidden && room.width() < 540. && room.height() >= 384. - ROW)
+            .then(|| {
+                Rect::from_min_max(
+                    pos2(room.left(), room.bottom() - (2. * TARGET + 8.)),
+                    room.max,
+                )
+            })
+    }
+
+    fn key_strip_ui(
+        &mut self,
+        ui: &Ui,
+        strip: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+        run: &mut Option<String>,
+    ) {
+        bars::band(ui, strip, theme);
+        self.key_buttons(
+            ui,
+            (0..KeyGrid::COUNT).map(|index| {
+                let (column, row) = match index {
+                    0 => (0, 0),
+                    1 => return Rect::NOTHING, // The keyboard button closes the strip.
+                    2..=6 => (index - 1, 0),
+                    7..=13 => (index - 7, 1),
+                    _ => (6, 0),
+                };
+                let y = strip.top() + 4. + TARGET * row as f32;
+                bars::slot(
+                    Rect::from_min_max(pos2(strip.left(), y), pos2(strip.right(), y + TARGET)),
+                    7,
+                    column,
+                )
+            }),
+            cx,
+            theme,
+            run,
+        );
+    }
+
+    fn key_buttons(
+        &mut self,
+        keys: &Ui,
+        mut slots: impl Iterator<Item = Rect>,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+        run: &mut Option<String>,
+    ) {
+        let labels = Self::key_labels();
+        let peek = self.touch.bar == KeyBar::Peek;
         let close_icon = match self.touch.edge {
             Edge::Left => Icon::ChevronLeft,
             Edge::Right => Icon::ChevronRight,
         };
-        if let Some(rect) = next()
+        if let Some(rect) = slots.next()
             && ui::icon_button("sue-paint-key-pin", Icon::Pin, &tr!("edge-key-bar-pin"))
+                .min_icon_size(GLYPH)
                 .selected(!peek)
-                .show_at(&keys, rect, theme)
+                .show_at(keys, rect, theme)
                 .clicked()
         {
             self.touch.bar = if peek { KeyBar::Pinned } else { KeyBar::Peek };
         }
-        if let Some(rect) = next()
+        if let Some(rect) = slots.next()
+            && rect.is_positive()
             && ui::icon_button("sue-paint-key-close", close_icon, &tr!("edge-key-bar-hide"))
-                .show_at(&keys, rect, theme)
+                .min_icon_size(GLYPH)
+                .show_at(keys, rect, theme)
                 .clicked()
         {
-            self.touch.bar = KeyBar::Hidden;
+            self.touch.hide_keys();
         }
         for (index, label) in labels.iter().enumerate() {
-            let Some(rect) = next() else { break };
+            let Some(rect) = slots.next() else { break };
             let latched = match index {
                 1 => Some(self.touch.ctrl),
                 2 => Some(self.touch.shift),
@@ -812,30 +939,32 @@ impl SuePaint {
                         .unwrap_or(command)
                 })
                 .unwrap_or_default();
-            let response = key.show_at(&keys, rect, theme);
+            let response = key.show_at(keys, rect, theme);
             let response = ui::tooltip(response, &Tip::new(label).help(&hint), theme);
             if response.clicked() {
                 match index {
-                    0 => {
-                        self.touch.release();
-                        self.sheet = None;
-                        *run = Some("select.none".to_owned());
-                    }
+                    0 => self.touch_escape(cx),
                     1 => self.touch.ctrl = !self.touch.ctrl,
                     2 => self.touch.shift = !self.touch.shift,
                     3 => self.touch.alt = !self.touch.alt,
                     4 => self.touch.space = !self.touch.space,
-                    _ => *run = custom.map(|custom| format!("touch.custom.{custom}")),
+                    _ => {
+                        *run = custom.map(|custom| format!("touch.custom.{custom}"));
+                        if peek {
+                            self.touch.hide_keys();
+                        }
+                    }
                 }
             }
         }
-        if let Some(rect) = next()
+        if let Some(rect) = slots.next()
             && ui::icon_button(
                 "sue-paint-key-settings",
                 Icon::Settings,
                 &tr!("edge-key-bar-choose"),
             )
-            .show_at(&keys, rect, theme)
+            .min_icon_size(GLYPH)
+            .show_at(keys, rect, theme)
             .clicked()
         {
             self.open_touch_settings(cx);
@@ -908,8 +1037,44 @@ impl SuePaint {
             .to_owned()
     }
 
-    /// Studio Mode's Menu sheet: home, Simple Mode and Settings, then Sue
-    /// Paint's menus.
+    /// Actions that would crowd the toolbar use the same state, icon
+    /// and command here. Only the missing controls appear a second level in.
+    fn toolbar_overflow(
+        &mut self,
+        ui: &mut Ui,
+        cx: &AppletContext<'_>,
+        theme: &Theme,
+        run: &mut Option<String>,
+    ) {
+        let strip = self.touch.strip;
+        let facts = Facts::of(cx);
+        let actions = strip
+            .actions()
+            .skip(strip.row)
+            .chain((self.docs.len() > 1).then_some(Action::Command("window.next_tab")))
+            .chain(
+                (ui.ctx().content_rect().width() < 8.0 * TARGET + ROW)
+                    .then_some(Action::Command("view.fit")),
+            );
+        let mut actions = actions.peekable();
+        if actions.peek().is_none() {
+            return;
+        }
+        let count = (ui.available_width() / TARGET).floor().max(1.0) as usize;
+        while actions.peek().is_some() {
+            let width = ui.available_width();
+            let (_, row) = ui.allocate_space(vec2(width, TARGET));
+            for (index, action) in actions.by_ref().take(count).enumerate() {
+                if self.action_button(ui, bars::slot(row, count, index), action, &facts, theme) {
+                    self.choose_action(action, run);
+                }
+            }
+        }
+        ui::divider(ui, theme);
+    }
+
+    /// Studio Mode's Menu sheet: toolbar overflow, navigation and the
+    /// full desktop menus.
     pub(crate) fn studio_menu(
         &mut self,
         ui: &mut Ui,
@@ -917,9 +1082,14 @@ impl SuePaint {
         theme: &Theme,
         run: &mut Option<String>,
     ) {
+        if self.touch.handheld {
+            self.toolbar_overflow(ui, cx, theme, run);
+        }
+        self.studio_layout_choices(ui, theme);
         let rows = [
-            (Icon::Home, tr!("studio-return-home")),
             (Icon::LayoutStyle, tr!("studio-to-simple")),
+            (Icon::Plus, tr!("start-new-canvas")),
+            (Icon::Home, tr!("studio-return-home")),
             (Icon::Settings, tr!("studio-app-settings")),
         ];
         for (index, (icon, title)) in rows.iter().enumerate() {
@@ -930,12 +1100,18 @@ impl SuePaint {
                 .clicked()
             {
                 match index {
-                    0 => {
+                    2 => {
                         cx.request(ShellRequest::Hub);
                         self.sheet = None;
                     }
-                    1 => {
+                    0 => {
+                        self.touch.hide_keys();
+                        self.menubar.close();
                         crate::simple::set_mode(cx, false);
+                        self.sheet = None;
+                    }
+                    1 => {
+                        self.new_canvas.category = Some(0);
                         self.sheet = None;
                     }
                     _ => self.open_touch_settings(cx),
@@ -974,7 +1150,7 @@ mod tests {
         assert_eq!(touch.bar, KeyBar::Hidden);
         touch.swiped_in(Edge::Left);
         assert_eq!((touch.bar, touch.edge), (KeyBar::Peek, Edge::Left));
-        // From the other side: it moves there, still see-through.
+        // From the other side: it moves there, still temporary.
         touch.swiped_in(Edge::Right);
         assert_eq!((touch.bar, touch.edge), (KeyBar::Peek, Edge::Right));
         touch.swiped_in(Edge::Right);
@@ -1005,6 +1181,7 @@ mod tests {
         assert!(is_finger(9_003, Some(0.4)));
         sue_platform::stylus::mark_touch_for_test(9_004, true);
         assert!(!is_finger(9_004, None));
+        assert!(!is_finger(9_004, Some(0.4)));
         sue_platform::stylus::forget_for_test();
     }
 

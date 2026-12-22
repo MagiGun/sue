@@ -22,7 +22,7 @@ use crate::studio::SuePaint;
 /// its photo. A test holds it to the flags of the table, which Auto
 /// Actions read.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const RECORDABLE: [&str; 18] = [
+pub(super) const RECORDABLE: [&str; 26] = [
     "figure.register_pose",
     "figure.pose_scanner",
     "figure.hand_scanner",
@@ -41,6 +41,14 @@ pub(super) const RECORDABLE: [&str; 18] = [
     "figure.body.initialize",
     "figure.body.register",
     "figure.slider.",
+    "figure.camera.ruler",
+    "figure.lines_tones",
+    "figure.scene.camera",
+    "figure.scene.light",
+    "figure.scene.snapshot",
+    "figure.views",
+    "figure.library",
+    "figure.motion",
 ];
 
 /// The group's commands that leave the canvas (quit, print or open a
@@ -237,6 +245,10 @@ fn register_body(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
 /// Works while the current layer is a 3D layer with an object.
 fn on_object(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     super::when(paint.object_3d(facts.arena).is_some())
+}
+
+fn on_scene(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    super::when(paint.can_match_3d(facts.arena))
 }
 
 /// `figure.object.angle.<n>` works while the current layer is a 3D layer
@@ -463,6 +475,67 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         on_slider,
     )
     .with(Flags::FAMILY.with(Flags::HIDDEN)),
+    c(
+        "figure.camera.ruler",
+        "camera-ruler",
+        Icon::ToolRuler,
+        |paint, cx, _| paint.ruler_from_camera(cx),
+        on_object,
+    ),
+    c(
+        "figure.lines_tones",
+        "lt-3d-settings",
+        Icon::Tone,
+        |paint, cx, _| paint.open_3d_lines_and_tones(cx),
+        on_object,
+    ),
+    c(
+        "figure.scene.camera",
+        "scene-copy-camera",
+        Icon::ToolRuler,
+        |paint, cx, _| paint.match_scene(cx, crate::three::scene::Match::Camera),
+        on_scene,
+    ),
+    c(
+        "figure.scene.light",
+        "scene-copy-light",
+        Icon::Tone,
+        |paint, cx, _| paint.match_scene(cx, crate::three::scene::Match::Lighting),
+        on_scene,
+    ),
+    c(
+        "figure.scene.snapshot",
+        "scene-snapshot",
+        Icon::Picture,
+        |paint, cx, _| paint.open_scene_snapshot(cx),
+        on_scene,
+    ),
+    c(
+        "figure.views",
+        "views-3d-menu",
+        Icon::Cube,
+        |paint, cx, _| paint.open_3d_views(cx),
+        on_object,
+    ),
+    c(
+        "figure.library",
+        "pose-lib-menu",
+        Icon::MaterialPose,
+        |paint, cx, _| paint.open_poses(cx),
+        on_figure,
+    ),
+    c(
+        "figure.motion",
+        "pose-lib-motion-menu",
+        Icon::MaterialPose,
+        |paint, cx, _| paint.pick_bvh(cx),
+        |paint, facts, _| {
+            super::when(
+                current_body(paint, facts.arena)
+                    .is_some_and(|body| crate::dialogs::poses::accepts_motion(&body)),
+            )
+        },
+    ),
 ];
 
 #[cfg(test)]

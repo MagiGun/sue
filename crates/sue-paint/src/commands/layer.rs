@@ -1183,6 +1183,10 @@ fn flatten(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     merge_all(paint, cx, true);
 }
 
+fn new_pattern(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.open_pattern(None);
+}
+
 /// Layer, New Layer, Gradient: a gradient layer over the whole canvas,
 /// the main color at the top fading into the sub color at the bottom.
 /// It stays a gradient: the Gradient or Object tool changes its line,
@@ -1282,6 +1286,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("layer.new.text", "text", new_text).icon("tool-text"),
     c("layer.new.balloon", "balloon", new_balloon).icon("tool-balloon"),
     c("layer.new.gradient", "gradient-ellipsis", new_gradient).icon("tool-gradient"),
+    c("layer.new.pattern", "pattern-ellipsis", new_pattern).icon("tone"),
     c("layer.new.fill", "fill", new_fill).icon("tool-fill"),
     c("layer.new.tone", "tone-ellipsis", new_tone).icon("tone"),
     c("layer.new.paper", "paper-2", new_paper)

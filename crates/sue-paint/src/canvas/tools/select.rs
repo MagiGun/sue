@@ -84,18 +84,22 @@ impl SuePaint {
         } else if matches!(sub.mode, 4 | 5) {
             let add = sub.mode == 4;
             let radius = (sub.tip.size / 2.0).max(0.5);
-            if let Some(doc) = self.docs.get_mut(self.active) {
-                let mut selection = doc
-                    .selection
-                    .clone()
-                    .unwrap_or_else(|| Selection::new(size[0], size[1]));
-                selection.dab([p.x, p.y], radius, sub.tip.hardness, sub.tip.opacity, add);
-                doc.selection = Some(selection);
-                doc.edges = None;
-            }
+            let Some(doc) = self.docs.get_mut(self.active) else {
+                return;
+            };
+            // Keep one baseline for a canceled stroke. Dabs can then
+            // update the live mask without copying it on every move.
+            let before = doc.selection.take();
+            let mut selection = before
+                .clone()
+                .unwrap_or_else(|| Selection::new(size[0], size[1]));
+            selection.dab([p.x, p.y], radius, sub.tip.hardness, sub.tip.opacity, add);
+            doc.selection = Some(selection);
+            doc.edges = None;
             self.gesture = Some(Gesture::SelectPaint {
                 add,
                 last: [p.x, p.y],
+                before,
             });
         } else if sub.mode == SHRINK_SELECTION {
             self.gesture = Some(Gesture::ShrinkLasso {
@@ -138,7 +142,7 @@ impl SuePaint {
 
     /// The selection pen or eraser dragged to `pos`.
     pub(super) fn select_paint_drag(&mut self, pos: Pos2, viewport: Rect, size: [u32; 2]) {
-        let (Some(Gesture::SelectPaint { add, last }), Some(doc)) =
+        let (Some(Gesture::SelectPaint { add, last, .. }), Some(doc)) =
             (self.gesture.as_mut(), self.docs.get_mut(self.active))
         else {
             return;
@@ -156,10 +160,9 @@ impl SuePaint {
         ];
         let length = (to[0] - last[0]).hypot(to[1] - last[1]);
         let count = (length / (radius * 0.5).max(0.5)).ceil().max(1.0) as usize;
-        let mut selection = doc
+        let selection = doc
             .selection
-            .clone()
-            .unwrap_or_else(|| Selection::new(size[0], size[1]));
+            .get_or_insert_with(|| Selection::new(size[0], size[1]));
         for n in 1..=count {
             let t = n as f32 / count as f32;
             selection.dab(
@@ -173,7 +176,6 @@ impl SuePaint {
                 *add,
             );
         }
-        doc.selection = Some(selection);
         doc.edges = None;
         *last = to;
     }

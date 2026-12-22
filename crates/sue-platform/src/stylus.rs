@@ -290,6 +290,16 @@ impl Stream {
         self.touch_kinds.push_back((id, pen));
     }
 
+    /// Android's touch packets carry a real tool type. Keep pressure
+    /// on the normal touch route while reporting the current stylus end.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn android_contact(&mut self, id: u64, pen: Option<bool>, eraser: bool) {
+        if let Some(pen) = pen {
+            self.mark_touch(id, pen);
+        }
+        self.eraser = eraser;
+    }
+
     /// What [`touch_is_pen`] answers.
     pub(crate) fn touch_kind(&self, id: u64) -> Option<bool> {
         self.touch_kinds
@@ -572,7 +582,8 @@ pub fn forget_for_test() {
 /// Whether the window's touch `id` (egui's `TouchId`) is a pen (`true`)
 /// or a finger (`false`), as the system said when it went down; `None`
 /// where the system does not tell them apart, or for a touch it never
-/// named. On Windows a pen is a touch with Windows Ink pen packets.
+/// named. Windows identifies Ink packets and the Android APK reports
+/// the native tool for each pointer.
 #[must_use]
 pub fn touch_is_pen(id: u64) -> Option<bool> {
     read(|stream| stream.touch_kind(id))

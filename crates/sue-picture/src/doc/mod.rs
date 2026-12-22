@@ -13,15 +13,19 @@ mod folders;
 mod kinds;
 mod layers;
 mod lines_tones;
+pub mod linked;
 mod masks;
 mod order;
 mod palette;
+pub mod pattern;
 mod picked;
 #[cfg(test)]
 mod picked_tests;
+pub mod swatches;
 
 pub use convert::{
-    fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba, rotate_canvas, vectorize,
+    fitted, flip_canvas, rasterize, resample, resize_canvas, resize_rgba, resize_rgba_rows,
+    rotate_canvas, vectorize,
 };
 pub use folders::{
     MEMBER, OPEN, delete_folder, folder_blend, folder_of, folders_around, is_folder, is_open,
@@ -104,6 +108,19 @@ impl Default for NewPicture {
 /// # Errors
 /// If the size is zero or larger than [`MAX_SIDE`].
 pub fn create(spec: &NewPicture) -> Result<(Edit, EntityId), String> {
+    create_with_layers(spec, Vec::new())
+}
+
+/// Creates a fresh canvas with named RGBA layers in bottom-to-top order.
+/// An empty list gives the same single transparent layer as [`create`].
+/// Paper, layers and picture form one reversible edit.
+///
+/// # Errors
+/// Invalid canvas dimensions or a layer of the wrong size or format.
+pub fn create_with_layers(
+    spec: &NewPicture,
+    mut layers: Vec<(String, RasterTile2D)>,
+) -> Result<(Edit, EntityId), String> {
     if spec.width == 0 || spec.height == 0 || spec.width > MAX_SIDE || spec.height > MAX_SIDE {
         return Err(tr!(
             "picture-must-1-pixels-side-not",
@@ -119,7 +136,12 @@ pub fn create(spec: &NewPicture) -> Result<(Edit, EntityId), String> {
         .with_property(crate::timelapse::RECORD, spec.timelapse);
     let id = image.id();
     let mut edit = Edit::new(tr!("new", name = spec.name)).then(SpawnEntity::new(image));
-    let mut keys = OrderKey::sequence(None, 2).into_iter();
+    if layers.is_empty() {
+        let blank = RasterTile2D::blank(spec.width, spec.height, PixelFormat::Rgba8)
+            .map_err(|error| error.to_string())?;
+        layers.push((tr!("layer-number", number = 1), blank));
+    }
+    let mut keys = OrderKey::sequence(None, layers.len() + 1).into_iter();
     if let Some(color) = spec.paper {
         let paper =
             Entity::empty(tr!("paper-2"), class::PAPER).with_property(picture::COLOR, color);
@@ -130,14 +152,21 @@ pub fn create(spec: &NewPicture) -> Result<(Edit, EntityId), String> {
                 .with_relation(Relation::new(id, CHILD, paper_id).ordered(order)),
         );
     }
-    let raster = RasterTile2D::blank(spec.width, spec.height, PixelFormat::Rgba8)
-        .map_err(|error| error.to_string())?;
-    let layer = Entity::new(tr!("layer-number", number = 1), raster).with_class(class::LAYER);
-    let layer_id = layer.id();
-    let order = keys.next().unwrap_or_default();
-    edit = edit.then(
-        SpawnEntity::new(layer).with_relation(Relation::new(id, CHILD, layer_id).ordered(order)),
-    );
+    for (name, raster) in layers {
+        if raster.width() != spec.width || raster.height() != spec.height {
+            return Err(tr!("layer-not-pictures-size"));
+        }
+        if raster.format() != PixelFormat::Rgba8 {
+            return Err(tr!("only-8-bit-color-pictures-can"));
+        }
+        let layer = Entity::new(name, raster).with_class(class::LAYER);
+        let layer_id = layer.id();
+        let order = keys.next().unwrap_or_default();
+        edit = edit.then(
+            SpawnEntity::new(layer)
+                .with_relation(Relation::new(id, CHILD, layer_id).ordered(order)),
+        );
+    }
     Ok((edit, id))
 }
 
@@ -159,10 +188,18 @@ pub fn adopt(arena: &Arena, layer: EntityId, name: &str) -> Result<(Edit, Entity
     if width > MAX_SIDE || height > MAX_SIDE {
         return Err(tr!("picture-must-most-pixels-side", MAX_SIDE = MAX_SIDE));
     }
+    // The photo itself keeps its source profile. Only the canvas print
+    // resolution needs to be initialized from that entity.
+    let dpi = arena
+        .get_by_id(layer)
+        .ok()
+        .and_then(|photo| photo.properties().f64(picture::DPI))
+        .filter(|dpi| (1.0..=10_000.0).contains(dpi))
+        .unwrap_or(72.0);
     let image = Entity::empty(name, class::IMAGE)
         .with_property(picture::WIDTH, i64::from(width))
         .with_property(picture::HEIGHT, i64::from(height))
-        .with_property(picture::DPI, 72.0);
+        .with_property(picture::DPI, dpi);
     let id = image.id();
     let edit = Edit::new(tr!("open-in-sue-paint", name = name))
         .then(SpawnEntity::new(image))
@@ -512,8 +549,19 @@ mod tests {
         let photo = RasterTile2D::new(6, 4, PixelFormat::Rgba8).unwrap();
         let handle = arena.spawn("photo.png", photo);
         let layer = arena.get(handle).unwrap().id();
+        SetProperty::new(layer, picture::DPI, 300.0)
+            .apply(&mut arena)
+            .unwrap();
         let (mut edit, picture) = adopt(&arena, layer, "photo").unwrap();
         edit.apply(&mut arena).unwrap();
+        assert_eq!(
+            arena
+                .get_by_id(picture)
+                .unwrap()
+                .properties()
+                .f64(picture::DPI),
+            Some(300.0)
+        );
         assert_eq!(
             layers(&arena, picture)
                 .iter()
@@ -532,6 +580,14 @@ mod tests {
         edit.revert(&mut arena).unwrap();
         assert!(arena.get_by_id(picture).is_err());
         assert!(arena.get_by_id(layer).is_ok(), "the photo stays");
+        assert_eq!(
+            arena
+                .get_by_id(layer)
+                .unwrap()
+                .properties()
+                .f64(picture::DPI),
+            Some(300.0)
+        );
     }
 
     fn fresh() -> (Arena, EntityId) {

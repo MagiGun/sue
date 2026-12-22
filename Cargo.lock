@@ -3755,6 +3755,7 @@ dependencies = [
  "jpeg-encoder",
  "jxl-oxide",
  "miniz_oxide 0.8.9",
+ "moxcms",
  "sha2",
  "sue-brush",
  "sue-core",
@@ -3813,6 +3814,7 @@ dependencies = [
  "sue-rice",
  "sue-type",
  "sue-wm",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -3846,6 +3848,7 @@ version = "0.0.83"
 dependencies = [
  "arboard",
  "audio_thread_priority",
+ "base64",
  "cpal",
  "egui",
  "egui-wgpu",
@@ -3934,6 +3937,7 @@ name = "sue-windows"
 version = "0.0.83"
 dependencies = [
  "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

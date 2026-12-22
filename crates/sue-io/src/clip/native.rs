@@ -5,13 +5,17 @@
 //! a brush written into the document), palette color and the sub color of
 //! the layer color effect.
 //!
-//! Every layout here was read from files made in Clip Studio Paint on
-//! this machine (the survey of 2026-11-16, `clip-format.md` section 9);
-//! nothing is copied from anyone's description of the format. Numbers
+//! Layouts written here were read from files made in Clip Studio Paint on
+//! this machine (the survey of 2026-11-16, `clip-format.md` section 9).
+//! The additional correction and outline records in `adjustments` are
+//! read only. Their original columns stay on the layer. Numbers
 //! whose meaning is not known are written as Clip Studio wrote them.
 //! What the survey did not reach (correction layers, rulers, layer comps
 //! made by hand, the timeline, circle and ellipse gradients) stays in
 //! Sue's own tables (`docs/clip-sue-tables.md`).
+
+pub(super) mod adjustments;
+mod text_runs;
 
 use super::container::{be32, put_string};
 use super::kinds::{
@@ -45,21 +49,18 @@ pub fn clip_studio_fit(content: &ClipContent) -> Option<bool> {
             && !gradient.stops.is_empty())
         .then_some(false),
         ClipContent::Text(text) => {
-            if text.plain().is_empty() {
-                return None;
-            }
-            let first = text.runs.first();
+            let first = text.runs.iter().find(|run| !run.text.is_empty())?;
             Some(
-                text.runs.iter().any(|run| {
-                    run.bold
-                        || run.italic
-                        || run.color[3] != 255
-                        || first.is_some_and(|first| {
-                            run.font != first.font
-                                || (run.size - first.size).abs() > 1e-3
-                                || run.color != first.color
-                        })
-                }) || text.vertical
+                text.runs
+                    .iter()
+                    .filter(|run| !run.text.is_empty())
+                    .any(|run| {
+                        run.color[3] != 255
+                            || run.font != first.font
+                            || (run.size - first.size).abs() > 1e-3
+                            || run.color != first.color
+                    })
+                    || text.vertical
                     || text.align != ClipAlign::Start
                     || text.frame.is_some()
                     || (text.line_spacing - 1.0).abs() > 1e-3,
@@ -369,27 +370,22 @@ fn short_text(text: &str) -> Vec<u8> {
     out
 }
 
-/// The name of a font's face, as Clip Studio names one (`Tahoma Regular`).
-fn face_name(run: &ClipTextRun) -> String {
-    let style = match (run.bold, run.italic) {
-        (false, false) => "Regular",
-        (true, false) => "Bold",
-        (false, true) => "Italic",
-        (true, true) => "Bold Italic",
-    };
-    format!("{} {style}", run.font)
-}
-
 /// The box a text covers on the canvas, in pixels: left, top, right,
 /// bottom. Clip Studio lays the words out again itself; the box only has
 /// to be near.
 fn text_box(text: &ClipText, dpi: f64) -> [i32; 4] {
-    let size = text.runs.first().map_or(12.0, |run| f64::from(run.size)) * dpi.max(1.0) / 72.0;
+    let size = text
+        .runs
+        .iter()
+        .find(|run| !run.text.is_empty())
+        .map_or(12.0, |run| f64::from(run.size))
+        * dpi.max(1.0)
+        / 72.0;
     let plain = text.plain();
     let lines = plain.split('\n').count().max(1);
     let longest = plain
         .split('\n')
-        .map(|line| line.chars().count())
+        .map(|line| line.trim_end_matches('\r').chars().count())
         .max()
         .unwrap_or(0)
         .max(1);
@@ -414,15 +410,31 @@ fn text_box(text: &ClipText, dpi: f64) -> [i32; 4] {
     clippy::too_many_lines,
     reason = "one pass from top to bottom; split up, its steps would be read out of order"
 )]
-fn text_records(text: &ClipText, dpi: f64, full: bool) -> Vec<Record> {
-    let first = text.runs.first();
+fn text_records(text: &ClipText, dpi: f64, full: bool, source: Option<&[u8]>) -> Vec<Record> {
+    let previous = source.and_then(records_of).unwrap_or_default();
+    let kept = |key| {
+        previous
+            .iter()
+            .find(|entry| entry.0 == key)
+            .map(|entry| entry.1)
+    };
+    let word = |key, default| {
+        kept(key)
+            .filter(|data| data.len() == 4)
+            .and_then(|data| le32_at(data, 0))
+            .unwrap_or(default)
+    };
+    let first = text.runs.iter().find(|run| !run.text.is_empty());
     let count = u32::try_from(text.plain().encode_utf16().count()).unwrap_or(u32::MAX);
-    let face = first.map_or_else(|| "Regular".to_owned(), face_name);
     let family = first.map_or("", |run| run.font.as_str());
+    // A bold face here would make the regular spans bold too. Clip
+    // Studio stores synthetic emphasis on a regular face in 11 and 33.
+    let face = format!("{family} Regular");
+    let flags = first.map_or(0, text_runs::flags);
     let [r, g, b, _] = first.map_or([0, 0, 0, 255], |run| run.color);
     let size = first.map_or(1200, |run| (f64::from(run.size) * 100.0).round() as i32);
     let [left, top_edge, right, bottom] = text_box(text, dpi);
-    let (w, h) = (right - left, bottom - top_edge);
+    let (w, h) = (right.saturating_sub(left), bottom.saturating_sub(top_edge));
     let style = |data: &[u8]| {
         if full {
             run(count, data)
@@ -437,16 +449,22 @@ fn text_records(text: &ClipText, dpi: f64, full: bool) -> Vec<Record> {
     scale.extend_from_slice(&100.0_f64.to_le_bytes());
     // The first list is laid out unlike the others: its fourth number
     // (26) is not the size of the 18 bytes after it.
-    let first_run = if full {
-        let mut out = le_list(&[1, 0]);
-        out.extend_from_slice(&count.to_le_bytes());
-        out.extend_from_slice(&le(26));
-        out.extend_from_slice(&[0; 18]);
+    let emphasis = if full {
+        let mut out = text_runs::write(&text.runs);
+        // Keep the unknown style fields of a single native run. The
+        // start, length and emphasis belong to the edited words.
+        if let Some(old) = kept(11)
+            && out.len() == 34
+            && old.len() == 34
+            && le32_at(old, 0) == Some(1)
+            && le32_at(old, 12) == Some(26)
+        {
+            out[16] |= old[16] & !3;
+            out[17..].copy_from_slice(&old[17..]);
+        }
         out
     } else {
-        let mut out = le_list(&[1, 14]);
-        out.extend_from_slice(&[0; 14]);
-        out
+        text_runs::short(flags, kept(11))
     };
     let mut font_47 = le_list(&[0x0032_0004]);
     font_47.extend_from_slice(&[0; 6]);
@@ -459,9 +477,10 @@ fn text_records(text: &ClipText, dpi: f64, full: bool) -> Vec<Record> {
     } else {
         Vec::new()
     };
-    let corners = le_list(&[0, 0, w * 100, 0, w * 100, h * 100, 0, h * 100]);
+    let (x, y) = (w.saturating_mul(100), h.saturating_mul(100));
+    let corners = le_list(&[0, 0, x, 0, x, y, 0, y]);
     vec![
-        (11, first_run),
+        (11, emphasis),
         (26, style(&scale)),
         (17, Vec::new()),
         (12, style(&[0, 0])),
@@ -481,7 +500,7 @@ fn text_records(text: &ClipText, dpi: f64, full: bool) -> Vec<Record> {
         (22, Vec::new()),
         (31, face.clone().into_bytes()),
         (32, le_list(&[size])),
-        (33, le(0)),
+        (33, le((word(33, 0) & !3) | flags)),
         (
             34,
             [quad(r), quad(g), quad(b)]
@@ -491,7 +510,10 @@ fn text_records(text: &ClipText, dpi: f64, full: bool) -> Vec<Record> {
         ),
         (35, le(0)),
         (37, le(0)),
-        (44, le(1000)),
+        (
+            44,
+            le(word(44, rounded(dpi.max(1.0) * 1000.0 / 72.0) as u32)),
+        ),
         (38, le(2)),
         (43, le(50)),
         (39, le_list(&[i32::try_from(count).unwrap_or(i32::MAX), 0])),
@@ -508,7 +530,7 @@ fn text_records(text: &ClipText, dpi: f64, full: bool) -> Vec<Record> {
         (54, le_list(&[0, 0, 0, 0, -1])),
         (56, le_list(&[0, 1000, 0, -1, -1, -1])),
         (49, le(1003)),
-        (50, le(39)),
+        (50, le(word(50, 39))),
         (51, le(0)),
         (57, font_57),
         (58, le(1800)),
@@ -545,8 +567,29 @@ fn record_bytes(records: &[Record]) -> Vec<u8> {
 /// The three blobs of a text layer; `dpi` is the canvas's.
 #[must_use]
 pub fn text_blobs(text: &ClipText, dpi: f64) -> TextBlobs {
-    let attributes = record_bytes(&text_records(text, dpi, true));
-    let short = record_bytes(&text_records(text, dpi, false));
+    text_blobs_from(text, dpi, &Columns::new())
+}
+
+/// Use the original line endings for every length, range and the
+/// string itself. Sue's own text part still uses LF.
+fn text_blobs_from(text: &ClipText, dpi: f64, columns: &Columns) -> TextBlobs {
+    let blob = |name| column(columns, name).and_then(Value::bytes);
+    let crlf =
+        blob("TextLayerString").is_some_and(|data| data.windows(2).any(|pair| pair == b"\r\n"));
+    let mut converted;
+    let text = if crlf && text.runs.iter().any(|r| r.text.contains('\n')) {
+        converted = text.clone();
+        for run in &mut converted.runs {
+            run.text = run.text.replace('\n', "\r\n");
+        }
+        &converted
+    } else {
+        text
+    };
+    let source = blob("TextLayerAttributes");
+    let extra = blob("TextLayerAddAttributesV01").and_then(short_records);
+    let attributes = record_bytes(&text_records(text, dpi, true, source));
+    let short = record_bytes(&text_records(text, dpi, false, extra));
     let mut add = u32::try_from(short.len())
         .unwrap_or(0)
         .to_le_bytes()
@@ -557,6 +600,33 @@ pub fn text_blobs(text: &ClipText, dpi: f64) -> TextBlobs {
         attributes,
         add,
     }
+}
+
+fn short_records(add: &[u8]) -> Option<&[u8]> {
+    let len = usize::try_from(le32_at(add, 0)?).ok()?;
+    let short = add.get(4..)?;
+    (len == short.len() && len != 0).then_some(short)
+}
+
+/// The native columns for a changed text layer. Both the Paint
+/// converter and the standalone document writer preserve source style
+/// metadata without copying the old words into the new document.
+#[must_use]
+pub fn text_columns(text: &ClipText, dpi: f64, original: &Columns) -> Vec<(&'static str, Value)> {
+    let blobs = text_blobs_from(text, dpi, original);
+    let int = Value::Integer;
+    vec![
+        ("DrawToRenderOffscreenType", int(40)),
+        ("DrawToRenderMipmapType", int(40)),
+        ("MoveOffsetAndExpandType", int(50)),
+        ("MaterialContentType", int(110)),
+        ("TextLayerType", int(0)),
+        ("TextLayerString", Value::Blob(blobs.string)),
+        ("TextLayerAttributes", Value::Blob(blobs.attributes)),
+        ("TextLayerAddAttributesV01", Value::Blob(blobs.add)),
+        ("TextLayerAttributesVersion", int(1)),
+        ("TextLayerNameAutoChangeEnabled", int(0)),
+    ]
 }
 
 /// The records of an attribute list, when it is laid out as one.
@@ -581,11 +651,10 @@ fn short_text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
 }
 
 /// The text a text layer's `TextLayerString` and `TextLayerAttributes`
-/// hold: its words, font family, size, color and where it starts. `dpi`
-/// is the canvas's.
+/// hold: its words, font family, face and run emphasis, size, color and origin.
 #[must_use]
 pub fn text_of(string: &[u8], attributes: &[u8]) -> Option<ClipText> {
-    let text = String::from_utf8(string.to_vec()).ok()?;
+    let text = std::str::from_utf8(string).ok()?;
     let records = records_of(attributes)?;
     let find = |id: u32| {
         records
@@ -593,24 +662,32 @@ pub fn text_of(string: &[u8], attributes: &[u8]) -> Option<ClipText> {
             .find(|(found, _)| *found == id)
             .map(|(_, data)| *data)
     };
-    let family = find(57)
+    let (face, family) = find(57)
         .and_then(|data| {
-            let (_, after) = short_text_at(data, 2)?;
+            let (face, after) = short_text_at(data, 2)?;
             let (family, _) = short_text_at(data, after)?;
-            (!family.is_empty()).then_some(family)
+            (!family.is_empty()).then_some((face, family))
         })
         .or_else(|| {
             let face = String::from_utf8_lossy(find(31)?).into_owned();
-            Some(
-                ["Bold Italic", "Regular", "Bold", "Italic"]
-                    .iter()
-                    .find_map(|style| face.strip_suffix(style).map(|f| f.trim_end().to_owned()))
-                    .unwrap_or(face),
-            )
+            let family = [" Bold Italic", " Regular", " Bold", " Italic"]
+                .iter()
+                .find_map(|style| face.strip_suffix(style).map(|f| f.trim_end().to_owned()))
+                .unwrap_or_else(|| face.clone());
+            Some((face, family))
         })
         .unwrap_or_default();
+    // Sue writes these four face names. Do not guess styles from a
+    // family whose name happens to end with "Bold" or "Italic".
+    let (bold, italic) = match face.strip_prefix(&family) {
+        Some(" Bold Italic") => (true, true),
+        Some(" Bold") => (true, false),
+        Some(" Italic") => (false, true),
+        _ => (false, false),
+    };
     let size = find(32)
         .and_then(|data| le32_at(data, 0))
+        .filter(|value| value.cast_signed() > 0)
         .map_or(12.0, |value| value as f32 / 100.0);
     let color = find(34).map_or([0, 0, 0, 255], |data| {
         let channel = |i: usize| le32_at(data, 4 * i).map_or(0, top);
@@ -620,15 +697,20 @@ pub fn text_of(string: &[u8], attributes: &[u8]) -> Option<ClipText> {
         let value = |i: usize| le32_at(data, 4 * i).map_or(0.0, |v| v as i32 as f32);
         [value(0), value(1)]
     });
+    let style = ClipTextRun {
+        text: String::new(),
+        font: family,
+        size,
+        color,
+        bold,
+        italic,
+    };
+    let flags = find(33)
+        .and_then(|data| le32_at(data, 0))
+        .or_else(|| find(11).and_then(text_runs::short_flags))
+        .unwrap_or(0);
     Some(ClipText {
-        runs: vec![ClipTextRun {
-            text,
-            font: family,
-            size,
-            color,
-            bold: false,
-            italic: false,
-        }],
+        runs: text_runs::read(text, style, flags, find(11)),
         at,
         frame: None,
         vertical: false,
@@ -940,11 +1022,13 @@ pub(super) fn content_of_columns(columns: &Columns) -> Option<ClipContent> {
     if let Some(info) = blob("GradationFillInfo") {
         return gradation_of(info);
     }
-    if let (Some(string), Some(attributes)) = (blob("TextLayerString"), blob("TextLayerAttributes"))
-    {
-        return text_of(string, attributes).map(ClipContent::Text);
-    }
-    None
+    let string = blob("TextLayerString")?;
+    // The short list has the same default face, size, emphasis and box.
+    // It has no usable character ranges. Accept only a single complete list.
+    blob("TextLayerAttributes")
+        .and_then(|bytes| text_of(string, bytes))
+        .or_else(|| text_of(string, short_records(blob("TextLayerAddAttributesV01")?)?))
+        .map(ClipContent::Text)
 }
 
 /// `content` as Clip Studio's own storage gives it back: two contents
@@ -1162,20 +1246,35 @@ mod tests {
             clip_studio_fit(&ClipContent::Text(text.clone())),
             Some(false)
         );
-        // A box, other runs or bold have no place in Clip Studio's
-        // storage as Sue writes it: the text goes, they are lost.
+        // Native emphasis does not require a separate face.
         text.runs[0].bold = true;
         assert_eq!(
             clip_studio_fit(&ClipContent::Text(text.clone())),
-            Some(true)
+            Some(false)
         );
         text.runs[0].text.clear();
         assert_eq!(clip_studio_fit(&ClipContent::Text(text)), None);
         // A face name alone gives the family.
         let records = record_bytes(&[(31, b"Noto Sans Bold".to_vec())]);
         assert_eq!(text_of(b"x", &records).unwrap().runs[0].font, "Noto Sans");
+        assert!(text_of(b"x", &records).unwrap().runs[0].bold);
         assert_eq!(text_of(b"x", &[1, 0, 0]), None);
         assert_eq!(text_of(&[0xff], &records), None);
+    }
+
+    #[test]
+    fn face_emphasis_survives_without_sues_own_text_part() {
+        for (bold, italic) in [(true, false), (false, true), (true, true), (false, false)] {
+            let mut text = hello();
+            text.runs[0].font = "Family Bold".into();
+            text.runs[0].bold = bold;
+            text.runs[0].italic = italic;
+            let blobs = text_blobs(&text, 72.0);
+            let back = text_of(&blobs.string, &blobs.attributes).unwrap();
+            let run = &back.runs[0];
+            assert_eq!(run.font, "Family Bold");
+            assert_eq!((run.bold, run.italic), (bold, italic));
+        }
     }
 
     fn pen_line() -> ClipLine {

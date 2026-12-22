@@ -18,6 +18,7 @@ cd "$root"
 version="${SUE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')}"
 version="${version#v}"
 export SUE_VERSION="$version"
+package_version="$(bash packaging/package-version.sh "$version")"
 # Another CPU when cross-building (SUE_TARGET is the Rust target).
 arch="${SUE_ARCH:-$(uname -m)}"
 case "$arch" in
@@ -69,7 +70,7 @@ stage "$deb"
 mkdir -p "$deb/DEBIAN"
 cat > "$deb/DEBIAN/control" <<CONTROL
 Package: sue
-Version: $version
+Version: $package_version
 Architecture: $deb_arch
 Maintainer: MagiGun (https://github.com/MagiGun/sue)
 Section: graphics
@@ -90,7 +91,7 @@ if command -v rpmbuild >/dev/null && [ -z "${SKIP_RPM:-}" ]; then
   stage "$rpm/root"
   cat > "$rpm/SPECS/sue.spec" <<SPEC
 Name: sue
-Version: $version
+Version: $package_version
 Release: 1
 Summary: Sue, the Singular Unified Environment
 License: AGPL-3.0-or-later

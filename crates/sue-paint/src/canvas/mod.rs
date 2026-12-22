@@ -32,9 +32,11 @@ pub(crate) mod lines;
 pub(crate) mod marks;
 mod overlays;
 mod pick;
+mod place;
 pub(crate) mod puppet;
 mod shape;
 pub(crate) use shape::FigureDraft;
+pub(crate) use tools::three::PoseControls;
 mod status;
 mod tabs;
 mod tools;
@@ -73,6 +75,7 @@ impl SuePaint {
         self.take_drops(ui, tabs, cx);
         if !self.bare {
             self.tabs(ui, tabs, cx, theme);
+            place::drop_hint(ui, tabs, true, theme);
         }
         let below = Rect::from_min_max(pos2(rect.left(), tabs.bottom()), rect.max);
         match self.column_doc() {
@@ -136,6 +139,7 @@ impl SuePaint {
         } else {
             viewport
         };
+        let viewport = self.touch_room(ui, viewport, cx, theme);
         self.viewport = viewport;
         ui.painter().rect_filled(
             viewport,
@@ -154,7 +158,15 @@ impl SuePaint {
             return;
         };
         let (hide, ready, leaving) = (self.hide, self.ready, self.leaving());
+        let touch = density(ui) == Density::Touch;
         if let Some(doc) = self.doc_mut() {
+            if touch {
+                if let Some(previous) = doc.touch_viewport.replace(viewport.size()) {
+                    doc.view.refit_if_needed(previous, viewport, size);
+                }
+            } else {
+                doc.touch_viewport = None;
+            }
             if !ready && hide > 0.0 && !leaving {
                 // Coming in, the picture fits the room the palettes leave
                 // as they slide in; going out, it stays as it was.
@@ -162,6 +174,9 @@ impl SuePaint {
             } else if !doc.view.fitted {
                 doc.view.fit(viewport, size);
             }
+        }
+        if let Some(doc) = self.doc() {
+            self.drop_on_view(ui, self.active, viewport, doc.view, size);
         }
         let salt = match column {
             Column::Main => Id::unique("sue-paint-canvas"),
@@ -185,8 +200,11 @@ impl SuePaint {
         self.warp_ui(ui, viewport, size, cx, theme);
         self.selection_launcher(ui, viewport, size, cx, theme);
         self.text_launcher(ui, viewport, size, cx, theme);
-        self.object_launcher(ui, viewport, size, cx, theme);
+        if !self.pose_controls_ui(ui, viewport, size, cx, theme) {
+            self.object_launcher(ui, viewport, size, cx, theme);
+        }
         self.light_table_launcher(ui, viewport, size, cx, theme);
+        self.placement_ui(ui, viewport, size, cx, theme);
         if self.ruler_bar {
             self.ruler_bars(ui, viewport, size, theme);
         }

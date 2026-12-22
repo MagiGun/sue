@@ -263,11 +263,18 @@ impl SuePaint {
         height: u32,
         width: u32,
     ) {
-        self.webtoon = (height.max(1), width.max(1));
-        let name = self
+        let Some(canvas) = self
             .picture()
-            .and_then(|picture| cx.world.arena.get_by_id(picture).ok())
-            .map_or_else(|| tr!("webtoon"), |entity| entity.name().to_owned());
+            .and_then(|id| cx.world.arena.get_by_id(id).ok())
+        else {
+            return;
+        };
+        let Some(size) = picture::size(canvas) else {
+            return;
+        };
+        self.webtoon = (height, width);
+        self.webtoon_source = Some((canvas.id(), size));
+        let name = canvas.name().to_owned();
         cx.request(ShellRequest::PickFile(
             FilePick::save(
                 Some(me_id()),
@@ -404,24 +411,26 @@ impl SuePaint {
     /// background from a snapshot of the document. The files appear
     /// together when the last is made.
     pub(super) fn export_webtoon(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
-        let Some(picture) = self.picture() else {
+        let Some((picture, from)) = self.webtoon_source.take() else {
+            cx.fail(tr!("webtoon-canvas-changed"));
             return;
         };
-        let Some(from) = cx
+        if cx
             .world
             .arena
             .get_by_id(picture)
             .ok()
             .and_then(picture::size)
-        else {
+            != Some(from)
+        {
+            cx.fail(tr!("webtoon-canvas-changed"));
+            return;
+        }
+        let (cut, width) = self.webtoon;
+        let Some(layout) = crate::dialogs::webtoon::Layout::new(from, cut, width) else {
+            cx.fail(tr!("webtoon-size-invalid"));
             return;
         };
-        let (cut, width) = self.webtoon;
-        let to = [
-            width,
-            ((f64::from(from[1]) * f64::from(width) / f64::from(from[0].max(1))).round() as u32)
-                .max(1),
-        ];
         let extension = path.extension().map_or_else(
             || "png".to_owned(),
             |ext| ext.to_string_lossy().to_ascii_lowercase(),
@@ -431,46 +440,18 @@ impl SuePaint {
             |stem| stem.to_string_lossy().into_owned(),
         );
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let pieces = to[1].div_ceil(cut.max(1)) as usize;
-        let name = |piece: usize| dir.join(format!("{stem}-{piece:03}.{extension}"));
-        let first = name(1);
-        let targets: Vec<PathBuf> = (1..=pieces).map(name).collect();
+        let pieces = layout.pieces();
+        let digits = pieces.to_string().len().max(3);
+        let first = dir.join(format!("{stem}-{:0digits$}.{extension}", 1));
         // Shares every raster (D21): a reference count, not a copy.
         let arena = cx.world.arena.clone();
         let held = first.clone();
         self.run_export(cx, What::Sequence, &first, move |steps| {
-            let flat = composite::flatten(
-                &arena,
-                picture,
-                RenderOptions {
-                    paper: true,
-                    drafts: false,
-                },
-            )
-            .ok_or_else(|| cannot(&tr!("no-frames")))?;
-            let bytes = flat.bytes().ok_or_else(|| cannot(&tr!("no-frames")))?;
-            let from = [flat.width(), flat.height()];
-            let scaled = if to == from {
-                bytes.to_vec()
-            } else {
-                doc::resize_rgba(bytes, from, to)
-            };
-            steps.set(0.2);
             let mut staged = Staged::default();
-            let mut top = 0;
-            for (index, target) in targets.iter().enumerate() {
+            for index in 0..pieces {
+                steps.part(index as usize, pieces as usize, 0.95);
+                let tile = layout.render_piece(&arena, picture, index, || steps.go_on())?;
                 steps.go_on()?;
-                steps.part(index, targets.len(), 0.95);
-                let rows = cut.max(1).min(to[1] - top);
-                let start = (top * to[0] * 4) as usize;
-                let piece = scaled[start..start + (rows * to[0] * 4) as usize].to_vec();
-                let tile = sue_core::RasterTile2D::from_bytes(
-                    to[0],
-                    rows,
-                    sue_core::PixelFormat::Rgba8,
-                    piece,
-                )
-                .map_err(|error| cannot(&error.to_string()))?;
                 let bytes = sue_io::encode_as(&tile, &extension, 92, 7).map_err(|error| {
                     tr!(
                         "cannot-export-piece",
@@ -478,8 +459,8 @@ impl SuePaint {
                         error = crate::why(&error)
                     )
                 })?;
-                staged.write(target, &bytes)?;
-                top += rows;
+                let target = dir.join(format!("{stem}-{:0digits$}.{extension}", index + 1));
+                staged.write(&target, &bytes)?;
             }
             let files = staged.finish(&held, steps)?;
             Ok(Done {

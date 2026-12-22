@@ -1,7 +1,11 @@
 //! The color wheel every color control shares: a hue ring around a
 //! saturation and value square or a lightness and saturation triangle, an
-//! opacity bar, and a swatch button that opens it, so a color is picked by
-//! eye and never typed as a hex code.
+//! opacity bar, direct color entry and a swatch button that opens it.
+
+mod code;
+mod value;
+pub use code::{color_code, parse_rgb_code};
+pub use value::WheelColor;
 
 use egui::{
     Color32, Id, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
@@ -470,29 +474,51 @@ fn shape_button(ui: &mut Ui, area: Rect, id: Id, shape: WheelShape) -> Option<Re
 /// every wheel. The hue of a gray is remembered under `id`, so dragging
 /// into gray and back keeps it.
 pub fn color_wheel(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], side: f32) -> ColorPick {
+    let [r, g, b, _] = *rgba;
+    let rgb = [r, g, b];
+    let hue_id = id.with("hue");
+    let previous = ui.data(|data| data.get_temp::<WheelColor>(hue_id));
+    let mut color = previous.unwrap_or_else(|| WheelColor::new(rgb, 0.));
+    color.sync(rgb);
+    let (pick, chosen) = wheel_input(ui, id, &mut color, side);
+    if Some(color) != previous {
+        ui.data_mut(|data| data.insert_temp(hue_id, color));
+    }
+    if chosen {
+        rgba[..3].copy_from_slice(&color.rgb());
+    }
+    pick
+}
+
+/// Reserve space for the full black and white selection marker even
+/// when a value is at the very corner of the square or triangle.
+fn wheel_marks(inner: f32) -> (f32, f32) {
+    let marker = (inner * 0.075).clamp(2.5, 4.5);
+    ((inner - marker - 4.0).max(inner * 0.55), marker)
+}
+
+fn wheel_input(ui: &mut Ui, id: Id, color: &mut WheelColor, side: f32) -> (ColorPick, bool) {
+    if !side.is_finite() || side < 1. {
+        return (ColorPick::default(), false);
+    }
     let (area, response) = ui.allocate_exact_size(vec2(side, side), Sense::click_and_drag());
+    if !ui.is_rect_visible(area) && !response.dragged() && !response.drag_stopped() {
+        return (ColorPick::default(), false);
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::ColorWell, true, tr!("color-wheel-picker"))
+    });
     let center = area.center();
     let outer = side / 2.0;
     let inner = outer * 0.84;
-    let hue_id = id.with("hue");
     let shape = wheel_shape(ui.ctx());
-    let mut hsv = hsv_of([rgba[0], rgba[1], rgba[2]]);
-    // The hue the wheel last picked, with the very color that pick made.
-    // A gray carries no hue in its bytes, and a color's bytes round its
-    // hue (by a degree or more near black or gray): while the color is
-    // still the one the wheel made, the wheel keeps the hue it was given,
-    // so a drag inside the shape never turns the ring.
-    let kept: Option<(f32, [u8; 3])> = ui.data(|data| data.get_temp(hue_id));
-    if let Some((hue, made)) = kept
-        && (hsv[1] <= 0.0 || hsv[2] <= 0.0 || made == [rgba[0], rgba[1], rgba[2]])
-    {
-        hsv[0] = hue;
-    }
+    let hsv = color.hsv();
 
     ui.painter()
         .add(Shape::mesh(ring_mesh(center, inner, outer)));
-    let square = Rect::from_center_size(center, Vec2::splat(inner * 0.7 * 2.0));
-    let triangle = Triangle::new(center, inner * 0.94, hsv[0]);
+    let (reach, marker) = wheel_marks(inner);
+    let square = Rect::from_center_size(center, Vec2::splat(reach * std::f32::consts::SQRT_2));
+    let triangle = Triangle::new(center, reach, hsv[0]);
     let mark = match shape {
         WheelShape::Square => {
             ui.painter().add(Shape::mesh(square_mesh(square, hsv[0])));
@@ -516,9 +542,9 @@ pub fn color_wheel(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], side: f32) -> ColorP
     ui.painter()
         .circle_stroke(ring_mark, radius + 1.0, Stroke::new(1.0, Color32::BLACK));
     ui.painter()
-        .circle_stroke(mark, 4.5, Stroke::new(1.5, Color32::WHITE));
+        .circle_stroke(mark, marker, Stroke::new(1.5, Color32::WHITE));
     ui.painter()
-        .circle_stroke(mark, 5.5, Stroke::new(1.0, Color32::BLACK));
+        .circle_stroke(mark, marker + 1.0, Stroke::new(1.0, Color32::BLACK));
 
     // The shape button lies over the wheel's corner, so a press on it is
     // not a pick. egui hands a drag that starts on a click-only button to
@@ -527,22 +553,30 @@ pub fn color_wheel(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], side: f32) -> ColorP
     // egui forgets where the press began on the frame it ends, so it is
     // remembered for the frame the drag stops.
     let button = shape_button(ui, area, id, shape);
-    let held_id = id.with("press-on-shape-button");
-    let on_button = match ui.input(|input| input.pointer.press_origin()) {
-        Some(origin) => {
-            let on = button
-                .as_ref()
-                .is_some_and(|button| button.rect.contains(origin));
-            ui.data_mut(|data| data.insert_temp(held_id, on));
-            on
+    let held_id = id.with("wheel-gesture");
+    let region = |point: Pos2| {
+        let radius = (point - center).length();
+        if radius > outer || button.as_ref().is_some_and(|b| b.rect.contains(point)) {
+            None
+        } else {
+            Some(radius >= inner)
         }
-        None => ui
-            .data_mut(|data| data.remove_temp::<bool>(held_id))
-            .unwrap_or(false),
+    };
+    let gesture = if response.is_pointer_button_down_on() || response.dragged() {
+        let gesture = ui
+            .input(|input| input.pointer.press_origin())
+            .and_then(region);
+        ui.data_mut(|data| data.insert_temp(held_id, gesture));
+        gesture
+    } else if response.drag_stopped() || response.clicked() {
+        ui.data_mut(|data| data.remove_temp::<Option<bool>>(held_id))
+            .unwrap_or_else(|| response.interact_pointer_pos().and_then(region))
+    } else {
+        None
     };
     let mut pick = ColorPick {
-        dragging: response.dragged() && !on_button,
-        released: response.drag_stopped() && !on_button,
+        dragging: response.dragged() && gesture.is_some(),
+        released: response.drag_stopped() && gesture.is_some(),
         ..ColorPick::default()
     };
     if let Some(button) = button
@@ -555,20 +589,30 @@ pub fn color_wheel(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], side: f32) -> ColorP
 
     // Picking: a press on the ring turns the hue, one inside sets
     // saturation and value, and the drag keeps doing what the press began.
-    if let Some(pointer) = response.interact_pointer_pos()
-        && !on_button
-        && (response.dragged() || response.clicked() || response.drag_started())
+    if let Some(pointer) = response.interact_pointer_pos().or_else(|| {
+        if response.drag_stopped() {
+            ui.input(|i| i.pointer.interact_pos())
+        } else {
+            None
+        }
+    }) && let Some(on_ring) = gesture
+        && (response.dragged()
+            || response.clicked()
+            || response.drag_started()
+            || response.drag_stopped())
     {
-        let press = ui
-            .input(|input| input.pointer.press_origin())
-            .unwrap_or(pointer);
         let mut next = hsv;
         // The ring begins at its own inner edge: a press on the square's
         // corner or just past the triangle's tip, both close to it,
         // stays with the shape instead of turning the hue.
-        if (press - center).length() >= inner {
+        if on_ring {
             let offset = pointer - center;
-            next[0] = offset.y.atan2(offset.x).to_degrees().rem_euclid(360.0);
+            if offset.length_sq() > f32::EPSILON {
+                next[0] = offset.y.atan2(offset.x).to_degrees().rem_euclid(360.0);
+                if next[1] == 0. && next[2] == 0. {
+                    next[1] = 1.;
+                }
+            }
         } else {
             match shape {
                 WheelShape::Square => {
@@ -580,14 +624,12 @@ pub fn color_wheel(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], side: f32) -> ColorP
                 }
             }
         }
-        let [r, g, b] = rgb_of(next);
-        ui.data_mut(|data| data.insert_temp(hue_id, (next[0], [r, g, b])));
-        if [r, g, b] != [rgba[0], rgba[1], rgba[2]] {
-            *rgba = [r, g, b, rgba[3]];
-            pick.changed = true;
-        }
+        let before = color.rgb();
+        color.set_hsv(next);
+        pick.changed = color.rgb() != before;
+        return (pick, true);
     }
-    pick
+    (pick, false)
 }
 
 /// An opacity bar under the wheel, `width` points wide.
@@ -707,14 +749,14 @@ pub fn color_button(
         let screen = ui.ctx().content_rect();
         let size = ui
             .data(|data| data.get_temp::<Vec2>(size_id))
-            .unwrap_or(vec2(200.0, 290.0));
+            .unwrap_or(vec2(200.0, 330.0));
         let mut at = pos2(rect.right() - size.x, rect.bottom() + gap);
         if at.y + size.y > screen.bottom() - margin {
             at.y = (rect.top() - gap - size.y).max(screen.top() + margin);
         }
         at.x = at.x.clamp(
             screen.left() + margin,
-            (screen.right() - size.x - margin).max(margin),
+            (screen.right() - size.x - margin).max(screen.left() + margin),
         );
         let popup = egui::Area::new(id.with("popup"))
             .order(Layer::Popover.order())
@@ -728,7 +770,23 @@ pub fn color_button(
                     .inner_margin(egui::Margin::same(
                         theme.card_padding().clamp(0.0, 127.0) as i8
                     ))
-                    .show(ui, |ui| color_popup(ui, id, rgba, alpha, theme))
+                    .show(ui, |ui| {
+                        let pad = 2. * (margin + theme.card_padding() + theme.border_width);
+                        let room = (screen.size() - Vec2::splat(pad)).max(Vec2::splat(1.));
+                        let side = POPUP_WHEEL.min(room.x);
+                        ui.set_width(side);
+                        if side >= 140. && room.y >= side + 7. * Density::of(ui).row() {
+                            return color_popup(ui, id, rgba, alpha, theme, side);
+                        }
+                        crate::ui::ScrollView::vertical(("picker", id))
+                            .min_scrolled_height(0.)
+                            .max_height(room.y)
+                            .auto_shrink(false, true)
+                            .show(ui, theme, |ui| {
+                                color_popup(ui, id, rgba, alpha, theme, side)
+                            })
+                            .inner
+                    })
                     .inner
             });
         if open {
@@ -759,22 +817,50 @@ const POPUP_WHEEL: f32 = 180.0;
 
 /// What the color button's popup holds: the wheel, the opacity bar, the
 /// numbers and a row of grays.
-fn color_popup(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], alpha: bool, theme: &Theme) -> ColorPick {
+fn color_popup(
+    ui: &mut Ui,
+    id: Id,
+    rgba: &mut [u8; 4],
+    alpha: bool,
+    theme: &Theme,
+    side: f32,
+) -> ColorPick {
     let mut pick = ColorPick::default();
     ui.spacing_mut().item_spacing = Vec2::splat(theme.space(Space::P8));
-    pick = pick.merge(color_wheel(ui, id, rgba, POPUP_WHEEL));
+    pick = pick.merge(color_wheel(ui, id, rgba, side));
     if alpha {
-        pick = pick.merge(alpha_bar(ui, rgba, POPUP_WHEEL));
+        pick = pick.merge(alpha_bar(ui, rgba, side));
     }
+    let height = Density::of(ui).control_height();
+    let (rect, _) = ui.allocate_exact_size(vec2(side, height), Sense::hover());
+    if let Some(next) = color_code(
+        ui,
+        id.with("entry"),
+        rect,
+        *rgba,
+        alpha,
+        &tr!("color-code"),
+        theme,
+    ) && *rgba != next
+    {
+        *rgba = next;
+        pick.changed = true;
+    }
+    let rgb = [rgba[0], rgba[1], rgba[2]];
+    let mut selected = ui
+        .data(|data| data.get_temp::<WheelColor>(id.with("hue")))
+        .unwrap_or_else(|| WheelColor::new(rgb, 0.));
+    selected.sync(rgb);
     // The numbers of the color space the wheel shows.
     let percent = |share: f32| share * 100.0;
     let numbers = match wheel_shape(ui.ctx()) {
         WheelShape::Square => {
-            let [h, s, v] = hsv_of([rgba[0], rgba[1], rgba[2]]);
+            let [h, s, v] = selected.hsv();
             format!("H {h:.0}  S {:.0}  V {:.0}", percent(s), percent(v))
         }
         WheelShape::Triangle => {
-            let [h, l, s] = hls_of([rgba[0], rgba[1], rgba[2]]);
+            let [_, l, s] = hls_of(rgb);
+            let h = selected.hsv()[0];
             format!("H {h:.0}  L {:.0}  S {:.0}", percent(l), percent(s))
         }
     };
@@ -791,10 +877,15 @@ fn color_popup(ui: &mut Ui, id: Id, rgba: &mut [u8; 4], alpha: bool, theme: &The
     // A row of grays for Sue's monochrome look, as wide as the wheel.
     const GRAYS: [u8; 9] = [0, 32, 64, 96, 128, 160, 192, 224, 255];
     let gap = theme.space(Space::P2);
-    let cell = (POPUP_WHEEL - gap * (GRAYS.len() - 1) as f32) / GRAYS.len() as f32;
+    let grays: &[u8] = if side < 140. {
+        &[0, 64, 128, 192, 255]
+    } else {
+        &GRAYS
+    };
+    let cell = ((side - gap * (grays.len() - 1) as f32) / grays.len() as f32).max(1.);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for value in GRAYS {
+        for &value in grays {
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), Sense::click());
             swatch(ui, rect, [value, value, value, 255], theme);
             if response.hovered() {
@@ -993,20 +1084,65 @@ mod tests {
         assert_eq!(rgba[3], 255, "opacity untouched");
     }
 
-    /// The hue the wheel under `Id::unique("test")` keeps.
-    fn kept_hue(ctx: &egui::Context) -> f32 {
-        ctx.data(|data| data.get_temp::<(f32, [u8; 3])>(Id::unique("test").with("hue")))
-            .expect("the wheel picked")
-            .0
+    #[test]
+    fn the_ring_keeps_a_new_hue_at_zero_value() {
+        let ctx = egui::Context::default();
+        let mut rgba = [0, 0, 0, 73];
+        let picks = wheel_frames(&ctx, &mut rgba, click_at(pos2(100., 192.)));
+        assert!(picks.iter().all(|pick| !pick.changed));
+        assert_eq!(rgba, [0, 0, 0, 73]);
+        let mut wheel = ctx
+            .data(|data| data.get_temp::<WheelColor>(Id::unique("test").with("hue")))
+            .unwrap();
+        let [h, s, v] = wheel.hsv();
+        assert!((h - 90.).abs() < 0.01 && s == 1. && v == 0.);
+        wheel.set_hsv([h, s, 1.]);
+        assert_eq!(wheel.rgb(), [128, 255, 0]);
     }
 
-    /// The square's corners reach almost to the ring: a press there sets
+    #[test]
+    fn a_blank_corner_ignores_clicks_and_a_ring_drag_stays_on_the_ring() {
+        let ctx = egui::Context::default();
+        let mut rgba = [255, 0, 0, 85];
+        wheel_frames(&ctx, &mut rgba, click_at(pos2(5., 5.)));
+        assert_eq!(rgba, [255, 0, 0, 85]);
+        let start = pos2(192., 100.);
+        let end = pos2(100., 134.);
+        let frames = vec![
+            vec![Event::PointerMoved(start)],
+            vec![press(start, true)],
+            vec![Event::PointerMoved(end)],
+            vec![press(end, false)],
+        ];
+        let picks = wheel_frames(&ctx, &mut rgba, frames);
+        assert!(picks.iter().any(|pick| pick.released));
+        assert_eq!(rgba, [128, 255, 0, 85]);
+    }
+
+    /// The hue the wheel under `Id::unique("test")` keeps.
+    fn kept_hue(ctx: &egui::Context) -> f32 {
+        ctx.data(|data| data.get_temp::<WheelColor>(Id::unique("test").with("hue")))
+            .expect("the wheel picked")
+            .hsv()[0]
+    }
+
+    #[test]
+    fn wheel_markers_stay_apart_at_each_extreme() {
+        for side in [48., 64., 80., 100., 124., 160., 220., 320.] {
+            let inner = side * 0.42;
+            let (reach, marker) = wheel_marks(inner);
+            // The outline of the ring marker extends 1.5 points inward.
+            assert!(reach + marker + 1.5 < inner - 1.5);
+        }
+    }
+
+    /// A press beyond one of the square's corners sets
     /// saturation and value and leaves the hue alone.
     #[test]
     fn a_press_at_the_squares_corner_leaves_the_hue() {
         let ctx = egui::Context::default();
         let mut rgba = [0, 128, 0, 255];
-        // Just inside the top right corner (full saturation and value),
+        // Just past the top right corner (full saturation and value),
         // 0.98 of the way from the middle to the ring.
         wheel_frames(&ctx, &mut rgba, click_at(pos2(158.0, 42.0)));
         let [h, s, v] = hsv_of([rgba[0], rgba[1], rgba[2]]);

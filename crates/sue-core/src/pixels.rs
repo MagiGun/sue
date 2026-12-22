@@ -37,6 +37,7 @@
 //! leaves its raster unread and kept, like a pixel format it does not know.
 //! Samples are little-endian bytes, as in an inline raster.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use miniz_oxide::deflate::compress_to_vec;
@@ -445,6 +446,9 @@ pub struct StoreHeader {
 #[derive(Debug)]
 pub(crate) struct PixelReader<'a> {
     header: StoreHeader,
+    /// Optional budget for this read only. Arena decoding visits the
+    /// rasters in order, before any workers decode their individual tiles.
+    remaining: Cell<Option<usize>>,
     blobs: HashMap<Key, BlobView<'a>>,
     /// Every blob in file order.
     order: Vec<Key>,
@@ -510,7 +514,12 @@ impl<'a> PixelReader<'a> {
             },
             blobs,
             order,
+            remaining: Cell::new(None),
         })
+    }
+
+    pub(crate) fn limit_bytes(&self, bytes: usize) {
+        self.remaining.set(Some(bytes));
     }
 
     /// The header: tile size, hash kind and key width.
@@ -544,6 +553,14 @@ impl<'a> PixelReader<'a> {
             return Err(input.error("a picture has no pixels"));
         }
         let bpp = format.bytes_per_pixel();
+        if let Some(remaining) = self.remaining.get() {
+            let left = (width as usize)
+                .checked_mul(height as usize)
+                .and_then(|area| area.checked_mul(bpp))
+                .and_then(|bytes| remaining.checked_sub(bytes))
+                .ok_or_else(|| input.error("the decoded pixels exceed the preview limit"))?;
+            self.remaining.set(Some(left));
+        }
         let key_width = usize::from(self.header.key_width);
         let mut solids = Vec::new();
         let mut blobs = Vec::new();

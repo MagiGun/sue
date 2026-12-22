@@ -41,6 +41,8 @@ pub mod camera;
 #[cfg(target_os = "windows")]
 pub mod decode;
 #[cfg(target_os = "windows")]
+pub mod drop_target;
+#[cfg(target_os = "windows")]
 pub mod media;
 #[cfg(target_os = "windows")]
 pub mod memory;

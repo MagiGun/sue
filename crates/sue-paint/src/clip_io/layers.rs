@@ -7,7 +7,7 @@
 //! where the survey of 2026-11-16 shows how (`sue_io::clip::native`), so
 //! Clip Studio opens them live. Everything is also carried in Sue's own
 //! tables (`docs/clip-sue-tables.md`), so Sue gets back what Clip
-//! Studio has no place for (corrections, effects, a text's runs); Clip
+//! Studio has no place for (corrections, effects, mixed fonts); Clip
 //! Studio shows the pixels Sue drew for those.
 //!
 //! Each mapping says whether it lost something on the way ("approximated"
@@ -20,7 +20,7 @@ use sue_io::clip::{
     ClipGradientRepeat, ClipGradientShape, ClipLayer, ClipLine, ClipPoint, ClipStop, ClipText,
     ClipTextRun, ClipTone, ClipVector,
 };
-use sue_model::Response;
+use sue_model::{Mark, Response, mark_kind};
 
 use crate::brush::{Finish, SAME, Sample, Tip};
 use crate::doc;
@@ -83,14 +83,18 @@ fn near(a: f32, b: f32) -> bool {
 /// file, and whether something of it had no place there. `offset` is
 /// where the layer's own pixels sit on the canvas; `dpi` the picture's.
 pub(super) fn content_out(
+    arena: &sue_core::Arena,
     entity: &Entity,
     offset: [i64; 2],
     dpi: f64,
 ) -> Option<(ClipContent, bool)> {
     let class = entity.class();
     if class == doc::FILL_LAYER {
-        let color = color_at(entity, doc::FILL_COLOR).map_or([0, 0, 0, 255], |c| rgba8(&c));
-        return Some((ClipContent::Fill(ClipFill { color }), false));
+        // Clip Studio can edit the fill itself. Its color is resolved at
+        // export time because the project swatch stays in the .sue file.
+        let color = rgba8(&doc::swatches::fill_color(arena, entity));
+        let loses_link = doc::swatches::link(entity).is_some();
+        return Some((ClipContent::Fill(ClipFill { color }), loses_link));
     }
     if class == doc::GRADIENT_LAYER {
         return Some(gradient_out(entity));
@@ -106,7 +110,13 @@ pub(super) fn content_out(
     let at = offset.map(|value| value as f32);
     if class == doc::TEXT {
         let lettering = Lettering::of(entity)?;
-        return Some(text_out(&lettering, at, dpi));
+        let (text, lost) = text_out(&lettering, at, dpi);
+        // Only the visible language belongs in the exchange copy.
+        let variants = entity
+            .properties()
+            .iter()
+            .any(|(key, _)| key.starts_with("sue.paint.script."));
+        return Some((text, lost || variants));
     }
     if class == vector::CLASS {
         let geometry = entity
@@ -207,14 +217,17 @@ fn correction_out(filter: &Filter) -> Option<(ClipCorrection, bool)> {
             levels([*black, *white, *gamma, *out_black, *out_white]),
             false,
         ),
-        // One set of levels for all channels; the channels' own sets have
-        // no place in the file.
-        Filter::ChannelLevels { sets, .. } => (
-            levels(sets[0]),
-            sets[1..]
+        // Keep the older single-set encoding for a master-only edit.
+        Filter::ChannelLevels { sets, .. }
+            if sets[1..]
                 .iter()
-                .any(|set| *set != crate::filters::LEVELS_SAME),
-        ),
+                .all(|set| *set == crate::filters::LEVELS_SAME) =>
+        {
+            (levels(sets[0]), false)
+        }
+        Filter::ChannelLevels { sets, .. } => {
+            (ClipCorrection::ChannelLevels { sets: *sets }, false)
+        }
         Filter::ToneCurve {
             rgb,
             red,
@@ -285,22 +298,40 @@ fn points(pixels: f32, dpi: f64) -> f32 {
 }
 
 fn text_out(lettering: &Lettering, at: [f32; 2], dpi: f64) -> (ClipContent, bool) {
-    let [r, g, b] = lettering.rgb;
     // Letter spacing, words along a curve, readings over words and words
     // set around a middle point have no place in the file.
     let lost = lettering.tracking != 0.0
         || !lettering.path.is_empty()
         || !lettering.ruby.is_empty()
-        || lettering.center;
+        || lettering.center
+        || lettering.style.underline
+        || lettering.style.strike;
+    let mut runs = lettering.runs();
+    if runs.is_empty() {
+        runs.push((
+            0..lettering.content.len(),
+            sue_model::CharFormat {
+                bold: lettering.style.bold,
+                italic: lettering.style.italic,
+                ..Default::default()
+            },
+        ));
+    }
     let text = ClipText {
-        runs: vec![ClipTextRun {
-            text: lettering.content.clone(),
-            font: lettering.font.clone(),
-            size: points(lettering.size, dpi),
-            color: [r, g, b, 255],
-            bold: false,
-            italic: false,
-        }],
+        runs: runs
+            .into_iter()
+            .map(|(range, style)| {
+                let [r, g, b] = style.color.unwrap_or(lettering.rgb);
+                ClipTextRun {
+                    text: lettering.content[range].to_owned(),
+                    font: style.font.unwrap_or_else(|| lettering.font.clone()),
+                    size: style.size.unwrap_or_else(|| points(lettering.size, dpi)),
+                    color: [r, g, b, 255],
+                    bold: style.bold,
+                    italic: style.italic,
+                }
+            })
+            .collect(),
         at: [lettering.at[0] + at[0], lettering.at[1] + at[1]],
         frame: None,
         vertical: lettering.vertical,
@@ -578,6 +609,13 @@ fn correction_in(correction: &ClipCorrection) -> (Filter, bool) {
             },
             false,
         ),
+        ClipCorrection::ChannelLevels { sets } => (
+            Filter::ChannelLevels {
+                sets: *sets,
+                channel: 0,
+            },
+            false,
+        ),
         ClipCorrection::ToneCurve { curves } => {
             let [(rgb, a), (red, b), (green, c), (blue, d)] =
                 [0, 1, 2, 3].map(|index| curve_in(&curves[index]));
@@ -668,13 +706,43 @@ fn text_in(
     dpi: f64,
     redraw: bool,
 ) -> (Entity, bool) {
-    let first = text.runs.first();
+    let first = text.runs.iter().find(|run| !run.text.is_empty());
     let [r, g, b, _] = first.map_or([0, 0, 0, 255], |run| run.color);
     let mut lettering = Lettering::new([text.at[0] - at[0], text.at[1] - at[1]], [r, g, b]);
     lettering.content = text.plain();
     if let Some(run) = first {
         lettering.font = run.font.clone();
+        lettering.style.bold = run.bold;
+        lettering.style.italic = run.italic;
         lettering.size = pixels(run.size, dpi);
+        // Store deviations from the first style only. A plain span on
+        // a bold layer is an explicit false, not a missing mark.
+        let mut marks = Vec::new();
+        let mut start = 0;
+        for item in text.runs.iter().filter(|item| !item.text.is_empty()) {
+            let range = start..start + item.text.len();
+            start = range.end;
+            if item.bold != run.bold {
+                marks.push(Mark::new(range.clone(), mark_kind::BOLD, item.bold));
+            }
+            if item.italic != run.italic {
+                marks.push(Mark::new(range.clone(), mark_kind::ITALIC, item.italic));
+            }
+            if item.font != run.font {
+                marks.push(Mark::new(range.clone(), mark_kind::FONT, item.font.clone()));
+            }
+            if !near(item.size, run.size) {
+                marks.push(Mark::new(
+                    range.clone(),
+                    mark_kind::SIZE,
+                    f64::from(item.size),
+                ));
+            }
+            if item.color != run.color {
+                marks.push(Mark::new(range, mark_kind::COLOR, color8(item.color)));
+            }
+        }
+        lettering.marks.restore(marks);
     }
     lettering.vertical = text.vertical;
     lettering.justify = match text.align {
@@ -687,14 +755,10 @@ fn text_in(
     } else {
         text.line_spacing
     };
-    // One style for all the words: runs of other fonts, sizes or colors,
-    // bold and italic, a wrapping box and justified lines are lost.
+    // Runs share layout metrics. Keep differences in size and family
+    // in the model and flag the approximation in the rendered text.
     let lost = text.runs.iter().any(|run| {
-        run.bold
-            || run.italic
-            || first.is_some_and(|first| {
-                run.font != first.font || !near(run.size, first.size) || run.color != first.color
-            })
+        first.is_some_and(|first| run.font != first.font || !near(run.size, first.size))
             || run.color[3] != 255
     }) || text.frame.is_some()
         || text.align == ClipAlign::Justify;
@@ -706,6 +770,9 @@ fn text_in(
         .map_or((1, 1), |raster| (raster.width(), raster.height()));
     let mut entity = entity.with_class(doc::TEXT);
     if let Some(made) = crate::lettering::text_layer(&lettering, width, height) {
+        if !lettering.marks.marks().is_empty() {
+            entity = entity.with_ext(lettering.marks);
+        }
         for (key, value) in made.properties().iter() {
             entity.properties_mut().set(key, value.clone());
         }

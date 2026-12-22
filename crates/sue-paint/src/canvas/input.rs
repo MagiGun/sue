@@ -11,6 +11,10 @@ use crate::modifier_keys::{Input, Keys};
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::Tool;
 
+mod cancel;
+mod contacts;
+use contacts::Pair;
+
 /// A pen's lean on screen at `at` as a lean in the picture
 /// (a sample's tilt): as long, pointing where that way on
 /// screen goes in the picture (`to_picture`), so a turned or mirrored view
@@ -110,11 +114,16 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
-        let _ = (viewport, size);
+        let _ = size;
+        if phase == TouchPhase::Start && !viewport.contains(pos) {
+            return;
+        }
         let view = self
             .docs
             .get(self.active)
-            .map_or((1.0, egui::Vec2::ZERO), |doc| (doc.view.zoom, doc.view.pan));
+            .map_or((1.0, egui::Vec2::ZERO, 0.), |doc| {
+                (doc.view.zoom, doc.view.pan, doc.view.rotation)
+            });
         match phase {
             TouchPhase::Start => {
                 if self.touches.is_empty() {
@@ -131,19 +140,8 @@ impl SuePaint {
                     tap.most = tap.most.max(self.touches.len());
                 }
                 if self.touches.len() >= 2 {
-                    // A second finger: a pinch or a pan, not a line. What the
-                    // first finger began drawing is taken back as if never
-                    // drawn (nothing to undo, so no undo can take anything
-                    // else).
-                    if matches!(self.gesture, Some(Gesture::Engine(_))) {
-                        self.engine_abandon(cx);
-                    }
-                    // A 3D layer dragged: back as it was, its quick
-                    // preview gone.
-                    self.cancel_drag_3d(cx);
-                    // Tone dots or the grid held: back where they were.
-                    self.nudge_abandon(cx);
-                    self.gesture = None;
+                    // A second finger takes over as a pinch or a pan.
+                    self.abandon_touch(cx);
                 }
             }
             TouchPhase::Move => {
@@ -156,6 +154,18 @@ impl SuePaint {
                 }
             }
             TouchPhase::End | TouchPhase::Cancel => {
+                if phase == TouchPhase::Cancel {
+                    // Android can send Cancel then PointerGone with no
+                    // matching release. Neither commit ink nor fire Undo.
+                    self.touch_gesture = None;
+                    self.abandon_touch(cx);
+                }
+                if let Some(tap) = &mut self.touch_gesture
+                    && let Some((_, from)) = self.touches.iter().find(|(known, _)| *known == id)
+                {
+                    // Coalesced events may report the movement only on lift.
+                    tap.travel += from.distance(pos);
+                }
                 self.touches.retain(|(known, _)| *known != id);
                 // A tap: quick, the fingers all but still, and the view
                 // neither zoomed nor moved (that was a pinch).
@@ -166,6 +176,7 @@ impl SuePaint {
                     && tap.travel < 12.0
                     && (tap.view.0 - view.0).abs() <= tap.view.0 * 0.01
                     && (tap.view.1 - view.1).length() < 2.0
+                    && (tap.view.2 - view.2).abs() < 0.5
                 {
                     // Preferences, Touch gestures: what each tap does.
                     let does = |key: &str, default: &str| {
@@ -208,7 +219,10 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) {
         let ctx = ui.ctx().clone();
-        let blocked = self.dialog.is_some()
+        let blocked = !ctx.input(|input| input.focused)
+            || self.dialog.is_some()
+            || self.sheet.is_some()
+            || self.touch_popup()
             || self.files.dialog_open()
             || self.menubar.is_open()
             || !self.ready;
@@ -223,16 +237,24 @@ impl SuePaint {
         });
         // The pointer left the canvas window (or there is none).
         let gone = ctx.pointer_hover_pos().is_none();
-        // Every packet of the pen, for a stroke of the brush engine.
-        self.engine_take_samples();
+        // The pressure pad reads its own packets. Leave an existing
+        // canvas gesture its last samples if a shortcut opened the pad.
+        let calibrating = matches!(self.dialog, Some(crate::dialogs::Dialog::Pressure(_)));
+        if calibrating && self.gesture.is_none() {
+            self.pen_stream.clear();
+        } else {
+            self.engine_take_samples();
+        }
         // The pen turned over to its eraser end picks the Eraser, and back
         // the tool before; only between strokes, so a stroke under way
         // finishes with the tool it began with.
-        if self.eraser_end.follow(
-            sue_platform::stylus::eraser(),
-            self.gesture.is_some(),
-            &mut self.toolbox,
-        ) {
+        if !calibrating
+            && self.eraser_end.follow(
+                sue_platform::stylus::eraser(),
+                self.gesture.is_some(),
+                &mut self.toolbox,
+            )
+        {
             ctx.request_repaint();
         }
         // How far a handle reaches for a press: wider for a finger.
@@ -275,9 +297,11 @@ impl SuePaint {
                 || launchers.iter().any(|bar| bar.expand(2.0).contains(pos))
         };
         self.pointer = response.hover_pos().filter(|pos| !covered(*pos));
+        let gestures = crate::studio_mode::Gestures::of(cx.rice());
+        let mut pair = Pair::read(&self.touches);
         let mut lifted = false;
         for event in events {
-            match event {
+            let event = match event {
                 Event::Touch {
                     id,
                     phase,
@@ -285,27 +309,56 @@ impl SuePaint {
                     force,
                     ..
                 } => {
-                    // A finger landing on something over the canvas is not
-                    // the canvas's.
-                    if phase == TouchPhase::Start && covered(pos) {
+                    // Only the contacts that started here belong to this
+                    // view. In particular, a resting hand must not cancel
+                    // an identified pen or become one half of a pinch.
+                    if phase == TouchPhase::Start {
+                        if blocked
+                            || !viewport.contains(pos)
+                            || covered(pos)
+                            || !self.accept_contact(id.0, cx)
+                        {
+                            continue;
+                        }
+                        if self.touches.is_empty() {
+                            lifted = false;
+                            self.pressure = None;
+                        }
+                    } else if !self.touches.iter().any(|(known, _)| *known == id.0) {
                         continue;
+                    }
+                    if !blocked && matches!(phase, TouchPhase::Start | TouchPhase::End) {
+                        Pair::advance(pair, self, viewport, size, gestures, &covered);
                     }
                     self.track_touch(id.0, phase, pos, time, viewport, size, cx);
                     self.touch_seen(id.0, phase, force);
+                    if phase != TouchPhase::Move {
+                        pair = Pair::read(&self.touches);
+                    }
                     match phase {
                         TouchPhase::Start | TouchPhase::Move => {
                             if let Some(force) = force {
-                                // Through the pen pressure curve every tool shares.
                                 self.pressure = Some(self.pen_curve.eval(force.clamp(0.0, 1.0)));
                             }
                         }
-                        // The pen's release comes after its lift, in the same
-                        // frame, and its last point keeps the pen's last
-                        // pressure, not a full one: the pressure goes once
-                        // this frame's events are handled.
+                        // Keep the final pressure through this release.
                         TouchPhase::End | TouchPhase::Cancel => lifted = true,
                     }
+                    if self.touch.pen != Some(id.0) {
+                        continue;
+                    }
+                    if lifted {
+                        self.touch.pen = None;
+                    }
+                    let Some(event) = contacts::pen_event(phase, pos, held) else {
+                        continue;
+                    };
+                    event
                 }
+                _ if self.touch.pen.is_some() => continue,
+                other => other,
+            };
+            match event {
                 Event::PointerButton {
                     pos,
                     button,
@@ -335,19 +388,29 @@ impl SuePaint {
                         || self.gesture.is_some()
                         || self.touches.len() >= 2
                         || !viewport.contains(pos)
-                        || !(response.hovered() || gone)
+                        || !(response.hovered() || gone || self.touch.pen.is_some())
                         || covered(pos)
                     {
                         continue;
                     }
                     match button {
-                        // Draw with Fingers off: a finger moves the view.
-                        PointerButton::Primary if self.finger_moves_view(cx) => {
+                        // Draw with Fingers affects painting. A single finger can still
+                        // manipulate a transform or pin. Two fingers move the view.
+                        PointerButton::Primary
+                            if self.finger_moves_view(cx)
+                                && self.transform.is_none()
+                                && self.warp.is_none() =>
+                        {
                             self.gesture = Some(Gesture::Pan { last: pos });
                         }
-                        PointerButton::Primary => {
-                            self.press(pos, modifiers, space, viewport, size, cx)
-                        }
+                        PointerButton::Primary => self.press(
+                            pos,
+                            modifiers | self.touch.modifiers(),
+                            space,
+                            viewport,
+                            size,
+                            cx,
+                        ),
                         // The middle button scrolls and a right-click picks
                         // a color, as in Clip Studio Paint, unless the
                         // Modifier Key Settings give them other tools.
@@ -387,27 +450,12 @@ impl SuePaint {
         if lifted {
             self.pressure = None;
         }
-        // Two fingers or more move, zoom and turn the view.
-        let pinch = ctx
-            .input(egui::InputState::multi_touch)
-            .filter(|touch| !covered(touch.center_pos));
-        // Preferences, Touch gestures: which of them move the view.
-        let gestures = crate::studio_mode::Gestures::of(cx.rice());
-        if let Some(touch) = pinch.filter(|_| !blocked)
-            && let Some(doc) = self.docs.get_mut(self.active)
-        {
-            if gestures.swipe {
-                doc.view.pan += touch.translation_delta;
-            }
-            if gestures.pinch && (touch.zoom_delta - 1.0).abs() > 1e-4 {
-                doc.view
-                    .zoom_at(viewport, size, touch.center_pos, touch.zoom_delta);
-            }
-            if gestures.rotate && touch.rotation_delta.abs() > 1e-4 {
-                doc.view
-                    .rotate_by(viewport, size, touch.rotation_delta.to_degrees());
-            }
+        if !blocked {
+            Pair::advance(pair, self, viewport, size, gestures, &covered);
         }
+        // egui's zoom_delta also includes the whole window's pinch.
+        // Only read it as a wheel or touchpad gesture without that pinch.
+        let pinch = ctx.input(egui::InputState::multi_touch);
         if response.hovered() && !blocked && pinch.is_none() {
             let (scroll, zoom) = ctx.input(|input| (input.smooth_scroll_delta, input.zoom_delta()));
             let keys = Keys::of(held, space);

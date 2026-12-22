@@ -294,6 +294,12 @@ fn the_transform_bars_angle_has_a_dial_and_the_bar_stays_on_the_canvas() {
     driver.command("edit.fill");
     driver.command("edit.transform.rotate");
     driver.settle(4);
+    if sue_paint::shown_buttons(&driver.ctx)
+        .iter()
+        .any(|(id, _)| id == "mark.transform.settings")
+    {
+        super::paint_handles::transform_settings(&mut driver);
+    }
     let tab = driver
         .rect_of("Untitled")
         .or_else(|| driver.rect_of("Sample"));

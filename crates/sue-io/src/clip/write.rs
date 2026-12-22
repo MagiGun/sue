@@ -87,11 +87,25 @@ impl Fingerprint {
 /// order they are written.
 fn layer_parts(layer: &ClipLayer) -> Vec<(&'static str, Vec<u8>)> {
     let mut out = Vec::new();
-    if let Some(content) = &layer.content {
+    // These records are read from native columns only. Do not add a
+    // second, possibly stale correction or outline on an untouched row.
+    if let Some(content) = &layer.content
+        && !matches!(content, ClipContent::Correction(correction)
+            if native::adjustments::correction(layer.layer_type, &layer.columns).as_ref() == Some(correction))
+    {
         out.push((content.kind(), parts::encode_content(content)));
     }
     if let Some(effects) = &layer.effects {
-        out.push(("effects", parts::encode_effects(effects)));
+        if effects.border.is_some() && effects.border == native::adjustments::border(&layer.columns)
+        {
+            let mut rest = effects.clone();
+            rest.border = None;
+            if rest != Default::default() {
+                out.push(("effects", parts::encode_effects(&rest)));
+            }
+        } else {
+            out.push(("effects", parts::encode_effects(effects)));
+        }
     }
     if let Some(color) = layer.palette_color {
         out.push(("palette-color", parts::encode_color(color)));
@@ -531,8 +545,11 @@ impl Writer<'_> {
                 .and_then(|index| kept_strokes(self.doc, index))
                 .map(ClipContent::Vector)
         });
+        // Unchanged text keeps its original native attributes verbatim.
+        let unchanged_text =
+            matches!(content, ClipContent::Text(_)) && kept.as_ref() == Some(content);
+        let replaced = !(unchanged_text || reads.is_some() && kept == reads);
         // A kept stroke row stays unless new strokes take its place.
-        let replaced = !(reads.is_some() && kept == reads);
         if let Some(index) = stroke
             && !(replaced && matches!(content, ClipContent::Vector(_)))
         {
@@ -572,21 +589,9 @@ impl Writer<'_> {
                 }
             }
             ClipContent::Text(text) => {
-                let blobs = native::text_blobs(text, dpi);
-                out.typed.extend([
-                    ("LayerType", int(native::DRAWN)),
-                    ("DrawToRenderOffscreenType", int(40)),
-                    ("DrawToRenderMipmapType", int(40)),
-                    ("MoveOffsetAndExpandType", int(50)),
-                    ("MaterialContentType", int(110)),
-                    ("TextLayerType", int(0)),
-                    ("TextLayerString", Value::Blob(blobs.string)),
-                    ("TextLayerAttributes", Value::Blob(blobs.attributes)),
-                    ("TextLayerAddAttributesV01", Value::Blob(blobs.add)),
-                    ("TextLayerAttributesVersion", int(1)),
-                    // The layer keeps its own name.
-                    ("TextLayerNameAutoChangeEnabled", int(0)),
-                ]);
+                out.typed.push(("LayerType", int(native::DRAWN)));
+                out.typed
+                    .extend(native::text_columns(text, dpi, &layer.columns));
             }
             ClipContent::Vector(vector) => {
                 let main = self.vectors.next;

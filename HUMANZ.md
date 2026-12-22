@@ -833,6 +833,103 @@ diagnostics overlay. The cache stores opaque bytes; by default those bytes are
 
 ## 3. Adaptive cross-platform window manager (`sue-wm` & `sue-platform`)
 
+**Project resources.** A fill can resolve a named swatch in the same
+arena. Only linked fills use that value. The palette has a project undo
+stack and save cursor, separate from each canvas's history. An image
+placement can resolve raw RGBA8 pixels by its source layer's entity id.
+The placement retains its own mask and transforms. A missing source
+falls back to its embedded copy from link time. Search results use the
+current project and installed materials, with a virtualized result list.
+
+**Image brushes.** Colored tip resources retain straight RGB alongside
+coverage. Filtering uses premultiplied channels, avoiding color bleed
+from transparent texels. The picture hash includes the RGB bytes only
+when present. A recorded vector line references its own resources.
+Image masks and erasers use the mask path. Dynamic nib thickness uses
+the existing aspect parameter and the input samples recorded with it.
+The two brush previews share a 4 MiB pixel cache with up to 96 entries.
+Compare the settings and weak references to the registered tips to catch
+same-name replacements. Only a miss needs to clone and render the tool.
+See [brush files](docs/brush-files.md).
+
+**Continuous input.** The stroke driver reuses packet buffers, evaluates
+curves on bounded scratch space and drains taper samples from a queue.
+A visibility sweep connects consecutive pen positions in the eye column
+and includes the release packet. The layer editor records the old values
+once at the end, including when a shortcut hid the panel.
+
+**Image placement and deformation.** A canvas receives picture drops
+in picture coordinates using the view at the release point. Resolve the
+tile or window first, then place each decoded raster with an integer
+layer offset. A batch of new layers shares one history step. A file
+picker uses the page center. A browser drop carries its own release
+point while all files are staged. Keep the cursor independent of reads.
+
+The placed layer is immediately editable. Box, lattice and pin transforms
+keep source pixels for Cancel. Before Apply, preflight changed extents
+against 16,384 pixels per side and 48 Mi pixels per grown layer. A grown
+raster and its offset are one undoable edit. Preview pins reuse their
+silhouette and a padded texture during a drag. A one-row scan finds
+occupied cells. Interactive pin spacing scales to bound the mesh to
+32,768 squares.
+
+The flat reader applies EXIF orientation, tracks displayed-axis DPI and
+keeps supported source ICC bytes in `image.source_icc` for provenance.
+Working pixels are sRGB after successful conversion. RGB matrix profiles
+up to 1 MiB are eligible. Unsupported embedded profiles produce a notice.
+Save asks before merging layers, baking a mask or re-encoding a JPEG.
+
+**Palette history.** Compare a settled layout to its last observed
+state, keeping up to 32 arrangements per workspace session. A changed
+group, switch or size counts as a step. A tab activation, open menu or
+lock change does not. The command bar and Quick Access take part in
+the delayed file write but stay out of palette undo. The comparison
+avoids building the workspace's text on each redraw.
+
+**Moving palettes.** The dock lays out a prospective drop with the real
+visibility rules. The preview and the commit share that layout. The Shift
+modifier moves the source group's full tab order. A floating stack has
+one rectangle per palette and a shared tab list. Only its active visible
+member draws the window. The dock normalizes duplicate placements on load.
+See [workspace files](docs/paint-workspace-files.md).
+
+**Pen releases.** A short dwell at the end of a physical pen stroke
+suppresses the synthesized flick in the brush worker. A finalization flag
+follows queued packets. Replay uses the tip settings recorded for that
+stroke. The distance threshold is measured on screen.
+
+**Story text.** Story Editor keeps an independent draft for each text
+entity. Imports compare entity id, source and the selected language's
+prior text before staging. The edit checks for changed or locked layers.
+The project carries the original, language drafts and readings under
+`sue.paint.script.*`. Rasterization drops those properties, with Undo
+restoring the original entity. They are private to the Sue project.
+
+**Book production.** Display proofing keeps one presentation buffer and
+updates dirty areas. A bidirectional CMYK printer ICC is session data.
+Print and PDF have an independent output switch. The PDF writer streams
+page rasters and embeds a single shared profile for ICCBased CMYK. Book
+pages retain their DPI, trim and bleed. Print uses the sheet placement
+shared with Print Settings. PDF and EPUB jobs share a snapshot of arena
+data, flatten one page at a time, omit drafts and draw folios. A failed
+page or a cancel before replacement leaves an existing book intact.
+Each file in a sequence is replaced separately. This writer produces
+raster pages and makes no PDF/X compliance claim.
+
+**Saving during edits.** Each project write carries the history positions
+of all open pictures and story scopes from the start of its transfer.
+Completion marks those positions saved. Clearing history rebases a current
+mark or invalidates a discarded one. Canceling the transfer leaves the
+current destination unchanged.
+
+**Named recovery points.** The shell streams a regular project plus a
+checked record into a new `work/points/<id>.suepoint`. Creation and copy
+use background transfers and exclusive new files. The list reads record
+tails. Copy validates the selected payload and its arena. Rotation keeps
+ten per full saved project path or first document id for untitled work.
+It rechecks ownership immediately before removing an older point. The
+current journal and the in-memory undo tree remain separate.
+
 ### 3.1 Platform isolation
 
 `sue-platform` is the **only** crate allowed to touch OS-specific APIs
@@ -1075,7 +1172,7 @@ confirmation, and `exit` lets it save before the loop ends.
 | `FormFactor` | Input model | Geometry |
 | --- | --- | --- |
 | `Desktop` | Mouse + keyboard, keybinds from rice | The top bar is 28 points tall |
-| `Tablet` | Stylus pressure curves ($p' = p^{\gamma}$), larger targets | The top bar is at least 36 points tall; Sue Paint docks its tool strip and layers and iconizes the rest |
+| `Tablet` | Stylus pressure curves ($p' = p^{\gamma}$), larger targets | The top bar is at least 44 points tall. Studio shares the desktop dock and folds columns as space runs out |
 | `Mobile` | Touch | The top bar is at least 52 points tall, for 44 point buttons; Sue START's cards narrow; Sue Paint moves its palettes into bottom sheets |
 
 Classification follows Android's resource-qualifier convention: on a mobile OS, a
@@ -1239,11 +1336,29 @@ host:
 LTO, one codegen unit), runs `wasm-bindgen --target web` (of the version in
 `Cargo.lock`) and `wasm-opt -Os`, and writes `dist/web/`: `index.html`
 (the canvas, a loading screen, and a message when the browser has neither
-WebGPU nor WebGL2), `sue.js`, `sue_bg.wasm` and `icon.png`, every path
+WebGPU nor WebGL2), `image-drop.js`, `sue.js`, `sue_bg.wasm` and `icon.png`, every path
 relative. The Web workflow (`.github/workflows/web.yml`) builds it on every
 push to `main` and commits it into the `try/` folder of the `gh-pages`
 branch, leaving the rest of the site alone; CI checks and lints the wasm
 build on every push and pull request.
+
+Browser drops with files go to the platform file reader unchanged.
+When there are only strings, `image-drop.js` reads them during the event.
+An image inside a link takes precedence over the link. The browser
+fetches the resource without credentials or a referrer, subject to CORS.
+The bridge limits linked files to 128 MiB and waits up to 25 seconds for
+the download. It dispatches a file at the original client coordinates
+so the active applet handles it. A failed link keeps those coordinates
+for an image paste or a file selection until dismissed. The active
+studio routes dedicated formats through `studio::canvas_import`.
+SVG drawing files keep their vector import path. Embedded SVG icons
+are decoded as isolated images. Single-file models can be imported
+directly. Linked textures and model sidecars need to be available
+to the reader. Dropping an action set imports it without playback. Run
+`python packaging/web/test_image_drop.py dist/web SAMPLE_PNG OUTPUT_DIR`
+with Playwright Chromium and Pillow to check a linked image in a local
+fixture. Use a high contrast sample at least 500 by 270 pixels. Add
+`--recover paste` or `--recover choose` to test a blocked read.
 
 **Packages.** `packaging/` has a script per system: for Windows a portable
 zip, an `.msi` (WiX, with Sue's icon on its pages and its Start menu
@@ -1505,42 +1620,26 @@ and `drawn`, where each card (`Spot::Card`) and kept work's Recover and
 Discard were drawn; cards are `ui::ThumbnailCard`s and rows
 `ui::ListRow`s, so their text ends before their buttons.
 
-**Sue START** is the page Sue opens on when there is work to go back to,
-a full page and not an overlay (`shell/hub.rs`; the code keeps the name
-`hub` and `ShellRequest::Hub` so ids and settings stay stable). Under the
-title (Sue in the text color, START in the theme's `silver()` token) it
-shows only the recent projects: the `WorkList`'s recent files, newest
-first and at most 12, as `ui::ThumbnailCard`s with
-their thumbnails, plus work Sue kept that was never saved (its card
-recovers it, `ShellRequest::Recover`; its x and right-click Discard send
-`ShellRequest::Discard`, whose notice's Undo sends `ShellRequest::Restore`).
-A file that is gone stays,
-greyed (`ThumbnailCard::enabled(false)` with `actions_always`), and opens
-nothing. Every file card has a Remove action that forgets it at once
-(`ShellRequest::Forget`; no question, no file touched). With nothing to
-show, one muted line says there are no recent projects.
+**Sue START** is a page in `shell/hub.rs`. The outside command remains
+`ShellRequest::Hub`. On first launch `Shell::boot` follows
+`launchpad.open_at_launch` even with no recents. An explicit page or
+file request takes precedence. Draw opens the first studio without
+creating a canvas, and New and Open run the existing file commands.
+The rail includes Recovery Points and scrolls in short windows.
 
-Down the page's left edge runs a side bar of `ui::SidebarButton`s (a
-shared widget: icon, label and keys dimmed at its right; folded to a
-square of its icon alone with `icon_only`), `ui::SIDEBAR_WIDTH` wide
-with a hairline at its right. Each button is a `StartButton` and runs
-the same code as its key or menu item: `New` the workspace's `file.new`
-(`Shell::start_new`, which `Ctrl+N` uses too), `Open` `file.open` as
-`Ctrl+O`, `Palette`, `Settings` and `About` the Sue menu's
-`ShellRequest`s through `Shell::handle`. New shows only when the first
-studio has a `file.new` command and Settings only when a `Window`
-applet is registered. Narrower than `hub::ICONS_ONLY` (720 points) or on
-a `FormFactor::Mobile` layout the bar shows icons only, at the layout's
-`Density` (44 point targets on touch). `Shell::start_buttons` reports
-where the last frame drew each button.
+In `shell/hub/welcome.rs` studios can supply `FileTemplate::canvas` and
+`SueApplet::start_sample`. The latter pairs a reusable thumbnail with a
+template key. Sue Paint draws its example with the same five plates at
+both sizes. It creates the real layers only when asked, in one edit
+through `doc::create_with_layers`. `Shell::start_templates`,
+`Shell::start_buttons` and `Shell::start_search` provide hit rectangles
+for headless tests.
 
-`Shell::boot` decides where Sue opens: the workspace when
-`launchpad.open_at_launch` (Settings' Open At Launch) is `workspace`, else
-Sue START when it has something to show, else the first studio (the
-workspace), whose empty page offers New and Open, so a first start never
-lands on an empty page. On Sue START `Ctrl+O` asks the system's open
-dialog (`file.open`) and the workspace's New key (its `file.new` palette
-entry's chord, `Ctrl+N`) opens the workspace and runs it there.
+The launcher filters recent projects by title or source path before
+limiting the list to twelve cards. Missing files stay dimmed. Removing
+a card forgets only the entry. An unsaved card recovers its project or
+offers Discard with Undo. The preview worker reads embedded thumbnails
+first. Memory limits on preview decoding do not restrict opening files.
 
 Every card shows its hover at once, so an idle Sue START asks for no
 frame. Tab is the command palette's, so the arrow keys walk the cards
@@ -2090,6 +2189,62 @@ register its own:
 
 ### 3.7 Sue Paint (`sue-paint`)
 
+Sue START's `shell/hub/library.rs` filters an existing `WorkList`.
+A file's stars and labels use the same catalog as Files. A search narrows
+the list before paging. Browsing preserves the last-opened time.
+
+In `sue-picture`, `doc/pattern.rs` stores repeat settings on a material
+layer with a generated tile. A selection becomes an ordinary layer mask.
+Changing the recipe and replacing its tile happen in one edit. The
+`model3d/fbx` reader handles static binary and ASCII FBX 7.x. It resolves
+the scene hierarchy, materials, embedded pictures and corner attributes
+into a single GLB. External image paths are never opened. Invalid faces,
+rigs and animation curves fail before a layer is added.
+
+In `sue-paint`, `panels/history` derives the graph from the undo tree
+without applying edits. Its previews keep up to twelve 40 by 32 samples
+from displayed frames for one tab. The Information palette's canvas
+timing is active while the palette is in use. The memory report counts
+shared pixel buffers once and gives a separate uncompressed estimate.
+
+**Workspace state.** Built-in layouts use the same dock as a custom
+workspace. The previous workspace stack is bounded to 32 switches per
+session. Locking affects pointer gestures. The dock line format stores the
+lock, and the default for a layout without that line is unlocked.
+The compact header fits an active label before inactive labels. Its overflow
+picker and the paging of collapsed icons do not change tab order.
+
+**Stroke costs and editing.** The brush catalog shares immutable preset
+templates, cloning the requested editable settings. The four built-in paper
+mip chains are initialized individually on first use. The worker publishes
+an estimate of provisional work along with its committed progress. On lift
+the compositor can leave a long percent taper to the worker even when it
+covers a small area. Vector edits rebuild from the recorded samples and
+resources. See [stored strokes](docs/stored-stroke-format.md).
+
+**Dock and brush verification.** The optional snapshot group
+`SUE_SNAPSHOT_ONLY=gauntlet` exercises a tab move, branching history and
+the pressure pad at 1366 by 768, then checks the 1920 by 1080 layout.
+`sue-wm::dock` projects a drag onto a copy of the layout. Paint applies
+the same visible and empty panel rules as in its live pass. Release takes
+the projected state. A resize uses measured lengths, preserving unrelated
+groups. A manual sizing line per column records which axes the artist set.
+
+Wet previews use a continuation of the brush reservoir on temporary
+tiles. Only the settled path contributes to the committed patch. The
+worker and replay tests check contact, release, cancellation and pixel
+identity. The brush import tests can write synthetic .sut examples to
+an existing `SUE_SUT_EXAMPLES` folder. PNG tips are capped at 320 pixels,
+source sides at 4096 and imported primary RGBA data at 128 MiB. A preview
+is labeled as such. The fixtures do not exercise native layer decoding.
+
+The .clip review holds the planned bytes and their export report until
+the artist decides. The picture revision and the destination's length and
+modification time guard the decision. A replacement with the same metadata
+can go unnoticed. An exclusive new file keeps a copy from overwriting a
+file created in the meantime. Undo branch choices and pressure diagnostics
+are session state. These changes do not revise the project file format.
+
 Sue Paint is the painting and illustration studio, a clean-room studio laid
 out the way painting apps usually are. It fills the window with:
 
@@ -2486,6 +2641,10 @@ adapter, the time to make the program, auto's measurement and answer,
 and each picture's first composite; `frame_costs` has the GPU columns
 and the `first` and `camera` cases.
 
+On 32-bit Windows the window and offscreen renderer default to OpenGL.
+This avoids a Vulkan debug callback crash and a DX12 paint pipeline
+failure seen on the x86 trial. An explicit `WGPU_BACKEND` still wins.
+
 **Dropping rows in the Layer palette (0.0.82).** A dragged row lands by
 where in the row under the pointer it is let go (`anim::DropPlace`,
 `anim::drop_layer_at`): above a layer from its upper half, below it from
@@ -2809,22 +2968,32 @@ the sub tools, the color, the layers). Its sheets are the phone's
 (`phone_sheet`), plus `Reference` (the Sub View) and `More`, whose rows run
 Sue Paint's own commands.
 
-**Studio Mode** (`studio_mode.rs`, `touch_mode` = `studio`). `studio_bar`
-shows the picture's name and the fullscreen toggle in Sue's top bar;
-`studio_frame` lays out a tool column (Menu, swap, the pen, Select,
-Operation, size and opacity on vertical sliders, the main color), the
-canvas, a row of palettes opening `phone::Sheet`s (Navigator, Layers,
-LayerProperty, ToolSettings, Color, Materials, Timeline, Reference) and a
-command bar running `file.save`, `edit.undo`, `edit.redo`,
-`edit.transform.scale`, `select.all`, `edit.copy`, `edit.cut` and
-`edit.paste`. `Touch` keeps fullscreen and the modifier key bar: Ctrl,
-Shift, Alt and Space latch and are ORed into the canvas's modifiers and
-Space (`canvas_input`), Esc lets go of them and deselects, and T1 to T7
-run `touch.custom.<n>`, the command in `sue_paint.custom_key_<n>`. The
-Menu sheet (`studio_menu`) has Sue START, Switch to Simple Mode, App
-Settings and Sue Paint's menus (`menu_list`). Studio Mode replaces the
-earlier phone layout and the tablet's docked palettes. Pictures may be up to 20000 pixels a side
-(`doc::MAX_SIDE`), for webtoons.
+**Studio Mode** (`studio_mode.rs`, `touch_mode` = `studio`). Auto uses
+the desktop body when the safe content area is at least 720 by 520
+points. The layout choice is a session override. Window commands,
+desktop menus, workspace files, the dock and the 25 palette renderers
+are shared. A small workspace shows a requested palette in a sheet.
+When a user places a palette or chooses a workspace, Studio reveals
+the dock. A resize alone preserves the stored columns and manual widths.
+The top bar and sheets keep touch targets. An explicit
+`Density::desktop_workspace` subtree lets dock tabs fit their own metrics.
+New roots such as sheets and modal dialogs still default to Touch.
+
+The action row reserves space in `launchers/touch.rs` before canvas
+input runs. A sheet uses its measured bounds to keep a fitted document
+visible. Tool search and naming run once per frame in all layouts.
+A canceled gesture restores the previous layer offsets, selection,
+pins and other live previews in `canvas/input/cancel.rs`. A box transform
+on a vector layer maps whole paths, retaining packets, brush parameters
+and replay seeds. A textured approximation can stay visible until Apply
+when the layer must grow. Mesh and Pins still need raster input.
+
+Set `SUE_SNAPSHOT_ONLY` to `gauntlet-touch`, `gauntlet-studio-touch` or
+`gauntlet-touch-actions` for the screen checks. The desktop shell accepts
+`SUE_MOBILE_PREVIEW=phone` or `tablet` to choose a starting window size.
+The actual layout still comes from `display.interface`. Android trial
+packages use a separate application ID and signing key. The Android
+adapter is applied to a build copy of the locked winit sources.
 
 **Camera folders.** A camera folder (Animation, New Animation Layer, Camera
 Folder) is a layer folder flagged `folder.camera` whose camera keyframes are
@@ -3270,6 +3439,11 @@ shapes turn and move without smearing; the preview is worked out on an 8
 pixel grid and filled in between, OK bends it on a 2 pixel grid as one
 `RasterEdit`, Cancel puts the layer back.
 
+**Pigment pooling.** The zero default of `paint.watercolor_pooling` keeps
+existing brush replay unchanged. The finish pass requests enough coverage
+around tile edges to smooth the waterline and concentrates pigment inside
+the painted area.
+
 **Stories.** A comic or manga is an entity of class `sue.paint.story`
 (`sue_paint::story`) whose pages are ordinary pictures, its ordered
 `sue.child` relations, with its binding (`story.binding`, right for manga).
@@ -3277,6 +3451,14 @@ Pages are added, inserted, duplicated with their layers, deleted with their
 layers and moved, each one undo step; the Page Manager lays them out as
 spreads facing each other by binding, and Export All Pages writes them
 numbered in any picture type.
+
+The bounded CMC reader follows the story index by node id, resolves
+local page names beside the index and prepares one reversible edit on a
+worker. The operation accepts at most 120 pages of up to 128 MiB each
+with a 1280 MiB shared estimate for encoded pages, raster data and masks.
+The picture property `sue.paint.clip_import` records conversion facts for
+the File menu. The META entry `sue.paint.open_canvas` restores the picture
+in focus when a project was saved. Older files can lack this entry.
 
 **Manga.** A frame border layer (class `sue.paint.frame`) keeps its panels,
 convex polygons, in `frame.panels` with its border and gutter, and draws
@@ -3289,6 +3471,13 @@ their union white with one outline. Each edit is one step that holds the
 shapes and the drawing together (`SetProperty` with `ReplaceComponent`).
 Focus lines, speed lines and screentone are filters; the lines are inked with
 the brush engine itself as pressure-tapered pen strokes.
+
+**Animation tools.** Graph handles, repeated ranges and reusable motion
+use the layer and camera tracks. Pin bindings live on the affected layer.
+Storyboard cards reference source timelines and keep separate durations.
+See [animation data](docs/animation-data.md) for storage and preview
+limits. Movie exports stream interleaved audio and video into a seekable
+temporary file on desktop. A failed write leaves the destination intact.
 
 **Animation.** A picture's timeline is the shared `Sequence` on the picture
 (`sue_paint::anim`): its rate is the frame rate, each track of kind
@@ -3350,7 +3539,9 @@ flatten the paper and leave draft layers out.
 **Every menu item works** (a test fails if one is left grayed). The last ones
 built on shared pieces: `sue-io` gained a layered Photoshop codec (`psd`: PSD
 and PSB, PackBits, folders as section dividers, blend keys, opacity,
-visibility, clipping, Unicode names), an SVG shape reader (`svg`: every path
+visibility, clipping, Unicode names, layer masks, print resolution,
+layer locks and conversion flags). A native canvas can retain the original
+conversion report in `sue.paint.psd_import`. Sue also has an SVG shape reader (`svg`: every path
 command, the basic shapes, transforms and the view box) and `decode_frames`
 (animated GIF, PNG and WebP, Motion JPEG AVI), each with round trip or read
 back tests. Clip Studio Paint files have their own codec (`clip`), on a
@@ -3379,7 +3570,64 @@ information, the Story Editor and batch text import; View gained page frames,
 a ruler bar, snap to grid, the tone area and a CMYK soft proof (`proof.rs`:
 separation with an ink limit, dot gain and inks laid over the paper's color).
 Print lays pages on paper as a PDF (`print.rs`) handed to the system viewer
-through `sue_platform::open_document`. Auto Actions, the Item Bank and
+through `sue_platform::open_document`. For desktop image paste, the platform reads RGBA from arboard on an
+interactive paste. Recording, action replay and headless runs use only
+the internal copy. External pixels land untrimmed via `doc::landed`.
+
+Windows OLE drops use a thread-bound target in `sue-windows`. The
+platform owns the position and question for each viewport. After
+explicit acceptance, a single HTTPS fetch can return an image to a
+transient handle. Canvas routing records the request, view, picture
+and document point together. A delayed response cannot take a new
+tab index as its destination. Memory-backed paths are never save paths.
+
+Compact bar settings reuse the desktop command and slot editors. Only
+the narrow layout scrolls to a newly inserted row. Hand focus saves a
+drawing view per canvas tab and leaves the figure and camera unchanged.
+The pressure hold option uses the last sampled pressure on pen-up only.
+
+The stroke worker separates projected tip positions from committed
+samples. Apply velocity and taper limits through the shared brush
+response data. Vivid watercolor uses the same preset path for live
+ink and replay. Native touch cancellation also restores dock drags.
+
+The figure renderer keeps up to eight imported skin weights and a
+per-material finish. Both render paths use the same surface factors.
+The GPU preview packs filtered maps into an atlas and falls back to
+vertex samples when too many maps are present. Only one UV set is read.
+
+Paint text marks use UTF-8 byte offsets internally. Native Clip Studio
+range lengths are UTF-16 units after restoring the original newline
+convention. The rasterizer resolves faces, glyphs and advances together
+for drawn letters and caret slots. Mixed family and size are stored but
+approximated on screen. Opaque mask and text records need preservation
+when editing adjacent metadata.
+
+PCM snapshots share their backing storage until mutation. The transport
+requests bounded blocks from an indexed mixer. Animation encoders write
+frames sequentially and quantize cumulative frame boundaries. Audio
+export uses bounded resampling for WAV and AIFF and shares the same
+worker cancellation and atomic replacement path as the movie exports.
+
+The preview's `batch` module scopes repeated filters to a single story
+and builds one reversible edit. It checks the source revision, resolves a
+unique matching raster and applies each page to a separate scratch
+buffer. Aggregate source bytes are bounded before patch generation.
+No additional files are opened or overwritten by the batch.
+
+Auto Action previews use a bounded
+layer sample and canvas selection coverage. Apply checks the target again
+before building a single undo transaction. The offline
+[script compiler](docs/paint-action-scripts.md) writes ordinary action
+sets and accepts only known steps with validated parameters.
+
+When build or publication dates are missing, the update check uses
+the [package version mapping](packaging/package-version.md) for the
+one public label whose order changes. Ordinary semantic version
+comparison stays independent. The offline packaging check requires
+the full list of outputs including the optional systems.
+
+Auto Actions, the Item Bank and
 registered workspaces are plain text files in Sue Paint's data folder.
 
 The `.clip` codec is a folder, `crates/sue-io/src/clip/`: `container` (the
@@ -4436,6 +4684,39 @@ their files as `Encoded` bytes.
 | Voice synthesis and singing (Vocaloid, OpenUtau, Synthesizer V, CeVIO) | a vocal track is `Notes` with `lyric` per note and phonemes, vibrato and expression in note properties; voicebanks as entities | `Notes`, `Sequence`, `Animation` (pitch and dynamics curves), `sue-ai` models | phonemizers, voicebank formats, a synthesis engine (offline AI through `sue-ai`) |
 
 ### 8.6 3D and animation
+
+Sue Paint's 3D tools keep one model per 3D layer. The Object tool
+projects the same posed joints for drawing and picking. Only the active
+part gets rotation handles. A second touch or Escape calls
+`cancel_drag_3d` before a new gesture can run. Partial pose transfer and
+the pose strength pass touch only written joints and resolve planted ends
+against the initial pose. The pose library never edits the arena during
+a preview. It rechecks the target, pins, body and pose before one edit.
+The local BVH reader caps the file at 16 MiB and only samples joint turns.
+VRM imports keep the original binary. Humanoid slots in the loaded rig
+map a body pose to its local turns. Both paths end in the ordinary
+`figure.pose` property and do not introduce a new document format.
+
+`three::paint` projects visible brush samples onto a chosen material.
+Each used slot has a 512 by 512 RGBA paint tile on a
+`sue.model.texture` entity. The surface and its rendered image change
+in the same transaction. `RenderSource` carries shared model and tile
+handles onto a worker for the inspector. `three::scene` selects layers
+by visible surface, applies camera or lighting separately, and renders
+depth snapshots in a cancellable job. A snapshot supports up to 16
+consecutive layers with 12 million layer pixels and 320 MiB estimated
+working memory. It hides the source layers only on acceptance. Individual
+objects still supply their own lighting and shadows.
+
+The standalone head's lip and lid vertices follow the mesh's subdivision
+weights. A fitted iris, lid clearance, dark mouth lining, simple arch and
+tongue follow the current proportions and pose. No new pose values are
+stored. `three::paint::textures` builds a fresh ZIP on the export worker
+from retained source buffers and overlays. It writes the unlit material
+color, UV edges, and the separate paint and base when present, plus a
+manifest of skipped slots. Image dimensions and aggregate pixel, triangle
+and ZIP budgets bound the export. Nothing in this path replaces the
+imported model or changes the arena.
 
 | Area (for example) | Entities and data | Backbone pieces | Still to build |
 | --- | --- | --- | --- |

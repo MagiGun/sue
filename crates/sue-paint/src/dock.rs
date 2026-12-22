@@ -14,6 +14,11 @@
 //! the lines it is kept as) is Sue's shared dock, [`sue_wm::dock`]; this
 //! module says what Sue Paint's palettes are and draws them.
 
+mod icons;
+mod trail;
+
+pub(crate) use trail::Trail;
+
 use egui::{Id, Order, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sue_wm::dock::{
     COLUMN_BAR, Column, DockPanel, Group, Holder, LaidGroup, LayoutStyle, STRIP, TAB_STRIP,
@@ -109,6 +114,16 @@ pub(crate) const COLOR_PALETTES: [Palette; 6] = [
     Palette::ColorHistory,
 ];
 
+const NAVIGATOR_TABS: [Palette; 4] = [
+    Palette::Navigator,
+    Palette::SubView,
+    Palette::ItemBank,
+    Palette::Info,
+];
+const LAYER_TABS: [Palette; 3] = [Palette::Layer, Palette::History, Palette::AutoAction];
+const TOOL_WIDTH: f32 = 322.0;
+const LAYER_WIDTH: f32 = 300.0;
+
 /// A group of `tabs`, the first one showing.
 fn tabs(tabs: &[Palette], weight: f32) -> Group<Palette> {
     Group {
@@ -144,29 +159,20 @@ pub(crate) fn classic_layout() -> Dock {
                 Group::one(Palette::BrushGrid, 0.165),
                 tabs(&COLOR_PALETTES, 0.28),
             ],
-            // Wide enough for the six color tabs; the canvas starts where
-            // it did before the styles.
-            width: 322.0,
+            width: TOOL_WIDTH,
+            manual_width: false,
+            manual_heights: false,
         },
     ];
     dock.right = vec![Column {
         groups: vec![
-            tabs(
-                &[
-                    Palette::Navigator,
-                    Palette::SubView,
-                    Palette::ItemBank,
-                    Palette::Info,
-                ],
-                0.3,
-            ),
+            tabs(&NAVIGATOR_TABS, 0.3),
             Group::one(Palette::LayerProperty, 0.2),
-            tabs(
-                &[Palette::Layer, Palette::History, Palette::AutoAction],
-                0.5,
-            ),
+            tabs(&LAYER_TABS, 0.5),
         ],
-        width: 300.0,
+        width: LAYER_WIDTH,
+        manual_width: false,
+        manual_heights: false,
     }];
     dock.bottom = vec![Group::one(Palette::Timeline, 1.0)];
     dock.bottom_height = TIMELINE_HEIGHT;
@@ -428,6 +434,30 @@ impl DockPanel for Palette {
         }
     }
 
+    /// Below 1440 points the two stock columns share the shortfall so
+    /// the canvas keeps its width while they can spare it. Leave room
+    /// for the settings and the nine layer actions. The dock calls this
+    /// only for columns whose width nobody has set by hand.
+    fn fitted_column_width(column: &Column<Self>, room: f32) -> f32 {
+        if room >= 1440.0 {
+            return column.width;
+        }
+        let short = (1440.0 - room) * 0.5;
+        // Tearing off a tab or moving it across the canvas must not
+        // change both columns' widths. Only columns at their stock
+        // widths adapt. A hand-set width bypasses this hook entirely.
+        // Make extra room for the canvas on small pen displays. Keep
+        // the full laptop size at 1280 and never change a manual width.
+        let narrow = egui::remap_clamp(room, 1180.0..=1280.0, 1.0..=0.0);
+        if column.width == TOOL_WIDTH {
+            (TOOL_WIDTH - short.floor()).max(264.0 - (40.0 * narrow).round())
+        } else if column.width == LAYER_WIDTH {
+            (LAYER_WIDTH - short.ceil()).max(252.0 - (30.0 * narrow).round())
+        } else {
+            column.width
+        }
+    }
+
     fn min_width(self) -> f32 {
         match self {
             Self::Tools => sue_wm::ui::TOOL_COLUMN_WIDTH,
@@ -455,6 +485,22 @@ impl DockPanel for Palette {
             Self::Navigator => 170.0,
             _ => 90.0,
         }
+    }
+
+    /// The Sub Tool list and size grid can scroll and the wheel can
+    /// put its channels beside it. In a short column let them do that
+    /// before taking space from the brush settings. At the short end
+    /// there is still room for two tools, one row of sizes and the
+    /// color channels.
+    fn fitted_min_height(self, room: f32) -> f32 {
+        let short = match self {
+            Self::SubTool => 154.0,
+            Self::BrushGrid => 56.0,
+            Self::Color => 104.0,
+            _ => return self.min_height(),
+        };
+        let fraction = egui::remap_clamp(room, 576.0..=768.0, 0.0..=1.0);
+        egui::lerp(short..=self.min_height(), fraction)
     }
 
     /// The tool palette takes the room its buttons need along a row or
@@ -838,6 +884,12 @@ impl SuePaint {
         self.dock.tabs_ui(ui, group, &face, theme)
     }
 
+    pub(crate) fn mark_palette(&self, ui: &Ui, palette: Palette, rect: Rect) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(palette_place_id(palette.key()), (pass, rect)));
+    }
+
     /// Draws one palette into `rect`. `headed`: the dock drew its title
     /// already (its header, or a window's title bar), so the palette
     /// draws none of its own.
@@ -881,8 +933,25 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let palette = group.active;
-        let button = menu_button(group);
+        self.palette_menu_at(
+            ui,
+            group.active,
+            menu_button(group),
+            chrome_rect(group),
+            cx,
+            theme,
+        );
+    }
+
+    pub(crate) fn palette_menu_at(
+        &mut self,
+        ui: &mut Ui,
+        palette: Palette,
+        button: Rect,
+        area: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
         let open = self.dock.menu == Some(palette);
         let name = tr!("palette-menu-of", title = palette.title());
         let clicked = Density::Compact.scope(ui, |ui| {
@@ -918,7 +987,10 @@ impl SuePaint {
             ui.data_mut(|data| data.insert_temp(id, state));
             return;
         }
-        let items = self.palette_menu_items(palette, ui.ctx().embed_viewports());
+        let items = self.palette_menu_items(
+            palette,
+            ui.ctx().embed_viewports() || sue_wm::widgets::is_touch(ui.ctx()),
+        );
         let facts = sue_wm::Facts::of(cx);
         let event = {
             let item_state = |command: &str| {
@@ -936,7 +1008,11 @@ impl SuePaint {
                     owner: button,
                     items: &items,
                     state: &item_state,
-                    density: Density::Compact,
+                    density: if sue_wm::widgets::is_touch(ui.ctx()) {
+                        Density::Touch
+                    } else {
+                        Density::Compact
+                    },
                 },
                 theme,
             )
@@ -946,7 +1022,7 @@ impl SuePaint {
             MenuEvent::Picked(command) => {
                 self.dock.menu = None;
                 match command.strip_prefix(PLACE) {
-                    Some(word) => self.place_palette(palette, word, chrome_rect(group)),
+                    Some(word) => self.place_palette(palette, word, area),
                     None => self.run(&command, cx),
                 }
             }
@@ -990,6 +1066,7 @@ impl SuePaint {
         // A window of its own needs Sue's own windows (not on a phone).
         let popped_out = self.dock.windows.iter().any(|(found, _)| *found == palette);
         let iconized = self.dock.iconized.contains(&palette);
+        let pinned = self.dock.pinned_side(palette);
         for (shown, label, word) in [
             (side != Some(Side::Left), tr!("dock-on-the-left"), "left"),
             (true, tr!("new-column-on-the-left"), "new_left"),
@@ -1007,13 +1084,28 @@ impl SuePaint {
                 tr!("pop-out-into-a-window"),
                 "window",
             ),
-            (!iconized, tr!("collapse-to-an-icon"), "icon"),
+            (
+                !iconized || pinned == Some(Side::Left),
+                tr!("collapse-to-an-icon"),
+                "icon",
+            ),
+            (
+                pinned != Some(Side::Left),
+                tr!("dock-pin-palette-left"),
+                "pin_left",
+            ),
         ] {
             if shown {
                 items.push(MenuItem::action(label, format!("{PLACE}{word}")));
             }
         }
         items.push(MenuItem::Separator);
+        let lock = if self.dock.locked {
+            tr!("dock-unlock-dragging")
+        } else {
+            tr!("dock-lock-dragging")
+        };
+        items.push(MenuItem::action(lock, format!("{PLACE}lock")));
         // With the keys of its Window menu item, which hide it too.
         let keys = palette
             .window_command()
@@ -1031,11 +1123,20 @@ impl SuePaint {
 
     /// Moves `palette`, drawn in `rect`, where its menu's `word` says.
     fn place_palette(&mut self, palette: Palette, word: &str, rect: Rect) {
+        if self.touch.handheld && word != "close" {
+            self.reveal_desktop_layout();
+            self.set_switch(palette, true);
+            if !self.dock.has(palette) {
+                self.place_as_style(palette);
+            }
+            self.touch.reveal = Some(palette);
+        }
         let column = |side| Target::Column { side, beside: None };
         // Where a palette floats: down and in from where it was, clear of
         // the window's edge.
         let step = Density::Compact.icon_button();
         match word {
+            "lock" => self.dock.locked = !self.dock.locked,
             "left" => self.dock.dock(palette, Side::Left),
             "right" => self.dock.dock(palette, Side::Right),
             "new_left" => self.dock.put(palette, column(Side::Left)),
@@ -1051,7 +1152,8 @@ impl SuePaint {
                 self.dock
                     .pop_out(palette, Rect::from_min_size(at, palette.float_size()));
             }
-            "icon" => self.dock.iconize(palette),
+            "icon" => self.dock.pin(palette, Side::Right),
+            "pin_left" => self.dock.pin(palette, Side::Left),
             "close" => self.close_palette(palette),
             _ => {}
         }
@@ -1101,6 +1203,13 @@ impl SuePaint {
     /// A palette with a switch of its own in [`Panels`] keeps its place;
     /// any other leaves the layout and comes back where the style has it.
     pub(crate) fn close_palette(&mut self, closing: Palette) {
+        if self.sheet == Some(crate::phone::Sheet::Desktop(closing)) {
+            self.sheet = None;
+            self.dock.menu = None;
+            if self.touch.handheld {
+                return;
+            }
+        }
         if let Some(on) = closing.switch(&mut self.panels) {
             *on = false;
         } else {
@@ -1118,6 +1227,26 @@ impl SuePaint {
     /// (docked in a row or column that is not folded, floating, in a
     /// window) or opened beside the strip. Only an icon, it is not.
     pub(crate) fn palette_showing(&self, palette: Palette) -> bool {
+        let sheet = self.sheet == Some(crate::phone::Sheet::Desktop(palette));
+        if self.touch.handheld || sheet {
+            return sheet;
+        }
+        if self.touch.fullscreen
+            && self
+                .laid_for
+                .is_some_and(|f| f != sue_platform::FormFactor::Desktop)
+        {
+            return false;
+        }
+        if self
+            .laid_for
+            .is_some_and(|f| f != sue_platform::FormFactor::Desktop)
+            && self.dock.find(palette).is_some()
+            && self.dock.popped != Some(palette)
+        {
+            return self.touch.visible & (1 << (palette as u32)) != 0
+                && palette.shown(&self.panels);
+        }
         let folded_row = match self.dock.find(palette) {
             Some((Holder::Top, _)) => self.dock.row_folded[Row::Top.index()],
             Some((Holder::Bottom, _)) => self.dock.row_folded[Row::Bottom.index()],
@@ -1132,6 +1261,24 @@ impl SuePaint {
     /// a palette the layout lacks (closed for good) goes back where the
     /// style in use has it.
     pub(crate) fn show_palette(&mut self, palette: Palette) {
+        if self.touch.handheld {
+            self.sheet = Some(crate::phone::Sheet::Desktop(palette));
+            self.touch.fullscreen = false;
+            return;
+        }
+        if self
+            .laid_for
+            .is_some_and(|f| f != sue_platform::FormFactor::Desktop)
+        {
+            self.touch.reveal = Some(palette);
+            self.touch.fullscreen = false;
+            if palette == Palette::CommandBar {
+                self.menus_hidden = false;
+            }
+            if let Some(side) = self.dock.side_of(palette) {
+                self.dock.hidden[side.index()] = false;
+            }
+        }
         // A palette shown while all are hidden: the rest come back too.
         if self.hidden_all.is_some() {
             self.toggle_hide_all();
@@ -1160,14 +1307,21 @@ impl SuePaint {
             self.dock.choose(Palette::Layer);
         }
         self.dock.choose(palette);
-        if self.dock.iconized.contains(&palette) {
+        if let Some(side) = self.dock.pinned_side(palette) {
+            self.dock.hidden[side.index()] = false;
             self.dock.popped = Some(palette);
         }
         // In a row folded into icons: the row opens.
-        match self.dock.find(palette) {
-            Some((Holder::Top, _)) => self.dock.row_folded[Row::Top.index()] = false,
-            Some((Holder::Bottom, _)) => self.dock.row_folded[Row::Bottom.index()] = false,
-            _ => {}
+        if let Some((holder, _)) = self.dock.find(palette)
+            && holder.is_row()
+        {
+            let row = if holder == Holder::Top {
+                Row::Top
+            } else {
+                Row::Bottom
+            };
+            self.dock.row_folded[row.index()] = false;
+            self.dock.row_hidden[row.index()] = false;
         }
     }
 
@@ -1298,14 +1452,14 @@ impl SuePaint {
     }
 
     /// The palettes, docked, collapsed and floating, around the canvas and
-    /// under it. Returns what is left for the canvas.
+    /// under it. Keep the measurements for the canvas and its dividers.
     pub(crate) fn dock_ui(
         &mut self,
         ui: &mut Ui,
         body: Rect,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
-    ) -> Rect {
+    ) -> Laid {
         let panels = self.panels;
         // A palette the Window menu shows again comes to the front of its
         // tabs.
@@ -1323,6 +1477,33 @@ impl SuePaint {
         };
         let mut laid = self.dock.layout(body, &shown, self.hide);
         give_room_away(&mut laid, &|palette| self.palette_empty(palette));
+        if sue_wm::widgets::is_touch(ui.ctx()) {
+            self.touch.visible = laid
+                .groups
+                .iter()
+                .fold(0_u32, |mask, g| mask | (1 << (g.active as u32)));
+            // A short or narrow workspace can omit an entire row. A
+            // Window command still opens the real palette on a sheet.
+            // Give it back to the dock as soon as the row fits again.
+            use crate::phone::Sheet;
+            let sheet = match self.sheet {
+                Some(Sheet::Desktop(panel)) => Some(panel),
+                _ => None,
+            };
+            if let Some(palette) = self.touch.reveal.take().or(sheet) {
+                let folded = laid.icons.contains(&palette) || laid.left_icons.contains(&palette);
+                self.dock.popped = folded.then_some(palette);
+                let in_row = self
+                    .dock
+                    .find(palette)
+                    .is_some_and(|(holder, _)| holder.is_row());
+                if in_row && shown(palette) && self.touch.visible & (1 << (palette as u32)) == 0 {
+                    self.sheet = Some(Sheet::Desktop(palette));
+                } else if sheet.is_some() {
+                    self.sheet = None;
+                }
+            }
+        }
         for (_, _, rect) in &laid.columns {
             ui.painter().rect_filled(*rect, 0.0, theme.panel);
             let bar = Rect::from_min_size(rect.min, vec2(rect.width(), COLUMN_BAR));
@@ -1362,7 +1543,6 @@ impl SuePaint {
             for group in &laid.groups {
                 self.palette_menu(ui, group, cx, theme);
             }
-            self.dock.splitters(ui, &laid, theme);
         }
         if let Some(strip) = laid.strip {
             let groups = &laid.icon_groups;
@@ -1387,10 +1567,31 @@ impl SuePaint {
             // now) floats from the next: one widget is never on two layers.
             let docked: Vec<Palette> = laid.groups.iter().map(|group| group.active).collect();
             self.floating_palettes(ui, body, &shown, &docked, cx, theme);
-            self.dock
-                .drop_ui(ui, &laid, &|palette: Palette| palette.title(), theme);
+            let hide = self.hide;
+            // Predict the result with the same empty-palette rules as
+            // the live workspace. No second set of widgets is drawn.
+            let empty = self.dock.dragged_panel().map(|_| {
+                PALETTES
+                    .iter()
+                    .copied()
+                    .filter(|p| self.palette_empty(*p))
+                    .collect::<Vec<_>>()
+            });
+            self.dock.drop_ui(
+                ui,
+                &laid,
+                &|palette: Palette| palette.title(),
+                theme,
+                &|dock| {
+                    let mut proposal = dock.layout(body, &shown, hide);
+                    if let Some(empty) = &empty {
+                        give_room_away(&mut proposal, &|p| empty.contains(&p));
+                    }
+                    proposal
+                },
+            );
         }
-        laid.center
+        laid
     }
 
     /// The chevrons at the top of each side: one folds the
@@ -1517,13 +1718,20 @@ impl SuePaint {
             Side::Right => strip.left(),
         };
         ui.painter().vline(edge, strip.y_range(), theme.hairline());
-        for (index, palette) in icons_shown.iter().enumerate() {
+        let area = Rect::from_min_max(strip.min + vec2(0.0, COLUMN_BAR), strip.max);
+        let page = icons::page(ui, area, true, side_word(side), icons_shown.len(), 0, theme);
+        for (index, palette) in icons_shown
+            .iter()
+            .enumerate()
+            .skip(page.first)
+            .take(page.count)
+        {
             let rect = Rect::from_min_size(
                 pos2(
-                    strip.left() + 4.0,
-                    strip.top() + COLUMN_BAR + 6.0 + index as f32 * 32.0,
+                    strip.center().x - page.side / 2.0,
+                    area.top() + page.inset + (index - page.first) as f32 * 32.0,
                 ),
-                vec2(26.0, 26.0),
+                Vec2::splat(page.side),
             );
             // Palettes that were tabs of one group keep together as icons,
             // a line between one group and the next (as Clip Studio Paint
@@ -1536,7 +1744,7 @@ impl SuePaint {
                     group.unwrap_or(usize::MAX),
                 );
             });
-            if index > 0 {
+            if index > page.first {
                 let before = groups
                     .iter()
                     .position(|group| group.contains(&icons_shown[index - 1]));
@@ -1608,6 +1816,16 @@ impl SuePaint {
                 vec2(width, height)
             }
         };
+        let size = if sue_wm::widgets::is_touch(ui.ctx()) {
+            let room = ui.clip_rect().intersect(ui.ctx().content_rect());
+            let width = match side {
+                Side::Left => room.right() - strip.right(),
+                Side::Right => strip.left() - room.left(),
+            };
+            size.min(vec2(width - 8., strip.height() - 8.).max(Vec2::splat(1.)))
+        } else {
+            size
+        };
         let at = match side {
             Side::Left => pos2(strip.right() + 4.0, strip.top() + 4.0),
             Side::Right => pos2(strip.left() - size.x - 4.0, strip.top() + 4.0),
@@ -1622,8 +1840,11 @@ impl SuePaint {
                 ui.painter()
                     .rect_filled(rect.expand(1.0), 0.0, theme.border);
                 let group = lone_group(palette, rect, rect.width());
-                self.group_ui(ui, &group, None, "popped", cx, theme);
-                self.palette_menu(ui, &group, cx, theme);
+                self.mark_palette(ui, palette, rect);
+                Density::desktop_workspace(ui, |ui| {
+                    self.group_ui(ui, &group, None, "popped", cx, theme);
+                    self.palette_menu(ui, &group, cx, theme);
+                });
                 rect
             });
         let inside = area.inner;
@@ -1711,11 +1932,32 @@ impl SuePaint {
                 rect.bottom()
             };
             ui.painter().hline(rect.x_range(), edge, theme.hairline());
-            let mut x = rect.left() + 6.0;
+            let count = strip.groups.iter().map(Vec::len).sum();
+            let label = match row {
+                Row::Top => "top",
+                Row::Bottom => "bottom",
+            };
+            let page = icons::page(
+                ui,
+                rect,
+                false,
+                label,
+                count,
+                strip.groups.len().saturating_sub(1),
+                theme,
+            );
+            let mut x = rect.left() + page.inset;
+            let mut index = 0;
             for group in &strip.groups {
                 for palette in group {
-                    let icon =
-                        Rect::from_min_size(pos2(x, rect.center().y - 13.0), vec2(26.0, 26.0));
+                    index += 1;
+                    if index <= page.first || index > page.first + page.count {
+                        continue;
+                    }
+                    let icon = Rect::from_min_size(
+                        pos2(x, rect.center().y - page.side * 0.5),
+                        Vec2::splat(page.side),
+                    );
                     x += 30.0;
                     if self.ready {
                         self.dock.grip(ui, icon, *palette, "row-icon");
@@ -1736,7 +1978,9 @@ impl SuePaint {
                         self.dock.choose(*palette);
                     }
                 }
-                x += 6.0;
+                if page.inset == 6.0 {
+                    x += 6.0;
+                }
             }
         }
         for (row, bar) in &laid.row_handles {
@@ -1788,6 +2032,7 @@ impl SuePaint {
             .dock
             .floating
             .iter()
+            .filter(|(palette, _)| self.dock.floating_front(*palette, visible) == Some(*palette))
             .map(|(palette, rect)| (*palette, *rect, false));
         let windows = self
             .dock
@@ -1804,17 +2049,19 @@ impl SuePaint {
             if !visible(palette) || docked.contains(&palette) {
                 continue;
             }
-            if own && !ui.ctx().embed_viewports() {
+            if own && !ui.ctx().embed_viewports() && !sue_wm::widgets::is_touch(ui.ctx()) {
                 self.palette_window(ui, palette, rect, body, cx, theme);
                 continue;
             }
             // Its header is its title bar: the name once, its menu at the
             // left, roll up, dock again and close at the right. Dragging
             // the header moves the window and, over the dock, docks it.
+            let members = self.dock.stack_tabs(palette);
+            let window_key = members.first().copied().unwrap_or(palette).key();
             let rolled = self.dock.rolled.contains(&palette);
             let start_id = Id::unique(("sue-paint-float-from", palette.key()));
             let moved = match self.dock.panel_drag() {
-                Some((dragged, by)) if dragged == palette => {
+                Some((dragged, by)) if dragged == palette && members.len() == 1 => {
                     let from = ui
                         .data_mut(|data| *data.get_temp_mut_or_insert_with(start_id, || rect.min));
                     Some(from + by)
@@ -1824,20 +2071,22 @@ impl SuePaint {
                     None
                 }
             };
-            // The frame it is rolled up or down, its other window opens
-            // where it is.
-            let seen_id = Id::unique(("sue-paint-rolled-seen", palette.key()));
-            let toggled = ui.data_mut(|data| {
-                let seen = data.get_temp::<bool>(seen_id);
-                data.insert_temp(seen_id, rolled);
-                seen.is_some_and(|seen| seen != rolled)
-            });
+            // The dock owns placement, including after the same palette
+            // has floated before. egui's defaults only apply on first use.
+            let window_id = Id::unique(("sue-paint-float", window_key, rolled));
+            let restore_size = !rolled
+                && ui.ctx().memory(|m| {
+                    m.area_rect(window_id)
+                        .is_some_and(|old| (old.size() - rect.size()).length() > 1.0)
+                });
             // Rolled up and unrolled are two windows to egui, so each keeps
             // its own size; both stand where the palette is.
             let mut window = egui::Window::new(palette.title())
-                .id(Id::unique(("sue-paint-float", palette.key(), rolled)))
+                .id(window_id)
                 .default_rect(rect)
+                .current_pos(moved.unwrap_or(rect.min))
                 .constrain_to(body)
+                .movable(!self.dock.locked && members.len() == 1)
                 .title_bar(false)
                 .collapsible(false);
             window = if rolled {
@@ -1851,16 +2100,18 @@ impl SuePaint {
                 // again and close buttons, so a narrow palette (the tools,
                 // Tool Sliders) can still be closed by its X.
                 let buttons = Density::Compact.icon_button() * 3.0 + 44.0;
-                window.resizable(true).min_size(vec2(
+                let least = vec2(
                     palette.min_width().min(180.0).max(buttons),
                     palette.min_height().min(120.0),
-                ))
+                );
+                if restore_size {
+                    // Seed this window with the chosen workspace's size
+                    // for one frame, then allow its edges to resize again.
+                    window.fixed_size(rect.size().max(least).min(body.size()))
+                } else {
+                    window.resizable(!self.dock.locked).min_size(least)
+                }
             };
-            if let Some(at) = moved {
-                window = window.current_pos(at);
-            } else if toggled {
-                window = window.current_pos(rect.min);
-            }
             let shown_window = window.show(ui.ctx(), |ui| {
                 let area = ui.available_rect_before_wrap();
                 let area = if rolled {
@@ -1880,7 +2131,12 @@ impl SuePaint {
                 // at the area's top, never past its bottom, so the window
                 // keeps its size instead of growing every frame.
                 let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area));
-                self.floating_palette(&mut inner, palette, area, rolled, cx, theme)
+                if !rolled {
+                    self.mark_palette(ui, palette, area);
+                }
+                Density::desktop_workspace(&mut inner, |ui| {
+                    self.floating_palette(ui, palette, area, rolled, cx, theme)
+                })
             });
             let action = shown_window
                 .as_ref()
@@ -1945,6 +2201,15 @@ impl SuePaint {
             area
         };
         let mut group = lone_group(palette, shown, header);
+        group.tabs = self
+            .dock
+            .stack_tabs(palette)
+            .into_iter()
+            .filter(|tab| tab.shown(&self.panels))
+            .collect();
+        if group.tabs.is_empty() {
+            group.tabs.push(palette);
+        }
         // A palette without a header of its own (the tools, the command
         // bar) gets one here, a row above it, so its first buttons are
         // never under roll up, dock again and close; the row's free part
@@ -1972,9 +2237,19 @@ impl SuePaint {
                 let grab = title_bar(palette, chrome_rect(&group), None);
                 self.dock.grip(ui, grab, palette, "floating");
             }
-            let faces = [(palette, self.tab_face(palette))];
-            self.dock
-                .tabs_ui(ui, &group, &|_: Palette| faces[0].1.clone(), theme);
+            let faces: Vec<_> = group.tabs.iter().map(|p| (*p, self.tab_face(*p))).collect();
+            self.dock.tabs_ui(
+                ui,
+                &group,
+                &|tab| {
+                    faces
+                        .iter()
+                        .find(|(p, _)| *p == tab)
+                        .map(|(_, face)| face.clone())
+                        .unwrap_or_default()
+                },
+                theme,
+            );
         } else {
             self.group_ui(ui, &group, None, "floating", cx, theme);
         }
@@ -2033,20 +2308,23 @@ impl SuePaint {
 
     /// Rolls a floating `palette` up to its header, or down again.
     pub(crate) fn roll(&mut self, palette: Palette, up: bool) {
-        self.dock.rolled.retain(|found| *found != palette);
+        let members = self.dock.stack_tabs(palette);
+        self.dock.rolled.retain(|found| !members.contains(found));
         if up {
-            self.dock.rolled.push(palette);
+            self.dock.rolled.extend(members);
         }
     }
 
     /// Keeps where a floating or popped-out `palette`'s window is now.
     fn keep_window(&mut self, palette: Palette, rect: Rect) {
-        let dock = &mut self.dock;
-        for list in [&mut dock.floating, &mut dock.windows] {
-            if let Some(slot) = list.iter_mut().find(|(owner, _)| *owner == palette) {
-                slot.1 = rect;
-                return;
-            }
+        self.dock.set_floating_rect(palette, rect);
+        if let Some(slot) = self
+            .dock
+            .windows
+            .iter_mut()
+            .find(|(owner, _)| *owner == palette)
+        {
+            slot.1 = rect;
         }
     }
 
@@ -2174,6 +2452,45 @@ mod tests {
 
     fn body() -> Rect {
         Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0))
+    }
+
+    #[test]
+    fn the_stock_columns_follow_the_window_until_arranged_or_sized_by_hand() {
+        let mut dock = classic_layout();
+        let initial = dock.to_lines();
+        let view = |dock: &Dock, width| {
+            let body = Rect::from_min_size(Pos2::ZERO, vec2(width, 740.0));
+            dock.layout(body, &all, 0.0).center
+        };
+        let wide = view(&dock, 1600.0);
+        let laptop = view(&dock, 1366.0);
+        assert_eq!(laptop.width(), view(&dock, 1440.0).width());
+        assert_eq!(laptop.width(), 744.0);
+        assert!(view(&dock, 1280.0).width() >= 680.0);
+        assert_eq!(view(&dock, 1600.0), wide);
+        assert_eq!(dock.to_lines(), initial);
+        // Choosing, rearranging and tearing off tabs leave widths alone.
+        dock.choose(Palette::History);
+        assert_eq!(view(&dock, 1366.0), laptop);
+        dock.left[1].groups.swap(0, 1);
+        assert_eq!(view(&dock, 1366.0), laptop);
+        dock.left[1].groups.swap(0, 1);
+        dock.put(
+            Palette::History,
+            Target::Join {
+                anchor: Palette::SubTool,
+                before: false,
+            },
+        );
+        assert_eq!(view(&dock, 1366.0), laptop);
+        // A person may drag to the exact original width. It stays there
+        // even after saving and opening the workspace.
+        dock.set_column_width(Side::Left, 1, TOOL_WIDTH);
+        dock.set_column_width(Side::Right, 0, 280.0);
+        let back = Dock::from_lines(&dock.to_lines()).unwrap();
+        let kept = view(&back, 1366.0);
+        assert_eq!(kept.left(), wide.left());
+        assert_eq!(kept.right(), 1366.0 - 280.0 - STRIP);
     }
 
     #[test]

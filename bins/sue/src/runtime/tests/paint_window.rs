@@ -115,3 +115,86 @@ fn sue_paint_new_window_and_the_canvas_list_move_between_views() {
         assert_eq!(error_shown(&driver), None, "{name}");
     }
 }
+
+/// Drag a real divider on the desktop, including a final move on release.
+#[test]
+fn dock_dividers_follow_the_pointer_and_escape_restores_the_layout() {
+    let mut driver = PaintDriver::fresh("divider-gesture");
+    let palette =
+        |driver: &PaintDriver, name: &str| sue_paint::palette_place(&driver.ctx, name).unwrap();
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let start = palette(&driver, "sub_tool");
+    let from = start.center_bottom();
+    let at = from - vec2(0.0, 34.0);
+    driver.step(vec![egui::Event::PointerMoved(from)]);
+    driver.step(vec![press(from, true)]);
+    driver.step(vec![egui::Event::PointerMoved(at)]);
+    driver.settle(3);
+    let dragged = palette(&driver, "sub_tool");
+    assert!(
+        (dragged.bottom() - at.y).abs() < 1.1,
+        "{from:?} to {at:?}, got {dragged:?}"
+    );
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.step(vec![press(at, false)]);
+    driver.settle(4);
+    assert_eq!(palette(&driver, "sub_tool"), start);
+    let from = start.right_center();
+    let to = from - vec2(47.0, 0.0);
+    driver.step(vec![egui::Event::PointerMoved(from)]);
+    driver.step(vec![press(from, true)]);
+    driver.step(vec![egui::Event::PointerMoved(from - vec2(15.0, 0.0))]);
+    driver.step(vec![egui::Event::PointerMoved(to), press(to, false)]);
+    driver.settle(4);
+    let moved = palette(&driver, "sub_tool");
+    assert!(
+        (moved.right() - to.x).abs() < 1.1,
+        "final point {to:?}, got {moved:?}"
+    );
+}
+
+#[test]
+fn dock_preview_can_be_cancelled_before_a_tab_moves() {
+    let mut driver = PaintDriver::fresh("cancel-dock-tab");
+    let from = sue_wm::dock::tab_place(&driver.ctx, "history")
+        .unwrap()
+        .center();
+    let to = sue_paint::palette_place(&driver.ctx, "sub_tool")
+        .unwrap()
+        .center();
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    driver.step(vec![egui::Event::PointerMoved(from)]);
+    driver.step(vec![press(from, true)]);
+    for i in 1..=5 {
+        driver.step(vec![egui::Event::PointerMoved(
+            from.lerp(to, i as f32 / 5.0),
+        )]);
+    }
+    let texts = driver.settle(2);
+    assert!(
+        texts.iter().any(|(label, _)| label.contains("Add as tab")),
+        "a join preview"
+    );
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.step(vec![press(to, false)]);
+    driver.settle(4);
+    assert_eq!(
+        sue_wm::dock::tab_place(&driver.ctx, "history")
+            .unwrap()
+            .center(),
+        from
+    );
+    driver.drag(from, to, egui::PointerButton::Primary);
+    let moved = sue_paint::palette_place(&driver.ctx, "history").unwrap();
+    assert!(moved.contains(to), "{to:?} in {moved:?}");
+}

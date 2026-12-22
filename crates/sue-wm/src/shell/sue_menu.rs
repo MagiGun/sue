@@ -73,6 +73,14 @@ impl Shell {
             )
             .key(key(&[&keymap.command_palette, &keymap.command_palette_alt])),
         );
+        if io.work.dir().is_some() {
+            items.push(sue_item(
+                run,
+                tr!("recovery-points"),
+                ShellRequest::RecoveryPoints,
+                false,
+            ));
+        }
         items.push(sue_item(
             run,
             tr!("check-for-updates"),

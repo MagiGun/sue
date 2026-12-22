@@ -5,6 +5,8 @@
 //! layer's own pixels are never made this way: letting go draws them in
 //! software as before.
 
+mod atlas;
+use atlas::Atlas;
 use sue_core::{Entity, EntityId};
 
 use super::{
@@ -63,15 +65,9 @@ pub fn layer_mesh(
             }
             let mut out = of_surface(layer, &surface, &view, size, frame);
             out.params[2][3] = 0.0;
-            if !view.shadows {
-                out.shadow = None;
-                out.params[5][3] = 0.0;
-            }
-            // The flat renderer draws no floor shadow and no shading in
-            // hollows.
-            out.params[7][3] = 0.0;
+            // Flat faces have no shading in hollows. Both renderers
+            // keep the requested floor shadow and its full bounds.
             out.params[15] = [0.0; 4];
-            out.rect = bounds(&out, &view, size, false);
             out
         }
     })
@@ -101,25 +97,21 @@ fn of_surface(
         });
     let tinted = surface.colors.len() == surface.positions.len();
     let pictured = surface.uvs.len() == surface.positions.len() && !surface.textures.is_empty();
-    // A picture laid over the surface: its color at each point (the
-    // software reads it at each pixel), from the first triangle the
-    // point is in.
-    let mut skin_of = vec![u32::MAX; if pictured { worlds.len() } else { 0 }];
-    if pictured {
-        for (face, t) in surface.indices.as_chunks::<3>().0.iter().enumerate() {
-            let skin = surface
-                .skins
-                .get(face)
-                .copied()
-                .unwrap_or(if surface.skins.is_empty() {
-                    0
-                } else {
-                    u32::MAX
-                });
-            for &i in t {
-                if skin_of[i as usize] == u32::MAX {
-                    skin_of[i as usize] = skin;
-                }
+    // Imported primitives own their vertex ranges. A rigid accessory
+    // and a skinned part can share an image and still use different
+    // material factors. Keep the original 16-float vertex layout.
+    let mut face_of = vec![
+        usize::MAX;
+        if pictured || !surface.finishes.is_empty() {
+            worlds.len()
+        } else {
+            0
+        }
+    ];
+    if !face_of.is_empty() {
+        for (face, triangle) in surface.indices.as_chunks::<3>().0.iter().enumerate() {
+            for &vertex in triangle {
+                face_of[vertex as usize] = face;
             }
         }
     }
@@ -127,23 +119,54 @@ fn of_surface(
         .relief
         .as_deref()
         .filter(|relief| !surface.detail.is_empty() && relief.size[0] > 0 && relief.size[1] > 0);
+    let atlas = if pictured && relief.is_none() {
+        Atlas::of(&surface.textures)
+    } else {
+        None
+    };
     let mut vertices = Vec::with_capacity(worlds.len() * STRIDE as usize);
     for (i, world) in worlds.iter().enumerate() {
         let normal = surface.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
         let mut color = if tinted { surface.colors[i] } else { [1.0; 3] };
-        if pictured && let Some(texture) = surface.textures.get(skin_of[i] as usize) {
-            let [u, v] = surface.uvs[i];
-            let seen = texture.at(u, v);
-            color = [0, 1, 2].map(|k| color[k] * seen[k]);
-        }
-        let detail = if relief.is_some() {
-            surface.detail.get(i).copied().unwrap_or_default()
+        let face = face_of.get(i).copied().unwrap_or(usize::MAX);
+        let skin = surface
+            .skins
+            .get(face)
+            .copied()
+            .unwrap_or(if surface.skins.is_empty() {
+                0
+            } else {
+                u32::MAX
+            });
+        let finish = surface.finishes.get(face).copied().unwrap_or_default();
+        let [u, v] = surface.uvs.get(i).copied().unwrap_or_default();
+        let (maps, detail, metal, gloss) = if let Some(atlas) = &atlas {
+            let maps = atlas.indices(skin, finish.metal_rough, finish.occlusion);
+            (
+                maps,
+                [u, v, finish.strength, 0.],
+                finish.metallic,
+                1. - finish.roughness,
+            )
         } else {
-            [0.0; 4]
+            // More maps than descriptor slots: sample at vertices so
+            // the oversized preview is still bounded. The final render
+            // always samples the source textures at pixel resolution.
+            if pictured && let Some(texture) = surface.textures.get(skin as usize) {
+                let seen = texture.at(u, v);
+                color = [0, 1, 2].map(|k| color[k] * seen[k]);
+            }
+            let [metal, gloss, visibility] = finish.sample(&surface.textures, [u, v]);
+            let detail = if relief.is_some() {
+                surface.detail.get(i).copied().unwrap_or_default()
+            } else {
+                [0., 0., 1. - visibility, 0.]
+            };
+            (0., detail, metal, gloss)
         };
         vertices.extend_from_slice(&[
-            world[0], world[1], world[2], 1.0, normal[0], normal[1], normal[2], detail[2],
-            color[0], color[1], color[2], detail[3], detail[0], detail[1], 0.0, 0.0,
+            world[0], world[1], world[2], maps, normal[0], normal[1], normal[2], detail[2],
+            color[0], color[1], color[2], detail[3], detail[0], detail[1], metal, gloss,
         ]);
     }
     let guides: Vec<[f32; 8]> = surface
@@ -198,6 +221,12 @@ fn of_surface(
             [relief.size[0] as u32, relief.size[1] as u32],
             std::sync::Arc::new(relief.heights.clone()),
         )
+    });
+    let relief_table = relief_table.or_else(|| {
+        let atlas = atlas?;
+        params[14] = [-1., atlas.size[0] as f32, 0., 0.];
+        params.extend_from_slice(&atlas.maps);
+        Some((atlas.size, atlas.pixels.clone()))
     });
     let mut out = LayerMesh {
         layer,

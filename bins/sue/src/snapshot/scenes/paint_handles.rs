@@ -8,7 +8,7 @@ use egui::{Pos2, vec2};
 use super::super::Tour;
 
 /// Where the last frame drew the launcher button or mark `id`.
-fn shown(tour: &Tour<'_>, id: &str) -> Option<Pos2> {
+pub(super) fn shown(tour: &Tour<'_>, id: &str) -> Option<Pos2> {
     sue_paint::shown_buttons(&tour.camera.ctx)
         .into_iter()
         .find(|(found, _)| found == id)
@@ -17,7 +17,7 @@ fn shown(tour: &Tour<'_>, id: &str) -> Option<Pos2> {
 
 /// A drag with the primary button from `from` to `to` over the next
 /// frames.
-fn drag(tour: &mut Tour<'_>, from: Pos2, to: Pos2) {
+pub(super) fn drag(tour: &mut Tour<'_>, from: Pos2, to: Pos2) {
     let press = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,

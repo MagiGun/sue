@@ -130,8 +130,7 @@ fn layer_bytes(width: u32, height: u32, slot: u32) -> Vec<u8> {
 #[test]
 #[ignore = "prints this machine's GPUs as wgpu sees them"]
 fn gpu_bench_facts() {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let instance = wgpu::Instance::new(crate::gpu::headless_descriptor());
     let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
     for adapter in adapters {
         let info = adapter.get_info();

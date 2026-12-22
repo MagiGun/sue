@@ -29,44 +29,63 @@ pub(super) fn dynamic_row(
 ) -> bool {
     let grid = rows.grid();
     let default = rows.default_of(id, f64::from(*value));
-    rows.row(ui, id, category, |ui, theme, enabled| {
-        let mut shown = f64::from(*value);
-        let mut slider = sue_wm::ui::slider(
-            ("sue-paint-tool-slider", id),
-            &mut shown,
-            f64::from(*range.start())..=f64::from(*range.end()),
-        )
-        .suffix(suffix)
-        .decimals(usize::from(log))
-        .enabled(enabled);
-        if log {
-            slider = slider.logarithmic();
-        }
-        if let Some(default) = default {
-            slider = slider.default_value(default);
-        }
-        let row = grid.row(ui, theme, label);
-        let changed = slider.name(label).show_at(ui, row.field(), theme).changed();
-        if changed {
-            *value = shown as f32;
-        }
-        let name = tr!("dynamics-what-the-pen-changes", label = label);
-        let at = row.icon.unwrap_or(row.value);
-        let button =
-            sue_wm::ui::icon_button(("sue-paint-dynamics", id), Icon::PressureCurve, &name)
-                .selected(dynamics.any())
-                .enabled(enabled)
-                .show_at(ui, at, theme);
-        egui::Popup::from_toggle_button_response(&button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_width(theme.space(Space::P48) * 7.5);
-                dynamics_ui(ui, label, dynamics, theme);
-                extra(ui, theme);
-            });
-        changed
-    })
-    .unwrap_or(false)
+    let open_dynamics = matches!(
+        &rows.view, super::View::Detail { reveal: Some(target), .. }
+            if !target.scrolled && target.setting.dynamics && target.setting.id == id
+                && target.setting.category == category
+    );
+    let changed = rows
+        .named_row(ui, id, category, label, |ui, theme, enabled| {
+            let mut shown = f64::from(*value);
+            let mut slider = sue_wm::ui::slider(
+                ("sue-paint-tool-slider", id),
+                &mut shown,
+                f64::from(*range.start())..=f64::from(*range.end()),
+            )
+            .suffix(suffix)
+            .decimals(usize::from(log))
+            .enabled(enabled);
+            if log {
+                slider = slider.logarithmic();
+            }
+            if let Some(default) = default {
+                slider = slider.default_value(default);
+            }
+            let row = grid.row(ui, theme, label);
+            let changed = slider.name(label).show_at(ui, row.field(), theme).changed();
+            if changed {
+                *value = shown as f32;
+            }
+            let name = tr!("dynamics-what-the-pen-changes", label = label);
+            let at = row.icon.unwrap_or(row.value);
+            let button =
+                sue_wm::ui::icon_button(("sue-paint-dynamics", id), Icon::PressureCurve, &name)
+                    .selected(dynamics.any())
+                    .enabled(enabled)
+                    .show_at(ui, at, theme);
+            if enabled && open_dynamics {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+            }
+            egui::Popup::from_toggle_button_response(&button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_width(theme.space(Space::P48) * 7.5);
+                    dynamics_ui(ui, label, dynamics, theme);
+                    extra(ui, theme);
+                });
+            changed
+        })
+        .unwrap_or(false);
+    if let super::View::Search(found) = &mut rows.view {
+        found.push(super::Setting {
+            id: id.to_owned(),
+            category,
+            label: tr!("dynamics", label = label),
+            dynamics: true,
+            checked: None,
+        });
+    }
+    changed
 }
 
 /// Starting and ending (Clip Studio Paint's): how they are measured, how

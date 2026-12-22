@@ -19,6 +19,15 @@ use std::time::SystemTime;
 
 use crate::os::{PickNews, Picking, ShownPlace};
 
+#[cfg_attr(
+    target_os = "ios",
+    allow(
+        dead_code,
+        reason = "iOS uses the export picker, not document writeback"
+    )
+)]
+pub(crate) mod project;
+
 /// What a picker is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -174,29 +183,42 @@ struct Staging {
     made: HashMap<PathBuf, String>,
     /// Files being handed back right now.
     away: HashSet<PathBuf>,
+    /// The same document can be picked into more than one staging slot.
+    publishing: HashSet<String>,
+    /// Project destinations from a prior session, inactive until refreshed.
+    restored: HashMap<PathBuf, String>,
 }
 
 impl Staging {
-    /// Stages under `root`, which is emptied: what an earlier run left
-    /// there stands for nothing any more.
-    fn new(root: PathBuf) -> Self {
-        let _ = fs::remove_dir_all(&root);
-        Self {
+    /// Clean transient exports separately from recent project documents.
+    fn new(root: PathBuf, writes_back: bool) -> Self {
+        let _ = fs::remove_dir_all(if writes_back {
+            root.join("session")
+        } else {
+            root.clone()
+        });
+        let mut staging = Self {
             root,
-            next: 0,
+            next: u64::try_from(crate::time::since_epoch().as_millis()).unwrap_or_default(),
             kept: Vec::new(),
             shown: HashMap::new(),
             stamps: HashMap::new(),
             made: HashMap::new(),
             away: HashSet::new(),
+            publishing: HashSet::new(),
+            restored: HashMap::new(),
+        };
+        if writes_back {
+            staging.restore_projects();
         }
+        staging
     }
 
     /// A fresh path for a file called `name`, in a folder of its own so
     /// that it keeps its name.
     fn slot(&mut self, name: &str) -> io::Result<PathBuf> {
         self.next += 1;
-        let dir = self.root.join(self.next.to_string());
+        let dir = self.root.join("session").join(self.next.to_string());
         fs::create_dir_all(&dir)?;
         Ok(dir.join(file_name(name)))
     }
@@ -204,6 +226,7 @@ impl Staging {
     /// Hands writes to `path` (a file, or each file in a folder) back to
     /// `place` from now on; `shown` is what people chose.
     fn keep(&mut self, path: PathBuf, place: Place, shown: ShownPlace) {
+        self.restored.remove(&path);
         let files = match place {
             Place::Folder(_) => Self::files_in(&path),
             Place::Document(_) | Place::Export => vec![path.clone()],
@@ -287,8 +310,10 @@ impl Staging {
                 }
             }
         }
-        candidates.retain(|(file, _)| {
-            if self.away.contains(file) {
+        candidates.retain(|(file, target)| {
+            if self.away.contains(file)
+                || matches!(target, Target::Document(uri) if self.publishing.contains(uri))
+            {
                 return false;
             }
             let Some(now) = stamp(file) else {
@@ -299,6 +324,9 @@ impl Staging {
             }
             self.stamps.insert(file.clone(), now);
             self.away.insert(file.clone());
+            if let Target::Document(uri) = target {
+                self.publishing.insert(uri.clone());
+            }
             true
         });
         candidates
@@ -308,9 +336,24 @@ impl Staging {
     /// in a chosen folder.
     fn landed(&mut self, file: &Path, made: Option<String>) {
         self.away.remove(file);
+        if !self.publishing.is_empty()
+            && let Some(uri) = self.document(file).cloned()
+        {
+            self.publishing.remove(&uri);
+        }
         if let Some(document) = made {
             self.made.insert(file.to_path_buf(), document);
         }
+    }
+
+    fn document(&self, file: &Path) -> Option<&String> {
+        self.kept
+            .iter()
+            .find_map(|(path, place)| match place {
+                Place::Document(uri) if path == file => Some(uri),
+                _ => None,
+            })
+            .or_else(|| self.made.get(file))
     }
 }
 
@@ -361,7 +404,7 @@ impl<S: System> Picker<S> {
         let (send, landed) = channel();
         Self {
             system: Arc::new(system),
-            staging: Staging::new(root),
+            staging: Staging::new(root, S::WRITES_BACK),
             asking: None,
             exports: VecDeque::new(),
             flights: 0,
@@ -373,6 +416,9 @@ impl<S: System> Picker<S> {
     /// Asks the system's picker; mostly the answer comes from
     /// [`Picker::poll`] later.
     pub(crate) fn show(&mut self, kind: Kind, extensions: &[String], file_name: &str) -> Picking {
+        if self.refreshing() {
+            return Picking::Failed("finish opening the project first".to_owned());
+        }
         if kind == Kind::Save && !S::SAVE_ASKS_FIRST {
             return match self.staging.slot(file_name) {
                 Ok(file) => {
@@ -419,6 +465,7 @@ impl<S: System> Picker<S> {
                 } => {
                     // An opened file that is only a copy (iOS) stands for
                     // nothing people chose, so it shows its own path.
+                    self.staging.away.remove(&file);
                     if S::WRITES_BACK {
                         self.staging
                             .keep(file.clone(), Place::Document(place), shown);
@@ -426,11 +473,21 @@ impl<S: System> Picker<S> {
                     news.push(PickNews::Answered(Picking::Chosen(file)));
                 }
                 Landed::Opened {
-                    result: Err(why), ..
-                } => news.push(PickNews::Answered(Picking::Failed(why))),
+                    file,
+                    result: Err(why),
+                    ..
+                } => {
+                    self.staging.away.remove(&file);
+                    news.push(PickNews::Answered(Picking::Failed(why)));
+                }
                 Landed::Delivered { file, made } => self.staging.landed(&file, made),
                 Landed::Undelivered { file, why } => {
+                    let opening = self.staging.restored.contains_key(&file);
                     self.staging.landed(&file, None);
+                    if opening {
+                        news.push(PickNews::Answered(Picking::Failed(why)));
+                        continue;
+                    }
                     news.push(PickNews::Failed(format!(
                         "Cannot save {} where you chose: {why}",
                         shown(&file)
@@ -472,7 +529,7 @@ impl<S: System> Picker<S> {
             }
             (Asking::Pick(Kind::Open), Answer::Chosen(place)) => {
                 let shown = self.chosen(&place);
-                match self.staging.slot(&shown.name) {
+                match self.document_slot(&shown.name, &place) {
                     Ok(file) => self.spawn(
                         move |system, file| {
                             let result = system.copy_in(&place, &file);
@@ -492,7 +549,7 @@ impl<S: System> Picker<S> {
             }
             (Asking::Pick(Kind::Save), Answer::Chosen(place)) => {
                 let shown = self.chosen(&place);
-                let answer = match self.staging.slot(&shown.name) {
+                let answer = match self.document_slot(&shown.name, &place) {
                     Ok(file) => {
                         self.staging
                             .keep(file.clone(), Place::Document(place), shown);
@@ -785,19 +842,24 @@ fn shown(file: &Path) -> String {
 
 /// The picker of this phone or tablet, once something used it.
 #[cfg(any(target_os = "android", target_os = "ios"))]
-static PICKER: std::sync::OnceLock<std::sync::Mutex<Picker<Native>>> = std::sync::OnceLock::new();
+static PICKER: std::sync::OnceLock<Arc<std::sync::Mutex<Picker<Native>>>> =
+    std::sync::OnceLock::new();
 
 /// The picker of this phone or tablet, staging in Sue's cache.
 #[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn native_state() -> &'static Arc<std::sync::Mutex<Picker<Native>>> {
+    PICKER.get_or_init(|| {
+        let root = crate::PlatformPaths::detect().map_or_else(
+            |_| std::env::temp_dir().join("sue-picked"),
+            |paths| paths.cache_dir.join("picked"),
+        );
+        Arc::new(std::sync::Mutex::new(Picker::new(Native::default(), root)))
+    })
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub(crate) fn native() -> std::sync::MutexGuard<'static, Picker<Native>> {
-    PICKER
-        .get_or_init(|| {
-            let root = crate::PlatformPaths::detect().map_or_else(
-                |_| std::env::temp_dir().join("sue-picked"),
-                |paths| paths.cache_dir.join("picked"),
-            );
-            std::sync::Mutex::new(Picker::new(Native::default(), root))
-        })
+    native_state()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -846,11 +908,24 @@ mod tests {
         shown: Mutex<Vec<(Kind, Vec<String>, String)>>,
         exported: Mutex<Vec<PathBuf>>,
         next: Mutex<Option<Answer>>,
+        hold: Mutex<Option<CopyGate>>,
+    }
+
+    struct CopyGate {
+        started: Sender<()>,
+        answer: Receiver<Result<(), String>>,
     }
 
     impl Stand {
         fn answer_with(&self, answer: Answer) {
             *self.next.lock().unwrap() = Some(answer);
+        }
+
+        fn hold_copy(&self) -> (Receiver<()>, Sender<Result<(), String>>) {
+            let (started, wait) = channel();
+            let (finish, answer) = channel();
+            *self.hold.lock().unwrap() = Some(CopyGate { started, answer });
+            (wait, finish)
         }
     }
 
@@ -904,6 +979,10 @@ mod tests {
                 }
 
                 fn copy_out(&self, file: &Path, place: &str) -> Result<(), String> {
+                    if let Some(gate) = self.0.hold.lock().unwrap().take() {
+                        gate.started.send(()).unwrap();
+                        gate.answer.recv().unwrap()?;
+                    }
                     fs::copy(file, place)
                         .map(|_| ())
                         .map_err(|error| error.to_string())
@@ -974,6 +1053,135 @@ mod tests {
     /// Writes again with a different size, so the stamp surely changes.
     fn write(path: &Path, text: &str) {
         crate::write_atomic(path, text.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn android_project_waits_for_the_provider_and_can_retry_a_failed_save() {
+        let dir = scratch("project");
+        let document = dir.join("documents").join("Panel.sue");
+        fs::write(&document, b"original").unwrap();
+        let mut picker = Picker::new(Android::default(), dir.join("cache"));
+        picker.show(Kind::Open, &[], "");
+        picker
+            .system
+            .0
+            .answer_with(Answer::Chosen(document.to_string_lossy().into_owned()));
+        let file = chosen(&settle(&mut picker));
+        let (waiting, finish) = picker.system.0.hold_copy();
+        let picker = Arc::new(Mutex::new(picker));
+        let saving = Arc::clone(&picker);
+        let path = file.clone();
+        let worker = std::thread::spawn(move || {
+            project::save(&saving, &path, |out| out.write_all(b"revision"))
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!worker.is_finished());
+        assert_eq!(fs::read(&file).unwrap(), b"original");
+        assert!(project::save(&picker, &file, |_| panic!("already saving")).is_err());
+        picker.lock().unwrap().deliver();
+        assert!(!picker.lock().unwrap().busy(), "no duplicate delivery");
+        finish.send(Err("grant revoked".to_owned())).unwrap();
+        assert!(worker.join().unwrap().is_err());
+        assert_eq!(fs::read(&document).unwrap(), b"original");
+        assert_eq!(fs::read(&file).unwrap(), b"original");
+        assert!(
+            project::save(&picker, &file, |out| {
+                out.write_all(b"partial")?;
+                Err(io::Error::other("disk full"))
+            })
+            .is_err()
+        );
+        assert_eq!(fs::read(&document).unwrap(), b"original");
+        project::save(&picker, &file, |out| out.write_all(b"revision")).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"revision");
+        assert_eq!(fs::read(&document).unwrap(), b"revision");
+        picker.lock().unwrap().deliver();
+        assert!(!picker.lock().unwrap().busy());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn android_timed_out_provider_keeps_its_reservation_until_it_stops() {
+        let dir = scratch("timeout");
+        let document = dir.join("documents").join("Page.sue");
+        let mut picker = Picker::new(Android::default(), dir.join("cache"));
+        picker.show(Kind::Save, &[], "Page.sue");
+        picker
+            .system
+            .0
+            .answer_with(Answer::Chosen(document.to_string_lossy().into_owned()));
+        let file = chosen(&picker.poll());
+        let (waiting, finish) = picker.system.0.hold_copy();
+        let picker = Arc::new(Mutex::new(picker));
+        let result = project::save_with_timeout(
+            &picker,
+            &file,
+            |out| out.write_all(b"page"),
+            Duration::from_millis(30),
+            false,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!file.exists());
+        assert!(
+            project::save(&picker, &file, |_| panic!("provider still owns this slot")).is_err()
+        );
+        finish.send(Err("cancelled".to_owned())).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !picker.lock().unwrap().staging.publishing.is_empty() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        project::save_new(&picker, &file, |out| out.write_all(b"new")).unwrap();
+        let conflict = project::save_new(&picker, &file, |_| panic!("existing file"));
+        assert_eq!(conflict.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(fs::read(&document).unwrap(), b"new");
+        picker.lock().unwrap().deliver();
+        assert!(!picker.lock().unwrap().busy());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn android_recent_projects_refresh_their_document_before_saving_again() {
+        let dir = scratch("restart");
+        let document = dir.join("documents").join("Story.SUE");
+        let cache = dir.join("cache");
+        let mut picker = Picker::new(Android::default(), cache.clone());
+        picker.show(Kind::Save, &[], "Story.SUE");
+        picker
+            .system
+            .0
+            .answer_with(Answer::Chosen(document.to_string_lossy().into_owned()));
+        let file = chosen(&picker.poll());
+        let picker = Arc::new(Mutex::new(picker));
+        project::save(&picker, &file, |out| out.write_all(b"story")).unwrap();
+        drop(picker);
+        fs::write(&document, b"edited externally").unwrap();
+        let mut restarted = Picker::new(Android::default(), cache.clone());
+        restarted.deliver();
+        assert!(!restarted.busy(), "no delivery on startup");
+        assert_eq!(restarted.refresh_project(&file), Some(Picking::Waiting));
+        assert_eq!(chosen(&settle(&mut restarted)), file);
+        assert_eq!(fs::read(&file).unwrap(), b"edited externally");
+        assert_eq!(restarted.refresh_project(&file), None);
+        let picker = Arc::new(Mutex::new(restarted));
+        project::save(&picker, &file, |out| out.write_all(b"saved again")).unwrap();
+        assert_eq!(fs::read(&document).unwrap(), b"saved again");
+        drop(picker);
+        // An inaccessible document must not be silently replaced with the cache.
+        fs::remove_file(&document).unwrap();
+        let mut denied = Picker::new(Android::default(), cache);
+        assert_eq!(denied.refresh_project(&file), Some(Picking::Waiting));
+        assert!(matches!(
+            settle(&mut denied).as_slice(),
+            [PickNews::Answered(Picking::Failed(_))]
+        ));
+        assert_eq!(fs::read(&file).unwrap(), b"saved again");
+        let picker = Arc::new(Mutex::new(denied));
+        assert!(project::save(&picker, &file, |_| panic!("no grant")).is_err());
+        assert!(!document.exists());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -121,10 +121,16 @@ pub(crate) struct Ingest {
     limit_time: Option<f64>,
     /// Recent places and their times, for the speed.
     path: VecDeque<(f64, [f32; 2])>,
+    correct_velocity: bool,
 }
 
 impl Ingest {
-    pub fn new(device: Device, curve: Response, to_layer: [[f32; 3]; 2]) -> Self {
+    pub fn new(
+        device: Device,
+        curve: Response,
+        to_layer: [[f32; 3]; 2],
+        correct_velocity: bool,
+    ) -> Self {
         Self {
             device,
             curve,
@@ -141,6 +147,7 @@ impl Ingest {
             limited: VecDeque::new(),
             limit_time: None,
             path: VecDeque::new(),
+            correct_velocity,
         }
     }
 
@@ -232,9 +239,16 @@ impl Ingest {
             m[0][0] * x + m[0][1] * y + m[0][2],
             m[1][0] * x + m[1][1] * y + m[1][2],
         ];
-        if !pos[0].is_finite() || !pos[1].is_finite() {
-            return None;
-        }
+        let pos = if pos.iter().any(|v| !v.is_finite() || v.abs() > 16_777_216.) {
+            // Outside the range where f32 can distinguish single pixels.
+            // A bad coordinate must not swallow the end of a real stroke.
+            if sample.kind != Kind::Up {
+                return None;
+            }
+            self.last?.pos
+        } else {
+            pos
+        };
         let mut time = sample.time - self.offset;
         if let Some(last) = self.last {
             if !time.is_finite() || time <= last.time {
@@ -244,6 +258,11 @@ impl Ingest {
                 time = last.time + MAX_GAP;
             }
         } else if !time.is_finite() {
+            time = 0.0;
+        } else if time.abs() > 1.0e11 {
+            // A broken tablet clock can have an epoch so large that
+            // adding even a full tick no longer advances an f64.
+            self.offset = time;
             time = 0.0;
         }
         let pressure = sample
@@ -319,9 +338,8 @@ impl Ingest {
     }
 
     /// The pen's speed on reaching `pos` at `time`: how far it got over
-    /// the last [`SPEED_SPAN`] of device time, over that time. The
-    /// straight distance, not the path: a path adds up the jitter of
-    /// every packet.
+    /// the last [`SPEED_SPAN`] of device time, over that time. By
+    /// default measure the chord to avoid adding up packet jitter.
     fn speed(&mut self, time: f64, pos: [f32; 2]) -> f32 {
         self.path.push_back((time, pos));
         // Keep one entry at or before the span's start.
@@ -332,10 +350,41 @@ impl Ingest {
         let span = time - since;
         if span <= 0.0 {
             0.0
+        } else if self.correct_velocity {
+            self.path_speed(time, span.min(SPEED_SPAN))
         } else {
             let (dx, dy) = (pos[0] - from[0], pos[1] - from[1]);
             ((dx * dx + dy * dy).sqrt() / span as f32).max(0.0)
         }
+    }
+
+    /// Four equal intervals of device time follow a tight arc or a
+    /// reversal even if the pen arrives back where it began. Interpolate
+    /// at the boundaries so extra packets do not add extra distance.
+    /// A short movement near rest blends back to the chord to keep nib
+    /// jitter from inflating the line.
+    fn path_speed(&self, now: f64, span: f64) -> f32 {
+        let mut next = 1;
+        let mut at = |t: f64| {
+            while next + 1 < self.path.len() && self.path[next].0 < t {
+                next += 1;
+            }
+            let (ta, a) = self.path[next - 1];
+            let (tb, b) = self.path[next];
+            let u = ((t - ta) / (tb - ta)).clamp(0.0, 1.0) as f32;
+            [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]
+        };
+        let first = at(now - span);
+        let mut last = first;
+        let mut length = 0.0;
+        for i in 1..=4 {
+            let point = at(now - span * f64::from(4 - i) / 4.0);
+            length += super::curve::distance(last, point);
+            last = point;
+        }
+        let chord = super::curve::distance(first, last);
+        let weight = ((length - 2.0) / 4.0).clamp(0.0, 1.0);
+        (chord + (length - chord) * weight) / span as f32
     }
 }
 
@@ -352,7 +401,12 @@ mod tests {
     use super::*;
 
     fn ingest(device: Device) -> Ingest {
-        Ingest::new(device, Response::LINEAR, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        Ingest::new(
+            device,
+            Response::LINEAR,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            false,
+        )
     }
 
     fn take(ingest: &mut Ingest, samples: &[Sample]) -> Vec<Event> {
@@ -433,6 +487,7 @@ mod tests {
             Device::MOUSE,
             Response::LINEAR,
             [[2.0, 0.0, 10.0], [0.0, 2.0, -4.0]],
+            false,
         );
         let mut samples = Vec::new();
         for (i, twist) in [350.0, 355.0, 2.0, 8.0].into_iter().enumerate() {

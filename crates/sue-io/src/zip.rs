@@ -10,7 +10,7 @@ struct Entry {
     name: String,
     crc: u32,
     size: u32,
-    data: Vec<u8>,
+    packed: u32,
     deflated: bool,
     offset: u32,
 }
@@ -20,6 +20,8 @@ struct Entry {
 pub struct ZipWriter {
     out: Vec<u8>,
     entries: Vec<Entry>,
+    /// Already sent to a streaming destination.
+    written: usize,
 }
 
 impl std::fmt::Debug for ZipWriter {
@@ -40,18 +42,20 @@ impl ZipWriter {
     /// Adds `bytes` as `name`, deflated unless `store`.
     pub fn add(&mut self, name: &str, bytes: &[u8], store: bool) {
         let deflated = !store && bytes.len() > 64;
+        let packed;
         let data = if deflated {
-            miniz_oxide::deflate::compress_to_vec(bytes, 6)
+            packed = miniz_oxide::deflate::compress_to_vec(bytes, 6);
+            packed.as_slice()
         } else {
-            bytes.to_vec()
+            bytes
         };
         let entry = Entry {
             name: name.to_owned(),
             crc: crc32(bytes),
             size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
-            data,
+            packed: u32::try_from(data.len()).unwrap_or(u32::MAX),
             deflated,
-            offset: u32::try_from(self.out.len()).unwrap_or(u32::MAX),
+            offset: u32::try_from(self.written.saturating_add(self.out.len())).unwrap_or(u32::MAX),
         };
         let out = &mut self.out;
         out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
@@ -63,11 +67,7 @@ impl ZipWriter {
         out.extend_from_slice(&0_u16.to_le_bytes());
         out.extend_from_slice(&0x0021_u16.to_le_bytes());
         out.extend_from_slice(&entry.crc.to_le_bytes());
-        out.extend_from_slice(
-            &u32::try_from(entry.data.len())
-                .unwrap_or(u32::MAX)
-                .to_le_bytes(),
-        );
+        out.extend_from_slice(&entry.packed.to_le_bytes());
         out.extend_from_slice(&entry.size.to_le_bytes());
         out.extend_from_slice(
             &u16::try_from(entry.name.len())
@@ -76,7 +76,7 @@ impl ZipWriter {
         );
         out.extend_from_slice(&0_u16.to_le_bytes());
         out.extend_from_slice(entry.name.as_bytes());
-        out.extend_from_slice(&entry.data);
+        out.extend_from_slice(data);
         self.entries.push(entry);
     }
 
@@ -85,9 +85,44 @@ impl ZipWriter {
         self.add(name, text.as_bytes(), false);
     }
 
+    /// Write complete entries, keeping just their directory records.
+    /// This writer emits ordinary ZIP, so refuse a ZIP64-sized book.
+    /// Returns the cumulative number of bytes written. Always continue
+    /// with the same target and finish with [`Self::finish_to`].
+    ///
+    /// # Errors
+    /// The archive exceeds the ZIP32 limits or the write failed.
+    pub fn drain_to(&mut self, target: &mut dyn std::io::Write) -> Result<usize, String> {
+        let total = self.written.saturating_add(self.out.len());
+        if total >= u32::MAX as usize || self.entries.len() >= usize::from(u16::MAX) {
+            return Err("The archive is too large for ZIP".to_owned());
+        }
+        target
+            .write_all(&self.out)
+            .map_err(|error| error.to_string())?;
+        self.out.clear();
+        self.written = total;
+        Ok(total)
+    }
+
+    /// Write the last entries followed by the directory. Returns the
+    /// total byte count including earlier calls to [`Self::drain_to`].
+    ///
+    /// # Errors
+    /// The archive exceeds the ZIP32 limits or the write failed.
+    pub fn finish_to(mut self, target: &mut dyn std::io::Write) -> Result<usize, String> {
+        self.directory();
+        self.drain_to(target)
+    }
+
     /// The finished archive.
     #[must_use]
     pub fn finish(mut self) -> Vec<u8> {
+        self.directory();
+        self.out
+    }
+
+    fn directory(&mut self) {
         let start = self.out.len();
         for entry in &self.entries {
             let out = &mut self.out;
@@ -99,11 +134,7 @@ impl ZipWriter {
             out.extend_from_slice(&0_u16.to_le_bytes());
             out.extend_from_slice(&0x0021_u16.to_le_bytes());
             out.extend_from_slice(&entry.crc.to_le_bytes());
-            out.extend_from_slice(
-                &u32::try_from(entry.data.len())
-                    .unwrap_or(u32::MAX)
-                    .to_le_bytes(),
-            );
+            out.extend_from_slice(&entry.packed.to_le_bytes());
             out.extend_from_slice(&entry.size.to_le_bytes());
             out.extend_from_slice(
                 &u16::try_from(entry.name.len())
@@ -122,9 +153,12 @@ impl ZipWriter {
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&u32::try_from(size).unwrap_or(u32::MAX).to_le_bytes());
-        out.extend_from_slice(&u32::try_from(start).unwrap_or(u32::MAX).to_le_bytes());
+        out.extend_from_slice(
+            &u32::try_from(start.saturating_add(self.written))
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
         out.extend_from_slice(&0_u16.to_le_bytes());
-        self.out
     }
 }
 

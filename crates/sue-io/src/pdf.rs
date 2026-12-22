@@ -9,6 +9,10 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use sue_core::{PixelFormat, RasterTile2D};
+
+use crate::press::PressProfile;
+
 /// A font to embed: the file and the face in it.
 #[derive(Clone, Debug)]
 pub struct PdfFont {
@@ -148,6 +152,87 @@ fn deflate(bytes: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(bytes, 6)
 }
 
+/// Composite straight RGBA onto white paper before separating to ink.
+fn on_white(rgba: &[u8], rgb: &mut [u8]) {
+    for (p, out) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(rgb.as_chunks_mut::<3>().0)
+    {
+        let alpha = u32::from(p[3]);
+        for c in 0..3 {
+            out[c] = ((u32::from(p[c]) * alpha + 255 * (255 - alpha)) / 255) as u8;
+        }
+    }
+}
+
+/// Composite transparency and separate inks in strips so neither
+/// RGB nor CMYK output needs another page of raw pixels.
+fn compress_picture(
+    size: [u32; 2],
+    pixels: &[u8],
+    alpha: bool,
+    press: Option<&PressProfile>,
+) -> Result<Vec<u8>, String> {
+    use miniz_oxide::deflate::{core::CompressorOxide, stream};
+    use miniz_oxide::{MZFlush, MZStatus};
+    const FAILED: &str = "The page could not be compressed";
+    const STRIP: usize = 4096;
+
+    let channels = if alpha { 4 } else { 3 };
+    let expected = (size[0] as usize)
+        .checked_mul(size[1] as usize)
+        .and_then(|n| n.checked_mul(channels));
+    if pixels.is_empty() || expected != Some(pixels.len()) {
+        return Err("the picture has the wrong size".to_owned());
+    }
+    if !alpha && press.is_none() {
+        return Ok(deflate(pixels));
+    }
+    let mut compressor = Box::<CompressorOxide>::default();
+    let mut white = [0_u8; STRIP * 3];
+    let mut cmyk = [0_u8; STRIP * 4];
+    let mut buffer = [0_u8; STRIP * 4];
+    let mut compressed = Vec::new();
+    let mut strips = pixels.chunks(STRIP * channels).peekable();
+    while let Some(strip) = strips.next() {
+        let rgb = if alpha {
+            let backed = &mut white[..strip.len() / 4 * 3];
+            on_white(strip, backed);
+            &backed[..]
+        } else {
+            strip
+        };
+        let last = strips.peek().is_none();
+        let flush = if last { MZFlush::Finish } else { MZFlush::None };
+        let mut rest = if let Some(press) = press {
+            let inks = &mut cmyk[..rgb.len() / 3 * 4];
+            press
+                .separate_into(rgb, inks)
+                .map_err(|_| "The page could not be converted to CMYK")?;
+            &inks[..]
+        } else {
+            rgb
+        };
+        loop {
+            let step = stream::deflate(&mut compressor, rest, &mut buffer, flush);
+            rest = &rest[step.bytes_consumed..];
+            compressed
+                .try_reserve(step.bytes_written)
+                .map_err(|_| FAILED)?;
+            compressed.extend_from_slice(&buffer[..step.bytes_written]);
+            match step.status {
+                Ok(MZStatus::StreamEnd) if last && rest.is_empty() => return Ok(compressed),
+                Ok(MZStatus::Ok) if !last && rest.is_empty() => break,
+                Ok(MZStatus::Ok) if step.bytes_consumed + step.bytes_written > 0 => {}
+                _ => return Err(FAILED.to_owned()),
+            }
+        }
+    }
+    Err(FAILED.to_owned())
+}
+
 /// Pulls face `index` out of a font collection as a font file of its own
 /// (a PDF embeds one face per file).
 fn single_face(bytes: &[u8], index: u32) -> Option<Vec<u8>> {
@@ -219,30 +304,67 @@ fn postscript_name(face: &ttf_parser::Face<'_>, fallback: usize) -> String {
     }
 }
 
-struct Objects {
-    out: Vec<u8>,
-    offsets: Vec<usize>,
+struct Objects<'a> {
+    out: &'a mut dyn std::io::Write,
+    bytes: u64,
+    offsets: Vec<u64>,
+    error: Option<String>,
 }
 
-impl Objects {
+impl Objects<'_> {
     fn reserve(&mut self) -> usize {
         self.offsets.push(0);
         self.offsets.len()
     }
 
+    // Preserve the first I/O error. The raster loop checks it before
+    // asking for another page. The caller owns the atomic destination.
+    fn send(&mut self, bytes: &[u8]) {
+        if self.error.is_some() {
+            return;
+        }
+        let next = self.bytes.saturating_add(bytes.len() as u64);
+        if next > 9_999_999_999 {
+            self.error = Some("PDF too large for a ten-digit cross-reference table".to_owned());
+        } else if let Err(error) = self.out.write_all(bytes) {
+            self.error = Some(error.to_string());
+        } else {
+            self.bytes = next;
+        }
+    }
+
+    fn check(&mut self) -> Result<(), String> {
+        self.error.take().map_or(Ok(()), Err)
+    }
+
     fn put(&mut self, id: usize, body: &str) {
-        self.offsets[id - 1] = self.out.len();
-        self.out
-            .extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+        self.offsets[id - 1] = self.bytes;
+        self.send(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
     }
 
     fn stream(&mut self, id: usize, dict: &str, data: &[u8]) {
-        self.offsets[id - 1] = self.out.len();
-        self.out.extend_from_slice(
-            format!("{id} 0 obj\n<< {dict} /Length {} >>\nstream\n", data.len()).as_bytes(),
-        );
-        self.out.extend_from_slice(data);
-        self.out.extend_from_slice(b"\nendstream\nendobj\n");
+        self.offsets[id - 1] = self.bytes;
+        self.send(format!("{id} 0 obj\n<< {dict} /Length {} >>\nstream\n", data.len()).as_bytes());
+        self.send(data);
+        self.send(b"\nendstream\nendobj\n");
+    }
+
+    fn image(
+        &mut self,
+        size: [u32; 2],
+        pixels: &[u8],
+        alpha: bool,
+        press: Option<&PressProfile>,
+        color_space: &str,
+    ) -> Result<usize, String> {
+        let [width, height] = size;
+        let id = self.reserve();
+        let compressed = compress_picture(size, pixels, alpha, press)?;
+        self.stream(id, &format!(
+            "/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace {color_space} /BitsPerComponent 8 /Filter /FlateDecode"
+        ), &compressed);
+        self.check()?;
+        Ok(id)
     }
 }
 
@@ -268,12 +390,78 @@ fn rgb(color: [u8; 3]) -> String {
 ///
 /// # Errors
 /// If a font cannot be read.
-#[expect(clippy::too_many_lines, reason = "one PDF, object by object")]
 pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
+    write_pdf_with_profile(doc, None)
+}
+
+/// Writes a PDF with its raster images optionally separated to CMYK.
+/// Every converted image references the same embedded ICC profile.
+/// Text and drawing primitives keep their original color space.
+///
+/// # Errors
+/// If a font cannot be read or a page cannot be separated.
+pub fn write_pdf_with_profile(
+    doc: &PdfDocument,
+    press: Option<&PressProfile>,
+) -> Result<Vec<u8>, String> {
+    write_pdf_with_pages(doc, &[], press)
+}
+
+/// Appends borrowed RGBA pages to the document's list of pictures.
+/// Image items refer first to `doc.images`, then to `pages`. The page
+/// layouts in `doc` determine where the images appear.
+///
+/// # Errors
+/// If a font cannot be read, a page lacks RGBA8 pixels, or a press
+/// conversion fails.
+pub fn write_pdf_with_pages(
+    doc: &PdfDocument,
+    pages: &[RasterTile2D],
+    press: Option<&PressProfile>,
+) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    write_pdf_from(
+        doc,
+        pages.len(),
+        &[],
+        press,
+        |index| Ok(pages[index].clone()),
+        &mut out,
+    )?;
+    Ok(out)
+}
+
+/// Writes a PDF one raster at a time. The caller can release each
+/// flattened page before rendering the next. A failure can leave a
+/// partial stream, so write to a temporary destination.
+///
+/// Image indices refer first to `doc.images` then to the `count` RGBA8
+/// pictures provided by `next`. Optional trim rectangles are indexed by
+/// PDF page and given as left, top, right, bottom in points from the
+/// top-left corner. The full sheet is the bleed area on trimmed pages.
+///
+/// # Errors
+/// Returns an error if loading, separation, layout or writing fails.
+#[expect(clippy::too_many_lines, reason = "one PDF, object by object")]
+pub fn write_pdf_from(
+    doc: &PdfDocument,
+    count: usize,
+    trims: &[Option<[f32; 4]>],
+    press: Option<&PressProfile>,
+    mut next: impl FnMut(usize) -> Result<RasterTile2D, String>,
+    out: &mut dyn std::io::Write,
+) -> Result<usize, String> {
+    if !trims.is_empty() && trims.len() != doc.pages.len() {
+        return Err("Missing page trim dimensions".to_owned());
+    }
     let mut objects = Objects {
-        out: b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec(),
+        out,
+        bytes: 0,
         offsets: Vec::new(),
+        error: None,
     };
+    objects.send(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+    objects.check()?;
     let catalog = objects.reserve();
     let pages_id = objects.reserve();
     let info = objects.reserve();
@@ -391,24 +579,52 @@ pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
         font_ids.push(type0);
     }
     // Pictures.
-    let mut image_ids = Vec::with_capacity(doc.images.len());
-    for image in &doc.images {
-        let id = objects.reserve();
+    let color_space = if let Some(press) = press {
+        let profile = objects.reserve();
         objects.stream(
-            id,
-            &format!(
-                "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode",
-                image.width, image.height
-            ),
-            &deflate(&image.rgb),
+            profile,
+            "/N 4 /Alternate /DeviceCMYK /Filter /FlateDecode",
+            &deflate(press.bytes()),
         );
-        image_ids.push(id);
+        let intent = if press.relative() {
+            "RelativeColorimetric"
+        } else {
+            "Perceptual"
+        };
+        format!("[/ICCBased {profile} 0 R] /Intent /{intent}")
+    } else {
+        "/DeviceRGB".to_owned()
+    };
+    let mut image_ids = Vec::new();
+    objects.check()?;
+    for image in &doc.images {
+        image_ids.push(objects.image(
+            [image.width, image.height],
+            &image.rgb,
+            false,
+            press,
+            &color_space,
+        )?);
+    }
+    for index in 0..count {
+        let page = next(index)?;
+        if page.format() != PixelFormat::Rgba8 {
+            return Err("pages are 8-bit RGBA".to_owned());
+        }
+        image_ids.push(objects.image(
+            [page.width(), page.height()],
+            page.bytes().ok_or("pages are 8-bit RGBA")?,
+            true,
+            press,
+            &color_space,
+        )?);
     }
     // Pages.
     let mut page_ids = Vec::with_capacity(doc.pages.len());
     let mut page_heights = Vec::with_capacity(doc.pages.len());
-    for page in &doc.pages {
+    for (page_index, page) in doc.pages.iter().enumerate() {
         let [width, height] = page.size;
+        let mut used_images = std::collections::BTreeSet::new();
         let y = |top: f32| height - top;
         let mut content = String::new();
         let mut links = Vec::new();
@@ -444,6 +660,7 @@ pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
                 }
                 PdfItem::Image { image, rect } => {
                     if *image < image_ids.len() {
+                        used_images.insert(*image);
                         let _ = writeln!(
                             content,
                             "q {} 0 0 {} {} {} cm /Im{image} Do Q",
@@ -539,14 +756,38 @@ pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
             let _ = write!(fonts, " /F{index} {id} 0 R");
         }
         let mut xobjects = String::new();
-        for (index, id) in image_ids.iter().enumerate() {
+        // Only the pictures this page draws belong in its resources.
+        for index in used_images {
+            let id = image_ids[index];
             let _ = write!(xobjects, " /Im{index} {id} 0 R");
+        }
+        let mut boxes = String::new();
+        if let Some(Some([left, top, right, bottom])) = trims.get(page_index).copied() {
+            if !(0.0 <= left
+                && left < right
+                && right <= width
+                && 0.0 <= top
+                && top < bottom
+                && bottom <= height)
+            {
+                return Err("Invalid trim dimensions".to_owned());
+            }
+            let _ = write!(
+                boxes,
+                " /TrimBox [{} {} {} {}] /BleedBox [0 0 {} {}]",
+                number(left),
+                number(y(bottom)),
+                number(right),
+                number(y(top)),
+                number(width),
+                number(height)
+            );
         }
         let page_id = objects.reserve();
         objects.put(
             page_id,
             &format!(
-                "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {} {}] /Contents {stream} 0 R /Resources << /Font <<{fonts} >> /XObject <<{xobjects} >> >>{} >>",
+                "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {} {}]{boxes} /Contents {stream} 0 R /Resources << /Font <<{fonts} >> /XObject <<{xobjects} >> >>{} >>",
                 number(width),
                 number(height),
                 if annots.is_empty() { String::new() } else { format!(" /Annots [{annots} ]") }
@@ -649,7 +890,8 @@ pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
             text_string("Sue")
         ),
     );
-    let xref = objects.out.len();
+    objects.check()?;
+    let xref = objects.bytes;
     let mut tail = format!(
         "xref\n0 {}\n0000000000 65535 f \n",
         objects.offsets.len() + 1
@@ -662,8 +904,9 @@ pub fn write_pdf(doc: &PdfDocument) -> Result<Vec<u8>, String> {
         "trailer\n<< /Size {} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
         objects.offsets.len() + 1
     );
-    objects.out.extend_from_slice(tail.as_bytes());
-    Ok(objects.out)
+    objects.send(tail.as_bytes());
+    objects.check()?;
+    usize::try_from(objects.bytes).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

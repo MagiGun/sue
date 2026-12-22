@@ -10,11 +10,12 @@
 //! ([`lay_field`]) in the brush's blend mode, behind the layer, or as
 //! an eraser on one layer or on many.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use sue_core::{JobPool, RasterTile2D};
 use sue_model::BrushPreset;
-use sue_model::brush::{EngineKind, Spacing};
+use sue_model::brush::{EngineKind, Spacing, TipSource};
 
 use super::color::Jitter;
 use super::color_buffer::ColorBuffer;
@@ -25,9 +26,9 @@ use super::overflow::Region;
 use super::plan::{PlanSettings, Planned, Planner, edge_of};
 use super::settings::{Behaviours, DualBrush, TipOrder};
 use super::stamp::{Tips, stamp_coverage, stamp_coverage_shared};
-use super::wet::{Backdrop, SharedTips, Wet, WetCanvas, blender};
+use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey};
-use crate::input::StrokePoint;
+use crate::input::{Pipeline, StrokePoint};
 use crate::raster::{Disc, PixelRect, Ribbon, RibbonPoint, TipImage};
 use crate::texture::{Paper, Texture, TextureSettings};
 
@@ -112,6 +113,8 @@ struct Dual {
 #[derive(Clone, Debug)]
 pub struct PaintStroke {
     behaviours: Behaviours,
+    /// Refresh all covered tiles once on lift for deferred pooling.
+    reveal_pooling: bool,
     lay: Lay,
     target: Target,
     planner: Planner,
@@ -158,6 +161,26 @@ impl PaintStroke {
         extra_keys: &[String],
     ) -> Self {
         let jitter = Jitter::new(preset.color, seed, colors.main, colors.sub);
+        // Old recordings only carry a mask, even on presets whose color
+        // switch was on. Keep them on their original coverage path.
+        let colored = if preset.engine == EngineKind::Ribbon {
+            resources.pictures.first().is_some_and(TipImage::has_color)
+        } else {
+            resources.pictures.iter().any(TipImage::has_color)
+        };
+        let keep = !preset.erase
+            && matches!(
+                &preset.tip,
+                TipSource::Images {
+                    keep_colors: true,
+                    ..
+                }
+            );
+        let pictures = if colored && !keep {
+            resources.pictures.iter().map(TipImage::mask).collect()
+        } else {
+            resources.pictures
+        };
         let combine = if preset.build_up {
             Combine::BuildUp
         } else {
@@ -168,17 +191,37 @@ impl PaintStroke {
             _ => None,
         }
         .or_else(|| preset.mix.map(|mixing| Wet::new(mixing, 1.0)));
+        // An eraser, a blender and a picture keeping its own colors each
+        // supply their own ink rules. Old brushes have no split setting.
+        let load = if wet.is_some()
+            && !preset.erase
+            && !(colored && keep)
+            && !matches!(preset.engine, EngineKind::Blend(_))
+        {
+            SplitLoad::of_preset(preset)
+        } else {
+            None
+        };
         let target = match wet {
             Some(wet) => Target::Wet(Box::new(
                 // A brush with paint of its own lays it once a stroke,
                 // unless it builds up; a blend tool's dabs stack.
-                WetCanvas::new(wet, jitter.main()).capped(
-                    !preset.build_up
-                        && wet.amount > 0.0
-                        && !matches!(preset.engine, EngineKind::Blend(_)),
-                ),
+                WetCanvas::with_space(wet, jitter.main(), MixingSpace::of_preset(preset))
+                    .loaded(load, colors.sub)
+                    .pooling(
+                        behaviours.watercolor.filter(|_| {
+                            !preset.erase && !matches!(preset.engine, EngineKind::Blend(_))
+                        }),
+                        behaviours.pooling,
+                        behaviours.vivid,
+                    )
+                    .capped(
+                        !preset.build_up
+                            && wet.amount > 0.0
+                            && !matches!(preset.engine, EngineKind::Blend(_)),
+                    ),
             )),
-            None if jitter.varies() => {
+            None if jitter.varies() || (colored && keep) => {
                 Target::Color(ColorBuffer::new(combine, behaviours.tip_blend))
             }
             None => Target::Coverage(StrokeBuffer::new(combine)),
@@ -210,7 +253,7 @@ impl PaintStroke {
         let settings = PlanSettings {
             spacing: preset.spacing,
             build_up: preset.build_up,
-            tips: resources.pictures.len(),
+            tips: pictures.len(),
             order: behaviours.tip_order,
             flip: behaviours.flip,
             gap_density: behaviours.gap_density,
@@ -244,6 +287,7 @@ impl PaintStroke {
         };
         Self {
             behaviours: behaviours.clone(),
+            reveal_pooling: false,
             lay,
             target,
             planner,
@@ -251,16 +295,16 @@ impl PaintStroke {
             waiting: Vec::new(),
             context: 0,
             scratch: Vec::new(),
-            ribbon: (preset.engine == EngineKind::Ribbon && !resources.pictures.is_empty()).then(
-                || RibbonPath {
+            ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty()).then(|| {
+                RibbonPath {
                     size: super::settings::registry()
                         .value(preset, sue_model::brush::param::SIZE)
                         .filter(|size| size.is_finite() && *size > 0.0)
                         .unwrap_or(10.0),
                     ..RibbonPath::default()
-                },
-            ),
-            pictures: resources.pictures,
+                }
+            }),
+            pictures,
             dual_pictures: resources.dual_pictures,
             edge,
             texture,
@@ -481,13 +525,14 @@ impl PaintStroke {
                     .iter()
                     .rposition(|p| p.arc + context < path.points[path.laid].arc)
                     .unwrap_or(0);
-                if let (Some((image, tile)), Target::Coverage(buffer)) = (
-                    Self::ribbon_tile(&self.pictures, path.size),
-                    &mut self.target,
-                ) {
+                if let Some((image, tile)) = Self::ribbon_tile(&self.pictures, path.size) {
                     let ribbon = Ribbon::new(&path.points[from..], image, tile)
                         .painting(path.laid - from..ready - from);
-                    buffer.committed().ribbon(&ribbon);
+                    match &mut self.target {
+                        Target::Coverage(buffer) => buffer.committed().ribbon(&ribbon),
+                        Target::Color(buffer) if image.has_color() => buffer.ribbon(false, &ribbon),
+                        _ => {}
+                    }
                 }
                 path.laid = ready;
             }
@@ -516,18 +561,21 @@ impl PaintStroke {
         for p in tail {
             points.push(RibbonPath::point(p));
         }
-        if let Target::Coverage(buffer) = &mut self.target {
-            buffer.clear_tail();
+        match &mut self.target {
+            Target::Coverage(buffer) => buffer.clear_tail(),
+            Target::Color(buffer) => buffer.clear_tail(),
+            Target::Wet(_) => {}
         }
         if points.len() >= 2
-            && let (Some((image, tile)), Target::Coverage(buffer)) = (
-                Self::ribbon_tile(&self.pictures, path.size),
-                &mut self.target,
-            )
+            && let Some((image, tile)) = Self::ribbon_tile(&self.pictures, path.size)
         {
             let start = path.laid.saturating_sub(from);
             let ribbon = Ribbon::new(&points, image, tile).painting(start..points.len() - 1);
-            buffer.tail().ribbon(&ribbon);
+            match &mut self.target {
+                Target::Coverage(buffer) => buffer.tail().ribbon(&ribbon),
+                Target::Color(buffer) if image.has_color() => buffer.ribbon(true, &ribbon),
+                _ => {}
+            }
         }
         self.ribbon = Some(path);
     }
@@ -544,6 +592,9 @@ impl PaintStroke {
     /// pipeline committed since the last call, in order). A wet stroke
     /// reads the picture from `backdrop`, a snapshot of the layer.
     pub fn commit(&mut self, points: &[StrokePoint], backdrop: Option<&dyn Backdrop>) {
+        if let Target::Wet(canvas) = &mut self.target {
+            canvas.clear_preview();
+        }
         if self.ribbon.is_some() {
             self.ribbon_commit(points, false);
             return;
@@ -589,9 +640,50 @@ impl PaintStroke {
         self.context = end - keep_from;
     }
 
-    /// Draws the provisional tail (the input pipeline's tail, and any
-    /// committed points still waiting for their corners), replacing the
-    /// one before. A wet stroke shows no tail.
+    /// The provisional points, including any committed points whose
+    /// corners are waiting for the rest of the line.
+    fn tail_points<'a>(&self, tail: &'a [StrokePoint]) -> Cow<'a, [StrokePoint]> {
+        if self.behaviours.sharp_angles {
+            return Cow::Borrowed(tail);
+        }
+        let mut all = self.waiting.clone();
+        all.extend_from_slice(tail);
+        Cow::Owned(
+            (self.context..all.len())
+                .map(|i| StrokePoint {
+                    pos: rounded(&all, i),
+                    ..all[i].clone()
+                })
+                .collect(),
+        )
+    }
+
+    /// The live tail. Wet paint needs the snapshot too, and its preview
+    /// must never be picked up by the next dab of the stroke.
+    pub(crate) fn preview(&mut self, tail: &[StrokePoint], backdrop: &dyn Backdrop) {
+        if !self.is_wet() {
+            self.tail(tail);
+            return;
+        }
+        let mut dabs = Vec::new();
+        self.planner
+            .clone()
+            .push_all(&self.tail_points(tail), &mut dabs);
+        let tips = Tips {
+            pictures: &self.pictures,
+            edge: self.edge,
+        };
+        let texture = self
+            .texture
+            .as_ref()
+            .filter(|(_, settings)| settings.per_dab)
+            .map(|(paper, settings)| Texture::new(paper, *settings));
+        if let Target::Wet(canvas) = &mut self.target {
+            canvas.preview(backdrop, &dabs, &tips, texture.as_ref());
+        }
+    }
+
+    /// Draws the provisional tail of a dry stroke, replacing the one before.
     pub fn tail(&mut self, tail: &[StrokePoint]) {
         if self.is_wet() {
             return;
@@ -601,26 +693,14 @@ impl PaintStroke {
             return;
         }
         let mut planner = self.planner.clone();
-        let mut points: Vec<StrokePoint> = Vec::new();
-        if self.behaviours.sharp_angles {
-            points.extend_from_slice(tail);
-        } else {
-            let mut all = self.waiting.clone();
-            all.extend_from_slice(tail);
-            for i in self.context..all.len() {
-                points.push(StrokePoint {
-                    pos: rounded(&all, i),
-                    ..all[i].clone()
-                });
-            }
-        }
+        let points = self.tail_points(tail);
         let mut out = Vec::new();
         planner.push_all(&points, &mut out);
         self.stamp(true, &out, None);
         if let Some(dual) = &mut self.dual {
             let mut planner = dual.planner.clone();
             let mut marks = Vec::new();
-            for p in &points {
+            for p in points.iter() {
                 planner.push(&Self::dual_point(&dual.settings, p), &mut marks);
             }
             stamp_coverage(
@@ -633,6 +713,26 @@ impl PaintStroke {
                 None,
             );
         }
+    }
+
+    /// Only a continuous spray waiting for its first committed point
+    /// needs a provisional point on every packet. Other brushes need
+    /// the tail just once per displayed frame and never on replay.
+    pub(crate) fn hold_from(
+        &mut self,
+        now: f64,
+        pipeline: &Pipeline,
+        backdrop: Option<&dyn Backdrop>,
+    ) {
+        if self.behaviours.continuous.is_none() {
+            return;
+        }
+        let pending = (!self.planner.started()).then(|| pipeline.tail());
+        self.hold(
+            now,
+            pending.as_ref().and_then(|points| points.last()),
+            backdrop,
+        );
     }
 
     /// Continuous spraying: the pen held still up to device time `now`,
@@ -673,10 +773,16 @@ impl PaintStroke {
         self.flush(end, backdrop);
         self.waiting.clear();
         self.context = 0;
+        self.reveal_pooling = !self.is_wet()
+            && (self.behaviours.pooling > 0.0 || self.behaviours.vivid.is_some())
+            && self
+                .behaviours
+                .watercolor
+                .is_some_and(|edge| edge.after_stroke);
         match &mut self.target {
             Target::Coverage(buffer) => buffer.clear_tail(),
             Target::Color(buffer) => buffer.clear_tail(),
-            Target::Wet(_) => {}
+            Target::Wet(canvas) => canvas.finish(),
         }
         if let Some(dual) = &mut self.dual {
             dual.buffer.clear_tail();
@@ -697,6 +803,15 @@ impl PaintStroke {
                 .behaviours
                 .watercolor
                 .filter(|edge| !(live && edge.after_stroke)),
+            vivid: self
+                .behaviours
+                .vivid
+                .filter(|_| !matches!(self.lay, Lay::Erase { .. })),
+            pooling: if matches!(self.lay, Lay::Erase { .. }) {
+                0.0
+            } else {
+                self.behaviours.pooling
+            },
             tone: self.behaviours.tone,
         }
     }
@@ -794,6 +909,9 @@ impl PaintStroke {
             changed.extend(dual.buffer.take_dirty().into_iter().map(whole));
         }
         let mut keys: Vec<TileKey> = Vec::with_capacity(changed.len());
+        if std::mem::take(&mut self.reveal_pooling) {
+            self.extend_edit_keys(&mut keys);
+        }
         for (key, rect) in changed {
             if apron == 0 {
                 keys.push(key);
@@ -824,6 +942,21 @@ impl PaintStroke {
         }
     }
 
+    /// The original dry watercolor blur needs the whole field. Pooling
+    /// stays inside coverage and reads its apron from the stroke.
+    pub(crate) fn extend_edit_keys(&self, keys: &mut Vec<TileKey>) -> bool {
+        let finish = self.finishing(false);
+        match &self.target {
+            Target::Wet(canvas) => keys.extend(canvas.keys()),
+            _ if finish.pooling <= 0.0 && finish.vivid.is_none() && finish.apron() != 0 => {
+                return false;
+            }
+            Target::Coverage(buffer) => keys.extend(buffer.keys()),
+            Target::Color(buffer) => keys.extend(buffer.keys()),
+        }
+        true
+    }
+
     /// The pixels the stroke spans so far, or `None` when it is empty (a
     /// mixing stroke: the tiles it changed).
     #[must_use]
@@ -832,21 +965,7 @@ impl PaintStroke {
         let rect = match &self.target {
             Target::Coverage(buffer) => buffer.bounds(),
             Target::Color(buffer) => buffer.bounds(),
-            Target::Wet(canvas) => canvas.keys().fold(None, |rect: Option<PixelRect>, key| {
-                let [x, y] = key.origin();
-                let tile = PixelRect {
-                    x0: x,
-                    y0: y,
-                    x1: x + TILE,
-                    y1: y + TILE,
-                };
-                Some(rect.map_or(tile, |r| PixelRect {
-                    x0: r.x0.min(tile.x0),
-                    y0: r.y0.min(tile.y0),
-                    x1: r.x1.max(tile.x1),
-                    y1: r.y1.max(tile.y1),
-                }))
-            }),
+            Target::Wet(canvas) => canvas.bounds(),
         }?;
         Some(PixelRect {
             x0: rect.x0 - apron,

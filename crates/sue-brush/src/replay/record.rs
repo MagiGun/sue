@@ -104,6 +104,12 @@ impl Recorder {
         Some(kept)
     }
 
+    /// Use the final brush identity when a lift changed only its
+    /// finishing behaviour. All device samples stay exactly as recorded.
+    pub fn set_brush_hash(&mut self, brush: ContentHash) {
+        self.stroke.brush = brush;
+    }
+
     /// The stroke as kept so far.
     #[must_use]
     pub fn stroke(&self) -> &StoredStroke {

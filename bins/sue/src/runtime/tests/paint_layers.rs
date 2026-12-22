@@ -3,6 +3,125 @@
 use super::*;
 
 #[test]
+fn linked_artwork_commands_cross_tabs_and_detach_as_one_exact_edit() {
+    use sue_paint::doc;
+
+    let mut driver = PaintDriver::new("paint-linked-project");
+    driver.command("edit.fill");
+    driver.settle(3);
+    let source_page = driver.picture();
+    let source = *driver.stack().last().unwrap();
+    let source_depth = driver.runtime.engine.history.depth();
+    driver.command("layer.link.copy");
+    assert_eq!(driver.runtime.engine.history.depth(), source_depth);
+    driver.command("file.new");
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    driver.settle(10);
+    let target_page = driver.picture();
+    assert_ne!(target_page, source_page);
+    let before = driver.runtime.engine.history.depth();
+    driver.command("layer.link.paste");
+    driver.settle(3);
+    assert_eq!(driver.runtime.engine.history.depth(), before + 1);
+    let layer = *driver.stack().last().unwrap();
+    let target_depth = driver.runtime.engine.history.depth();
+    let link =
+        |driver: &PaintDriver| doc::linked::source(&driver.runtime.engine.world.arena, layer);
+    let alpha = |driver: &PaintDriver| {
+        doc::material_image(&driver.runtime.engine.world.arena, layer)
+            .unwrap()
+            .bytes()
+            .unwrap()[3]
+    };
+    assert_eq!(link(&driver), Some(source));
+    assert_eq!(alpha(&driver), 255);
+    let dirty = |driver: &PaintDriver| {
+        driver
+            .runtime
+            .applets
+            .get(&AppletId::new(sue_paint::ID).unwrap())
+            .unwrap()
+            .unsaved(&driver.runtime.engine.world.arena)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>()
+    };
+    let path = driver.root.join("linked.sue");
+    driver.runtime.save_project_to(&path).unwrap();
+    assert!(dirty(&driver).is_empty());
+    driver.command("layer.link.source");
+    driver.settle(3);
+    assert_eq!(driver.picture(), source_page);
+    driver.command("edit.clear");
+    driver.settle(3);
+    assert_eq!(alpha(&driver), 0);
+    assert!(dirty(&driver).contains(&source_page.to_string()));
+    assert!(
+        dirty(&driver).contains(&target_page.to_string()),
+        "inactive linked view"
+    );
+    driver.runtime.save_project_to(&path).unwrap();
+    assert!(dirty(&driver).is_empty());
+    driver.command("window.next_tab");
+    driver.settle(4);
+    assert_eq!(driver.picture(), target_page);
+    assert!(
+        dirty(&driver).is_empty(),
+        "showing the saved view stays clean"
+    );
+    assert_eq!(driver.runtime.engine.history.depth(), target_depth);
+    undo_pair(&mut driver, |driver| driver.command("layer.link.detach"));
+    assert_eq!(link(&driver), None);
+    assert_eq!(alpha(&driver), 0);
+    undo_pair(&mut driver, |driver| driver.command("layer.link.relink"));
+    assert_eq!(link(&driver), Some(source));
+}
+
+#[test]
+fn linked_clip_export_reports_flattening_and_uses_current_pixels() {
+    use sue_core::ReversibleTransaction;
+    use sue_paint::{clip_io, doc};
+
+    let mut arena = sue_core::Arena::new();
+    let spec = doc::NewPicture {
+        width: 2,
+        height: 2,
+        paper: None,
+        ..doc::NewPicture::default()
+    };
+    let (mut new, a) = doc::create(&spec).unwrap();
+    new.apply(&mut arena).unwrap();
+    let (mut new, b) = doc::create(&spec).unwrap();
+    new.apply(&mut arena).unwrap();
+    let source = doc::layers(&arena, a)[0].id;
+    let (mut create, link) = doc::linked::paste(&arena, b, None, source).unwrap();
+    create.apply(&mut arena).unwrap();
+    let ink = [104, 73, 215, 255];
+    doc::rewrite(&arena, source, "Paint source", |pixels, _, _| {
+        pixels[..4].copy_from_slice(&ink);
+    })
+    .unwrap()
+    .unwrap()
+    .apply(&mut arena)
+    .unwrap();
+    let (file, report) = clip_io::document(&arena, b).unwrap();
+    assert!(
+        report
+            .lines
+            .iter()
+            .any(|line| line.outcome == clip_io::Outcome::Flattened)
+    );
+    let placed = file.all_layers()[1]
+        .pixels
+        .as_ref()
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(&placed.data[..4], &ink);
+    assert_eq!(doc::linked::source(&arena, link), Some(source));
+}
+
+#[test]
 fn sue_paint_folders_take_layers_in_and_out_as_csp_does() {
     let (mut runtime, root) = runtime("paint-folders");
     let ctx = egui::Context::default();
@@ -1603,4 +1722,44 @@ fn a_search_that_finds_nothing_says_so_and_rows_are_read_by_name() {
         "{:?}",
         said(&driver)
     );
+}
+
+#[test]
+fn narrow_layer_palette_has_named_controls_and_opens_the_color_picker() {
+    let mut driver = PaintDriver::fresh("narrow-layer-controls");
+    let group = sue_paint::palette_place(&driver.ctx, "layer").unwrap();
+    let from = group.left_center();
+    let to = from + vec2(group.width() - 172., 0.);
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    driver.step(vec![egui::Event::PointerMoved(from)]);
+    driver.step(vec![press(from, true)]);
+    driver.step(vec![egui::Event::PointerMoved(to)]);
+    driver.step(vec![press(to, false)]);
+    driver.settle(4);
+    let narrow = sue_paint::palette_place(&driver.ctx, "layer").unwrap();
+    assert!(narrow.width() < 190., "{group:?} became {narrow:?}");
+    let before = driver.stack().len();
+    driver.click_control("Raster Layer");
+    assert_eq!(driver.stack().len(), before + 1);
+    driver.click_control("More layer controls");
+    driver.settle(4);
+    driver.click_text("Change Palette Color");
+    driver.settle(4);
+    driver.click_control("Red");
+    let layer = *driver.stack().last().unwrap();
+    assert!(sue_paint::doc::palette_color(&driver.runtime.engine.world.arena, layer).is_some());
+    driver.command("edit.undo");
+    driver.settle(4);
+    assert!(sue_paint::doc::palette_color(&driver.runtime.engine.world.arena, layer).is_none());
+    driver.click_control("More layer controls");
+    driver.settle(4);
+    assert!(driver.rect_of("Split Layer List").is_some());
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(4);
+    assert!(driver.rect_of("Split Layer List").is_none());
 }

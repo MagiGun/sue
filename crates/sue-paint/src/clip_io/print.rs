@@ -9,7 +9,7 @@
 //! layer keeps its kept data.
 
 use sue_core::codec::Writer;
-use sue_core::{ComponentKind, Entity, RasterTile2D};
+use sue_core::{ComponentKind, ComponentType, Entity, Properties, RasterTile2D};
 use sue_model::foreign::Fingerprint;
 use sue_model::picture;
 
@@ -27,12 +27,17 @@ fn raster(print: &mut Fingerprint, raster: &RasterTile2D) {
     }
 }
 
-fn entity(print: &mut Fingerprint, entity: &Entity) {
-    print.text(entity.name());
+fn entity(print: &mut Fingerprint, entity: &Entity, name: &str, style: &Properties) {
+    print.text(name);
     print.text(entity.class());
     let mut properties = Writer::new();
-    entity.properties().encode(&mut properties);
+    style.encode(&mut properties);
     print.bytes(properties.as_bytes());
+    if let Some(marks) = entity.ext::<sue_model::TextMarks>() {
+        let mut data = Writer::new();
+        marks.encode(&mut data);
+        print.bytes(data.as_bytes());
+    }
     match entity
         .component(ComponentKind::RasterTile2D)
         .and_then(|component| component.as_raster())
@@ -48,13 +53,23 @@ fn entity(print: &mut Fingerprint, entity: &Entity) {
 /// The fingerprint of layer `layer` with `mask`.
 #[must_use]
 pub fn layer(layer: &Entity, mask: Option<&Entity>) -> [u8; 32] {
+    layer_as(layer, mask, layer.name(), layer.properties())
+}
+
+/// Check a possible metadata edit without cloning pixels or foreign data.
+pub(super) fn layer_as(
+    layer: &Entity,
+    mask: Option<&Entity>,
+    name: &str,
+    style: &Properties,
+) -> [u8; 32] {
     let mut print = Fingerprint::new();
     print.text("layer");
-    entity(&mut print, layer);
+    entity(&mut print, layer, name, style);
     match mask {
         Some(mask) => {
             print.word(1);
-            entity(&mut print, mask);
+            entity(&mut print, mask, mask.name(), mask.properties());
         }
         None => print.word(0),
     }

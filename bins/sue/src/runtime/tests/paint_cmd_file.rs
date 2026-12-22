@@ -87,6 +87,8 @@ fn every_file_command_runs_on_a_canvas() {
         "file.recent.open.0",
         "file.export.clip_back",
         "file.export.audio",
+        // Requires a textured model. paint_3d/library.rs exercises it.
+        "file.export.textures",
         "file.show_in_folder",
     ];
     let mut silent = Vec::new();

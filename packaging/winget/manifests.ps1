@@ -16,6 +16,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $version = $Tag.TrimStart("v")
+$numbers = & (Join-Path $PSScriptRoot "..\package-version.ps1") $version
 $repository = "https://github.com/MagiGun/sue"
 $manifestVersion = "1.9.0"
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -48,7 +49,7 @@ $installers = foreach ($arch in "x64", "x86", "arm64") {
 }
 if (-not $installers) { throw "no Sue-$version-windows-*.msi in $Folder" }
 
-$header = "PackageIdentifier: MagiGun.Sue`nPackageVersion: $version"
+$header = "PackageIdentifier: MagiGun.Sue`nPackageVersion: $numbers"
 $files = @{
     "MagiGun.Sue.yaml" = @"
 # yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.$manifestVersion.schema.json

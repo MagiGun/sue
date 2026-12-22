@@ -13,6 +13,8 @@
 //! finer, the guide lines, and the veins, tendons and knuckles of the
 //! hands.
 
+pub(crate) mod face;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -298,8 +300,11 @@ pub(crate) fn modesty(body: &Body) -> (Vec<f32>, Vec<f32>) {
 pub struct Shaped {
     /// The points as modeled (the bind stance), at scale 1.
     pub rest: Vec<[f32; 3]>,
-    /// Up to four joints and weights a point.
+    /// The four strongest joint weights at each point.
     pub skin: Vec<[(u16, f32); 4]>,
+    /// Optional fifth through eighth influences of an imported skin.
+    /// Empty for the built-in meshes and four-weight imports.
+    pub extra_skin: Vec<[(u16, f32); 4]>,
     /// The triangles.
     pub tris: Vec<u32>,
     /// The joints, in the stance poses are measured from.
@@ -341,9 +346,10 @@ pub struct Shaped {
     /// The helpers: numbered in the skin after the joints, each with
     /// its own entry in [`Self::bind`] (where it turns about).
     pub helpers: Vec<Helper>,
-    /// The hinges (elbows and knees) whose point stands out as they
-    /// fold, so the joint keeps its flesh.
-    pub hinges: Vec<usize>,
+    /// Local skin corrections for the shaped mesh.
+    pub(crate) patches: Vec<skin::Patch>,
+    /// Sparse lid and inner-mouth controls for a standalone drawing head.
+    pub(crate) face: Option<face::Head>,
     /// Each point's own color (empty for plain clay): the irises and
     /// pupils of the eyes, an imported model's colors.
     pub colors: Vec<[f32; 3]>,
@@ -353,6 +359,8 @@ pub struct Shaped {
     pub uvs: Vec<[f32; 2]>,
     pub skins: Vec<u32>,
     pub textures: Vec<Arc<crate::three::Texture>>,
+    /// Imported material finishes in face order, shared across poses.
+    pub finishes: Arc<[crate::three::Finish]>,
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -772,7 +780,12 @@ type Cut = (Vec<[f32; 3]>, Vec<[(u16, f32); 4]>, Vec<Vec<u32>>);
 /// One step of Catmull-Clark subdivision: every face split into quads
 /// round its middle and the whole surface smoothed, the skin weights
 /// carried along.
-fn subdivided(points: &[[f32; 3]], skin: &[[(u16, f32); 4]], faces: &[Vec<u32>]) -> Cut {
+fn subdivided(
+    points: &[[f32; 3]],
+    skin: &[[(u16, f32); 4]],
+    faces: &[Vec<u32>],
+    marks: Option<&mut face::Marks>,
+) -> Cut {
     let count = points.len();
     // Each new point as shares of the old ones.
     let mut shares: Vec<Vec<(u32, f32)>> = Vec::new();
@@ -854,6 +867,9 @@ fn subdivided(points: &[[f32; 3]], skin: &[[(u16, f32); 4]], faces: &[Vec<u32>])
         }
         shares.push(mine);
     }
+    if let Some(marks) = marks {
+        marks.refine(&shares);
+    }
     let new_points = shares
         .iter()
         .map(|mine| {
@@ -893,13 +909,13 @@ fn subdivided(points: &[[f32; 3]], skin: &[[(u16, f32); 4]], faces: &[Vec<u32>])
 }
 
 /// The part of the body whose points `keep` picks, closed where it was
-/// cut away: its points, their skin and its faces.
+/// cut away: its points, their skin, its faces and the old-to-new point map.
 fn cut(
     points: &[[f32; 3]],
     skin: &[[(u16, f32); 4]],
     keep: impl Fn(usize) -> bool,
     flat: ([f32; 3], [f32; 3]),
-) -> Cut {
+) -> (Cut, Vec<Option<u32>>) {
     let asset = asset();
     let mut slot: Vec<Option<u32>> = vec![None; points.len()];
     let (mut out_points, mut out_skin, mut faces) = (Vec::new(), Vec::new(), Vec::new());
@@ -973,7 +989,7 @@ fn cut(
             faces.push(vec![ring[k], ring[(k + 1) % ring.len()], hub]);
         }
     }
-    (out_points, out_skin, faces)
+    ((out_points, out_skin, faces), slot)
 }
 
 fn bell(r: f32) -> f32 {
@@ -1685,16 +1701,13 @@ fn shaped_body(body: &Body) -> Shaped {
         uvs: Vec::new(),
         skins: Vec::new(),
         textures: Vec::new(),
+        finishes: Arc::default(),
         dual: body_dual(),
         helpers: HELPERS.iter().map(|(_, helper)| *helper).collect(),
-        hinges: vec![
-            at::ARMS[0][1],
-            at::ARMS[1][1],
-            at::LEGS[0][1],
-            at::LEGS[1][1],
-        ],
+        patches: skin::patches(Kind::Body, &joints, &ends, &points, &skin),
         rest: points,
         skin,
+        extra_skin: Vec::new(),
         tris,
         joints,
         bind,
@@ -1705,6 +1718,7 @@ fn shaped_body(body: &Body) -> Shaped {
         hands,
         thumb_axes,
         frame: None,
+        face: None,
         limbs: at::ARMS.iter().chain(at::LEGS.iter()).copied().collect(),
     }
 }
@@ -1738,7 +1752,7 @@ fn shaped_hand(body: &Body) -> Shaped {
         .map(|skin| blended(&[(&skin.map(|(joint, weight)| (to_hand(joint), weight)), 1.0)]))
         .collect();
     let foot = [0.0, -0.075 * size, 0.0];
-    let (mut points, mut skin, mut faces) = cut(
+    let ((mut points, mut skin, mut faces), _) = cut(
         &local,
         &skin,
         |index| {
@@ -1751,7 +1765,7 @@ fn shaped_hand(body: &Body) -> Shaped {
         (foot, [0.0, 1.0, 0.0]),
     );
     for _ in 0..2 {
-        (points, skin, faces) = subdivided(&points, &skin, &faces);
+        (points, skin, faces) = subdivided(&points, &skin, &faces, None);
     }
     let tris = triangles(&points, &faces);
     let normals = crate::three::smooth_normals(&points, &tris);
@@ -1786,8 +1800,10 @@ fn shaped_hand(body: &Body) -> Shaped {
         .collect();
     Shaped {
         order: ordered(&joints),
+        patches: skin::patches(Kind::Hand, &joints, &all_ends, &points, &skin),
         rest: points,
         skin,
+        extra_skin: Vec::new(),
         tris,
         joints,
         bind,
@@ -1798,16 +1814,17 @@ fn shaped_hand(body: &Body) -> Shaped {
         hands: [IDENTITY; 2],
         thumb_axes: thumb.to_vec(),
         frame: None,
+        face: None,
         limbs: Vec::new(),
         twists: Vec::new(),
         along: Vec::new(),
         dual: Vec::new(),
         helpers: Vec::new(),
-        hinges: Vec::new(),
         colors: Vec::new(),
         uvs: Vec::new(),
         skins: Vec::new(),
         textures: Vec::new(),
+        finishes: Arc::default(),
     }
 }
 
@@ -1825,10 +1842,10 @@ fn shaped_head(body: &Body) -> Shaped {
     // and ears of the old head stay as joints that hold nothing.
     let to_head = |joint: u16| -> u16 {
         match usize::from(joint) {
-            at::HEAD => 1,
+            // After replacing the two eye shells the surrounding skin
+            // belongs to the skull. Only the marked lids follow pitch.
+            at::HEAD | 52 | 53 => 1,
             at::JAW => 2,
-            52 => 5,
-            53 => 6,
             _ => 0,
         }
     };
@@ -1841,16 +1858,20 @@ fn shaped_head(body: &Body) -> Shaped {
     let neck = sub(ends[at::NECK][1], foot);
     let normal = unit_or(neck, [0.0, 1.0, 0.0]);
     let through = scale(neck, 0.12);
-    let (mut points, mut skin, mut faces) = cut(
+    let ((mut points, mut skin, mut faces), slots) = cut(
         &local,
         &skin,
         |index| {
             follows(&asset.skin[index], &group) > 0.2
+                // Each eyeball is an independent shell. Replace it with
+                // a closed sphere whose iris is part of the same surface.
+                && follows(&asset.skin[index], &at::EYES) <= 0.9
                 && dot(sub(local[index], through), normal) > 0.0
         },
         (through, normal),
     );
-    (points, skin, faces) = subdivided(&points, &skin, &faces);
+    let mut marks = face::Marks::new(&slots, points.len());
+    (points, skin, faces) = subdivided(&points, &skin, &faces, Some(&mut marks));
     let mut tris = triangles(&points, &faces);
     let place = |joint: usize| [sub(ends[joint][0], foot), sub(ends[joint][1], foot)];
     let skull = place(at::HEAD);
@@ -1875,10 +1896,16 @@ fn shaped_head(body: &Body) -> Shaped {
         on_skull([-0.075, nose[1], 0.0], [-0.004, -0.04, 0.0]),
     ];
     let frames = vec![IDENTITY; all_ends.len()];
-    let joints = rigged(&HEAD_JOINTS, &all_ends, &frames, &points, &skin);
-    let eyes = [5, 6].map(|eye| (eye, sub(all_ends[eye][1], all_ends[eye][0])));
     let lined = (points.len(), tris.len());
-    let colors = with_irises(&mut points, &mut skin, &mut tris, &eyes);
+    let (colors, face) = marks.finish(&mut points, &mut skin, &mut tris, &local, &all_ends, body);
+    let joint_points = face.joint_points(points.len());
+    let joints = rigged(
+        &HEAD_JOINTS,
+        &all_ends,
+        &frames,
+        &points[..joint_points],
+        &skin[..joint_points],
+    );
     let mut guides = Vec::new();
     sliced(
         &points[..lined.0],
@@ -1905,6 +1932,7 @@ fn shaped_head(body: &Body) -> Shaped {
         order: ordered(&joints),
         rest: points,
         skin,
+        extra_skin: Vec::new(),
         tris,
         joints,
         bind,
@@ -1915,16 +1943,18 @@ fn shaped_head(body: &Body) -> Shaped {
         hands: [IDENTITY; 2],
         thumb_axes: Vec::new(),
         frame: None,
+        face: Some(face),
         limbs: Vec::new(),
         twists: Vec::new(),
         along: Vec::new(),
         dual: Vec::new(),
         helpers: Vec::new(),
-        hinges: Vec::new(),
+        patches: Vec::new(),
         colors,
         uvs: Vec::new(),
         skins: Vec::new(),
         textures: Vec::new(),
+        finishes: Arc::default(),
     }
 }
 
@@ -1935,6 +1965,7 @@ fn shaped_nothing() -> Shaped {
         order: Vec::new(),
         rest: Vec::new(),
         skin: Vec::new(),
+        extra_skin: Vec::new(),
         tris: Vec::new(),
         joints: Vec::new(),
         bind: Vec::new(),
@@ -1945,16 +1976,18 @@ fn shaped_nothing() -> Shaped {
         hands: [IDENTITY; 2],
         thumb_axes: Vec::new(),
         frame: None,
+        face: None,
         limbs: Vec::new(),
         twists: Vec::new(),
         along: Vec::new(),
         dual: Vec::new(),
         helpers: Vec::new(),
-        hinges: Vec::new(),
+        patches: Vec::new(),
         colors: Vec::new(),
         uvs: Vec::new(),
         skins: Vec::new(),
         textures: Vec::new(),
+        finishes: Arc::default(),
     }
 }
 
@@ -2085,10 +2118,11 @@ pub(crate) fn surface(pose: &Pose, body: &Body) -> Surface {
             turned
         }
     };
-    let positions: Vec<[f32; 3]> = skin::skinned(&shaped, pose, &placed, size)
-        .into_iter()
-        .map(|p| finish(p, true))
-        .collect();
+    let mut bent = skin::skinned(&shaped, pose, &placed, size);
+    if let Some(face) = &shaped.face {
+        face.pose(&mut bent, &shaped.rest, pose, &placed, size);
+    }
+    let positions: Vec<[f32; 3]> = bent.into_iter().map(|p| finish(p, true)).collect();
     let mut indices = shaped.tris.clone();
     if flip {
         for t in indices.as_chunks_mut::<3>().0 {
@@ -2127,5 +2161,6 @@ pub(crate) fn surface(pose: &Pose, body: &Body) -> Surface {
         uvs: shaped.uvs.clone(),
         skins: shaped.skins.clone(),
         textures: shaped.textures.clone(),
+        finishes: shaped.finishes.clone(),
     }
 }

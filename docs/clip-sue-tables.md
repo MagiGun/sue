@@ -102,6 +102,7 @@ Correction kinds and their settings:
 | 6 | Color balance | nine floats: shadows, midtones, highlights, each cyan-red, magenta-green, yellow-blue (-100 to 100); flag keep luminosity |
 | 7 | Binarization | float threshold (0 to 255) |
 | 8 | Gradient map | stops |
+| 9 | Channel levels | Four sets of five floats for master, red, green and blue. Each stores normalized input black and white, gamma, then normalized output black and white. Kind 4 remains readable. |
 
 A text is: count of runs (per run: text, text font family, float size in
 points, color, byte style (the bit worth 1: bold, 2: italic)), point top

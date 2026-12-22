@@ -192,7 +192,7 @@ fn a_save_that_fails_at_any_byte_leaves_the_old_file_whole() {
         at += 16 + length + 4;
     }
     for offset in offsets {
-        assert!(crate::runtime::save::write_sue(&path, &file, Some(offset)).is_err());
+        assert!(crate::runtime::save::write_sue(&path, &file, Some(offset), None).is_err());
         assert!(
             std::fs::read(&path).unwrap() == old,
             "a write that failed at byte {offset} changed the old file"
@@ -286,6 +286,58 @@ fn shoot(name: &str, bytes: &[u8]) {
     if let Ok(png) = sue_io::encode_png_rgba(thumb.size[0], thumb.size[1], &thumb.pixels) {
         let _ = std::fs::write(dir.join(name), png);
     }
+}
+
+#[test]
+fn suspension_keeps_the_latest_edit_without_waiting_for_a_save() {
+    let (mut runtime, root) = with_picture("suspend-saving", true);
+    paint(&mut runtime, 10, 50);
+    let saving = runtime.engine.world.arena.revision();
+    let (finish, gate) = std::sync::mpsc::channel();
+    runtime.save_gate = Some(gate);
+    runtime.start_save(&root.join("earlier.sue"));
+    paint(&mut runtime, 20, 100);
+    let latest = runtime.engine.world.arena.revision();
+    runtime.suspend();
+    assert!(runtime.keeping.is_some());
+    assert!(runtime.is_saving());
+    assert_eq!(runtime.saved_at, None);
+    finish.send(()).unwrap();
+    runtime.wait_jobs();
+    assert_eq!(runtime.saved_at, Some(saving));
+    assert_eq!(runtime.kept_at, Some(latest));
+    let id = runtime.work.own_id(0);
+    assert!(runtime.work.autosave(&id).unwrap().load().is_ok());
+    runtime.suspend();
+    assert!(runtime.keeping.is_none(), "same revision was already kept");
+    runtime.save_project_to(&root.join("current.sue")).unwrap();
+    assert!(runtime.work.autosave(&id).is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn suspension_retries_a_busy_keep_and_respects_disabled_recovery() {
+    let (mut runtime, root) = with_picture("suspend-keep", true);
+    paint(&mut runtime, 10, 50);
+    let (finish, gate) = std::sync::mpsc::channel();
+    runtime.keep_gate = Some(gate);
+    runtime.autosave();
+    paint(&mut runtime, 20, 100);
+    let latest = runtime.engine.world.arena.revision();
+    runtime.suspend();
+    assert!(runtime.keep_pending);
+    finish.send(()).unwrap();
+    runtime.wait_jobs();
+    assert!(!runtime.keep_pending);
+    assert_eq!(runtime.kept_at, Some(latest));
+    assert_eq!(runtime.saved_at, None);
+    drop(runtime);
+    let _ = std::fs::remove_dir_all(root);
+    let (mut private, root) = with_picture("suspend-private", false);
+    paint(&mut private, 10, 50);
+    private.suspend();
+    assert!(private.keeping.is_none());
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -488,5 +540,203 @@ fn a_save_that_fails_in_place_is_listed_as_failed() {
         transfer.state
     );
     assert_eq!(runtime.project(), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recovery_points_in_the_menu_keep_dirty_paint_and_restore_a_separate_copy() {
+    let (runtime, root) = runtime("recovery-points-dialog");
+    last_canvas(&root, 144, 144);
+    let mut driver = PaintDriver::with(runtime.remembering(true), root);
+    let center = paint_middle(&driver.runtime);
+    driver.drag(
+        center,
+        center + vec2(42.0, 18.0),
+        egui::PointerButton::Primary,
+    );
+    driver.settle(10);
+    let paint = AppletId::new(sue_paint::ID).unwrap();
+    let dirty = |runtime: &Runtime| {
+        runtime
+            .applets
+            .get(&paint)
+            .unwrap()
+            .unsaved(&runtime.engine.world.arena)
+    };
+    let unsaved = dirty(&driver.runtime);
+    assert_eq!(unsaved.len(), 1, "the stroke needs saving");
+    let cursor = driver.runtime.engine.history.cursor();
+    driver
+        .runtime
+        .request(ShellRequest::SueMenu, &mut NoTextures, driver.now);
+    assert!(
+        driver
+            .runtime
+            .with_shell(&mut NoTextures, driver.now, |shell, io, now| {
+                shell.sue_menu_pick(&["Recovery Points"], io, now)
+            })
+    );
+    driver.settle(5);
+    assert!(driver.rect_of("Create Recovery Point").is_some());
+    let create = driver.rect_of("Create Recovery Point");
+    driver.step(vec![egui::Event::Text("Pencil sketch".to_owned())]);
+    driver.settle(2);
+    assert!(
+        driver.rect_of("Pencil sketch").is_some(),
+        "the name receives focus"
+    );
+    assert_eq!(
+        driver.rect_of("Create Recovery Point"),
+        create,
+        "the dialog stays put when the button becomes enabled"
+    );
+    driver.click_text("Create Recovery Point");
+    assert!(
+        driver.rect_of("Create Recovery Point").is_none(),
+        "create closes the dialog"
+    );
+    driver.runtime.wait_jobs();
+    assert_eq!(dirty(&driver.runtime), unsaved);
+    assert_eq!(driver.runtime.engine.history.cursor(), cursor);
+    assert_eq!(driver.runtime.project(), None);
+    assert_eq!(driver.runtime.saved_at, None);
+    let points = driver
+        .runtime
+        .work
+        .recovery_points()
+        .unwrap()
+        .list()
+        .unwrap()
+        .0;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points[0].name(), "Pencil sketch");
+    // The same list is available after leaving Paint.
+    driver
+        .runtime
+        .request(ShellRequest::Hub, &mut NoTextures, driver.now);
+    driver
+        .runtime
+        .request(ShellRequest::RecoveryPoints, &mut NoTextures, driver.now);
+    driver.settle(6);
+    driver.click_text("Pencil sketch");
+    driver.click_text("Save a Copy...");
+    let copy = driver.root.join("Separate.sue");
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&copy, &mut NoTextures, driver.now)
+    );
+    driver.runtime.wait_jobs();
+    assert!(copy.exists());
+    assert_eq!(driver.runtime.project(), None);
+    assert_eq!(dirty(&driver.runtime), unsaved);
+    assert_eq!(driver.runtime.work.recent().next().unwrap().path, copy);
+}
+
+#[test]
+fn recovery_points_keep_the_requested_revision_unknown_chunks_and_journal() {
+    let (mut runtime, root) = with_picture("recovery-points-copy", true);
+    let original = root.join("canvas.sue");
+    let chunk = sue_core::file::Chunk {
+        tag: *b"FUTR",
+        version: 5,
+        payload: vec![1, 2, 3],
+    };
+    std::sync::Arc::make_mut(&mut runtime.project_file).set(chunk.clone());
+    runtime.save_project_to(&original).unwrap();
+    let bytes = std::fs::read(&original).unwrap();
+    let saved = runtime.saved_at;
+    paint(&mut runtime, 8, 104);
+    runtime.autosave();
+    runtime.wait_jobs();
+    let own = runtime.work.own_id(0);
+    let kept = runtime.kept_at;
+    let snapshot = runtime.engine.world.arena.clone();
+    let timestamp = Instant::now();
+    runtime.request(
+        ShellRequest::CreateRecoveryPoint("Ink".into()),
+        &mut NoTextures,
+        timestamp,
+    );
+    paint(&mut runtime, 24, 200);
+    runtime.wait_jobs();
+    assert_eq!(runtime.saved_at, saved);
+    assert_eq!(runtime.kept_at, kept);
+    assert!(runtime.work.autosave(&own).unwrap().file.exists());
+    assert_eq!(runtime.work.own_id(0), own);
+    let store = runtime.work.recovery_points().unwrap();
+    let id = store.list().unwrap().0[0].id;
+    for destination in [&original, &root.join("recovered.sue")] {
+        runtime.request(
+            ShellRequest::CopyRecoveryPoint(id),
+            &mut NoTextures,
+            timestamp,
+        );
+        assert!(runtime.answer_pick(destination, &mut NoTextures, timestamp));
+        runtime.wait_jobs();
+    }
+    assert_eq!(runtime.project(), Some(original.as_path()));
+    assert_eq!(std::fs::read(&original).unwrap(), bytes);
+    let file = SueFile::from_bytes(&std::fs::read(root.join("recovered.sue")).unwrap()).unwrap();
+    assert_eq!(file.chunk(chunk.tag), Some(&chunk));
+    assert!(file.chunk(THUMBNAIL).is_some());
+    let restored = file.arena(&sue_model::registry()).unwrap();
+    let layer = |arena: &sue_core::Arena| {
+        arena
+            .get(first_raster_in(arena))
+            .unwrap()
+            .component(ComponentKind::RasterTile2D)
+            .and_then(ComponentData::as_raster)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(layer(&restored), layer(&snapshot));
+    assert_ne!(layer(&restored), layer(&runtime.engine.world.arena));
+    // A normal save arriving while a point runs still follows it.
+    runtime.create_point("Color");
+    runtime.start_save(&original);
+    assert_eq!(
+        runtime.save_next.as_ref().map(|(path, _)| path),
+        Some(&original)
+    );
+    runtime.wait_jobs();
+    assert_eq!(
+        runtime.saved_at,
+        Some(runtime.engine.world.arena.revision())
+    );
+    assert_eq!(
+        store.list().unwrap().0[1].id,
+        id,
+        "a normal save retains both points"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn recovery_points_refuse_running_saves_and_do_not_consume_work_on_io_failure() {
+    let (mut runtime, root) = with_picture("recovery-points-busy", true);
+    let original = root.join("original.sue");
+    let (go, gate) = std::sync::mpsc::channel();
+    runtime.save_gate = Some(gate);
+    runtime.start_save(&original);
+    runtime.create_point("During save");
+    assert!(runtime.recovery_job.is_none());
+    assert!(runtime.shell.message().unwrap().1);
+    go.send(()).unwrap();
+    runtime.wait_jobs();
+    let saved = runtime.saved_at;
+    paint(&mut runtime, 8, 80);
+    let folder = runtime.work.dir().unwrap().join("points");
+    std::fs::write(&folder, b"unrelated file").unwrap();
+    runtime.create_point("Fail here");
+    runtime.wait_jobs();
+    assert_eq!(std::fs::read(&folder).unwrap(), b"unrelated file");
+    assert!(runtime.shell.message().unwrap().1);
+    assert_eq!(runtime.saved_at, saved);
+    assert_ne!(
+        runtime.saved_at,
+        Some(runtime.engine.world.arena.revision())
+    );
+    assert_eq!(runtime.project(), Some(original.as_path()));
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -44,6 +44,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
+/// In physical screen pixels for a per-monitor DPI aware window. An OLE
+/// file drop does not always come with a mouse-move event.
+#[allow(
+    unsafe_code,
+    reason = "Windows file drop events omit the pointer location in winit (standing approval, rule 13)"
+)]
+#[must_use]
+pub fn file_drop_point() -> Option<[i32; 2]> {
+    let mut point = POINT::default();
+    // SAFETY: GetCursorPos writes one POINT into a valid, exclusively
+    // borrowed local. It returns before the local goes out of scope.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.ok()?;
+    Some([point.x, point.y])
+}
+
 /// Why a screen colour could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScreenError {

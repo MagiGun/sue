@@ -347,34 +347,30 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
-        let (mut pixels, display_size, mut version) = doc.compositor.display();
+        let (mut pixels, display_size, version) = doc.compositor.display();
         let mut salt = 0;
+        let changed = |since: u64| doc.compositor.changed_since(since);
         if self.proof_on && display_size == size {
-            // View, Color Profile, Preview: the picture as printed.
-            let profile = self.proof_profile;
-            if self
-                .proof_cache
-                .as_ref()
-                .is_none_or(|(seen, kind, _)| *seen != version || *kind != profile)
-            {
-                self.proof_cache = Some((version, profile, crate::proof::proof(pixels, profile)));
-            }
-            if let Some((_, _, proofed)) = &self.proof_cache {
-                pixels = proofed;
-                salt = 0x5052_4F4F;
-                version = version.wrapping_mul(8).wrapping_add(profile as u64);
+            match self.proof_cache.display(
+                doc.picture,
+                display_size,
+                version,
+                pixels,
+                &self.proof_settings,
+                changed,
+            ) {
+                Ok((proofed, key)) => {
+                    pixels = proofed;
+                    salt = key;
+                }
+                Err(_) => {
+                    self.proof_on = false;
+                    cx.fail(tr!("press-profile-display"));
+                }
             }
         }
-        // While painting only what the stroke changed goes to the GPU; a
-        // proofed picture changes everywhere, so it goes whole.
-        let compositor = &doc.compositor;
-        let changed = |since: u64| {
-            if salt == 0 {
-                compositor.changed_since(since)
-            } else {
-                None
-            }
-        };
+        // Both the ordinary canvas and its proof change at the same
+        // pixels. Upload just those rectangles while drawing.
         let texture = (display_size == size)
             .then(|| {
                 cx.textures.texture_changed(

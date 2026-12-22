@@ -1,6 +1,9 @@
 //! The Layer Property palette, its effects and its live properties, and
 //! the Simple Tone Settings dialog of New Layer, Tone.
 
+mod linked;
+mod swatches;
+
 use egui::{RichText, Ui};
 use sue_core::{EntityId, Value};
 use sue_model::picture::{self, LayerKind};
@@ -136,10 +139,29 @@ impl SuePaint {
             .arena
             .get_by_id(info.id)
             .is_ok_and(|entity| entity.class() == doc::GRADIENT_LAYER);
+        let material = cx
+            .world
+            .arena
+            .get_by_id(info.id)
+            .is_ok_and(|entity| entity.class() == doc::MATERIAL_LAYER);
+        let pattern = material
+            && cx
+                .world
+                .arena
+                .get_by_id(info.id)
+                .is_ok_and(doc::pattern::is_pattern);
         let three = crate::three::is_3d(&cx.world.arena, info.id);
+        let fill = cx
+            .world
+            .arena
+            .get_by_id(info.id)
+            .is_ok_and(|layer| layer.class() == doc::FILL_LAYER);
         // Rows that do not fit scroll, and the bar stays in sight so a
         // row cut at the bottom reads as more below, never as the end.
-        let scroll = sue_wm::ui::ScrollView::vertical("sue-paint-layer-property").always_bars(true);
+        let scroll = sue_wm::ui::ScrollView::vertical("sue-paint-layer-property")
+            .min_scrolled_height(0.0)
+            .fades(false)
+            .always_bars(true);
         scroll.show(ui, theme, |ui| {
             Density::Compact.scope(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = Density::of(ui).gap();
@@ -156,17 +178,38 @@ impl SuePaint {
                     &match info.kind {
                         _ if folder => tr!("layer-folder"),
                         _ if gradient => tr!("gradient-layer-kind"),
+                        _ if pattern => tr!("pattern-layer"),
+                        _ if fill => tr!("project-fill-kind"),
+                        _ if material
+                            && doc::linked::source(&cx.world.arena, info.id).is_some() =>
+                        {
+                            tr!("linked-artwork")
+                        }
+                        _ if material => tr!("linked-embedded"),
                         _ if three => tr!("search-kind-3d"),
+                        _ if cx
+                            .world
+                            .arena
+                            .get_by_id(info.id)
+                            .is_ok_and(|e| e.class() == doc::TEXT) =>
+                        {
+                            tr!("editable-text-layer")
+                        }
+                        _ if crate::vector::is_vector(&cx.world.arena, info.id) => {
+                            tr!("vector-layer")
+                        }
                         LayerKind::Raster => tr!("raster-layer"),
                         LayerKind::Paper => tr!("paper-2"),
                         LayerKind::Other => tr!("layer-kind-sue-cannot-edit-yet"),
                     },
                     theme,
                 );
-                ui.add_space(theme.space(Space::P8));
+                ui.add_space(theme.space(Space::P4));
                 match info.kind {
                     LayerKind::Paper => self.paper_color(ui, info, cx, theme),
                     LayerKind::Raster => self.raster_settings(ui, info, cx, theme),
+                    LayerKind::Other if material => self.artwork_settings(ui, info, cx, theme),
+                    LayerKind::Other if fill => self.fill_settings(ui, info, cx, theme),
                     LayerKind::Other => {}
                 }
                 if info.kind == LayerKind::Raster || folder {

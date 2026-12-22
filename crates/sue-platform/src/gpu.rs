@@ -95,6 +95,22 @@ impl std::fmt::Debug for GpuContext {
     }
 }
 
+// On 32-bit Windows the Vulkan debug callback can abort before we have
+// an adapter, and DX12 can fail while creating the first egui pipeline.
+// Apply this before instance creation, including for offscreen rendering.
+// Keep an explicit WGPU_BACKEND selection for diagnostics.
+pub(crate) fn configure_backends(descriptor: &mut wgpu::InstanceDescriptor) {
+    if cfg!(all(windows, target_arch = "x86")) && std::env::var_os("WGPU_BACKEND").is_none() {
+        descriptor.backends = wgpu::Backends::GL;
+    }
+}
+
+pub(crate) fn headless_descriptor() -> wgpu::InstanceDescriptor {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    configure_backends(&mut descriptor);
+    descriptor
+}
+
 impl GpuContext {
     /// A device for offscreen rendering (snapshots, tests). Tries a hardware
     /// adapter first, then the software fallback adapter.
@@ -102,8 +118,7 @@ impl GpuContext {
     /// # Errors
     /// [`PlatformError::Gpu`] if no adapter or device is available.
     pub fn headless() -> Result<Self, PlatformError> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = wgpu::Instance::new(headless_descriptor());
         // Offscreen frames are never shown, so the power-saving GPU is enough.
         pollster::block_on(Self::with_instance(
             instance,
@@ -118,8 +133,7 @@ impl GpuContext {
     /// # Errors
     /// [`PlatformError::Gpu`] if no adapter or device is available.
     pub fn headless_on(preference: GpuPreference) -> Result<Self, PlatformError> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = wgpu::Instance::new(headless_descriptor());
         pollster::block_on(Self::with_instance(instance, None, preference))
     }
 
@@ -136,8 +150,7 @@ impl GpuContext {
             Ok(value) if !value.is_empty() => GpuPreference::from_setting(value),
             _ => preference,
         };
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = wgpu::Instance::new(headless_descriptor());
         pollster::block_on(Self::with_instance(instance, None, preference))
     }
 
@@ -429,6 +442,17 @@ mod tests {
     }
 
     #[test]
+    fn rendering_backend_respects_the_host_and_explicit_overrides() {
+        let configured = headless_descriptor();
+        let initial = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        if cfg!(all(windows, target_arch = "x86")) && std::env::var_os("WGPU_BACKEND").is_none() {
+            assert_eq!(configured.backends, wgpu::Backends::GL);
+        } else {
+            assert_eq!(configured.backends, initial.backends);
+        }
+    }
+
+    #[test]
     fn gpu_preference_reads_its_setting() {
         assert_eq!(
             GpuPreference::from_setting("integrated"),
@@ -452,9 +476,7 @@ mod tests {
     #[ignore = "needs a real GPU; run with --ignored --nocapture"]
     fn each_preference_draws_on_that_kind_of_gpu() {
         for preference in [GpuPreference::Integrated, GpuPreference::Discrete] {
-            let instance = wgpu::Instance::new(
-                wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
-            );
+            let instance = wgpu::Instance::new(headless_descriptor());
             let gpu =
                 pollster::block_on(GpuContext::with_instance(instance, None, preference)).unwrap();
             println!("{preference:?} draws on {}", gpu.adapter_label());
@@ -472,8 +494,7 @@ mod tests {
     #[test]
     #[ignore = "needs a real GPU; run with --ignored --nocapture"]
     fn auto_draws_on_the_display_gpu() {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = wgpu::Instance::new(headless_descriptor());
         let gpu = pollster::block_on(GpuContext::with_instance(
             instance,
             None,
@@ -481,7 +502,11 @@ mod tests {
         ))
         .unwrap();
         println!("auto draws on {}", gpu.adapter_label());
-        if cfg!(windows) {
+        if cfg!(windows)
+            && headless_descriptor()
+                .backends
+                .contains(wgpu::Backends::DX12)
+        {
             let display = pollster::block_on(gpu.instance.enumerate_adapters(wgpu::Backends::DX12))
                 .into_iter()
                 .next()

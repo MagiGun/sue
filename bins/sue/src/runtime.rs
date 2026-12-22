@@ -37,6 +37,7 @@ use crate::engine::Engine;
 use crate::update::{self, Updater};
 use save::{Running, SaveInput};
 
+mod recovery;
 mod save;
 use crate::util::{file_name, human_bytes};
 
@@ -155,6 +156,8 @@ pub struct Runtime {
     autosave_seen: u64,
     /// When to keep the work next, while a change waits for it.
     next_autosave: Option<Instant>,
+    /// A suspension or failed provider write arrived during another keep.
+    keep_pending: bool,
     /// The arena's revision when the project was last saved or opened
     /// (`None`: unknown, as after a recovery), so unchanged work is not
     /// kept.
@@ -167,9 +170,11 @@ pub struct Runtime {
     /// The project save running on a job: its result, where it goes.
     saving: Option<(Running<SavedFile>, PathBuf)>,
     /// Where to save once the running save is done, asked for meanwhile.
-    save_next: Option<PathBuf>,
+    save_next: Option<(PathBuf, Option<sue_core::EntityId>)>,
     /// The unsaved work being kept on a job, and where.
     keeping: Option<(Running<KeptWork>, Autosave)>,
+    /// Named recovery points have no part in saved_at or the journal.
+    recovery_job: Option<Running<Result<recovery::Finished, String>>>,
     /// Holds a project save's job until it is let go (tests).
     #[cfg(test)]
     pub(crate) save_gate: Option<std::sync::mpsc::Receiver<()>>,
@@ -243,12 +248,14 @@ impl Runtime {
             next_transfer_poll: None,
             autosave_seen: 0,
             next_autosave: None,
+            keep_pending: false,
             saved_at: None,
             kept_at: None,
             kept: None,
             saving: None,
             save_next: None,
             keeping: None,
+            recovery_job: None,
             #[cfg(test)]
             save_gate: None,
             #[cfg(test)]
@@ -356,6 +363,7 @@ impl Runtime {
             let mut io = shell_io!(self, textures);
             self.shell.view_window_ui(key, ui, &mut io, now);
         }
+        self.image_drop(ui.ctx());
         self.serve_requests(textures, now);
         self.refresh_rice();
     }
@@ -437,6 +445,7 @@ impl Runtime {
         }
         self.scale_keys(ui.ctx());
         self.updates(ui.ctx(), now);
+        self.image_drop(ui.ctx());
         // Input or a request may have changed what an applet's tick
         // looks after (Space starts a clock, a click asks a monitor for
         // a frame): the ticks run right after this frame, not only when
@@ -466,6 +475,26 @@ impl Runtime {
         {
             self.shell
                 .notify(tr!("could-not-save-the-rice", error = error), true);
+        }
+    }
+
+    /// Ask once before contacting the site of a dropped image.
+    fn image_drop(&mut self, ctx: &egui::Context) {
+        use sue_platform::fs::image_drop;
+        use sue_wm::ui::{Answer, Dialog, Tone, confirm};
+
+        if image_drop::take_failure(ctx) {
+            self.shell.notify(tr!("image-drop-failed"), true);
+        }
+        if let Some(domain) = image_drop::domain(ctx) {
+            let title = tr!("image-drop-title");
+            let message = tr!("image-drop-question", domain = domain);
+            let dialog = Dialog::new("sue-image-download", &title, self.theme())
+                .accept(tr!("image-drop-download"))
+                .cancel();
+            if let Some(answer) = confirm(ctx, dialog, Tone::Info, &message) {
+                image_drop::answer(ctx, answer == Answer::Accept);
+            }
         }
     }
 
@@ -692,6 +721,27 @@ impl Runtime {
         self.wait_jobs();
     }
 
+    /// A suspended app may get no further frames before its process ends.
+    /// Settle in-place edits and launch local recovery without blocking
+    /// Android's lifecycle on a slow document provider.
+    pub fn suspend(&mut self) {
+        self.settle_applets();
+        self.typing.flush(&mut self.engine.history);
+        self.transfers.poll();
+        self.finish_jobs();
+        self.keep_now();
+    }
+
+    fn keep_now(&mut self) {
+        self.keep_pending = self.keeping.is_some() || self.recovery_job.is_some();
+        if !self.keep_pending && self.autosave_interval().is_some() {
+            // Retry a failed keep even when there has been no further input.
+            self.autosave_seen = self.engine.world.arena.revision().wrapping_add(1);
+            self.next_autosave = None;
+            self.keep_changes(true);
+        }
+    }
+
     /// How often unsaved work is kept, or `None` when it is not (no folder
     /// to keep it in, or `general.autosave_seconds` is 0).
     fn autosave_interval(&self) -> Option<Duration> {
@@ -724,7 +774,15 @@ impl Runtime {
     /// copy go once the work is saved (or empty) again. While a save or a
     /// keep runs it waits for the next turn.
     fn autosave(&mut self) {
-        if self.autosave_interval().is_none() || self.saving.is_some() || self.keeping.is_some() {
+        self.keep_changes(false);
+    }
+
+    fn keep_changes(&mut self, urgent: bool) {
+        if self.autosave_interval().is_none()
+            || (!urgent && self.saving.is_some())
+            || self.keeping.is_some()
+            || self.recovery_job.is_some()
+        {
             return;
         }
         // A preview shown in place (a 3D layer dragged) is never kept:
@@ -806,7 +864,7 @@ impl Runtime {
     /// Takes in the saves and keeps that finished. Returns `true` if one
     /// did.
     fn finish_jobs(&mut self) -> bool {
-        let mut done = false;
+        let mut done = self.finish_recovery();
         if let Some((running, path)) = &self.saving {
             if let Some((file, result)) = running.take() {
                 let (revision, path) = (running.revision, path.clone());
@@ -860,9 +918,13 @@ impl Runtime {
         }
         if done
             && self.saving.is_none()
-            && let Some(path) = self.save_next.take()
+            && self.recovery_job.is_none()
+            && let Some((path, document)) = self.save_next.take()
         {
-            self.start_save(&path);
+            self.start_save_for(&path, document);
+        }
+        if done && self.keep_pending {
+            self.keep_now();
         }
         done
     }
@@ -875,7 +937,11 @@ impl Runtime {
 
     /// Waits for the running save and keep to finish, and takes them in.
     fn wait_jobs(&mut self) {
-        while self.saving.is_some() || self.keeping.is_some() || self.save_next.is_some() {
+        while self.saving.is_some()
+            || self.keeping.is_some()
+            || self.save_next.is_some()
+            || self.recovery_job.is_some()
+        {
             self.transfers.poll();
             if !self.finish_jobs() {
                 std::thread::sleep(Duration::from_millis(1));
@@ -967,7 +1033,12 @@ impl Runtime {
         textures: &mut dyn TextureUpload,
         now: Instant,
     ) -> Option<AppletId> {
-        let (entity, applet) = self.first_page(prefer)?;
+        let paint = AppletId::new(sue_paint::ID).ok()?;
+        let selected = save::canvas(&self.project_file, &self.engine.world.arena)
+            .or_else(|| save::legacy_canvas(&self.engine.world.arena, self.project.as_deref()))
+            .filter(|_| prefer.is_none_or(|p| p == &paint) && self.applets.get(&paint).is_some())
+            .map(|id| (id, paint));
+        let (entity, applet) = selected.or_else(|| self.first_page(prefer))?;
         self.request(
             ShellRequest::OpenIn {
                 entity,
@@ -1009,7 +1080,16 @@ impl Runtime {
         }
         self.engine.forget_histories();
         self.typing = Typing::default();
-        self.project.clone_from(&kept.project);
+        // Keep provider recovery separate from a document someone may
+        // have changed elsewhere. Save asks for a fresh destination.
+        self.project = kept
+            .project
+            .as_ref()
+            .filter(|path| !sue_platform::fs::provider_project(path))
+            .cloned();
+        for (_, applet) in self.applets.iter_mut() {
+            applet.project_replaced(&self.engine.world.arena, None);
+        }
         self.project_file = Arc::new(file);
         // This run keeps it from now on, until it is saved; its next keep
         // writes it whole.
@@ -1050,6 +1130,9 @@ impl Runtime {
 
     /// Puts `path` first in the files of late.
     fn remember(&mut self, path: &Path, saved: bool, page: Option<AppletId>) {
+        if sue_platform::fs::image_drop::bytes(path).is_some() {
+            return;
+        }
         if !saved {
             self.transfers.done(
                 TransferKind::Import,
@@ -1112,6 +1195,8 @@ impl Runtime {
                         }
                     }
                     Some(ShellRequest::Recover(id)) => self.recover(&id, textures, now),
+                    Some(ShellRequest::CreateRecoveryPoint(name)) => self.create_point(&name),
+                    Some(ShellRequest::CopyRecoveryPoint(id)) => self.pick_point_copy(id),
                     Some(ShellRequest::Discard(id)) => self.discard(&id),
                     Some(ShellRequest::Restore(id)) => {
                         if let Err(error) = self.work.restore(&id) {
@@ -1137,7 +1222,11 @@ impl Runtime {
         // Files just written to paths a dialog chose go on to the place
         // the person chose, where the system keeps it apart (phones and
         // tablets).
-        sue_platform::deliver_picked_files();
+        if self.recovery_job.is_none() {
+            // A picked path can be phone staging. Never deliver a
+            // recovery copy while it is still being written.
+            sue_platform::deliver_picked_files();
+        }
         if sue_platform::picks_busy() {
             self.next_pick_poll.get_or_insert(now + PICK_POLL);
         } else {
@@ -1254,7 +1343,10 @@ impl Runtime {
     ) {
         match pick.purpose.as_str() {
             "open" => self.open_path(path, textures, now),
-            "save-project" => self.save_to(path),
+            "save-project" => self.save_to(path, pick.project_document),
+            value if value.starts_with(recovery::PICK) => {
+                self.copy_point(&value[recovery::PICK.len()..], path);
+            }
             "export-rice" => {
                 let text = self.engine.world.rice.to_suerice();
                 match write_atomic(path, text.as_bytes()) {
@@ -1392,31 +1484,42 @@ impl Runtime {
                     .as_ref()
                     .and_then(|path| path.parent().map(Path::to_path_buf))
                     .unwrap_or_else(|| self.engine.paths.home_dir.clone());
-                self.engine.requests.push(ShellRequest::PickFile(
-                    FilePick::save(
-                        None,
-                        "save-project",
-                        &tr!("save-project"),
-                        &tr!("untitled-sue"),
-                    )
-                    .types(vec![sue_wm::FileType::new(&tr!("sue-project"), &["sue"])])
-                    .starting_in(Some(start)),
-                ));
+                let mut pick = FilePick::save(
+                    None,
+                    "save-project",
+                    &tr!("save-project"),
+                    &tr!("untitled-sue"),
+                )
+                .types(vec![sue_wm::FileType::new(&tr!("sue-project"), &["sue"])])
+                .starting_in(Some(start));
+                if choose {
+                    pick.project_document = self
+                        .shell
+                        .page()
+                        .and_then(|page| self.applets.get(page))
+                        .and_then(|applet| applet.focus());
+                }
+                self.engine.requests.push(ShellRequest::PickFile(pick));
                 return;
             }
         };
-        self.save_to(&path);
+        self.save_to(&path, None);
     }
 
     /// Saves the project to `path`: on a job when people work in Sue's
     /// window ([`Self::start_save`]), before it returns in a scripted run
     /// (tests, the self-check, snapshots), whose next step reads the file.
-    fn save_to(&mut self, path: &Path) {
+    fn save_to(&mut self, path: &Path, document: Option<sue_core::EntityId>) {
+        if document.is_some_and(|id| self.engine.world.arena.get_by_id(id).is_err()) {
+            self.shell
+                .notify(sue_lang::text("wm", "that-is-gone"), true);
+            return;
+        }
         if self.interactive {
-            self.start_save(path);
+            self.start_save_for(path, document);
         } else {
             // A failure is said by `saved`.
-            let _ = self.save_project_to(path);
+            let _ = self.save_project_for(path, document);
         }
     }
 
@@ -1425,12 +1528,15 @@ impl Runtime {
     /// list shows how far it got. A save asked for while one runs follows
     /// it.
     pub fn start_save(&mut self, path: &Path) {
-        if self.saving.is_some() {
-            self.save_next = Some(path.to_path_buf());
+        self.start_save_for(path, None);
+    }
+
+    fn start_save_for(&mut self, path: &Path, document: Option<sue_core::EntityId>) {
+        if self.saving.is_some() || self.recovery_job.is_some() {
+            self.save_next = Some((path.to_path_buf(), document));
             return;
         }
-        self.typing.flush(&mut self.engine.history);
-        let input = self.save_input(path);
+        let input = self.save_input(path, document);
         #[cfg(test)]
         let gate = self.save_gate.take();
         let running = Running::spawn(
@@ -1463,9 +1569,43 @@ impl Runtime {
     /// What a save of the document now to `path` takes to its job: the
     /// project's file (lent, it comes back) and a snapshot of the arena,
     /// which shares every raster's pixels.
-    fn save_input(&mut self, path: &Path) -> SaveInput {
+    fn save_input(&mut self, path: &Path, document: Option<sue_core::EntityId>) -> SaveInput {
+        use sue_core::file::{ARENA, PIXELS, THUMBNAIL};
+
+        self.typing.flush(&mut self.engine.history);
+        self.follow_history();
+        self.project_save_event(save::Event::Starting(document));
+        // Suspension may need a separate keep while the provider owns the
+        // save. Ordinary picture files can be rebuilt from the arena. Keep
+        // a shared base for files carrying other chunks or header data.
+        let preserve = sue_platform::fs::provider_project(path)
+            && (!self.project_file.header_extension().is_empty()
+                || self
+                    .project_file
+                    .chunks()
+                    .iter()
+                    .any(|chunk| !matches!(chunk.tag, ARENA | PIXELS | THUMBNAIL)));
+        let active = document
+            .or_else(|| {
+                self.shell
+                    .page()
+                    .and_then(|page| self.applets.get(page))
+                    .and_then(|applet| applet.focus())
+            })
+            .filter(|&id| {
+                self.engine
+                    .world
+                    .arena
+                    .get_by_id(id)
+                    .is_ok_and(sue_model::picture::is_picture)
+            });
         SaveInput {
-            file: std::mem::take(&mut self.project_file),
+            active,
+            file: if preserve {
+                Arc::clone(&self.project_file)
+            } else {
+                std::mem::take(&mut self.project_file)
+            },
             arena: self.engine.world.arena.clone(),
             path: path.to_path_buf(),
             #[cfg(test)]
@@ -1481,10 +1621,18 @@ impl Runtime {
     /// # Errors
     /// The file system's message.
     pub fn save_project_to(&mut self, path: &Path) -> Result<(), String> {
+        self.save_project_for(path, None)
+    }
+
+    fn save_project_for(
+        &mut self,
+        path: &Path,
+        document: Option<sue_core::EntityId>,
+    ) -> Result<(), String> {
         self.wait_jobs();
-        self.typing.flush(&mut self.engine.history);
-        let revision = self.engine.world.arena.revision();
-        let (file, result) = save::save(self.save_input(path), None);
+        let input = self.save_input(path, document);
+        let revision = input.arena.revision();
+        let (file, result) = save::save(input, None);
         self.project_file = Arc::new(file);
         match &result {
             Ok(()) => self.transfers.done(
@@ -1506,6 +1654,10 @@ impl Runtime {
     /// Says a save to `path` failed with `error`, in plain words, that the
     /// work is still open, and offers Save As... to keep it elsewhere.
     fn save_failed(&mut self, path: &Path, error: &str) {
+        self.project_save_event(save::Event::Finished(None));
+        if sue_platform::fs::provider_project(path) {
+            self.keep_now();
+        }
         let text = format!(
             "{} {}",
             tr!(
@@ -1530,6 +1682,7 @@ impl Runtime {
         }
         self.project = Some(path.to_path_buf());
         self.saved_at = Some(revision);
+        self.project_save_event(save::Event::Finished(Some(path)));
         // Saved: nothing is kept for it any more, unless it changed while
         // the save ran.
         if self.engine.world.arena.revision() == revision {
@@ -1560,6 +1713,9 @@ impl Runtime {
         self.engine.forget_histories();
         self.typing = Typing::default();
         self.project = Some(path.to_path_buf());
+        for (_, applet) in self.applets.iter_mut() {
+            applet.project_replaced(&self.engine.world.arena, Some(path));
+        }
         self.project_file = Arc::new(file);
         self.saved_at = Some(self.engine.world.arena.revision());
         self.kept_at = None;
@@ -1581,6 +1737,13 @@ impl Runtime {
     /// applet takes itself (a Word document or a text file, for Sue Writer)
     /// goes to that applet instead.
     pub fn open_path(&mut self, path: &Path, textures: &mut dyn TextureUpload, now: Instant) {
+        if self.interactive
+            && let Some(answer) = sue_platform::fs::refresh_project(path)
+        {
+            self.answered(FilePick::open(None, "open", &tr!("open-file")), answer);
+            self.next_pick_poll = Some(now + PICK_POLL);
+            return;
+        }
         let taker = self
             .applets
             .iter()
@@ -1638,6 +1801,20 @@ impl Runtime {
                     .notify(tr!("cannot-open", name = name, reason = reason), true),
             }
             self.serve_requests(textures, now);
+            return;
+        }
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("sue"))
+        {
+            self.shell.notify(
+                tr!(
+                    "cannot-open",
+                    name = name,
+                    reason = tr!("invalid-native-project")
+                ),
+                true,
+            );
             return;
         }
         let ingested = match ingest_bytes(

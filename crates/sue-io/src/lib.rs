@@ -21,6 +21,7 @@ mod audio;
 pub mod brushes;
 mod bytemap;
 pub mod clip;
+pub mod cmc;
 mod formats;
 mod ingest;
 mod jxl;
@@ -28,6 +29,7 @@ mod layered;
 pub mod pdf;
 pub mod picture_ops;
 mod pictures;
+pub mod press;
 pub mod psd;
 pub mod publish;
 mod raster;
@@ -58,12 +60,13 @@ pub use jxl::{
 };
 pub use layered::{IMPORT_FINGERPRINT, LayeredFormat};
 pub use pictures::{
-    PICTURE_SAVE_TYPES, PictureFormat, decode_picture, encode_apng, encode_as,
+    AnimationFormat, PICTURE_SAVE_TYPES, PictureFormat, decode_picture, encode_apng, encode_as,
     encode_gif_animation, encode_gif_animation_looping, encode_gif_animation_with, encode_picture,
-    encode_webp_animation,
+    encode_webp_animation, write_animation,
 };
 pub use raster::{
-    DecodedRaster, RasterInfo, decode_jpeg, decode_png, encode_jpeg, encode_png, encode_png_rgba,
+    DecodedRaster, PhotoInfo, RasterInfo, decode_jpeg, decode_png, encode_jpeg, encode_png,
+    encode_png_rgba,
 };
 pub use sniff::{
     BinarySignature, ByteMapHint, IngestRoute, IngestTier, NativeFormat, StructuredFormat,

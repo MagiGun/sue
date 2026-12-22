@@ -71,6 +71,7 @@ mod phone;
 mod prefs;
 mod scan;
 pub mod simple;
+mod starter;
 mod studio;
 pub mod studio_mode;
 mod subview;

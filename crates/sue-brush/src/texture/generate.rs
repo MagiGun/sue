@@ -8,6 +8,8 @@
 //! paper must read as natural grain at 100 % and 200 %, never as a
 //! grid.
 
+use std::sync::OnceLock;
+
 use super::Paper;
 
 /// The names of the papers Sue makes by rule, as a brush stores them.
@@ -19,6 +21,16 @@ impl Paper {
     /// for a name this build does not make.
     #[must_use]
     pub fn builtin(name: &str) -> Option<Self> {
+        // One slot per shipped paper, about 341 KiB each with mips.
+        // User pictures and unknown names never enter this cache.
+        static PAPERS: [OnceLock<Option<Paper>>; BUILTIN.len()] =
+            [const { OnceLock::new() }; BUILTIN.len()];
+        let slot = BUILTIN.iter().position(|&key| key == name)?;
+        PAPERS[slot].get_or_init(|| Self::generate(name)).clone()
+    }
+
+    /// The same generator supplies a fresh reference for replay tests.
+    fn generate(name: &str) -> Option<Self> {
         let (side, texels) = match name {
             "grain" => (256, grain(256)),
             "canvas" => (256, canvas(256)),
@@ -210,10 +222,13 @@ mod tests {
 
     #[test]
     fn every_builtin_paper_is_made_the_same_each_time() {
-        for name in BUILTIN {
+        for name in BUILTIN.iter().rev() {
             let a = Paper::builtin(name).expect("a paper");
-            let b = Paper::builtin(name).expect("a paper");
-            assert_eq!(a, b, "{name}");
+            let b = Paper::generate(name).expect("a fresh paper");
+            assert!(
+                a == b,
+                "{name}: the cached paper differs from the generator"
+            );
             let mean = a.mean();
             assert!((0.45..0.85).contains(&mean), "{name}: mean {mean}");
             // Not flat.

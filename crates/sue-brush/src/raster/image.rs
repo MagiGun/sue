@@ -1,5 +1,7 @@
 //! A tip picture and its mip pyramid.
 
+use std::sync::Arc;
+
 /// One level of the pyramid: coverage, 0 to 1, row by row.
 #[derive(Clone, Debug, PartialEq)]
 struct Level {
@@ -94,11 +96,12 @@ fn shrink(values: impl Iterator<Item = f32>, from: usize, to: usize) -> Vec<f32>
 /// nearest, so a large picture stamped small is filtered rather than
 /// point-sampled and does not alias or shimmer as the size changes.
 ///
-/// It holds coverage only. The picture's colors (a tip that keeps its
-/// colors) and its file stay with the brush (P3-7).
+/// An explicitly colored tip also holds three premultiplied color
+/// channels. All pyramids are immutable and shared by stroke workers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TipImage {
-    levels: Vec<Level>,
+    levels: Arc<[Level]>,
+    rgb: Option<Arc<[Vec<Level>; 3]>>,
 }
 
 impl TipImage {
@@ -109,6 +112,45 @@ impl TipImage {
     pub fn from_coverage(width: usize, height: usize, coverage: &[u8]) -> Option<Self> {
         let texels: Vec<f32> = coverage.iter().map(|&c| f32::from(c) / 255.0).collect();
         Self::from_texels(width, height, texels)
+    }
+
+    /// A coverage mask and its straight sRGB8 colors, three bytes per
+    /// texel. Filter each channel multiplied by coverage, so a transparent
+    /// neighbor cannot tint a soft edge or a smaller stamp.
+    #[must_use]
+    pub fn from_rgb8(width: usize, height: usize, coverage: &[u8], rgb: &[u8]) -> Option<Self> {
+        if width.checked_mul(height)? != coverage.len()
+            || coverage.len().checked_mul(3)? != rgb.len()
+        {
+            return None;
+        }
+        let mut tip = Self::from_coverage(width, height, coverage)?;
+        let colors = std::array::from_fn(|channel| {
+            let texels = rgb
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(&tip.levels[0].texels)
+                .map(|(pixel, alpha)| (f32::from(pixel[channel]) / 255.0) * alpha)
+                .collect();
+            Self::pyramid(width, height, texels)
+        });
+        tip.rgb = Some(Arc::new(colors));
+        Some(tip)
+    }
+
+    /// Whether this picture has colors of its own.
+    #[must_use]
+    pub fn has_color(&self) -> bool {
+        self.rgb.is_some()
+    }
+
+    /// Use the picture in the current ink, without copying the mask.
+    pub(crate) fn mask(&self) -> Self {
+        Self {
+            levels: Arc::clone(&self.levels),
+            rgb: None,
+        }
     }
 
     /// As [`Self::from_coverage`], from coverage 0 to 1 (held to that
@@ -128,6 +170,13 @@ impl TipImage {
                 }
             })
             .collect();
+        Some(Self {
+            levels: Self::pyramid(width, height, texels).into(),
+            rgb: None,
+        })
+    }
+
+    fn pyramid(width: usize, height: usize, texels: Vec<f32>) -> Vec<Level> {
         let mut levels = vec![Level {
             width,
             height,
@@ -140,7 +189,7 @@ impl TipImage {
             let next = last.halved();
             levels.push(next);
         }
-        Some(Self { levels })
+        levels
     }
 
     /// The picture's width, in texels.
@@ -171,17 +220,41 @@ impl TipImage {
     /// not by a logarithm, so it is the same on every platform.
     #[must_use]
     pub fn sample(&self, x: f32, y: f32, footprint: f32, wrap: bool) -> f32 {
+        Self::sample_channel(&self.levels, x, y, footprint, wrap)
+    }
+
+    /// Coverage and straight sRGB in the same footprint as [`Self::sample`].
+    /// A clear texel has no color, even if it carried RGB bytes on disk.
+    #[must_use]
+    pub fn sample_color(
+        &self,
+        x: f32,
+        y: f32,
+        footprint: f32,
+        wrap: bool,
+    ) -> (f32, Option<[f32; 3]>) {
+        let alpha = self.sample(x, y, footprint, wrap);
+        let color = self.rgb.as_ref().filter(|_| alpha > 0.0).map(|channels| {
+            std::array::from_fn(|index| {
+                (Self::sample_channel(&channels[index], x, y, footprint, wrap) / alpha)
+                    .clamp(0.0, 1.0)
+            })
+        });
+        (alpha, color)
+    }
+
+    fn sample_channel(levels: &[Level], x: f32, y: f32, footprint: f32, wrap: bool) -> f32 {
         if footprint.is_nan() || footprint <= 1.0 {
-            return self.levels[0].sample(x, y, wrap);
+            return levels[0].sample(x, y, wrap);
         }
         let mut level = 0;
         let mut scale = 1.0_f32;
-        while level + 1 < self.levels.len() && scale * 2.0 <= footprint {
+        while level + 1 < levels.len() && scale * 2.0 <= footprint {
             level += 1;
             scale *= 2.0;
         }
-        let here = self.read(level, x, y, wrap);
-        if level + 1 == self.levels.len() {
+        let here = Self::read(levels, level, x, y, wrap);
+        if level + 1 == levels.len() {
             return here;
         }
         // Between this level (texels of about `scale`) and the next
@@ -190,15 +263,15 @@ impl TipImage {
         if blend <= 0.0 {
             return here;
         }
-        let next = self.read(level + 1, x, y, wrap);
+        let next = Self::read(levels, level + 1, x, y, wrap);
         here + (next - here) * blend
     }
 
     /// Level `level` read at `(x, y)` in the picture's own texels: every
     /// level spans the whole picture, so the point is scaled by how many
     /// of the level's texels fit in the picture each way.
-    fn read(&self, level: usize, x: f32, y: f32, wrap: bool) -> f32 {
-        let (base, this) = (&self.levels[0], &self.levels[level]);
+    fn read(levels: &[Level], level: usize, x: f32, y: f32, wrap: bool) -> f32 {
+        let (base, this) = (&levels[0], &levels[level]);
         let sx = this.width as f32 / base.width as f32;
         let sy = this.height as f32 / base.height as f32;
         this.sample(x * sx, y * sy, wrap)
@@ -260,7 +333,7 @@ mod tests {
             .map(|i| if i % 7 < 3 { 255 } else { 0 })
             .collect();
         let image = TipImage::from_coverage(7, 3, &stripes).expect("stripes");
-        for level in &image.levels {
+        for level in image.levels.iter() {
             let mean = level.texels.iter().sum::<f32>() / level.texels.len() as f32;
             assert!((mean - 3.0 / 7.0).abs() < 1.0e-5, "{mean}");
         }

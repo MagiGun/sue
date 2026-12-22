@@ -6,7 +6,11 @@
 //! own sheet (`sue_wm::ui::Sheet`): drag it down, tap beside it or press
 //! Escape to send it away.
 
-use egui::{Ui, UiBuilder, Vec2};
+mod pages;
+mod palettes;
+mod search;
+
+use egui::{Ui, Vec2};
 use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density};
 use sue_wm::{AppletContext, Theme};
@@ -22,6 +26,10 @@ type SheetTile = (Icon, String, bool, bool, Result<usize, Tool>);
 /// What a sheet shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Sheet {
+    /// The complete palette list, including user-closed palettes.
+    Palettes,
+    /// An actual dock palette shown in the compact workspace.
+    Desktop(crate::dock::Palette),
     /// Studio Mode's Menu: home, Simple Mode, Settings, then the menus.
     Menu,
     /// Every tool, as a grid.
@@ -49,9 +57,30 @@ pub(crate) enum Sheet {
 }
 
 impl Sheet {
+    fn adjustable(self) -> bool {
+        matches!(
+            self,
+            Self::Layers
+                | Self::Desktop(_)
+                | Self::Color
+                | Self::ToolSettings
+                | Self::Navigator
+                | Self::Reference
+                | Self::LayerProperty
+        )
+    }
+    fn state(self) -> egui::Id {
+        egui::Id::unique(("paint-touch-panel", self))
+    }
+    fn side(screen: egui::Rect) -> bool {
+        screen.width() >= 550. && screen.width() > screen.height() * 1.12
+    }
+
     /// The sheet's title.
     fn title(self) -> String {
         match self {
+            Self::Palettes => tr!("studio-all-palettes"),
+            Self::Desktop(p) => p.title(),
             Self::Menu => tr!("menus-2"),
             Self::Tools => tr!("keys-group-tools"),
             Self::ToolSettings => tr!("tool-settings"),
@@ -67,23 +96,47 @@ impl Sheet {
         }
     }
 
-    /// How much of `height` (the canvas's) a palette on the sheet takes;
-    /// `None` for the lists and grids, which are as tall as what they
-    /// hold.
+    /// Use the safe screen height. The space still left for the canvas
+    /// between two rows of commands is tiny in phone landscape. The
+    /// sheet caps the request to what actually fits below its own title.
     fn share(self, height: f32) -> Option<f32> {
         match self {
-            Self::Layers | Self::ToolSettings => Some(height * 0.75),
-            Self::Materials => Some(height * 0.7),
-            Self::Reference => Some(height * 0.6),
-            Self::Navigator | Self::LayerProperty | Self::Color | Self::Timeline => {
-                Some((height * 0.55).min(420.0))
-            }
-            Self::Menu | Self::More | Self::Tools | Self::Pens => None,
+            Self::Palettes | Self::Menu | Self::More | Self::Tools | Self::Pens => None,
+            Self::Reference | Self::Navigator => Some((height * 0.64).clamp(240.0, 500.0)),
+            _ => Some((height * 0.76).clamp(270.0, 660.0)),
         }
     }
 }
 
 impl SuePaint {
+    /// Fitted pictures stay visible when a palette opens. Manual zoom
+    /// still applies to the visible region and closing restores the room.
+    pub(crate) fn beside_palette(&self, ui: &Ui, mut canvas: egui::Rect) -> egui::Rect {
+        let Some(sheet) = self.sheet.filter(|s| s.adjustable()) else {
+            return canvas;
+        };
+        let screen = ui.ctx().content_rect();
+        if let Some((was, panel)) =
+            ui.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(sheet.state().with("room")))
+            && was == screen
+        {
+            if Self::palette_beside(screen, panel) {
+                canvas.max.x = (panel.left() - 2.)
+                    .min(canvas.right())
+                    .max(canvas.left() + 1.);
+            } else if panel.top() - canvas.top() >= 92. {
+                canvas.max.y = (panel.top() - 2.).min(canvas.bottom());
+            }
+        }
+        canvas
+    }
+
+    fn palette_beside(screen: egui::Rect, panel: egui::Rect) -> bool {
+        Sheet::side(screen)
+            && panel.left() > screen.left() + 120.
+            && (screen.right() - panel.right()).abs() <= 2.
+    }
+
     pub(crate) fn toggle_sheet(&mut self, sheet: Sheet) {
         self.sheet = if self.sheet == Some(sheet) {
             None
@@ -92,30 +145,86 @@ impl SuePaint {
         };
     }
 
-    /// The sheet `sheet`, sized for a canvas `area` tall. A command one
-    /// of its rows runs goes to `run`.
+    /// The parent dock may be visible under the sheet. Keep its tab
+    /// selection, density and drag handlers independent of the overlay.
+    pub(crate) fn on_touch_sheet(&self, ui: &Ui) -> bool {
+        self.sheet.is_some()
+            && ui.layer_id().order == egui::Order::Foreground
+            && Density::of(ui) == Density::Touch
+    }
+
+    /// The currently open sheet. A command one of its rows runs goes
+    /// to `run` after the modal has closed.
     pub(crate) fn phone_sheet(
         &mut self,
         ui: &mut Ui,
-        area: egui::Rect,
+        _area: egui::Rect,
         sheet: Sheet,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
         run: &mut Option<String>,
     ) {
-        let title = sheet.title();
-        let shown =
-            ui::Sheet::new(("sue-paint-sheet", sheet), &title, theme).show(ui.ctx(), |ui| {
-                match sheet.share(area.height()) {
-                    Some(height) => {
-                        let (_, body) = ui.allocate_space(Vec2::new(ui.available_width(), height));
-                        let mut inner = ui.new_child(UiBuilder::new().max_rect(body));
-                        inner.set_clip_rect(body.intersect(ui.clip_rect()));
-                        self.sheet_palette(&mut inner, body, sheet, cx, theme);
+        let screen = ui.ctx().content_rect();
+        let expanded = ui
+            .data(|d| d.get_temp::<bool>(sheet.state()))
+            .unwrap_or(false);
+        let side = Sheet::side(screen);
+        let compact = sheet.adjustable() && !expanded;
+        let width = if side && compact {
+            (screen.width() * 0.45).clamp(322., 452.)
+        } else {
+            752.
+        };
+        let height = if compact && side {
+            Some(screen.height())
+        } else if compact {
+            let fraction = if sheet == Sheet::Layers { 0.49 } else { 0.59 };
+            Some((screen.height() * fraction - 60.).clamp(225., 520.))
+        } else if sheet.adjustable() {
+            Some(screen.height())
+        } else {
+            sheet.share(screen.height())
+        };
+        let title = self.page_title(ui.ctx(), sheet);
+        let mut host = ui::Sheet::new(("sue-paint-sheet", sheet), &title, theme)
+            .touch_header()
+            .max_width(width);
+        if sheet.adjustable() {
+            host = host.expandable(expanded, side);
+        }
+        if let Some(height) = height {
+            host = host.palette_height(height);
+        }
+        let shown = host.show(ui.ctx(), |ui| {
+            Density::Touch.scope(ui, |ui| {
+                if height.is_some() {
+                    let body = ui.available_rect_before_wrap();
+                    if body.is_positive() {
+                        self.sheet_palette(ui, body, sheet, cx, theme);
                     }
-                    None => self.sheet_list(ui, sheet, cx, theme, run),
+                } else {
+                    self.sheet_list(ui, sheet, cx, theme, run);
                 }
             });
+        });
+        if shown.toggle_expansion {
+            ui.data_mut(|d| d.insert_temp(sheet.state(), !expanded));
+            ui.ctx().request_repaint();
+        }
+        if compact {
+            // Use the actual rendered sheet edge instead of predicting
+            // theme margins. Do not reframe the canvas during a drag.
+            let key = sheet.state().with("room");
+            if !ui.input(|i| i.pointer.any_down())
+                && ui.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(key))
+                    != Some((screen, shown.rect))
+            {
+                ui.data_mut(|d| d.insert_temp(key, (screen, shown.rect)));
+                ui.ctx().request_repaint();
+            }
+        } else {
+            ui.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(sheet.state().with("room")));
+        }
         if shown.dismissed {
             self.sheet = None;
         }
@@ -123,6 +232,17 @@ impl SuePaint {
         // the sheet it was on.
         if run.is_some() && matches!(sheet, Sheet::Menu | Sheet::More) {
             self.sheet = None;
+        }
+        if self.sheet != Some(sheet) {
+            if sheet == Sheet::ToolSettings && self.tool_tab == 3 {
+                self.tool_tab = 1;
+            }
+            ui.data_mut(|d| {
+                d.remove::<bool>(sheet.state());
+                d.remove::<(egui::Rect, egui::Rect)>(sheet.state().with("room"));
+            });
+            search::clear(ui.ctx(), sheet);
+            pages::reset(ui.ctx(), sheet);
         }
     }
 
@@ -136,22 +256,19 @@ impl SuePaint {
         theme: &Theme,
     ) {
         match sheet {
-            Sheet::Layers => self.layer_panel(ui, body, cx, theme),
-            Sheet::Color => self.color_panel(ui, body, theme),
-            Sheet::ToolSettings => self.tool_panel(ui, body, cx, theme),
+            Sheet::Layers | Sheet::Color | Sheet::ToolSettings => {
+                self.touch_pages(ui, body, sheet, cx, theme)
+            }
             Sheet::Timeline => self.timeline_panel(ui, body, cx, theme),
             Sheet::Reference => self.sub_view(ui, body, cx, theme),
             Sheet::Navigator => self.navigator(ui, body, cx, theme),
             Sheet::Materials => self.material_panel(ui, body, cx, theme),
             Sheet::LayerProperty => {
                 let info = self.layer_info(&cx.world.arena);
-                egui::ScrollArea::vertical()
-                    .id_salt("sue-paint-touch-layer-property")
-                    .show(ui, |ui| {
-                        self.layer_property(ui, info.as_ref(), cx, theme);
-                    });
+                self.layer_property(ui, info.as_ref(), cx, theme);
             }
-            Sheet::Menu | Sheet::More | Sheet::Tools | Sheet::Pens => {}
+            Sheet::Desktop(p) => self.mobile_desktop_palette(ui, body, p, cx, theme),
+            Sheet::Palettes | Sheet::Menu | Sheet::More | Sheet::Tools | Sheet::Pens => {}
         }
     }
 
@@ -165,7 +282,15 @@ impl SuePaint {
         run: &mut Option<String>,
     ) {
         match sheet {
-            Sheet::Menu => self.studio_menu(ui, cx, theme, run),
+            Sheet::Palettes => self.palette_browser(ui, theme),
+            Sheet::Menu => {
+                let query = search::query(ui, theme, sheet);
+                if query.is_empty() {
+                    self.studio_menu(ui, cx, theme, run);
+                } else {
+                    self.filtered_menu(ui, cx, theme, &query, run);
+                }
+            }
             Sheet::More => {
                 if let Some(command) = self.simple_more(ui, cx, theme) {
                     *run = Some(command);
@@ -211,22 +336,50 @@ impl SuePaint {
                 })
                 .collect()
         };
-        let size = ui::Tile::default_size(Density::Compact);
+        let query = if sheet == Sheet::Tools {
+            search::query(ui, theme, sheet)
+        } else {
+            String::new()
+        };
+        let tiles: Vec<_> = tiles
+            .into_iter()
+            .filter(|(_, name, ..)| search::matches(&query, name))
+            .collect();
+        if tiles.is_empty() {
+            crate::dialogs::note(ui, &tr!("phone-no-tool"), theme);
+            return;
+        }
+        let gap = theme.space(ui::Space::P8);
+        let (columns, size) = tool_grid(ui.available_width(), gap, tiles.len());
         let mut picked = None;
-        ui.horizontal_wrapped(|ui| {
-            for (index, (icon, name, available, lit, picks)) in tiles.iter().enumerate() {
-                if ui::tile(("sue-paint-sheet-tool", index), name)
-                    .icon(*icon)
-                    .enabled(*available)
-                    .selected(*lit)
-                    .size(size)
-                    .show(ui, theme)
-                    .clicked()
-                {
-                    picked = Some(*picks);
+        for (row, chunk) in tiles.chunks(columns).enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (offset, (icon, name, available, lit, picks)) in chunk.iter().enumerate() {
+                    let index = row * columns + offset;
+                    if ui::tile(("sue-paint-sheet-tool", index), name)
+                        .icon(*icon)
+                        .enabled(*available)
+                        .selected(*lit)
+                        .size(size)
+                        .show(ui, theme)
+                        .clicked()
+                    {
+                        picked = Some(*picks);
+                    }
                 }
-            }
-        });
+            });
+        }
+        if sheet == Sheet::Pens
+            && ui::button("phone-pens-settings", &tr!("tool-settings"))
+                .icon(Icon::PaletteToolProperty)
+                .full_width()
+                .show(ui, theme)
+                .clicked()
+        {
+            self.tool_tab = 1;
+            self.sheet = Some(Sheet::ToolSettings);
+        }
         if let Some(picks) = picked {
             match picks {
                 Ok(slot) => self.toolbox.pick_slot(slot),
@@ -260,6 +413,19 @@ impl SuePaint {
             }
         }
     }
+}
+
+/// Fit three tools even on a 320-point phone while using all the
+/// horizontal space. The last partial row keeps the others' tile size.
+fn tool_grid(width: f32, gap: f32, count: usize) -> (usize, Vec2) {
+    let columns = (((width + gap) / (86.0 + gap)).floor() as usize).clamp(1, count.clamp(1, 8));
+    let width = ((width - gap * (columns - 1) as f32) / columns as f32)
+        .floor()
+        .clamp(1.0, 132.0);
+    (
+        columns,
+        Vec2::new(width, if width < 100.0 { 72.0 } else { 80.0 }),
+    )
 }
 
 /// A row that folds what is under it: `title` at `depth`, open or shut
@@ -315,5 +481,24 @@ fn menu_items(
                 ui::divider(ui, theme);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_sheet_tools_fill_the_row_and_keep_finger_sized_targets() {
+        for width in [286.0, 302.0, 372.0, 622.0, 734.0] {
+            let (count, size) = tool_grid(width, 8.0, 36);
+            assert!(count >= 3);
+            assert!(size.x >= 44.0 && size.y >= 44.0);
+            let used = size.x * count as f32 + 8.0 * (count - 1) as f32;
+            assert!(used <= width && used > width - count as f32 - 0.1);
+        }
+        assert_eq!(tool_grid(286.0, 8.0, 9).0, 3);
+        assert!(Sheet::Menu.share(320.0).is_none());
+        assert!(Sheet::Layers.share(320.0).unwrap() >= 240.0);
     }
 }

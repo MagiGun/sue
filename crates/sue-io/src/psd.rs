@@ -9,6 +9,9 @@
 //! without prediction; other depths and color modes are refused with a
 //! reason.
 
+#[cfg(test)]
+mod coverage;
+
 /// What a layer record is: pixels, or one end of a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PsdKind {
@@ -46,6 +49,10 @@ pub struct PsdLayer {
     pub visible: bool,
     /// Clipped to the layer below.
     pub clip: bool,
+    /// Protected against editing.
+    pub locked: bool,
+    /// Transparent pixels are protected.
+    pub alpha_locked: bool,
     /// The blend mode key, such as `norm` or `mul ` (see [`blend_key`]).
     pub blend: [u8; 4],
     /// Its layer mask.
@@ -95,6 +102,8 @@ impl PsdLayer {
             opacity: 255,
             visible: true,
             clip: false,
+            locked: false,
+            alpha_locked: false,
             blend: *b"norm",
             mask: None,
         }
@@ -139,6 +148,78 @@ pub struct PsdInfo {
     pub dpi: Option<f64>,
 }
 
+/// Features a raster layer import cannot reproduce as live Photoshop
+/// data. Keep the list independent of the translated UI reporting it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PsdFeatures {
+    /// Editable text layers.
+    pub text: bool,
+    /// Layer styles and effects.
+    pub effects: bool,
+    /// Tone and color adjustment layers.
+    pub adjustments: bool,
+    /// Vector masks, fills and shapes.
+    pub shapes: bool,
+    /// Smart objects and placed assets.
+    pub objects: bool,
+    /// Extra channels, partial locks, unsupported blending or mask options.
+    pub other: bool,
+}
+
+impl PsdFeatures {
+    fn tag(&mut self, key: [u8; 4]) {
+        match &key {
+            b"TySh" | b"tySh" => self.text = true,
+            b"lfx2" | b"lmfx" | b"lrFX" => self.effects = true,
+            b"brit" | b"levl" | b"curv" | b"expA" | b"vibA" | b"hue " | b"hue2" | b"blnc"
+            | b"blwh" | b"phfl" | b"mixr" | b"clrL" | b"nvrt" | b"post" | b"thrs" | b"grdm"
+            | b"selc" => self.adjustments = true,
+            b"vmsk" | b"vsms" | b"vstk" | b"vscg" | b"SoCo" | b"PtFl" | b"GdFl" => {
+                self.shapes = true
+            }
+            b"SoLd" | b"SoLE" | b"PlLd" | b"plLd" => self.objects = true,
+            _ => {}
+        }
+    }
+}
+
+/// The decompressed bitmap budget also applies to a canvas expanded to
+/// include off-page art. Charge each plane once, before allocating it.
+#[derive(Debug)]
+pub struct PixelBudget {
+    remaining: usize,
+}
+
+impl Default for PixelBudget {
+    fn default() -> Self {
+        Self { remaining: 1 << 30 }
+    }
+}
+
+impl PixelBudget {
+    /// Reserves the given rectangle and returns its byte length.
+    ///
+    /// # Errors
+    /// If a dimension exceeds PSB bounds or the decoded data passes 1 GiB.
+    pub fn reserve(
+        &mut self,
+        width: u32,
+        height: u32,
+        bytes_per_pixel: usize,
+    ) -> Result<usize, String> {
+        if width.max(height) > PSB_MAX_SIDE {
+            return Err("a Photoshop layer is too wide or tall".into());
+        }
+        let size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|area| area.checked_mul(bytes_per_pixel))
+            .filter(|&size| size <= self.remaining)
+            .ok_or("the decoded Photoshop picture and its layers exceed 1 GiB")?;
+        self.remaining -= size;
+        Ok(size)
+    }
+}
+
 /// The depth and resolution of a Photoshop document, from its header and
 /// image resources alone.
 ///
@@ -172,7 +253,8 @@ fn resolution(mut data: &[u8]) -> Option<f64> {
         let name_size = (name + 1).next_multiple_of(2);
         let at = 6 + name_size;
         let size = u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize;
-        let body = data.get(at + 4..at + 4 + size)?;
+        let end = (at + 4).checked_add(size)?;
+        let body = data.get(at + 4..end)?;
         if id == 1005 && size >= 16 {
             let fixed = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
             let unit = u16::from_be_bytes([body[4], body[5]]);
@@ -181,7 +263,7 @@ fn resolution(mut data: &[u8]) -> Option<f64> {
             let dpi = if unit == 2 { value * 2.54 } else { value };
             return (dpi > 0.0 && dpi.is_finite()).then_some(dpi);
         }
-        data = data.get(at + 4 + size.next_multiple_of(2)..)?;
+        data = data.get(end.checked_add(size % 2)?..)?;
     }
     None
 }
@@ -202,6 +284,9 @@ fn resolution_block(dpi: f64) -> Vec<u8> {
     }
     out
 }
+
+mod preview;
+pub use preview::merged_preview;
 
 /// The largest side of a `.psd`; `.psb` goes to 300,000.
 pub const PSD_MAX_SIDE: u32 = 30_000;
@@ -308,7 +393,8 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
             if big { "psb" } else { "psd" }
         ));
     }
-    if psd.merged.len() != (psd.width * psd.height * 4) as usize {
+    let mut budget = PixelBudget::default();
+    if psd.merged.len() != budget.reserve(psd.width, psd.height, 4)? {
         return Err("the merged picture does not fit the size".into());
     }
     let mut out = Writer {
@@ -335,36 +421,57 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
     let count = i16::try_from(psd.layers.len()).map_err(|_| "too many layers")?;
     // Negative: the merged picture's first extra channel is its alpha.
     out.u16((-count) as u16);
-    let mut channels = Vec::with_capacity(psd.layers.len());
+    // Channel lengths precede their data. Keep just the locations to
+    // fill, so a large document never needs a second set of planes.
+    let mut channels = Vec::with_capacity(psd.layers.len() * 4);
     for layer in &psd.layers {
-        let planes = layer_planes(layer)?;
-        let mut encoded: Vec<Vec<u8>> = planes
-            .iter()
-            .map(|plane| rle_channel(plane, layer.width, layer.height, big))
-            .collect();
-        let mut ids = vec![-1_i16, 0, 1, 2];
-        if let Some(mask) = &layer.mask {
-            if mask.pixels.len() != mask.width as usize * mask.height as usize {
-                return Err(format!("the mask of {} does not fit its size", layer.name));
-            }
-            encoded.push(rle_channel(&mask.pixels, mask.width, mask.height, big));
-            ids.push(-2);
+        if layer.pixels.len() != budget.reserve(layer.width, layer.height, 4)? {
+            return Err(format!("the pixels of {} do not fit its size", layer.name));
+        }
+        let edge = |origin: i32, length: u32| {
+            origin
+                .checked_add_unsigned(length)
+                .ok_or("a Photoshop layer or mask lies too far from the canvas")
+        };
+        if let Some(mask) = &layer.mask
+            && mask.pixels.len() != budget.reserve(mask.width, mask.height, 1)?
+        {
+            return Err(format!("the mask of {} does not fit its size", layer.name));
         }
         out.i32(layer.top);
         out.i32(layer.left);
-        out.i32(layer.top + layer.height as i32);
-        out.i32(layer.left + layer.width as i32);
-        out.u16(ids.len() as u16);
-        for (id, data) in ids.iter().zip(&encoded) {
-            out.u16(*id as u16);
-            out.long(data.len() as u64);
+        out.i32(edge(layer.top, layer.height)?);
+        out.i32(edge(layer.left, layer.width)?);
+        out.u16(4 + u16::from(layer.mask.is_some()));
+        for (id, slot) in [(-1_i16, 3), (0, 0), (1, 1), (2, 2)] {
+            out.u16(id as u16);
+            channels.push((
+                out.reserve_long(),
+                &layer.pixels,
+                layer.width,
+                layer.height,
+                4,
+                slot,
+            ));
+        }
+        if let Some(mask) = &layer.mask {
+            out.u16((-2_i16) as u16);
+            channels.push((
+                out.reserve_long(),
+                &mask.pixels,
+                mask.width,
+                mask.height,
+                1,
+                0,
+            ));
         }
         out.bytes.extend_from_slice(b"8BIM");
         out.bytes.extend_from_slice(&layer.blend);
         out.bytes.push(layer.opacity);
         out.bytes.push(u8::from(layer.clip));
         // Bit 1 hides; bit 3 says bit 4 is meaningful (as Photoshop writes).
-        out.bytes.push(if layer.visible { 0x08 } else { 0x0A });
+        out.bytes
+            .push((if layer.visible { 0x08 } else { 0x0A }) | u8::from(layer.alpha_locked));
         out.bytes.push(0);
         let extra = out.reserve_u32();
         match &layer.mask {
@@ -372,8 +479,8 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
                 out.u32(20);
                 out.i32(mask.top);
                 out.i32(mask.left);
-                out.i32(mask.top + mask.height as i32);
-                out.i32(mask.left + mask.width as i32);
+                out.i32(edge(mask.top, mask.height)?);
+                out.i32(edge(mask.left, mask.width)?);
                 out.bytes.push(mask.outside);
                 // Bit 1 turns the mask off; bit 0 says its place does not
                 // follow the layer (unlinked).
@@ -386,6 +493,11 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
         out.u32(0); // No blending ranges.
         pascal_name(&mut out.bytes, &layer.name);
         unicode_name(&mut out.bytes, &layer.name);
+        if layer.locked || layer.alpha_locked {
+            out.bytes.extend_from_slice(b"8BIMlspf");
+            out.u32(4);
+            out.u32((u32::from(layer.locked) << 31) | u32::from(layer.alpha_locked));
+        }
         if layer.kind != PsdKind::Pixels {
             let divider = match layer.kind {
                 PsdKind::FolderOpen { open: true } => 1,
@@ -399,11 +511,16 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
             out.bytes.extend_from_slice(&layer.blend);
         }
         out.fill_u32(extra);
-        channels.push(encoded);
     }
-    for encoded in channels {
-        for data in encoded {
-            out.bytes.extend_from_slice(&data);
+    for (at, pixels, width, height, step, slot) in channels {
+        let start = out.bytes.len();
+        out.rle(pixels, width, height, step, &[slot])?;
+        let length = out.bytes.len() - start;
+        if big {
+            out.bytes[at..at + 8].copy_from_slice(&(length as u64).to_be_bytes());
+        } else {
+            let length = u32::try_from(length).map_err(|_| "a channel is too long for PSD")?;
+            out.bytes[at..at + 4].copy_from_slice(&length.to_be_bytes());
         }
     }
     // The layer info's length is even.
@@ -415,27 +532,7 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
     out.fill_long(section);
 
     // The merged picture, RLE, planar: red, green, blue, alpha.
-    let planes = planar(&psd.merged, psd.width, psd.height);
-    out.u16(1);
-    let mut counts = Vec::new();
-    let mut rows = Vec::new();
-    for plane in &planes {
-        for row in plane.chunks(psd.width as usize) {
-            let packed = packbits(row);
-            counts.push(packed.len());
-            rows.push(packed);
-        }
-    }
-    for count in counts {
-        if big {
-            out.u32(count as u32);
-        } else {
-            out.u16(count as u16);
-        }
-    }
-    for row in rows {
-        out.bytes.extend_from_slice(&row);
-    }
+    out.rle(&psd.merged, psd.width, psd.height, 4, &[0, 1, 2, 3])?;
     Ok(out.bytes)
 }
 
@@ -445,6 +542,15 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
 /// If the bytes are not a Photoshop document Sue can read: 8 or 16-bit
 /// RGB with raw, RLE or zip channels.
 pub fn decode_psd(bytes: &[u8]) -> Result<Psd, String> {
+    decode_psd_with_features(bytes).map(|(psd, _)| psd)
+}
+
+/// Like [`decode_psd`], also identifying live features whose original
+/// settings the imported pixels cannot replace.
+///
+/// # Errors
+/// Returns the same errors as [`decode_psd`].
+pub fn decode_psd_with_features(bytes: &[u8]) -> Result<(Psd, PsdFeatures), String> {
     let mut r = Reader {
         bytes,
         at: 0,
@@ -470,41 +576,57 @@ pub fn decode_psd(bytes: &[u8]) -> Result<Psd, String> {
     if mode != 3 {
         return Err("only RGB Photoshop documents are read".into());
     }
-    if width == 0 || height == 0 || width > PSB_MAX_SIDE || height > PSB_MAX_SIDE {
-        return Err("the document has no size".into());
+    let limit = if r.big { PSB_MAX_SIDE } else { PSD_MAX_SIDE };
+    if width == 0 || height == 0 || width.max(height) > limit {
+        return Err("the Photoshop document has an invalid size".into());
     }
+    if !(3..=56).contains(&channels) {
+        return Err("the RGB document has an invalid channel count".into());
+    }
+    let mut budget = PixelBudget::default();
+    budget.reserve(width, height, 4)?;
+    let mut features = PsdFeatures {
+        other: channels > 4,
+        ..Default::default()
+    };
     let skip = r.u32()? as usize;
     r.take(skip)?;
     let skip = r.u32()? as usize;
     r.take(skip)?;
-    let section = r.long()? as usize;
-    let section_end = r.at + section;
+    let section = r.length()?;
     let mut layers = Vec::new();
     if section > 0 {
-        let info = r.long()? as usize;
-        let info_end = r.at + info;
+        let mut section = r.block(section)?;
+        let info = section.length()?;
         if info > 0 {
-            layers = read_layers(&mut r, depth)?;
+            layers = read_layers(&mut section.block(info)?, depth, &mut budget, &mut features)?;
         }
-        r.at = info_end;
         if layers.is_empty() && depth == 16 {
-            layers = tagged_layers(&mut r, section_end, depth)?;
+            layers = tagged_layers(&mut section, depth, &mut budget, &mut features)?;
         }
     }
-    r.at = section_end;
     let merged = read_merged(&mut r, width, height, channels, depth)?;
-    Ok(Psd {
-        width,
-        height,
-        layers,
-        merged,
-    })
+    Ok((
+        Psd {
+            width,
+            height,
+            layers,
+            merged,
+        },
+        features,
+    ))
 }
 
 /// The layers of a 16-bit document as Photoshop writes them: its layer
 /// info is empty and the layers are in an `Lr16` block among the tagged
-/// blocks after the global mask info, which end at `end`.
-fn tagged_layers(r: &mut Reader<'_>, end: usize, depth: u16) -> Result<Vec<PsdLayer>, String> {
+/// blocks after the global mask info.
+fn tagged_layers(
+    r: &mut Reader<'_>,
+    depth: u16,
+    budget: &mut PixelBudget,
+    features: &mut PsdFeatures,
+) -> Result<Vec<PsdLayer>, String> {
+    let end = r.bytes.len();
     // Blocks whose length is 8 bytes in a `.psb`.
     const LONG: [&[u8; 4]; 13] = [
         b"LMsk", b"Lr16", b"Lr32", b"Layr", b"Mt16", b"Mt32", b"Mtrn", b"Alph", b"FMsk", b"lnk2",
@@ -542,7 +664,7 @@ fn tagged_layers(r: &mut Reader<'_>, end: usize, depth: u16) -> Result<Vec<PsdLa
             return if size == 0 {
                 Ok(Vec::new())
             } else {
-                read_layers(r, depth)
+                read_layers(&mut r.block(size)?, depth, budget, features)
             };
         }
         r.at = block_end;
@@ -553,7 +675,12 @@ fn tagged_layers(r: &mut Reader<'_>, end: usize, depth: u16) -> Result<Vec<PsdLa
     clippy::too_many_lines,
     reason = "one pass from top to bottom; split up, its steps would be read out of order"
 )]
-fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> {
+fn read_layers(
+    r: &mut Reader<'_>,
+    depth: u16,
+    budget: &mut PixelBudget,
+    features: &mut PsdFeatures,
+) -> Result<Vec<PsdLayer>, String> {
     let count = (r.u16()? as i16).unsigned_abs() as usize;
     let mut records = Vec::with_capacity(count);
     for _ in 0..count {
@@ -561,11 +688,22 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
         let left = r.i32()?;
         let bottom = r.i32()?;
         let right = r.i32()?;
+        let extent = |start: i32, end: i32| {
+            u32::try_from(i64::from(end) - i64::from(start))
+                .map_err(|_| "a Photoshop layer or mask has inverted bounds")
+        };
+        let width = extent(left, right)?;
+        let height = extent(top, bottom)?;
+        budget.reserve(width, height, 4)?;
         let channel_count = r.u16()? as usize;
+        if channel_count > 56 {
+            return Err("a layer has too many channels".into());
+        }
         let mut channels = Vec::with_capacity(channel_count);
         for _ in 0..channel_count {
             let id = r.u16()? as i16;
-            let length = r.long()? as usize;
+            let length = r.length()?;
+            features.other |= !(-2..=2).contains(&id);
             channels.push((id, length));
         }
         if r.take(4)? != b"8BIM" {
@@ -576,12 +714,15 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
         let opacity = r.u8()?;
         let clip = r.u8()? != 0;
         let flags = r.u8()?;
+        let mut locked = false;
+        let mut alpha_locked = flags & 1 != 0;
         r.u8()?;
         let extra = r.u32()? as usize;
-        let extra_end = r.at + extra;
+        let r = &mut r.block(extra)?;
+        let extra_end = r.bytes.len();
         let mask_size = r.u32()? as usize;
         let mask_data = r.take(mask_size)?;
-        let mask = (mask_size >= 18).then(|| {
+        let mask = if mask_size >= 18 {
             let int = |at: usize| {
                 i32::from_be_bytes([
                     mask_data[at],
@@ -592,19 +733,25 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
             };
             let (top, left, bottom, right) = (int(0), int(4), int(8), int(12));
             let flags = mask_data[17];
-            PsdMask {
+            features.other |= flags & !3 != 0 || mask_size > 20;
+            let width = extent(left, right)?;
+            let height = extent(top, bottom)?;
+            budget.reserve(width, height, 1)?;
+            Some(PsdMask {
                 left,
                 top,
-                width: u32::try_from(i64::from(right) - i64::from(left)).unwrap_or(0),
-                height: u32::try_from(i64::from(bottom) - i64::from(top)).unwrap_or(0),
+                width,
+                height,
                 pixels: Vec::new(),
                 outside: if mask_data[16] >= 128 { 255 } else { 0 },
                 enabled: flags & 2 == 0,
                 linked: flags & 1 == 0,
-            }
-        });
-        // A mask larger than any document is damage, not a mask.
-        let mask = mask.filter(|mask| mask.width <= PSB_MAX_SIDE && mask.height <= PSB_MAX_SIDE);
+            })
+        } else if mask_size == 0 {
+            None
+        } else {
+            return Err("a Photoshop mask record is cut short".into());
+        };
         let ranges = r.u32()? as usize;
         r.take(ranges)?;
         let length = r.u8()? as usize;
@@ -624,12 +771,19 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
                 b"lnk2", b"FEid", b"FXid", b"PxSD",
             ];
             let size = if r.big && long_keys.contains(&&key) {
-                r.u64()? as usize
+                usize::try_from(r.u64()?).map_err(|_| "the document is damaged")?
             } else {
                 r.u32()? as usize
             };
             let data = r.take(size)?;
+            features.tag(key);
             match &key {
+                b"lspf" if data.len() >= 4 => {
+                    let protection = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                    locked = protection & 0x8000_0000 != 0;
+                    alpha_locked |= protection & 1 != 0;
+                    features.other |= !locked && protection & !1 != 0;
+                }
                 b"luni" if data.len() >= 4 => {
                     let chars = u32::from_be_bytes([data[0], data[1], data[2], data[3]]) as usize;
                     let units: Vec<u16> = data[4..]
@@ -657,9 +811,7 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
                 _ => {}
             }
         }
-        r.at = extra_end;
-        let width = u32::try_from(right - left).unwrap_or(0);
-        let height = u32::try_from(bottom - top).unwrap_or(0);
+        features.other |= blend_key(blend_name(blend)) != blend;
         records.push((
             PsdLayer {
                 name,
@@ -672,6 +824,8 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
                 opacity,
                 visible: flags & 0x02 == 0,
                 clip,
+                locked,
+                alpha_locked,
                 blend,
                 mask,
             },
@@ -690,9 +844,7 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
         }
         let mut mask_plane = None;
         for (id, length) in channels {
-            let start = r.at;
             let data = r.take(length)?;
-            r.at = start + length;
             if id == -2 {
                 mask_plane = Some(data);
                 continue;
@@ -705,8 +857,11 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
             let Some(slot) = slot else {
                 continue;
             };
-            if area == 0 || data.len() < 2 {
+            if area == 0 {
                 continue;
+            }
+            if data.len() < 2 {
+                return Err("a layer channel is cut short".into());
             }
             let plane = channel_plane(data, layer.width, layer.height, r.big, depth)?;
             for (index, value) in plane.into_iter().enumerate().take(area) {
@@ -722,6 +877,7 @@ fn read_layers(r: &mut Reader<'_>, depth: u16) -> Result<Vec<PsdLayer>, String> 
                     plane.resize(area, mask.outside);
                     plane
                 }
+                Some(_) if area > 0 => return Err("a mask channel is cut short".into()),
                 _ => vec![mask.outside; area],
             };
         }
@@ -749,11 +905,10 @@ fn read_merged(
             .collect::<Result<_, _>>()?,
         2 | 3 => {
             let packed = &r.bytes[r.at..];
-            let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
-                packed,
-                area * bytes * usize::from(channels),
-            )
-            .map_err(|_| "the merged picture does not inflate")?;
+            let raw_len =
+                PixelBudget::default().reserve(width, height, bytes * usize::from(channels))?;
+            let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, raw_len)
+                .map_err(|_| "the merged picture does not inflate")?;
             (0..used)
                 .map(|channel| {
                     let mut plane = raw
@@ -878,9 +1033,10 @@ fn channel_plane(
                 } else {
                     u16::from_be_bytes([count[0], count[1]]) as usize
                 };
-                let packed = body.get(at..at + count).ok_or("a channel is cut short")?;
+                let end = at.checked_add(count).ok_or("a channel is cut short")?;
+                let packed = body.get(at..end).ok_or("a channel is cut short")?;
                 plane.extend(unpackbits(packed, row)?);
-                at += count;
+                at = end;
             }
             Ok(eight_bits(&plane, depth))
         }
@@ -888,49 +1044,7 @@ fn channel_plane(
     }
 }
 
-/// A layer's alpha, red, green and blue planes.
-fn layer_planes(layer: &PsdLayer) -> Result<[Vec<u8>; 4], String> {
-    if layer.pixels.len() != layer.width as usize * layer.height as usize * 4 {
-        return Err(format!("the pixels of {} do not fit its size", layer.name));
-    }
-    let [r, g, b, a] = planar(&layer.pixels, layer.width, layer.height);
-    Ok([a, r, g, b])
-}
-
-/// RGBA8 split into red, green, blue and alpha planes.
-fn planar(pixels: &[u8], width: u32, height: u32) -> [Vec<u8>; 4] {
-    let area = width as usize * height as usize;
-    let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::with_capacity(area));
-    for pixel in pixels.as_chunks::<4>().0 {
-        for (plane, value) in planes.iter_mut().zip(pixel) {
-            plane.push(*value);
-        }
-    }
-    planes
-}
-
-/// A channel as Photoshop stores it: RLE with a table of row lengths.
-fn rle_channel(plane: &[u8], width: u32, height: u32, big: bool) -> Vec<u8> {
-    let mut out = vec![0, 1];
-    if width == 0 || height == 0 {
-        return vec![0, 0];
-    }
-    let rows: Vec<Vec<u8>> = plane.chunks(width as usize).map(packbits).collect();
-    for row in &rows {
-        if big {
-            out.extend_from_slice(&(row.len() as u32).to_be_bytes());
-        } else {
-            out.extend_from_slice(&(row.len() as u16).to_be_bytes());
-        }
-    }
-    for row in rows {
-        out.extend_from_slice(&row);
-    }
-    out
-}
-
-/// PackBits: runs of 2 to 128 repeats as `257 - n` and the byte, the rest
-/// as `n - 1` and up to 128 literal bytes.
+/// PackBits for a single channel row.
 fn packbits(row: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(row.len() / 2 + 2);
     let mut at = 0;
@@ -976,7 +1090,9 @@ fn unpackbits(packed: &[u8], width: usize) -> Result<Vec<u8>, String> {
             at += 1;
         }
     }
-    out.resize(width, 0);
+    if out.len() != width {
+        return Err("a Photoshop channel row does not fit its width".into());
+    }
     Ok(out)
 }
 
@@ -1016,6 +1132,45 @@ struct Writer {
 }
 
 impl Writer {
+    /// Emit PackBits a row at a time and fill in the row table in place.
+    fn rle(
+        &mut self,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        step: usize,
+        slots: &[usize],
+    ) -> Result<(), String> {
+        if width == 0 || height == 0 {
+            self.u16(0);
+            return Ok(());
+        }
+        self.u16(1);
+        let width = width as usize;
+        let count_size = if self.big { 4 } else { 2 };
+        let mut at = self.bytes.len();
+        self.bytes
+            .resize(at + count_size * height as usize * slots.len(), 0);
+        let mut row = Vec::with_capacity(width);
+        for &slot in slots {
+            for source in pixels.chunks_exact(width * step) {
+                row.clear();
+                row.extend(source.iter().skip(slot).step_by(step).copied());
+                let packed = packbits(&row);
+                if self.big {
+                    self.bytes[at..at + 4].copy_from_slice(&(packed.len() as u32).to_be_bytes());
+                } else {
+                    let len = u16::try_from(packed.len())
+                        .map_err(|_| "a row is too long for PSD. Save as PSB")?;
+                    self.bytes[at..at + 2].copy_from_slice(&len.to_be_bytes());
+                }
+                at += count_size;
+                self.bytes.extend_from_slice(&packed);
+            }
+        }
+        Ok(())
+    }
+
     fn u16(&mut self, value: u16) {
         self.bytes.extend_from_slice(&value.to_be_bytes());
     }
@@ -1072,6 +1227,18 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    fn length(&mut self) -> Result<usize, String> {
+        usize::try_from(self.long()?).map_err(|_| "the document is damaged".into())
+    }
+
+    fn block(&mut self, size: usize) -> Result<Self, String> {
+        Ok(Self {
+            bytes: self.take(size)?,
+            at: 0,
+            big: self.big,
+        })
+    }
+
     fn take(&mut self, count: usize) -> Result<&'a [u8], String> {
         let end = self
             .at

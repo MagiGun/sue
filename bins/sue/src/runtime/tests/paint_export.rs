@@ -272,6 +272,99 @@ fn save_as_writes_a_layered_photoshop_document() {
 }
 
 #[test]
+fn photoshop_copy_keeps_the_print_resolution_title_and_protects_existing_files() {
+    let mut driver = PaintDriver::new("paint-photoshop-copy");
+    let id = AppletId::new(sue_paint::ID).unwrap();
+    let source = driver.root.join("Lettering.psd");
+    let picture = sue_io::psd::Psd {
+        width: 8,
+        height: 6,
+        layers: vec![sue_io::psd::PsdLayer::pixels(
+            "Ink",
+            0,
+            0,
+            8,
+            6,
+            [1, 2, 3, 255].repeat(48),
+        )],
+        merged: [1, 2, 3, 255].repeat(48),
+    };
+    let original = sue_io::psd::encode_psd_at(&picture, false, Some(600.0)).unwrap();
+    std::fs::create_dir_all(&driver.root).unwrap();
+    std::fs::write(&source, &original).unwrap();
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: sue_wm::FilePick::open(Some(id.clone()), "open", "Open"),
+            path: source.clone(),
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(12);
+    let title = |driver: &PaintDriver| {
+        driver
+            .runtime
+            .applets
+            .get(&id)
+            .and_then(|applet| applet.window_title(&driver.runtime.engine.world.arena))
+            .unwrap()
+    };
+    assert!(title(&driver).contains("600dpi"));
+    driver.command("layer.new");
+    driver.settle(4);
+    let old_title = title(&driver);
+    let save_as = |driver: &mut PaintDriver, path: &Path| {
+        driver.runtime.request(
+            ShellRequest::Picked {
+                pick: sue_wm::FilePick::save(
+                    Some(id.clone()),
+                    "save-as",
+                    "Save As",
+                    "Lettering.psd",
+                ),
+                path: path.to_owned(),
+            },
+            &mut NoTextures,
+            driver.now,
+        );
+        driver.settle(8);
+    };
+    save_as(&mut driver, &source);
+    assert!(shown(&driver, "Review Photoshop copy"));
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    driver.click_text("Cancel");
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    save_as(&mut driver, &source);
+    driver.click_text("Write a copy");
+    let sibling = driver.root.join("Lettering (2).psd");
+    let copy = std::fs::read(&sibling).unwrap();
+    assert_eq!(sue_io::psd::psd_info(&copy).unwrap().dpi, Some(600.0));
+    assert_eq!(sue_io::psd::decode_psd(&copy).unwrap().layers.len(), 2);
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+    assert_eq!(title(&driver), old_title);
+    // Interactive exports ask for a file. A headless batch chooses
+    // a new file in Exports instead. Keep the picker inside this test.
+    driver.runtime.shell.set_interactive(true);
+    driver.command("file.export.psb");
+    driver.settle(4);
+    let big = driver.root.join("Printed.psb");
+    answer(&mut driver, &big);
+    let bytes = std::fs::read(&big).unwrap();
+    assert_eq!(bytes[5], 2);
+    assert_eq!(sue_io::psd::psd_info(&bytes).unwrap().dpi, Some(600.0));
+    assert_eq!(title(&driver), old_title);
+    save_as(&mut driver, &source);
+    std::fs::write(&source, b"changed during review").unwrap();
+    driver.click_text("Replace file");
+    assert_eq!(std::fs::read(&source).unwrap(), b"changed during review");
+    save_as(&mut driver, &source);
+    driver.click_text("Replace file");
+    let bytes = std::fs::read(&source).unwrap();
+    assert_eq!(sue_io::psd::decode_psd(&bytes).unwrap().layers.len(), 2);
+    assert_eq!(title(&driver), old_title);
+}
+
+#[test]
 fn a_folder_of_three_pngs_becomes_three_turned_jpegs_beside_them() {
     let mut paint = PaintDriver::new("paint-export-batch");
     let folder = paint.root.join("scans");

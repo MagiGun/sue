@@ -207,6 +207,27 @@ enum Exempt {
 /// brush preview with its ground, both named as chrome by
 /// `code-ui-polish.md` 2.3).
 const PICTURE: &[(&str, &str, Exempt)] = &[
+    // Joint controls and the drop target lie directly over arbitrary
+    // artwork. All control dimensions still follow the theme.
+    ("crates/sue-paint/src/canvas", "paint_rig", Exempt::Colors),
+    ("crates/sue-paint/src/canvas", "drop_hint", Exempt::Colors),
+    // Print paper and lettering previews keep real page colors. Story
+    // outlines have to read over both light and dark page thumbnails.
+    (
+        "crates/sue-paint/src/dialogs",
+        "paper_preview",
+        Exempt::Colors,
+    ),
+    (
+        "crates/sue-paint/src/dialogs",
+        "story_outline",
+        Exempt::Colors,
+    ),
+    (
+        "crates/sue-paint/src/dialogs",
+        "lettering_picture",
+        Exempt::Colors,
+    ),
     // The picture itself.
     ("crates/sue-paint/src/canvas", "draw_picture", Exempt::All),
     // The picture's texture on its quad, wherever it is drawn (the
@@ -324,6 +345,26 @@ const GLYPH_TEXT: &[(&str, Option<char>, &str)] = &[
         "crates/sue-type/src",
         Some('\u{25AA}'),
         "the bullet of a third level list in a typeset document",
+    ),
+    (
+        "crates/sue-paint/src/clip_io/interoperability.rs",
+        Some('\u{1F642}'),
+        "a two-unit UTF-16 character in the edited comic dialogue fixture",
+    ),
+    (
+        "crates/sue-type/src/raster/faces.rs",
+        Some('\u{1F000}'),
+        "lower bound of the code point range for looking up an emoji face",
+    ),
+    (
+        "crates/sue-type/src/raster/faces.rs",
+        Some('\u{1FAFF}'),
+        "upper bound of the code point range for looking up an emoji face",
+    ),
+    (
+        "crates/sue-type/src/raster/faces.rs",
+        Some('\u{25A1}'),
+        "a visible replacement in the document for a missing glyph",
     ),
     (
         "bins/sue/src/selfcheck.rs",

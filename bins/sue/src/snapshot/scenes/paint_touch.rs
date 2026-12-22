@@ -32,7 +32,7 @@ pub(super) fn touch(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
         RiceValue::Text("studio".to_owned()),
     );
     tour.shoot(&format!("{prefix}-paint-studio"))?;
-    // The edge key bar pinned, see-through, then pinned at the left;
+    // The edge key bar pinned, temporary, then pinned at the left;
     // the Menu, Tools and Layers sheets.
     for (targets, name) in [
         (&["keys/right", "keys/open"][..], "paint-studio-keys"),
@@ -51,5 +51,55 @@ pub(super) fn touch(tour: &mut Tour<'_>, prefix: &str) -> Result<(), String> {
         sue_paint::simple::MODE_KEY,
         RiceValue::Text("simple".to_owned()),
     );
+    Ok(())
+}
+
+/// Compare real painted content and palette fit across rotation and
+/// interface changes, including short screens and narrow split views.
+pub(super) fn inspection(tour: &mut Tour<'_>) -> Result<(), String> {
+    super::stamps::create(tour)?;
+    tour.set("display.interface", RiceValue::Text("phone".to_owned()));
+    tour.camera.size = [390, 844];
+    open_paint(tour);
+    tour.settle();
+    tour.paint_command("tool.pick.brush");
+    for (interface, size, name) in [
+        ("phone", [390, 844], "portrait"),
+        ("phone", [844, 390], "landscape"),
+        ("phone", [320, 568], "small"),
+        ("phone", [640, 320], "short"),
+        ("tablet", [820, 1180], "tablet-tall"),
+        ("tablet", [1180, 820], "tablet"),
+    ] {
+        tour.set("display.interface", RiceValue::Text(interface.to_owned()));
+        tour.camera.size = size;
+        for mode in ["simple", "studio"] {
+            tour.set(
+                sue_paint::simple::MODE_KEY,
+                RiceValue::Text(mode.to_owned()),
+            );
+            tour.paint_go(&["sheet/close"]);
+            tour.settle();
+            tour.paint_command("view.fit");
+            tour.runtime.shell.clear_notices();
+            tour.shoot_entering(&format!("{name}-{mode}"), 10)?;
+            let sheets: &[&str] = if mode == "simple" {
+                &["more", "pens"]
+            } else {
+                &["tools", "layers", "menu", "color", "tool-settings"]
+            };
+            for sheet in sheets {
+                tour.paint_go(&[&format!("sheet/{sheet}")]);
+                tour.shoot_entering(&format!("{name}-{sheet}"), 8)?;
+                tour.paint_go(&["sheet/close"]);
+                tour.settle();
+            }
+            if mode == "simple" {
+                tour.paint_go(&["new-canvas"]);
+                tour.shoot_entering(&format!("{name}-new"), 8)?;
+                tour.paint_go(&["new-canvas/close"]);
+            }
+        }
+    }
     Ok(())
 }

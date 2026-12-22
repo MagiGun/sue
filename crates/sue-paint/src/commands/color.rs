@@ -4,14 +4,80 @@
 //! here so that the command palette offers them and a key can be given to
 //! them in Settings (none has one by default, as in Clip Studio Paint).
 //!
-//! Each opens a dialog and changes no document, so it has no undo pair, and
-//! Auto Actions do not record it.
+//! Project Colors uses a dedicated palette history for shared edits.
+//! Linking fills is a picture or story edit.
 
-use sue_wm::{Command, Flags};
+use sue_wm::{AppletContext, Call, Command, Facts, Flags, ItemState};
 
+use crate::doc;
 use crate::studio::SuePaint;
 
+fn project_color(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    paint.project_color_action(cx, call.name);
+}
+
+fn project_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let colors = &paint.project_colors;
+    let selected = colors
+        .selected
+        .filter(|id| doc::swatches::color(facts.arena, *id).is_some());
+    let fill = || {
+        paint
+            .layer()
+            .and_then(|id| facts.arena.get_by_id(id).ok())
+            .filter(|entity| {
+                entity.class() == doc::FILL_LAYER && !sue_model::picture::is_locked(entity)
+            })
+    };
+    super::when(match call.name {
+        "color.project.show" | "color.project.add" | "color.project.copy_set" => true,
+        "color.project.copy" => paint
+            .color_sets
+            .picked()
+            .and_then(|i| paint.color_sets.cells().get(i))
+            .is_some_and(Option::is_some),
+        "color.project.undo" => colors.history.undo_label().is_some(),
+        "color.project.redo" => colors.history.redo_label().is_some(),
+        "color.project.new_fill" => selected.is_some() && paint.picture().is_some(),
+        "color.project.link" => {
+            selected.is_some()
+                && fill().is_some_and(|entity| doc::swatches::link(entity) != selected)
+        }
+        "color.project.unlink" => fill().and_then(doc::swatches::link).is_some(),
+        _ => selected.is_some(),
+    })
+}
+
+const fn project(name: &'static str, label: &'static str, icon: &'static str) -> Command<SuePaint> {
+    Command::new(name, label, "color", project_color)
+        .with(Flags::PALETTE)
+        .icon(icon)
+        .state(project_state)
+}
+
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
+    project("color.project.show", "project-colors", "palette-color-set"),
+    project("color.project.add", "project-color-add-current", "plus"),
+    project("color.project.copy", "project-color-copy", "copy"),
+    project("color.project.copy_set", "project-color-copy-set", "copy"),
+    project(
+        "color.project.use",
+        "project-color-use",
+        "palette-color-wheel",
+    ),
+    project("color.project.edit", "project-color-edit", "edit"),
+    project("color.project.replace", "project-color-replace", "reload"),
+    project("color.project.rename", "project-color-rename", "rename"),
+    project("color.project.remove", "project-color-remove", "delete"),
+    project("color.project.undo", "project-color-undo", "undo"),
+    project("color.project.redo", "project-color-redo", "redo"),
+    project(
+        "color.project.new_fill",
+        "project-color-new-fill",
+        "tool-fill",
+    ),
+    project("color.project.link", "project-color-link", "link"),
+    project("color.project.unlink", "project-color-unlink", "link"),
     Command::new(
         "color.settings",
         "color-settings",

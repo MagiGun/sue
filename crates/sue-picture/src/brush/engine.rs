@@ -75,13 +75,18 @@ pub fn preset_of(tip: &Tip, base: Option<&BrushPreset>) -> BrushPreset {
 pub fn line_brush(tip: &Tip, base: Option<&BrushPreset>) -> LineBrush {
     let mut preset = preset_of(tip, base);
     let mut pictures = Vec::new();
-    if let TipSource::Images { pictures: refs, .. } = &mut preset.tip {
+    if let TipSource::Images {
+        pictures: refs,
+        keep_colors,
+        ..
+    } = &mut preset.tip
+    {
         let count = tip.shape_count.max(1);
         let mut kept = Vec::new();
         for id in tip.shape..tip.shape.saturating_add(count) {
             if let Some(picture) = super::legacy::shape(id)
                 .as_deref()
-                .and_then(BrushPicture::of_shape)
+                .and_then(|shape| BrushPicture::of_tip(shape, *keep_colors && !preset.erase))
             {
                 let hash = picture.hash();
                 kept.push(PictureRef::Hash(hash));

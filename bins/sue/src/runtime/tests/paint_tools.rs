@@ -231,6 +231,7 @@ fn the_sub_tool_list_has_its_buttons_menu_and_add_row() {
         "New Group from Here...",
         "Make into a Tool",
         "Sub Tool Detail...",
+        "Find in Sue Paint...",
     ] {
         assert!(
             driver.rect_of(item).is_some(),
@@ -319,6 +320,82 @@ fn texts_inside(driver: &PaintDriver, area: egui::Rect) -> Vec<String> {
         .filter(|(_, rect)| area.contains(rect.center()))
         .map(|(text, _)| text.clone())
         .collect()
+}
+
+const FIND_TOOLS: &str = "Find in Sue Paint";
+
+#[test]
+fn find_tool_setting_jumps_to_the_row_and_opens_the_right_dynamics() {
+    let mut driver = PaintDriver::fresh("paint-tools-find-row");
+    driver.settle(4);
+    let history = driver.runtime.engine.history.depth();
+    driver.step(vec![key(egui::Key::F, egui::Modifiers::COMMAND)]);
+    driver.settle(6);
+    assert!(driver.rect_of(FIND_TOOLS).is_some());
+    type_over(&mut driver, "smoothing");
+    enter(&mut driver);
+    assert!(driver.rect_of(FIND_TOOLS).is_none());
+    let detail = all_widgets(&mut driver, "Sub Tool Detail")
+        .into_iter()
+        .max_by(|a, b| a.area().total_cmp(&b.area()))
+        .expect("Sub Tool Detail opened");
+    assert!(
+        driver
+            .texts
+            .iter()
+            .any(|(name, rect)| name == "Stabilization" && detail.contains(rect.center()))
+    );
+
+    driver.command("sub_tool.find");
+    driver.settle(6);
+    type_over(&mut driver, "pressure curve");
+    assert!(driver.rect_of("Brush Size Dynamics").is_some());
+    assert!(driver.rect_of("Opacity Dynamics").is_some());
+    driver.step(vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)]);
+    enter(&mut driver);
+    assert!(driver.rect_of(FIND_TOOLS).is_none());
+    assert!(
+        driver.rect_of("Opacity Dynamics").is_some(),
+        "{:?}",
+        driver.texts
+    );
+    assert!(widget(&mut driver, "Pen pressure").is_some());
+    assert_eq!(driver.runtime.engine.history.depth(), history);
+}
+
+#[test]
+fn find_sub_tool_respects_text_focus_cancels_and_picks_a_custom_brush() {
+    let mut driver = PaintDriver::fresh("paint-tools-find-custom");
+    driver.command("sub_tool.duplicate");
+    driver.settle(6);
+    type_over(&mut driver, "Studio marker");
+    driver.step(vec![key(egui::Key::F, egui::Modifiers::COMMAND)]);
+    driver.settle(4);
+    assert!(
+        driver.rect_of(FIND_TOOLS).is_none(),
+        "naming holds the keys"
+    );
+    enter(&mut driver);
+    assert!(widget(&mut driver, "Studio marker").is_some());
+    driver.command("tool.eraser");
+    driver.settle(4);
+    assert!(widget(&mut driver, "Studio marker").is_none());
+    driver.command("sub_tool.find");
+    driver.settle(6);
+    type_over(&mut driver, "unmatchablebrushnamezzzz");
+    enter(&mut driver);
+    assert!(driver.rect_of("No matches").is_some());
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(6);
+    assert!(driver.rect_of(FIND_TOOLS).is_none());
+    assert!(widget(&mut driver, "Studio marker").is_none());
+    driver.command("sub_tool.find");
+    driver.settle(6);
+    type_over(&mut driver, "marker studio");
+    driver.click_text("Studio marker");
+    driver.settle(8);
+    assert!(driver.rect_of(FIND_TOOLS).is_none());
+    assert!(widget(&mut driver, "Studio marker").is_some());
 }
 
 #[test]

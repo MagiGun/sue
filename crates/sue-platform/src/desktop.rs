@@ -38,6 +38,11 @@ use crate::{
     PlatformPaths, SafeAreaInsets, SurfaceDescriptor, SurfaceId, SurfaceInfo,
 };
 
+#[cfg(any(target_os = "android", test))]
+mod android_input;
+#[cfg(target_os = "windows")]
+mod windows_drop;
+
 /// What the application wants from the loop after a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FramePacing {
@@ -100,6 +105,8 @@ fn system_attributes(
 ) -> winit::window::WindowAttributes {
     use winit::platform::windows::WindowAttributesExtWindows;
     attributes
+        // Sue registers its own OLE target after window creation.
+        .with_drag_and_drop(false)
         .with_taskbar_icon(pixel_icon(options))
         .with_visible(false)
 }
@@ -211,6 +218,10 @@ pub trait DesktopApp {
         true
     }
 
+    /// Android is taking the window away. Queue any recovery work now,
+    /// without waiting on document providers or another frame.
+    fn suspend(&mut self) {}
+
     /// The loop is about to end: save what must survive.
     fn exit(&mut self, host: &mut DesktopHost) {
         let _ = host;
@@ -247,6 +258,8 @@ pub trait DesktopApp {
 /// One of the application's windows besides the main one.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 struct OsWindow {
+    #[cfg(target_os = "windows")]
+    drops: Option<windows_drop::Drops>,
     window: Arc<Window>,
     /// `None` when the GPU could not draw into it.
     surface: Option<WindowSurface>,
@@ -256,8 +269,35 @@ struct OsWindow {
 /// The id of the main window surface.
 pub const MAIN_SURFACE: SurfaceId = SurfaceId(0);
 
+struct OpenedWindow {
+    #[cfg(target_os = "windows")]
+    drops: Option<windows_drop::Drops>,
+    window: Arc<Window>,
+}
+
+fn create_window(
+    event_loop: &ActiveEventLoop,
+    attributes: winit::window::WindowAttributes,
+) -> Result<OpenedWindow, PlatformError> {
+    let window = event_loop
+        .create_window(attributes)
+        .map(Arc::new)
+        .map_err(|error| PlatformError::Window(error.to_string()))?;
+    #[cfg(target_os = "windows")]
+    resource_icons(&window);
+    Ok(OpenedWindow {
+        // Winit panics on an incompatible COM apartment. If registration
+        // fails, keep this window usable with the ordinary Open command.
+        #[cfg(target_os = "windows")]
+        drops: windows_drop::Drops::install(&window),
+        window,
+    })
+}
+
 /// The live window with its GPU surface and egui state.
 pub struct DesktopHost {
+    #[cfg(target_os = "windows")]
+    drops: Option<windows_drop::Drops>,
     window: Arc<Window>,
     gpu: GpuContext,
     /// `None` while the system has taken the window away.
@@ -299,6 +339,8 @@ pub struct DesktopHost {
     /// Joins the window's pointer and touch events with the pens' packets
     /// for the pen's sample stream (see `crate::stylus`).
     pen: crate::stylus::Router,
+    #[cfg(target_os = "android")]
+    android_contacts: android_input::Contacts,
     /// A Windows Ink pen's packets, each with its own pressure.
     #[cfg(target_os = "windows")]
     ink: crate::ink_pen::InkHistory,
@@ -509,7 +551,7 @@ impl DesktopHost {
     fn open_window(
         event_loop: &ActiveEventLoop,
         options: &DesktopOptions,
-    ) -> Result<Arc<Window>, PlatformError> {
+    ) -> Result<OpenedWindow, PlatformError> {
         let attributes = Window::default_attributes()
             .with_title(options.title.clone())
             .with_window_icon(pixel_icon(options));
@@ -521,14 +563,7 @@ impl DesktopHost {
             .with_inner_size(LogicalSize::new(options.width, options.height))
             .with_min_inner_size(LogicalSize::new(360.0, 480.0))
             .with_decorations(options.decorations);
-        let window = Arc::new(
-            event_loop
-                .create_window(system_attributes(attributes, options))
-                .map_err(|error| PlatformError::Window(error.to_string()))?,
-        );
-        #[cfg(target_os = "windows")]
-        resource_icons(&window);
-        Ok(window)
+        create_window(event_loop, system_attributes(attributes, options))
     }
 
     /// Opens the window and its GPU, waiting for the GPU (not in the
@@ -540,7 +575,7 @@ impl DesktopHost {
     ) -> Result<Self, PlatformError> {
         let window = Self::open_window(event_loop, options)?;
         let (gpu, surface) = pollster::block_on(open_gpu(
-            Arc::clone(&window),
+            Arc::clone(&window.window),
             event_loop.owned_display_handle(),
             options.gpu,
         ))?;
@@ -550,11 +585,12 @@ impl DesktopHost {
     /// The host for a window whose GPU is open.
     fn assemble(
         event_loop: &ActiveEventLoop,
-        window: Arc<Window>,
+        opened: OpenedWindow,
         gpu: GpuContext,
         surface: wgpu::Surface<'static>,
         options: &DesktopOptions,
     ) -> Result<Self, PlatformError> {
+        let window = opened.window;
         let size = window.inner_size();
         let surface = WindowSurface::new(surface, &gpu, size.width, size.height)?;
         let painter = EguiPainter::new(&gpu, surface.format());
@@ -580,6 +616,10 @@ impl DesktopHost {
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         let viewports = {
             let viewports = crate::viewports::Shared::default();
+            #[cfg(target_os = "windows")]
+            {
+                viewports.borrow_mut().disable_ole = opened.drops.is_none();
+            }
             crate::viewports::install(&ctx, &viewports);
             viewports
         };
@@ -625,6 +665,8 @@ impl DesktopHost {
             safe_area: SafeAreaInsets::default(),
         };
         Ok(Self {
+            #[cfg(target_os = "windows")]
+            drops: opened.drops,
             window,
             gpu,
             surface: Some(surface),
@@ -653,6 +695,8 @@ impl DesktopHost {
             #[cfg(target_arch = "wasm32")]
             renewing: None,
             pen: crate::stylus::Router::default(),
+            #[cfg(target_os = "android")]
+            android_contacts: android_input::Contacts::default(),
             #[cfg(target_os = "windows")]
             ink: crate::ink_pen::InkHistory::default(),
             #[cfg(target_os = "windows")]
@@ -948,6 +992,10 @@ impl DesktopHost {
                 let mut sample =
                     crate::stylus::PenSample::at(crate::stylus::PenSource::Touch, at, now);
                 sample.pressure = force;
+                #[cfg(target_os = "android")]
+                {
+                    sample.eraser = self.android_contacts.eraser(touch.id);
+                }
                 // A Windows Ink pen: the packet's own pressure, lean, twist
                 // and time, which winit's event does not keep when one
                 // message stands for several packets.
@@ -1033,6 +1081,10 @@ impl DesktopHost {
             allow(unused_mut)
         )]
         let mut raw = self.egui.take_egui_input(&self.window);
+        #[cfg(target_os = "windows")]
+        if let Some(drops) = &self.drops {
+            drops.input(&self.ctx, &self.window, &mut raw);
+        }
         // Where the window is, so a dialog's own window opens over it.
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         egui_winit::update_viewport_info(
@@ -1057,7 +1109,7 @@ impl DesktopHost {
         // The page's clipboard events, and files dropped on it (staged).
         #[cfg(target_arch = "wasm32")]
         {
-            let (events, dropped) = crate::web::page::take_input();
+            let (events, dropped) = crate::web::page::take_input(&self.ctx);
             raw.events.extend(events);
             raw.dropped_files
                 .extend(dropped.into_iter().map(crate::web::page::Staged::handle));
@@ -1247,13 +1299,8 @@ impl DesktopHost {
         // The main window waits hidden for its first frame; these show at
         // once.
         let attributes = system_attributes(attributes, &self.options).with_visible(true);
-        let window = Arc::new(
-            event_loop
-                .create_window(attributes)
-                .map_err(|error| PlatformError::Window(error.to_string()))?,
-        );
-        #[cfg(target_os = "windows")]
-        resource_icons(&window);
+        let opened = create_window(event_loop, attributes)?;
+        let window = opened.window;
         let physical = window.inner_size();
         let surface = self
             .gpu
@@ -1284,6 +1331,8 @@ impl DesktopHost {
         ];
         Ok((
             OsWindow {
+                #[cfg(target_os = "windows")]
+                drops: opened.drops,
                 window,
                 surface,
                 state,
@@ -1305,6 +1354,13 @@ impl DesktopHost {
             .windows
             .find_mut(|native| native.window.id() == window_id)?;
         let surface = tracked.surface;
+        #[cfg(target_os = "windows")]
+        track_file_point(
+            &self.ctx,
+            &tracked.native.window,
+            &mut tracked.native.state,
+            event,
+        );
         let response = tracked
             .native
             .state
@@ -1367,6 +1423,10 @@ impl DesktopHost {
         let Some((key, raw)) = self.windows.get_mut(surface).map(|tracked| {
             let native = &mut tracked.native;
             let mut raw = native.state.take_egui_input(&native.window);
+            #[cfg(target_os = "windows")]
+            if let Some(drops) = &native.drops {
+                drops.input(&ctx, &native.window, &mut raw);
+            }
             egui_winit::update_viewport_info(
                 raw.viewports.entry(tracked.spec.viewport()).or_default(),
                 &ctx,
@@ -1721,7 +1781,7 @@ pub fn run_desktop<A: DesktopApp + 'static>(
 /// graphics API: try Vulkan alone, then OpenGL ES alone, so a surface of
 /// one never blocks the other. A browser offers WebGPU where it works and
 /// WebGL2 otherwise (it decides before the canvas is touched, which takes
-/// one kind of drawing only). Elsewhere every backend is offered at once.
+/// one kind of drawing only). On 32-bit Windows we default to OpenGL.
 async fn open_gpu(
     window: Arc<Window>,
     display: winit::event_loop::OwnedDisplayHandle,
@@ -1740,6 +1800,7 @@ async fn open_gpu(
     for backends in attempts {
         let mut descriptor =
             wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(display.clone()));
+        crate::gpu::configure_backends(&mut descriptor);
         if let Some(backends) = backends {
             descriptor.backends = *backends;
         }
@@ -1910,7 +1971,7 @@ impl<A: DesktopApp> Runner<A> {
             return;
         }
         let window = match DesktopHost::open_window(event_loop, &self.options) {
-            Ok(window) => window,
+            Ok(window) => window.window,
             Err(error) => {
                 crate::web::page::failed(&error.to_string());
                 self.error = Some(error);
@@ -2077,9 +2138,15 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.paused = true;
+        #[cfg(target_os = "android")]
+        if self.host.is_some() {
+            self.app.suspend();
+        }
         // Let go of the surface now: Android takes the window away and a
         // new surface cannot connect to it while the old one is still there.
         if let Some(host) = self.host.as_mut() {
+            #[cfg(target_os = "android")]
+            host.cancel_android_contacts();
             host.surface = None;
         }
     }
@@ -2136,7 +2203,13 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
             return;
         };
         let created = ready.and_then(|(gpu, surface)| {
-            DesktopHost::assemble(event_loop, window, gpu, surface, &self.options)
+            DesktopHost::assemble(
+                event_loop,
+                OpenedWindow { window },
+                gpu,
+                surface,
+                &self.options,
+            )
         });
         self.begin(event_loop, created);
         match (&self.host, &self.error) {
@@ -2202,6 +2275,10 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
             }
             return;
         }
+        #[cfg(target_os = "android")]
+        let Some(event) = host.android_event(event) else {
+            return;
+        };
         host.route_pointer(&event);
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         if let OsWindowEvent::ModifiersChanged(change) = &event {
@@ -2212,6 +2289,8 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
             host.window.request_redraw();
             return;
         }
+        #[cfg(target_os = "windows")]
+        track_file_point(&host.ctx, &host.window, &mut host.egui, &event);
         let response = host.egui.on_window_event(&host.window, &event);
         // egui asks to repaint after any event, the redraw itself included;
         // answering that one would draw forever.
@@ -2265,9 +2344,62 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
     }
 }
 
+// winit 0.30 reports the paths on Windows, but discards OLE's POINTL
+// and receives no regular mouse movement during some Explorer drags.
+// Sample at the event, before a slow frame can displace the destination.
+#[cfg(target_os = "windows")]
+fn track_file_point(
+    ctx: &egui::Context,
+    window: &Window,
+    input: &mut egui_winit::State,
+    event: &OsWindowEvent,
+) {
+    if !matches!(
+        event,
+        OsWindowEvent::HoveredFile(_) | OsWindowEvent::DroppedFile(_)
+    ) {
+        return;
+    }
+    if let Some(point) = sue_windows::screen::file_drop_point()
+        && let Ok(origin) = window.inner_position()
+        && let Some(pos) = file_point_in_window(
+            point,
+            [origin.x, origin.y],
+            egui_winit::pixels_per_point(ctx, window),
+        )
+    {
+        input
+            .egui_input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn file_point_in_window(point: [i32; 2], origin: [i32; 2], scale: f32) -> Option<egui::Pos2> {
+    if !scale.is_finite() || scale <= 0. {
+        return None;
+    }
+    let axis = |i: usize| point[i].saturating_sub(origin[i]) as f32 / scale;
+    Some(egui::pos2(axis(0), axis(1)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_drop_uses_window_local_points_across_monitors_and_dpi() {
+        assert_eq!(
+            file_point_in_window([-1130, 326], [-1880, 26], 1.5),
+            Some(egui::pos2(500., 200.))
+        );
+        assert_eq!(
+            file_point_in_window([400, -120], [80, -200], 2.),
+            Some(egui::pos2(160., 40.))
+        );
+        assert_eq!(file_point_in_window([0, 0], [0, 0], 0.), None);
+    }
 
     #[test]
     fn the_other_windows_wake_the_loop_in_time() {

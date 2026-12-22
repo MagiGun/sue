@@ -61,7 +61,7 @@ fn every_menu_command_is_registered() {
 /// Animation Cels and light table palettes, and the 3D drawing figure's
 /// tool property, and Quick Access's palette menu. Named one by one, so a command no one can reach cannot
 /// hide behind a prefix.
-const IN_PALETTES: [&str; 85] = [
+const IN_PALETTES: [&str; 86] = [
     "anim.camera.key",
     "anim.camera.unkey",
     "anim.light_table.reverse",
@@ -106,6 +106,7 @@ const IN_PALETTES: [&str; 85] = [
     "item_bank.keep_layer",
     "auto.record",
     "auto.play",
+    "auto.preview",
     "auto.new",
     "auto.delete",
     "auto.rename",
@@ -404,6 +405,7 @@ fn the_shortcuts_keep_the_keys_and_names_they_had() {
         ("color.transparent", "C", "Drawing or Transparent Color"),
         ("brush.smaller", "[", "Smaller Brush"),
         ("brush.bigger", "]", "Bigger Brush"),
+        ("sub_tool.find", "Ctrl+F", "Find in Sue Paint"),
         (
             "window.quick_access.at_pointer",
             "Q",
@@ -436,12 +438,22 @@ fn the_palette_offers_what_it_offered() {
         [
             "file.new",
             "file.open",
+            "file.comic_pages",
+            "file.import_report",
             "file.export.png",
+            "file.place_image",
+            "file.preflight",
             "file.fonts",
             "file.import.pose_scanner",
             "file.batch_convert",
             "story.webtoon.right_to_left",
             "story.webtoon.left_to_right",
+            "anim.graph",
+            "anim.pins",
+            "anim.storyboard",
+            "anim.storyboard.add",
+            "anim.storyboard.prev",
+            "anim.storyboard.next",
             "anim.cel.rename_timeline",
             "anim.cel.rename_layer",
             // The Timeline palette's own commands (its menu and right
@@ -452,6 +464,8 @@ fn the_palette_offers_what_it_offered() {
             "anim.edit.cut",
             "anim.edit.copy",
             "anim.edit.paste",
+            "anim.edit.repeat",
+            "anim.motion",
             "anim.edit.delete",
             "anim.clip.split",
             "anim.clip.merge",
@@ -491,10 +505,19 @@ fn the_palette_offers_what_it_offered() {
             "anim.cel.assign_many",
             "anim.cel.create_supported",
             "anim.key.edit_keyed",
+            "window.workspace.manage",
             "window.interface.auto",
             "window.interface.desktop",
             "window.interface.tablet",
             "window.interface.phone",
+            "window.layout.undo",
+            "window.layout.redo",
+            "window.workspace.back",
+            "window.workspace.preset.illustration",
+            "window.workspace.preset.comics",
+            "window.workspace.preset.animation",
+            "window.workspace.preset.lettering",
+            "window.workspace.preset.concept_art",
             "help.shortcuts",
             "help.tips",
             "help.online_guide",
@@ -517,6 +540,21 @@ fn the_palette_offers_what_it_offered() {
             "tool.next",
             "tool.opacity_down",
             "tool.opacity_up",
+            "sub_tool.find",
+            "color.project.show",
+            "color.project.add",
+            "color.project.copy",
+            "color.project.copy_set",
+            "color.project.use",
+            "color.project.edit",
+            "color.project.replace",
+            "color.project.rename",
+            "color.project.remove",
+            "color.project.undo",
+            "color.project.redo",
+            "color.project.new_fill",
+            "color.project.link",
+            "color.project.unlink",
             "color.settings",
             "color.new_set",
             "color.edit_sets",
@@ -532,7 +570,9 @@ fn the_palette_offers_what_it_offered() {
     // Beside the shell's Open File, the studio's Open says what it opens;
     // the File menu keeps the short "Open...".
     assert_eq!(palette[1].label, "Open Picture...");
-    assert_eq!(palette[2].label, "Export as PNG...");
+    assert_eq!(palette[2].label, "Open Comic Pages...");
+    assert_eq!(palette[3].label, "Import Report");
+    assert_eq!(palette[4].label, "Export as PNG...");
     let menus = crate::menus::menus();
     assert_eq!(crate::menus::label_of(&menus, "file.open"), Some("Open..."));
 }
@@ -598,6 +638,26 @@ fn a_key_given_to_a_command_without_one_runs_it() {
         sue_wm::shortcuts::conflicts(&rice, section, table).is_empty(),
         "Ctrl+M is free"
     );
+}
+
+#[test]
+fn workspace_shortcuts_stay_visible_after_switching_layouts() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let table = shortcut_table();
+    let section = super::KEYS_SECTION;
+    let mut rice = sue_rice::RiceSchema::new();
+    rice.register_all(&sue_wm::shortcuts::declarations(section, table))
+        .expect("the key settings register");
+    let name = "window.workspace.preset.comics";
+    let (setting, value) =
+        sue_wm::shortcuts::bind(&rice, section, name, &"Ctrl+M".parse().expect("a chord"));
+    rice.set(&setting, value).expect("the key is kept");
+    let mut paint = crate::studio::SuePaint::default();
+    paint.bound.refresh(&mut paint.menus, &rice, section, table);
+    assert_eq!(paint.keys_of(name), "Ctrl+M");
+    paint.use_preset(name);
+    paint.bound.refresh(&mut paint.menus, &rice, section, table);
+    assert_eq!(paint.keys_of(name), "Ctrl+M");
 }
 
 /// Every key the menus show, pressed: the shortcut code Sue Paint reads

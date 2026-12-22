@@ -645,15 +645,23 @@ impl MenuState {
             .iter()
             .any(|item| state_of(item, request.state).checked.is_some());
         let label_left = if marks { MARK } else { ROW_PAD };
-        // Menus have Regular rows (28) wherever they open, taller for a
-        // finger.
+        let pad = theme.space(Space::P4);
+        let screen = ctx.content_rect().shrink(2.0);
+        // A few more commands can hide the bottom of a menu. Use compact
+        // spacing only where it can show every row without scrolling.
+        // Finger targets keep their full size.
         let row_height = if touch {
             request.density.row()
         } else {
-            Density::Regular.row()
+            let rows = items.iter().filter(|item| selectable(item)).count();
+            let gaps = (items.len() - rows) as f32 * GAP + pad * 2.0;
+            let fit = ((screen.height() - gaps) / rows.max(1) as f32).floor();
+            if fit < Density::Compact.row() {
+                Density::Regular.row()
+            } else {
+                fit.min(Density::Regular.row())
+            }
         };
-        let pad = theme.space(Space::P4);
-        let screen = ctx.content_rect().shrink(2.0);
         let width = ctx
             .fonts_mut(|fonts| {
                 items
@@ -1546,6 +1554,24 @@ mod tests {
             assert!(screen.contains_rect(rect), "{label} at {rect:?}");
         }
         assert!(rig.rect_of("Row 00").unwrap().top() < 260.0, "it moved up");
+    }
+
+    #[test]
+    fn a_few_extra_commands_fit_without_losing_the_last_row() {
+        let names: Vec<String> = (0..16).map(|n| format!("Row {n:02}")).collect();
+        let labels: Vec<&str> = names.iter().map(String::as_str).collect();
+        let items = rows(&labels);
+        let size = vec2(600., 426.);
+        let mut rig = Rig::new(size, pos2(20., 26.));
+        rig.frames(&items, vec![Vec::new(), Vec::new()]);
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for label in labels {
+            assert!(screen.contains_rect(rig.rect_of(label).unwrap()));
+        }
+        assert!(
+            rig.rect_of("Row 01").unwrap().top() - rig.rect_of("Row 00").unwrap().top()
+                >= Density::Compact.row()
+        );
     }
 
     #[test]

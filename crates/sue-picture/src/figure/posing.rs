@@ -4,6 +4,11 @@
 //! closes and spreads the fingers, and hand poses carried between a hand
 //! figure and a body's hands.
 
+mod drag;
+mod limb;
+pub use drag::dragged;
+pub use limb::{held, moved, reached, swiveled};
+
 use super::human::{self, at};
 use super::{
     Body, HAND, IDENTITY, Kind, Mat3, Pose, Side, apply, between, degrees, euler, mul, transpose,
@@ -109,18 +114,28 @@ pub fn limits(body: &Body, joint: usize) -> Limits {
 
 fn clamped(turn: [f32; 3], limits: &Limits) -> [f32; 3] {
     [0, 1, 2].map(|axis| {
-        // An angle is the same a whole turn round.
+        // The shoulders go five degrees past a half turn. Keep an
+        // already legal 184 degrees instead of wrapping it to -176 and
+        // snapping all the way back to the opposite stop.
+        let [lo, hi] = limits[axis];
+        if !turn[axis].is_finite() {
+            return 0.0;
+        }
+        if (lo..=hi).contains(&turn[axis]) || (lo <= -180.0 && hi >= 180.0) {
+            return turn[axis];
+        }
         let mut value = turn[axis] % 360.0;
         if value > 180.0 {
             value -= 360.0;
         } else if value < -180.0 {
             value += 360.0;
         }
-        if limits[axis][0] <= -180.0 && limits[axis][1] >= 180.0 {
-            turn[axis]
-        } else {
-            value.clamp(limits[axis][0], limits[axis][1])
+        if hi > 180.0 && value < lo && value + 360.0 - hi < lo - value {
+            value += 360.0;
+        } else if lo < -180.0 && value > hi && lo - (value - 360.0) < value - hi {
+            value -= 360.0;
         }
+        value.clamp(lo, hi)
     })
 }
 
@@ -381,176 +396,6 @@ fn dotted(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// `pose` with the limb `[upper, lower, end]` bent so that `end` (the
-/// wrist or ankle) comes to `target` (a point in the world), or as near
-/// as the limb reaches: the lower joint folds in the plane the limb is
-/// already bent in (or about its hinge when it is straight), the upper
-/// one turns the least that carries the end there.
-#[must_use]
-pub fn reached(
-    pose: &Pose,
-    body: &Body,
-    [upper, lower, end]: [usize; 3],
-    target: [f32; 3],
-    keep: bool,
-) -> Pose {
-    let shaped = human::shaped(body);
-    let mut out = pose.clone();
-    let most = upper.max(lower).max(end);
-    if most >= shaped.joints.len() {
-        return out;
-    }
-    if out.0.len() <= most {
-        out.0.resize(most + 1, [0.0; 3]);
-    }
-    let placed = human::posed(&out, &shaped, body);
-    let (a, b, c) = (placed[upper].0, placed[lower].0, placed[end].0);
-    let (first, second) = (minus(b, a), minus(c, b));
-    let (l1, l2) = (long(first), long(second));
-    if l1 < 1e-6 || l2 < 1e-6 {
-        return out;
-    }
-    let to = minus(own_space(body, target), a);
-    let far = long(to).clamp((l1 - l2).abs() + 1e-4, l1 + l2 - 1e-4);
-    let angle = |cos: f32| cos.clamp(-1.0, 1.0).acos().to_degrees();
-    // The angle inside the joint now, and the one that reaches.
-    let now = angle(-dotted(first, second) / (l1 * l2));
-    let want = angle((l1 * l1 + l2 * l2 - far * far) / (2.0 * l1 * l2));
-    // The plane it folds in: the one it is bent in, or square to its
-    // hinge when it is straight (a body's elbow and knee turn about
-    // their own x; the knee the other way).
-    let range = limits(body, lower)[0];
-    let way = if range[0].abs() > range[1].abs() {
-        -1.0
-    } else {
-        1.0
-    };
-    let hinge = apply(&placed[lower].1, [way, 0.0, 0.0]);
-    let axis = unit(crossed(first, second))
-        .filter(|_| now < 178.0)
-        .unwrap_or(hinge);
-    let fold = about(axis, now - want);
-    let lower_frame = mul(&fold, &placed[lower].1);
-    out.0[lower] = degrees(&mul(&transpose(&placed[upper].1), &lower_frame));
-    if keep {
-        out.0[lower] = clamped(out.0[lower], &limits(body, lower));
-    }
-    // Where the end now is, turned about the limb's top to the target.
-    let placed = human::posed(&out, &shaped, body);
-    let reach = minus(placed[end].0, a);
-    let parent = shaped.joints[upper]
-        .parent
-        .map_or(IDENTITY, |parent| placed[parent].1);
-    if let (Some(from), Some(toward)) = (unit(reach), unit(to)) {
-        let turned = mul(&between(from, toward), &placed[upper].1);
-        out.0[upper] = degrees(&mul(&transpose(&parent), &turned));
-    }
-    if keep {
-        out = limited(&out, body);
-    }
-    out
-}
-
-/// `pose` with every limb whose end is in `pins` (hands and feet, by
-/// joint) bent back to where that end was in `before`: what keeps a
-/// pinned hand or foot in place while the rest of the body is posed.
-#[must_use]
-pub fn held(pose: &Pose, before: &Pose, body: &Body, pins: &[usize], keep: bool) -> Pose {
-    if pins.is_empty() {
-        return pose.clone();
-    }
-    let was = super::solve(before, body);
-    let mut out = pose.clone();
-    for &pin in pins {
-        if let Some(limb) = limb_of(body, pin)
-            && limb[2] == pin
-            && let Some((target, _)) = was.get(pin)
-        {
-            out = reached(&out, body, limb, *target, keep);
-        }
-    }
-    out
-}
-
-/// The body moved whole by `shift` (in the world), its held hands and
-/// feet staying where they are: the pose its limbs take and where the
-/// figure then stands. What holds are the `pins`, and the feet of a
-/// body that keeps to the ground (so dragging its hips down bends its
-/// knees, and it cannot be lifted off the floor; feet that are not
-/// pinned go across with it). With nothing held the figure just moves.
-#[must_use]
-pub fn moved(
-    pose: &Pose,
-    body: &Body,
-    shift: [f32; 3],
-    pins: &[usize],
-    keep: bool,
-) -> (Pose, [f32; 3]) {
-    let grounded = body.ground && body.kind == Kind::Body;
-    let before = super::solve(pose, body);
-    let mut holds: Vec<usize> = pins.to_vec();
-    if grounded {
-        for foot in [at::LEGS[0][2], at::LEGS[1][2]] {
-            if !holds.contains(&foot) {
-                holds.push(foot);
-            }
-        }
-    }
-    // Where the figure stands afterwards: a body that keeps to the
-    // ground is not lifted or sunk, its legs take that up.
-    let stood = body.place.position;
-    let position = if grounded {
-        [stood[0] + shift[0], stood[1], stood[2] + shift[2]]
-    } else {
-        [0, 1, 2].map(|axis| stood[axis] + shift[axis])
-    };
-    // The limbs reach for their holds on a copy that does not keep to
-    // the ground, placed where the body is to end up.
-    let loose = Body {
-        ground: false,
-        ..*body
-    };
-    let Some(root) = human::shaped(body).order.first().copied() else {
-        return (pose.clone(), position);
-    };
-    let (Some(now), Some(free)) = (
-        before.get(root).map(|placed| placed.0),
-        super::solve(pose, &loose).get(root).map(|placed| placed.0),
-    ) else {
-        return (pose.clone(), position);
-    };
-    let mut loose = loose;
-    loose.place.position = [0, 1, 2].map(|axis| stood[axis] + shift[axis] + now[axis] - free[axis]);
-    let mut out = pose.clone();
-    for &hold in &holds {
-        if let Some(limb) = limb_of(&loose, hold)
-            && limb[2] == hold
-            && let Some((target, _)) = before.get(hold)
-        {
-            // A pinned hand or foot stays where it is; a foot only the
-            // ground holds goes across with the body and stays down.
-            let target = if pins.contains(&hold) {
-                *target
-            } else {
-                [target[0] + shift[0], target[1], target[2] + shift[2]]
-            };
-            out = reached(&out, &loose, limb, target, keep);
-            // The held hand or foot keeps facing the way it did (a
-            // foot stays flat on the floor as its knee bends).
-            let placed = super::solve(&out, &loose);
-            if let (Some((_, above)), Some((_, was))) = (placed.get(limb[1]), before.get(hold)) {
-                let turn = degrees(&mul(&transpose(above), was));
-                out.0[hold] = if keep {
-                    clamped(turn, &limits(body, hold))
-                } else {
-                    turn
-                };
-            }
-        }
-    }
-    (out, position)
-}
-
 /// `pose` with the trunk leaned so the foot of the neck comes toward
 /// `target` (a point in the world): the spine takes half the turn, the
 /// chest the rest. On a figure without a trunk of its own (a hand, a
@@ -652,7 +497,7 @@ fn gathered(finger: usize, curl: f32) -> f32 {
 }
 
 /// Sue's hand poses, in [`super::HAND_PRESETS`]' order.
-const HAND_SHAPES: [HandShape; 16] = [
+const HAND_SHAPES: [HandShape; super::HAND_PRESETS.len()] = [
     // Open hand.
     (
         [
@@ -766,6 +611,49 @@ const HAND_SHAPES: [HandShape; 16] = [
         [[0.0, 0.0, 0.0, 2.0], CURLED, CURLED, CURLED],
         [-8.0, 0.0, 0.0, 24.0],
     ),
+    // Cupped palm. Curve the outside edge more than the index finger.
+    (
+        [
+            [14., 11., 5., 2.],
+            [19., 17., 8., 0.],
+            [26., 21., 10., -1.],
+            [35., 28., 14., -3.],
+        ],
+        [8., 8., 6., 12.],
+    ),
+    // Beckoning finger. Keep the first knuckle high against the fist.
+    (
+        [
+            [-5., 77., 37., 6.],
+            [74., 94., 58., 0.],
+            [82., 98., 60., 0.],
+            [87., 102., 64., 0.],
+        ],
+        THUMB_IN,
+    ),
+    // Pinky promise.
+    ([CURLED, CURLED, CURLED, [-7., 11., 5., -16.]], THUMB_IN),
+    // Hook grip. Carry a handle with the last two joints of each finger.
+    (
+        [
+            [12., 87., 57., 2.],
+            [10., 94., 60., 0.],
+            [12., 92., 60., -1.],
+            [20., 83., 55., -2.],
+        ],
+        [7., 12., 7., 19.],
+    ),
+    // Page grip. The thumb holds the page and the other fingers cradle
+    // the cover, with the index finger free to turn a leaf.
+    (
+        [
+            [9., 8., 4., 5.],
+            [20., 17., 7., 1.],
+            [33., 27., 12., -3.],
+            [48., 39., 19., -7.],
+        ],
+        [-9., 18., 15., -18.],
+    ),
 ];
 
 /// Hand pose `index` of Sue's own ([`super::HAND_PRESETS`]) for the
@@ -789,7 +677,14 @@ pub fn hand_pose(body: &Body, index: usize) -> Pose {
         pose.0[first][1] = gathered(finger, pose.0[first][0]);
     }
     if thumb[3] == WRAPPED {
-        let wrap = thumb_wrap();
+        let mut wrap = thumb_wrap();
+        // The old fist's wrap extends beyond the editor's thumb stops.
+        // Keep old poses exact and use the stopped wrap on the new ones.
+        if index >= super::gestures::FIRST_HAND {
+            for (turn, range) in wrap.iter_mut().zip(&HAND_LIMITS[13..]) {
+                *turn = clamped(*turn, range);
+            }
+        }
         pose.0[13..16].copy_from_slice(&wrap);
         return pose;
     }

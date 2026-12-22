@@ -865,6 +865,7 @@ fn fg_00_49_17_transform_interpolation_scale_and_angle_numbers() {
     // rightmost Angle number) turns the picture too.
     paint.command("edit.transform.scale");
     paint.settle(3);
+    super::paint_handles::transform_settings(&mut paint);
     let fields = angle_fields(&mut paint);
     assert!(
         fields.len() >= 2,

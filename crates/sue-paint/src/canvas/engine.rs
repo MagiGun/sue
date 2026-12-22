@@ -21,8 +21,8 @@
 //! to, Shift's straight line, post correction (the samples smoothed and
 //! the stroke drawn again from them) and Smart Shape (the stroke drawn
 //! again as the shape it was meant to be). A flick is the engine's own
-//! (`sue_brush::input`): the canvas only turns it off for a straight line
-//! and a line on a ruler or the grid.
+//! (`sue_brush::input`). The canvas turns it off for straight or snapped
+//! lines, recognized shapes and strokes that stop before the lift.
 //!
 //! Every brush sub tool paints here. A plain round tip (the pens and the
 //! pencils) is laid as coverage on the pool's threads, one worker for each
@@ -67,6 +67,67 @@ const PENDING: usize = 4096;
 /// How far from the press a stream sample may be to be the press, in
 /// screen points.
 const NEAR: f32 = 24.0;
+
+/// A pen may first report its pressure after landing. The input pipeline
+/// holds those early samples for the first reading. A force-free finger
+/// needs immediate ink, so only wait on the touch route if there is
+/// evidence of a pen in this contact.
+fn stream_device(down: &PenSample, following: &[PenSample]) -> Device {
+    match down.source {
+        PenSource::Mouse => Device::MOUSE,
+        PenSource::Touch => {
+            let has_pen = std::iter::once(down)
+                .chain(
+                    following
+                        .iter()
+                        .filter(|sample| sample.source == down.source)
+                        .take_while(|sample| sample.kind == PenKind::Move),
+                )
+                .any(|sample| {
+                    sample.pressure.is_some()
+                        || sample.tilt.is_some()
+                        || sample.twist.is_some()
+                        || sample.eraser
+                });
+            if has_pen {
+                Device::Pen
+            } else {
+                Device::Constant(1.0)
+            }
+        }
+        _ => Device::Pen,
+    }
+}
+
+/// Did the pen settle before lifting? Test in screen points so a little
+/// tablet jitter or zooming in on a corner does not change the gesture.
+/// A silent pen can stop just as one still sending pressure packets can.
+/// Use the device clock, independent of how frames batch the events.
+fn stopped_before_lift(raw: &[Sample], at: [f32; 2], time: f64, zoom: f32) -> bool {
+    const REST_SECONDS: f64 = 0.030;
+    const REST_RADIUS: f32 = 1.0;
+    if !time.is_finite() || !(zoom.is_finite() && zoom > 0.0) {
+        return false;
+    }
+    let mut latest = time;
+    for sample in raw.iter().rev() {
+        let dx = (at[0] - sample.pos[0]) * zoom;
+        let dy = (at[1] - sample.pos[1]) * zoom;
+        let distance_sq = dx * dx + dy * dy;
+        if !sample.time.is_finite()
+            || sample.time > latest
+            || !distance_sq.is_finite()
+            || distance_sq > REST_RADIUS * REST_RADIUS
+        {
+            return false;
+        }
+        if time - sample.time >= REST_SECONDS {
+            return true;
+        }
+        latest = sample.time;
+    }
+    false
+}
 
 /// One copy of a stroke: the stroke itself, or one of symmetry's.
 #[derive(Debug)]
@@ -197,7 +258,14 @@ pub(crate) fn brush_of(sub: &SubTool, eraser: bool, round: bool) -> Option<LineB
     if !sub.tool.paints() && !is_blender(sub) {
         return None;
     }
-    let mut brush = crate::brush::engine::line_brush(&sub.tip, base.as_ref());
+    // Transparent drawing temporarily turns a brush into an eraser.
+    // Choose its mask before collecting image resources so white paper
+    // in an opaque stamp cannot cut out the whole rectangle.
+    let mut tip = sub.tip;
+    if eraser {
+        tip.keep_colors = false;
+    }
+    let mut brush = crate::brush::engine::line_brush(&tip, base.as_ref());
     let preset = &mut brush.preset;
     if round {
         *preset = round_of(preset);
@@ -207,25 +275,43 @@ pub(crate) fn brush_of(sub: &SubTool, eraser: bool, round: bool) -> Option<LineB
         apply_behaviours(preset, behaviours, sub.tip.grain);
     }
     if !round && let Some(rows) = &sub.brush_rows.preset {
-        crate::brush_rows::apply_preset_rows(&mut brush, rows, &sub.tip);
+        crate::brush_rows::apply_preset_rows(&mut brush, rows, &tip);
     }
-    // A paper made from a material travels with the brush's pictures.
-    if let Some(sue_brush::paint::PaperChoice::Picture(hash)) =
-        sue_brush::paint::Behaviours::from_preset(&brush.preset)
-            .texture
-            .map(|texture| texture.paper)
-        && !brush.pictures.iter().any(|(known, _)| *known == hash)
-        && let Some(picture) = crate::material_props::paper(&hash)
+    // A paper and the pictures of the second tip travel with the
+    // primary tips, so vector lines replay without the local library.
+    let applied = sue_brush::paint::Behaviours::from_preset(&brush.preset);
+    let paper = applied.texture.and_then(|texture| match texture.paper {
+        sue_brush::paint::PaperChoice::Picture(hash) => Some(hash),
+        sue_brush::paint::PaperChoice::Builtin(_) => None,
+    });
+    for hash in paper
+        .into_iter()
+        .chain(applied.dual.into_iter().flat_map(|dual| dual.pictures))
     {
-        brush.pictures.push((hash, picture));
+        if !brush.pictures.iter().any(|(known, _)| *known == hash)
+            && let Some(picture) = crate::material_props::paper(&hash)
+        {
+            brush.pictures.push((hash, picture));
+        }
     }
     let preset = &mut brush.preset;
+    sub.brush_rows.response.write_to(preset);
     preset.input.stabilization = sub.stabilization;
     preset.input.by_speed = sub.adjust_by_speed;
     preset.input.post_correction = sub.correction;
     preset.input.flick = sub.flick;
     preset.input.smart_shape = sub.smart_shape;
     preset.erase |= eraser;
+    if preset.erase {
+        // A wet stroke replaces the layer's pixels directly. Erasing
+        // must take the coverage path, including for a mixing brush
+        // temporarily drawing with transparent ink. Leave the saved
+        // sub tool and any previously recorded brushes untouched.
+        preset.mix = None;
+        if matches!(preset.engine, EngineKind::Blend(_)) {
+            preset.engine = EngineKind::Dab;
+        }
+    }
     Some(brush)
 }
 
@@ -467,6 +553,20 @@ impl EngineStroke {
             let end = self.raw.last().map_or(at, |sample| sample.pos);
             self.send(Sample::new(Kind::Up, end, time));
             return;
+        }
+        if self.brush.preset.input.flick && stopped_before_lift(&self.raw, at, time, self.zoom) {
+            // Only the lift carries the line forward. Suppress it before
+            // the workers see Up, including a job queued behind a slow
+            // paint stroke. Use the same brush on replay and correction.
+            self.brush.preset.input.flick = false;
+            for copy in &mut self.copies {
+                copy.worker.suppress_flick();
+            }
+            if let Some(keep) = self.keep.as_mut() {
+                let brush = Arc::make_mut(&mut keep.brush);
+                brush.preset.input.flick = false;
+                keep.recorder.set_brush_hash(brush.hash());
+            }
         }
         let end = at;
         if self.line || at != self.last.pos {
@@ -783,11 +883,8 @@ impl SuePaint {
         };
         let p = doc.view.to_picture(viewport, size, pos);
         // A layer that keyframes move: the point of it that shows there.
-        let p = match self.stroke_warp {
-            Some(m) => [
-                m[0] * p.x + m[1] * p.y + m[4],
-                m[2] * p.x + m[3] * p.y + m[5],
-            ],
+        let p = match &self.stroke_warp {
+            Some(map) => map.at([p.x, p.y]),
             None => [p.x, p.y],
         };
         [p[0] - offset[0] as f32, p[1] - offset[1] as f32]
@@ -797,14 +894,15 @@ impl SuePaint {
     /// frame shown moves it (its keyframes, a keyed folder round it, a 2D
     /// camera round it while Render 2D Camera shows the canvas through
     /// it); `None` when nothing moves it.
-    fn keyed_warp(&self, arena: &sue_core::Arena) -> Option<[f32; 6]> {
+    fn keyed_warp(&self, arena: &sue_core::Arena) -> Option<crate::composite::SampleMap> {
         if !self.timeline_on {
             return None;
         }
         let info = self.mask_drawable(arena).ok()?;
         let doc = self.doc()?;
         // The cameras as the canvas shows them (Playback Settings).
-        crate::anim::frame_view(arena, doc.picture, doc.frame, None, None)?.warp(arena, info.id)
+        crate::anim::frame_view(arena, doc.picture, doc.frame, None, None)?
+            .sample_map(arena, info.id)
     }
 
     /// A stream sample as the worker takes it.
@@ -1059,12 +1157,7 @@ impl SuePaint {
         let source = match down {
             Some(at) => {
                 let source = self.pen_stream[at].source;
-                if source == PenSource::Mouse {
-                    settings.device = Device::MOUSE;
-                } else if self.pen_stream[at].pressure.is_none() {
-                    // A finger on a screen that does not feel force.
-                    settings.device = Device::Constant(1.0);
-                }
+                settings.device = stream_device(&self.pen_stream[at], &self.pen_stream[at + 1..]);
                 settings.curve = self.pen_curve;
                 let stream = std::mem::take(&mut self.pen_stream);
                 first.extend(
@@ -1868,6 +1961,53 @@ fn tile_rects(origins: impl Iterator<Item = [i32; 2]>, offset: [i64; 2]) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deliberate_stops_allow_a_point_of_tablet_jitter_at_any_zoom() {
+        for zoom in [0.125, 1.0, 8.0] {
+            let sample = |x: f32, ms: f64| Sample::new(Kind::Move, [x / zoom, 0.0], ms * 0.001);
+            let at = [0.0, 0.0];
+            let mut raw = vec![sample(16.0, 10.0), sample(0.0, 15.0)];
+            assert!(!stopped_before_lift(&raw, at, 0.032, zoom));
+            assert!(stopped_before_lift(&raw, at, 0.049, zoom));
+            raw.extend([sample(0.7, 21.0), sample(-0.3, 39.0)]);
+            assert!(stopped_before_lift(&raw, at, 0.049, zoom));
+            // A change of direction returning to the same point still moves.
+            raw[2] = sample(4.0, 21.0);
+            assert!(!stopped_before_lift(&raw, at, 0.049, zoom));
+            raw[2] = sample(0.5, 40.0);
+            assert!(!stopped_before_lift(&raw, at, 0.049, zoom));
+        }
+    }
+
+    #[test]
+    fn a_pressureless_landing_keeps_the_pen_sensitive_and_the_finger_live() {
+        let mut down = PenSample::at(PenSource::WinTab, [0.0, 0.0], 0.0);
+        down.kind = PenKind::Down;
+        for source in [
+            PenSource::WinTab,
+            PenSource::Browser,
+            PenSource::XInput,
+            PenSource::WaylandTablet,
+        ] {
+            down.source = source;
+            assert_eq!(stream_device(&down, &[]), Device::Pen);
+        }
+        down.source = PenSource::Touch;
+        let mut pressure = PenSample::at(PenSource::Touch, [2.0, 1.0], 0.01);
+        assert_eq!(stream_device(&down, &[pressure]), Device::Constant(1.0));
+        pressure.pressure = Some(0.15);
+        assert_eq!(stream_device(&down, &[pressure]), Device::Pen);
+        let mut up = down;
+        up.kind = PenKind::Up;
+        assert_eq!(stream_device(&down, &[up, pressure]), Device::Constant(1.0));
+        pressure.source = PenSource::WinTab;
+        assert_eq!(stream_device(&down, &[pressure]), Device::Constant(1.0));
+        down.tilt = Some([0.1, 0.2]);
+        assert_eq!(stream_device(&down, &[]), Device::Pen);
+        down.source = PenSource::Mouse;
+        assert_eq!(stream_device(&down, &[]), Device::MOUSE);
+    }
 
     /// A line along x with a wobble, lifted at its end.
     fn wobbly(count: usize) -> Vec<Sample> {

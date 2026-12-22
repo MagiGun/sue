@@ -1,0 +1,344 @@
+//! Channel, interpolation, point selection and exact numeric entry.
+
+use super::*;
+use crate::panels::timeline::icon;
+use sue_wm::ui::Tip;
+
+struct Row {
+    rect: Rect,
+    gap: f32,
+}
+
+impl Row {
+    fn take(&mut self, width: f32) -> Rect {
+        let rect = Rect::from_min_size(
+            self.rect.min,
+            vec2(width.min(self.rect.width().max(0.0)), self.rect.height()),
+        );
+        self.rect.min.x = rect.right() + self.gap;
+        rect
+    }
+
+    fn square(&mut self) -> Rect {
+        self.take(self.rect.height())
+    }
+}
+
+/// Exact values shown while a numeric field is being dragged. The egui
+/// field needs its last value back on the next frame to continue a drag.
+fn display(source: Source<'_>, pick: Pick, drag: Option<Drag>) -> Option<[f64; 2]> {
+    match drag {
+        Some(Drag::Key { to, value, .. }) => {
+            Some([to.frame(source.rate) as f64, value * source.multiplier()])
+        }
+        Some(Drag::Handle { offset, .. }) => {
+            let key = source.keys()[pick.index(source.keys())?];
+            Some([
+                (key.time.seconds() + offset[0]) * source.rate.as_f64(),
+                (key.value + offset[1]) * source.multiplier(),
+            ])
+        }
+        None => source.point(source.keys(), pick),
+    }
+}
+
+impl Graph {
+    pub(super) fn controls(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        source: &mut Source<'_>,
+        action: &mut Action,
+        theme: &Theme,
+    ) -> Rect {
+        let side = Density::of(ui).icon_button();
+        let gap = theme.space(Space::P2);
+        let left = area.left() + gap;
+        let right = area.right() - gap;
+        let mut row = Row {
+            rect: Rect::from_min_max(
+                pos2(left, area.top() + gap),
+                pos2(right, area.top() + gap + side),
+            ),
+            gap,
+        };
+        let names = [
+            tr!("position-x"),
+            tr!("position-y"),
+            tr!("scale"),
+            tr!("rotation"),
+            tr!("center-of-rotation-x"),
+            tr!("center-of-rotation-y"),
+            tr!("opacity"),
+        ];
+        let names: Vec<String> = names
+            .into_iter()
+            .enumerate()
+            .map(|(channel, name)| {
+                let count = (Source { channel, ..*source }).keys().len();
+                if count == 0 {
+                    name
+                } else {
+                    format!("{name} ({count})")
+                }
+            })
+            .collect();
+        let channel_width = (area.width() - 3.0 * (side + gap) - 2.0 * gap).clamp(54.0, 6.0 * side);
+        let mut index = source.channel;
+        let response = wm_ui::dropdown("graph-channel", &mut index, &names)
+            .label(&tr!("graph-channel"))
+            .show_at(ui, row.take(channel_width), theme);
+        wm_ui::tooltip(response, &Tip::new(&tr!("graph-channel")), theme);
+        if index != source.channel {
+            source.channel = index;
+            self.choose(*source);
+        }
+        if wm_ui::icon_button("graph-fit", icon("zoom-fit"), &tr!("graph-fit"))
+            .show_at(ui, row.square(), theme)
+            .clicked()
+        {
+            self.view = Some(View::fit(*source));
+        }
+        let at = Pick::key(source.time(source.frame));
+        if wm_ui::icon_button("graph-add", icon("keyframe-add"), &tr!("add-keyframe"))
+            .enabled(!source.locked && at.index(source.keys()).is_none())
+            .show_at(ui, row.square(), theme)
+            .clicked()
+        {
+            self.selected = source.add(
+                [
+                    f64::from(source.frame),
+                    source.current() * source.multiplier(),
+                ],
+                action,
+            );
+        }
+        if wm_ui::icon_button("graph-delete", icon("minus"), &tr!("delete-keyframe"))
+            .enabled(!source.locked && self.selected.is_some())
+            .show_at(ui, row.square(), theme)
+            .clicked()
+            && let Some(pick) = self.selected.take()
+        {
+            action.edit = source.delete(pick);
+        }
+        if let Some(pick) = self.selected {
+            if row.rect.width() < side * 11.5
+                && area.height() > 5.0 * side
+                && area.width() >= 8.0 * side
+            {
+                row.rect = Rect::from_min_max(
+                    pos2(left, row.rect.bottom() + gap),
+                    pos2(right, row.rect.bottom() + gap + side),
+                );
+            }
+            self.point_controls(ui, &mut row, *source, pick, action, theme);
+        }
+        let remaining = row.rect.width();
+        let keyed = source.camera || motion::keyframes_on(source.entity);
+        if !keyed
+            && !source.keys().is_empty()
+            && remaining >= side
+            && wm_ui::icon_button(
+                "graph-enable",
+                icon("keyframes"),
+                &tr!("enable-layer-keyframes"),
+            )
+            .enabled(!source.locked)
+            .show_at(ui, row.square(), theme)
+            .clicked()
+        {
+            action.edit = Some(motion::enable_keyframes(source.entity.id(), true));
+        }
+        if row.rect.width() >= side * 2.0 {
+            let text = if source.locked {
+                tr!("graph-locked")
+            } else if !keyed && !source.keys().is_empty() {
+                tr!("graph-disabled")
+            } else {
+                source.entity.name().to_owned()
+            };
+            ui.painter().with_clip_rect(row.rect).text(
+                row.rect.left_center() + egui::Vec2::X * gap,
+                Align2::LEFT_CENTER,
+                text,
+                theme.text_font(TextRole::Caption),
+                if source.locked {
+                    theme.danger()
+                } else {
+                    theme.text_muted()
+                },
+            );
+        }
+        let size = theme.text_font(TextRole::Caption).size;
+        let top = row.rect.bottom() + 2.0 * gap;
+        ui.painter()
+            .hline(area.x_range(), top - gap, theme.hairline());
+        Rect::from_min_max(
+            pos2(left + size * 4.3, top + size + 3.0 * gap),
+            pos2(right - size * 0.8, area.bottom() - size * 0.65),
+        )
+    }
+
+    fn point_controls(
+        &mut self,
+        ui: &mut Ui,
+        row: &mut Row,
+        source: Source<'_>,
+        mut pick: Pick,
+        action: &mut Action,
+        theme: &Theme,
+    ) {
+        let keys = source.keys();
+        let Some(segment) = pick.segment(keys) else {
+            return;
+        };
+        let key = keys[segment];
+        let side = row.rect.height();
+        if row.rect.width() < 2.5 * side {
+            return;
+        }
+        let mut names = vec![
+            tr!("keyframe-smooth"),
+            tr!("keyframe-linear"),
+            tr!("keyframe-hold"),
+        ];
+        let mut ease = if graph::manual(source.entity, source.name(), key.time) {
+            names.push(tr!("graph-manual"));
+            3
+        } else {
+            match Ease::of(key.interpolation) {
+                Ease::Smooth => 0,
+                Ease::Linear => 1,
+                Ease::Hold => 2,
+            }
+        };
+        let before = ease;
+        let response = wm_ui::dropdown("graph-ease", &mut ease, &names)
+            .label(&tr!("keyframe-interpolation"))
+            .enabled(!source.locked)
+            .show_at(ui, row.take((4.1 * side).min(row.rect.width())), theme);
+        wm_ui::tooltip(response, &Tip::new(&tr!("graph-ease-help")), theme);
+        if before != ease
+            && !source.locked
+            && let Some(ease) = Ease::ALL.get(ease)
+        {
+            action.edit = graph::set_ease(
+                source.arena,
+                source.entity.id(),
+                source.name(),
+                key.time,
+                *ease,
+            );
+            self.selected = Some(Pick::key(pick.time));
+            return;
+        }
+        if row.rect.width() < 2.2 * side {
+            return;
+        }
+        let mut parts = vec![None];
+        let mut labels = vec![tr!("graph-key")];
+        for (side, name) in [(Side::In, tr!("graph-in")), (Side::Out, tr!("graph-out"))] {
+            if source
+                .point(
+                    keys,
+                    Pick {
+                        side: Some(side),
+                        ..pick
+                    },
+                )
+                .is_some()
+            {
+                parts.push(Some(side));
+                labels.push(name);
+            }
+        }
+        let mut part = parts
+            .iter()
+            .position(|&item| item == pick.side)
+            .unwrap_or(0);
+        let response = wm_ui::dropdown("graph-part", &mut part, &labels)
+            .label(&tr!("graph-part"))
+            .enabled(parts.len() > 1)
+            .show_at(ui, row.take(2.5 * side), theme);
+        wm_ui::tooltip(response, &Tip::new(&tr!("graph-part")), theme);
+        if pick.side != parts[part] {
+            pick.side = parts[part];
+            self.selected = Some(pick);
+        }
+        if row.rect.width() < side * 4.0 {
+            return;
+        }
+        let Some(mut point) = display(source, pick, self.pending.and_then(|p| p.drag)) else {
+            return;
+        };
+        let width = ((row.rect.width() - row.gap) * 0.5).min(side * 3.25);
+        let key = pick.side.is_none();
+        let mut field_drag = false;
+        let mut field_end = false;
+        let mut change = false;
+        point[0] += 1.0;
+        for (axis, value) in point.iter_mut().enumerate() {
+            let (label, suffix) = if axis == 0 {
+                (tr!("graph-point-frame"), tr!("graph-frame-unit"))
+            } else {
+                (tr!("graph-point-value"), source.suffix().to_owned())
+            };
+            let range = if axis == 0 && key {
+                1.0..=f64::from(source.length)
+            } else {
+                -1e10..=1e10
+            };
+            let response = wm_ui::number_field(
+                (
+                    "graph-field",
+                    source.entity.id(),
+                    source.channel,
+                    pick.time,
+                    pick.side,
+                    axis,
+                ),
+                value,
+            )
+            .label(&label)
+            .suffix(&suffix)
+            .range(range)
+            .speed(if axis == 0 {
+                if key { 0.25 } else { 0.025 }
+            } else {
+                0.1
+            })
+            .decimals(if axis == 0 && key { 0 } else { 3 })
+            .step(if axis == 0 && key { 1.0 } else { 0.01 })
+            .enabled(!source.locked)
+            .show_at(ui, row.take(width), theme);
+            let response = wm_ui::tooltip(response, &Tip::new(&label), theme);
+            field_drag |= response.dragged();
+            field_end |= response.drag_stopped();
+            change |= response.changed();
+        }
+        point[0] -= 1.0;
+        if source.locked || self.cancelled {
+            return;
+        }
+        if field_drag {
+            self.pending = Some(Pending {
+                pick,
+                revision: source.entity.revision(),
+                origin: None,
+                drag: source.propose(pick, point),
+            });
+        } else {
+            let drag = if field_end && self.pending.is_some_and(|pending| pending.origin.is_none())
+            {
+                self.pending.take().and_then(|pending| pending.drag)
+            } else if change {
+                source.propose(pick, point)
+            } else {
+                None
+            };
+            if let Some(drag) = drag {
+                self.commit(source, drag, action);
+            }
+        }
+    }
+}

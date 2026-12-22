@@ -10,8 +10,14 @@ mod edit;
 mod export;
 mod exposure;
 pub(crate) mod forms;
+mod graph;
+mod lip_cues;
 pub(crate) mod menu;
+pub(crate) mod pins;
 mod playback;
+pub(crate) mod presets;
+mod preview_audio;
+pub(crate) mod storyboard;
 mod tracks;
 mod view;
 
@@ -28,7 +34,7 @@ use sue_wm::export::{ExportDialog, SoundSettings};
 use sue_wm::ui::Density;
 use sue_wm::{AppletContext, Theme};
 
-use crate::anim::editing::{Clipboard, Selection};
+use crate::anim::editing::{Selection, range::Frames};
 use crate::dock::Palette;
 use crate::panels::header;
 use crate::studio::SuePaint;
@@ -46,6 +52,8 @@ pub(crate) const MENU: &[&str] = &[
     "anim.edit.cut",
     "anim.edit.copy",
     "anim.edit.paste",
+    "anim.edit.repeat",
+    "anim.motion",
     "anim.cel.assign",
     "anim.cel.assign_many",
     "anim.cel.create_supported",
@@ -93,6 +101,12 @@ pub(crate) const MENU: &[&str] = &[
     "anim.timeline.settings",
     "anim.timeline.edit",
     "anim.exposure_sheet",
+    "anim.graph",
+    "anim.pins",
+    "anim.storyboard",
+    "anim.storyboard.add",
+    "anim.storyboard.prev",
+    "anim.storyboard.next",
     "anim.onion",
     "anim.onion_settings",
     "anim.light_table",
@@ -230,10 +244,18 @@ pub(crate) struct Press {
 /// What the Timeline palette keeps between frames besides its view.
 #[derive(Default)]
 pub(crate) struct AnimUi {
+    /// The timeline's curve view, including any uncommitted gesture.
+    pub graph: graph::Graph,
     /// The frames picked, on their tracks.
     pub selection: Option<Selection>,
+    /// Selection row numbers are local to this picture.
+    pub selection_picture: Option<EntityId>,
     /// What Cut or Copy took.
-    pub clipboard: Clipboard,
+    pub clipboard: Frames,
+    /// A pending preset export and the last local library change.
+    pub motion: presets::LibraryState,
+    /// The last storyboard panel visited and a pending file picker.
+    pub board: storyboard::State,
     /// The settings an export's dialog kept, until its file is picked.
     pub pending: export::Pending,
     /// The sound export dialog, while it is open.
@@ -262,8 +284,8 @@ pub(crate) struct AnimUi {
     /// The changes a marker's drag has shown so far, undone and kept as
     /// one step when it ends.
     pub marker_live: Vec<crate::doc::Edit>,
-    /// Each sound's waveform: its revision, and its peaks.
-    pub peaks: HashMap<EntityId, (u64, Vec<f32>)>,
+    /// Each audio track's waveform, keyed by clip settings and source revision.
+    pub peaks: HashMap<usize, (u64, Vec<f32>)>,
     /// Playback measured: when the frame last changed, and the frames a
     /// second seen over the last second.
     pub clock: Option<(sue_platform::time::Instant, u32)>,
@@ -275,15 +297,11 @@ pub(crate) struct AnimUi {
     /// Audio Scrubbing: moving through the frames by hand plays the sound
     /// of each frame reached.
     pub scrub: bool,
-    /// The frame shown when the frames were last looked at, so a move by
-    /// hand is told from standing still.
-    pub scrubbed: Option<u32>,
+    /// The play or scrub position sent to the shared transport.
+    sound: preview_audio::Preview,
     /// Show Palette Color on Clips turned off: the clips are drawn in
     /// the timeline's own colors (on by default).
     pub palette_clips_hidden: bool,
-    /// The keyframes Cut or Copy took, a list for each track copied: those
-    /// of the layer, folder or 2D camera the track stands for.
-    pub key_clipboard: Vec<Vec<crate::anim::motion::CopiedKey>>,
 }
 
 impl SuePaint {
@@ -313,7 +331,12 @@ impl SuePaint {
             .hline(body.x_range(), bar.bottom(), theme.hairline());
         let tracks = Rect::from_min_max(pos2(body.left(), bar.bottom()), body.max);
         self.timeline_bar(ui, bar, cx, theme);
-        self.timeline_ui(ui, tracks, cx, theme);
+        if self.anim_ui.graph.open && self.graph_ui(ui, tracks, cx, theme) {
+            self.anim_ui.frames_at = None;
+            self.anim_ui.cel_rows.clear();
+        } else {
+            self.timeline_ui(ui, tracks, cx, theme);
+        }
     }
 }
 

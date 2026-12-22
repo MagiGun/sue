@@ -6,7 +6,7 @@
 //!   `sue-windows` crate), H.264 High and AAC-LC, encoded by Windows
 //!   itself; where Windows has no encoder (Windows N without the Media
 //!   Feature Pack) only the AVI is offered.
-//! - Everywhere: "AVI (Motion JPEG)", Sue's own writer, without sound.
+//! - Everywhere: "AVI (Motion JPEG)", Sue's own writer with PCM sound.
 //! - Android (P7-3 of the v0.0.8 plan) and the other systems (Phase 8)
 //!   have no MP4 route yet: they offer the AVI.
 
@@ -284,6 +284,46 @@ mod tests {
         let mut avi = open(MovieFormat::MjpegAvi, MovieSettings::new(8, 8, 12)).unwrap();
         avi.push_frame(&frame(8, 8, [0, 0, 0, 255])).unwrap();
         assert!(avi.finish().unwrap().starts_with(b"RIFF"));
+    }
+
+    #[test]
+    fn stereo_avi_streaming_error_or_interruption_preserves_the_previous_movie() {
+        let folder = std::env::temp_dir().join(format!("sue-avi-{}", sue_core::EntityId::new()));
+        let path = folder.join("existing.avi");
+        crate::write_atomic(&path, b"earlier export").unwrap();
+        let mut settings = MovieSettings::new(8, 8, 12);
+        settings.sound = Some(MovieSound {
+            rate: 48_000,
+            channels: 2,
+        });
+        for cancel in [true, false] {
+            let result = crate::fs::write_atomic_seekable(&path, |out| {
+                let error = std::io::Error::other;
+                let mut movie = MjpegAvi::stream(settings, out).map_err(error)?;
+                movie.write_sound(&[0.5; 8]).map_err(error)?;
+                movie
+                    .write_frame(&frame(8, 8, [0, 0, 0, 255]))
+                    .map_err(error)?;
+                if !cancel {
+                    movie.write_frame(&frame(9, 8, [255; 4])).map_err(error)?;
+                }
+                movie.finish_stream().map_err(error)?;
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "cancelled",
+                ))
+            });
+            let error = result.unwrap_err();
+            if cancel {
+                assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+            } else {
+                assert_eq!(error.to_string(), MovieError::WrongSize.to_string());
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), b"earlier export");
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
     }
 
     #[cfg(target_os = "windows")]

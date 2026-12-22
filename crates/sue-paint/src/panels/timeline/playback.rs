@@ -8,13 +8,12 @@ use sue_core::txn::{Rename, SetProperty};
 use sue_model::Sequence;
 use sue_wm::AppletContext;
 
-use super::Edit;
+use super::{Edit, preview_audio::Cursor};
 use crate::anim;
 use crate::doc::{self, NewPicture};
 use crate::studio::SuePaint;
 
 impl SuePaint {
-    /// The current picture's timeline, cloned, and its length.
     /// The cel being drawn: the one the current folder shows at the
     /// current frame.
     pub(crate) fn editing_cel(&self, arena: &sue_core::Arena) -> Option<EntityId> {
@@ -22,12 +21,13 @@ impl SuePaint {
         if let Some(cel) = self.cel_lock.filter(|cel| arena.get_by_id(*cel).is_ok()) {
             return Some(cel);
         }
-        let (_, sequence, _) = self.timeline_here(arena)?;
         let doc = self.doc()?;
-        anim::folders(&sequence)
-            .contains(&doc.track)
-            .then(|| anim::cel_at(&sequence.tracks[doc.track], sequence.rate, doc.frame))
-            .flatten()
+        let sequence = anim::timeline(arena, doc.picture)?;
+        let track = sequence
+            .tracks
+            .get(doc.track)
+            .filter(|track| track.kind == anim::CELS)?;
+        anim::cel_at(track, sequence.rate, doc.frame)
     }
 
     /// The animation folder a new cel goes into: the one picked in the
@@ -59,13 +59,23 @@ impl SuePaint {
             .or_else(|| anim::folders(sequence).into_iter().find_map(of_track))
     }
 
+    /// Borrow the live tracks for repaint, playback and scrubbing. Clone
+    /// only for commands that keep the timeline while editing the arena.
+    pub(super) fn current_timeline<'a>(
+        &self,
+        arena: &'a sue_core::Arena,
+    ) -> Option<(EntityId, &'a Sequence, u32)> {
+        let picture = self.picture()?;
+        let sequence = anim::timeline(arena, picture)?;
+        Some((picture, sequence, anim::length(arena, picture)))
+    }
+
     pub(crate) fn timeline_here(
         &self,
         arena: &sue_core::Arena,
     ) -> Option<(EntityId, Sequence, u32)> {
-        let picture = self.picture()?;
-        let sequence = anim::timeline(arena, picture)?.clone();
-        Some((picture, sequence, anim::length(arena, picture)))
+        let (picture, sequence, length) = self.current_timeline(arena)?;
+        Some((picture, sequence.clone(), length))
     }
 
     /// Makes a new animation of `frames` frames at `fps`: a picture with a
@@ -125,7 +135,7 @@ impl SuePaint {
     /// shows in the current folder the current layer (in a folder cel, a
     /// layer of it: see [`drawn_in`]).
     pub(crate) fn go_to_frame(&mut self, arena: &sue_core::Arena, frame: i64) {
-        let Some((picture, sequence, length)) = self.timeline_here(arena) else {
+        let Some((picture, sequence, length)) = self.current_timeline(arena) else {
             return;
         };
         let frame = frame.rem_euclid(i64::from(length)) as u32;
@@ -133,7 +143,6 @@ impl SuePaint {
             return;
         };
         doc.frame = frame;
-        let folders = anim::folders(&sequence);
         doc.track = doc.track.min(sequence.tracks.len().saturating_sub(1));
         // A camera, or a layer or folder moved by its keyframes, stays
         // picked from frame to frame, so the Object tool keys it on each
@@ -151,10 +160,9 @@ impl SuePaint {
             })
         };
         if !keyed
-            && let Some(cel) = folders
-                .contains(&doc.track)
-                .then(|| anim::cel_at(&sequence.tracks[doc.track], sequence.rate, frame))
-                .flatten()
+            && let Some(track) = sequence.tracks.get(doc.track)
+            && track.kind == anim::CELS
+            && let Some(cel) = anim::cel_at(track, sequence.rate, frame)
             && doc.layer.is_none_or(on_track)
         {
             doc.layer = Some(drawn_in(arena, picture, cel, doc.layer));
@@ -177,67 +185,53 @@ impl SuePaint {
         }
         // The timeline's current track follows the layer picked: an
         // animation folder or one of its cels.
-        if let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena)
+        let timeline = self.current_timeline(&cx.world.arena);
+        if let Some((_, sequence, _)) = timeline
             && let Some(layer) = self.layer()
-            && let Some(track) = anim::track_for_layer(&cx.world.arena, &sequence, layer)
+            && let Some(track) = anim::track_for_layer(&cx.world.arena, sequence, layer)
             && let Some(doc) = self.doc_mut()
         {
             doc.track = track;
         }
-        let timeline = self
-            .timeline_here(&cx.world.arena)
-            .filter(|_| self.timeline_on);
-        let Some((_, sequence, length)) = timeline else {
+        let Some((picture, sequence, length)) = timeline.filter(|_| self.timeline_on) else {
             if let Some(doc) = self.doc_mut() {
                 doc.playing = None;
                 doc.compositor.set_view(None);
             }
+            self.anim_ui.sound.reset(cx);
+            self.anim_ui.peaks.clear();
             return;
         };
         let looping = self.looping;
         let onion = self.onion;
         // Playback runs over the playback range (its markers on the
         // ruler), from the frame it started on.
-        let (first, last) = self
-            .picture()
-            .map_or((0, length.saturating_sub(1)), |picture| {
-                anim::setup::Settings::of(&cx.world.arena, picture).range(length)
-            });
-        let span = i64::from(last - first + 1);
-        let mut moved = None;
-        let mut lap = None;
+        let range = anim::setup::Settings::of(&cx.world.arena, picture).range(length);
+        let mut cursor = None;
         if let Some(doc) = self.doc_mut()
             && let Some((started, from)) = doc.playing
         {
-            let elapsed = now.saturating_duration_since(started).as_secs_f64();
-            let begin = i64::from(from.clamp(first, last) - first);
-            let gone = begin + (elapsed * anim::fps(&sequence)) as i64;
-            if !looping && gone >= span {
+            let at = Cursor::at(
+                now.saturating_duration_since(started),
+                from,
+                range,
+                sequence.rate,
+            );
+            let frame = if !looping && at.lap > 0 {
                 doc.playing = None;
-                moved = Some(i64::from(last));
+                range.1
             } else {
-                moved = Some(i64::from(first) + gone.rem_euclid(span));
-                lap = Some(gone.div_euclid(span));
+                cursor = Some((started, at));
+                at.frame
+            };
+            if frame != doc.frame {
+                self.go_to_frame(&cx.world.arena, i64::from(frame));
             }
+            self.measure_playback(now, frame);
             ctx.request_repaint();
-        }
-        if let Some(frame) = moved {
-            self.go_to_frame(&cx.world.arena, frame);
-            self.measure_playback(now, frame as u32);
         } else {
             self.anim_ui.clock = None;
             self.anim_ui.measured = 0.0;
-        }
-        self.sync_audio(cx, &sequence, lap.zip(moved));
-        if let Some(frame) = self
-            .doc()
-            .filter(|doc| doc.playing.is_none())
-            .map(|doc| doc.frame)
-        {
-            self.scrub_audio(cx, &sequence, frame);
-        } else {
-            // Playback moves the frames: no scrubbing until it stops.
-            self.anim_ui.scrubbed = None;
         }
         let settings = self
             .picture()
@@ -329,7 +323,7 @@ impl SuePaint {
         };
         // Check Cel Motion and Check Surrounding Cels by Key Input:
         // another frame shows a moment, the playhead staying where it is.
-        let peeked = self.peek_frame(now, &sequence, ctx);
+        let peeked = self.peek_frame(now, sequence, ctx);
         // Show Edited Cel Only: the cel being drawn shows in its folder
         // in place of the frame's.
         let edited_only = (self.edited_cel_only && peeked.is_none())
@@ -345,7 +339,7 @@ impl SuePaint {
             // The frame as it plays: layer keyframes, clips and folder
             // cels, with onion skin while it stands still.
             let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(false))
-                .unwrap_or_else(|| anim::view_in(arena, doc.picture, &sequence, shown, onion));
+                .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
             view.cameras = cameras_at(shown);
             if !playing && let Some((cel, cels)) = &edited_only {
                 for other in cels {
@@ -366,6 +360,12 @@ impl SuePaint {
                 hidden: view.hidden.clone(),
             });
             doc.compositor.set_view(Some(view));
+        }
+        if let Some(doc) = self.doc() {
+            let current = (doc.picture, doc.frame);
+            self.anim_ui
+                .sound
+                .sync(cx, current, cursor, self.anim_ui.scrub);
         }
     }
 
@@ -403,130 +403,6 @@ impl SuePaint {
             ctx.request_repaint();
         }
         shown
-    }
-
-    /// Keeps the timeline's sound in step with playback: started from the
-    /// frame shown when playback starts and at each loop, stopped with it.
-    fn sync_audio(
-        &mut self,
-        cx: &mut AppletContext<'_>,
-        sequence: &sue_model::Sequence,
-        playing_at: Option<(i64, i64)>,
-    ) {
-        const OWNER: &str = "sue-paint";
-        let Some((lap, at)) =
-            playing_at.filter(|_| self.doc().is_some_and(|doc| doc.playing.is_some()))
-        else {
-            if self.audio_lap.take().is_some() && cx.transport.is_playing_for(OWNER) {
-                cx.transport.stop(cx.audio.as_deref_mut());
-            }
-            return;
-        };
-        if self.audio_lap == Some(lap) {
-            return;
-        }
-        self.audio_lap = Some(lap);
-        let Some(mixed) = self.mixed_sound(cx, sequence) else {
-            return;
-        };
-        let seconds = at.max(0) as f64 / anim::fps(sequence).max(1.0);
-        let start = (seconds * f64::from(anim::MIX_RATE)) as usize;
-        let end = mixed.frames();
-        if start >= end {
-            if cx.transport.is_playing_for(OWNER) {
-                cx.transport.stop(cx.audio.as_deref_mut());
-            }
-            return;
-        }
-        cx.transport.load(
-            sue_wm::Clip {
-                source: sue_wm::ClipSource::Stream(mixed),
-                start,
-                end,
-                gain: 1.0,
-                owner: OWNER.to_owned(),
-            },
-            cx.audio.as_deref_mut(),
-        );
-        cx.transport.set_playing(true, cx.audio.as_deref_mut());
-    }
-
-    /// The timeline's sound mixed into one stream, mixed again only when
-    /// the sound changed.
-    fn mixed_sound(
-        &mut self,
-        cx: &AppletContext<'_>,
-        sequence: &sue_model::Sequence,
-    ) -> Option<sue_core::Shared<sue_core::PCMFloat1D>> {
-        let signature = {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            for index in anim::audio_tracks(sequence) {
-                let track = &sequence.tracks[index];
-                track.muted.hash(&mut hasher);
-                for clip in track.clips() {
-                    clip.source.hash(&mut hasher);
-                    clip.start.flicks().hash(&mut hasher);
-                    // A sound changed in Audio Clip Settings, or its
-                    // volume, mixes again.
-                    clip.duration.flicks().hash(&mut hasher);
-                    anim::volume_of(clip).to_bits().hash(&mut hasher);
-                    cx.world
-                        .arena
-                        .get_by_id(clip.source)
-                        .map_or(0, |entity| entity.revision())
-                        .hash(&mut hasher);
-                }
-            }
-            hasher.finish()
-        };
-        if self
-            .audio_mix
-            .as_ref()
-            .is_none_or(|(seen, _)| *seen != signature)
-        {
-            self.audio_mix = anim::mix(&cx.world.arena, sequence)
-                .map(|pcm| (signature, sue_core::Shared::new(pcm)));
-        }
-        self.audio_mix.clone().map(|(_, mixed)| mixed)
-    }
-
-    /// Audio Scrubbing: the frame shown moved by hand (not by playback)
-    /// to `frame`, so the sound of that frame plays, one frame long (at
-    /// least a twelfth of a second, so it is heard).
-    fn scrub_audio(
-        &mut self,
-        cx: &mut AppletContext<'_>,
-        sequence: &sue_model::Sequence,
-        frame: u32,
-    ) {
-        const OWNER: &str = "sue-paint";
-        let before = self.anim_ui.scrubbed.replace(frame);
-        if !self.anim_ui.scrub || before.is_none_or(|before| before == frame) {
-            return;
-        }
-        let Some(mixed) = self.mixed_sound(cx, sequence) else {
-            return;
-        };
-        let fps = anim::fps(sequence).max(1.0);
-        let rate = f64::from(anim::MIX_RATE);
-        let start = (f64::from(frame) / fps * rate) as usize;
-        let long = ((rate / fps).max(rate / 12.0)) as usize;
-        let end = (start + long).min(mixed.frames());
-        if start >= end {
-            return;
-        }
-        cx.transport.load(
-            sue_wm::Clip {
-                source: sue_wm::ClipSource::Stream(mixed),
-                start,
-                end,
-                gain: 1.0,
-                owner: OWNER.to_owned(),
-            },
-            cx.audio.as_deref_mut(),
-        );
-        cx.transport.set_playing(true, cx.audio.as_deref_mut());
     }
 
     /// Select and register file: the picture at `path` on the cel's light

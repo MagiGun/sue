@@ -312,10 +312,10 @@ fn the_sue_menu_answers_the_keyboard() {
     let button = runtime.shell.sue_button();
     frames(&mut runtime, &ctx, size, start, click_at(button.center()));
     assert!(runtime.shell.sue_menu_open());
-    // Sue opened in the workspace (nothing recent), in Sue Paint, whose
-    // own File menu opens and saves: the Sue menu has no submenus.
+    // From the launcher the first entry opens the command palette.
+    assert!(runtime.shell.hub_open());
     let labels = runtime.shell.sue_menu_labels(&[]);
-    assert_eq!(labels.first().map(String::as_str), Some("Sue START"));
+    assert_eq!(labels.first().map(String::as_str), Some("Command Palette"));
 
     // Typing finds a row; Left, with no menu beside to go to, keeps the
     // Sue menu open.

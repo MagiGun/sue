@@ -81,7 +81,10 @@ impl View {
     /// The zoom that shows the whole picture with a margin.
     #[must_use]
     pub fn fit_zoom(viewport: Rect, size: [u32; 2]) -> f32 {
-        let room = (viewport.size() - vec2(48.0, 48.0)).max(vec2(16.0, 16.0));
+        // A fixed 24-point margin wastes a quarter of a short phone
+        // viewport. Keep the desktop margin, shrink it on smaller views.
+        let margin = (viewport.width().min(viewport.height()) * 0.09).clamp(12., 48.);
+        let room = (viewport.size() - Vec2::splat(margin)).max(vec2(16.0, 16.0));
         (room.x / size[0].max(1) as f32)
             .min(room.y / size[1].max(1) as f32)
             .clamp(ZOOM_RANGE.0, ZOOM_RANGE.1)
@@ -93,6 +96,22 @@ impl View {
         self.pan = Vec2::ZERO;
         self.rotation = 0.0;
         self.fitted = true;
+    }
+
+    /// A phone rotation or a layout change keeps the whole page in
+    /// view only when it was previously fitted. An intentional camera
+    /// position (including an off-center pan) survives unchanged.
+    pub(crate) fn refit_if_needed(&mut self, old: Vec2, viewport: Rect, size: [u32; 2]) {
+        if self.fitted
+            && (old - viewport.size()).length_sq() > 0.25
+            && self.pan.length_sq() < 0.01
+            && self.rotation.abs() < 0.001
+        {
+            let zoom = Self::fit_zoom(Rect::from_min_size(Pos2::ZERO, old), size);
+            if (self.zoom - zoom).abs() < zoom * 0.001 {
+                self.fit(viewport, size);
+            }
+        }
     }
 
     /// Zooms by `factor`, keeping the pixel under `anchor` in place.
@@ -115,7 +134,17 @@ impl View {
 
     /// Sets the rotation, keeping the pixel at the viewport's center there.
     pub fn set_rotation(&mut self, viewport: Rect, size: [u32; 2], degrees: f32) {
-        let center = viewport.center();
+        self.set_rotation_at(viewport, size, viewport.center(), degrees);
+    }
+
+    /// Rotate around the fingers' midpoint, preserving the artwork under it.
+    pub(crate) fn set_rotation_at(
+        &mut self,
+        viewport: Rect,
+        size: [u32; 2],
+        center: Pos2,
+        degrees: f32,
+    ) {
         let under = self.to_picture(viewport, size, center);
         let mut turned = (degrees + 180.0).rem_euclid(360.0) - 180.0;
         if (turned + 180.0).abs() < 1e-3 {
@@ -195,6 +224,43 @@ mod tests {
                     "{point:?} came back as {back:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn rotation_fit_protects_custom_zoom_and_follows_the_phone_when_fitted() {
+        let size = [1700, 2100];
+        let portrait = Rect::from_min_size(pos2(0., 44.), vec2(390., 730.));
+        let landscape = Rect::from_min_size(pos2(0., 60.), vec2(697., 204.));
+        let mut view = View::default();
+        view.fit(portrait, size);
+        view.refit_if_needed(portrait.size(), landscape, size);
+        assert!((view.zoom * size[1] as f32 - 185.64).abs() < 0.1);
+        view.zoom_at(landscape, size, landscape.center(), 2.);
+        let zoomed = view;
+        view.refit_if_needed(landscape.size(), portrait, size);
+        assert_eq!(view, zoomed);
+        view.fit(portrait, size);
+        view.pan = vec2(-25., 14.);
+        let panned = view;
+        view.refit_if_needed(portrait.size(), landscape, size);
+        assert_eq!(view, panned);
+    }
+
+    #[test]
+    fn touch_zoom_and_turn_anchor_the_same_picture_point_while_dragging() {
+        let size = [2600, 3200];
+        let mut view = View::default();
+        view.fit(viewport(), size);
+        let anchor = pos2(263., 430.);
+        let under = view.to_picture(viewport(), size, anchor);
+        for offset in [vec2(50., -10.), vec2(5., 7.)] {
+            let start = view.to_screen(viewport(), size, under);
+            let center = start + offset;
+            view.pan += offset;
+            view.zoom_at(viewport(), size, center, 1.25);
+            view.set_rotation_at(viewport(), size, center, view.rotation + 31.);
+            assert!(view.to_screen(viewport(), size, under).distance(center) < 0.01);
         }
     }
 

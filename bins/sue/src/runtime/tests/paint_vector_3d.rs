@@ -668,6 +668,109 @@ fn undo_pair(
     assert_eq!(inked(driver, layer), after.1);
 }
 
+/// Object replays the same mouse samples while a stabilization drag
+/// is held, then records a single change. No pen curve for the mouse.
+#[test]
+fn sue_paint_object_stroke_input_replays_as_one_step() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut d = PaintDriver::new("paint-vector-input");
+    d.command("layer.new.vector");
+    d.settle(2);
+    let layer = top_layer(&d);
+    let middle = d.runtime.shell.page_rect().center();
+    d.step(vec![key(egui::Key::P, egui::Modifiers::NONE)]);
+    let points: Vec<_> = (0..=8)
+        .map(|i| {
+            middle
+                + vec2(
+                    25.0 * i as f32 - 100.0,
+                    if i % 2 == 0 { 14.0 } else { -14.0 },
+                )
+        })
+        .collect();
+    trace(&mut d, &points, egui::Modifiers::NONE);
+    let before = (lines_on(&d, layer), inked(&d, layer));
+    assert_eq!(before.0.len(), 1);
+    let drawn = &before.0[0];
+    let input = drawn.recorded_input().unwrap();
+    assert!(drawn.pressure_curve().is_none());
+    d.step(vec![key(egui::Key::O, egui::Modifiers::NONE)]);
+    let ring = [
+        middle + vec2(-130.0, -65.0),
+        middle + vec2(130.0, -65.0),
+        middle + vec2(130.0, 65.0),
+        middle + vec2(-130.0, 65.0),
+        middle + vec2(-130.0, -63.0),
+    ];
+    trace(&mut d, &ring, egui::Modifiers::NONE);
+    d.click_text("Tool Property");
+    let tab = d.rect_of("Tool Property").unwrap();
+    for _ in 0..12 {
+        if d.rect_of("Flick into a point").is_some() {
+            break;
+        }
+        d.step(vec![
+            egui::Event::PointerMoved(tab.center() + vec2(0.0, 120.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -40.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            },
+        ]);
+        d.settle(4);
+    }
+    d.settle(8);
+    let label = d
+        .rect_of("Stabilization")
+        .expect("recorded stroke controls");
+    let at = label.right_center() + vec2(46.0, 0.0);
+    let depth = d.runtime.engine.history.depth();
+    let direction = if input.stabilization < 50 { 1.0 } else { -1.0 };
+    // Return to the press before releasing. Neither the intermediate
+    // pixels nor a history entry should survive.
+    let original = sue_paint::doc::raster(&d.runtime.engine.world.arena, layer)
+        .unwrap()
+        .clone();
+    trace(
+        &mut d,
+        &[at, at + vec2(12.0 * direction, 0.0), at],
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(d.runtime.engine.history.depth(), depth);
+    assert!(sue_paint::doc::raster(&d.runtime.engine.world.arena, layer) == Some(&original));
+    d.drag(
+        at,
+        at + vec2(130.0 * direction, 0.0),
+        egui::PointerButton::Primary,
+    );
+    let after = (lines_on(&d, layer), inked(&d, layer));
+    let changed = &after.0[0];
+    assert_ne!(
+        changed.recorded_input().unwrap().stabilization,
+        input.stabilization
+    );
+    assert_eq!(changed.samples, drawn.samples);
+    assert_eq!(
+        changed.engine.as_ref().unwrap().pen,
+        drawn.engine.as_ref().unwrap().pen
+    );
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+    assert!(d.rect_of("Stroke pressure").is_none());
+    d.click_text("Flick into a point");
+    let toggled = (lines_on(&d, layer), inked(&d, layer));
+    let mut expected = changed.recorded_input().unwrap();
+    expected.flick = !expected.flick;
+    assert_eq!(toggled.0[0].recorded_input(), Some(expected));
+    assert_eq!(toggled.0[0].samples, drawn.samples);
+    assert_eq!(d.runtime.engine.history.depth(), depth + 2);
+    undo_pair(&mut d, layer, &after, &toggled);
+    d.command("edit.undo");
+    d.settle(2);
+    undo_pair(&mut d, layer, &before, &after);
+}
+
 /// CT-6, CTL-1 and CTL-2 (TL 01:11 to 01:34, T50 tip 21): the Object
 /// tool on a vector layer. A loop drawn round two of three lines picks
 /// them; Delete takes just those; the box's bottom handle stretches them

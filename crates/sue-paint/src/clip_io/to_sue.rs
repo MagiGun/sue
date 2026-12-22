@@ -107,7 +107,7 @@ impl Making<'_> {
                 outcome = Outcome::Approximated;
             }
         }
-        entity = styled(entity, layer);
+        apply_style(entity.properties_mut(), layer);
         let entity = if self.timeline {
             extras::folder_in(entity, layer.content.as_ref())
         } else {
@@ -177,13 +177,12 @@ impl Making<'_> {
             {
                 outcome = outcome.max(Outcome::Approximated);
             }
-            // Clip Studio stores no pixels for a text or vector layer: Sue
-            // draws them.
+            // A saved grid of empty tiles is also a missing preview.
+            // Preserve ink from the source whenever it is present.
             let redraw = sue_reads
-                && layer
-                    .pixels
-                    .as_ref()
-                    .is_none_or(|bitmap| bitmap.blocks.is_none());
+                && decoded.as_ref().is_none_or(|p| {
+                    p.channels == 4 && p.data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0)
+                });
             let [left, top] = layer.pixels_at();
             // At least the canvas, and every pixel the file has beyond it.
             let (x0, y0) = (left.min(0), top.min(0));
@@ -250,7 +249,7 @@ impl Making<'_> {
             Some(mode) => entity = entity.with_property(picture::BLEND, mode.name()),
             None => outcome = outcome.max(Outcome::Approximated),
         }
-        entity = styled(entity, layer);
+        apply_style(entity.properties_mut(), layer);
         let (entity, styles_lost) = layers::styles_in(entity, layer);
         let mask = self.mask(layer, area)?;
         Ok(self.finish(layer, entity, mask, outcome, lost || styles_lost))
@@ -324,6 +323,20 @@ impl Making<'_> {
             fingerprint,
             keep::layer_bytes(&alone),
         ));
+        // Native adjustments can differ in color math and edge coverage.
+        // Additional text boxes stay on the original row but are not
+        // individually editable.
+        let lost = lost
+            || column(&layer.columns, "LayerEffectAttached")
+                .and_then(Value::int)
+                .is_some_and(|value| value != 0)
+            || column(&layer.columns, "TextLayerStringArray")
+                .and_then(Value::bytes)
+                .is_some_and(|bytes| !bytes.is_empty())
+            || (matches!(layer.content, Some(ClipContent::Correction(_)))
+                && column(&layer.columns, "FilterLayerInfo")
+                    .and_then(Value::bytes)
+                    .is_some());
         self.report
             .lines
             .push(Line::new(layer.name.clone(), outcome).lost(lost));
@@ -339,24 +352,32 @@ pub(super) fn drawn_by_clip_studio(columns: &Columns) -> bool {
         .any(|name| column(columns, name).and_then(Value::bytes).is_some())
 }
 
-/// `entity` with `layer`'s opacity, visibility, clipping and marks.
-fn styled(mut entity: Entity, layer: &ClipLayer) -> Entity {
+/// The properties backed directly by Clip Studio's layer row. Also used
+/// during export to check if these were the only edits to a native layer.
+pub(super) fn apply_style(properties: &mut sue_core::Properties, layer: &ClipLayer) {
     if layer.opacity != 256 {
-        entity = entity.with_property(picture::OPACITY, layer.opacity.clamp(0, 256) as f64 / 256.0);
+        properties.set(picture::OPACITY, layer.opacity.clamp(0, 256) as f64 / 256.0);
+    } else {
+        properties.remove(picture::OPACITY);
     }
-    if !layer.visible() {
-        entity = entity.with_property(picture::VISIBLE, false);
+    for (key, value, default) in [
+        (picture::VISIBLE, layer.visible(), true),
+        (picture::LOCKED, layer.lock & super::LOCK_EDIT != 0, false),
+        (
+            picture::ALPHA_LOCKED,
+            layer.lock & super::LOCK_ALPHA != 0,
+            false,
+        ),
+        (picture::CLIP, layer.clipped(), false),
+        (picture::DRAFT, layer.draft, false),
+        (doc::REFERENCE, layer.reference, false),
+    ] {
+        if value == default {
+            properties.remove(key);
+        } else {
+            properties.set(key, value);
+        }
     }
-    if layer.clipped() {
-        entity = entity.with_property(picture::CLIP, true);
-    }
-    if layer.draft {
-        entity = entity.with_property(picture::DRAFT, true);
-    }
-    if layer.reference {
-        entity = entity.with_property(doc::REFERENCE, true);
-    }
-    entity
 }
 
 /// A new picture named `name` made from `doc`: the edit (labelled
@@ -442,7 +463,73 @@ pub fn new_picture(
             }));
         }
     }
+    // Store a compact account of the conversion on the picture. Layer
+    // fingerprints stay untouched. No second copy of pixels or the
+    // document is needed to read the report after a native reopen.
+    let mut details = Vec::new();
+    for (i, line) in report.lines.iter().chain(&report.parts).enumerate() {
+        let source = paths.get(i).and_then(|(path, _)| doc.layer_at(path));
+        let live = paths.get(i).and_then(|(_, id)| made.get_by_id(*id).ok());
+        let text = source.is_some_and(|layer| {
+            matches!(&layer.content, Some(ClipContent::Text(_)))
+                || ["TextLayerString", "TextLayerStringArray"]
+                    .iter()
+                    .any(|key| {
+                        column(&layer.columns, key)
+                            .and_then(Value::bytes)
+                            .is_some_and(|bytes| !bytes.is_empty())
+                    })
+        });
+        let kind = if live.is_some_and(|e| e.class() == doc::TEXT) {
+            "text"
+        } else if text {
+            "pixels"
+        } else if source.is_none() {
+            "part"
+        } else if source.is_some_and(ClipLayer::is_folder) {
+            "folder"
+        } else if matches!(
+            source.and_then(|l| l.content.as_ref()),
+            Some(ClipContent::Vector(_))
+        ) {
+            "vector"
+        } else {
+            "layer"
+        };
+        let font = live
+            .filter(|_| kind == "text")
+            .and_then(crate::lettering::Lettering::of)
+            .map(|t| t.font)
+            .filter(|f| {
+                !f.is_empty()
+                    && !f.eq_ignore_ascii_case(sue_wm::fonts::SANS)
+                    && !f.eq_ignore_ascii_case(sue_wm::fonts::MONO)
+            });
+        let status = match line.outcome {
+            Outcome::Exact | Outcome::Native
+                if font
+                    .as_ref()
+                    .is_some_and(|f| sue_wm::fonts::find(f).is_none()) =>
+            {
+                "font"
+            }
+            Outcome::Exact | Outcome::Native => "ok",
+            Outcome::Kept => "kept",
+            Outcome::LeftOut => "missing",
+            Outcome::Flattened => "pixels",
+            _ => "converted",
+        };
+        details.push(sue_core::Value::List(vec![
+            line.name.clone().into(),
+            kind.into(),
+            status.into(),
+            line.approximated.into(),
+        ]));
+    }
     if let Ok(entity) = made.get_by_id_mut(picture) {
+        entity
+            .properties_mut()
+            .set("sue.paint.clip_import", sue_core::Value::List(details));
         entity.set_ext(Box::new(Foreign::new(
             FORMAT,
             "picture",

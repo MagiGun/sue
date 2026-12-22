@@ -334,6 +334,17 @@ impl Compositor {
         Some((focus, index, flat))
     }
 
+    /// A source can supply several local placements. A partial repaint at
+    /// the source coordinates would miss the others. Follow the tile hashes
+    /// instead, without reusing the stack cached above the active layer.
+    fn refresh_instances(&mut self, arena: &Arena) -> bool {
+        if self.artwork_changed(arena) {
+            self.focus = None;
+            return self.follow(arena, None);
+        }
+        false
+    }
+
     /// [`Self::refresh_rects`] for a stroke seen at some zoom: of `rects`
     /// only what lies in `visible` is composited now, one sample each
     /// `step` pixels a side (see [`view_step`]), as Krita's instant preview
@@ -352,6 +363,9 @@ impl Compositor {
         }
         if self.size == [0, 0] {
             self.sync(arena);
+            return;
+        }
+        if self.refresh_instances(arena) {
             return;
         }
         let step = step.max(1);
@@ -503,6 +517,14 @@ impl Compositor {
         rects: &[[u32; 4]],
         painted: Option<EntityId>,
     ) -> Vec<[u32; 4]> {
+        // A bent rectangle can bulge outside the bounds of its corners.
+        if !rects.is_empty()
+            && painted
+                .zip(self.view.as_ref())
+                .is_some_and(|(layer, view)| view.bend(layer).is_some())
+        {
+            return vec![[0, 0, self.size[0], self.size[1]]];
+        }
         let warp = painted
             .zip(self.view.as_ref())
             .and_then(|(layer, view)| view.warp(arena, layer));
@@ -604,6 +626,7 @@ impl Compositor {
         let signature = self.signature(arena);
         let mask = crate::doc::mask_of(arena, painted);
         let only = signature.len() == self.seen.len()
+            && !self.linked_sources.iter().any(|(id, _)| *id == painted)
             && signature.iter().zip(&self.seen).all(|(now, seen)| {
                 now == seen || (now.0 == seen.0 && (now.0 == painted || Some(now.0) == mask))
             });
@@ -621,7 +644,7 @@ impl Compositor {
     /// Recomposites the rectangle `[x0, y0, x1, y1]` after an edit made in
     /// place, and takes the edit as seen.
     pub fn refresh(&mut self, arena: &Arena, rect: [u32; 4]) {
-        if self.parked_with(&[rect]) {
+        if self.parked_with(&[rect]) || self.refresh_instances(arena) {
             return;
         }
         if self.size == [0, 0] {
@@ -659,7 +682,7 @@ impl Compositor {
     /// the stacks under and over it are kept for the next refresh (see
     /// [`Focus`]).
     pub fn refresh_rects(&mut self, arena: &Arena, rects: &[[u32; 4]], painted: Option<EntityId>) {
-        if self.parked_with(rects) {
+        if self.parked_with(rects) || self.refresh_instances(arena) {
             return;
         }
         if self.size == [0, 0] {

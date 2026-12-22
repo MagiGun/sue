@@ -66,15 +66,16 @@ mod world;
 
 pub use applet::{
     AppletContext, AppletError, AppletId, AppletManifest, AppletRole, FilePick, FileTemplate,
-    FileType, PaletteEntry, ShellRequest, ShellView, SueAction, SueApplet, Tick, sue_menu,
+    FileType, PaletteEntry, ShellRequest, ShellView, StartSample, SueAction, SueApplet, Tick,
+    sue_menu,
 };
 pub use catalog::{
     Catalog, Choice, CommandButton, InfoTable, KeyCommand, KeyGroup, KeyMap, Property,
     PropertyGroup, SettingsGroup, SettingsItem, SettingsPage,
 };
 pub use color_pick::{
-    ColorPick, WheelShape, alpha_bar, checker_fill, color_button, color_wheel, hls_of, hsv_of,
-    rgb_of, set_wheel_shape, swatch, wheel_shape,
+    ColorPick, WheelColor, WheelShape, alpha_bar, checker_fill, color_button, color_code,
+    color_wheel, hls_of, hsv_of, parse_rgb_code, rgb_of, set_wheel_shape, swatch, wheel_shape,
 };
 pub use commands::{Call, Command, CommandRegistry, Facts, Flags};
 pub use config::{Keymap, WmConfig, register_rice, rice_declarations};
@@ -103,5 +104,7 @@ pub use text::{ArenaText, TYPING_PAUSE, Typing};
 pub use theme::{COLOR_KEYS, Theme};
 pub use transfers::{Transfer, TransferKind, TransferState, Transfers};
 pub use transport::{Clip, ClipSource, Transport, pcm_of};
-pub use work::{Autosave, Kept, LabelEdit, RecentFile, WorkList, ago, unix_now};
+pub use work::{
+    Autosave, Kept, LabelEdit, RecentFile, RecoveryPoint, RecoveryPoints, WorkList, ago, unix_now,
+};
 pub use world::{ArenaEdit, Batch, RiceEdit, World};

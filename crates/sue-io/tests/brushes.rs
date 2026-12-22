@@ -32,14 +32,21 @@ fn png(shade: u8, side: u32) -> Vec<u8> {
 
 /// A tar archive with one file, as a material holds its thumbnail.
 fn material(png: &[u8]) -> Vec<u8> {
-    let mut header = [0_u8; 512];
-    let name = b"thumbnail/thumbnail.png";
-    header[..name.len()].copy_from_slice(name);
-    header[124..136].copy_from_slice(format!("{:011o}\0", png.len()).as_bytes());
-    header[156] = b'0';
-    let mut out = header.to_vec();
-    out.extend(png);
-    out.resize(out.len().div_ceil(512) * 512 + 1024, 0);
+    archive(&[("thumbnail/thumbnail.png", png)])
+}
+
+fn archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, png) in files {
+        let mut header = [0_u8; 512];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[124..136].copy_from_slice(format!("{:011o}\0", png.len()).as_bytes());
+        header[156] = b'0';
+        out.extend(header);
+        out.extend_from_slice(png);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+    }
+    out.extend([0; 1024]);
     out
 }
 
@@ -82,6 +89,14 @@ fn effector() -> Vec<u8> {
 /// A `.sut` of the sub tools `nodes` (name and variant columns), with
 /// `materials` (path and PNG) and two columns no Sue knows.
 fn sut_file(nodes: &[(&str, Vec<(&str, Value)>)], materials: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let files: Vec<_> = materials
+        .iter()
+        .map(|(path, png)| (*path, material(png)))
+        .collect();
+    sut_archives(nodes, &files)
+}
+
+fn sut_archives(nodes: &[(&str, Vec<(&str, Value)>)], materials: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut columns: Vec<&str> = vec!["VariantID"];
     for (_, values) in nodes {
         for (name, _) in values {
@@ -159,13 +174,13 @@ fn sut_file(nodes: &[(&str, Vec<(&str, Value)>)], materials: &[(&str, Vec<u8>)])
             rows: materials
                 .iter()
                 .zip(1_i64..)
-                .map(|((path, png), rowid)| {
+                .map(|((path, archive), rowid)| {
                     (
                         rowid,
                         vec![
                             Value::Null,
                             Value::Text((*path).to_owned()),
-                            Value::Blob(material(png)),
+                            Value::Blob(archive.clone()),
                         ],
                     )
                 })
@@ -250,6 +265,7 @@ fn no_pictures(_: &[u8; 32]) -> Option<Vec<u8>> {
 fn a_round_pen_imports_with_every_setting_it_has() {
     let file = sut_file(&[("Inking pen", round_pen())], &[]);
     let brushes = sut::import(&file).expect("a sub tool without a tip reads");
+    assert_eq!(brushes[0].status, sut::MaterialStatus::default());
     let preset = &brushes[0].preset;
     assert_eq!(preset.name, "Inking pen");
     assert_eq!(preset.tip, TipSource::Round);
@@ -499,11 +515,151 @@ fn a_picture_tip_goes_out_and_comes_back() {
     for file in [file.clone(), without_sue(&file)] {
         let brush = sut::import(&file).unwrap().remove(0);
         assert_eq!(brush.pictures, vec![tip.clone()]);
+        assert_eq!(
+            brush.status,
+            sut::MaterialStatus::default(),
+            "Sue kept the original pixels"
+        );
         let TipSource::Images { pictures, .. } = &brush.preset.tip else {
             panic!("the tip came back");
         };
         assert_eq!(pictures, &vec![PictureRef::Hash(hash)]);
     }
+}
+
+#[test]
+fn sut_prefers_the_named_png_over_an_icon_or_preview_and_keeps_the_archive() {
+    let path = ".:12:oak:data:material_0.layer";
+    let tip = png(88, 268);
+    let small = png(9, 12);
+    let wrong = png(160, 300);
+    for data in ["data/material_0.layer", "./data/material_0.png"] {
+        let original = archive(&[
+            ("thumbnail/thumbnail.png", &small),
+            ("data/material_1.png", &wrong),
+            (data, &tip),
+        ]);
+        let file = sut_archives(
+            &[(
+                "Oak",
+                vec![
+                    ("BrushUsePatternImage", Value::Integer(1)),
+                    ("BrushPatternImageArray", Value::Blob(array(&[path]))),
+                ],
+            )],
+            &[
+                (".:1", material(&wrong)),
+                (".:12:oak", material(&small)),
+                (path, original.clone()),
+            ],
+        );
+        let brush = sut::import(&file).unwrap().remove(0);
+        assert_eq!(brush.pictures.len(), 1);
+        assert_eq!(brush.pictures[0].png, tip);
+        assert_eq!(brush.status, sut::MaterialStatus::default());
+        let written = sut::export(&brush.preset, &no_pictures).unwrap();
+        let tables = sqlite::read(&written).unwrap();
+        let files = tables.iter().find(|t| t.name == "MaterialFile").unwrap();
+        assert_eq!(files.rows.len(), 1);
+        assert_eq!(
+            files.rows[0].1[files.column("FileData").unwrap()],
+            Value::Blob(original)
+        );
+        let back = sue_io::brushes::read("oak.sut", &written)
+            .unwrap()
+            .remove(0);
+        assert_eq!(back.tips[0].0, 268);
+    }
+}
+
+#[test]
+fn sut_reports_previews_and_missing_materials_per_sub_tool() {
+    let path = ".:12:oak:data:material_0.layer";
+    let small = png(12, 16);
+    let opaque = archive(&[
+        ("data/material_0.layer", b"native layer"),
+        ("./thumbnail/thumbnail.png", &small),
+    ]);
+    let damaged = archive(&[
+        ("data/material_0.png", b"\x89PNG\r\n\x1a\n"),
+        ("thumbnail/thumbnail.png", &small),
+    ]);
+    let tip = |path: &str| {
+        vec![
+            ("BrushUsePatternImage", Value::Integer(1)),
+            ("BrushPatternImageArray", Value::Blob(array(&[path]))),
+        ]
+    };
+    let mut large = small.clone();
+    large[16..20].copy_from_slice(&u32::MAX.to_be_bytes());
+    let oversized = archive(&[
+        ("data/material_0.png", &large),
+        ("thumbnail/thumbnail.png", &small),
+    ]);
+    for raw in [opaque, damaged, oversized] {
+        let file = sut_archives(
+            &[
+                ("Round", round_pen()),
+                ("Oak", tip(path)),
+                ("Absent", tip(".:123:data:material_0.layer")),
+            ],
+            &[(".:1", material(&png(10, 5))), (path, raw.clone())],
+        );
+        let brushes = sue_io::brushes::read("test.sut", &file).unwrap();
+        assert_eq!(brushes[0].status, sut::MaterialStatus::default());
+        assert_eq!(
+            brushes[1].status,
+            sut::MaterialStatus {
+                thumbnail: true,
+                missing: false
+            }
+        );
+        assert_eq!(brushes[1].tips[0].0, 16);
+        assert_eq!(
+            brushes[2].status,
+            sut::MaterialStatus {
+                thumbnail: false,
+                missing: true
+            }
+        );
+        assert!(brushes[2].tips.is_empty());
+        let written = sut::export(brushes[1].preset.as_ref().unwrap(), &no_pictures).unwrap();
+        let tables = sqlite::read(&written).unwrap();
+        let files = tables.iter().find(|t| t.name == "MaterialFile").unwrap();
+        assert_eq!(
+            files.rows[0].1[files.column("FileData").unwrap()],
+            Value::Blob(raw)
+        );
+    }
+}
+
+#[test]
+fn sut_tip_order_preserves_repeats_and_excludes_extra_paper_and_dual_entries() {
+    let (a, b) = (".:1:a:data:material_0.layer", ".:2:b:data:material_0.layer");
+    let file = sut_file(
+        &[(
+            "Stamp",
+            vec![
+                ("BrushUsePatternImage", Value::Integer(1)),
+                ("BrushPatternImageArray", Value::Blob(array(&[a, a, b]))),
+                ("TextureImage", Value::Blob(array(&[a]))),
+                ("UseDualBrush", Value::Integer(1)),
+                ("DualUsePatternImage", Value::Integer(1)),
+                ("DualPatternImageArray", Value::Blob(array(&[b]))),
+            ],
+        )],
+        &[(a, png(30, 10)), (b, png(60, 20))],
+    );
+    let brush = sue_io::brushes::read("repeat.sut", &file)
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        brush.tips.iter().map(|tip| tip.0).collect::<Vec<_>>(),
+        [10, 10, 20]
+    );
+    assert_eq!(brush.resources.len(), 2);
+    assert!(brush.status.thumbnail);
+    assert!(!brush.status.missing);
 }
 
 #[test]
@@ -516,6 +672,60 @@ fn files_that_are_no_sub_tool_are_refused() {
         rows: vec![],
     }]);
     assert_eq!(sut::import(&empty), Err(sut::NOT_A_SUB_TOOL.to_owned()));
+}
+
+/// Two tiny original brushes for comparing a full PNG and the fallback
+/// in the app. Set SUE_SUT_EXAMPLES to a fresh directory to keep them.
+#[test]
+fn sut_example_brushes_have_distinct_picture_quality() {
+    let rosette = |side: u32| {
+        let mut rgba = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                let u = (2.0 * x as f32 + 1.0) / side as f32 - 1.0;
+                let v = (2.0 * y as f32 + 1.0) / side as f32 - 1.0;
+                let r = u.hypot(v);
+                let radius = 0.62 + 0.28 * (8.0 * v.atan2(u)).cos();
+                let ink = (r - radius).abs() < 0.047
+                    || (r - 0.17).abs() < 0.036
+                    || (r - 0.79 * radius).abs() < 0.015;
+                rgba.extend([0, 0, 0, if ink { 255 } else { 0 }]);
+            }
+        }
+        sue_io::encode_png_rgba(side, side, &rgba).unwrap()
+    };
+    let (full, small) = (rosette(300), rosette(48));
+    let path = ".:1:sue-test:data:material_0.layer";
+    for (name, preview) in [("Rosette", false), ("Rosette preview", true)] {
+        let columns = vec![
+            ("BrushUsePatternImage", Value::Integer(1)),
+            ("BrushPatternImageArray", Value::Blob(array(&[path]))),
+            ("BrushSize", Value::Real(180.0)),
+            ("BrushInterval", Value::Real(95.0)),
+            ("BrushAutoIntervalType", Value::Integer(0)),
+            ("FlickerReduction", Value::Integer(23)),
+            ("BrushSizeEffector", Value::Blob(effector())),
+        ];
+        let data = if preview {
+            material(&small)
+        } else {
+            archive(&[
+                ("data/material_0.png", &full),
+                ("thumbnail/thumbnail.png", &small),
+            ])
+        };
+        let file = sut_archives(&[(name, columns)], &[(path, data)]);
+        let brush = sue_io::brushes::read("sample.sut", &file)
+            .unwrap()
+            .remove(0);
+        assert_eq!(brush.status.thumbnail, preview);
+        assert_eq!(brush.tips[0].0, if preview { 48 } else { 300 });
+        assert_eq!(brush.preset.unwrap().input.stabilization, 23);
+        if let Some(folder) = std::env::var_os("SUE_SUT_EXAMPLES") {
+            let path = std::path::PathBuf::from(folder).join(format!("{name}.sut"));
+            std::fs::write(path, file).unwrap();
+        }
+    }
 }
 
 // ----- The library -------------------------------------------------------------

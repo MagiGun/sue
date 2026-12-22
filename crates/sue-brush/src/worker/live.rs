@@ -66,6 +66,8 @@ pub struct LiveView {
     /// they were.
     laid: AtomicU64,
     work: AtomicU64,
+    /// Displayed work that the worker must still commit on lift.
+    provisional: AtomicU64,
 }
 
 impl LiveView {
@@ -77,13 +79,22 @@ impl LiveView {
             shown: RwLock::new(Shown::default()),
             laid: AtomicU64::new(0),
             work: AtomicU64::new(0),
+            provisional: AtomicU64::new(0),
         }
     }
 
     /// The stroke laid `samples` more, about `work` pixels of work.
-    pub(crate) fn went_on(&self, samples: u64, work: u64) {
-        self.laid.fetch_add(samples, Ordering::Relaxed);
+    pub(crate) fn went_on(&self, samples: u64, work: u64, provisional: Option<u64>) {
         self.work.fetch_add(work, Ordering::Relaxed);
+        // A partial slice has no new preview yet. Retain the last estimate.
+        if let Some(pixels) = provisional {
+            self.provisional.store(pixels, Ordering::Relaxed);
+        }
+        self.laid.fetch_add(samples, Ordering::Release);
+    }
+
+    pub(super) fn provisional(&self) -> u64 {
+        self.provisional.load(Ordering::Relaxed)
     }
 
     /// How many samples the stroke has laid so far, and about how many
@@ -92,7 +103,7 @@ impl LiveView {
     #[must_use]
     pub fn progress(&self) -> (u64, u64) {
         (
-            self.laid.load(Ordering::Relaxed),
+            self.laid.load(Ordering::Acquire),
             self.work.load(Ordering::Relaxed),
         )
     }

@@ -21,6 +21,7 @@ sue-platform.workspace = true
 sue-rice.workspace = true
 sue-type.workspace = true
 sue-wm.workspace = true
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 
 [lints]
 workspace = true

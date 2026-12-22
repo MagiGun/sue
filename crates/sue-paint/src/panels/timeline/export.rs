@@ -48,15 +48,14 @@ fn scaled(tile: RasterTile2D, size: [u32; 2]) -> RasterTile2D {
 /// a movie at `to` frames a second shows, so the movie lasts as long as
 /// the timeline and stays with its sound: at a lower rate frames are left
 /// out, at a higher one they show for longer.
-fn retimed(count: usize, from: f64, to: u32) -> Vec<usize> {
+fn retimed(count: usize, from: f64, to: u32) -> impl ExactSizeIterator<Item = usize> {
     let (from, to) = (from.max(1.0), f64::from(to.max(1)));
-    if count == 0 || (from - to).abs() < 1e-9 {
-        return (0..count).collect();
-    }
-    let total = (count as f64 / from * to).round().max(1.0) as usize;
-    (0..total)
-        .map(|index| ((index as f64 / to * from + 1e-9).floor() as usize).min(count - 1))
-        .collect()
+    let total = if count == 0 {
+        0
+    } else {
+        (count as f64 / from * to).round().max(1.0) as usize
+    };
+    (0..total).map(move |index| ((index as f64 / to * from + 1e-9).floor() as usize).min(count - 1))
 }
 
 /// The part `[x, y, width, height]` of `tile`, outside it transparent.
@@ -135,105 +134,160 @@ impl Frames {
         }
     }
 
-    /// The timeline's sound under the frames written, interleaved stereo
-    /// at [`anim::MIX_RATE`], as long as the frames last.
-    fn sound(&self) -> Option<Vec<f32>> {
-        let pcm = anim::mix(&self.arena, &self.sequence)?;
-        let fps = self.fps.max(1.0);
-        let rate = f64::from(anim::MIX_RATE);
-        let from = (f64::from(self.first()) / fps * rate) as usize;
-        // The movie lasts as long as the timeline's frames, whatever its
-        // own frame rate (see `retimed`).
-        let frames = (self.len() as f64 / fps * rate).ceil() as usize;
-        let samples = pcm.samples();
-        let start = (from * 2).min(samples.len());
-        let end = ((from + frames) * 2).min(samples.len());
-        Some(samples[start..end].to_vec())
+    fn samples(&self) -> std::ops::Range<u64> {
+        let at = |frame| anim::audio::sample_at(frame, self.sequence.rate);
+        at(self.first())..at(self.frames.end)
+    }
+
+    /// Render only the sound under this output block. Rounding the output
+    /// frame count can extend the movie slightly. Pad that remainder with
+    /// silence instead of borrowing the shot following the selected range.
+    fn sound_block(&self, mix: &anim::audio::Mixer, offset: u64, out: &mut [f32]) {
+        let range = self.samples();
+        let start = range.start.saturating_add(offset);
+        let n = range.end.saturating_sub(start).min((out.len() / 2) as u64) as usize * 2;
+        mix.render(start, &mut out[..n]);
+        out[n..].fill(0.0);
     }
 }
 
-/// The movie of `frames` with the settings of `form`, and how many frames
-/// it holds. The same whether it runs in the background or at once
-/// ([`Steps::NOW`]): the frames are rendered one at a time as the sink
-/// takes them.
-///
-/// # Errors
-/// The movie error's English text (`io.ftl`), or that it was cancelled.
-pub(crate) fn movie_bytes(
+fn movie_error(error: sue_io::MovieError) -> String {
+    match error {
+        sue_io::MovieError::Encoder(detail) => detail,
+        _ => error.text().to_owned(),
+    }
+}
+
+/// The timeline mix is read under the retimed output clock. Picture
+/// repeats reuse the scaled tile, but each audio block advances once.
+fn encode_movie(
+    frames: &Frames,
+    settings: sue_io::MovieSettings,
+    mix: Option<&anim::audio::Mixer>,
+    steps: Steps<'_>,
+    mut send: impl FnMut(&RasterTile2D, &[f32]) -> Result<(), sue_io::MovieError>,
+) -> Result<usize, String> {
+    let order = retimed(frames.len(), frames.fps, settings.rate.0);
+    let total = order.len();
+    let mut last: Option<(usize, RasterTile2D)> = None;
+    let mut sound = Vec::new();
+    for (at, index) in order.enumerate() {
+        steps.go_on()?;
+        steps.part(at, total, 0.95);
+        if last.as_ref().is_none_or(|(was, _)| *was != index) {
+            let frame = frames.render(index).ok_or_else(|| {
+                tr!(
+                    "movie-frame-unavailable",
+                    number = frames.first() as usize + index + 1
+                )
+            })?;
+            last = Some((index, scaled(frame, [settings.width, settings.height])));
+        }
+        if let Some(mix) = mix {
+            let begin = settings.sound_frames(at);
+            let count = (settings.sound_frames(at + 1) - begin) as usize;
+            sound.resize(count * 2, 0.0);
+            frames.sound_block(mix, begin, &mut sound);
+        }
+        if let Some((_, frame)) = &last {
+            send(frame, &sound).map_err(movie_error)?;
+        }
+    }
+    steps.go_on()?;
+    Ok(total)
+}
+
+/// AVI writes directly into the atomic temporary file, including its
+/// seekable index. The system MP4 encoder keeps its normal byte sink.
+fn write_movie(
+    target: &Path,
     frames: &Frames,
     form: &MovieForm,
     steps: Steps<'_>,
-) -> Result<(Vec<u8>, usize), String> {
-    let settings = form.settings();
-    let sound = settings.sound.and_then(|_| frames.sound());
-    let mut sink = sue_platform::movie::open(form.chosen(), settings)
-        .map_err(|error| error.text().to_owned())?;
-    let order = retimed(frames.len(), frames.fps, form.fps);
-    let mut last: Option<(usize, RasterTile2D)> = None;
-    for (at, index) in order.iter().copied().enumerate() {
-        steps.go_on()?;
-        steps.part(at, order.len(), 0.95);
-        // A frame shown twice in a row is rendered and scaled once; one
-        // that will not render shows the one before it.
-        if last.as_ref().is_none_or(|(was, _)| *was != index)
-            && let Some(frame) = frames.render(index)
-        {
-            last = Some((index, scaled(frame, form.size)));
-        }
-        if let Some((_, frame)) = &last {
+) -> Result<Done, String> {
+    let mut settings = form.settings();
+    let mix = settings
+        .sound
+        .map(|_| anim::audio::Mixer::new(&frames.arena, &frames.sequence))
+        .filter(|mix| mix.intersects(frames.samples()));
+    if mix.is_none() {
+        settings.sound = None;
+    }
+    let mut done = Done {
+        files: 1,
+        ..Done::default()
+    };
+    if form.chosen() == sue_io::MovieFormat::MjpegAvi {
+        sue_platform::fs::write_atomic_seekable(target, |out| {
+            let error = std::io::Error::other;
+            let mut avi = sue_io::MjpegAvi::stream(settings, out)
+                .map_err(movie_error)
+                .map_err(error)?;
+            done.frames = encode_movie(frames, settings, mix.as_ref(), steps, |frame, sound| {
+                if !sound.is_empty() {
+                    avi.write_sound(sound)?;
+                }
+                avi.write_frame(frame)
+            })
+            .map_err(error)?;
+            done.bytes = avi.finish_stream().map_err(movie_error).map_err(error)?;
+            crate::studio::exports::before_writing(target, steps).map_err(error)
+        })
+        .map_err(|error| error.to_string())?;
+    } else {
+        let mut sink = sue_platform::movie::open(form.chosen(), settings).map_err(movie_error)?;
+        done.frames = encode_movie(frames, settings, mix.as_ref(), steps, |frame, sound| {
+            if !sound.is_empty() {
+                sink.push_sound(sound)?;
+            }
             sink.push_frame(frame)
-                .map_err(|error| error.text().to_owned())?;
-        }
+        })?;
+        let bytes = sink.finish().map_err(movie_error)?;
+        done.bytes = bytes.len();
+        write_whole(target, &bytes, steps)?;
     }
-    if let Some(samples) = &sound {
-        sink.push_sound(samples)
-            .map_err(|error| error.text().to_owned())?;
-    }
-    steps.go_on()?;
-    let count = sink.frames();
-    let bytes = sink.finish().map_err(|error| error.text().to_owned())?;
-    Ok((bytes, count))
+    Ok(done)
 }
 
-/// The animated picture of `frames` (`kind`), each frame scaled to `size`
-/// when one is given, looping `loops` times (0 for ever) and dithered when
-/// asked (GIF), and how many frames it holds (a frame that will not render
-/// is left out).
-///
-/// # Errors
-/// When a frame will not encode, or it was cancelled.
-pub(crate) fn animated_bytes(
+/// Stream each frame to the atomic temporary file. A failed frame
+/// cancels the export instead of shortening the shot or shifting timing.
+fn write_animated(
+    target: &Path,
     frames: &Frames,
-    kind: Animated,
+    format: sue_io::AnimationFormat,
     size: Option<[u32; 2]>,
-    (loops, dither): (u32, bool),
     steps: Steps<'_>,
-) -> Result<(Vec<u8>, usize), String> {
-    let mut tiles = Vec::with_capacity(frames.len());
-    for index in 0..frames.len() {
-        steps.go_on()?;
-        steps.part(index, frames.len(), 0.8);
-        if let Some(frame) = frames.render(index) {
-            tiles.push(match size {
+) -> Result<Done, String> {
+    let count = frames.len();
+    let mut bytes = 0;
+    sue_platform::fs::write_atomic_seekable(target, |out| {
+        let error = std::io::Error::other;
+        let written = sue_io::write_animation(out, format, frames.sequence.rate, count, |index| {
+            steps.go_on()?;
+            steps.part(index, count, 0.95);
+            let frame = frames.render(index).ok_or_else(|| {
+                tr!(
+                    "movie-frame-unavailable",
+                    number = frames.first() as usize + index + 1
+                )
+            })?;
+            Ok(match size {
                 Some(size) => scaled(frame, size),
                 None => frame,
-            });
-        }
-    }
-    steps.go_on()?;
-    let delay = (1000.0 / frames.fps.max(1.0)).round() as u32;
-    let bytes = match kind {
-        Animated::WebP => sue_io::encode_webp_animation(&tiles, delay),
-        Animated::Apng => sue_io::encode_apng(&tiles, delay),
-        Animated::Gif => sue_io::encode_gif_animation_with(
-            &tiles,
-            delay,
-            u16::try_from(loops).ok().filter(|loops| *loops > 0),
-            dither,
-        ),
-    }?;
-    Ok((bytes, tiles.len()))
+            })
+        })
+        .map_err(error)?;
+        bytes = usize::try_from(written).map_err(std::io::Error::other)?;
+        crate::studio::exports::before_writing(target, steps).map_err(error)
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(Done {
+        frames: count,
+        bytes,
+        files: 1,
+    })
 }
+
 impl SuePaint {
     /// The size an export starts from: the output frame's, else the
     /// canvas's.
@@ -263,7 +317,8 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let size = self.export_size(arena);
         let fps = anim::fps(&sequence).round().max(1.0) as u32;
-        let has_sound = !anim::audio_tracks(&sequence).is_empty();
+        let has_sound = anim::audio::Mixer::new(arena, &sequence)
+            .intersects(0..anim::audio::sample_at(length, sequence.rate));
         let range = {
             let (start, end) = anim::setup::Settings::of(arena, picture).range(length);
             if (start, end) == (0, length.saturating_sub(1)) {
@@ -408,8 +463,10 @@ impl SuePaint {
                 fps,
                 quality: sue_io::MovieQuality::Normal,
                 camera: true,
-                sound: false,
-                has_sound: false,
+                sound: true,
+                has_sound: self
+                    .timeline_here(&cx.world.arena)
+                    .is_some_and(|(_, sequence, _)| !anim::audio_tracks(&sequence).is_empty()),
                 range: Range::All,
             }
         });
@@ -418,13 +475,7 @@ impl SuePaint {
         };
         let target = path.to_path_buf();
         self.run_export(cx, What::Movie, path, move |steps| {
-            let (bytes, count) = movie_bytes(&frames, &form, steps)?;
-            write_whole(&target, &bytes, steps)?;
-            Ok(Done {
-                frames: count,
-                bytes: bytes.len(),
-                files: 1,
-            })
+            write_movie(&target, &frames, &form, steps)
         });
     }
 
@@ -491,14 +542,16 @@ impl SuePaint {
         let loops = form.as_ref().map_or(0, |form| form.loops);
         let dither = form.as_ref().is_some_and(|form| form.dither);
         let target = path.to_path_buf();
+        let format = match kind {
+            Animated::WebP => sue_io::AnimationFormat::WebP,
+            Animated::Apng => sue_io::AnimationFormat::Apng,
+            Animated::Gif => sue_io::AnimationFormat::Gif {
+                loops: u16::try_from(loops).ok().filter(|loops| *loops > 0),
+                dither,
+            },
+        };
         self.run_export(cx, What::Animation, path, move |steps| {
-            let (bytes, count) = animated_bytes(&frames, kind, size, (loops, dither), steps)?;
-            write_whole(&target, &bytes, steps)?;
-            Ok(Done {
-                frames: count,
-                bytes: bytes.len(),
-                files: 1,
-            })
+            write_animated(&target, &frames, format, size, steps)
         });
     }
 
@@ -590,7 +643,58 @@ mod tests {
     use sue_core::{PixelFormat, RasterTile2D};
 
     #[test]
+    fn audio_edits_movie_ranges_join_at_the_same_samples_as_playback() {
+        use crate::anim;
+        use sue_core::{Arena, Entity, EntityId, PCMFloat1D, Rate, Time};
+        use sue_model::{Clip, Sequence, Track};
+
+        let pcm = PCMFloat1D::new(24_000, 1, vec![0.5; 12_000]).unwrap();
+        let mut arena = Arena::new();
+        let entity = Entity::new("Sound", pcm);
+        let mut clip = Clip::new(entity.id(), Time::ZERO, Time::SECOND);
+        let pcm = entity
+            .component(sue_core::ComponentKind::PCMFloat1D)
+            .unwrap()
+            .as_pcm()
+            .unwrap();
+        assert!(anim::audio::set_timing(
+            &mut clip,
+            pcm,
+            [0.05; 2],
+            [0.1, 0.2]
+        ));
+        arena.insert(entity);
+        let mut track = Track::new("Sound", anim::AUDIO);
+        track.insert(clip);
+        let mut sequence = Sequence::new(Rate::FPS_29_97, anim::MIX_RATE);
+        sequence.tracks.push(track);
+        let full = anim::mix(&arena, &sequence).unwrap();
+        let mut movie = super::Frames {
+            arena,
+            picture: EntityId::new(),
+            frames: 0..2,
+            camera: false,
+            output: None,
+            fps: anim::fps(&sequence),
+            sequence,
+        };
+        let render = |movie: &super::Frames| {
+            let mixer = anim::audio::Mixer::new(&movie.arena, &movie.sequence);
+            let range = movie.samples();
+            let mut samples = vec![0.0; (range.end - range.start) as usize * 2];
+            movie.sound_block(&mixer, 0, &mut samples);
+            samples
+        };
+        let mut parts = render(&movie);
+        movie.frames = 2..12;
+        parts.extend(render(&movie));
+        assert!(&parts[..full.samples().len()] == full.samples());
+        assert!(parts[full.samples().len()..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
     fn a_movie_at_another_frame_rate_lasts_as_long_as_the_timeline() {
+        let retimed = |n, from, to| retimed(n, from, to).collect::<Vec<_>>();
         // The same rate: every frame once.
         assert_eq!(retimed(4, 24.0, 24), vec![0, 1, 2, 3]);
         // Half the rate: every other frame, half as many.

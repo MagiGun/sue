@@ -87,12 +87,9 @@ impl FormatHandler for PngFormat {
         _options: &Properties,
     ) -> Result<Bundle, FormatError> {
         let decoded = decode_png(bytes).map_err(FormatError::new)?;
-        Ok(Bundle::single(image_entity(
-            name,
-            decoded.tile,
-            "PNG",
-            bytes.len(),
-        )))
+        let mut entity = image_entity(name, decoded.tile, "PNG", bytes.len());
+        decoded.photo.attach(&mut entity);
+        Ok(Bundle::single(entity))
     }
 
     fn can_export(&self, entity: &Entity) -> bool {
@@ -139,12 +136,9 @@ impl FormatHandler for JpegFormat {
         _options: &Properties,
     ) -> Result<Bundle, FormatError> {
         let decoded = decode_jpeg(bytes).map_err(FormatError::new)?;
-        Ok(Bundle::single(image_entity(
-            name,
-            decoded.tile,
-            "JPEG",
-            bytes.len(),
-        )))
+        let mut entity = image_entity(name, decoded.tile, "JPEG", bytes.len());
+        decoded.photo.attach(&mut entity);
+        Ok(Bundle::single(entity))
     }
 
     fn can_export(&self, entity: &Entity) -> bool {
@@ -734,7 +728,28 @@ impl DelimitedFormat {
         let text = std::str::from_utf8(bytes)
             .map_err(|_| FormatError::new("the file is not UTF-8 text"))?;
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-        Ok(parse_delimited(text, self.delimiter))
+        parse_delimited(text, self.delimiter, None)
+    }
+
+    /// As [`Self::read_rows`], but reject malformed quoting and stop
+    /// before retaining more than `max_cells` fields. For edits tied
+    /// to existing rows, an unfinished quote must not swallow other rows.
+    ///
+    /// # Errors
+    /// If the file is not UTF-8, a quote is misplaced or the table is
+    /// larger than requested.
+    pub fn read_rows_checked(
+        &self,
+        bytes: &[u8],
+        max_cells: usize,
+    ) -> Result<Vec<Vec<String>>, FormatError> {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| FormatError::new("the file is not UTF-8 text"))?;
+        parse_delimited(
+            text.strip_prefix('\u{FEFF}').unwrap_or(text),
+            self.delimiter,
+            Some(max_cells),
+        )
     }
 
     /// `rows` of cell text in this format: a cell that holds the
@@ -764,11 +779,25 @@ impl DelimitedFormat {
 }
 
 /// Splits delimited text into rows of fields (RFC 4180 quoting).
-fn parse_delimited(text: &str, delimiter: char) -> Vec<Vec<String>> {
+fn parse_delimited(
+    text: &str,
+    delimiter: char,
+    max_cells: Option<usize>,
+) -> Result<Vec<Vec<String>>, FormatError> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
     let mut quoted = false;
+    let mut closed = false;
+    let checked = max_cells.is_some();
+    let mut left = max_cells.unwrap_or(usize::MAX);
+    let mut push = |row: &mut Vec<String>, value: String| {
+        left = left
+            .checked_sub(1)
+            .ok_or_else(|| FormatError::new("too many table cells"))?;
+        row.push(value);
+        Ok::<_, FormatError>(())
+    };
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if quoted {
@@ -777,27 +806,41 @@ fn parse_delimited(text: &str, delimiter: char) -> Vec<Vec<String>> {
                     field.push('"');
                     chars.next();
                 }
-                '"' => quoted = false,
+                '"' => {
+                    quoted = false;
+                    closed = true;
+                }
                 _ => field.push(ch),
             }
             continue;
         }
+        if checked && closed && ch != delimiter && !matches!(ch, '\r' | '\n') {
+            return Err(FormatError::new("text after a closing quote"));
+        }
+        closed = false;
         match ch {
             '"' if field.is_empty() => quoted = true,
+            '"' if checked => return Err(FormatError::new("quote inside an unquoted field")),
+            '\r' if checked && chars.peek() != Some(&'\n') => {
+                return Err(FormatError::new("invalid row ending"));
+            }
             '\r' => {}
             '\n' => {
-                row.push(std::mem::take(&mut field));
+                push(&mut row, std::mem::take(&mut field))?;
                 rows.push(std::mem::take(&mut row));
             }
-            _ if ch == delimiter => row.push(std::mem::take(&mut field)),
+            _ if ch == delimiter => push(&mut row, std::mem::take(&mut field))?,
             _ => field.push(ch),
         }
     }
-    if !field.is_empty() || !row.is_empty() {
-        row.push(field);
+    if checked && quoted {
+        return Err(FormatError::new("missing closing quote"));
+    }
+    if !field.is_empty() || !row.is_empty() || (checked && closed) {
+        push(&mut row, field)?;
         rows.push(row);
     }
-    rows
+    Ok(rows)
 }
 
 fn typed(field: &str) -> Option<Value> {
@@ -835,7 +878,7 @@ impl FormatHandler for DelimitedFormat {
             .map_err(|_| FormatError::new("the file is not UTF-8 text"))?;
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         let mut table = Table::new();
-        for (row, fields) in parse_delimited(text, self.delimiter)
+        for (row, fields) in parse_delimited(text, self.delimiter, None)?
             .into_iter()
             .enumerate()
         {
@@ -1894,6 +1937,22 @@ mod tests {
         let text = String::from_utf8(tsv).unwrap();
         assert!(text.starts_with("plain\tLee, Ada\t\"say \"\"hi\"\"\"\t"));
         assert!(text.contains("\t\"a\tb\"\t"));
+    }
+
+    #[test]
+    fn checked_delimited_rows_keep_multiline_fields_and_bound_cell_counts() {
+        let csv = DelimitedFormat::csv();
+        let good = b"one,\"two\nlines\"\r\nthree,\"say \"\"hi\"\"\"";
+        assert_eq!(
+            csv.read_rows_checked(good, 4).unwrap(),
+            csv.read_rows(good).unwrap()
+        );
+        assert!(csv.read_rows_checked(good, 3).is_err());
+        assert!(csv.read_rows_checked(b",,,,,", 4).is_err());
+        for bad in ["a,\"cut\nb,row", "a,\"value\"junk", "a,b\"c", "a\rb"] {
+            assert!(csv.read_rows_checked(bad.as_bytes(), 8).is_err());
+            assert!(csv.read_rows(bad.as_bytes()).is_ok());
+        }
     }
 
     /// A document's table keeps each cell's text as the file wrote it, and

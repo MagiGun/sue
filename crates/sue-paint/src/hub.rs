@@ -6,85 +6,17 @@
 //! workspace, in the Material palette. Everything here is on this device;
 //! nothing goes online.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use sue_core::Properties;
-use sue_wm::files::thumbs::shrink;
-use sue_wm::files::{Thumb, Thumbnailer};
+use sue_wm::files::Thumbnailer;
 
 use crate::materials::Library;
 
-/// How Sue Paint makes a card's picture of one of its files in the
-/// background, for the Hub.
-pub(crate) fn thumbnailer() -> Thumbnailer {
-    Thumbnailer::new(thumbnail)
-}
+mod thumbnail;
 
-/// A picture file or a Sue project (whose bytes are `bytes`) made at most
-/// `side` pixels on its long edge: the project's first picture flattened
-/// (a `.sue` or `.clip` file), a `.psd`'s composite, or the picture.
-fn thumbnail(path: &Path, bytes: &[u8], side: u32, job: &sue_core::JobContext) -> Option<Thumb> {
-    job.set_progress(0.3);
-    let raster = if sue_core::SueFile::sniff(bytes) {
-        let arena = sue_core::SueFile::from_bytes(bytes)
-            .ok()?
-            .arena(&sue_model::registry())
-            .ok()?;
-        let picture = arena
-            .iter()
-            .find(|(_, entity)| sue_model::picture::is_picture(entity))
-            .map(|(_, entity)| entity.id())?;
-        crate::composite::flatten(
-            &arena,
-            picture,
-            crate::composite::RenderOptions {
-                paper: true,
-                drafts: false,
-            },
-        )?
-    } else if sue_io::clip::sniff(bytes) {
-        let (arena, picture) = crate::clip_io::picture_arena(bytes)?;
-        crate::composite::flatten(
-            &arena,
-            picture,
-            crate::composite::RenderOptions {
-                paper: true,
-                drafts: false,
-            },
-        )?
-    } else if bytes.starts_with(b"8BPS") {
-        let psd = sue_io::psd::decode_psd(bytes).ok()?;
-        sue_core::RasterTile2D::from_bytes(
-            psd.width,
-            psd.height,
-            sue_core::PixelFormat::Rgba8,
-            psd.merged,
-        )
-        .ok()?
-    } else if let Ok(tile) = sue_io::picture_ops::read_picture(path, bytes) {
-        // The picture formats Sue reads by itself, as the Hub does without
-        // a studio's help: no registry, no copy into an arena.
-        tile
-    } else {
-        let file = path
-            .file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-        let bundle = sue_io::formats(sue_model::registry())
-            .import(bytes, &file, &Properties::new())
-            .ok()?;
-        bundle
-            .entities
-            .iter()
-            .find_map(|entity| {
-                entity
-                    .component(sue_core::ComponentKind::RasterTile2D)?
-                    .as_raster()
-            })?
-            .clone()
-    };
-    job.set_progress(0.7);
-    let rgba = crate::studio::to_rgba(&raster);
-    Some(shrink(&rgba, side))
+/// How Sue Paint makes a card's picture of one of its files.
+pub(crate) fn thumbnailer() -> Thumbnailer {
+    Thumbnailer::from_reader(thumbnail::make)
 }
 
 /// A branch of the materials tree.

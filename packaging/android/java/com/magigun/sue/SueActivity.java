@@ -41,6 +41,9 @@ public class SueActivity extends NativeActivity {
 
     /** The last picker's answer, until taken: null while it is open. */
     private String picked;
+    private boolean documentPick;
+    private String grantTarget;
+    private int grantFlags;
 
     /**
      * Shows the system's picker: 0 a document to open, 1 where to save
@@ -65,9 +68,14 @@ public class SueActivity extends NativeActivity {
                 intent.putExtra(Intent.EXTRA_MIME_TYPES, types);
             }
         }
+        if (kind != 2) {
+            grants |= Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION;
+        }
         intent.addFlags(grants);
         synchronized (this) {
             picked = null;
+            documentPick = kind != 2;
+            grantTarget = null;
         }
         runOnUiThread(new Runnable() {
             @Override
@@ -88,7 +96,15 @@ public class SueActivity extends NativeActivity {
             return;
         }
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
-        answer(uri == null ? "" : uri.toString());
+        synchronized (this) {
+            if (documentPick && uri != null
+                    && (data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+                grantTarget = uri.toString();
+                grantFlags = data.getFlags()
+                    & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            }
+            picked = uri == null ? "" : uri.toString();
+        }
     }
 
     private synchronized void answer(String text) {
@@ -108,6 +124,27 @@ public class SueActivity extends NativeActivity {
     /** The name a document or folder shows people. */
     public String displayName(String text) {
         Uri uri = Uri.parse(text);
+        String name = lookupName(uri);
+        // Persist only the project documents Sue can reopen, never a folder
+        // or a one-time import. Keep only modes actually granted by Android.
+        int granted = 0;
+        synchronized (this) {
+            if (text.equals(grantTarget)) {
+                granted = grantFlags;
+                grantTarget = null;
+            }
+        }
+        if (granted != 0 && name.toLowerCase(Locale.ROOT).endsWith(".sue")) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, granted);
+            } catch (RuntimeException ignored) {
+                // The temporary grant still works until it expires.
+            }
+        }
+        return name;
+    }
+
+    private String lookupName(Uri uri) {
         try {
             if (DocumentsContract.isTreeUri(uri) && !DocumentsContract.isDocumentUri(this, uri)) {
                 uri = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri));
@@ -153,24 +190,28 @@ public class SueActivity extends NativeActivity {
     public String copyOut(String path, String uri) {
         ContentResolver resolver = getContentResolver();
         Uri document = Uri.parse(uri);
-        OutputStream out;
-        try {
-            out = resolver.openOutputStream(document, "wt");
-        } catch (Exception truncateNotOffered) {
-            try {
-                out = resolver.openOutputStream(document, "w");
-            } catch (Exception error) {
-                return why(error);
+        // A missing source must never truncate the destination. Closing a
+        // provider stream can report the first error, so wait for it too.
+        try (InputStream in = new FileInputStream(path);
+                OutputStream out = replacement(resolver, document)) {
+            if (out == null) {
+                return "the document cannot be written";
             }
-        }
-        if (out == null) {
-            return "the document cannot be written";
-        }
-        try (InputStream in = new FileInputStream(path); OutputStream sink = out) {
-            pump(in, sink);
+            pump(in, out);
             return null;
         } catch (Exception error) {
             return why(error);
+        }
+    }
+
+    private static OutputStream replacement(ContentResolver resolver, Uri document)
+            throws java.io.FileNotFoundException {
+        try {
+            return resolver.openOutputStream(document, "wt");
+        } catch (java.io.FileNotFoundException | IllegalArgumentException | UnsupportedOperationException error) {
+            // Plain "w" need not truncate. It can leave old bytes on the end
+            // of a shorter project and silently produce a corrupt document.
+            return resolver.openOutputStream(document, "rwt");
         }
     }
 
@@ -311,6 +352,11 @@ public class SueActivity extends NativeActivity {
      * comes back to onNewIntent.
      */
     public String installPackage(String path) {
+        // A trial has its own application id and signing key. A mainline
+        // release cannot upgrade it. Never request installer access here.
+        if ("com.magigun.sue.trial".equals(getPackageName())) {
+            return "Sue Trial requires a separate trial package.";
+        }
         // Android asks once whether Sue may install apps: until it may, the
         // person is taken to that switch, and the update installs as soon
         // as they come back with it on.

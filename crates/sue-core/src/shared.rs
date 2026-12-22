@@ -66,20 +66,29 @@ impl<T> Shared<T> {
         self.holders() > 1
     }
 
-    /// The buffer, if this is the only handle.
+    /// The buffer, if this is the only handle and there are no weak
+    /// observers. Use [`Self::make_mut`] to detach any observers.
     pub fn get_mut(&mut self) -> Option<&mut T> {
         Arc::get_mut(&mut self.0)
     }
 
-    /// A handle that does not keep the buffer alive, for a cache that
-    /// must never be the reason a write copies (see [`Self::revive`]).
-    pub(crate) fn watch(&self) -> std::sync::Weak<T> {
+    /// A weak observer for caches keyed by allocation identity. It keeps
+    /// neither the value nor a strong handle alive. While it exists,
+    /// [`Self::get_mut`] returns `None`. Writing via [`Self::make_mut`]
+    /// with a single strong handle detaches the observer without cloning
+    /// the value. With multiple handles the observer stays with the old
+    /// value. Use this for data written through copy-on-write only,
+    /// since mutations through interior mutability do not change identity.
+    #[must_use]
+    pub fn watch(&self) -> std::sync::Weak<T> {
         Arc::downgrade(&self.0)
     }
 
     /// Another handle to the buffer `watched` saw, if a handle to it is
-    /// still alive.
-    pub(crate) fn revive(watched: &std::sync::Weak<T>) -> Option<Self> {
+    /// still alive. A revived handle participates in copy-on-write just
+    /// like any other clone.
+    #[must_use]
+    pub fn revive(watched: &std::sync::Weak<T>) -> Option<Self> {
         watched.upgrade().map(Self)
     }
 }
@@ -151,6 +160,39 @@ impl<T: Default> Default for Shared<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watching_a_sole_writer_never_keeps_the_buffer_or_copies_it() {
+        let mut bytes = Shared::new(vec![1_u8, 2, 3]);
+        let data = bytes.as_ptr();
+        let before = copies();
+        let watched = bytes.watch();
+        assert_eq!(bytes.holders(), 1);
+        assert!(bytes.get_mut().is_none());
+        assert!(Shared::ptr_eq(&Shared::revive(&watched).unwrap(), &bytes));
+        bytes.make_mut()[0] = 4;
+        assert!(Shared::revive(&watched).is_none());
+        assert!(bytes.get_mut().is_some());
+        assert_eq!(bytes.as_ptr(), data);
+        assert_eq!(copies(), before);
+        let after = bytes.watch();
+        drop(bytes);
+        assert!(Shared::revive(&after).is_none());
+    }
+
+    #[test]
+    fn a_revived_reader_preserves_the_watched_snapshot() {
+        let mut bytes = Shared::new(vec![3_u8, 2]);
+        let watcher = bytes.watch();
+        let reader = Shared::revive(&watcher).unwrap();
+        let before = copies();
+        bytes.make_mut()[0] = 1;
+        assert_eq!(copies(), before + 1);
+        assert_eq!((reader[0], bytes[0]), (3, 1));
+        assert!(Shared::ptr_eq(&Shared::revive(&watcher).unwrap(), &reader));
+        drop(reader);
+        assert!(Shared::revive(&watcher).is_none());
+    }
 
     #[test]
     fn clones_share_until_someone_writes() {

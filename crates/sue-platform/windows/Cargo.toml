@@ -13,7 +13,16 @@ license.workspace = true
 # No new dependency, only features of the windows crate the workspace
 # already has.
 [target.'cfg(target_os = "windows")'.dependencies]
+# The implement macro in windows names windows_core in its expansion.
+windows-core = { version = "0.62", default-features = false }
 windows = { workspace = true, features = [
+    # IDropTarget and the storage media a drag source provides.
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     # The module screen (Obtain Screen Color): GDI's screen pixel, the

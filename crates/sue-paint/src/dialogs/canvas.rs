@@ -15,6 +15,7 @@ use super::fill::{Reads, bare_check, check, number};
 use super::{Outcome, bare, note, row_height, tip};
 use crate::doc::{self, Edit};
 use crate::studio::SuePaint;
+use crate::studio::proof::ProofSettings;
 
 /// Change Canvas Size: the new size and where the old picture sits in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -550,13 +551,18 @@ pub(super) fn resolution_ui(
     Outcome::Open
 }
 
+mod print;
+pub(super) use print::print_ui;
+
 /// Print Settings, or Print when `printing`.
-pub(super) fn print_ui(
+fn print_controls(
     ui: &mut Ui,
     settings: &mut crate::print::PrintSettings,
     printing: bool,
+    proof: &ProofSettings,
+    count: usize,
     theme: &Theme,
-) -> Outcome {
+) {
     let papers: Vec<String> = crate::print::PAPERS
         .iter()
         .map(|(name, ..)| crate::localize(name))
@@ -624,33 +630,92 @@ pub(super) fn print_ui(
             }
             tip(response, &name, "", theme);
         });
-        form.wide(|ui| {
-            let name = tr!("every-page-of-the-story");
-            check(
-                ui,
-                "sue-paint-print-all",
-                &mut settings.all_pages,
-                &name,
-                "",
-                theme,
-            );
-        });
+        if count > 1 {
+            form.wide(|ui| {
+                let name = tr!("publishing-all-pages", total = count);
+                check(
+                    ui,
+                    "sue-paint-print-all",
+                    &mut settings.all_pages,
+                    &name,
+                    "",
+                    theme,
+                );
+            });
+        }
     });
+    if proof.output().is_some() {
+        note(ui, &tr!("press-profile-print", name = proof.name()), theme);
+    }
     if printing {
         note(ui, &tr!("pages-open-as-pdf-your-viewer"), theme);
     }
-    Outcome::Open
 }
 
 /// Color Profile Preview Settings: which profile.
-pub(super) fn proof_ui(ui: &mut Ui, profile: &mut usize, theme: &Theme) -> Outcome {
-    note(ui, &tr!("how-picture-would-print-shown-while"), theme);
+pub(super) fn proof_ui(
+    ui: &mut Ui,
+    settings: &mut ProofSettings,
+    cx: &mut AppletContext<'_>,
+    theme: &Theme,
+) -> Outcome {
+    note(ui, &tr!("press-profile-simulations"), theme);
     for (index, (name, ..)) in crate::proof::PROFILES.iter().enumerate() {
         let name = crate::localize(name);
-        let response = radio(("sue-paint-proof", index), &name, *profile == index).show(ui, theme);
+        let response = radio(
+            ("sue-paint-proof", index),
+            &name,
+            settings.selected == index,
+        )
+        .show(ui, theme);
         if tip(response, &name, "", theme).clicked() {
-            *profile = index;
+            settings.selected = index;
+            settings.print = false;
         }
+    }
+    ui.add_space(theme.space(Space::P8));
+    if let Some(loaded) = &settings.loaded {
+        let index = crate::proof::PROFILES.len();
+        let response = radio(
+            ("sue-paint-proof", index),
+            &loaded.name,
+            settings.selected == index,
+        )
+        .show(ui, theme);
+        if tip(response, &loaded.name, "", theme).clicked() {
+            settings.selected = index;
+        }
+    }
+    if sue_wm::ui::button("sue-paint-load-press", &tr!("press-profile-load"))
+        .hint(&tr!("press-profile-load-help"))
+        .show(ui, theme)
+        .clicked()
+    {
+        cx.request(sue_wm::ShellRequest::PickFile(
+            sue_wm::FilePick::open(
+                Some(crate::studio::me_id()),
+                "press-profile",
+                &tr!("press-profile-pick"),
+            )
+            .extensions(&["icc", "icm"]),
+        ));
+    }
+    if let Some(profile) = settings.active() {
+        let intent = if profile.relative() {
+            tr!("press-profile-relative")
+        } else {
+            tr!("press-profile-perceptual")
+        };
+        note(ui, &intent, theme);
+        check(
+            ui,
+            "sue-paint-press-output",
+            &mut settings.print,
+            &tr!("press-profile-output"),
+            &tr!("press-profile-output-help"),
+            theme,
+        );
+        note(ui, &tr!("press-profile-scope"), theme);
     }
     Outcome::Open
 }
@@ -1179,8 +1244,9 @@ impl SuePaint {
     }
 
     /// Shows the picture as `profile` would print it.
-    pub(super) fn proof_ok(&mut self, profile: usize) {
-        self.proof_profile = profile;
+    pub(super) fn proof_ok(&mut self, profile: ProofSettings) {
+        self.proof_settings = profile;
+        self.proof_cache.invalidate();
         self.proof_on = true;
     }
 }

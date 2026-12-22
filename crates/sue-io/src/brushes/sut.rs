@@ -22,10 +22,9 @@
 //!
 //! What a `.sut` cannot be made to say exactly:
 //!
-//! - Material pictures: a material's full picture is kept in a layer
-//!   format of Clip Studio's own that Sue does not read, so the tip
-//!   picture Sue uses is the largest one it can read, the material's
-//!   thumbnail. The archive itself is kept and written back unchanged.
+//! - Material pictures: use a material's PNG when present. For a native
+//!   layer Sue cannot read, use the thumbnail and say so. The original
+//!   archive of a picture that came in is written back unchanged.
 //! - Numbers whose meaning is not known (some blend, texture and dual
 //!   brush modes) are kept, not mapped.
 
@@ -87,6 +86,18 @@ pub struct SutBrush {
     pub preset: BrushPreset,
     /// The pictures its tip, paper and second tip name by hash.
     pub pictures: Vec<TipPicture>,
+    /// Which substitutions the file reader made for this sub tool.
+    pub status: MaterialStatus,
+}
+
+/// How faithfully a sub tool's active materials could be read. The two
+/// flags can both be set, for instance a preview tip and a missing paper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MaterialStatus {
+    /// At least one picture was available only as a thumbnail.
+    pub thumbnail: bool,
+    /// At least one picture was requested but could not be read.
+    pub missing: bool,
 }
 
 /// The SHA-256 of `bytes`.
@@ -411,19 +422,29 @@ fn effector_blob(bindings: &[Binding], kept: Option<&[u8]>, all_inputs: bool) ->
 /// names, in order.
 fn picture_paths(blob: &[u8]) -> Vec<String> {
     let word = |at: usize| {
-        blob.get(at..at + 4)
+        blob.get(at..)?
+            .get(..4)
             .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
     };
     let mut out = Vec::new();
     let (Some(header), Some(count)) = (word(0), word(4)) else {
         return out;
     };
-    let mut at = header;
+    let Some(mut records) = blob.get(header..) else {
+        return out;
+    };
     for _ in 0..count.min(256) {
-        let (Some(size), Some(length)) = (word(at), word(at + 4)) else {
+        let Some(record) = records.get(..8) else {
             break;
         };
-        let Some(raw) = blob.get(at + 8..at + 8 + length) else {
+        let size = u32::from_be_bytes([record[0], record[1], record[2], record[3]]) as usize;
+        let length = u32::from_be_bytes([record[4], record[5], record[6], record[7]]) as usize;
+        let Some(raw) = records
+            .get(..size)
+            .and_then(|entry| entry.get(8..))
+            .and_then(|payload| payload.get(..length))
+            .filter(|bytes| bytes.len().is_multiple_of(2))
+        else {
             break;
         };
         let units: Vec<u16> = raw
@@ -433,10 +454,7 @@ fn picture_paths(blob: &[u8]) -> Vec<String> {
             .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         out.push(String::from_utf16_lossy(&units));
-        if size == 0 {
-            break;
-        }
-        at += size;
+        records = &records[size..];
     }
     out
 }
@@ -470,13 +488,13 @@ struct Material {
     path: String,
     archive: Vec<u8>,
     picture: TipPicture,
+    hash: ContentHash,
+    thumbnail: bool,
 }
 
 /// A file inside a tar archive, by its name.
-pub(crate) fn untar<'a>(archive: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
-    let mut at = 0;
-    while at + 512 <= archive.len() {
-        let header = &archive[at..at + 512];
+pub(crate) fn untar<'a>(mut archive: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
+    while let Some(header) = archive.get(..512) {
         if header.iter().all(|byte| *byte == 0) {
             return None;
         }
@@ -485,11 +503,63 @@ pub(crate) fn untar<'a>(archive: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
         let size =
             usize::from_str_radix(size_text.trim_matches(|c: char| c == '\0' || c == ' '), 8)
                 .ok()?;
-        let data = at + 512;
-        if name == wanted {
-            return archive.get(data..data + size);
+        let data = archive.get(512..)?;
+        if name.strip_prefix("./").unwrap_or(&name) == wanted && matches!(header[156], 0 | b'0') {
+            return data.get(..size);
         }
-        at = data + size.div_ceil(512) * 512;
+        archive = data.get(size.div_ceil(512).checked_mul(512)?..)?;
+    }
+    None
+}
+
+/// The cost of a material in RGBA8, before attempting a decode.
+pub(super) fn rgba_bytes(png: &[u8]) -> Option<usize> {
+    if png.get(12..16)? != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let height = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+        return None;
+    }
+    Some((width * height * 4) as usize)
+}
+
+/// Read only a material's own data member, its PNG counterpart, or the
+/// standard preview. A tar may also carry unrelated icons, masks and
+/// other materials. Nothing is extracted to disk. Checking the recorded
+/// hash on export keeps a previously used preview tied to its archive.
+fn material_png<'a>(
+    archive: &'a [u8],
+    path: &str,
+    expected: Option<ContentHash>,
+) -> Option<(&'a [u8], bool)> {
+    let name = path
+        .rsplit_once(":data:")
+        .map_or("material_0.layer", |(_, name)| name);
+    let direct = format!("data/{name}");
+    let sibling = format!("data/{}.png", name.strip_suffix(".layer").unwrap_or(name));
+    let preview = "thumbnail/thumbnail.png";
+    for entry in [direct.as_str(), sibling.as_str(), preview] {
+        let Some(png) = untar(archive, entry) else {
+            continue;
+        };
+        if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            continue;
+        }
+        if let Some(hash) = expected {
+            if sha256(png) != hash {
+                continue;
+            }
+        } else if rgba_bytes(png).is_none() || crate::decode_png(png).is_err() {
+            continue;
+        }
+        // Sue stores its original PNG in the thumbnail slot.
+        let full = path
+            .strip_prefix(".:sue:")
+            .and_then(|rest| rest.split_once(':'))
+            .is_some_and(|(id, _)| id == hex(&sha256(png)[..16]));
+        return Some((png, entry == preview && !full));
     }
     None
 }
@@ -540,13 +610,13 @@ fn kept_materials(preset: &BrushPreset) -> Vec<(ContentHash, String, Vec<u8>)> {
     out
 }
 
-fn materials_bytes(materials: &[(ContentHash, String, Vec<u8>)]) -> Vec<u8> {
+fn materials_bytes(materials: &[&Material]) -> Vec<u8> {
     let mut out = Writer::new();
     out.varint(materials.len() as u64);
-    for (hash, path, archive) in materials {
-        out.bytes(hash);
-        out.str(path);
-        out.bytes(archive);
+    for material in materials {
+        out.bytes(&material.hash);
+        out.str(&material.path);
+        out.bytes(&material.archive);
     }
     out.into_bytes()
 }
@@ -582,7 +652,8 @@ fn pixels(value: f64, unit: Option<i64>) -> f32 {
 /// holds.
 struct Pictures<'a> {
     materials: &'a [Material],
-    used: Vec<TipPicture>,
+    used: Vec<&'a Material>,
+    status: MaterialStatus,
 }
 
 impl Pictures<'_> {
@@ -592,16 +663,26 @@ impl Pictures<'_> {
         };
         let mut out = Vec::new();
         for path in picture_paths(blob) {
-            if let Some(material) = self.materials.iter().find(|material| {
-                // A material without a path names no picture.
-                !material.path.is_empty()
-                    && (material.path == path || path.starts_with(&material.path))
-            }) {
-                let hash = material.picture.hash();
-                if !self.used.iter().any(|picture| picture.hash() == hash) {
-                    self.used.push(material.picture.clone());
+            // Prefer the exact path over a catalog prefix and keep "1"
+            // from borrowing a picture meant for "12".
+            if let Some(material) = self
+                .materials
+                .iter()
+                .filter(|material| {
+                    !material.path.is_empty()
+                        && path.strip_prefix(&material.path).is_some_and(|rest| {
+                            rest.is_empty() || rest.starts_with(':') || material.path.ends_with(':')
+                        })
+                })
+                .max_by_key(|material| material.path.len())
+            {
+                self.status.thumbnail |= material.thumbnail;
+                if !self.used.iter().any(|prior| prior.path == material.path) {
+                    self.used.push(material);
                 }
-                out.push(hash);
+                out.push(material.hash);
+            } else {
+                self.status.missing = true;
             }
         }
         out
@@ -614,7 +695,7 @@ impl Pictures<'_> {
 struct Aspect {
     read: fn(&Row, &mut BrushPreset, &mut Pictures<'_>),
     key: fn(&BrushPreset) -> String,
-    write: fn(&BrushPreset, &mut Row, &mut Vec<Material>),
+    write: fn(&BrushPreset, &mut Row, &[Material]),
 }
 
 fn percent(row: &Row, name: &str) -> Option<f32> {
@@ -1031,7 +1112,9 @@ fn aspects() -> Vec<Aspect> {
         Aspect {
             read: |row, preset, pictures| {
                 let hashes = if row.on("BrushUsePatternImage") {
-                    pictures.of(row.blob("BrushPatternImageArray"))
+                    let tips = pictures.of(row.blob("BrushPatternImageArray"));
+                    pictures.status.missing |= tips.is_empty();
+                    tips
                 } else {
                     Vec::new()
                 };
@@ -1469,7 +1552,9 @@ fn aspects() -> Vec<Aspect> {
                     let linked = row.on("SyncDualBrushSize");
                     let size = row.real("DualSize").unwrap_or(50.0);
                     let hashes = if row.on("DualUsePatternImage") {
-                        pictures.of(row.blob("DualPatternImageArray"))
+                        let tips = pictures.of(row.blob("DualPatternImageArray"));
+                        pictures.status.missing |= tips.is_empty();
+                        tips
                     } else {
                         Vec::new()
                     };
@@ -1589,13 +1674,13 @@ fn aspects() -> Vec<Aspect> {
 
 /// The paths and names of `pictures` for a picture array, each from a
 /// material kept or added in `materials`.
-fn material_entries(pictures: &[ContentHash], materials: &mut [Material]) -> Vec<(String, String)> {
+fn material_entries(pictures: &[ContentHash], materials: &[Material]) -> Vec<(String, String)> {
     pictures
         .iter()
         .filter_map(|hash| {
             materials
                 .iter()
-                .find(|material| material.picture.hash() == *hash)
+                .find(|material| material.hash == *hash)
                 .map(|material| (material.path.clone(), hex(&hash[..4])))
         })
         .collect()
@@ -1644,14 +1729,15 @@ fn materials_of(tables: &[Table]) -> Vec<Material> {
         .iter()
         .filter_map(|(_, row)| {
             let archive = row.get(data).and_then(Value::bytes)?;
-            let png = untar(archive, "thumbnail/thumbnail.png")?;
-            crate::decode_png(png).ok()?;
+            let path = path
+                .and_then(|at| row.get(at))
+                .and_then(Value::text)
+                .filter(|path| !path.is_empty())?;
+            let (png, thumbnail) = material_png(archive, path, None)?;
             Some(Material {
-                path: path
-                    .and_then(|at| row.get(at))
-                    .and_then(Value::text)
-                    .unwrap_or_default()
-                    .to_owned(),
+                path: path.to_owned(),
+                thumbnail,
+                hash: sha256(png),
                 archive: archive.to_vec(),
                 picture: TipPicture { png: png.to_vec() },
             })
@@ -1725,6 +1811,7 @@ pub fn import_named(bytes: &[u8], fallback: &str) -> Result<Vec<SutBrush>, Strin
         let mut pictures = Pictures {
             materials: &materials,
             used: Vec::new(),
+            status: MaterialStatus::default(),
         };
         let embedded = sue.and_then(|sue| {
             let (at, data) = (sue.column("VariantID")?, sue.column("Preset")?);
@@ -1738,12 +1825,12 @@ pub fn import_named(bytes: &[u8], fallback: &str) -> Result<Vec<SutBrush>, Strin
             // A Sue brush: the preset as Sue wrote it, with what was
             // changed in Clip Studio since.
             Some(mut preset) => {
-                let mut scratch = materials.clone();
                 let mut expected = Row::default();
-                write_row(&preset, &mut expected, &mut scratch);
+                write_row(&preset, &mut expected, &materials);
                 let mut none = Pictures {
-                    materials: &scratch,
+                    materials: &materials,
                     used: Vec::new(),
+                    status: MaterialStatus::default(),
                 };
                 let mut wrote = blank(&name);
                 read_row(&expected, &mut wrote, &mut none);
@@ -1756,10 +1843,13 @@ pub fn import_named(bytes: &[u8], fallback: &str) -> Result<Vec<SutBrush>, Strin
                 }
                 // Every picture it names, found by hash.
                 for hash in named_pictures(&preset) {
-                    if let Some(material) = materials.iter().find(|m| m.picture.hash() == hash)
-                        && !pictures.used.iter().any(|p| p.hash() == hash)
-                    {
-                        pictures.used.push(material.picture.clone());
+                    let Some(material) = materials.iter().find(|m| m.hash == hash) else {
+                        pictures.status.missing = true;
+                        continue;
+                    };
+                    pictures.status.thumbnail |= material.thumbnail;
+                    if !pictures.used.iter().any(|p| p.hash == hash) {
+                        pictures.used.push(material);
                     }
                 }
                 preset.name.clone_from(&name);
@@ -1779,23 +1869,23 @@ pub fn import_named(bytes: &[u8], fallback: &str) -> Result<Vec<SutBrush>, Strin
         if let Some(manager) = &manager {
             put_extra(&mut preset, kept::MANAGER, manager.to_bytes());
         }
-        let used: Vec<(ContentHash, String, Vec<u8>)> = materials
-            .iter()
-            .filter(|material| pictures.used.contains(&material.picture))
-            .map(|material| {
-                (
-                    material.picture.hash(),
-                    material.path.clone(),
-                    material.archive.clone(),
-                )
-            })
-            .collect();
-        if !used.is_empty() {
-            put_extra(&mut preset, kept::MATERIALS, materials_bytes(&used));
+        if !pictures.used.is_empty() {
+            put_extra(
+                &mut preset,
+                kept::MATERIALS,
+                materials_bytes(&pictures.used),
+            );
         }
+        let mut seen = std::collections::BTreeSet::new();
         out.push(SutBrush {
             preset,
-            pictures: pictures.used,
+            pictures: pictures
+                .used
+                .into_iter()
+                .filter(|material| seen.insert(material.hash))
+                .map(|material| material.picture.clone())
+                .collect(),
+            status: pictures.status,
         });
     }
     if out.is_empty() {
@@ -1837,13 +1927,14 @@ pub const PICTURE_MISSING: &str = "a picture the brush uses is missing";
 
 /// Writes what `preset` says into `row`: everything for a row of its own,
 /// only what changed for a row kept from an import.
-fn write_row(preset: &BrushPreset, row: &mut Row, materials: &mut Vec<Material>) {
+fn write_row(preset: &BrushPreset, row: &mut Row, materials: &[Material]) {
     let fresh = row.columns.is_empty();
     let base = (!fresh).then(|| {
         let mut base = blank(&preset.name);
         let mut pictures = Pictures {
             materials,
             used: Vec::new(),
+            status: MaterialStatus::default(),
         };
         read_row(row, &mut base, &mut pictures);
         base
@@ -1931,23 +2022,24 @@ pub fn export(
     let mut materials: Vec<Material> = kept_materials(preset)
         .into_iter()
         .filter_map(|(hash, path, archive)| {
-            let png = untar(&archive, "thumbnail/thumbnail.png")?.to_vec();
-            let picture = TipPicture { png };
-            (picture.hash() == hash).then_some(Material {
+            let (png, thumbnail) = material_png(&archive, &path, Some(hash))?;
+            let picture = TipPicture { png: png.to_vec() };
+            Some(Material {
                 path,
                 archive,
                 picture,
+                hash,
+                thumbnail,
             })
         })
         .collect();
     for hash in named_pictures(preset) {
-        if materials
-            .iter()
-            .any(|material| material.picture.hash() == hash)
-        {
+        if materials.iter().any(|material| material.hash == hash) {
             continue;
         }
-        let png = picture(&hash).ok_or(PICTURE_MISSING)?;
+        let png = picture(&hash)
+            .filter(|png| sha256(png) == hash)
+            .ok_or(PICTURE_MISSING)?;
         let id = hex(&hash[..16]);
         let path = format!(".:sue:{id}:data:material_0.layer");
         let archive = tar(&[("thumbnail/thumbnail.png", &png)]);
@@ -1955,13 +2047,15 @@ pub fn export(
             path,
             archive,
             picture: TipPicture { png },
+            hash,
+            thumbnail: false,
         });
     }
 
     // The variant now and as first installed.
     let kept_row = Row::kept(preset, kept::VARIANT);
     let mut row = kept_row.clone().unwrap_or_default();
-    write_row(preset, &mut row, &mut materials);
+    write_row(preset, &mut row, &materials);
     let (current, initial) = (1_i64, 2_i64);
     row.set_int("VariantID", current);
     let mut first = Row::kept(preset, kept::INITIAL)
@@ -2042,9 +2136,10 @@ pub fn export(
             ],
         },
     ];
+    let named = named_pictures(preset);
     let used: Vec<&Material> = materials
         .iter()
-        .filter(|material| named_pictures(preset).contains(&material.picture.hash()))
+        .filter(|material| named.contains(&material.hash))
         .collect();
     if !used.is_empty() {
         tables.push(NewTable {

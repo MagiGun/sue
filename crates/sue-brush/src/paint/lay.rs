@@ -201,7 +201,19 @@ fn lay_samples<C: Channel>(
                 px[2].to_unit(),
                 px[3].to_unit(),
             ];
-            let out = lay.pixel(dst, unit(a) * opacity, color, field.dark[fi], keep_alpha);
+            let dark = field.dark[fi];
+            let (color, dark) = if let Some(vividness) = field.vividness
+                && dark > 0.0
+            {
+                (super::finish::vivid_color(color, dark, vividness), 0.0)
+            } else if field.pooling > 0.0 && dark > 0.0 {
+                // The opt-in finish concentrates the pigment before
+                // compositing. Use the same shade at any pen pressure.
+                (super::finish::concentrate(color, dark * field.pooling), 0.0)
+            } else {
+                (color, dark)
+            };
+            let out = lay.pixel(dst, unit(a) * opacity, color, dark, keep_alpha);
             // An empty pixel keeps its color samples.
             if out[3] > 0.0 || matches!(lay, Lay::Erase { .. }) {
                 for (s, v) in px.iter_mut().zip(out) {
@@ -388,6 +400,53 @@ mod tests {
             [1, 2, 3, 255],
             "nothing erased when one layer cannot be"
         );
+    }
+
+    #[test]
+    fn watercolor_pooling_keeps_the_ink_hue_under_light_pressure() {
+        let mut f = field(0.06);
+        f.dark[0] = 0.8;
+        let lay = Lay::Paint {
+            color: [0.25, 0.45, 0.85],
+            opacity: 1.0,
+            mode: BlendMode::Normal,
+        };
+        let mut last = 0.25 / 0.85;
+        for strength in [0.25, 0.7, 1.0] {
+            f.pooling = strength;
+            let mut paint = raster([255, 0, 0, 0]);
+            lay_field(&f, &mut paint, [0, 0], lay, false).unwrap();
+            let [r, g, b, a] = first(&paint).map(f32::from);
+            assert_eq!(a, 15.0);
+            assert!(((g - r) / (b - r) - 1.0 / 3.0).abs() < 0.015);
+            assert!(r / b < last);
+            last = r / b;
+        }
+    }
+
+    #[test]
+    fn vividness_lifts_a_pale_rim_without_painting_into_clear_pixels() {
+        let lay = Lay::Paint {
+            color: [0.3, 0.5, 0.75],
+            opacity: 1.0,
+            mode: BlendMode::Normal,
+        };
+        let paint = |strength, vividness| {
+            let mut f = field(0.08);
+            f.dark[0] = strength;
+            f.vividness = Some(vividness);
+            let mut r = raster([5, 9, 12, 0]);
+            lay_field(&f, &mut r, [0, 0], lay, false).unwrap();
+            assert_eq!(&r.bytes().unwrap()[4..], &[5, 9, 12, 0]);
+            first(&r)
+        };
+        let dark = paint(1.0, 0.0);
+        let plain = paint(0.0, 1.0);
+        let soft = paint(0.5, 1.0);
+        let vivid = paint(1.0, 1.0);
+        assert!(dark[2] < plain[2] && plain[2] < soft[2] && soft[2] < vivid[2]);
+        assert!(vivid[0] < soft[0] && soft[0] < plain[0]);
+        assert_eq!([dark[3], plain[3], vivid[3]], [20; 3]);
     }
 
     #[test]

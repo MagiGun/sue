@@ -72,6 +72,12 @@ impl DesktopApp for DesktopShell {
         self.runtime.as_mut().is_none_or(Runtime::close_requested)
     }
 
+    fn suspend(&mut self) {
+        if let Some(runtime) = self.runtime.as_mut() {
+            runtime.suspend();
+        }
+    }
+
     fn windows(&mut self) -> Vec<WindowSpec> {
         self.runtime
             .as_ref()
@@ -119,12 +125,19 @@ impl DesktopApp for DesktopShell {
 /// Window, GPU or boot failures.
 pub fn run() -> Result<(), String> {
     sue_core::seed_entity_ids(sue_platform::random_seed());
+    // An isolated Windows profile can preview both touch layouts
+    // without changing monitor or system DPI settings.
+    let (width, height) = match std::env::var("SUE_MOBILE_PREVIEW").as_deref() {
+        Ok("phone") => (390., 744.),
+        Ok("tablet") => (1180., 820.),
+        _ => (1440., 900.),
+    };
     run_desktop(
         DesktopShell::default(),
         DesktopOptions {
             title: TITLE.to_owned(),
-            width: 1440.0,
-            height: 900.0,
+            width,
+            height,
             gpu: gpu_preference(),
             icon: sue_wm::brand::pixels(sue_wm::brand::APP_ICON, 256),
             app_id: sue_wm::brand::APP_ID.to_owned(),

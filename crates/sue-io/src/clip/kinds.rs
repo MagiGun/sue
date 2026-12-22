@@ -165,6 +165,12 @@ pub enum ClipCorrection {
         /// Black and white of the output.
         output: [f32; 2],
     },
+    /// Independent levels for master, red, green and blue.
+    ChannelLevels {
+        /// Input black, input white, gamma, output black and output white.
+        /// Black and white are fractions of full intensity.
+        sets: [[f32; 5]; 4],
+    },
     /// Curves through points (0 to 255 each way) for all channels, red,
     /// green and blue.
     ToneCurve {
@@ -209,6 +215,7 @@ impl ClipCorrection {
             Self::ColorBalance { .. } => 6,
             Self::Threshold { .. } => 7,
             Self::GradientMap { .. } => 8,
+            Self::ChannelLevels { .. } => 9,
         }
     }
 }
@@ -561,9 +568,8 @@ pub struct ClipTimeline {
     pub audio: Vec<ClipAudio>,
 }
 
-/// What Clip Studio itself stored for a generated layer, found by the
-/// columns Sue knows to look at; their layout is not yet observed, so they
-/// are only pointed at, never changed.
+/// The original bytes of a generated layer. Sue can read some records
+/// as typed content while keeping each of these columns intact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipNative<'a> {
     /// `FilterLayerInfo`: a correction layer.

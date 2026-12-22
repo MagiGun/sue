@@ -613,8 +613,9 @@ fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     }
 }
 
-/// Paints one frame of the shell with the GPU and counts pixels that are
-/// not gray. `None` without an adapter.
+/// Paints the full launcher on the GPU, then repeats with artwork
+/// uploads disabled. Check every pixel of the controls, including those
+/// over a picture, for the default gray look. None without an adapter.
 fn render_shell(runtime: &mut Runtime, clock: Instant) -> Result<Option<String>, String> {
     let Ok(gpu) = GpuContext::headless() else {
         return Ok(None);
@@ -641,6 +642,34 @@ fn render_shell(runtime: &mut Runtime, clock: Instant) -> Result<Option<String>,
     }
     let output = output.ok_or("no frame")?;
     let primitives = output.shapes.len();
+    let picture = painter.paint_offscreen(
+        &ctx,
+        size,
+        runtime.theme().void,
+        output.shapes,
+        output.textures_delta,
+        output.pixels_per_point,
+    )?;
+    ensure(
+        picture
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 40)
+            .count()
+            > 1000,
+        "the complete GPU frame came out blank",
+    )?;
+    // Never classify the colors of a person's recent work as UI tint.
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(size[0] as f32, size[1] as f32),
+        )),
+        time: Some(0.024),
+        ..Default::default()
+    };
+    let output = ctx.run_ui(raw, |ui| runtime.ui(ui, &mut NoTextures, clock));
     let pixels = painter.paint_offscreen(
         &ctx,
         size,
@@ -670,7 +699,7 @@ fn render_shell(runtime: &mut Runtime, clock: Instant) -> Result<Option<String>,
     ensure(lit > 1_000, "the GPU frame came out blank")?;
     ensure(chromatic == 0, &format!("{chromatic} pixels are not gray"))?;
     Ok(Some(format!(
-        "rendered on {} ({primitives} shapes, 0 tinted pixels)",
+        "rendered on {} ({primitives} shapes, 0 tinted interface pixels)",
         gpu.adapter_label()
     )))
 }
@@ -806,35 +835,26 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         studios == 1 && windows == 1,
         "the workspace and Settings are not all installed, or more studios are",
     )?;
-    // Sue opens straight into the workspace when Open At Launch says so,
-    // else on Sue START when it
-    // has recent projects, else in the workspace (the check runs against
-    // this machine's own settings).
+    // Choosing Sue START also works on a new profile.
     let workspace_at_boot = sue_wm::opens_in_workspace(&runtime.engine.world.rice);
-    let recents_at_boot = runtime.work().recent().next().is_some();
     run_frames(runtime, &ctx, &mut clock, Vec::new());
-    let opened = match (workspace_at_boot, recents_at_boot) {
-        (true, _) => {
-            ensure(
-                runtime.shell.page() == Some(&paint),
-                "Sue did not open straight into the workspace",
-            )?;
-            "booted straight into the workspace (Open At Launch)".to_owned()
-        }
-        (false, true) => {
-            ensure(
-                runtime.shell.hub_open(),
-                "with recent projects, Sue did not open on Sue START",
-            )?;
-            "booted on Sue START".to_owned()
-        }
-        (false, false) => {
-            ensure(
-                runtime.shell.page() == Some(&paint),
-                "with nothing recent, Sue did not open in the workspace",
-            )?;
-            "booted in the workspace (nothing recent)".to_owned()
-        }
+    let opened = if workspace_at_boot {
+        ensure(
+            runtime.shell.page() == Some(&paint),
+            "Sue did not open the workspace",
+        )?;
+        "booted straight into the workspace (Open At Launch)".to_owned()
+    } else {
+        ensure(runtime.shell.hub_open(), "Sue did not open on Sue START")?;
+        ensure(
+            runtime
+                .shell
+                .start_buttons()
+                .iter()
+                .any(|(id, _)| *id == sue_wm::StartButton::Draw),
+            "Sue START has no Draw button",
+        )?;
+        "booted on Sue START".to_owned()
     };
     runtime.request(ShellRequest::Hub, &mut tex, clock);
     run_frames(runtime, &ctx, &mut clock, Vec::new());
@@ -844,18 +864,21 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         sue.min == egui::Pos2::ZERO,
         "the Sue button is not in the window's top left corner",
     )?;
-    // On Sue START the Sue menu holds five things and nothing else.
+    // Touch layouts return to the system without a dedicated Quit item.
+    let desktop = runtime.shell.form_factor() == sue_platform::FormFactor::Desktop;
+    let mut expected = vec![
+        "Command Palette",
+        "Check for Updates",
+        "Settings",
+        "About Sue",
+    ];
+    if desktop {
+        expected.push("Quit Sue");
+    }
     click_at(runtime, &ctx, &mut clock, sue.center());
     ensure(
-        runtime.shell.sue_menu_labels(&[])
-            == [
-                "Command Palette",
-                "Check for Updates",
-                "Settings",
-                "About Sue",
-                "Quit Sue",
-            ],
-        "the Sue menu on Sue START is not Command Palette, Check for Updates, Settings, About Sue, Quit Sue",
+        runtime.shell.sue_menu_labels(&[]) == expected,
+        "Sue START has unexpected menu items for this interface",
     )?;
     run_frames(
         runtime,
@@ -894,7 +917,11 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the Sue button did not open the Sue menu",
     )?;
     let labels = runtime.shell.sue_menu_labels(&[]);
-    for wanted in ["Sue START", "Settings", "Quit Sue"] {
+    ensure(
+        labels.iter().any(|label| label == "Quit Sue") == desktop,
+        "Quit Sue should be present only on desktop",
+    )?;
+    for wanted in ["Sue START", "Settings"] {
         ensure(
             labels.iter().any(|label| label == wanted),
             &format!("the Sue menu has no {wanted}"),
@@ -1030,7 +1057,7 @@ fn check_window_manager(subject: &mut Subject) -> Result<String, String> {
         "the idle shell keeps drawing",
     )?;
     let mut detail = format!(
-        "{opened} ({}, {}); Sue START's Sue menu holds five items; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
+        "{opened} ({}, {}); Sue START's menu matches the interface; the workspace in place in {opened_in} frames ({}); the Sue menu in the workspace; a PNG opened in Sue Paint and saved as JPEG XL; the palette back to Sue START, the gone file greyed and removed at once; Settings; then 0 FPS",
         count(studios, "studio", "studios"),
         count(windows, "window", "windows"),
         sue_wm::profile_label(profile)

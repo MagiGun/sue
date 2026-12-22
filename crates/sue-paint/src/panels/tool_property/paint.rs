@@ -165,11 +165,15 @@ pub(super) fn paint_properties(
     );
     shape::correction_rows(ui, rows, sub);
     let mut command = None;
+    let mut directional = false;
     if tool != Tool::Figure {
         command = shape::shape_rows(ui, rows, sub, work);
-        shape::tip_rows(ui, rows, sub, work);
+        directional = shape::tip_rows(ui, rows, sub, work);
     }
-    tip_properties(ui, rows, &mut sub.tip);
+    tip_properties(ui, rows, &mut sub.tip, directional);
+    if tool != Tool::Figure {
+        stroke_response(ui, rows, sub);
+    }
     // After Color mixing, which opens the mixing rows.
     shape::ink_rows(ui, rows, sub);
     if tool != Tool::Figure {
@@ -184,9 +188,99 @@ pub(super) fn paint_properties(
     command
 }
 
+/// The speed scale is shared by the velocity curves and by-speed
+/// tapers. Each taper minimum scales the pen's own value at that point.
+fn stroke_response(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
+    let response = &mut sub.brush_rows.response;
+    rows.check(
+        ui,
+        "stroke-preview",
+        Category::Correction,
+        &tr!("pref-stroke-preview"),
+        Some(&tr!("stroke-preview-hint")),
+        &mut response.stroke_preview,
+    );
+    rows.check(
+        ui,
+        "hold-lift",
+        Category::StartEnd,
+        &tr!("hold-lift"),
+        Some(&tr!("hold-lift-hint")),
+        &mut response.hold_lift,
+    );
+    rows.check(
+        ui,
+        "correct-velocity",
+        Category::Stroke,
+        &tr!("correct-velocity"),
+        Some(&tr!("correct-velocity-hint")),
+        &mut response.correct_velocity,
+    );
+    if sub.tip.size_by.velocity
+        || sub.tip.opacity_by.velocity
+        || sub.tip.taper_by_speed
+        || response.correct_velocity
+    {
+        rows.slider(
+            ui,
+            "velocity-limit",
+            Category::Stroke,
+            &tr!("velocity-limit"),
+            &mut response.full_speed,
+            100.0..=10000.0,
+            &tr!("velocity-unit"),
+            true,
+        );
+    }
+    if sub.tip.taper_size {
+        rows.percent(
+            ui,
+            "taper-size-min",
+            Category::StartEnd,
+            &tr!("taper-size-min"),
+            &mut response.size_min,
+            0.0,
+            100.0,
+        );
+    }
+    if sub.tip.taper_opacity {
+        rows.percent(
+            ui,
+            "taper-opacity-min",
+            Category::StartEnd,
+            &tr!("taper-opacity-min"),
+            &mut response.opacity_min,
+            0.0,
+            100.0,
+        );
+    }
+    let mut density = response.density_min.is_some();
+    if rows.check(
+        ui,
+        "taper-density",
+        Category::StartEnd,
+        &tr!("taper-density"),
+        None,
+        &mut density,
+    ) {
+        response.density_min = density.then_some(0.0);
+    }
+    if let Some(minimum) = &mut response.density_min {
+        rows.percent(
+            ui,
+            "taper-density-min",
+            Category::StartEnd,
+            &tr!("taper-density-min"),
+            minimum,
+            0.0,
+            100.0,
+        );
+    }
+}
+
 /// The brush tip: its shape and how it turns and scatters, spacing, build
 /// up, color mixing, paper grain, starting and ending, and color jitter.
-fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip) {
+fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip, directional: bool) {
     if tip.shape != 0 {
         // Clip Studio Paint's Direction and Spray: how each shape turns
         // and how far it falls from the line.
@@ -198,6 +292,8 @@ fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip) {
             Some(&tr!("the-shape-bends-along-the-whole-stroke")),
             &mut tip.ribbon,
         );
+    }
+    if tip.shape != 0 || directional {
         rows.check(
             ui,
             "follow-line",
@@ -224,6 +320,8 @@ fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip) {
             "\u{b0}",
             false,
         );
+    }
+    if tip.shape != 0 {
         rows.percent(
             ui,
             "scatter",
@@ -458,8 +556,35 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         &mut edge_on,
     ) {
         b.watercolor = edge_on.then(WatercolorEdge::default);
+        b.vivid = None;
+        b.pooling = 0.0;
     }
     if let Some(edge) = &mut b.watercolor {
+        let use_color = !matches!(sub.tool, Tool::Eraser | Tool::Blend);
+        if use_color {
+            let mut style = usize::from(b.vivid.is_some());
+            if rows.choice(
+                ui,
+                "watercolor-style",
+                Category::WatercolorEdge,
+                &tr!("watercolor-style"),
+                &mut style,
+                &[tr!("watercolor-standard"), tr!("watercolor-vivid")],
+            ) {
+                b.vivid = (style == 1).then(sue_brush::paint::VividEdge::default);
+            }
+        }
+        if use_color && b.vivid.is_none() {
+            rows.percent(
+                ui,
+                "watercolor-pooling",
+                Category::WatercolorEdge,
+                &tr!("watercolor-pooling"),
+                &mut b.pooling,
+                0.0,
+                100.0,
+            );
+        }
         rows.slider(
             ui,
             "watercolor-range",
@@ -470,24 +595,45 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
             &tr!("px"),
             false,
         );
-        rows.percent(
-            ui,
-            "watercolor-opacity",
-            Category::WatercolorEdge,
-            &tr!("watercolor-opacity"),
-            &mut edge.opacity,
-            0.0,
-            100.0,
-        );
-        rows.percent(
-            ui,
-            "watercolor-darkness",
-            Category::WatercolorEdge,
-            &tr!("watercolor-darkness"),
-            &mut edge.darkness,
-            0.0,
-            100.0,
-        );
+        if let Some(vivid) = &mut b.vivid {
+            rows.percent(
+                ui,
+                "watercolor-strength",
+                Category::WatercolorEdge,
+                &tr!("strength"),
+                &mut vivid.strength,
+                0.0,
+                100.0,
+            );
+            rows.percent(
+                ui,
+                "watercolor-vividness",
+                Category::WatercolorEdge,
+                &tr!("watercolor-vividness"),
+                &mut vivid.vividness,
+                0.0,
+                100.0,
+            );
+        } else {
+            rows.percent(
+                ui,
+                "watercolor-opacity",
+                Category::WatercolorEdge,
+                &tr!("watercolor-opacity"),
+                &mut edge.opacity,
+                0.0,
+                100.0,
+            );
+            rows.percent(
+                ui,
+                "watercolor-darkness",
+                Category::WatercolorEdge,
+                &tr!("watercolor-darkness"),
+                &mut edge.darkness,
+                0.0,
+                100.0,
+            );
+        }
         rows.slider(
             ui,
             "watercolor-blur",
@@ -686,6 +832,7 @@ pub(super) fn blend_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTo
         }
     }
     if blender {
+        shape::blender_ink(ui, rows, sub);
         rows.hint(
             ui,
             &match sub.name.as_str() {

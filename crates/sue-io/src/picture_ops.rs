@@ -185,6 +185,38 @@ pub fn reads(path: &Path) -> bool {
     matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "jxl") || listed(&extension).is_some()
 }
 
+/// Check the area before asking a whole-image decoder to make a card.
+/// Full document opening does not share this gallery budget.
+#[must_use]
+pub fn thumbnail_fits(path: &Path, bytes: &[u8], max_pixels: u64) -> bool {
+    let dimensions = if bytes.starts_with(&crate::JXL_CODESTREAM_SIGNATURE)
+        || bytes.starts_with(&crate::JXL_CONTAINER_SIGNATURE)
+    {
+        crate::probe_jxl(bytes)
+            .ok()
+            .and_then(|probe| probe.width.zip(probe.height))
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        let mut decoder = zune_jpeg::JpegDecoder::new(zune_core::bytestream::ZCursor::new(bytes));
+        decoder
+            .decode_headers()
+            .ok()
+            .and_then(|()| decoder.info())
+            .map(|info| (u32::from(info.width), u32::from(info.height)))
+    } else {
+        let format = image::guess_format(bytes)
+            .ok()
+            .or_else(|| image::ImageFormat::from_extension(path.extension()?));
+        let Some(format) = format else {
+            // A small non-photo may still have a registered importer.
+            return !reads(path) && bytes.len() <= 8 << 20;
+        };
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+            .into_dimensions()
+            .ok()
+    };
+    dimensions.is_some_and(|(w, h)| w != 0 && h != 0 && u64::from(w) * u64::from(h) <= max_pixels)
+}
+
 /// Reads a picture file's bytes into RGBA8 pixels. The extension of
 /// `path` picks the codec.
 ///
@@ -603,6 +635,21 @@ pub fn write_picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_limits_check_actual_image_headers() {
+        let tile =
+            RasterTile2D::from_bytes(24, 12, PixelFormat::Rgba8, vec![128; 24 * 12 * 4]).unwrap();
+        for (name, bytes) in [
+            ("card.png", crate::encode_png(&tile).unwrap()),
+            ("card.jpeg", crate::encode_jpeg(&tile, 80).unwrap()),
+        ] {
+            let path = Path::new(name);
+            assert!(thumbnail_fits(path, &bytes, 288));
+            assert!(!thumbnail_fits(path, &bytes, 287));
+            assert!(!thumbnail_fits(path, &bytes[..8], u64::MAX));
+        }
+    }
 
     fn picture(width: u32, height: u32) -> RasterTile2D {
         let mut pixels = Vec::new();

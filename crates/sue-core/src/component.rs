@@ -166,12 +166,13 @@ impl From<String> for StringBuffer {
 
 // ─── PCMFloat1D ─────────────────────────────────────────────────────────────
 
-/// Interleaved 32-bit float PCM audio.
+/// Interleaved 32-bit float PCM audio. Snapshots and live mixes share
+/// the sample buffer. Only the first write to a shared recording copies it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PCMFloat1D {
     sample_rate: u32,
     channels: u16,
-    samples: Vec<f32>,
+    samples: Shared<Vec<f32>>,
 }
 
 impl PCMFloat1D {
@@ -195,7 +196,7 @@ impl PCMFloat1D {
         Ok(Self {
             sample_rate,
             channels,
-            samples,
+            samples: Shared::new(samples),
         })
     }
 
@@ -242,7 +243,7 @@ impl PCMFloat1D {
 
     /// The interleaved samples, mutably. The length is fixed.
     pub fn samples_mut(&mut self) -> &mut [f32] {
-        &mut self.samples
+        self.samples.make_mut().as_mut_slice()
     }
 }
 
@@ -1351,6 +1352,43 @@ mod tests {
             text.remove(4..99),
             Err(CoreError::OutOfBounds { offset: 99, len: 6 })
         );
+    }
+
+    #[test]
+    fn pcm_snapshots_share_samples_until_a_tensor_or_audio_write() {
+        let before = crate::shared_copies();
+        let mut recording = PCMFloat1D::silence(48_000, 2, 480_000).unwrap();
+        recording.samples_mut()[0] = 0.25;
+        let mut tensor = ComponentData::from(recording.clone());
+        let snapshot = tensor.clone();
+        assert_eq!(recording.samples.holders(), 3);
+        assert_eq!(crate::shared_copies(), before);
+        tensor.f32_view_mut().unwrap()[0] = -0.5;
+        tensor.f32_view_mut().unwrap()[1] = 0.75;
+        assert_eq!(crate::shared_copies(), before + 1);
+        recording.samples_mut()[0] = 1.0;
+        recording.samples_mut()[1] = 0.5;
+        assert_eq!(crate::shared_copies(), before + 2);
+        assert_eq!(&snapshot.f32_view().unwrap()[..2], &[0.25, 0.0]);
+        assert_eq!(&tensor.f32_view().unwrap()[..2], &[-0.5, 0.75]);
+        assert_eq!(&recording.samples()[..2], &[1.0, 0.5]);
+    }
+
+    #[test]
+    fn shared_pcm_preserves_the_interleaved_wire_format() {
+        let recording = PCMFloat1D::new(48_000, 2, vec![1.0, -0.5]).unwrap();
+        let snapshot = ComponentData::from(recording.clone());
+        let mut out = Writer::new();
+        snapshot.encode(&mut out);
+        let bytes = out.into_bytes();
+        assert_eq!(
+            bytes,
+            [0x80, 0xbb, 0, 0, 2, 2, 0, 0, 0x80, 0x3f, 0, 0, 0, 0xbf]
+        );
+        let loaded =
+            ComponentData::decode(ComponentKind::PCMFloat1D, &mut Reader::new(&bytes)).unwrap();
+        assert_eq!(loaded, snapshot);
+        assert_eq!(recording.samples.holders(), 2);
     }
 
     #[test]

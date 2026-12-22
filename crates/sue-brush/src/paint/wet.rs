@@ -37,11 +37,23 @@ use sue_model::brush::Mixing;
 use super::math::unit;
 use super::overflow::Region;
 use super::plan::Planned;
+use super::settings::{VividEdge, WatercolorEdge};
 pub use super::stamp::SharedTips;
-use super::stamp::{Stamp, Tips, WORTH_SHARING, cover_shared};
+use super::stamp::{Pigment, Stamp, Tips, WORTH_SHARING, cover_shared};
 use crate::buffer::{AREA, MergeError, TILE, TileKey};
 use crate::raster::{PixelRect, Shape};
 use crate::texture::Texture;
+
+mod artist;
+mod load;
+pub use artist::MixingSpace;
+pub use load::SplitLoad;
+use load::{Pickup, Reservoir, Seam, Secondary};
+
+enum DabPigment {
+    Image(Pigment),
+    Split(Seam),
+}
 
 /// Where a wet stroke reads the picture under it: straight RGBA, 0 to
 /// 1, of a layer pixel. Outside the picture it is clear.
@@ -237,7 +249,8 @@ pub fn blender(name: &str) -> Option<Wet> {
 struct WetTile {
     pixels: Box<[f32]>,
     touched: Box<[bool]>,
-    /// The strongest share of paint a dab has laid on each pixel (see
+    /// Coverage for edge pooling on a build-up stroke. On a capped
+    /// brush, the strongest share a dab has laid on each pixel (see
     /// [`WetCanvas::capped`]).
     held: Box<[f32]>,
     /// For a capped canvas, each pixel as the stroke found it and the
@@ -349,10 +362,16 @@ struct DabWork {
     /// The dab's coverage of each of its pixels.
     cover: Vec<f32>,
     paint: [f32; 4],
+    /// Replace the brush's own share of `paint` with the tip's color,
+    /// leaving the color picked up from the canvas in the mixture.
+    pigment: Option<(Pigment, [f32; 3], f32)>,
+    space: MixingSpace,
+    split: Option<(Seam, [f32; 4])>,
     local: f32,
     wet: Wet,
     share: f32,
     capped: bool,
+    pooling: bool,
 }
 
 impl Default for DabWork {
@@ -374,6 +393,9 @@ impl Default for DabWork {
             smears: false,
             cover: Vec::new(),
             paint: [0.0; 4],
+            pigment: None,
+            space: MixingSpace::Classic,
+            split: None,
             local: 0.0,
             wet: Wet {
                 pickup: 0.0,
@@ -385,6 +407,7 @@ impl Default for DabWork {
             },
             share: 0.0,
             capped: false,
+            pooling: false,
         }
     }
 }
@@ -399,6 +422,10 @@ impl DabWork {
             TileKey::of_pixel(rect.x1 - 1, rect.y1 - 1),
         );
         let wet = self.wet;
+        let pigment = self
+            .pigment
+            .as_ref()
+            .map(|(tip, color, share)| (tip.stamp(), *color, *share));
         for ty in k0.y..=k1.y {
             if ty.rem_euclid(n) != k {
                 continue;
@@ -421,7 +448,20 @@ impl DabWork {
                         }
                         let ui = (y + self.reach) * self.ow + x + self.reach;
                         let u = self.under[ui];
-                        let paint = self.paint;
+                        let mut paint = self.paint;
+                        if let Some((seam, second)) = self.split {
+                            let t = seam.share(px, py);
+                            paint = std::array::from_fn(|k| paint[k] + (second[k] - paint[k]) * t);
+                        } else if let Some((stamp, base, share)) = pigment
+                            && let (_, Some(color)) =
+                                stamp.sample_color([px as f32 + 0.5, py as f32 + 0.5])
+                        {
+                            let color = self.space.to_paint(color);
+                            for index in 0..3 {
+                                paint[index] =
+                                    unit(paint[index] + (color[index] - base[index]) * share);
+                            }
+                        }
                         let mut target: [f32; 4] = if self.blurs {
                             let b = self.blurred[ui];
                             std::array::from_fn(|k| paint[k] + (b[k] - paint[k]) * wet.blur)
@@ -468,6 +508,10 @@ impl DabWork {
                             tile.held[i] = now;
                             laid
                         } else {
+                            if self.pooling {
+                                let held = tile.held[i];
+                                tile.held[i] = held + (1.0 - held) * t;
+                            }
                             std::array::from_fn(|k| u[k] + (target[k] - u[k]) * t)
                         };
                         if self.smears {
@@ -501,22 +545,59 @@ fn cover_rows(shape: &impl Shape, rect: PixelRect, rows: std::ops::Range<i32>, o
 #[derive(Clone, Debug)]
 pub struct WetCanvas {
     wet: Wet,
+    /// All internal colors, including the reservoir and loaded tiles,
+    /// are kept in the same coordinates for the entire stroke.
+    space: MixingSpace,
     color: [f32; 3],
     /// The tiles, by the band of their row.
     bands: Vec<Band>,
-    /// The reservoir: premultiplied RGBA the brush carries; `None`
-    /// before the first dab.
-    reservoir: Option<[f32; 4]>,
+    reservoir: Reservoir,
+    /// Only brushes deliberately loaded with a second color carry this.
+    secondary: Option<Secondary>,
     /// Where the last dab fell: a smearing brush pushes by the step from
     /// there.
     last_at: Option<[f32; 2]>,
     /// The tiles a dab changed since [`Self::take_dirty`] was last asked.
     dirty: BTreeSet<TileKey>,
+    /// The extent of the tiles the stroke has touched. Committed dabs
+    /// only add to it, so a frame need not scan every tile of a long line.
+    touched_bounds: Option<PixelRect>,
+    /// A disposable end of the line. It may read the stroke's tiles,
+    /// reservoir and previous dab. The stroke never reads from it.
+    preview: Option<Box<WetCanvas>>,
     /// Paint of its own does not stack within the stroke (see
     /// [`Self::capped`]).
     capped: bool,
+    /// An optional finish. Pickup always reads the original wet paint.
+    pooling: Option<(WatercolorEdge, f32, Option<VividEdge>)>,
     /// The last dab's buffers, kept for the next one.
     scratch: Scratch,
+}
+
+/// Where a wet dab finds a tile it has not loaded yet. A provisional
+/// dab needs the committed paint on that tile, including the cap and
+/// what was there before the stroke, to mix exactly as a final dab does.
+#[derive(Clone, Copy)]
+struct Ground<'a> {
+    layer: &'a dyn Backdrop,
+    stroke: Option<&'a WetCanvas>,
+}
+
+impl<'a> Ground<'a> {
+    fn layer(layer: &'a dyn Backdrop) -> Self {
+        Self {
+            layer,
+            stroke: None,
+        }
+    }
+}
+
+fn include(bounds: &mut Option<PixelRect>, rect: PixelRect) {
+    let b = bounds.get_or_insert(rect);
+    b.x0 = b.x0.min(rect.x0);
+    b.y0 = b.y0.min(rect.y0);
+    b.x1 = b.x1.max(rect.x1);
+    b.y1 = b.y1.max(rect.y1);
 }
 
 /// Buffers a dab works in, kept from dab to dab so a stroke does not
@@ -539,16 +620,47 @@ impl WetCanvas {
     /// A canvas for a wet stroke of `wet` whose own paint is `color`.
     #[must_use]
     pub fn new(wet: Wet, color: [f32; 3]) -> Self {
+        Self::with_space(wet, color, MixingSpace::Classic)
+    }
+
+    /// A wet stroke with a chosen mixing space. The color, backdrop and
+    /// all public pixel results use straight RGB as usual.
+    #[must_use]
+    pub fn with_space(wet: Wet, color: [f32; 3], space: MixingSpace) -> Self {
+        Self::from_paint(wet, space.to_paint(color.map(unit)), space)
+    }
+
+    fn from_paint(wet: Wet, color: [f32; 3], space: MixingSpace) -> Self {
         Self {
             wet,
-            color: color.map(unit),
+            space,
+            color,
             bands: vec![Band::default()],
-            reservoir: None,
+            reservoir: Reservoir::default(),
+            secondary: None,
             last_at: None,
             dirty: BTreeSet::new(),
+            touched_bounds: None,
+            preview: None,
             capped: false,
+            pooling: None,
             scratch: Scratch::default(),
         }
+    }
+
+    pub(super) fn loaded(mut self, load: Option<SplitLoad>, sub: [f32; 3]) -> Self {
+        self.secondary = load
+            .filter(|_| self.wet.amount > 0.0)
+            .map(|load| Secondary::new(load, self.space.to_paint(sub)));
+        self
+    }
+
+    fn pigment(&self, stamp: &Stamp<'_>, dab: &Planned) -> Option<DabPigment> {
+        stamp.pigment().map(DabPigment::Image).or_else(|| {
+            self.secondary
+                .as_ref()
+                .map(|load| DabPigment::Split(load.seam(dab)))
+        })
     }
 
     /// The canvas with paint that does not stack within its stroke: a
@@ -615,18 +727,31 @@ impl WetCanvas {
 
     /// Where tile `key` is kept in its band, loading it from `backdrop`
     /// first.
-    fn load(&mut self, backdrop: &dyn Backdrop, key: TileKey) -> u32 {
+    fn load(&mut self, backdrop: Ground<'_>, key: TileKey) -> u32 {
         let capped = self.capped;
         let at = self.band_of(key);
         let band = &mut self.bands[at];
         if let Some(&at) = band.index.get(&key) {
             return at;
         }
+        if let Some(tile) = backdrop.stroke.and_then(|stroke| stroke.tile(key)) {
+            let at = band.tiles.len() as u32;
+            band.tiles.push(tile.clone());
+            band.index.insert(key, at);
+            return at;
+        }
         let [ox, oy] = key.origin();
         let mut pixels = vec![0.0; AREA * 4].into_boxed_slice();
         for y in 0..TILE {
             for x in 0..TILE {
-                let [r, g, b, a] = backdrop.pixel(ox + x, oy + y);
+                let [r, g, b, mut a] = backdrop.layer.pixel(ox + x, oy + y);
+                if self.space == MixingSpace::Pigment {
+                    a = unit(a);
+                    if a == 0.0 {
+                        continue;
+                    }
+                }
+                let [r, g, b] = self.space.to_paint([r, g, b]);
                 let i = ((y * TILE + x) * 4) as usize;
                 pixels[i..i + 4].copy_from_slice(&[r * a, g * a, b * a, a]);
             }
@@ -645,7 +770,7 @@ impl WetCanvas {
 
     /// Where tile `key` is kept in its band, loading it first; found
     /// through `grid` when the grid covers it.
-    fn slot(&mut self, backdrop: &dyn Backdrop, key: TileKey, grid: &mut Grid) -> u32 {
+    fn slot(&mut self, backdrop: Ground<'_>, key: TileKey, grid: &mut Grid) -> u32 {
         match grid.cell(key) {
             Some(cell) if grid.slots[cell] != UNKNOWN => grid.slots[cell],
             Some(cell) => {
@@ -658,7 +783,7 @@ impl WetCanvas {
     }
 
     /// The premultiplied pixel `(x, y)`, its tile loaded first.
-    fn read(&mut self, backdrop: &dyn Backdrop, x: i32, y: i32, grid: &mut Grid) -> [f32; 4] {
+    fn read(&mut self, backdrop: Ground<'_>, x: i32, y: i32, grid: &mut Grid) -> [f32; 4] {
         let key = TileKey::of_pixel(x, y);
         let [ox, oy] = key.origin();
         let at = self.slot(backdrop, key, grid);
@@ -669,13 +794,7 @@ impl WetCanvas {
     /// The premultiplied picture at `(x, y)` in pixel numbers (pixel
     /// `(1, 2)` is at `(1.0, 2.0)`), read between the four nearest
     /// pixels.
-    fn read_between(
-        &mut self,
-        backdrop: &dyn Backdrop,
-        x: f32,
-        y: f32,
-        grid: &mut Grid,
-    ) -> [f32; 4] {
+    fn read_between(&mut self, backdrop: Ground<'_>, x: f32, y: f32, grid: &mut Grid) -> [f32; 4] {
         let (fx, fy) = (x.floor(), y.floor());
         let (tx, ty) = (x - fx, y - fy);
         let (ix, iy) = (fx as i32, fy as i32);
@@ -690,16 +809,88 @@ impl WetCanvas {
         })
     }
 
+    /// The live tile includes any provisional dabs, even on a tile
+    /// whose committed paint lies beneath them.
+    fn shown(&self, key: TileKey) -> Option<&WetTile> {
+        self.preview
+            .as_ref()
+            .and_then(|tail| tail.tile(key))
+            .or_else(|| self.tile(key))
+    }
+
     /// The straight color of layer pixel `(x, y)` as the stroke has left
     /// it (what the live view shows).
     #[must_use]
     pub fn pixel(&self, backdrop: &dyn Backdrop, x: i32, y: i32) -> [f32; 4] {
         let key = TileKey::of_pixel(x, y);
         let [ox, oy] = key.origin();
-        let Some(tile) = self.tile(key) else {
+        let Some(tile) = self.shown(key) else {
             return backdrop.pixel(x, y);
         };
-        straight(tile.pixel(((y - oy) * TILE + (x - ox)) as usize))
+        self.space
+            .to_display(straight(tile.pixel(((y - oy) * TILE + (x - ox)) as usize)))
+    }
+
+    pub(super) fn pooling(
+        mut self,
+        edge: Option<WatercolorEdge>,
+        strength: f32,
+        vivid: Option<VividEdge>,
+    ) -> Self {
+        if self.wet.amount > 0.0 && (strength > 0.0 || vivid.is_some()) {
+            self.pooling = edge.map(|e| (e, unit(strength), vivid));
+        }
+        self
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.clear_preview();
+        if let Some((edge, _, _)) = &mut self.pooling
+            && edge.after_stroke
+        {
+            edge.after_stroke = false;
+            let keys: Vec<_> = self.keys().collect();
+            self.dirty.extend(keys);
+        }
+    }
+
+    /// Gather a tile plus the filter support from the stroke, never
+    /// from a layer that might already contain earlier merged tiles.
+    fn pooled_tile(&self, key: TileKey, live: bool) -> Option<PoolTile> {
+        let (edge, strength, vivid) = self.pooling?;
+        if live && edge.after_stroke {
+            return None;
+        }
+        let pad = edge.pooling_apron();
+        let side = (TILE + 2 * pad) as usize;
+        let mut coverage = vec![0.0; side * side];
+        let [ox, oy] = key.origin();
+        let (x0, y0, x1, y1) = (ox - pad, oy - pad, ox + TILE + pad, oy + TILE + pad);
+        let first = TileKey::of_pixel(x0, y0);
+        let last = TileKey::of_pixel(x1 - 1, y1 - 1);
+        for y in first.y..=last.y {
+            for x in first.x..=last.x {
+                let k = TileKey { x, y };
+                let tile = if live { self.shown(k) } else { self.tile(k) };
+                let Some(tile) = tile else { continue };
+                let [left, top] = k.origin();
+                let start = x0.max(left);
+                let count = (x1.min(left + TILE) - start) as usize;
+                for row in y0.max(top)..y1.min(top + TILE) {
+                    let src = ((row - top) * TILE + start - left) as usize;
+                    let dst = (row - y0) as usize * side + (start - x0) as usize;
+                    coverage[dst..dst + count].copy_from_slice(&tile.held[src..src + count]);
+                }
+            }
+        }
+        Some(PoolTile {
+            mask: super::finish::rim(&coverage, side, edge, [x0, y0], vivid.is_some()),
+            vivid,
+            side,
+            pad: pad as usize,
+            edge,
+            strength,
+        })
     }
 
     /// The straight color layer pixel `(x, y)` will have once the stroke
@@ -718,12 +909,18 @@ impl WetCanvas {
         keep_alpha: bool,
     ) -> [f32; 4] {
         let before = backdrop.pixel(x, y);
-        settle(
-            before,
-            self.pixel(backdrop, x, y),
-            share(region, paper, x, y),
-            keep_alpha,
-        )
+        let key = TileKey::of_pixel(x, y);
+        let [ox, oy] = key.origin();
+        let i = ((y - oy) * TILE + x - ox) as usize;
+        let mut wet = self.pixel(backdrop, x, y);
+        if self.pooling.is_some()
+            && let Some(tile) = self.shown(key)
+            && tile.touched[i]
+            && let Some(pool) = self.pooled_tile(key, true)
+        {
+            wet = pool.apply(i, tile.held[i], before, wet);
+        }
+        settle(before, wet, share(region, paper, x, y), keep_alpha)
     }
 
     /// [`Self::laid`] for every pixel of tile `key` the stroke changed,
@@ -740,24 +937,101 @@ impl WetCanvas {
         keep_alpha: bool,
         mut each: impl FnMut(usize, [f32; 4]),
     ) -> bool {
-        let Some(tile) = self.tile(key) else {
+        let Some(tile) = self.shown(key) else {
             return false;
         };
         let [ox, oy] = key.origin();
+        let pool = self.pooled_tile(key, true);
         for (i, _) in tile.touched.iter().enumerate().filter(|(_, t)| **t) {
             let (x, y) = (ox + (i as i32 % TILE), oy + (i as i32 / TILE));
             let before = backdrop.pixel(x, y);
+            let mut wet = self.space.to_display(straight(tile.pixel(i)));
+            if let Some(pool) = &pool {
+                wet = pool.apply(i, tile.held[i], before, wet);
+            }
             each(
                 i,
-                settle(
-                    before,
-                    straight(tile.pixel(i)),
-                    share(region, paper, x, y),
-                    keep_alpha,
-                ),
+                settle(before, wet, share(region, paper, x, y), keep_alpha),
             );
         }
         true
+    }
+
+    /// The bounds shown for the committed paint and any preview.
+    pub(super) fn bounds(&self) -> Option<PixelRect> {
+        let mut bounds = self.touched_bounds;
+        if let Some(extra) = self.preview.as_ref().and_then(|p| p.touched_bounds) {
+            include(&mut bounds, extra);
+        }
+        bounds
+    }
+
+    /// Ask the compositor to redraw every tile that used to show the
+    /// provisional stroke, including ones the new path no longer covers.
+    pub(super) fn clear_preview(&mut self) {
+        if let Some(mut tail) = self.preview.take() {
+            self.dirty.append(&mut tail.dirty);
+        }
+    }
+
+    /// Draw the provisional end into its own tiles, with the same mixing
+    /// as the final dabs. Reuse the reservoir but copy a tile only on
+    /// first contact with this tail. The stroke itself stays untouched.
+    pub(super) fn preview(
+        &mut self,
+        backdrop: &dyn Backdrop,
+        dabs: &[Planned],
+        tips: &Tips<'_>,
+        texture: Option<&Texture<'_>>,
+    ) {
+        self.clear_preview();
+        if dabs.is_empty() {
+            return;
+        }
+        let mut tail =
+            Box::new(Self::from_paint(self.wet, self.color, self.space).capped(self.capped));
+        tail.pooling = self.pooling;
+        tail.scratch = std::mem::take(&mut self.scratch);
+        tail.reservoir = self.reservoir;
+        tail.secondary = self.secondary;
+        tail.last_at = self.last_at;
+        // A very large brush or a long percentage taper can leave most
+        // of the stroke pending. Limit the work spent on a preview to
+        // one worker slice. A scattered tip also has a tile budget.
+        let mut left = crate::worker::SLICE_PIXELS;
+        let ground = Ground {
+            layer: backdrop,
+            stroke: Some(self),
+        };
+        for dab in dabs {
+            let stamp = Stamp::new(dab, tips, texture);
+            let rect = stamp.bounds();
+            if rect.is_empty() {
+                continue;
+            }
+            let area = (i64::from(rect.x1) - i64::from(rect.x0)) as u64
+                * (i64::from(rect.y1) - i64::from(rect.y0)) as u64;
+            if area > left || tail.bands[0].tiles.len() >= 64 {
+                break;
+            }
+            left -= area;
+            let cover = |out: &mut [f32]| cover_rows(&stamp, rect, rect.y0..rect.y1, out);
+            let _ = tail.dab_with(
+                ground,
+                rect,
+                cover,
+                dab.disc.at,
+                dab.disc.radius,
+                dab.wet,
+                tail.pigment(&stamp, dab),
+                None,
+            );
+        }
+        self.scratch = std::mem::take(&mut tail.scratch);
+        if !tail.dirty.is_empty() {
+            self.dirty.extend(tail.dirty.iter().copied());
+            self.preview = Some(tail);
+        }
     }
 
     /// Lays `dabs` one by one, each reading what the ones before left.
@@ -770,12 +1044,13 @@ impl WetCanvas {
     ) {
         for planned in dabs {
             let stamp = Stamp::new(planned, tips, texture);
-            self.dab(
+            self.dab_from(
                 backdrop,
                 &stamp,
                 planned.disc.at,
                 planned.disc.radius,
                 planned.wet,
+                self.pigment(&stamp, planned),
             );
         }
     }
@@ -828,12 +1103,13 @@ impl WetCanvas {
                 }
             };
             let written = self.dab_with(
-                backdrop,
+                Ground::layer(backdrop),
                 rect,
                 cover,
                 planned.disc.at,
                 planned.disc.radius,
                 planned.wet,
+                self.pigment(&stamp, planned),
                 share,
             );
             if let Some(error) = failed.or(written.err()) {
@@ -855,13 +1131,34 @@ impl WetCanvas {
         radius: f32,
         driven: [f32; 3],
     ) {
+        self.dab_from(backdrop, shape, at, radius, driven, None);
+    }
+
+    fn dab_from(
+        &mut self,
+        backdrop: &dyn Backdrop,
+        shape: &impl Shape,
+        at: [f32; 2],
+        radius: f32,
+        driven: [f32; 3],
+        pigment: Option<DabPigment>,
+    ) {
         let rect = shape.bounds();
         if rect.is_empty() {
             return;
         }
         let cover = |out: &mut [f32]| cover_rows(shape, rect, rect.y0..rect.y1, out);
         // On one thread nothing can fail.
-        let _ = self.dab_with(backdrop, rect, cover, at, radius, driven, None);
+        let _ = self.dab_with(
+            Ground::layer(backdrop),
+            rect,
+            cover,
+            at,
+            radius,
+            driven,
+            pigment,
+            None,
+        );
     }
 
     /// One dab over `rect`, whose coverage of each pixel `cover` writes
@@ -869,12 +1166,13 @@ impl WetCanvas {
     #[allow(clippy::too_many_arguments)]
     fn dab_with(
         &mut self,
-        backdrop: &dyn Backdrop,
+        backdrop: Ground<'_>,
         rect: PixelRect,
         cover: impl FnOnce(&mut [f32]),
         at: [f32; 2],
         radius: f32,
         driven: [f32; 3],
+        pigment: Option<DabPigment>,
         pool: Option<&JobPool>,
     ) -> Result<(), String> {
         let (w, h) = ((rect.x1 - rect.x0) as usize, (rect.y1 - rect.y0) as usize);
@@ -926,9 +1224,13 @@ impl WetCanvas {
         // as the hairs meet the wet paint ahead), not what it laid a dab
         // ago, which is its own color again. A blend tool takes up all.
         let fresh_only = self.capped && self.wet.amount > 0.0;
-        let mut picked = [0.0_f32; 4];
-        let mut weight = 0.0;
-        let mut met = 0.0;
+        let (pigment, seam) = match pigment {
+            Some(DabPigment::Image(tip)) => (Some(tip), None),
+            Some(DabPigment::Split(seam)) => (None, Some(seam)),
+            None => (None, None),
+        };
+        let mut primary = Pickup::default();
+        let mut secondary = Pickup::default();
         for y in 0..h {
             let py = rect.y0 + y as i32;
             let mut px = rect.x0;
@@ -954,85 +1256,56 @@ impl WetCanvas {
                         } else {
                             c
                         };
-                        for k in 0..4 {
-                            picked[k] += u[k] * m;
+                        if let Some(seam) = seam {
+                            let t = seam.share(qx, py);
+                            primary.add(u, c * (1.0 - t), m * (1.0 - t));
+                            secondary.add(u, c * t, m * t);
+                        } else {
+                            primary.add(u, c, m);
                         }
-                        weight += c;
-                        met += m;
                     }
                 }
                 px = end;
             }
         }
-        if weight <= 0.0 {
+        if primary.weight <= 0.0 && secondary.weight <= 0.0 {
             scratch.work = work;
             scratch.slots = grid.slots;
             self.scratch = scratch;
             return Ok(());
         }
-        // How much of the dab met paint it had not laid itself.
-        let fresh = met / weight;
-        let picked = if met > 0.0 {
-            picked.map(|v| v / met)
-        } else {
-            [0.0; 4]
-        };
         let wet = Wet {
             amount: unit(self.wet.amount * driven[0]),
             stretch: unit(self.wet.stretch * driven[1]),
             density: unit(self.wet.density * driven[2]),
             ..self.wet
         };
-        let mut take = wet.pickup * (1.0 - wet.stretch) * (fresh * PICKUP_BOOST).min(1.0);
-        let own = [self.color[0], self.color[1], self.color[2], 1.0];
-        // A brush with paint of its own picks up paint, not clearness:
-        // over clear pixels it finds nothing to take up and keeps what
-        // it carries, so it does not thin on an empty layer. (A blend
-        // tool drags clearness along, as a finger does.)
-        let picked = if self.wet.amount > 0.0 {
-            if picked[3] > 0.0 {
-                take *= unit(picked[3]);
-                picked.map(|v| v / picked[3])
-            } else {
-                take = 0.0;
-                picked
-            }
-        } else {
-            picked
-        };
-        // A brush with paint of its own lands full of it and takes up
-        // what it passes from the next dab on; one with none (a blend
-        // tool) lands holding what it lands on. What it carries is what
-        // it lays, as a real brush lays the paint on its hairs: what it
-        // picked up stays in it, and its own paint flows back in only
-        // as fast as the amount of paint allows, slower the longer its
-        // color stretch. So white dragged out of black lays a gray that
-        // carries the black on and lightens as it goes.
-        let reservoir = match self.reservoir {
-            None if self.wet.amount > 0.0 => own,
-            None => picked,
-            Some(r) => {
-                let carried: [f32; 4] = std::array::from_fn(|k| r[k] + (picked[k] - r[k]) * take);
-                // Measured by the way the brush went since the last dab,
-                // in its widths, so dabs closer together refill no faster.
-                let travelled = self.last_at.map_or(0.0, |from| {
-                    let (dx, dy) = (at[0] - from[0], at[1] - from[1]);
-                    (dx * dx + dy * dy).sqrt() / (2.0 * radius).max(1.0)
-                });
-                let refill = (wet.amount * (1.0 - wet.stretch) * REFILL * travelled).min(1.0);
-                std::array::from_fn(|k| carried[k] + (own[k] - carried[k]) * refill)
-            }
-        };
-        self.reservoir = Some(reservoir);
-        // Fresh paint from the tip goes down with it: all of it at full
-        // amount of paint, little at less (the share falls as the eighth
-        // power, so a brush that is not full lays mostly what it
-        // carries).
+        // Refill by distance measured in widths so closer dabs do not
+        // feed the brush any faster. Both sides travel the same distance.
+        let travelled = self.last_at.map_or(0.0, |from| {
+            let (dx, dy) = (at[0] - from[0], at[1] - from[1]);
+            (dx * dx + dy * dy).sqrt() / (2.0 * radius).max(1.0)
+        });
+        let refill = (wet.amount * (1.0 - wet.stretch) * REFILL * travelled).min(1.0);
+        // At full load the tip lays fresh paint, otherwise the share of
+        // fresh paint falls as the eighth power of the amount.
         let squared = wet.amount * wet.amount;
         let fourth = squared * squared;
         let direct = fourth * fourth;
-        let paint: [f32; 4] =
-            std::array::from_fn(|k| reservoir[k] + (own[k] - reservoir[k]) * direct);
+        let paint = self.reservoir.mix(
+            primary,
+            wet,
+            self.wet.amount > 0.0,
+            self.color,
+            refill,
+            direct,
+        );
+        work.split = self.secondary.as_mut().zip(seam).map(|(load, seam)| {
+            let second = load
+                .reservoir
+                .mix(secondary, wet, true, load.color, refill, direct);
+            (seam, second)
+        });
         // How much a brush with paint mixes with the wet paint right
         // under each pixel: by its pickup, less the fuller it is.
         let local = if self.wet.amount > 0.0 {
@@ -1106,10 +1379,17 @@ impl WetCanvas {
         work.reach = reach as usize;
         work.ow = ow;
         work.paint = paint;
+        let own_share = self.reservoir.own_share;
+        let pigment_share = own_share + (1.0 - own_share) * direct;
+        work.pigment = pigment
+            .filter(|_| pigment_share > 0.0)
+            .map(|tip| (tip, self.color, pigment_share));
         work.local = local;
         work.wet = wet;
+        work.space = self.space;
         work.share = share;
         work.capped = self.capped;
+        work.pooling = self.pooling.is_some();
         let n = self.bands.len();
         let mut dirty = Vec::new();
         let mut failed = None;
@@ -1150,6 +1430,18 @@ impl WetCanvas {
                 // Every job has let go of it: the buffers come back.
                 work = Arc::try_unwrap(shared).unwrap_or_default();
             }
+        }
+        for key in &dirty {
+            let [x, y] = key.origin();
+            include(
+                &mut self.touched_bounds,
+                PixelRect {
+                    x0: x,
+                    y0: y,
+                    x1: x + TILE,
+                    y1: y + TILE,
+                },
+            );
         }
         self.dirty.extend(dirty);
         scratch.work = work;
@@ -1221,9 +1513,18 @@ impl WetCanvas {
         keep_alpha: bool,
     ) -> Vec<PixelRect> {
         let mut changed = Vec::new();
-        for (key, tile) in self.sorted() {
+        // A prepared edit merges into one aligned tile at a time.
+        // Avoid sorting every loaded tile again for each of them.
+        let key = TileKey::of_pixel(origin[0], origin[1]);
+        let tiles = if origin == key.origin() && w <= TILE && h <= TILE {
+            self.tile(key).map(|tile| (key, tile)).into_iter().collect()
+        } else {
+            self.sorted()
+        };
+        for (key, tile) in tiles {
             let [ox, oy] = key.origin();
             let mut rect: Option<PixelRect> = None;
+            let pool = self.pooled_tile(key, false);
             for y in 0..TILE {
                 for x in 0..TILE {
                     let i = (y * TILE + x) as usize;
@@ -1244,6 +1545,10 @@ impl WetCanvas {
                     let j = ((ry * w + rx) * 4) as usize;
                     let (lx, ly) = (ox + x, oy + y);
                     let before = C::straight(&samples[j..j + 4]);
+                    let mut wet = self.space.to_display(wet);
+                    if let Some(pool) = &pool {
+                        wet = pool.apply(i, tile.held[i], before, wet);
+                    }
                     let straight = settle(before, wet, share(region, paper, lx, ly), keep_alpha);
                     if straight == before {
                         continue;
@@ -1297,6 +1602,42 @@ impl Stored for f32 {
 
     fn store(pixel: &mut [Self], straight: [f32; 4]) {
         pixel.copy_from_slice(&straight);
+    }
+}
+
+/// A temporary mask shared by all pixels of one preview or merge tile.
+struct PoolTile {
+    mask: Vec<f32>,
+    side: usize,
+    pad: usize,
+    edge: WatercolorEdge,
+    strength: f32,
+    vivid: Option<VividEdge>,
+}
+
+impl PoolTile {
+    fn apply(&self, i: usize, held: f32, before: [f32; 4], mut wet: [f32; 4]) -> [f32; 4] {
+        let x = i % TILE as usize + self.pad;
+        let y = i / TILE as usize + self.pad;
+        let rim = self.mask[y * self.side + x];
+        // At low pressure on clear paper the pigment is still pure.
+        // Where paper already has color, shade only the added share.
+        if wet[3] > 0.0 && rim > 0.0 {
+            let pigment = unit(1.0 - before[3] * (1.0 - held) / wet[3]);
+            let color = [wet[0], wet[1], wet[2]];
+            let rgb = if let Some(vivid) = self.vivid {
+                super::finish::vivid_color(color, vivid.strength * rim * pigment, vivid.vividness)
+            } else {
+                let shade = self.strength * unit(self.edge.darkness) * rim * pigment;
+                super::finish::concentrate(color, shade)
+            };
+            wet[..3].copy_from_slice(&rgb);
+        }
+        if self.vivid.is_some() {
+            return wet;
+        }
+        let share = 1.0 - self.strength * (1.0 - unit(self.edge.opacity)) * (1.0 - rim);
+        settle(before, wet, Some(share), false)
     }
 }
 
@@ -1445,6 +1786,207 @@ mod tests {
     }
 
     #[test]
+    fn pooling_keeps_hue_and_transparency_on_a_light_wash_across_tiles() {
+        let paper = RasterTile2D::new(136, 48, PixelFormat::Rgba8).unwrap();
+        let ground = RasterBackdrop {
+            raster: &paper,
+            origin: [0, 0],
+        };
+        let edge = WatercolorEdge {
+            range: 8.0,
+            opacity: 0.35,
+            darkness: 0.9,
+            blur: 1.0,
+            after_stroke: true,
+        };
+        let ink = [0.25, 0.45, 0.85];
+        let hue = |p: [f32; 4]| (p[1] - p[0]) / (p[2] - p[0]);
+        let dab = crate::raster::Capsule::new(
+            Disc::new([24.0, 24.0], 16.0, 1.0),
+            Disc::new([112.0, 24.0], 16.0, 1.0),
+            RoundTip::hard(1.0),
+        );
+        for capped in [true, false] {
+            for strength in [0.0, 0.5, 1.0] {
+                let mut paint = WetCanvas::new(Wet::new(Mixing::new(0.5), 0.08), ink)
+                    .capped(capped)
+                    .pooling(Some(edge), strength, None);
+                paint.dab(&ground, &dab, [64.0, 24.0], 16.0, [1.0; 3]);
+                let _ = paint.take_dirty();
+                let sample = |paint: &WetCanvas, x, y| paint.laid(&ground, x, y, None, None, false);
+                let original = paint.pixel(&ground, 64, 24);
+                assert_eq!(sample(&paint, 64, 24), original);
+                paint.finish();
+                let center = sample(&paint, 64, 24);
+                assert!((center[3] - 0.08 * (1.0 - 0.65 * strength)).abs() < 0.00001);
+                if strength == 0.0 {
+                    assert_eq!(center, original);
+                    continue;
+                }
+                assert!(paint.take_dirty().contains(&TileKey::of_pixel(63, 24)));
+                let rim = sample(&paint, 63, 8);
+                // The tooth of the paper varies between neighbors. Compare
+                // the same coordinates against one field across the join.
+                let coverage: Vec<_> = (0..48)
+                    .flat_map(|y| (0..136).map(move |x| (x, y)))
+                    .map(|(x, y)| {
+                        paint
+                            .tile(TileKey::of_pixel(x, y))
+                            .map_or(0., |tile| tile.held[(y * TILE + x % TILE) as usize])
+                    })
+                    .collect();
+                let mask = super::super::finish::rim(&coverage, 136, edge, [0, 0], false);
+                for x in 62..=65 {
+                    let pool = paint.pooled_tile(TileKey::of_pixel(x, 8), false).unwrap();
+                    let at = (8 + pool.pad) * pool.side + pool.pad + (x % TILE) as usize;
+                    assert!((pool.mask[at] - mask[8 * 136 + x as usize]).abs() < 0.00001);
+                }
+                assert!(rim[3] > center[3] && rim[3] <= 0.081, "{rim:?}, {center:?}");
+                assert!((hue(rim) - hue(original)).abs() < 0.0001);
+                assert!(rim[0] / rim[2] < original[0] / original[2]);
+                assert_eq!(sample(&paint, 63, 6), [0.0; 4]);
+                assert_eq!(paint.laid(&ground, 63, 8, None, None, true), [0.0; 4]);
+                assert_eq!(paint.pixel(&ground, 64, 24), original);
+            }
+        }
+    }
+
+    fn two_colors(amount: f32, load: SplitLoad) -> WetCanvas {
+        let mut mixing = Mixing::new(0.95);
+        mixing.load = amount;
+        WetCanvas::new(Wet::new(mixing, 1.0), [1.0, 0.0, 0.0])
+            .loaded(Some(load), [0.0, 0.0, 1.0])
+            .capped(true)
+    }
+
+    #[test]
+    fn split_load_follows_the_nib_and_can_feather_its_boundary() {
+        let picture = RasterTile2D::new(48, 32, PixelFormat::Rgba8).unwrap();
+        let ground = RasterBackdrop {
+            raster: &picture,
+            origin: [0, 0],
+        };
+        let dab = dabs(24.0, 24.0, 11.0)[0];
+        let stamp = |dab, softness, angle| {
+            let mut paint = two_colors(1.0, SplitLoad { softness, angle });
+            paint.stamp(&ground, &[dab], &Tips::round(1.0), None);
+            paint
+        };
+        let hard = stamp(dab, 0.0, 0.0);
+        assert_eq!(hard.pixel(&ground, 24, 15), [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(hard.pixel(&ground, 24, 16), [0.0, 0.0, 1.0, 1.0]);
+        let soft = stamp(dab, 1.0, 0.0);
+        let mid = soft.pixel(&ground, 24, 15);
+        assert!((mid[0] - mid[2]).abs() < 0.1 && mid[3] > 0.99);
+        let turn = stamp(
+            Planned {
+                turn: Turn::new(0.0, 1.0),
+                ..dab
+            },
+            0.0,
+            0.0,
+        );
+        let angle = stamp(dab, 0.0, 90.0);
+        assert!(turn.pixel(&ground, 20, 16)[2] > 0.9);
+        assert_eq!(turn.pixel(&ground, 28, 16), angle.pixel(&ground, 28, 16));
+        let flipped = stamp(
+            Planned {
+                flip: [true, false],
+                ..dab
+            },
+            0.0,
+            90.0,
+        );
+        assert!(flipped.pixel(&ground, 20, 16)[0] > 0.9);
+        let flat = stamp(Planned { aspect: 0.5, ..dab }, 0.5, 0.0);
+        assert!(flat.pixel(&ground, 24, 13)[0] > 0.9);
+        assert!(two_colors(0.0, SplitLoad::default()).secondary.is_none());
+    }
+
+    #[test]
+    fn split_load_picks_up_wet_green_only_on_the_side_that_touches_it() {
+        let mut picture = RasterTile2D::new(72, 32, PixelFormat::Rgba8).unwrap();
+        for (i, pixel) in picture
+            .bytes_mut()
+            .unwrap()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            if i / 72 < 16 && (20..48).contains(&(i % 72)) {
+                pixel.copy_from_slice(&[0, 255, 0, 255]);
+            }
+        }
+        let ground = RasterBackdrop {
+            raster: &picture,
+            origin: [0, 0],
+        };
+        let mut paint = two_colors(
+            0.18,
+            SplitLoad {
+                softness: 0.0,
+                angle: 0.0,
+            },
+        );
+        paint.stamp(&ground, &dabs(6.0, 62.0, 6.0), &Tips::round(1.0), None);
+        let before = paint.pixel(&ground, 8, 13);
+        let above = paint.pixel(&ground, 51, 13);
+        let below = paint.pixel(&ground, 51, 18);
+        assert!(before[0] > 0.95, "{before:?}");
+        assert!(above[1] > 0.35 && above[2] < 0.01, "{above:?}");
+        assert!(below[2] > 0.99 && below[1] < 0.01, "{below:?}");
+    }
+
+    #[test]
+    fn split_load_previews_and_shared_dabs_match_the_committed_reservoirs() {
+        let picture = halves();
+        let ground = RasterBackdrop {
+            raster: &picture,
+            origin: [0, 0],
+        };
+        let tips = Tips::round(1.0);
+        let shared = SharedTips {
+            pictures: Arc::from([]),
+            edge: 1.0,
+            texture: None,
+        };
+        let pool = JobPool::new(2);
+        let mut painted = two_colors(
+            0.4,
+            SplitLoad {
+                softness: 0.4,
+                angle: 17.0,
+            },
+        );
+        painted.sharing(2);
+        let dabs = [dabs(2.0, 2.0, 55.0)[0], dabs(39.0, 39.0, 55.0)[0]];
+        painted.stamp(&ground, &dabs[..1], &tips, None);
+        let before = painted.secondary.unwrap().reservoir;
+        let mut expected = painted.clone();
+        expected.stamp(&ground, &dabs[1..], &tips, None);
+        painted.preview(&ground, &dabs[1..], &tips, None);
+        let compare = |painted: &WetCanvas| {
+            for y in -32..64 {
+                for x in -4..80 {
+                    assert_eq!(painted.pixel(&ground, x, y), expected.pixel(&ground, x, y));
+                }
+            }
+        };
+        compare(&painted);
+        painted.clear_preview();
+        assert_eq!(painted.secondary.unwrap().reservoir, before);
+        painted
+            .stamp_shared(&ground, &dabs[1..], &shared, &pool)
+            .unwrap();
+        compare(&painted);
+        assert_eq!(
+            painted.secondary.unwrap().reservoir,
+            expected.secondary.unwrap().reservoir
+        );
+    }
+
+    #[test]
     fn a_finger_tip_drags_the_color_it_lands_on_far_along_the_stroke() {
         let picture = halves();
         let backdrop = RasterBackdrop {
@@ -1503,6 +2045,57 @@ mod tests {
         assert!(gray(88) > 0.999, "{}", gray(88));
         // Off the stroke's path the line is untouched.
         assert_eq!(finger.pixel(&backdrop, 20, 2), [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_wet_preview_continues_the_reservoir_then_releases_its_tiles() {
+        let picture = halves();
+        let backdrop = RasterBackdrop {
+            raster: &picture,
+            origin: [0, 0],
+        };
+        let tips = Tips::round(1.0);
+        for capped in [false, true] {
+            let wet = Wet {
+                pickup: 0.9,
+                amount: 0.5,
+                stretch: 0.4,
+                blur: 0.15,
+                density: 0.7,
+                smear: 0.2,
+            };
+            let mut stroke = WetCanvas::new(wet, [0.0, 1.0, 0.0]).capped(capped);
+            stroke.sharing(3);
+            stroke.stamp(&backdrop, &dabs(14.0, 32.0, 5.0), &tips, None);
+            let old_bounds = stroke.bounds();
+            let _ = stroke.take_dirty();
+            let before = stroke.clone();
+            let mut expected = stroke.clone();
+            let tail = dabs(33.0, 76.0, 5.0);
+            expected.stamp(&backdrop, &tail, &tips, None);
+            stroke.preview(&backdrop, &tail, &tips, None);
+            let dirty = stroke.take_dirty();
+            assert_eq!(dirty, expected.take_dirty());
+            assert_eq!(stroke.bounds(), expected.bounds());
+            assert_ne!(old_bounds, stroke.bounds());
+            for x in 0..90 {
+                assert_eq!(
+                    stroke.pixel(&backdrop, x, 16),
+                    expected.pixel(&backdrop, x, 16)
+                );
+            }
+            stroke.clear_preview();
+            assert_eq!(stroke.take_dirty(), dirty);
+            assert_eq!(stroke.bounds(), old_bounds);
+            assert_eq!(stroke.reservoir, before.reservoir);
+            assert_eq!(stroke.last_at, before.last_at);
+            for x in 0..90 {
+                assert_eq!(
+                    stroke.pixel(&backdrop, x, 16),
+                    before.pixel(&backdrop, x, 16)
+                );
+            }
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! 3D models from files, on 3D layers: glTF (`.gltf`, `.glb`) and
-//! Wavefront OBJ.
+//! Wavefront OBJ, plus static FBX 7.x meshes converted to GLB.
+//! Self-contained VRM avatars use the same glTF reader.
 //!
 //! The file is kept whole inside the model entity as the shared
 //! [`Encoded`] bytes (never copied to hand around), so a picture saved
@@ -19,28 +20,39 @@
 //! ([`COLORS`]) and the weights of its morph targets ([`MORPHS`]), both
 //! properties of the model entity.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
-use sue_core::{Entity, Value};
+use sue_core::{Entity, Shared, Value};
 use sue_model::{Encoded, Geometry, PrimKind};
 
 use crate::figure::human::Shaped;
 use crate::figure::{self, Joint, Kind};
-use crate::three::{Placement, Surface, Texture};
+use crate::three::{Finish, Placement, Surface, Texture};
+
+mod fbx;
+mod materials;
+mod vrm;
+use materials::Edits;
+pub use materials::{MaterialSlot, Materials};
+pub(crate) use vrm::Humanoid;
 
 /// A plain imported model is drawn smooth, folds kept (`Bool`).
 pub const SMOOTH: &str = "model.smooth";
 /// An imported model shows its own colors and pictures (`Bool`; on
 /// unless it is set off, which shows it as plain gray clay).
 pub const COLORS: &str = "model.colors";
+/// Per-slot overrides for a model's colors, finish and texture visibility.
+/// A map keyed by the slot number. An empty map uses the imported values.
+pub const MATERIALS: &str = "model.materials";
 /// The weights of an imported model's morph targets that are not as
 /// the file has them (`Text`: `name=value`, `;` between).
 pub const MORPHS: &str = "model.morphs";
 /// The most bones a model may have.
 pub const MOST_BONES: usize = u16::MAX as usize;
 /// The file extensions Sue Paint imports as 3D models.
-pub const EXTENSIONS: [&str; 3] = ["glb", "gltf", "obj"];
+pub const EXTENSIONS: [&str; 5] = ["glb", "gltf", "obj", "vrm", "fbx"];
 
 type Mat4 = [[f32; 4]; 4];
 
@@ -108,7 +120,7 @@ impl Gltf {
                     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
                         as usize;
                 let kind = &bytes[at + 4..at + 8];
-                let end = (at + 8 + length).min(bytes.len());
+                let end = (at + 8).saturating_add(length).min(bytes.len());
                 let chunk = &bytes[at + 8..end];
                 if kind == b"JSON" {
                     json = Some(chunk);
@@ -155,22 +167,30 @@ impl Gltf {
 
     /// The bytes of image `index`: a picture file's, whether it lies in
     /// a buffer, in the text itself or was beside the file.
-    fn image(&self, index: usize) -> Option<Vec<u8>> {
+    fn image(&self, index: usize) -> Option<Cow<'_, [u8]>> {
         if let Some(Some(found)) = self.beside.get(index) {
-            return Some(found.clone());
+            return Some(Cow::Borrowed(found));
         }
         let image = &self.json["images"][index];
         if let Some(data) = image["uri"]
             .as_str()
             .and_then(|uri| uri.strip_prefix("data:"))
         {
-            return Some(base64(data.split_once(',').map_or("", |(_, text)| text)));
+            return Some(Cow::Owned(base64(
+                data.split_once(',').map_or("", |(_, text)| text),
+            )));
         }
-        let view = &self.json["bufferViews"][image["bufferView"].as_u64()? as usize];
-        let buffer = self.buffers.get(view["buffer"].as_u64()? as usize)?;
-        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
-        let length = view["byteLength"].as_u64()? as usize;
-        buffer.get(start..start + length).map(<[u8]>::to_vec)
+        self.view(&image["bufferView"]).map(Cow::Borrowed)
+    }
+
+    fn view(&self, number: &serde_json::Value) -> Option<&[u8]> {
+        let view = &self.json["bufferViews"][usize::try_from(number.as_u64()?).ok()?];
+        let buffer = self
+            .buffers
+            .get(usize::try_from(view["buffer"].as_u64()?).ok()?)?;
+        let start = usize::try_from(view["byteOffset"].as_u64().unwrap_or(0)).ok()?;
+        let length = usize::try_from(view["byteLength"].as_u64()?).ok()?;
+        buffer.get(start..start.checked_add(length)?)
     }
 
     /// The same file as one self-contained `.glb`, its buffers inside.
@@ -254,7 +274,7 @@ impl Gltf {
     /// and the elements one after another.
     fn numbers(&self, index: &serde_json::Value) -> Option<(usize, Vec<f32>)> {
         let accessor = &self.json["accessors"][index.as_u64()? as usize];
-        let count = accessor["count"].as_u64()? as usize;
+        let count = usize::try_from(accessor["count"].as_u64()?).ok()?;
         let parts = match accessor["type"].as_str()? {
             "SCALAR" => 1,
             "VEC2" => 2,
@@ -273,12 +293,29 @@ impl Gltf {
         let normalized = accessor["normalized"].as_bool().unwrap_or(false);
         let view = &self.json["bufferViews"][accessor["bufferView"].as_u64()? as usize];
         let buffer = self.buffers.get(view["buffer"].as_u64()? as usize)?;
-        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
-            + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
-        let stride = view["byteStride"]
-            .as_u64()
-            .map_or(parts * wide, |stride| stride as usize);
-        let mut out = Vec::with_capacity(count * parts);
+        let base = usize::try_from(view["byteOffset"].as_u64().unwrap_or(0)).ok()?;
+        let offset = usize::try_from(accessor["byteOffset"].as_u64().unwrap_or(0)).ok()?;
+        let start = base.checked_add(offset)?;
+        let packed = parts * wide;
+        let stride = match view["byteStride"].as_u64() {
+            Some(value) => usize::try_from(value).ok()?,
+            None => packed,
+        };
+        // Check the complete span before allocating from a file-supplied
+        // count. In particular, a zero stride must never amplify a tiny view.
+        let span = count
+            .checked_sub(1)?
+            .checked_mul(stride)?
+            .checked_add(packed)?;
+        if stride < packed
+            || start.checked_add(span)? > buffer.len()
+            || view["byteLength"]
+                .as_u64()
+                .is_some_and(|n| (offset + span) as u64 > n)
+        {
+            return None;
+        }
+        let mut out = Vec::with_capacity(count.checked_mul(parts)?);
         for element in 0..count {
             for part in 0..parts {
                 let at = start + element * stride + part * wide;
@@ -375,16 +412,24 @@ struct Morph {
 /// skeleton when it has one, its colors and its morph targets.
 struct Parsed {
     points: Vec<[f32; 3]>,
+    /// Corner normals retained by the static FBX conversion.
+    fbx_normals: Vec<[f32; 3]>,
     tris: Vec<u32>,
-    /// Up to four bones and weights a point (empty without a skeleton).
+    /// Primary and optional secondary joint weights in descending order.
     skin: Vec<[(u16, f32); 4]>,
+    extra_skin: Vec<[(u16, f32); 4]>,
     /// Each bone: its name, its parent and where it is.
     bones: Vec<(String, Option<usize>, [f32; 3])>,
-    /// Each point's own color, as shown (empty for a model with no
-    /// colors of its own).
+    /// Explicit VRM roles in this file's bone order, independent of names.
+    humanoid: Option<Arc<Humanoid>>,
+    /// Each point's own tint before the material's base color is applied
+    /// (empty for a model with no colors of its own).
     colors: Vec<[f32; 3]>,
-    /// Each point's place on its picture (empty without pictures).
+    /// Each point's texture coordinates, even on an unpainted model.
     uvs: Vec<[f32; 2]>,
+    /// Material slots in order of first use and the slot for each face.
+    slots: Vec<MaterialSlot>,
+    slot_of: Vec<u32>,
     /// For each triangle, which picture lies over it (`u32::MAX` for
     /// none; empty without pictures).
     skins: Vec<u32>,
@@ -417,16 +462,24 @@ fn texture_of(bytes: &[u8]) -> Option<Texture> {
 }
 
 fn parse(gltf: &Gltf) -> Result<Parsed, String> {
-    let nodes = gltf.json["nodes"].as_array().cloned().unwrap_or_default();
+    let nodes = gltf.json["nodes"].as_array().map_or(&[][..], Vec::as_slice);
+    let roles = vrm::roles(gltf)?;
     let mut parent: Vec<Option<usize>> = vec![None; nodes.len()];
     for (index, node) in nodes.iter().enumerate() {
         for child in node["children"].as_array().into_iter().flatten() {
             if let Some(child) = child.as_u64().map(|child| child as usize)
                 && child < nodes.len()
             {
-                parent[child] = Some(index);
+                if parent[child].replace(index).is_some() && roles.is_some() {
+                    return Err(tr!("model-vrm-invalid"));
+                }
+            } else if roles.is_some() {
+                return Err(tr!("model-vrm-invalid"));
             }
         }
+    }
+    if roles.is_some() {
+        vrm::check_tree(&parent)?;
     }
     // Every node's place in the world: its parents' transforms, then its
     // own.
@@ -452,22 +505,28 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
         found
     }
     for index in 0..nodes.len() {
-        place(index, &nodes, &parent, &mut world, 0);
+        place(index, nodes, &parent, &mut world, 0);
     }
     let world: Vec<Mat4> = world.into_iter().map(|m| m.unwrap_or(ONE)).collect();
     let mut out = Parsed {
         points: Vec::new(),
+        fbx_normals: Vec::new(),
         tris: Vec::new(),
         skin: Vec::new(),
+        extra_skin: Vec::new(),
         bones: Vec::new(),
+        humanoid: None,
         colors: Vec::new(),
         uvs: Vec::new(),
+        slots: Vec::new(),
+        slot_of: Vec::new(),
         skins: Vec::new(),
         textures: Vec::new(),
         morphs: Vec::new(),
     };
     // The pictures read so far, by their number among the file's images.
     let mut pictures: HashMap<usize, Option<u32>> = HashMap::new();
+    let mut slots: HashMap<Option<usize>, u32> = HashMap::new();
     let mut tinted = false;
     // The bones of every skin, each node once.
     let mut bone_of: HashMap<usize, usize> = HashMap::new();
@@ -486,9 +545,22 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
             }
         }
     }
+    // A humanoid control may have no direct weight of its own. Append
+    // these after all skin joints so no existing joint number changes.
+    if let Some(roles) = roles {
+        out.humanoid = Some(Arc::new(Humanoid::bind(
+            roles,
+            nodes,
+            &parent,
+            &world,
+            &mut bone_of,
+            &mut out.bones,
+        )?));
+    }
     for (&node, &bone) in &bone_of {
         let mut above = parent[node];
-        while let Some(at) = above {
+        for _ in 0..nodes.len() {
+            let Some(at) = above else { break };
             if let Some(found) = bone_of.get(&at) {
                 out.bones[bone].1 = Some(*found);
                 break;
@@ -504,6 +576,20 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
         let skin = node["skin"]
             .as_u64()
             .and_then(|skin| skins.get(skin as usize));
+        // A rigid mesh, such as a prop under a wrist socket, turns
+        // with its nearest bone. An unrelated scene node stays put.
+        let mut attachment = None;
+        if skin.is_none() && !bone_of.is_empty() {
+            let mut above = Some(index);
+            for _ in 0..nodes.len() {
+                let Some(at) = above else { break };
+                if let Some(&bone) = bone_of.get(&at) {
+                    attachment = Some(bone as u16);
+                    break;
+                }
+                above = parent[at];
+            }
+        }
         // How each of the skin's joints carries a point as modeled.
         let carried_by: Vec<(usize, Mat4)> = skin
             .map(|skin| {
@@ -540,10 +626,13 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
                 continue;
             };
             let count = positions.len() / 3;
+            fbx::read_normals(gltf, prim, count, &mut out.fbx_normals)?;
             // Its base color: a factor, a picture, colors at the points.
-            let pbr = prim["material"]
+            let material = prim["material"]
                 .as_u64()
-                .map(|material| &gltf.json["materials"][material as usize]["pbrMetallicRoughness"]);
+                .map(|n| n as usize)
+                .filter(|&n| gltf.json["materials"][n].is_object());
+            let pbr = material.map(|n| &gltf.json["materials"][n]["pbrMetallicRoughness"]);
             let factor = pbr
                 .and_then(|pbr| pbr["baseColorFactor"].as_array())
                 .map_or([1.0_f32; 3], |factor| {
@@ -554,108 +643,144 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
                             .unwrap_or(1.0) as f32
                     })
                 });
-            let laid = pbr.map(|pbr| &pbr["baseColorTexture"]);
-            let picture = laid
-                .and_then(|laid| laid["index"].as_u64())
-                .and_then(|texture| gltf.json["textures"][texture as usize]["source"].as_u64())
-                .and_then(|image| {
-                    *pictures.entry(image as usize).or_insert_with(|| {
-                        let texture = texture_of(&gltf.image(image as usize)?)?;
-                        out.textures.push(Arc::new(texture));
-                        Some(out.textures.len() as u32 - 1)
-                    })
-                });
-            let set = laid.and_then(|laid| laid["texCoord"].as_u64()).unwrap_or(0);
+            let base_map = pbr.map(|p| &p["baseColorTexture"]);
+            let metal_map = pbr.map(|p| &p["metallicRoughnessTexture"]);
+            let ao_map = material.map(|n| &gltf.json["materials"][n]["occlusionTexture"]);
+            // Use the base UV set for the whole primitive. Do not
+            // project maps authored for a different set onto it.
+            let set = [base_map, metal_map, ao_map]
+                .into_iter()
+                .flatten()
+                .find(|t| t["index"].is_u64())
+                .and_then(|t| t["texCoord"].as_u64())
+                .unwrap_or(0);
+            let mut texture_index = |map: Option<&serde_json::Value>| {
+                let map = map?;
+                if map["texCoord"].as_u64().unwrap_or(0) != set {
+                    return None;
+                }
+                let texture = map["index"].as_u64()?;
+                let image = gltf.json["textures"][texture as usize]["source"].as_u64()?;
+                *pictures.entry(image as usize).or_insert_with(|| {
+                    let texture = texture_of(&gltf.image(image as usize)?)?;
+                    out.textures.push(Arc::new(texture));
+                    Some(out.textures.len() as u32 - 1)
+                })
+            };
+            let picture = texture_index(base_map);
+            let metal_rough = texture_index(metal_map);
+            let occlusion = texture_index(ao_map);
+            let amount =
+                |value: Option<f64>, default| value.map_or(default, |x| x.clamp(0., 1.) as f32);
+            // Existing illustration assets often supply only a base
+            // color. Keep those matte unless a finish was specified.
+            let finish = Finish {
+                metallic: amount(
+                    pbr.and_then(|p| p["metallicFactor"].as_f64()),
+                    if metal_rough.is_some() { 1. } else { 0. },
+                ),
+                roughness: amount(pbr.and_then(|p| p["roughnessFactor"].as_f64()), 1.),
+                metal_rough: metal_rough.unwrap_or(u32::MAX),
+                occlusion: occlusion.unwrap_or(u32::MAX),
+                strength: if occlusion.is_some() {
+                    amount(ao_map.and_then(|t| t["strength"].as_f64()), 1.)
+                } else {
+                    0.
+                },
+            };
             let places = gltf
                 .numbers(&prim["attributes"][format!("TEXCOORD_{set}").as_str()])
                 .filter(|(parts, values)| *parts == 2 && values.len() == count * 2);
             let tints = gltf
                 .numbers(&prim["attributes"]["COLOR_0"])
                 .filter(|(parts, values)| (3..=4).contains(parts) && values.len() == count * parts);
-            if factor != [1.0; 3] || tints.is_some() {
+            if factor != [1.0; 3] || tints.is_some() || finish != Finish::default() {
                 tinted = true;
             }
             let mut blends: Vec<Mat4> = Vec::with_capacity(count);
-            let joints = gltf
-                .numbers(&prim["attributes"]["JOINTS_0"])
-                .filter(|(parts, values)| *parts == 4 && values.len() == count * 4);
-            let weights = gltf
-                .numbers(&prim["attributes"]["WEIGHTS_0"])
-                .filter(|(parts, values)| *parts == 4 && values.len() == count * 4);
+            let weights = |name: &str| {
+                let (parts, values) = gltf.numbers(&prim["attributes"][name])?;
+                (parts == 4 && values.len() == count * 4).then_some(values)
+            };
+            let groups = [("JOINTS_0", "WEIGHTS_0"), ("JOINTS_1", "WEIGHTS_1")]
+                .map(|(j, w)| weights(j).zip(weights(w)));
             let first = out.points.len() as u32;
+            if places.is_some() {
+                out.uvs.resize(first as usize, [0.0; 2]);
+            }
             for at in 0..count {
                 let p = [
                     positions[at * 3],
                     positions[at * 3 + 1],
                     positions[at * 3 + 2],
                 ];
-                let mut mine = [(0_u16, 0.0_f32); 4];
-                let mut placed = [0.0_f32; 3];
+                // Both sets contribute to a single normalized transform.
+                // Use it for the point and for its morph displacements.
+                let mut mine = [(0_u16, 0.0_f32); 8];
+                let mut used = 0;
+                let mut blend = [[0.0_f32; 4]; 4];
                 let mut total = 0.0;
-                if let (Some((_, joints)), Some((_, weights)), false) =
-                    (&joints, &weights, carried_by.is_empty())
-                {
-                    for k in 0..4 {
-                        let weight = weights[at * 4 + k];
-                        let Some((bone, carry)) = carried_by.get(joints[at * 4 + k] as usize)
-                        else {
-                            continue;
-                        };
-                        if weight <= 0.0 {
+                for (joints, weights) in groups.iter().flatten() {
+                    for k in at * 4..at * 4 + 4 {
+                        let weight = weights[k];
+                        if !weight.is_finite() || weight <= 0.0 {
                             continue;
                         }
-                        mine[k] = (*bone as u16, weight);
-                        let q = moved(carry, p);
-                        for axis in 0..3 {
-                            placed[axis] += q[axis] * weight;
+                        let Some((bone, carry)) = carried_by.get(joints[k] as usize) else {
+                            continue;
+                        };
+                        mine[used] = (*bone as u16, weight);
+                        used += 1;
+                        for (value, factor) in
+                            blend.iter_mut().flatten().zip(carry.iter().flatten())
+                        {
+                            *value += factor * weight;
                         }
                         total += weight;
                     }
                 }
-                if total > 1e-6 {
+                if total.is_finite() && total > 1e-6 {
                     any_skin = true;
-                    for slot in &mut mine {
+                    // Use the strongest influence as the quaternion sign
+                    // reference, regardless of the order in the file.
+                    mine[..used].sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                    for slot in &mut mine[..used] {
                         slot.1 /= total;
                     }
-                    out.points.push(placed.map(|value| value / total));
-                    // How the point's bones carry it together.
-                    let mut blend = [[0.0_f32; 4]; 4];
-                    if let (Some((_, joints)), Some((_, weights))) = (&joints, &weights) {
-                        for k in 0..4 {
-                            let weight = weights[at * 4 + k];
-                            if weight <= 0.0 {
-                                continue;
-                            }
-                            if let Some((_, carry)) = carried_by.get(joints[at * 4 + k] as usize) {
-                                for row in 0..4 {
-                                    for column in 0..4 {
-                                        blend[row][column] += carry[row][column] * weight / total;
-                                    }
-                                }
-                            }
-                        }
+                    for value in blend.iter_mut().flatten() {
+                        *value /= total;
                     }
-                    blends.push(blend);
                 } else {
-                    mine = [(0, 0.0); 4];
-                    out.points.push(moved(&world[index], p));
-                    blends.push(world[index]);
+                    mine.fill((0, 0.0));
+                    if let Some(bone) = attachment {
+                        mine[0] = (bone, 1.0);
+                        any_skin = true;
+                    }
+                    blend = world[index];
                 }
-                out.skin.push(mine);
+                out.points.push(moved(&blend, p));
+                blends.push(blend);
+                let (primary, extra) = mine.split_at(4);
+                if extra[0].1 > 0.0 {
+                    out.extra_skin.resize(out.skin.len(), [(0, 0.0); 4]);
+                    out.extra_skin.push(std::array::from_fn(|i| extra[i]));
+                }
+                out.skin.push(std::array::from_fn(|i| primary[i]));
                 let tint = tints.as_ref().map_or([1.0; 3], |(parts, values)| {
                     [0, 1, 2].map(|k| values[at * parts + k])
                 });
-                out.colors
-                    .push([0, 1, 2].map(|k| shown(factor[k] * tint[k])));
-                out.uvs.push(
-                    places
-                        .as_ref()
-                        .map_or([0.0; 2], |(_, values)| [values[at * 2], values[at * 2 + 1]]),
-                );
+                out.colors.push(tint.map(shown));
+                if let Some((_, values)) = &places {
+                    out.uvs.push([values[at * 2], values[at * 2 + 1]]);
+                }
             }
             // Its morph targets, each named by the mesh or numbered.
             for (number, target) in prim["targets"].as_array().into_iter().flatten().enumerate() {
-                let Some((3, moves)) = gltf.numbers(&target["POSITION"]) else {
+                let moves = if out.humanoid.is_some() && !target["POSITION"].is_null() {
+                    vrm::deltas(gltf, &target["POSITION"], count)?
+                } else if let Some((3, values)) = gltf.numbers(&target["POSITION"]) {
+                    values
+                } else {
                     continue;
                 };
                 if moves.len() != count * 3 {
@@ -702,6 +827,32 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
                 }
             }
             let added = (out.tris.len() - before) / 3;
+            if added == 0 {
+                continue;
+            }
+            let slot = *slots.entry(material).or_insert_with(|| {
+                let name = material.and_then(|n| gltf.json["materials"][n]["name"].as_str());
+                out.slots.push(MaterialSlot {
+                    name: name.unwrap_or_default().to_owned(),
+                    color: factor.map(shown),
+                    finish,
+                    picture: picture.map(|i| out.textures[i as usize].size),
+                    faces: 0,
+                    mapped: 0,
+                });
+                out.slots.len() as u32 - 1
+            });
+            out.slot_of.extend(std::iter::repeat_n(slot, added));
+            let info = &mut out.slots[slot as usize];
+            info.faces += added;
+            if places.is_some() {
+                info.mapped += out.tris[before..]
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter(|triangle| materials::coordinates(&out.uvs, triangle).is_some())
+                    .count();
+            }
             out.skins
                 .extend(std::iter::repeat_n(picture.unwrap_or(u32::MAX), added));
         }
@@ -709,16 +860,24 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
     if out.tris.is_empty() {
         return Err(tr!("file-has-no-model"));
     }
+    if let Some(map) = &out.humanoid
+        && !map.carries_mesh(&out)
+    {
+        return Err(tr!("model-vrm-invalid"));
+    }
     if !any_skin {
         out.skin.clear();
+        out.extra_skin.clear();
         out.bones.clear();
     }
     for morph in &mut out.morphs {
         morph.moves.resize(out.points.len(), [0.0; 3]);
     }
     // A model with no colors or pictures of its own is plain clay.
+    if !out.uvs.is_empty() || !out.textures.is_empty() {
+        out.uvs.resize(out.points.len(), [0.0; 2]);
+    }
     if out.textures.is_empty() {
-        out.uvs.clear();
         out.skins.clear();
         if !tinted {
             out.colors.clear();
@@ -730,13 +889,14 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
 /// A name kept for as long as Sue runs, so joints can carry it. The same
 /// name is kept once.
 fn kept_name(name: &str) -> &'static str {
-    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    static NAMES: LazyLock<Mutex<HashSet<&'static str>>> =
+        LazyLock::new(|| Mutex::new(HashSet::new()));
     let mut names = NAMES.lock().unwrap_or_else(|poison| poison.into_inner());
-    if let Some(found) = names.iter().find(|kept| **kept == name) {
+    if let Some(&found) = names.get(name) {
         return found;
     }
     let kept: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    names.push(kept);
+    names.insert(kept);
     kept
 }
 
@@ -854,9 +1014,31 @@ fn morphed(parsed: &Parsed, look: &Look) -> Vec<[f32; 3]> {
     points
 }
 
+/// Common side markers on skeletons exported with short bone names.
+fn opposite(name: &str) -> Option<String> {
+    for (this, other) in [("left", "right"), ("right", "left")] {
+        if name.contains(this) {
+            return Some(name.replace(this, other));
+        }
+    }
+    for (this, other) in [('l', 'r'), ('r', 'l')] {
+        if let Some(stem) = name.strip_suffix(this)
+            && stem.ends_with(['.', '_', '-'])
+        {
+            return Some(format!("{stem}{other}"));
+        }
+        if let Some(stem) = name.strip_prefix(this)
+            && stem.starts_with(['.', '_', '-'])
+        {
+            return Some(format!("{other}{stem}"));
+        }
+    }
+    None
+}
+
 /// A skinned model as a figure to pose: every bone a joint, its turn
 /// measured from the stance it was modeled in, shown as `look` says.
-fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
+fn rigged(parsed: &Parsed, look: &Look, edits: &Edits) -> Option<Shaped> {
     if parsed.bones.is_empty() || parsed.bones.len() > MOST_BONES {
         return None;
     }
@@ -865,33 +1047,46 @@ fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
         .iter()
         .map(|bone| bone.0.to_lowercase())
         .collect();
+    // Index children and mirror names once. Large rigs can list every
+    // child before its parent or have thousands of unrelated roots.
+    let mut by_name = HashMap::new();
+    let mut children = vec![Vec::new(); parsed.bones.len()];
+    let mut order = Vec::with_capacity(parsed.bones.len());
+    for (i, (_, parent, _)) in parsed.bones.iter().enumerate() {
+        by_name.entry(lower[i].as_str()).or_insert(i);
+        if let Some(parent) = parent {
+            children[*parent].push(i);
+        } else {
+            order.push(i);
+        }
+    }
+    let mut cursor = 0;
+    while cursor < order.len() {
+        let joint = order[cursor];
+        order.extend_from_slice(&children[joint]);
+        cursor += 1;
+    }
+    if order.len() != parsed.bones.len() {
+        return None;
+    }
     // Where each bone ends: at the middle of the bones hanging from it,
     // or a little further along from its parent.
     let mut joints: Vec<Joint> = Vec::with_capacity(parsed.bones.len());
     for (index, (name, parent, head)) in parsed.bones.iter().enumerate() {
-        let children: Vec<[f32; 3]> = parsed
-            .bones
-            .iter()
-            .filter(|bone| bone.1 == Some(index))
-            .map(|bone| bone.2)
-            .collect();
+        let children = &children[index];
         let from = parent.map_or([0.0; 3], |parent| parsed.bones[parent].2);
         let offset = [0, 1, 2].map(|axis| head[axis] - from[axis]);
         let bone = if children.is_empty() {
             offset.map(|value| value * 0.4)
         } else {
             [0, 1, 2].map(|axis| {
-                children.iter().map(|child| child[axis]).sum::<f32>() / children.len() as f32
+                children
+                    .iter()
+                    .map(|&child| parsed.bones[child].2[axis])
+                    .sum::<f32>()
+                    / children.len() as f32
                     - head[axis]
             })
-        };
-        // Left and right bones mirror each other when their names say so.
-        let other = if lower[index].contains("left") {
-            lower[index].replace("left", "right")
-        } else if lower[index].contains("right") {
-            lower[index].replace("right", "left")
-        } else {
-            String::new()
         };
         joints.push(Joint {
             name: kept_name(name),
@@ -900,9 +1095,7 @@ fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
             bone,
             start: [0.01; 2],
             end: [0.01; 2],
-            mirror: lower
-                .iter()
-                .position(|name| !other.is_empty() && *name == other),
+            mirror: opposite(&lower[index]).and_then(|name| by_name.get(name.as_str()).copied()),
         });
     }
     // A hand or foot with two bones above it is a limb that follows it.
@@ -911,7 +1104,10 @@ fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
     ];
     let mut limbs = Vec::new();
     for (index, name) in lower.iter().enumerate() {
-        if !(name.contains("hand") || name.contains("foot") || name.contains("ankle"))
+        if !(name.contains("hand")
+            || name.contains("wrist")
+            || name.contains("foot")
+            || name.contains("ankle"))
             || finger.iter().any(|part| name.contains(part))
         {
             continue;
@@ -922,39 +1118,14 @@ fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
             limbs.push([up, low, index]);
         }
     }
-    let mut order = Vec::with_capacity(joints.len());
-    let mut done = vec![false; joints.len()];
-    while order.len() < joints.len() {
-        let before = order.len();
-        for (index, joint) in joints.iter().enumerate() {
-            if !done[index] && joint.parent.is_none_or(|parent| done[parent]) {
-                done[index] = true;
-                order.push(index);
-            }
-        }
-        if order.len() == before {
-            return None;
-        }
+    if let Some(map) = &parsed.humanoid {
+        map.pairs(&mut joints, &mut limbs);
     }
-    let skin = parsed
-        .skin
-        .iter()
-        .map(|mine| {
-            let total: f32 = mine.iter().map(|(_, weight)| weight).sum();
-            if total <= 1e-6 {
-                // A point no bone carries stays with the first.
-                let mut held = [(0_u16, 0.0_f32); 4];
-                held[0] = (0, 1.0);
-                held
-            } else {
-                mine.map(|(bone, weight)| (bone, weight / total))
-            }
-        })
-        .collect();
-    let colored = look.colors && !parsed.colors.is_empty();
+    let colored = look.colors && (!parsed.colors.is_empty() || !edits.is_empty());
     Some(Shaped {
         rest: morphed(parsed, look),
-        skin,
+        skin: parsed.skin.clone(),
+        extra_skin: parsed.extra_skin.clone(),
         tris: parsed.tris.clone(),
         bind: parsed
             .bones
@@ -970,26 +1141,32 @@ fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
         hands: [figure::IDENTITY; 2],
         thumb_axes: Vec::new(),
         frame: Some(crate::three::frame_of_points(&parsed.points)),
+        face: None,
         limbs,
         twists: Vec::new(),
         along: Vec::new(),
         dual: Vec::new(),
         helpers: Vec::new(),
-        hinges: Vec::new(),
+        patches: Vec::new(),
         colors: if colored {
-            parsed.colors.clone()
+            edits.colors(parsed, false)
         } else {
             Vec::new()
         },
-        uvs: if colored {
+        uvs: if colored && !parsed.textures.is_empty() {
             parsed.uvs.clone()
         } else {
             Vec::new()
         },
         skins: if colored {
-            parsed.skins.clone()
+            edits.skins(parsed)
         } else {
             Vec::new()
+        },
+        finishes: if colored {
+            edits.finishes(parsed)
+        } else {
+            Arc::default()
         },
         textures: if colored {
             parsed.textures.clone()
@@ -999,12 +1176,40 @@ fn rigged(parsed: &Parsed, look: &Look) -> Option<Shaped> {
     })
 }
 
-/// The skeletons of the imported models seen so far, by the number
-/// their file's bytes hash to.
-static RIGS: Mutex<Vec<(u64, Option<Arc<Shaped>>)>> = Mutex::new(Vec::new());
-/// The files hashed so far: where their bytes are, how many, and their
-/// number.
-static SEEN: Mutex<Vec<(usize, usize, u64)>> = Mutex::new(Vec::new());
+/// Keep the role map with the exact active mesh, including material and
+/// morph edits. They share a cache entry and are always evicted together.
+struct Rig {
+    id: u64,
+    shape: Option<Arc<Shaped>>,
+    humanoid: Option<Arc<Humanoid>>,
+}
+
+static RIGS: Mutex<Vec<Rig>> = Mutex::new(Vec::new());
+/// A weak identity survives clones, but never a write or an allocator
+/// reusing the file's address. Even the last owner can write without
+/// copying the file.
+static SEEN: Mutex<Vec<(Weak<Vec<u8>>, u64)>> = Mutex::new(Vec::new());
+
+fn file_key(bytes: &Shared<Vec<u8>>) -> u64 {
+    let owner = bytes.watch();
+    if let Some(id) = SEEN
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .iter()
+        .find(|(other, _)| other.ptr_eq(&owner))
+        .map(|(_, id)| *id)
+    {
+        return id;
+    }
+    let id = hash(bytes) ^ (bytes.len() as u64).rotate_left(15);
+    let mut seen = SEEN.lock().unwrap_or_else(|poison| poison.into_inner());
+    seen.retain(|(watch, _)| watch.strong_count() != 0 && !watch.ptr_eq(&owner));
+    if seen.len() >= 64 {
+        seen.remove(0);
+    }
+    seen.push((owner, id));
+    id
+}
 
 fn hash(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -1026,31 +1231,37 @@ fn parsed_of(entity: &Entity) -> Option<(u64, Arc<Parsed>)> {
     if file.format != "glb" {
         return None;
     }
-    let bytes: &[u8] = &file.bytes;
-    let key = (bytes.as_ptr() as usize, bytes.len());
-    let known = SEEN
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .iter()
-        .find(|(at, length, _)| (*at, *length) == key)
-        .map(|found| found.2);
-    let id = known.unwrap_or_else(|| {
-        let id = hash(bytes);
-        let mut seen = SEEN.lock().unwrap_or_else(|poison| poison.into_inner());
-        if seen.len() >= 64 {
-            seen.remove(0);
-        }
-        seen.push((key.0, key.1, id));
-        id
-    });
+    source_of(file)
+}
+
+/// Also resolve plain OBJ material names and UVs, without any sidecar
+/// access or change to the stored file.
+fn source_of(file: &Encoded) -> Option<(u64, Arc<Parsed>)> {
+    let obj = match file.format.as_str() {
+        "glb" => false,
+        "obj" => true,
+        _ => return None,
+    };
+    let id = file_key(&file.bytes) ^ u64::from(obj);
+    let read = PARSED.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some((_, found)) = read.iter().find(|(known, _)| *known == id) {
+        return found.clone().map(|parsed| (id, parsed));
+    }
+    drop(read);
+    let gltf = if obj {
+        obj_bundle(&file.bytes, &|_| None, true)
+    } else {
+        Gltf::read(&file.bytes, &|_| None).ok()
+    };
+    let parsed = gltf.and_then(|gltf| parse(&gltf).ok()).map(Arc::new);
+    remember(id, parsed)
+}
+
+fn remember(id: u64, parsed: Option<Arc<Parsed>>) -> Option<(u64, Arc<Parsed>)> {
     let mut read = PARSED.lock().unwrap_or_else(|poison| poison.into_inner());
     if let Some((_, found)) = read.iter().find(|(known, _)| *known == id) {
         return found.clone().map(|parsed| (id, parsed));
     }
-    let parsed = Gltf::read(bytes, &|_| None)
-        .and_then(|gltf| parse(&gltf))
-        .ok()
-        .map(Arc::new);
     if read.len() >= 8 {
         read.remove(0);
     }
@@ -1068,55 +1279,71 @@ pub fn rig_of(entity: &Entity) -> u64 {
         return 0;
     };
     let look = Look::with(entity, Some(&parsed));
-    let id = (file ^ look.key().rotate_left(17)) | 1;
+    let edits = Edits::of(entity, &parsed);
+    let id = (file ^ look.key().rotate_left(17) ^ edits.key().rotate_left(39)) | 1;
     let mut rigs = RIGS.lock().unwrap_or_else(|poison| poison.into_inner());
-    if let Some((_, found)) = rigs.iter().find(|(known, _)| *known == id) {
-        return if found.is_some() { id } else { 0 };
+    if let Some(entry) = rigs.iter().find(|entry| entry.id == id) {
+        return if entry.shape.is_some() { id } else { 0 };
     }
-    let rig = rigged(&parsed, &look).map(Arc::new);
+    let rig = rigged(&parsed, &look, &edits).map(Arc::new);
     let found = rig.is_some();
     if rigs.len() >= 16 {
         rigs.remove(0);
     }
-    rigs.push((id, rig));
+    rigs.push(Rig {
+        id,
+        shape: rig,
+        humanoid: parsed.humanoid.clone(),
+    });
     if found { id } else { 0 }
 }
 
 /// A plain imported model (no skeleton) as a surface to draw, placed,
 /// with its own colors and pictures and its morph targets brought in,
-/// and the middle and size it is framed by. `None` for a model whose
-/// kept file is not a glTF (an OBJ with no material file).
+/// and the middle and size it is framed by. An unedited plain OBJ still
+/// uses its original geometry.
 #[must_use]
 pub fn surface_of(entity: &Entity, place: &Placement) -> Option<(Surface, ([f32; 3], f32))> {
-    let (_, parsed) = parsed_of(entity)?;
+    let file = entity.ext::<Encoded>()?;
+    if file.format == "obj" && !materials::has_edits(entity) {
+        return None;
+    }
+    let (_, parsed) = source_of(file)?;
+    surface_from(entity, place, &parsed)
+}
+
+fn surface_from(
+    entity: &Entity,
+    place: &Placement,
+    parsed: &Parsed,
+) -> Option<(Surface, ([f32; 3], f32))> {
     if !parsed.bones.is_empty() {
         return None;
     }
-    let look = Look::with(entity, Some(&parsed));
+    let look = Look::with(entity, Some(parsed));
     let points: Vec<[f32; 3]> = if place.is_identity() {
-        morphed(&parsed, &look)
+        morphed(parsed, &look)
     } else {
-        morphed(&parsed, &look)
+        morphed(parsed, &look)
             .into_iter()
             .map(|p| place.apply(p))
             .collect()
     };
-    let mut surface = Surface::creased(&points, &parsed.tris, 50.0);
-    if look.colors && !parsed.colors.is_empty() {
+    let mut surface = fbx::surface(parsed, &points, place)
+        .unwrap_or_else(|| Surface::creased(&points, &parsed.tris, 50.0));
+    let edits = Edits::of(entity, parsed);
+    if look.colors && (!parsed.colors.is_empty() || !edits.is_empty()) {
         // The folded surface has a point for every corner, in the
         // triangles' order.
-        surface.colors = parsed
-            .tris
-            .iter()
-            .map(|at| parsed.colors[*at as usize])
-            .collect();
+        surface.colors = edits.colors(parsed, true);
+        surface.finishes = edits.finishes(parsed);
         if !parsed.textures.is_empty() {
             surface.uvs = parsed
                 .tris
                 .iter()
                 .map(|at| parsed.uvs[*at as usize])
                 .collect();
-            surface.skins = parsed.skins.clone();
+            surface.skins = edits.skins(parsed);
             surface.textures = parsed.textures.clone();
         }
     }
@@ -1127,7 +1354,8 @@ pub fn surface_of(entity: &Entity, place: &Placement) -> Option<(Surface, ([f32;
 /// to show.
 #[must_use]
 pub fn has_colors(entity: &Entity) -> bool {
-    parsed_of(entity).is_some_and(|(_, parsed)| !parsed.colors.is_empty())
+    materials::has_edits(entity)
+        || parsed_of(entity).is_some_and(|(_, parsed)| !parsed.colors.is_empty())
 }
 
 /// The skeleton numbered `id`, if it was read.
@@ -1135,11 +1363,25 @@ pub(crate) fn rig(id: u64) -> Option<Arc<Shaped>> {
     RIGS.lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .iter()
-        .find(|(known, _)| *known == id)
-        .and_then(|(_, rig)| rig.clone())
+        .find(|entry| entry.id == id)
+        .and_then(|entry| entry.shape.clone())
 }
 
-/// The model in the bytes of a `.glb`, `.gltf` or `.obj` file as a
+pub(crate) fn humanoid(id: u64) -> Option<Arc<Humanoid>> {
+    RIGS.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .iter()
+        .find(|entry| entry.id == id && entry.shape.is_some())
+        .and_then(|entry| entry.humanoid.clone())
+}
+
+/// Whether this imported rig has a verified VRM mapping for body poses.
+#[must_use]
+pub fn is_vrm_humanoid(id: u64) -> bool {
+    humanoid(id).is_some()
+}
+
+/// The model in the bytes of a `.glb`, `.gltf`, `.vrm` or `.obj` file as a
 /// model entity named `name`, its file kept inside it. `beside` fetches
 /// a file kept next to a `.gltf` (its buffers), by name. A glTF model
 /// with a skeleton is a figure to pose; any other is a plain model.
@@ -1153,10 +1395,13 @@ pub fn import(
     beside: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Entity, String> {
     use sue_core::FormatHandler as _;
+    if extension.eq_ignore_ascii_case("fbx") {
+        return fbx::import(bytes, name);
+    }
     // An OBJ with a material file beside it: read with its colors and
     // pictures, and kept as one GLB that holds them.
     if extension.eq_ignore_ascii_case("obj")
-        && let Some(gltf) = obj_bundle(&bytes, beside)
+        && let Some(gltf) = obj_bundle(&bytes, beside, false)
         && let Ok(parsed) = parse(&gltf)
     {
         return Ok(plain_model(name, &parsed, gltf.to_glb()));
@@ -1180,8 +1425,16 @@ pub fn import(
             .with_ext(Encoded::new("obj", bytes))
             .with_property(SMOOTH, Value::from(true)));
     }
-    let gltf = Gltf::read(&bytes, beside)?;
+    let avatar = extension.eq_ignore_ascii_case("vrm");
+    let gltf = if avatar {
+        vrm::read(&bytes)?
+    } else {
+        Gltf::read(&bytes, beside)?
+    };
     let parsed = parse(&gltf)?;
+    if avatar && parsed.humanoid.is_none() {
+        return Err(tr!("model-vrm-invalid"));
+    }
     if parsed.bones.len() > MOST_BONES {
         return Err(tr!(
             "model-too-many-bones",
@@ -1200,10 +1453,17 @@ pub fn import(
         colors: true,
         morphs: Vec::new(),
     };
-    if rigged(&parsed, &look).is_some() {
+    // A verified humanoid has a bounded acyclic skin. Avoid constructing
+    // its entire preview mesh just to prove it can be posed, then reading
+    // and decoding the same avatar a second time on the first display.
+    if parsed.humanoid.is_some() || rigged(&parsed, &look, &Edits::default()).is_some() {
         let count = parsed.bones.len();
+        let file = Encoded::new("glb", kept);
+        if parsed.humanoid.is_some() {
+            let _ = remember(file_key(&file.bytes), Some(Arc::new(parsed)));
+        }
         return Ok(Entity::empty(name, figure::CLASS)
-            .with_ext(Encoded::new("glb", kept))
+            .with_ext(file)
             .with_property(figure::KIND, Value::from(Kind::Imported.key()))
             .with_property(
                 figure::POSE,
@@ -1233,23 +1493,38 @@ fn plain_model(name: &str, parsed: &Parsed, kept: Vec<u8>) -> Entity {
 
 /// An OBJ file and the material file it names (fetched by `beside`) as
 /// a glTF: its points, their places on the pictures, a primitive for
-/// each material with its diffuse color and picture. `None` when it
-/// names no material file, that file is not there, or it holds no
-/// faces.
-fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Gltf> {
+/// each material with its diffuse color and picture. A retained plain
+/// OBJ can supply material names and UVs even without a library.
+fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>, plain: bool) -> Option<Gltf> {
     let text = std::str::from_utf8(bytes).ok()?;
-    let library = text
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("mtllib "))?
-        .trim();
-    let library = beside(library)?;
+    let library = if plain {
+        Vec::new()
+    } else {
+        let name = text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("mtllib "))?;
+        beside(name.trim())?
+    };
     let library = String::from_utf8_lossy(&library);
-    // Each material: its name, its diffuse color and its picture.
-    let mut materials: Vec<(String, [f32; 3], Option<String>)> = Vec::new();
+    struct ObjMaterial {
+        name: String,
+        color: [f32; 3],
+        map: Option<String>,
+        metallic: f32,
+        roughness: f32,
+    }
+    let plain_slot = |name: &str| ObjMaterial {
+        name: name.to_owned(),
+        color: [1.; 3],
+        map: None,
+        metallic: 0.,
+        roughness: 1.,
+    };
+    let mut materials = Vec::new();
     for line in library.lines() {
         let line = line.trim();
         if let Some(name) = line.strip_prefix("newmtl ") {
-            materials.push((name.trim().to_owned(), [1.0; 3], None));
+            materials.push(plain_slot(name.trim()));
         } else if let Some(color) = line.strip_prefix("Kd ")
             && let Some(last) = materials.last_mut()
         {
@@ -1258,13 +1533,28 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<
                 .filter_map(|part| part.parse().ok())
                 .collect();
             if parts.len() >= 3 {
-                last.1 = [parts[0], parts[1], parts[2]];
+                last.color = [parts[0], parts[1], parts[2]];
             }
         } else if let Some(map) = line.strip_prefix("map_Kd ")
             && let Some(last) = materials.last_mut()
         {
             // Options come first; the file's name is the last word.
-            last.2 = map.split_whitespace().last().map(str::to_owned);
+            last.map = map.split_whitespace().last().map(str::to_owned);
+        } else if let Some((key @ ("Pm" | "Pr"), value)) = line.split_once(char::is_whitespace)
+            && let Some(last) = materials.last_mut()
+            && let Some(factor) = value
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<f32>().ok())
+            && factor.is_finite()
+        {
+            // Explicit PBR extensions. Older diffuse-only libraries
+            // retain the illustration renderer's matte appearance.
+            if key == "Pm" {
+                last.metallic = factor.clamp(0., 1.);
+            } else {
+                last.roughness = factor.clamp(0., 1.);
+            }
         }
     }
     let number = |text: &str| text.parse::<f32>().unwrap_or(0.0);
@@ -1292,9 +1582,16 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<
                 }
             }
             Some("usemtl") => {
-                let material = words
-                    .next()
-                    .and_then(|name| materials.iter().position(|(known, ..)| known == name));
+                let name = line.trim().strip_prefix("usemtl")?.trim();
+                let material = (!name.is_empty()).then(|| {
+                    materials
+                        .iter()
+                        .position(|known| known.name == name)
+                        .unwrap_or_else(|| {
+                            materials.push(plain_slot(name));
+                            materials.len() - 1
+                        })
+                });
                 now = match parts.iter().position(|(known, _)| *known == material) {
                     Some(found) => found,
                     None => {
@@ -1365,7 +1662,13 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<
             uvs.extend(uv[0].to_le_bytes());
             uvs.extend(uv[1].to_le_bytes());
         }
-        let indices: Vec<u8> = tris.iter().flat_map(|at| at.to_le_bytes()).collect();
+        // A material can span faces both with and without UV coordinates.
+        // Give each group its own primitive, sharing one material.
+        let mut indices = [Vec::new(), Vec::new()];
+        for tri in tris.as_chunks::<3>().0 {
+            let mapped = tri.iter().all(|&at| corners[at as usize].1.is_some());
+            indices[usize::from(mapped)].extend(tri.iter().flat_map(|at| at.to_le_bytes()));
+        }
         let mut accessor = |view: usize, kind: u32, count: usize, shape: &str| {
             accessors.push(serde_json::json!({
                 "bufferView": view, "componentType": kind, "count": count, "type": shape
@@ -1373,20 +1676,23 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<
             accessors.len() - 1
         };
         let at_points = accessor(view(&mut bin, &points), 5126, corners.len(), "VEC3");
-        let at_uvs = accessor(view(&mut bin, &uvs), 5126, corners.len(), "VEC2");
-        let at_indices = accessor(view(&mut bin, &indices), 5125, tris.len(), "SCALAR");
-        accessors[at_points]["min"] = serde_json::json!(low);
-        accessors[at_points]["max"] = serde_json::json!(high);
-        let mut primitive = serde_json::json!({
-            "attributes": { "POSITION": at_points, "TEXCOORD_0": at_uvs },
-            "indices": at_indices
-        });
-        if let Some((name, color, map)) = material.and_then(|material| materials.get(material)) {
+        let at_uvs = (!indices[1].is_empty())
+            .then(|| accessor(view(&mut bin, &uvs), 5126, corners.len(), "VEC2"));
+        let mut used = None;
+        if let Some(ObjMaterial {
+            name,
+            color,
+            map,
+            metallic,
+            roughness,
+        }) = material.and_then(|material| materials.get(material))
+        {
             // The file's colors are as shown; a glTF's factor is linear.
             let linear = color.map(|value| value.clamp(0.0, 1.0).powf(2.2));
             let mut pbr = serde_json::json!({
                 "baseColorFactor": [linear[0], linear[1], linear[2], 1.0],
-                "metallicFactor": 0.0
+                "metallicFactor": metallic,
+                "roughnessFactor": roughness
             });
             if let Some(picture) = map.as_deref().and_then(beside) {
                 images.push(serde_json::json!({ "uri": map }));
@@ -1395,9 +1701,29 @@ fn obj_bundle(bytes: &[u8], beside: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<
                 pbr["baseColorTexture"] = serde_json::json!({ "index": textures.len() - 1 });
             }
             made.push(serde_json::json!({ "name": name, "pbrMetallicRoughness": pbr }));
-            primitive["material"] = (made.len() - 1).into();
+            used = Some(made.len() - 1);
         }
-        primitives.push(primitive);
+        for (mapped, data) in indices.iter().enumerate() {
+            if data.is_empty() {
+                continue;
+            }
+            let at_indices = accessor(view(&mut bin, data), 5125, data.len() / 4, "SCALAR");
+            let mut primitive = serde_json::json!({
+                "attributes": { "POSITION": at_points },
+                "indices": at_indices
+            });
+            if mapped == 1
+                && let Some(at_uvs) = at_uvs
+            {
+                primitive["attributes"]["TEXCOORD_0"] = at_uvs.into();
+            }
+            if let Some(used) = used {
+                primitive["material"] = used.into();
+            }
+            primitives.push(primitive);
+        }
+        accessors[at_points]["min"] = serde_json::json!(low);
+        accessors[at_points]["max"] = serde_json::json!(high);
     }
     let mut json = serde_json::json!({
         "asset": { "version": "2.0", "generator": "Sue" },
@@ -1732,6 +2058,77 @@ mod tests {
     use super::*;
 
     use super::sample::post_gltf;
+
+    #[test]
+    fn a_second_weight_set_shapes_the_bind_position_and_the_bent_surface() {
+        use serde_json::json;
+
+        let mut gltf = Gltf::read(&sample::many_bones_gltf(8), &|_| None).unwrap();
+        let buffer = &mut gltf.buffers[0];
+        for node in &mut gltf.json["nodes"].as_array_mut().unwrap()[5..] {
+            node["translation"] = json!([0., 0., 1.]);
+        }
+        // The three vertices follow all eight bones. The second set
+        // alone raises the triangle, then rotates half of its skin.
+        for row in buffer[36..60].as_chunks_mut::<8>().0 {
+            row.copy_from_slice(&[0, 0, 1, 0, 2, 0, 3, 0]);
+        }
+        for row in buffer[60..108].as_chunks_mut::<4>().0 {
+            row.copy_from_slice(&0.125_f32.to_le_bytes());
+        }
+        buffer.extend([4_u8, 5, 6, 7].repeat(3));
+        gltf.json["bufferViews"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"buffer":0, "byteOffset":108, "byteLength":12}));
+        gltf.json["accessors"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"bufferView":3,"componentType":5121,"count":3,"type":"VEC4"}));
+        let attrs = &mut gltf.json["meshes"][0]["primitives"][0]["attributes"];
+        attrs["JOINTS_1"] = json!(3);
+        attrs["WEIGHTS_1"] = json!(2);
+        let model = import(gltf.to_glb(), "Eight", "glb", &|_| None).unwrap();
+        let body = figure::Body::of(&model);
+        let mut pose = figure::Pose::of(&model);
+        let point = |p: &figure::Pose| figure::surface(p, &body).positions[1];
+        assert_eq!(point(&pose), [1., 0., 0.5]);
+        for turn in &mut pose.0[4..] {
+            turn[2] = 90.;
+        }
+        let [x, y, z] = point(&pose);
+        assert!((x - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-5);
+        assert!((x - y).abs() < 1e-5 && (z - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_prop_follows_its_wrist_while_the_floor_stays_in_place() {
+        use serde_json::json;
+
+        let mut gltf = Gltf::read(&sample::many_bones_gltf(2), &|_| None).unwrap();
+        let nodes = gltf.json["nodes"].as_array_mut().unwrap();
+        nodes[1]["name"] = json!("Wrist.L");
+        nodes[2]["name"] = json!("Wrist.R");
+        nodes[2]["children"] = json!([3]);
+        nodes.push(json!({"translation":[0., 2., 0.], "children":[4]}));
+        nodes.push(json!({"mesh":1}));
+        nodes.push(json!({"mesh":1}));
+        gltf.json["scenes"][0]["nodes"] = json!([0, 1, 2, 5]);
+        gltf.json["meshes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"primitives":[{"attributes":{"POSITION":0}}]}));
+        let model = import(gltf.to_glb(), "Prop", "glb", &|_| None).unwrap();
+        let body = figure::Body::of(&model);
+        assert_eq!(body.joints()[0].mirror, Some(1));
+        assert_eq!(body.joints()[1].mirror, Some(0));
+        let mut pose = figure::Pose::of(&model);
+        pose.0[0][2] = -90.;
+        pose.0[1][2] = 90.;
+        let points = figure::surface(&pose, &body).positions;
+        assert!((points[4][0] + 2.).abs() < 1e-5 && (points[4][1] - 1.).abs() < 1e-5);
+        assert_eq!(points[7], [1., 0., 0.]);
+    }
 
     #[test]
     fn a_skinned_gltf_becomes_a_figure_posed_by_its_bones() {

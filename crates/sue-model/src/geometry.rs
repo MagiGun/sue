@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use sue_core::codec::{CodecError, Reader, Writer};
-use sue_core::{ComponentType, CoreError, MeshBuffer3D};
+use sue_core::{ComponentType, CoreError, MeshBuffer3D, Shared};
 
 /// What a primitive's vertices mean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,13 +88,21 @@ impl AttributeData {
     }
 }
 
-/// Points, primitives and attributes.
+/// Points, primitives and attributes. Snapshots and duplicates share
+/// point coordinates, connectivity and each attribute independently.
+/// Editing positions never copies the connectivity or UV data.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Geometry {
-    points: Vec<[f64; 3]>,
+    points: Shared<Vec<[f64; 3]>>,
+    topology: Shared<Topology>,
+    attributes: BTreeMap<(Domain, String), Shared<AttributeData>>,
+}
+
+/// These arrays are always written together when adding a primitive.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Topology {
     vertices: Vec<u32>,
     prims: Vec<Prim>,
-    attributes: BTreeMap<(Domain, String), AttributeData>,
 }
 
 impl Geometry {
@@ -109,7 +117,7 @@ impl Geometry {
     /// # Panics
     /// Past `u32::MAX` points.
     pub fn add_point(&mut self, position: [f64; 3]) -> u32 {
-        self.points.push(position);
+        self.points.make_mut().push(position);
         u32::try_from(self.points.len() - 1).expect("too many points")
     }
 
@@ -137,15 +145,16 @@ impl Geometry {
                 "a Bezier chain needs 3n + 1 vertices",
             ));
         }
-        let start = u32::try_from(self.vertices.len())
+        let start = u32::try_from(self.topology.vertices.len())
             .map_err(|_| CoreError::InvalidBuffer("too many vertices"))?;
-        self.vertices.extend_from_slice(points);
-        self.prims.push(Prim {
+        let topology = self.topology.make_mut();
+        topology.vertices.extend_from_slice(points);
+        topology.prims.push(Prim {
             start,
             count: points.len() as u32,
             kind,
         });
-        Ok(self.prims.len() as u32 - 1)
+        Ok(topology.prims.len() as u32 - 1)
     }
 
     /// Point positions.
@@ -156,19 +165,19 @@ impl Geometry {
 
     /// Point positions, mutably (the count is fixed).
     pub fn points_mut(&mut self) -> &mut [[f64; 3]] {
-        &mut self.points
+        self.points.make_mut()
     }
 
     /// The primitives.
     #[must_use]
     pub fn prims(&self) -> &[Prim] {
-        &self.prims
+        &self.topology.prims
     }
 
     /// The points of primitive `prim`.
     #[must_use]
     pub fn prim_points(&self, prim: &Prim) -> &[u32] {
-        &self.vertices[prim.start as usize..(prim.start + prim.count) as usize]
+        &self.topology.vertices[prim.start as usize..(prim.start + prim.count) as usize]
     }
 
     /// Number of elements in `domain`.
@@ -176,8 +185,8 @@ impl Geometry {
     pub fn count(&self, domain: Domain) -> usize {
         match domain {
             Domain::Point => self.points.len(),
-            Domain::Vertex => self.vertices.len(),
-            Domain::Primitive => self.prims.len(),
+            Domain::Vertex => self.topology.vertices.len(),
+            Domain::Primitive => self.topology.prims.len(),
             Domain::Detail => 1,
         }
     }
@@ -207,20 +216,25 @@ impl Geometry {
                 "attribute size does not match its domain",
             ));
         }
-        Ok(self.attributes.insert((domain, name.into()), data))
+        Ok(self
+            .attributes
+            .insert((domain, name.into()), Shared::new(data))
+            .map(Shared::into_inner))
     }
 
     /// The attribute `name` on `domain`.
     #[must_use]
     pub fn attribute(&self, domain: Domain, name: &str) -> Option<&AttributeData> {
-        self.attributes.get(&(domain, name.to_owned()))
+        self.attributes
+            .get(&(domain, name.to_owned()))
+            .map(|data| &**data)
     }
 
     /// Every attribute.
     pub fn attributes(&self) -> impl Iterator<Item = (Domain, &str, &AttributeData)> {
         self.attributes
             .iter()
-            .map(|((domain, name), data)| (*domain, name.as_str(), data))
+            .map(|((domain, name), data)| (*domain, name.as_str(), &**data))
     }
 
     /// The axis-aligned bounds, if there are points.
@@ -249,7 +263,7 @@ impl Geometry {
 
     /// Moves every point by `transform`.
     pub fn transform(&mut self, transform: &Transform) {
-        for point in &mut self.points {
+        for point in self.points_mut() {
             *point = transform.apply(*point);
         }
     }
@@ -265,7 +279,7 @@ impl Geometry {
             .collect();
         let mut indices = Vec::new();
         for prim in self
-            .prims
+            .prims()
             .iter()
             .filter(|prim| prim.kind == PrimKind::Polygon)
         {
@@ -293,10 +307,13 @@ impl ComponentType for Geometry {
 
     fn encode(&self, out: &mut Writer) {
         out.f64s(self.points.as_flattened());
-        out.len(self.vertices.len());
-        self.vertices.iter().for_each(|vertex| out.u32(*vertex));
-        out.len(self.prims.len());
-        for prim in &self.prims {
+        out.len(self.topology.vertices.len());
+        self.topology
+            .vertices
+            .iter()
+            .for_each(|vertex| out.u32(*vertex));
+        out.len(self.prims().len());
+        for prim in self.prims() {
             out.u32(prim.start);
             out.u32(prim.count);
             out.u8(match prim.kind {
@@ -310,7 +327,7 @@ impl ComponentType for Geometry {
         for ((domain, name), data) in &self.attributes {
             out.u8(domain_tag(*domain));
             out.str(name);
-            match data {
+            match &**data {
                 AttributeData::Float { width, values } => {
                     out.u8(0);
                     out.u8(*width);
@@ -338,19 +355,19 @@ impl ComponentType for Geometry {
         if flat.len() % 3 != 0 {
             return Err(input.error("point coordinates are not triples"));
         }
-        let mut geometry = Self {
-            points: flat.as_chunks::<3>().0.to_vec(),
-            ..Self::default()
-        };
+        let points = flat.as_chunks::<3>().0.to_vec();
+        drop(flat);
         let count = input.len(4)?;
-        geometry.vertices = (0..count).map(|_| input.u32()).collect::<Result<_, _>>()?;
-        if geometry
-            .vertices
+        let vertices = (0..count)
+            .map(|_| input.u32())
+            .collect::<Result<Vec<_>, _>>()?;
+        if vertices
             .iter()
-            .any(|vertex| *vertex as usize >= geometry.points.len())
+            .any(|vertex| *vertex as usize >= points.len())
         {
             return Err(input.error("a vertex names a missing point"));
         }
+        let mut prims = Vec::new();
         for _ in 0..input.len(9)? {
             let (start, count) = (input.u32()?, input.u32()?);
             let kind = match input.u8()? {
@@ -360,11 +377,16 @@ impl ComponentType for Geometry {
                 3 => PrimKind::Bezier { closed: true },
                 other => return Err(input.error(format!("unknown primitive {other}"))),
             };
-            if u64::from(start) + u64::from(count) > geometry.vertices.len() as u64 {
+            if u64::from(start) + u64::from(count) > vertices.len() as u64 {
                 return Err(input.error("a primitive runs past the vertices"));
             }
-            geometry.prims.push(Prim { start, count, kind });
+            prims.push(Prim { start, count, kind });
         }
+        let mut geometry = Self {
+            points: Shared::new(points),
+            topology: Shared::new(Topology { vertices, prims }),
+            attributes: BTreeMap::new(),
+        };
         for _ in 0..input.len(3)? {
             let domain = match input.u8()? {
                 0 => Domain::Point,
@@ -405,8 +427,8 @@ impl ComponentType for Geometry {
 
     fn heap_bytes(&self) -> usize {
         size_of_val(self.points.as_slice())
-            + size_of_val(self.vertices.as_slice())
-            + size_of_val(self.prims.as_slice())
+            + size_of_val(self.topology.vertices.as_slice())
+            + size_of_val(self.topology.prims.as_slice())
     }
 }
 
@@ -560,6 +582,105 @@ mod tests {
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
+    }
+
+    #[test]
+    fn snapshots_copy_only_the_buffer_being_changed() {
+        let mut original = Geometry::new();
+        for i in 0..2048 {
+            original.add_point([f64::from(i), 0., 0.]);
+        }
+        original.add_prim(PrimKind::Polygon, &[0, 1, 2]).unwrap();
+        let uv = AttributeData::Float {
+            width: 2,
+            values: vec![1.; 4096],
+        };
+        original.set_attribute(Domain::Point, "uv", uv).unwrap();
+        let start = sue_core::shared_copies();
+        let mut copy = original.clone();
+        assert_eq!(start, sue_core::shared_copies());
+        assert_eq!(copy.points().as_ptr(), original.points().as_ptr());
+        assert_eq!(copy.prims().as_ptr(), original.prims().as_ptr());
+        assert!(std::ptr::eq(
+            copy.attribute(Domain::Point, "uv").unwrap(),
+            original.attribute(Domain::Point, "uv").unwrap()
+        ));
+        copy.points_mut()[0][0] = 42.;
+        copy.transform(&Transform::translate(0., 1., 0.));
+        assert_eq!(copy.points()[0], [42., 1., 0.]);
+        assert_eq!(original.points()[0], [0.; 3]);
+        assert_eq!(sue_core::shared_copies(), start + 1);
+        assert!(copy.add_prim(PrimKind::Polygon, &[0, 2048, 2]).is_err());
+        assert!(Shared::ptr_eq(&original.topology, &copy.topology));
+        copy.add_prim(PrimKind::Polyline, &[1, 2]).unwrap();
+        assert_eq!(sue_core::shared_copies(), start + 2);
+        assert_eq!((original.prims().len(), copy.prims().len()), (1, 2));
+        assert_eq!(original.prim_points(&original.prims()[0]), &[0, 1, 2]);
+        let previous = copy
+            .set_attribute(
+                Domain::Point,
+                "uv",
+                AttributeData::Float {
+                    width: 2,
+                    values: vec![0.; 4096],
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(&previous, original.attribute(Domain::Point, "uv").unwrap());
+        assert_ne!(
+            copy.attribute(Domain::Point, "uv"),
+            original.attribute(Domain::Point, "uv")
+        );
+        assert_eq!(sue_core::shared_copies(), start + 3);
+        let mut appended = original.clone();
+        appended.add_point([2., 3., 4.]);
+        assert_eq!(
+            (original.points().len(), appended.points().len()),
+            (2048, 2049)
+        );
+        assert!(Shared::ptr_eq(&original.topology, &appended.topology));
+    }
+
+    #[test]
+    fn shared_geometry_keeps_the_version_one_payload_byte_for_byte() {
+        // A triangle followed by a single primitive attribute as written
+        // before sharing: lengths are varints, coordinates and indices
+        // little endian, the attribute value -2 is signed zigzag 3.
+        let points = [[0_f64, 0., 0.], [1., 0., -1.], [0., 2., 0.]];
+        let mut expected = vec![9];
+        for point in points {
+            for value in point {
+                expected.extend(value.to_le_bytes());
+            }
+        }
+        expected.extend([
+            3, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 2, 3, b'm',
+            b'a', b't', 1, 1, 1, 3,
+        ]);
+        let mut model = Geometry::new();
+        for point in points {
+            model.add_point(point);
+        }
+        model.add_prim(PrimKind::Polygon, &[0, 1, 2]).unwrap();
+        model
+            .set_attribute(
+                Domain::Primitive,
+                "mat",
+                AttributeData::Int {
+                    width: 1,
+                    values: vec![-2],
+                },
+            )
+            .unwrap();
+        let mut out = Writer::new();
+        ComponentType::encode(&model.clone(), &mut out);
+        assert_eq!(out.into_bytes(), expected);
+        let mut input = Reader::new(&expected);
+        let back = Geometry::decode(1, &mut input).unwrap();
+        assert_eq!(back, model);
+        assert!(input.is_empty());
+        assert_eq!(Geometry::VERSION, 1);
     }
 
     #[test]

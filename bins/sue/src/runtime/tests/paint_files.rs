@@ -2,6 +2,7 @@
 //! canvas, brush files as sub tools, sound files on the timeline.
 
 use super::*;
+mod comic;
 
 fn paint() -> AppletId {
     AppletId::new(sue_paint::ID).unwrap()
@@ -233,6 +234,61 @@ fn a_dropped_brush_file_becomes_a_sub_tool() {
 }
 
 #[test]
+fn dedicated_canvas_imports_route_drops_without_opening_another_picture() {
+    let (mut runtime, root) = fresh_runtime("paint-canvas-imports");
+    std::fs::create_dir_all(&root).unwrap();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let show = |runtime: &mut Runtime| {
+        frames(runtime, &ctx, vec2(1440.0, 900.0), now, |_| Vec::new());
+    };
+    show(&mut runtime);
+    let hand_over = |runtime: &mut Runtime, file: &str, data: &[u8]| {
+        let path = root.join(file);
+        std::fs::write(&path, data).unwrap();
+        runtime.request(ShellRequest::OpenFile(path), &mut NoTextures, now);
+        show(runtime);
+    };
+    hand_over(
+        &mut runtime,
+        "Base.png",
+        &sue_io::encode_png(&a_picture()).unwrap(),
+    );
+    let picture = canvas(&runtime);
+    let count = canvases(&runtime);
+    let layers = |runtime: &Runtime| sue_paint::doc::layers(&runtime.engine.world.arena, picture);
+    let before = layers(&runtime).len();
+    hand_over(
+        &mut runtime,
+        "Steps.sueactions",
+        b"sue-auto-actions 1\nset Drop Study\n[Add Layer]\nid drop-layer\nstep layer.duplicate\n",
+    );
+    let (message, error) = runtime.shell.message().unwrap();
+    assert!(!error && message.contains("Drop Study"), "{message}");
+    assert_eq!(layers(&runtime).len(), before, "do not run dropped actions");
+    hand_over(&mut runtime, "Ink.SVG",
+        br#"<svg width="40" height="40"><path d="M 1 1 L 30 20" fill="none" stroke="black" stroke-width="2"/></svg>"#);
+    assert!(layers(&runtime).iter().any(|layer| layer.name == "Ink"
+        && sue_paint::vector::is_vector(&runtime.engine.world.arena, layer.id)));
+    hand_over(
+        &mut runtime,
+        "Wedge.obj",
+        b"v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\nf 1 2 4\nf 1 3 4\nf 2 3 4\n",
+    );
+    assert!(layers(&runtime).iter().any(|layer| layer.name == "Wedge"
+        && sue_paint::three::is_3d(&runtime.engine.world.arena, layer.id)));
+    hand_over(
+        &mut runtime,
+        "Frames.apng",
+        &sue_io::encode_apng(&[a_picture(), a_picture()], 100).unwrap(),
+    );
+    assert!(sue_paint::anim::timeline(&runtime.engine.world.arena, picture).is_some());
+    assert_eq!(canvas(&runtime), picture);
+    assert_eq!(canvases(&runtime), count);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_dropped_sound_file_goes_on_the_timeline_of_the_canvas_in_front() {
     let (mut runtime, root) = runtime("paint-sound-drop");
     std::fs::create_dir_all(&root).unwrap();
@@ -450,4 +506,126 @@ fn a_project_whose_canvas_adopted_a_flat_picture_opens_on_that_canvas() {
     }
     assert_eq!(canvases(&runtime), 1);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+fn paint_open(driver: &mut PaintDriver, path: &std::path::Path) {
+    driver.command("file.open");
+    let picker = driver.runtime.pending_pick.as_ref().expect("open picker");
+    assert!(picker.extensions.iter().any(|s| s == "sue"));
+    assert!(picker.extensions.iter().any(|s| s == "clip"));
+    assert!(
+        driver
+            .runtime
+            .answer_pick(path, &mut NoTextures, driver.now)
+    );
+    driver.settle(4);
+}
+
+#[test]
+fn paint_open_keeps_project_layers_and_last_saved_canvas_on_a_fresh_launch() {
+    let mut author = PaintDriver::fresh("paint-write-two");
+    author.command("story.add");
+    author.settle(4);
+    author.command("layer.new");
+    author.settle(4);
+    let target = canvas(&author.runtime);
+    assert_eq!(canvases(&author.runtime), 2);
+    let project = author.root.join("two.SUE");
+    std::fs::create_dir_all(&author.root).unwrap();
+    author.runtime.save_project_to(&project).unwrap();
+    let original = std::fs::read(&project).unwrap();
+    let expected = sue_model::picture::layers(&author.runtime.engine.world.arena, target);
+    let mut other = PaintDriver::fresh("paint-read-two");
+    paint_open(&mut other, &project);
+    assert_eq!(canvas(&other.runtime), target);
+    assert_eq!(canvases(&other.runtime), 2);
+    assert_eq!(
+        sue_model::picture::layers(&other.runtime.engine.world.arena, target),
+        expected
+    );
+    assert!(unsaved(&other.runtime).is_empty());
+    let bad = other.root.join("wrong.sue");
+    std::fs::create_dir_all(&other.root).unwrap();
+    std::fs::write(&bad, sue_io::encode_png(&a_picture()).unwrap()).unwrap();
+    paint_open(&mut other, &bad);
+    assert_eq!(canvases(&other.runtime), 2);
+    assert_eq!(canvas(&other.runtime), target);
+    assert!(
+        other
+            .runtime
+            .shell
+            .message()
+            .is_some_and(|(_, error)| error)
+    );
+    let renamed = other.root.join("wrong.png");
+    std::fs::write(&renamed, &original).unwrap();
+    paint_open(&mut other, &renamed);
+    assert_eq!(canvases(&other.runtime), 2);
+    assert_eq!(canvas(&other.runtime), target);
+    assert_eq!(std::fs::read(project).unwrap(), original);
+}
+
+#[test]
+#[ignore = "SUE_COMIC_DIR contains local projects for non-destructive reopen checks"]
+fn local_cold_project_reopen() {
+    let dir = std::path::PathBuf::from(std::env::var_os("SUE_COMIC_DIR").unwrap());
+    let mut projects = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|p| p.unwrap().path())
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sue"))
+        })
+        .collect::<Vec<_>>();
+    projects.sort();
+    assert!(!projects.is_empty());
+    for (i, path) in projects.iter().enumerate() {
+        let mut app = PaintDriver::fresh(&format!("paint-cold-{i}"));
+        let original = std::fs::read(path).unwrap();
+        let copy = app.root.join(path.file_name().unwrap());
+        std::fs::create_dir_all(&app.root).unwrap();
+        std::fs::write(&copy, &original).unwrap();
+        paint_open(&mut app, &copy);
+        let arena = &app.runtime.engine.world.arena;
+        let active = canvas(&app.runtime);
+        assert!(canvases(&app.runtime) > 0);
+        assert_eq!(app.runtime.project.as_deref(), Some(copy.as_path()));
+        assert!(unsaved(&app.runtime).is_empty());
+        for (_, e) in arena
+            .iter()
+            .filter(|(_, e)| sue_model::picture::is_picture(e))
+        {
+            let layers = sue_model::picture::layers(arena, e.id());
+            assert!(!layers.is_empty());
+            let editable = layers
+                .iter()
+                .filter(|&&id| arena.get_by_id(id).unwrap().class() == sue_paint::doc::TEXT)
+                .count();
+            let painted = layers
+                .iter()
+                .filter(|&&id| {
+                    sue_paint::doc::raster(arena, id)
+                        .and_then(|r| r.bytes())
+                        .is_some_and(|p| p.as_chunks::<4>().0.iter().any(|c| c[3] > 0))
+                })
+                .count();
+            eprintln!(
+                "Project {i}, picture {}, active {}, {} layers, {editable} text, {painted} nonempty",
+                e.name(),
+                e.id() == active,
+                layers.len()
+            );
+            if e.id() == active {
+                assert!(painted > 0, "reopened on a blank tab");
+                let stem = path.file_stem().unwrap().to_string_lossy();
+                for token in stem
+                    .split_whitespace()
+                    .filter(|t| t.len() == 2 && t.bytes().all(|c| c.is_ascii_digit()))
+                {
+                    assert_eq!(e.name(), format!("page00{token}"));
+                }
+            }
+        }
+        assert_eq!(std::fs::read(&copy).unwrap(), original);
+    }
 }

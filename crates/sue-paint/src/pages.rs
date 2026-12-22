@@ -4,22 +4,60 @@
 //! webtoon columns, drag to reorder and its right-click menu), the 3D
 //! Preview for Binding, and exporting every page.
 
+pub(crate) mod publishing;
+
 use std::path::Path;
 
 use egui::{Id, Key, Rect, Sense, Ui, pos2, vec2};
 use sue_core::EntityId;
-use sue_platform::write_atomic;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Space, Tip, context_menu, focus_ring, icon_button, tooltip};
 use sue_wm::{AppletContext, FilePick, FileType, ItemState, MenuItem, ShellRequest, Theme};
 
 use crate::commands::WEBTOON_READING;
-use crate::composite::{self, RenderOptions};
+use crate::composite;
 use crate::dialogs::{Outcome, PagesDialog};
 use crate::doc::{self, NewPicture};
 use crate::panels::child;
 use crate::story;
 use crate::studio::{SuePaint, texture_key};
+
+/// Stack a script in reading order. Fit the measured ink to the page
+/// at one size, respecting line breaks, with a little air between blocks.
+pub(crate) fn script_layout(
+    blocks: &[String],
+    [width, height]: [u32; 2],
+    rgb: [u8; 3],
+    right_bound: bool,
+) -> Vec<crate::lettering::Lettering> {
+    let (width, height) = (width as f32, height as f32);
+    let size = (height / 40.0).clamp(12.0, 96.0);
+    let margin = (size * 2.0).min(width.min(height) * 0.1);
+    let mut widest = 0.0_f32;
+    let mut y = 0.0;
+    let mut lines = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let mut line = crate::lettering::Lettering::new([0.0, 0.0], rgb);
+        line.content.clone_from(block);
+        line.size = size;
+        let [left, top, right, bottom] = sue_type::raster::measure_text(&line.spec())
+            .bounds
+            .unwrap_or([0.0, 0.0, 0.0, size * block.lines().count().max(1) as f32]);
+        widest = widest.max(right - left);
+        line.at = [if right_bound { -right } else { -left }, y - top];
+        y += bottom - top + size;
+        lines.push(line);
+    }
+    let scale = 1.0_f32
+        .min((width - margin * 2.0) / widest.max(1.0))
+        .min((height - margin * 2.0) / (y - size).max(1.0));
+    for line in &mut lines {
+        line.size *= scale;
+        line.at[0] = line.at[0] * scale + if right_bound { width - margin } else { margin };
+        line.at[1] = line.at[1] * scale + margin;
+    }
+    lines
+}
 
 impl SuePaint {
     /// The current picture's story, its pages and where the picture is
@@ -112,6 +150,7 @@ impl SuePaint {
         let rgb = self.main;
         let mut edit = doc::Edit::new(tr!("batch-import-text"));
         let (mut placed, mut left_over) = (0, 0);
+        let mut small = false;
         for (offset, page_blocks) in blocks.iter().enumerate() {
             let Some(page) = pages.get(index + offset).copied() else {
                 left_over += page_blocks.len();
@@ -124,20 +163,9 @@ impl SuePaint {
             else {
                 continue;
             };
-            let size = (height as f32 / 40.0).clamp(12.0, 96.0);
             let mut order = arena.relations().next_order(page, sue_core::CHILD);
-            for (row, block) in page_blocks.iter().enumerate() {
-                // Down the page, in from the edge reading starts at.
-                let mut lettering = crate::lettering::Lettering::new([0.0, 0.0], rgb);
-                lettering.content = block.clone();
-                lettering.size = size;
-                let lines = block.lines().count().max(1) as f32;
-                let y = size * 2.0 + row as f32 * (size * 1.4 * lines + size);
-                lettering.at = if right_bound {
-                    [width as f32 * 0.6, y]
-                } else {
-                    [size * 2.0, y]
-                };
+            for lettering in script_layout(page_blocks, [width, height], rgb, right_bound) {
+                small |= lettering.size < 8.0;
                 let Some(layer) = crate::lettering::text_layer(&lettering, width, height) else {
                     continue;
                 };
@@ -149,18 +177,23 @@ impl SuePaint {
                 placed += 1;
             }
         }
-        if placed > 0 {
-            Self::apply(cx, edit);
+        if placed > 0 && !Self::apply(cx, edit) {
+            return;
         }
-        if left_over > 0 {
-            cx.notify(tr!(
+        let mut message = if left_over > 0 {
+            tr!(
                 "lettered-blocks-more-need-more-pages",
                 placed = placed,
                 left_over = left_over
-            ));
+            )
         } else {
-            cx.notify(tr!("lettered-blocks", placed = placed));
+            tr!("lettered-blocks", placed = placed)
+        };
+        if small {
+            message.push_str(". ");
+            message.push_str(&tr!("story-small-import"));
         }
+        cx.notify(message);
     }
 
     /// Asks where to export every page, and as what.
@@ -214,6 +247,8 @@ impl SuePaint {
                 purpose,
                 &if epub {
                     tr!("export-as-epub")
+                } else if self.proof_settings.output().is_some() {
+                    tr!("press-profile-export", name = self.proof_settings.name())
                 } else {
                     tr!("export-as-pdf")
                 },
@@ -221,121 +256,6 @@ impl SuePaint {
             )
             .types(vec![sue_wm::FileType::new(&what, &[extension])])
             .starting_in(self.last_dir.clone()),
-        ));
-    }
-
-    /// Writes every page of the story (or the picture alone) to `path` as a
-    /// PDF or, with `epub`, a fixed-layout EPUB.
-    pub(crate) fn export_book(&mut self, cx: &mut AppletContext<'_>, path: &Path, epub: bool) {
-        let Some(picture) = self.picture() else {
-            return;
-        };
-        if let Some(dir) = path.parent() {
-            self.last_dir = Some(dir.to_path_buf());
-        }
-        let arena = &cx.world.arena;
-        let story = crate::story::story_of(arena, picture);
-        let ids = story.map_or_else(|| vec![picture], |story| crate::story::pages(arena, story));
-        let options = RenderOptions {
-            paper: true,
-            drafts: false,
-        };
-        let pages: Vec<sue_core::RasterTile2D> = ids
-            .iter()
-            .filter_map(|page| {
-                let mut flat = crate::composite::flatten(arena, *page, options)?;
-                crate::story::draw_folio(arena, *page, &mut flat);
-                Some(flat)
-            })
-            .collect();
-        let named = story.unwrap_or(picture);
-        let entity = arena.get_by_id(named).ok();
-        let dpi = arena
-            .get_by_id(picture)
-            .ok()
-            .and_then(|entity| entity.property(sue_model::picture::DPI))
-            .and_then(sue_core::Value::as_f64)
-            .unwrap_or(72.0) as f32;
-        let book = sue_io::publish::PictureBook {
-            title: entity.map_or_else(|| tr!("book"), |entity| entity.name().to_owned()),
-            author: entity
-                .and_then(|entity| entity.property("story.author"))
-                .and_then(sue_core::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            language: "en".to_owned(),
-            identifier: format!("urn:uuid:{}", named),
-            pages,
-            right_to_left: story.is_some_and(|story| crate::story::bound_right(arena, story)),
-            dpi,
-        };
-        let count = book.pages.len();
-        let bytes = if epub {
-            sue_io::publish::picture_epub(&book, 90)
-        } else {
-            sue_io::publish::picture_pdf(&book)
-        };
-        match bytes.and_then(|bytes| {
-            sue_platform::write_atomic(path, &bytes)
-                .map_err(|error| error.to_string())
-                .map(|()| bytes.len())
-        }) {
-            Ok(size) => cx.saved(
-                path,
-                tr!("pages-kib", value = size.div_ceil(1024), count = count),
-            ),
-            Err(error) => cx.fail(tr!("cannot-export", error = crate::why(&error))),
-        }
-    }
-
-    pub(crate) fn export_pages(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
-        let Some((_, pages, _)) = self.story_here(&cx.world.arena) else {
-            return;
-        };
-        let extension = path.extension().map_or_else(
-            || "png".to_owned(),
-            |ext| ext.to_string_lossy().to_ascii_lowercase(),
-        );
-        let stem = path
-            .file_stem()
-            .map_or_else(|| tr!("page-2"), |stem| stem.to_string_lossy().into_owned());
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let quality = cx
-            .rice()
-            .get_i64("io.jpeg_quality")
-            .and_then(|value| u8::try_from(value).ok())
-            .unwrap_or(90);
-        let effort = crate::studio::JXL_EFFORT;
-        let options = RenderOptions {
-            paper: true,
-            drafts: false,
-        };
-        let mut written = 0;
-        for (index, page) in pages.iter().enumerate() {
-            let Some(mut flat) = composite::flatten(&cx.world.arena, *page, options) else {
-                continue;
-            };
-            story::draw_folio(&cx.world.arena, *page, &mut flat);
-            let target = dir.join(format!("{stem}-{:03}.{extension}", index + 1));
-            match sue_io::encode_as(&flat, &extension, quality, effort)
-                .and_then(|bytes| write_atomic(&target, &bytes).map_err(|error| error.to_string()))
-            {
-                Ok(()) => written += 1,
-                Err(error) => {
-                    cx.fail(tr!(
-                        "cannot-export-page",
-                        value = index + 1,
-                        error = crate::why(&error)
-                    ));
-                    return;
-                }
-            }
-        }
-        self.last_dir = Some(dir.clone());
-        cx.notify(tr!(
-            "exported-pages-to",
-            dir = dir.display(),
-            written = written
         ));
     }
 
@@ -636,12 +556,17 @@ impl SuePaint {
             );
             focus_ring(ui, &response, 0.0, theme);
             let name = tr!("page", number = index + 1);
-            let help = tr!("page-manager-cell-help");
+            let help = if view.docked {
+                tr!("page-manager-docked-help")
+            } else {
+                tr!("page-manager-cell-help")
+            };
             let response = tooltip(response, &Tip::new(&name).help(&help), theme);
             if response.clicked() || response.secondary_clicked() || response.drag_started() {
                 view.chosen = index;
             }
-            if response.double_clicked()
+            if (view.docked && response.clicked())
+                || response.double_clicked()
                 || (response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)))
             {
                 act = Some(PageAct::Open(index));
@@ -914,7 +839,7 @@ impl SuePaint {
     /// `page`'s picture as a texture, from the composited page, made again
     /// when the page changes (but not while a stroke is under way, so
     /// drawing beside the Page Manager stays quick).
-    fn page_texture(
+    pub(crate) fn page_texture(
         &mut self,
         page: EntityId,
         cx: &mut AppletContext<'_>,
@@ -1109,7 +1034,10 @@ impl PageLayout {
     /// them be.
     fn column(&self, count: usize) -> Vec<Rect> {
         let width = (self.width - self.pad * 2.0).max(1.0);
-        let page = vec2(width, width / self.aspect);
+        // Keep two pages visible for tall comics. Fit the original
+        // proportions inside the cell and keep its entire width tappable.
+        let room = ((self.height - self.pad * 3.) * 0.5 - self.label).clamp(100., 260.);
+        let page = vec2(width, (width / self.aspect).min(room));
         (0..count)
             .map(|index| {
                 Rect::from_min_size(

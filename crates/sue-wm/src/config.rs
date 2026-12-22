@@ -34,7 +34,7 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         declare(
             "launchpad.open_at_launch",
             choice("start", &["start", "workspace"]),
-            "Where Sue opens: Sue START (or the workspace when Sue START has nothing to show), or always the workspace",
+            "Open on Sue START or go straight to the workspace",
         )
         .labeled("Open At Launch"),
         declare(

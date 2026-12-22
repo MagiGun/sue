@@ -30,6 +30,7 @@ mod sub_view;
 pub(crate) mod timeline;
 pub(crate) mod tool;
 mod tool_property;
+mod touch_tool;
 
 use egui::{Color32, Id, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
 use sue_wm::{AppletContext, Theme};
@@ -37,6 +38,17 @@ use sue_wm::{AppletContext, Theme};
 use crate::dock::Palette;
 use crate::studio::SuePaint;
 use sue_wm::icons::{self, Icon};
+
+/// A dock and a sheet may show the same palette at once. Preserve
+/// desktop IDs used by keyboard navigation and recordings, while giving
+/// the overlay its own focus, drag and text edit state.
+fn panel_id(ui: &Ui, id: egui::Id) -> egui::Id {
+    if ui.layer_id().order == egui::Order::Foreground {
+        id.with(ui.layer_id())
+    } else {
+        id
+    }
+}
 
 /// A header tab for a palette that also lives on its own, so it can be
 /// torn off: named and drawn as that palette, and always offered.
@@ -51,6 +63,7 @@ pub(crate) fn tearable_with<I>(palette: Palette, icon: I) -> (String, I, bool, O
 
 pub(crate) use auto_action::MENU_COMMANDS as AUTO_ACTION_COMMANDS;
 pub(crate) use command_bar::icon_picker;
+pub(crate) use history::Tips as HistoryTips;
 pub(crate) use info::{InfoOptions, MENU_COMMANDS as INFO_COMMANDS, Unit};
 pub(crate) use item_bank::{MENU_COMMANDS as ITEM_BANK_COMMANDS, bank_pictures};
 pub(crate) use layer::LayerPalette;
@@ -59,6 +72,7 @@ pub(crate) use material::{MENU_COMMANDS as MATERIAL_COMMANDS, MaterialView, Thum
 pub(crate) use navigator::MENU_COMMANDS as NAVIGATOR_COMMANDS;
 pub(crate) use navigator::ZOOM_STOPS;
 pub(crate) use quick_access::MENU_COMMANDS as QUICK_ACCESS_COMMANDS;
+pub(crate) use sub_tool::StrokeSamples;
 pub(crate) use sub_tool_detail::ToolPalettes;
 pub(crate) use sub_view::MENU_COMMANDS as SUB_VIEW_COMMANDS;
 pub(crate) use tool::{PROPERTY_MENU, SUB_TOOL_MENU, TOOL_MENU, slot_is_liquify};
@@ -386,7 +400,8 @@ impl SuePaint {
         // Every palette is one of its own in the dock, so a palette there
         // shows only its own tab; a phone's sheet, which shows one palette
         // at a time, keeps the others as its tabs.
-        let in_sheet = self.sheet.is_some();
+        let in_sheet =
+            self.on_touch_sheet(ui) && !matches!(self.sheet, Some(crate::phone::Sheet::Desktop(_)));
         let shown: Vec<usize> = (0..tabs.len())
             .filter(|at| in_sheet || tabs[*at].3.is_none())
             .collect();
@@ -398,7 +413,10 @@ impl SuePaint {
             .iter()
             .map(|at| (tabs[*at].0.clone(), tabs[*at].1.into(), tabs[*at].2))
             .collect();
-        let tearing: Vec<bool> = shown.iter().map(|at| tabs[*at].3.is_some()).collect();
+        let tearing: Vec<bool> = shown
+            .iter()
+            .map(|at| !in_sheet && tabs[*at].3.is_some())
+            .collect();
         let place = shown.iter().position(|at| *at == chosen).unwrap_or(0);
         let (body, clicked, dragged) =
             header_tearing(ui, rect, &visible, &tearing, place as u8, theme);

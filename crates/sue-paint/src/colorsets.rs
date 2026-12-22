@@ -803,6 +803,8 @@ impl SliderMode {
 /// What the color palettes keep between frames.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ColorUi {
+    /// Exact wheel positions for the main and sub colors, even at black.
+    pub wheels: [Option<sue_wm::WheelColor>; 2],
     /// The Color Slider palette's numbers.
     pub slider_mode: SliderMode,
     /// The Color Set palette's settings menu.

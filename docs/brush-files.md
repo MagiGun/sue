@@ -94,6 +94,28 @@ saved as its default, named `<tool id>/<sub tool name>`) and a set
 `Brush shapes` (the shapes a person registered). It is an ordinary brush
 file: it can be shared, and installed in any library.
 
+## Colored tips and recorded strokes
+
+A picture with a color tip can use its original RGB values or paint in
+the drawing color. On a transparent image the coverage follows alpha.
+On a fully opaque image the mask follows darkness. When Keep tip colors
+is on, a chromatic opaque image uses the source alpha instead, preserving
+white paper and leaving padding outside a rectangular image empty.
+Grayscale tips, paper, masks and erasers use coverage alone.
+
+A recorded vector stroke stores its resources alongside the geometry.
+For a mask, the content identifier covers width, height and coverage.
+For a color tip it additionally covers the straight RGB8 bytes. The
+renderer filters color weighted by alpha and uses the same coordinates
+and mip levels for both. Resources which have only a mask replay in
+the drawing color. The app cannot infer colors from a mask.
+
+Thickness by adds a linear binding on `aspect` for tilt, pressure or
+speed. A simple binding is editable by its two endpoint values. A
+nonlinear curve, multiple bindings or an unknown input is kept as a
+custom binding. Saving a brush and recording a line use the same
+preset representation.
+
 ## Clip Studio Paint sub tools (`.sut`)
 
 A `.sut` is an SQLite database (`crates/sue-io/src/brushes/sut.rs`). What

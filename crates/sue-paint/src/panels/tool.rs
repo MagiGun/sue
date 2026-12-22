@@ -40,6 +40,7 @@ pub(crate) const TOOL_MENU: &[&str] = &[
 
 /// The Sub Tool palette's own menu.
 pub(crate) const SUB_TOOL_MENU: &[&str] = &[
+    "sub_tool.find",
     "sub_tool.duplicate",
     "sub_tool.rename",
     "sub_tool.delete",
@@ -52,6 +53,7 @@ pub(crate) const SUB_TOOL_MENU: &[&str] = &[
 
 /// Tool Property's and Sub Tool Detail's own menu.
 pub(crate) const PROPERTY_MENU: &[&str] = &[
+    "sub_tool.find",
     "sub_tool.detail",
     "sub_tool.lock",
     "sub_tool.reset",

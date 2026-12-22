@@ -63,6 +63,42 @@ fn on_file_object(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState
     )
 }
 
+fn artwork(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    match call.name {
+        "layer.link.copy" => paint.copy_layer_link(cx),
+        "layer.link.paste" => paint.paste_layer_link(cx),
+        "layer.link.source" => paint.show_link_source(cx),
+        "layer.link.relink" => paint.change_layer_link(cx, false),
+        "layer.link.detach" => paint.change_layer_link(cx, true),
+        _ => {}
+    }
+}
+
+fn artwork_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    use crate::doc::linked;
+
+    let arena = facts.arena;
+    let layer = paint.layer();
+    let source = layer.and_then(|id| linked::source(arena, id));
+    let editable = || {
+        layer
+            .and_then(|id| arena.get_by_id(id).ok())
+            .is_some_and(|entity| {
+                entity.class() == crate::doc::MATERIAL_LAYER
+                    && !crate::doc::pattern::is_pattern(entity)
+                    && !sue_model::picture::is_locked(entity)
+            })
+    };
+    when(match call.name {
+        "layer.link.copy" => layer.is_some_and(|id| linked::artwork(arena, id).is_some()),
+        "layer.link.paste" => paint.picture().is_some() && paint.copied_source(arena).is_some(),
+        "layer.link.source" => source.is_some_and(|id| linked::artwork(arena, id).is_some()),
+        "layer.link.relink" => editable() && paint.copied_source(arena).is_some(),
+        "layer.link.detach" => editable() && source.is_some(),
+        _ => false,
+    })
+}
+
 /// The two palette color switches of Layer Settings: each a setting,
 /// undone like any setting.
 fn palette_switch(_: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
@@ -129,6 +165,17 @@ fn move_by(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
 }
 
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
+    Command::new("layer.link.copy", "linked-copy", "layer", artwork)
+        .icon("link")
+        .state(artwork_state),
+    Command::new("layer.link.paste", "linked-paste", "layer", artwork)
+        .icon("link")
+        .state(artwork_state),
+    Command::new("layer.link.source", "linked-go", "layer", artwork).state(artwork_state),
+    Command::new("layer.link.relink", "linked-relink", "layer", artwork)
+        .icon("reload")
+        .state(artwork_state),
+    Command::new("layer.link.detach", "linked-detach", "layer", artwork).state(artwork_state),
     Command::new(
         "edit.material.template",
         "template-ellipsis",

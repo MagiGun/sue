@@ -488,6 +488,29 @@ impl SueFile {
     /// If the chunk is malformed or written by a newer Sue, or a raster's
     /// pixels are missing or damaged (the error names its entity).
     pub fn arena(&self, registry: &ComponentRegistry) -> Result<Arena, CodecError> {
+        self.read_arena(registry, None)
+    }
+
+    /// Like [`Self::arena`], limiting the total decoded bytes of rasters
+    /// held in the tile store. A tiny store can describe large blank pages
+    /// or the same tile repeated throughout a book. This is an opt-in
+    /// bound for preview readers, independent of the input chunk lengths.
+    ///
+    /// # Errors
+    /// As [`Self::arena`], or when a tiled raster would exceed the budget.
+    pub fn arena_with_pixel_limit(
+        &self,
+        registry: &ComponentRegistry,
+        max_bytes: usize,
+    ) -> Result<Arena, CodecError> {
+        self.read_arena(registry, Some(max_bytes))
+    }
+
+    fn read_arena(
+        &self,
+        registry: &ComponentRegistry,
+        max_bytes: Option<usize>,
+    ) -> Result<Arena, CodecError> {
         let Some(chunk) = self.chunk(ARENA) else {
             return Ok(Arena::new());
         };
@@ -501,7 +524,11 @@ impl SueFile {
             if store.version > PIXELS_VERSION {
                 return Err(newer("pixel store", store.version));
             }
-            Some(PixelReader::parse(&store.payload)?)
+            let reader = PixelReader::parse(&store.payload)?;
+            if let Some(max_bytes) = max_bytes {
+                reader.limit_bytes(max_bytes);
+            }
+            Some(reader)
         } else {
             None
         };
@@ -739,6 +766,26 @@ impl SueFile {
 mod tests {
     use super::*;
     use crate::{CHILD, Entity, Preset, Relation, StringBuffer};
+
+    #[test]
+    fn pixel_limit_is_cumulative_and_local_to_the_preview_read() {
+        use crate::{PixelFormat, RasterTile2D};
+        let mut arena = Arena::new();
+        for format in [PixelFormat::Rgba8, PixelFormat::Gray8] {
+            arena.spawn("Blank", RasterTile2D::blank(64, 64, format).unwrap());
+        }
+        let mut file = SueFile::new();
+        file.set_arena(&arena);
+        let registry = ComponentRegistry::new();
+        let need = 64 * 64 * 5;
+        assert!(file.to_bytes().len() < need);
+        assert!(file.arena_with_pixel_limit(&registry, need - 1).is_err());
+        assert_eq!(
+            file.arena_with_pixel_limit(&registry, need).unwrap().len(),
+            2
+        );
+        assert_eq!(file.arena(&registry).unwrap().len(), 2);
+    }
 
     #[test]
     fn documents_round_trip_and_keep_unknown_chunks() {

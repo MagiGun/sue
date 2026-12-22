@@ -8,7 +8,7 @@
 //! and a material dragged onto the canvas lands where it is let go (a
 //! picture there, a tone or pattern over the whole canvas). The picked
 //! material's tags are typed under the list. Favorites, tags and use are
-//! the material library's own (the Hub's Materials place shows the same).
+//! the material library's own. The finder opens the exact library entry.
 
 use std::hash::{Hash, Hasher};
 
@@ -71,6 +71,8 @@ pub(crate) struct MaterialView {
     pub tags: Option<(String, String)>,
     /// The tree's All folder is folded.
     pub tree_closed: bool,
+    /// The library result to scroll to once when the palette appears.
+    pub reveal: Option<sue_core::EntityId>,
 }
 
 /// The icon of the kind of material `kind`.
@@ -90,8 +92,7 @@ pub(crate) fn kind_icon(kind: &str) -> Icon {
     }
 }
 
-/// Whether `entry` is in `folder` and matches `search` (its name or one
-/// of its tags holds it, whatever the case).
+/// Words can span the material's name, its translation and several tags.
 pub(crate) fn matches(entry: &Entry, folder: &Node, search: &str) -> bool {
     let in_folder = match folder {
         Node::All => true,
@@ -99,16 +100,17 @@ pub(crate) fn matches(entry: &Entry, folder: &Node, search: &str) -> bool {
         Node::Favorite => entry.favorite,
         Node::Recent => entry.used > 0,
     };
-    let needle = search.trim().to_lowercase();
-    in_folder
-        && (needle.is_empty()
-            || crate::localize(&entry.material.name)
-                .to_lowercase()
-                .contains(&needle)
-            || entry
-                .tags
-                .iter()
-                .any(|tag| tag.to_lowercase().contains(&needle)))
+    if !in_folder || search.trim().is_empty() {
+        return in_folder;
+    }
+    let text = search_words(entry, &crate::localize(&entry.material.name));
+    search
+        .split_whitespace()
+        .all(|term| text.contains(&term.to_lowercase()))
+}
+
+pub(super) fn search_words(entry: &Entry, title: &str) -> String {
+    format!("{title} {} {}", entry.material.name, entry.tags.join(" ")).to_lowercase()
 }
 
 /// A material's thumbnail, `side` square, over white.
@@ -143,8 +145,7 @@ fn thumb_key(material: &Material) -> u64 {
 }
 
 impl SuePaint {
-    /// Every material of the library, as the Hub's Materials place finds
-    /// them.
+    /// Every material of the library, without reading its pixels.
     pub(crate) fn material_entries(&mut self, cx: &AppletContext<'_>) -> Vec<Entry> {
         let folder = crate::materials::location(cx);
         self.hub.library(&self.material_kinds, folder).entries()
@@ -430,7 +431,7 @@ impl SuePaint {
             ),
             middle.max,
         );
-        let shown: Vec<Entry> = all
+        let mut shown: Vec<&Entry> = all
             .iter()
             .filter(|entry| {
                 matches(
@@ -439,8 +440,10 @@ impl SuePaint {
                     &self.extras.material.search,
                 )
             })
-            .cloned()
             .collect();
+        if self.extras.material.folder == Node::Recent {
+            shown.sort_by_key(|entry| std::cmp::Reverse(entry.used));
+        }
         let mut paste = None;
         let mut clicked: Option<(String, Modifiers)> = None;
         {
@@ -457,134 +460,177 @@ impl SuePaint {
             };
             let picked = self.extras.material.picked.clone();
             let thumbs = &mut self.material_thumbs;
+            let columns = if size == ThumbSize::List {
+                1
+            } else {
+                ((inner.available_width() + gap) / (side + gap))
+                    .floor()
+                    .max(1.0) as usize
+            };
+            let height = if size == ThumbSize::List {
+                ListRow::height(theme, density, false)
+            } else {
+                side
+            };
+            let reveal = self.extras.material.reveal.take().and_then(|id| {
+                shown
+                    .iter()
+                    .position(|entry| entry.id == id)
+                    .map(|n| n / columns)
+            });
             sue_wm::ui::ScrollView::vertical("sue-paint-materials")
                 .on(theme.panel)
-                .show(&mut inner, theme, |ui| {
-                    let columns = if size == ThumbSize::List {
-                        1
-                    } else {
-                        ((ui.available_width() + gap) / (side + gap))
-                            .floor()
-                            .max(1.0) as usize
-                    };
-                    for row in shown.chunks(columns) {
-                        ui.horizontal(|ui| {
-                            for entry in row {
-                                let material = &entry.material;
-                                let key = material.key();
-                                let name = crate::localize(&material.name);
-                                let thumb = thumbs
-                                    .entry(thumb_key(material) ^ side as u64)
-                                    .or_insert_with(|| material_thumb(material, side as u32));
-                                let texture = cx.textures.texture(
-                                    thumb_key(material) ^ 0x4d41_5445 ^ side as u64,
-                                    1,
-                                    [side as u32; 2],
-                                    4,
-                                    thumb,
-                                    false,
-                                );
-                                let is_picked = picked.contains(&key);
-                                let id = Id::unique(("sue-paint-material", &key));
-                                let response = ui
-                                    .dnd_drag_source(id, CanvasDrop::Material(key.clone()), |ui| {
-                                        if size == ThumbSize::List {
-                                            let leading = texture.map_or(
-                                                sue_wm::ui::Leading::Icon(kind_icon(
-                                                    &material.kind,
-                                                )),
-                                                sue_wm::ui::Leading::Picture,
-                                            );
-                                            let favorite = tr!("material-favorite");
-                                            let note =
-                                                if entry.favorite { Some(favorite) } else { None };
-                                            let mut row =
-                                                ListRow::new(("material-row", &key), &name)
-                                                    .leading(leading)
-                                                    .selected(is_picked);
-                                            if let Some(note) = note.as_deref() {
-                                                row = row.note(note);
-                                            }
-                                            row.show(ui, theme).response.rect
-                                        } else {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                vec2(side, side),
-                                                Sense::hover(),
-                                            );
-                                            if let Some(texture) = texture {
-                                                ui.painter().image(
-                                                    texture,
-                                                    rect,
-                                                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
-                                                    crate::panels::run_button::UNTINTED,
-                                                );
-                                            }
-                                            let corner = theme.corner(sue_wm::ui::Radius::Sm);
-                                            let stroke = if is_picked {
-                                                theme.selected_stroke()
-                                            } else {
-                                                theme.hairline()
-                                            };
-                                            ui.painter().rect_stroke(
-                                                rect,
-                                                corner,
-                                                stroke,
-                                                StrokeKind::Outside,
-                                            );
-                                            if entry.favorite {
-                                                let mark = Rect::from_min_size(
-                                                    rect.min + vec2(gap, gap),
-                                                    vec2(density.icon(), density.icon()) * 0.6,
-                                                );
-                                                sue_wm::icons::paint_styled(
-                                                    ui.painter(),
-                                                    mark,
-                                                    Icon::Star,
-                                                    IconStyle::Solid,
-                                                    theme.text,
-                                                );
-                                            }
-                                            rect
-                                        }
-                                    })
-                                    .response;
-                                let response = response.interact(Sense::click());
-                                let selected = is_picked;
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::Role::Button,
-                                        true,
-                                        selected,
-                                        &name,
-                                    )
-                                });
-                                sue_wm::ui::focus_ring(
-                                    ui,
-                                    &response,
-                                    theme.radius(sue_wm::ui::Radius::Sm),
-                                    theme,
-                                );
-                                let help = if entry.tags.is_empty() {
-                                    tr!("material-help")
-                                } else {
-                                    tr!("material-tagged", tags = entry.tags.join(", "))
-                                };
-                                let response = sue_wm::ui::tooltip(
-                                    response,
-                                    &Tip::new(&name).help(&help),
-                                    theme,
-                                );
-                                if response.clicked() {
-                                    clicked =
-                                        Some((key.clone(), ui.input(|input| input.modifiers)));
+                .show_rows(
+                    &mut inner,
+                    theme,
+                    height,
+                    shown.len().div_ceil(columns),
+                    |ui, rows| {
+                        if let Some(index) = reveal {
+                            let step = height + ui.spacing().item_spacing.y;
+                            let y = ui.cursor().top() + (index as f32 - rows.start as f32) * step;
+                            let rect = Rect::from_min_size(
+                                pos2(ui.cursor().left(), y),
+                                vec2(ui.available_width(), height),
+                            );
+                            ui.scroll_to_rect_animation(
+                                rect,
+                                Some(egui::Align::Center),
+                                egui::style::ScrollAnimation::none(),
+                            );
+                        }
+                        for row in shown.chunks(columns).skip(rows.start).take(rows.len()) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for &entry in row {
+                                    let material = &entry.material;
+                                    let key = material.key();
+                                    let name = crate::localize(&material.name);
+                                    let thumb = thumbs
+                                        .entry(thumb_key(material) ^ side as u64)
+                                        .or_insert_with(|| material_thumb(material, side as u32));
+                                    let texture = cx.textures.texture(
+                                        thumb_key(material) ^ 0x4d41_5445 ^ side as u64,
+                                        1,
+                                        [side as u32; 2],
+                                        4,
+                                        thumb,
+                                        false,
+                                    );
+                                    let is_picked = picked.contains(&key);
+                                    let id = Id::unique(("sue-paint-material", &key));
+                                    let response = ui
+                                        .dnd_drag_source(
+                                            id,
+                                            CanvasDrop::Material(key.clone()),
+                                            |ui| {
+                                                if size == ThumbSize::List {
+                                                    let leading = texture.map_or(
+                                                        sue_wm::ui::Leading::Icon(kind_icon(
+                                                            &material.kind,
+                                                        )),
+                                                        sue_wm::ui::Leading::Picture,
+                                                    );
+                                                    let favorite = tr!("material-favorite");
+                                                    let note = if entry.favorite {
+                                                        Some(favorite)
+                                                    } else {
+                                                        None
+                                                    };
+                                                    let mut row =
+                                                        ListRow::new(("material-row", &key), &name)
+                                                            .leading(leading)
+                                                            .selected(is_picked);
+                                                    if let Some(note) = note.as_deref() {
+                                                        row = row.note(note);
+                                                    }
+                                                    row.show(ui, theme).response.rect
+                                                } else {
+                                                    let (rect, _) = ui.allocate_exact_size(
+                                                        vec2(side, side),
+                                                        Sense::hover(),
+                                                    );
+                                                    if let Some(texture) = texture {
+                                                        ui.painter().image(
+                                                            texture,
+                                                            rect,
+                                                            Rect::from_min_max(
+                                                                Pos2::ZERO,
+                                                                pos2(1.0, 1.0),
+                                                            ),
+                                                            crate::panels::run_button::UNTINTED,
+                                                        );
+                                                    }
+                                                    let corner =
+                                                        theme.corner(sue_wm::ui::Radius::Sm);
+                                                    let stroke = if is_picked {
+                                                        theme.selected_stroke()
+                                                    } else {
+                                                        theme.hairline()
+                                                    };
+                                                    ui.painter().rect_stroke(
+                                                        rect,
+                                                        corner,
+                                                        stroke,
+                                                        StrokeKind::Outside,
+                                                    );
+                                                    if entry.favorite {
+                                                        let mark = Rect::from_min_size(
+                                                            rect.min + vec2(gap, gap),
+                                                            vec2(density.icon(), density.icon())
+                                                                * 0.6,
+                                                        );
+                                                        sue_wm::icons::paint_styled(
+                                                            ui.painter(),
+                                                            mark,
+                                                            Icon::Star,
+                                                            IconStyle::Solid,
+                                                            theme.text,
+                                                        );
+                                                    }
+                                                    rect
+                                                }
+                                            },
+                                        )
+                                        .response;
+                                    let response = response.interact(Sense::click());
+                                    let selected = is_picked;
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::selected(
+                                            egui::Role::Button,
+                                            true,
+                                            selected,
+                                            &name,
+                                        )
+                                    });
+                                    sue_wm::ui::focus_ring(
+                                        ui,
+                                        &response,
+                                        theme.radius(sue_wm::ui::Radius::Sm),
+                                        theme,
+                                    );
+                                    let help = if entry.tags.is_empty() {
+                                        tr!("material-help")
+                                    } else {
+                                        tr!("material-tagged", tags = entry.tags.join(", "))
+                                    };
+                                    let response = sue_wm::ui::tooltip(
+                                        response,
+                                        &Tip::new(&name).help(&help),
+                                        theme,
+                                    );
+                                    if response.clicked() {
+                                        clicked =
+                                            Some((key.clone(), ui.input(|input| input.modifiers)));
+                                    }
+                                    if response.double_clicked() {
+                                        paste = Some(entry.clone());
+                                    }
                                 }
-                                if response.double_clicked() {
-                                    paste = Some(entry.clone());
-                                }
-                            }
-                        });
-                    }
-                });
+                            });
+                        }
+                    },
+                );
         }
         if let Some((key, modifiers)) = clicked {
             let picked = &mut self.extras.material.picked;
@@ -771,6 +817,12 @@ mod tests {
         tagged.tags = vec!["Sky".to_owned(), "clouds".to_owned()];
         assert!(matches(&tagged, &Node::All, "sky"));
         assert!(matches(&tagged, &Node::All, "CLOUD"));
+        assert!(matches(
+            &tagged,
+            &Node::All,
+            &format!("{} sky CLOUD", tagged.material.name)
+        ));
+        assert!(!matches(&tagged, &Node::All, "sky rain"));
         assert!(!matches(&tone, &Node::All, "sky"));
         assert!(matches(
             &tone,

@@ -246,6 +246,14 @@ pub fn create_timeline(
         edit = edit
             .then(aside)
             .then(SetProperty::new(picture, ORDER, count));
+        // The storyboard tag belongs to the previous timeline, now
+        // kept aside. A fresh timeline gets its own tag when referenced.
+        if arena
+            .get_by_id(picture)
+            .is_ok_and(|page| page.property(super::storyboard::SOURCE_ID).is_some())
+        {
+            edit = edit.then(SetProperty::remove(picture, super::storyboard::SOURCE_ID));
+        }
     }
     edit.then(SetExtension::set(picture, sequence))
         .then(SetProperty::new(picture, LENGTH, i64::from(length)))
@@ -253,8 +261,16 @@ pub fn create_timeline(
 }
 
 /// Every key that travels with a timeline when it is kept aside.
-const TIMELINE_KEYS: [&str; 8] = [
-    LENGTH, NAME, SCENE, SHOT, DIVISION, PLAY_START, PLAY_END, LABELS,
+const TIMELINE_KEYS: [&str; 9] = [
+    LENGTH,
+    NAME,
+    SCENE,
+    SHOT,
+    DIVISION,
+    PLAY_START,
+    PLAY_END,
+    LABELS,
+    super::storyboard::SOURCE_ID,
 ];
 
 /// The spawn of an entity holding `picture`'s timeline as it is now (its
@@ -684,6 +700,19 @@ pub fn frame_view(
     cameras: Option<bool>,
 ) -> Option<FrameView> {
     let sequence = timeline(arena, picture)?;
+    Some(frame_on(arena, picture, sequence, frame, onion, cameras))
+}
+
+/// A storyboard can show a timeline kept aside without swapping it
+/// onto the picture or changing the artist's current frame.
+pub(super) fn frame_on(
+    arena: &Arena,
+    picture: EntityId,
+    sequence: &Sequence,
+    frame: u32,
+    onion: Option<&super::Onion>,
+    cameras: Option<bool>,
+) -> FrameView {
     let size = arena
         .get_by_id(picture)
         .ok()
@@ -697,10 +726,11 @@ pub fn frame_view(
         view.opacities
             .extend(crate::camera::opacities(arena, picture, time));
     }
-    let (moves, opacities) = super::motion::poses(arena, picture, time, size);
+    let (moves, opacities) =
+        super::motion::collect_poses(arena, picture, time, size, Some(&mut view.pins));
     view.moves = moves;
     view.opacities.extend(opacities);
-    Some(super::cels::whole_folders(arena, picture, view))
+    super::cels::whole_folders(arena, picture, view)
 }
 
 /// The edit that names `picture`'s timeline `name` (Change settings, the

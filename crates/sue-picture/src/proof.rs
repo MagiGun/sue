@@ -83,22 +83,38 @@ pub fn proof_color(rgb: [f32; 3], profile: usize) -> [f32; 3] {
     out.map(|channel| channel.clamp(0.0, 1.0))
 }
 
-/// Straight RGBA8 `pixels` as printed with `profile`, alpha kept. Each
-/// color is worked out once.
+/// Straight RGBA8 `pixels` as printed with `profile`, alpha kept.
 #[must_use]
 pub fn proof(pixels: &[u8], profile: usize) -> Vec<u8> {
-    let mut known: std::collections::HashMap<[u8; 3], [u8; 3]> = std::collections::HashMap::new();
-    let mut out = Vec::with_capacity(pixels.len());
-    for pixel in pixels.chunks(4) {
-        let key = [pixel[0], pixel[1], pixel[2]];
-        let printed = *known.entry(key).or_insert_with(|| {
-            proof_color(key.map(|channel| f32::from(channel) / 255.0), profile)
-                .map(|channel| (channel * 255.0).round() as u8)
-        });
-        out.extend_from_slice(&printed);
-        out.push(pixel.get(3).copied().unwrap_or(255));
-    }
+    let mut out = vec![0; pixels.len()];
+    proof_into(pixels, &mut out, profile);
     out
+}
+
+/// Preview into a reusable display buffer. Cache only a small number
+/// of colors even for a photo with millions of different colors.
+pub fn proof_into(pixels: &[u8], display: &mut [u8], profile: usize) {
+    let mut known = [None; 256];
+    for (pixel, out) in pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(display.as_chunks_mut::<4>().0)
+    {
+        let key = [pixel[0], pixel[1], pixel[2]];
+        let slot = &mut known[usize::from(key[0] ^ key[1].rotate_left(3) ^ key[2].rotate_left(6))];
+        let printed = match *slot {
+            Some((color, printed)) if color == key => printed,
+            _ => {
+                let printed = proof_color(key.map(|channel| f32::from(channel) / 255.0), profile)
+                    .map(|channel| (channel * 255.0).round() as u8);
+                *slot = Some((key, printed));
+                printed
+            }
+        };
+        out[..3].copy_from_slice(&printed);
+        out[3] = pixel[3];
+    }
 }
 
 #[cfg(test)]

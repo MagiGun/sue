@@ -2,6 +2,8 @@
 //! beside a live preview of what the layer becomes. The conversion is
 //! `doc::lines_and_tones`; OK runs it as one undo step.
 
+use std::sync::Arc;
+
 use egui::{Sense, TextureOptions, Ui};
 use sue_core::EntityId;
 use sue_model::picture;
@@ -14,6 +16,7 @@ use crate::doc::{self, LinesAndTones};
 use crate::effects::{Effects, TONE_SHAPES};
 use crate::filters::Filter;
 use crate::studio::SuePaint;
+use crate::three::{Buffers, Ink3D, View3D};
 
 /// The longest side of the preview, in pixels of the layer's copy.
 const PREVIEW_SIDE: u32 = 256;
@@ -24,12 +27,20 @@ const MIN_PREVIEW_CELL: f32 = 2.5;
 
 /// The preview's picture, uploaded once per change of the settings.
 #[derive(Clone, Default)]
-pub(crate) struct Shown(Option<(LinesAndTones, egui::TextureHandle)>);
+pub(crate) struct Shown(Option<(LinesAndTones, Option<Ink3D>, egui::TextureHandle)>);
 
 impl std::fmt::Debug for Shown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Shown({})", self.0.is_some())
     }
+}
+
+/// Render a 3D scene once when opening the dialog. Changing the paper,
+/// ink or outline controls only reuses this small set of channels.
+#[derive(Clone, Debug)]
+struct Scene {
+    buffers: Arc<Buffers>,
+    ink: Ink3D,
 }
 
 /// The dialog: the layer, the settings, and a small copy of the layer
@@ -40,6 +51,7 @@ pub(crate) struct LinesTonesDialog {
     pub settings: LinesAndTones,
     /// The layer's pixels made small, straight RGBA.
     small: Vec<u8>,
+    scene: Option<Scene>,
     small_size: [u32; 2],
     /// The small copy's pixels per pixel of the layer.
     scale: f32,
@@ -62,11 +74,37 @@ impl LinesTonesDialog {
             layer,
             settings: LinesAndTones::default(),
             small: doc::resize_rgba(bytes, size, small_size),
+            scene: None,
             small_size,
             scale: small_size[0] as f32 / size[0].max(1) as f32,
             dpi,
             shown: Shown::default(),
         }
+    }
+
+    fn from_model(arena: &sue_core::Arena, layer: EntityId, dpi: f64) -> Option<Self> {
+        let raster = doc::raster(arena, layer)?;
+        let size = [raster.width(), raster.height()];
+        let mut view = View3D::of(arena.get_by_id(layer).ok()?);
+        view.shrink = size[0].max(size[1]).div_ceil(PREVIEW_SIDE).max(1);
+        let buffers = crate::three::buffers_of(arena, layer, &view, size)?;
+        Some(Self {
+            layer,
+            settings: LinesAndTones::default(),
+            small: Vec::new(),
+            small_size: buffers.size,
+            scene: Some(Scene {
+                buffers: Arc::new(buffers),
+                ink: Ink3D::of(&view),
+            }),
+            scale: 1.0 / view.shrink as f32,
+            dpi,
+            shown: Shown::default(),
+        })
+    }
+
+    pub(super) fn is_3d(&self) -> bool {
+        self.scene.is_some()
     }
 
     /// What the layer becomes, made small: the tones under the lines on
@@ -75,6 +113,11 @@ impl LinesTonesDialog {
         let settings = &self.settings;
         let [width, _] = self.small_size;
         let lines = settings.lines.then(|| {
+            if let Some(scene) = &self.scene {
+                let mut ink = scene.ink;
+                ink.width *= self.scale;
+                return ink.line_pixels(&scene.buffers, false);
+            }
             let mut lines = self.small.clone();
             Filter::LineExtraction {
                 sensitivity: settings.sensitivity.clamp(0.0, 1.0),
@@ -90,22 +133,29 @@ impl LinesTonesDialog {
         let cell = (self.dpi as f32 / settings.frequency.max(1.0)).max(3.0) * self.scale;
         let tone = Effects {
             tone: Some((cell.max(MIN_PREVIEW_CELL), settings.angle.to_radians())),
+            tone_source: u8::from(self.scene.is_some()),
             tone_levels: settings.levels,
             tone_shape: settings.shape.min(TONE_SHAPES.len() as u8 - 1),
             ..Effects::default()
         };
-        let mut out = Vec::with_capacity(self.small.len());
-        for (at, pixel) in self.small.as_chunks::<4>().0.iter().enumerate() {
+        let count = (width * self.small_size[1]) as usize;
+        let mut out = Vec::with_capacity(count * 4);
+        for at in 0..count {
             let (x, y) = (at as u32 % width, at as u32 / width);
             let mut ground = [1.0_f32; 3];
             if settings.tones {
-                // As the conversion makes it: gray, as opaque as it is dark.
-                let alpha = f32::from(pixel[3]) / 255.0;
-                let luma = (0.299 * f32::from(pixel[0])
-                    + 0.587 * f32::from(pixel[1])
-                    + 0.114 * f32::from(pixel[2]))
-                    / 255.0;
-                let [r, g, b, a] = tone.apply([luma, luma, luma, (1.0 - luma) * alpha], x, y);
+                let pixel = if let Some(scene) = &self.scene {
+                    [0.0, 0.0, 0.0, scene.ink.tone_at(&scene.buffers, at)]
+                } else {
+                    let pixel = &self.small[at * 4..][..4];
+                    let alpha = f32::from(pixel[3]) / 255.0;
+                    let luma = (0.299 * f32::from(pixel[0])
+                        + 0.587 * f32::from(pixel[1])
+                        + 0.114 * f32::from(pixel[2]))
+                        / 255.0;
+                    [luma, luma, luma, (1.0 - luma) * alpha]
+                };
+                let [r, g, b, a] = tone.apply(pixel, x, y);
                 for (channel, value) in ground.iter_mut().zip([r, g, b]) {
                     *channel = *channel * (1.0 - a) + value * a;
                 }
@@ -159,6 +209,34 @@ fn slide_percent(ui: &mut Ui, value: &mut f32, reads: &Reads<'_>, theme: &Theme)
 
 /// The dialog's body: Extract line and Tone work, then the preview.
 pub(super) fn lines_tones_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: &Theme) -> Outcome {
+    let unit = theme.space(Space::P8);
+    if dialog.is_3d() && ui.available_width() >= unit * 78.0 {
+        let left = ui.available_width() - unit * 33.0;
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(left);
+                settings_ui(ui, dialog, theme);
+            });
+            ui.vertical(|ui| {
+                ui.set_width(unit * 30.0);
+                preview_ui(ui, dialog, theme);
+                note(ui, &tr!("lt-3d-hint"), theme);
+            });
+        });
+    } else {
+        settings_ui(ui, dialog, theme);
+        preview_ui(ui, dialog, theme);
+        let hint = if dialog.is_3d() {
+            tr!("lt-3d-hint")
+        } else {
+            tr!("lt-hint")
+        };
+        note(ui, &hint, theme);
+    }
+    Outcome::Open
+}
+
+fn settings_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: &Theme) {
     let settings = &mut dialog.settings;
     let (percent, px, lpi, degrees) = (tr!("lt-percent"), tr!("px"), tr!("lpi"), tr!("deg"));
     form_grid(ui, "sue-paint-lines-tones", theme, |form| {
@@ -174,7 +252,70 @@ pub(super) fn lines_tones_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: 
                 theme,
             );
         });
-        if settings.lines {
+        if settings.lines
+            && let Some(scene) = &mut dialog.scene
+        {
+            let ink = &mut scene.ink;
+            form.wide(|ui| {
+                check(
+                    ui,
+                    "sue-paint-lt-vector",
+                    &mut ink.vector,
+                    &tr!("lt-3d-vector"),
+                    &tr!("lt-3d-vector-help"),
+                    theme,
+                );
+            });
+            let name = tr!("line-color");
+            form.row(&name, |ui| {
+                let response = ui.color_edit_button_srgb(&mut ink.color);
+                tip(response, &name, "", theme);
+            });
+            for (name, salt, value, range, unit) in [
+                (
+                    tr!("outline-width"),
+                    "sue-paint-lt-width",
+                    &mut ink.width,
+                    1.0..=32.0,
+                    &px,
+                ),
+                (
+                    tr!("fold-lines-at"),
+                    "sue-paint-lt-crease",
+                    &mut ink.crease,
+                    1.0..=179.0,
+                    &degrees,
+                ),
+            ] {
+                form.row(&name, |ui| {
+                    slide(
+                        ui,
+                        value,
+                        &Reads {
+                            salt,
+                            range,
+                            suffix: unit,
+                            name: &name,
+                        },
+                        theme,
+                    );
+                });
+            }
+            let name = tr!("line-opacity");
+            form.row(&name, |ui| {
+                slide_percent(
+                    ui,
+                    &mut ink.opacity,
+                    &Reads {
+                        salt: "sue-paint-lt-opacity",
+                        range: 0.0..=100.0,
+                        suffix: &percent,
+                        name: &name,
+                    },
+                    theme,
+                );
+            });
+        } else if settings.lines {
             let name = tr!("lt-edge-sensitivity");
             form.row(&name, |ui| {
                 let reads = Reads {
@@ -219,6 +360,47 @@ pub(super) fn lines_tones_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: 
             );
         });
         if settings.tones {
+            if let Some(scene) = &mut dialog.scene {
+                let ink = &mut scene.ink;
+                if !scene.buffers.color.is_empty() {
+                    form.wide(|ui| {
+                        check(
+                            ui,
+                            "sue-paint-lt-materials",
+                            &mut ink.materials,
+                            &tr!("lt-3d-materials"),
+                            &tr!("lt-3d-materials-help"),
+                            theme,
+                        );
+                    });
+                }
+                if !scene.buffers.floor.is_empty() {
+                    form.wide(|ui| {
+                        check(
+                            ui,
+                            "sue-paint-lt-floor",
+                            &mut ink.floor,
+                            &tr!("shadow-on-the-floor"),
+                            "",
+                            theme,
+                        );
+                    });
+                }
+                let name = tr!("lt-3d-density");
+                form.row(&name, |ui| {
+                    slide_percent(
+                        ui,
+                        &mut ink.density,
+                        &Reads {
+                            salt: "sue-paint-lt-density",
+                            range: 0.0..=200.0,
+                            suffix: &percent,
+                            name: &name,
+                        },
+                        theme,
+                    );
+                });
+            }
             let name = bare(tr!("tone-posterization"));
             form.row(&name, |ui| {
                 let mut levels = f32::from(settings.levels);
@@ -272,15 +454,13 @@ pub(super) fn lines_tones_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: 
             });
         }
     });
-    preview_ui(ui, dialog, theme);
-    note(ui, &tr!("lt-hint"), theme);
-    Outcome::Open
 }
 
 /// The preview: what the layer becomes, made small, framed by a hairline.
 fn preview_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: &Theme) {
+    let ink = dialog.scene.as_ref().map(|scene| scene.ink);
     let fresh = match &dialog.shown.0 {
-        Some((settings, _)) => *settings != dialog.settings,
+        Some((settings, shown_ink, _)) => *settings != dialog.settings || *shown_ink != ink,
         None => true,
     };
     if fresh {
@@ -293,9 +473,9 @@ fn preview_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: &Theme) {
             image,
             TextureOptions::LINEAR,
         );
-        dialog.shown = Shown(Some((dialog.settings, texture)));
+        dialog.shown = Shown(Some((dialog.settings, ink, texture)));
     }
-    let Some((_, texture)) = &dialog.shown.0 else {
+    let Some((_, _, texture)) = &dialog.shown.0 else {
         return;
     };
     let room = theme.space(Space::P8) * 30.0;
@@ -324,6 +504,26 @@ fn preview_ui(ui: &mut Ui, dialog: &mut LinesTonesDialog, theme: &Theme) {
 }
 
 impl SuePaint {
+    /// Open the configurable conversion. Existing one-click commands
+    /// still convert immediately with the current 3D outline.
+    pub(crate) fn open_3d_lines_and_tones(&mut self, cx: &mut AppletContext<'_>) {
+        let arena = &cx.world.arena;
+        let (Some(picture), Some((layer, _))) = (self.picture(), self.object_3d(arena)) else {
+            return;
+        };
+        let dpi = arena
+            .get_by_id(picture)
+            .ok()
+            .and_then(|e| e.property(picture::DPI))
+            .and_then(sue_core::Value::as_f64)
+            .unwrap_or(72.0);
+        let Some(dialog) = LinesTonesDialog::from_model(arena, layer, dpi) else {
+            cx.fail(tr!("n-3d-layer-has-no-model"));
+            return;
+        };
+        self.dialog = Some(super::Dialog::LinesTones(dialog));
+    }
+
     /// Layer, Convert to Lines and Tones: a 3D layer converts at once
     /// (its own lines and shading); a raster layer opens the dialog.
     pub(crate) fn open_lines_and_tones(&mut self, cx: &mut AppletContext<'_>) {
@@ -366,6 +566,10 @@ impl SuePaint {
     /// OK: the conversion with the dialog's settings, as one undo step;
     /// the lines (or else the tones) become the current layer.
     pub(super) fn lines_tones_ok(&mut self, cx: &mut AppletContext<'_>, dialog: &LinesTonesDialog) {
+        if let Some(scene) = &dialog.scene {
+            self.apply_3d_lines_and_tones(cx, dialog.layer, &scene.ink, &dialog.settings);
+            return;
+        }
         let Some(picture) = self.picture() else {
             return;
         };
@@ -415,6 +619,38 @@ mod tests {
         assert_ne!(tones, neither, "the gray half takes dots");
         dialog.settings.frequency = 20.0;
         assert_ne!(dialog.preview(), tones, "coarser dots");
+    }
+
+    #[test]
+    fn a_model_preview_shares_its_reduced_buffers_across_setting_changes() {
+        use sue_core::ReversibleTransaction;
+        let mut arena = sue_core::Arena::new();
+        let (mut create, picture) = doc::create(&doc::NewPicture {
+            width: 513,
+            height: 259,
+            ..doc::NewPicture::default()
+        })
+        .unwrap();
+        create.apply(&mut arena).unwrap();
+        let model = sue_core::Entity::empty("Cube", sue_model::class::MODEL)
+            .with_ext(crate::three::shape(0));
+        let (mut add, layer) =
+            crate::three::new_layer(&arena, picture, None, "Cube", model).unwrap();
+        add.apply(&mut arena).unwrap();
+        let mut dialog = LinesTonesDialog::from_model(&arena, layer, 300.0).unwrap();
+        assert_eq!(dialog.small_size, [171, 87]);
+        assert!(dialog.small.is_empty(), "no extra raster copy");
+        let initial = dialog.preview();
+        let buffers = Arc::clone(&dialog.scene.as_ref().unwrap().buffers);
+        dialog.scene.as_mut().unwrap().ink.color = [233, 17, 56];
+        let colored = dialog.preview();
+        assert_ne!(initial, colored);
+        dialog.settings.lines = false;
+        let tones = dialog.preview();
+        assert_ne!(tones, colored);
+        dialog.scene.as_mut().unwrap().ink.density = 0.0;
+        assert!(dialog.preview().iter().all(|&byte| byte == 255));
+        assert!(Arc::ptr_eq(&buffers, &dialog.scene.unwrap().buffers));
     }
 
     #[test]

@@ -32,7 +32,7 @@
 //!    the records it still holds, without a kink, onto the pen's path
 //!    and along it to where the pen lifted, each place with the pen's
 //!    own pressure there; then the line ramps to the lift's pressure
-//!    (none, for a pen).
+//!    (none, for a pen) unless the brush keeps the last pressure.
 //!    At level 0 there is neither resampling nor stabilizer: the curve
 //!    goes through the device's own samples.
 //! 5. **Curve** (`curve.rs`): a centripetal Catmull-Rom curve through
@@ -67,6 +67,7 @@
 
 mod curve;
 mod dynamics;
+mod expression;
 mod flick;
 mod ingest;
 mod math;
@@ -79,6 +80,7 @@ use sue_model::{BrushPreset, Response};
 
 use self::curve::Curve;
 use self::dynamics::Dynamics;
+pub use self::expression::StrokeResponse;
 use self::ingest::{Event, Ingest};
 use self::resample::Resampler;
 use self::stabilize::Stabilizer;
@@ -176,6 +178,7 @@ pub struct Settings {
     pub seed: u64,
     /// The arc length between two points, in layer pixels. `None`: a
     /// twentieth of the brush's size, from a quarter of a pixel to two.
+    /// Values finer than 1/256 pixel fall back to the default spacing.
     pub step: Option<f32>,
 }
 
@@ -261,16 +264,28 @@ enum Phase {
     Done,
 }
 
+/// Reuse the short intermediate lists across packets. These are always
+/// empty between calls, so clones of a pipeline carry no scratch data.
+#[derive(Clone, Debug, Default)]
+struct Scratch {
+    events: Vec<Event>,
+    ticks: Vec<resample::Tick>,
+    bases: Vec<curve::Base>,
+}
+
 /// One stroke's way from pen samples to stroke points. See the module.
 #[derive(Clone, Debug)]
 pub struct Pipeline {
     phase: Phase,
+    scratch: Scratch,
     ingest: Ingest,
     /// The resampler and the stabilizer; none at stabilization 0, where
     /// the curve goes through the device's own samples.
     steady: Option<(Resampler, Stabilizer)>,
     curve: Curve,
     dynamics: Dynamics,
+    stroke_preview: bool,
+    hold_lift: bool,
     shaper: Shaper,
     /// The brush flicks into a point when the pen leaves fast.
     flick: bool,
@@ -295,10 +310,11 @@ impl Pipeline {
         } else {
             1.0
         };
-        let dynamics = Dynamics::new(preset, registry, scale, settings.seed);
+        let response = StrokeResponse::from_preset(preset);
+        let dynamics = Dynamics::new(preset, registry, scale, settings.seed, response.full_speed);
         let step = settings
             .step
-            .filter(|step| step.is_finite() && *step > 0.0)
+            .filter(|step| step.is_finite() && *step >= 1. / 256.)
             .unwrap_or_else(|| (dynamics.base_size() * 0.05).clamp(0.25, 2.0));
         let base_size = dynamics.base_size();
         let level = preset.input.stabilization.min(100);
@@ -310,12 +326,21 @@ impl Pipeline {
         });
         Self {
             phase: Phase::Waiting,
-            ingest: Ingest::new(settings.device, settings.curve, settings.to_layer),
+            scratch: Scratch::default(),
+            ingest: Ingest::new(
+                settings.device,
+                settings.curve,
+                settings.to_layer,
+                response.correct_velocity,
+            ),
+            stroke_preview: response.stroke_preview,
+            hold_lift: response.hold_lift,
             steady,
             curve: Curve::new(step, curve::knot_spacing(scale)),
             dynamics,
             shaper: Shaper::new(
                 preset.taper,
+                response,
                 preset.min_width,
                 matches!(settings.device, Device::Constant(_)),
                 base_size,
@@ -328,14 +353,20 @@ impl Pipeline {
         }
     }
 
+    /// The current contact ended at rest. Only the lift uses this
+    /// flag, so no point already laid has to be drawn again.
+    pub(crate) fn suppress_flick(&mut self) {
+        self.flick = false;
+    }
+
     /// Takes the device's next sample.
     pub fn push(&mut self, sample: Sample) {
         if self.phase == Phase::Done {
             return;
         }
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.scratch.events);
         self.ingest.push(sample, &mut events);
-        for event in events {
+        for event in events.drain(..) {
             match event {
                 Event::Contact(record) => {
                     self.phase = Phase::Drawing;
@@ -347,6 +378,13 @@ impl Pipeline {
                     self.phase = Phase::Done;
                 }
             }
+        }
+        // A long run without pressure can flush many contacts at once.
+        // Keep only the working set for ordinary packets.
+        if self.phase == Phase::Done {
+            self.scratch = Scratch::default();
+        } else if events.capacity() <= 64 {
+            self.scratch.events = events;
         }
     }
 
@@ -387,6 +425,17 @@ impl Pipeline {
     /// points. Empty before the first contact and after the lift.
     #[must_use]
     pub fn tail(&self) -> Vec<StrokePoint> {
+        self.tail_with_preview(false)
+    }
+
+    /// A display-only extension along the smoothed path to the pen.
+    /// Continuous spray, commits and replay always use the ordinary tail.
+    #[must_use]
+    pub fn preview_tail(&self) -> Vec<StrokePoint> {
+        self.tail_with_preview(self.stroke_preview)
+    }
+
+    fn tail_with_preview(&self, preview: bool) -> Vec<StrokePoint> {
         if self.phase != Phase::Drawing {
             return Vec::new();
         }
@@ -400,8 +449,15 @@ impl Pipeline {
                 let steady = stabilizer.push(tick);
                 curve.push(steady, &mut bases);
             }
-            if let Some(record) = stabilizer.peek(partial) {
+            // This is already a temporary stabilizer. Consume the partial
+            // tick here instead of cloning its window a second time.
+            if let Some(tick) = partial {
+                curve.push(stabilizer.push(tick), &mut bases);
+            } else if !preview && let Some(record) = stabilizer.peek(None) {
                 curve.push(record, &mut bases);
+            }
+            if preview {
+                Self::catch_up(&mut stabilizer, &mut curve, &mut bases);
             }
         }
         curve.finish(&mut bases);
@@ -441,56 +497,76 @@ impl Pipeline {
             self.recent.pop_front();
         }
         self.last_pressure = record.pressure;
-        let mut bases = Vec::new();
+        let bases = &mut self.scratch.bases;
         match &mut self.steady {
             Some((resampler, stabilizer)) => {
-                let mut ticks = Vec::new();
-                resampler.push(record, &mut ticks);
-                for tick in ticks {
-                    let steady = stabilizer.push(tick);
-                    self.curve.push(steady, &mut bases);
+                resampler.push(record, &mut self.scratch.ticks);
+                for tick in self.scratch.ticks.drain(..) {
+                    self.curve.push(stabilizer.push(tick), bases);
                 }
             }
-            None => self.curve.push(record, &mut bases),
+            None => self.curve.push(record, bases),
         }
-        self.shape(&bases);
+        for base in bases.drain(..) {
+            self.shaper.push(self.dynamics.eval(&base));
+        }
+        if bases.capacity() > 4096 {
+            *bases = Vec::new();
+        }
+    }
+
+    /// Follow the stabilizer to the current contact with exactly the
+    /// pressure limits a lift here would use. The preview drains only
+    /// temporary copies, leaving the next packet's history intact.
+    fn catch_up(
+        stabilizer: &mut Stabilizer,
+        curve: &mut Curve,
+        bases: &mut Vec<curve::Base>,
+    ) -> f32 {
+        let mut cap = stabilizer
+            .peek(None)
+            .map_or(f32::INFINITY, |steady| steady.pressure);
+        curve.settle(bases);
+        for mut steady in stabilizer.drain() {
+            steady.pressure = steady.pressure.min(cap);
+            cap = steady.pressure;
+            curve.push(steady, bases);
+        }
+        cap
     }
 
     /// The lift at `up`: the last records, the stabilizer drained, the
     /// curve finished, everything committed.
     fn finish(&mut self, up: ingest::Record) {
-        let mut bases = Vec::new();
+        let mut bases = std::mem::take(&mut self.scratch.bases);
         // A flick: how fast the pen left, if fast enough.
         let flick = self
             .flick
             .then(|| flick::speed(&self.recent, up.time, self.scale))
             .flatten();
+        // The lift can coincide with the last contact but still land
+        // between curve samples. A synthetic zero there can lay a tiny
+        // dab with a different split of the two pigments. Keep real
+        // pressure changes, including a pen easing off before it leaves.
+        let keep_pressure = self.hold_lift || flick.is_some();
         match &mut self.steady {
             Some((resampler, stabilizer)) => {
                 // The last contact as a tick of its own, then the drain
                 // to it. Nothing after the brush's place at the last
                 // contact presses harder than the brush did there.
-                let mut ticks = Vec::new();
+                let mut ticks = std::mem::take(&mut self.scratch.ticks);
                 resampler.flush(&mut ticks);
                 ticks.extend(resampler.partial());
                 for tick in ticks {
                     let steady = stabilizer.push(tick);
                     self.curve.push(steady, &mut bases);
                 }
-                let mut cap = stabilizer
-                    .peek(None)
-                    .map_or(f32::INFINITY, |steady| steady.pressure);
-                self.curve.settle(&mut bases);
-                for mut steady in stabilizer.drain() {
-                    steady.pressure = steady.pressure.min(cap);
-                    cap = steady.pressure;
-                    self.curve.push(steady, &mut bases);
-                }
+                let cap = Self::catch_up(stabilizer, &mut self.curve, &mut bases);
                 // Then the lift itself, where the drain ended: the ramp
                 // to its pressure (a flick runs out from the line's own
                 // width instead).
                 let mut up = up;
-                up.pressure = if flick.is_some() && cap.is_finite() {
+                up.pressure = if keep_pressure && cap.is_finite() {
                     cap
                 } else {
                     up.pressure.min(cap)
@@ -506,7 +582,7 @@ impl Pipeline {
                 // width instead).
                 self.curve.settle(&mut bases);
                 let mut up = up;
-                if flick.is_some() {
+                if keep_pressure {
                     up.pressure = self.last_pressure;
                 }
                 self.curve.push(up, &mut bases);
@@ -533,13 +609,5 @@ impl Pipeline {
             );
         }
         self.shaper.finish(&points, reach);
-    }
-
-    /// Points of final curve segments, into the shaper.
-    fn shape(&mut self, bases: &[curve::Base]) {
-        for base in bases {
-            let point = self.dynamics.eval(base);
-            self.shaper.push(point);
-        }
     }
 }

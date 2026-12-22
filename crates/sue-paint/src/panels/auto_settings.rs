@@ -17,6 +17,7 @@ use crate::filters::Filter;
 /// The settings of `dialog` worth keeping in a step, if it has any.
 pub(crate) fn of_dialog(dialog: &Dialog) -> Option<String> {
     match dialog {
+        Dialog::Pattern(form) => Some(form.action()),
         Dialog::Filter(filter) => Some(format!("filter:{}", filter_text(&filter.filter)?)),
         Dialog::Correction(_, filter, ..) => Some(format!("filter:{}", filter_text(filter)?)),
         Dialog::SelectBy(kind, amount) => Some(format!("select:{kind},{amount}")),
@@ -33,6 +34,7 @@ pub(crate) fn apply(dialog: &mut Dialog, settings: &str) -> bool {
         return false;
     };
     match (kind, dialog) {
+        ("pattern", Dialog::Pattern(form)) => form.replay(text),
         ("filter", Dialog::Filter(open)) => match filter_of(text) {
             Some(filter) if same_kind(&filter, &open.filter) => {
                 open.filter = filter;
@@ -87,7 +89,7 @@ fn numbers(text: &str) -> Vec<f64> {
 
 /// `filter` as text: a tonal correction as correction layers keep it,
 /// any other filter as its name and its values.
-fn filter_text(filter: &Filter) -> Option<String> {
+pub(super) fn filter_text(filter: &Filter) -> Option<String> {
     if let Some(text) = filter.to_text() {
         return Some(text);
     }

@@ -13,6 +13,134 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Reorder bar buttons on a small Studio screen with the arrows. Use
+  Focus hand on built-in figures and restore the previous drawing view.
+  Keep pressure on lift can smooth the end of a watercolor stroke.
+- Change pen speed response, set independent taper limits and add
+  Vivid watercolor edges. Preview stabilized ink up to the pen.
+- Curl a finger by dragging its tip. Reach with the shoulder, adjust
+  metal and gloss per material and keep more joint weights on import.
+- Open mixed bold, italic and colored lettering in a comic. Retyping
+  keeps text styles at word boundaries and moves the caret with the ink.
+- Drop images from Windows browsers into a drawing. Sue asks before
+  it fetches an image from a link.
+- Play long timelines in smaller audio blocks. Export animation and
+  sound in the background and cancel an export before it finishes.
+- Keep Undo and Redo accessible in narrow Studio layouts and recover
+  the dock layout when a touch gesture gets interrupted.
+- Preview filters on matching layers across story pages and undo the
+  entire batch together.
+- Paste a copied desktop image as a new layer with placement controls.
+- Drag a linked picture onto the web canvas as a new layer. Direct file
+  links use the usual importer. When a site blocks the download, paste
+  a copied image or choose a saved file at the same spot.
+- Drop an SVG drawing, 3D model, APNG, AVI or Auto Action set into
+  an open Paint project to use its matching importer.
+- Preview supported Auto Action filters, adjust their settings, apply
+  them in one undo step or save a separate action. Create sets offline
+  with the [Paper Studies guide](docs/paint-action-scripts.md).
+- Preview mouth timing from audio levels and add open and closed
+  guides on an animation folder without altering cels.
+- Shape animation curves, repeat a selection, share motion presets and
+  animate pins on a raster layer.
+- Build a storyboard from drawings or labels, preview the animatic
+  with sound and export stereo audio with Motion JPEG AVI.
+
+- Keep supported Photoshop masks, locks and print resolution, inspect
+  conversion warnings and review replacements before exporting a copy.
+- Adjust Pigment pooling under Watercolor edge and switch pages with
+  one click in the docked Page Manager.
+
+- Open linked Clip Studio comic pages together, check their order in
+  Page Manager and copy a per-page import report.
+- Reuse lettering styles, preview a Webtoon on different screens and
+  check pages for print problems before exporting.
+- Review audio waveforms and adjust fades on the animation timeline.
+
+- Star projects in Sue START, give them local labels and filter by label
+  or favorite. Show more projects without opening a different window.
+- Load a wet brush with both drawing colors, set the angle and softness
+  of their boundary, or try Pigment mixing for an artist's color wheel.
+- Build a repeating Pattern layer with one of five editable motifs. Use
+  a selection to mask the pattern and keep adjusting the tile.
+- View history splits and recent branch previews. Check the renderer,
+  canvas update time, tile cache and pixel memory under Information.
+- Import static FBX 7.x models with diffuse colors and embedded pictures.
+
+- Pose a drawing figure with direct wrist and ankle grips, elbow and
+  knee swivel, joint pins and a separate camera mode. The Pose library
+  previews full and partial gestures, mirror options and strength. Step
+  through a BVH motion clip to take a pose. Import supported VRM avatars.
+- Examine models in All Sides View, move objects on the canvas, share
+  camera and lighting across layers, render a snapshot with depth, match
+  the perspective ruler and preview 3D lines and tones. Paint and erase
+  on mapped materials while keeping the original texture. Export the
+  unlit colors, brushwork and UV guides together as a ZIP.
+- Standalone drawing heads have eyelids that follow the gaze and a
+  shaded mouth with an upper dental arch and a tongue.
+- Sue START opens on the first run. Choose Draw to enter Sue Paint or
+  return to your canvas. Try a layered painting, start with a preset,
+  find recent work by filename or folder, or browse Recovery Points.
+  Settings can still take you straight to the workspace.
+
+- Studio on a tablet shares the desktop menus, docks and workspaces.
+  Find any palette on a phone, expand it or move it to a dock.
+- On touch screens, tap a labeled button below the picture for selection,
+  placement and transform actions. Use the keyboard bar for modifiers.
+  Interrupted gestures restore unfinished edits.
+- Transform editable vector strokes and copies. Choose whether line
+  widths scale with the strokes.
+- Drop a picture where it belongs or choose File > Place Image. Use
+  Transform, Fit, Mesh or Pins right on the new layer. A compact settings
+  bar keeps the controls in reach on a small canvas.
+- Photo import reads orientation, print resolution and supported RGB
+  profiles. Save warns before flattening a masked layer or replacing
+  a JPEG. A mesh or pin can carry pixels past the original layer edges.
+
+- Window offers Undo Palette Layout and Redo Palette Layout for moves,
+  resizes and visibility changes, independent of drawing history.
+- In Brush Tip, control thickness by tilt, pressure or stroke speed.
+  Keep tip colors paints with the picture's colors on a stamp or ribbon.
+- Enter RGB or hex in the color picker. A click on the wheel's chip
+  opens Color Settings, including on a short palette.
+
+- Reuse a raster layer across canvases with Linked Artwork. Change
+  several fills at once with Project Colors.
+- Find layers, canvases, local materials, color swatches and stamp brushes
+  with Ctrl+F. Import and export palette layouts with a preview.
+
+- Story Editor shows the page, the selected text's position, matching
+  phrases and lettering warnings. Exchange language drafts in CSV or TSV.
+- Preview a printer's CMYK profile, and choose whether to use it for
+  Print and Export PDF. Print Settings shows paper placement, resolution
+  and clipping. PDF and EPUB exports can run while you paint.
+
+- Drag one palette onto a floating palette to share a window. Shift-drag
+  moves a whole group, including tabs that are temporarily hidden.
+  Collapsed palettes can live on either edge of the workspace.
+- Press Ctrl+F in Paint to find sub tools and their settings. Search for
+  pressure to jump directly to the controls that use it.
+- Use Window, Workspace to switch between Illustration, Comics, Animation,
+  Lettering and Concept Art. Back to Previous Workspace returns to the
+  layout you left, including any custom arrangement.
+- Lock palette dragging from a palette menu. Crowded groups have a list
+  of tabs, and folded strips have arrows for palettes beyond their edges.
+- On vector lines with recorded input, the Object tool can adjust
+  stabilization, speed response, pen pressure curves and Flick. Dragging
+  a slider makes one change in History.
+- Recovery Points in the Sue menu saves a named copy of the whole project
+  without changing Save or undo. Sue keeps the newest ten per project.
+  Save a Copy writes a separate project under a new name.
+
+- Drag a palette to preview its final position and size. Hold Ctrl to float
+  it or press Esc to cancel a move or resize.
+- In History, choose **View branches** to see the paths made by undoing and
+  taking a different step, and return to any of their endpoints.
+- Pen Pressure Settings shows the input source, raw and adjusted pressure,
+  tilt, rotation and recent sample rate while you draw on the test pad.
+- Review parts of a .clip export that may change in Clip Studio Paint.
+  Write a separate copy, continue with the export, or cancel.
+
 - Quick Access at the pointer: hold `Q` over the canvas and the first
   eight buttons of the Quick Access set showing open in a ring around
   the pointer; flick toward one and let go to run it, let go in the
@@ -110,6 +238,23 @@ follow [Semantic Versioning](https://semver.org/).
   their icons. The line of keys under the cards is gone.
 
 ### Changed
+
+- Sue checks for a changed palette layout before formatting it for saving.
+
+- The layer toolbar groups controls under New, Lock and Mask. A menu keeps
+  all controls reachable on narrow palettes. The eye buttons are larger.
+- Pen processing reuses space between packets and drains long tapers
+  without moving the remaining samples on every step.
+
+- Paper breaks through the rim of new Textured pen strokes. Existing saved
+  strokes keep the paper settings recorded with them.
+- Standard brush settings and the four built-in papers are shared between
+  strokes. The first use prepares each paper. Later strokes reuse it.
+
+- Stock palettes fit a smaller screen while keeping your manual sizing.
+  The color wheel uses the available height. Brush sizes can scroll.
+- Imported .sut brushes can use embedded PNG tips, multiple tips, a second
+  tip, texture and dynamics. Sue flags missing images and preview fallbacks.
 
 - Deleting layer folders no longer asks first: Undo brings the folders
   back with every layer in them.
@@ -253,6 +398,52 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Default to OpenGL on 32-bit Windows to avoid graphics startup crashes.
+
+- Keep Sue START near the top of File on smaller screens and include
+  Find in Sue Paint in the shipped shortcut settings.
+- Use installer order when update dates are missing. Correct Windows
+  packaging in a separate build folder and keep Android test signing
+  isolated from the distribution key.
+- Open native projects from Paint, remember the saved canvas and avoid
+  an empty starter tab when reopening older picture projects.
+- Keep supported Clip Studio emphasis on editable type. Layer Property
+  identifies text. Placing a layered image adds one composite layer.
+
+- Sub Tool and Tool Property show color stamps in their own colors and
+  refresh when you replace a tip or change thickness. Layer Property
+  identifies vector layers. Dropping a tab into a floating group respects
+  its position in the header.
+
+- The main and sub colors each remember their hue through black. On a
+  color tip, empty margins no longer tint the edges. A stored vector
+  stroke keeps its original colors after the tip in the library changes.
+
+- Fast sweeps over layer eyes include rows crossed between input reports
+  and on release. Stray pen coordinates and extreme timestamps no longer
+  spoil an otherwise valid stroke.
+
+- Lifting a pen after a deliberate stop ends the line without an extra
+  flick. Quick releases keep the moving tip.
+- A failed book export reports the problem page and keeps the previous
+  file. Concurrent saves use independent temporary files.
+
+- Saving a project tracks the state of each canvas when the save began.
+  Later edits remain unsaved, even on other tabs. Failed and canceled
+  saves leave the previous destination and Revert in place.
+- Sue ignores duplicate palette placements and unusable window sizes
+  when reading hand-edited workspace files.
+
+- Cutting a vector line with Flick leaves a clean gap and keeps the
+  original pressure and timing even where the line crosses itself.
+- Long tapered strokes count the paint waiting for the pen to lift when
+  deciding whether to finish in the background.
+
+- Wet paint now shows on contact and follows the end of the stroke. Long
+  diagonal marks prepare only the tiles near the brush.
+- A pen that reports pressure after touching down keeps its pressure
+  response for the rest of the stroke.
 
 - A value bar's edge line no longer runs through its number ("150|.0
   px" in the Airbrush), and a number typed into a bar no longer covers

@@ -2,7 +2,7 @@
 //! a folder goes with what it holds. Duplicate, delete, show, hide, lock,
 //! move, merge, rasterize and Create Folder and Insert Layer.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use sue_core::txn::{DespawnEntity, Relate, SetExtension, SetProperty, SpawnEntity, Unrelate};
 use sue_core::{Arena, CHILD, EntityId, PixelFormat, RasterTile2D, Relation, Value};
@@ -88,19 +88,41 @@ pub fn delete_layers(arena: &Arena, picture: EntityId, ids: &[EntityId]) -> Resu
     if left == 0 {
         return Err(tr!("picture-keeps-least-one-layer"));
     }
-    let mut edit = Edit::new(if gone.len() == 1 {
+    let edit = Edit::new(if gone.len() == 1 {
         tr!("delete-layer")
     } else {
         tr!("delete-layers")
     });
+    Ok(remove_layers(arena, &gone, None, edit))
+}
+
+/// Remove a layer block and the assets only it owns. A mask moved to
+/// a replacement raster layer remains in the arena.
+pub(super) fn remove_layers(
+    arena: &Arena,
+    gone: &[EntityId],
+    keep: Option<EntityId>,
+    edit: Edit,
+) -> Edit {
+    let mut edit = crate::three::scene::remove_owned_models(arena, gone, edit);
+    let mut removed = BTreeSet::new();
     // The top first, so undo puts them back from the bottom.
     for id in gone.iter().rev() {
         for attached in attached(arena, *id) {
-            edit = edit.then(DespawnEntity::new(attached));
+            if Some(attached) != keep
+                && removed.insert(attached)
+                && arena
+                    .relations()
+                    .involving(attached)
+                    .iter()
+                    .all(|tie| tie.to == attached && (tie.from == *id || gone.contains(&tie.from)))
+            {
+                edit = edit.then(DespawnEntity::new(attached));
+            }
         }
         edit = edit.then(DespawnEntity::new(*id));
     }
-    Ok(edit)
+    edit
 }
 
 /// The edit that copies every picked layer right above itself, a folder
@@ -176,6 +198,15 @@ pub fn duplicate_layers(
                 let mut tie = relation.clone();
                 tie.from = new;
                 tie.to = map.get(&relation.to).copied().unwrap_or(relation.to);
+                // A duplicated 3D layer has its own pose, paint and
+                // placement. Independent references keep their old links.
+                if relation.kind == sue_core::REF
+                    && crate::three::is_3d(arena, *id)
+                    && crate::three::model_of(arena, *id) == Some(relation.to)
+                {
+                    edit = crate::three::scene::duplicate_model(arena, edit, tie)?;
+                    continue;
+                }
                 edit = edit.then(Relate::new(tie));
             }
         }
@@ -354,6 +385,8 @@ fn kept_properties(source: &sue_core::Entity) -> Vec<(String, Value)> {
         .iter()
         .filter(|(key, _)| {
             !key.starts_with("effect.")
+                && *key != super::linked::SOURCE
+                && *key != super::swatches::LINK
                 && ![
                     picture::OPACITY,
                     picture::BLEND,
@@ -365,6 +398,11 @@ fn kept_properties(source: &sue_core::Entity) -> Vec<(String, Value)> {
                     super::MASK_ON,
                 ]
                 .contains(key)
+                // A replacement raster carries only the visible ink. The
+                // source entity (including inactive language drafts and
+                // readings) returns intact when the conversion is undone.
+                && !key.starts_with("sue.paint.script.")
+                && (source.class() != super::TEXT || !key.starts_with("text."))
         })
         .map(|(key, value)| (key.to_owned(), value.clone()))
         .collect()
@@ -453,15 +491,8 @@ pub fn merge_picked(
             (edit, id)
         }
     };
-    for id in all.iter().rev() {
-        if *id == into {
-            continue;
-        }
-        for attached in attached(arena, *id) {
-            edit = edit.then(DespawnEntity::new(attached));
-        }
-        edit = edit.then(DespawnEntity::new(*id));
-    }
+    let gone: Vec<_> = all.iter().copied().filter(|id| *id != into).collect();
+    edit = remove_layers(arena, &gone, None, edit);
     if let Some(mask) = mask_of(arena, into) {
         // Its mask is in the pixels now.
         edit = edit.then(DespawnEntity::new(mask));
@@ -593,15 +624,8 @@ pub fn rasterize_any(
         // place on the canvas, remade over the canvas like the layer.
         edit = mask_over_canvas(arena, picture, layer, edit)?;
     }
-    for id in with_members(arena, picture, &[layer]).iter().rev() {
-        // The layer's own mask went over to the new one.
-        for attached in attached(arena, *id) {
-            if *id != layer || Some(attached) != mask_of(arena, layer) {
-                edit = edit.then(DespawnEntity::new(attached));
-            }
-        }
-        edit = edit.then(DespawnEntity::new(*id));
-    }
+    let gone = with_members(arena, picture, &[layer]);
+    edit = remove_layers(arena, &gone, mask_of(arena, layer), edit);
     Ok((edit, id))
 }
 
@@ -669,13 +693,8 @@ pub(super) fn merge_down_baked(
             edit = edit.then(SetProperty::remove(below, key));
         }
     }
-    for id in with_members(arena, picture, &[layer]).iter().rev() {
-        for attached in attached(arena, *id) {
-            edit = edit.then(DespawnEntity::new(attached));
-        }
-        edit = edit.then(DespawnEntity::new(*id));
-    }
-    Ok(edit)
+    let gone = with_members(arena, picture, &[layer]);
+    Ok(remove_layers(arena, &gone, None, edit))
 }
 
 /// `edit` followed by remaking `layer`'s mask, if it has one, over the
@@ -700,7 +719,7 @@ fn attachments(arena: &Arena, layer: EntityId) -> Vec<(&'static str, EntityId)> 
         .map(|mask| (MASK, mask))
         .into_iter()
         .collect();
-    for image in arena.relations().targets(layer, super::MATERIAL_IMAGE) {
+    if let Some(image) = super::linked::embedded(arena, layer) {
         out.push((super::MATERIAL_IMAGE, image));
     }
     out

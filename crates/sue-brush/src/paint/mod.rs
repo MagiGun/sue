@@ -42,6 +42,6 @@ pub mod wet;
 
 pub use settings::{
     Behaviours, DualBrush, DualMode, Flip, PaperChoice, ParticleDirection, Spray, TextureChoice,
-    TipBlend, TipOrder, Tone, ToneShape, WatercolorEdge, field, key, register, registry,
+    TipBlend, TipOrder, Tone, ToneShape, VividEdge, WatercolorEdge, field, key, register, registry,
 };
 pub use stroke::{Colors, PaintStroke, Resources};

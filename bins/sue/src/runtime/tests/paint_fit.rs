@@ -80,6 +80,81 @@ fn whole(rect: egui::Rect, clip: egui::Rect) -> bool {
 }
 
 #[test]
+fn laptop_palettes_keep_brush_settings_and_the_color_channels_in_view() {
+    let mut driver = PaintDriver::fresh("paint-fit-laptop");
+    driver.command("tool.pick.pen");
+    let palette = |driver: &PaintDriver, key| sue_paint::palette_place(&driver.ctx, key).unwrap();
+    for size in [[1366.0, 768.0], [1280.0, 720.0]] {
+        let texts = settle(&mut driver, size, 4);
+        let property = palette(&driver, "tool_property");
+        let layer = palette(&driver, "layer");
+        let color = palette(&driver, "color");
+        assert!(layer.left() - property.right() >= size[0] * 0.53);
+        for (label, area) in [
+            ("Brush Size", property),
+            ("Opacity", property),
+            ("H", color),
+            ("S", color),
+            ("V", color),
+        ] {
+            assert!(
+                texts.iter().any(|(text, rect, clip)| {
+                    text == label && whole(*rect, area) && whole(*rect, *clip)
+                }),
+                "{label} visible in {area:?} at {size:?}: {texts:?}"
+            );
+        }
+        let grid = palette(&driver, "brush_grid");
+        let eight = texts
+            .iter()
+            .find(|(text, rect, clip)| text == "8" && whole(*rect, grid) && whole(*rect, *clip))
+            .expect("second row of brush sizes")
+            .1;
+        let mut click = click_at(eight.center());
+        for step in 0..3 {
+            frame(&mut driver, size, click(step));
+        }
+        let texts = settle(&mut driver, size, 2);
+        assert!(
+            texts.iter().any(|(text, rect, clip)| {
+                text == "8.0" && whole(*rect, property) && whole(*rect, *clip)
+            }),
+            "the brush takes the clicked size"
+        );
+    }
+    let size = [1280.0, 720.0];
+    let grid = palette(&driver, "brush_grid");
+    frame(
+        &mut driver,
+        size,
+        vec![egui::Event::PointerMoved(grid.center())],
+    );
+    for _ in 0..3 {
+        frame(
+            &mut driver,
+            size,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -200.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            }],
+        );
+    }
+    let texts = settle(&mut driver, size, 30);
+    assert!(
+        texts.iter().any(|(text, rect, clip)| {
+            text == "2000" && whole(*rect, grid) && whole(*rect, *clip)
+        }),
+        "the last preset scrolls into view: {texts:?}"
+    );
+    settle(&mut driver, [1920.0, 1080.0], 4);
+    assert_eq!(palette(&driver, "tool_property").width(), 322.0);
+    assert_eq!(palette(&driver, "layer").width(), 300.0);
+}
+
+#[test]
 fn quick_access_set_one_fits_the_palette_that_pops_out_of_the_strip() {
     let mut driver = PaintDriver::fresh("paint-fit-quick-access");
     let size = [1440.0, 900.0];

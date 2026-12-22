@@ -20,10 +20,14 @@ frame rate; each track has a kind (a string) and properties.
 | `sue.paint.cels` | an animation folder; each clip is a key that shows one cel from its frame until the next key | `anim.folder`: the folder entity |
 | `sue.paint.layer` | a layer or folder; it shows only inside its clips | `anim.layer`: the layer entity |
 | `sue.paint.camera` | a 2D camera folder; its keys are on the folder (below) | `anim.folder`: the camera folder |
-| `sue.paint.audio` | a sound; each clip plays an audio entity from its start | none |
+| `sue.paint.audio` | a sound with a source range on each clip | none |
 
 A key that shows nothing is a clip with the property `anim.blank` set to
 true. An audio clip may carry `audio.volume` (0 to 2, 1 when missing).
+Its `source_in` and `duration` select the part of the original audio to
+play. The clip properties `audio.fade_in` and `audio.fade_out` give the
+durations of linear fades in seconds. Each defaults to zero. Where fades
+overlap their gains multiply. Trims and fades keep the source samples.
 
 A track of an animation folder may carry `anim.track.labels`: its track
 labels as `frame:kind` pairs joined by `;`, the kinds being `inbetween`,
@@ -83,9 +87,238 @@ true.
 | `layer.center.x`, `layer.center.y` | the centre it turns and scales about |
 | `layer.opacity` | its opacity, 0 to 1, in place of its own |
 
-Each key holds how it moves on to the next one: Hold (constant), Linear,
-or Smooth (a cubic Bezier whose handles Sue sets from the keys around it
-each time a key changes).
+Each key holds how it moves on to the next one. Hold keeps its value,
+Linear joins the keys by a straight line and Smooth uses a cubic Bezier.
+
+### Graph Editor
+
+Open **Animation > Timeline > Graph Editor** or press the graph button on
+the Timeline. Pick a layer or a camera and choose the value to edit.
+Double-click a blank area to add a key. Drag the ruler to scrub. Drag a
+diamond to change a key's frame or value. Choose Smooth to show the round
+handles and drag either one to shape the movement. The Key, In and Out
+picker and the two numeric fields also reach points that overlap.
+
+Scroll to zoom around the pointer. Scroll over either axis to zoom just
+that axis. Drag with the middle button to pan. With the graph focused,
+press F to fit, Page Up or Page Down to step between keys, the arrow keys
+to nudge a point, Shift to make smaller changes, or Escape to cancel a
+drag. The timeline counts frames from 1 on screen. Angles read in degrees,
+opacity and scale in percent and positions in picture pixels.
+
+The actual handles live in each curve's existing Bezier interpolation.
+Both belong to the segment's left key. The outgoing handle is relative to
+that key and the incoming handle is relative to the right key. Both use
+seconds and the channel's native units. The layer or camera property
+`anim.manual_handles` is an optional map from channel name to a sorted
+list of `Time` values identifying the left keys of hand-shaped segments.
+Playback and export sample the curve directly. During editing Sue derives
+unmarked handles from neighbouring keys. Explicitly choosing Smooth, Hold
+or Linear clears the corresponding marker.
+
+Moving or pasting a key replaces a key at the destination, including its
+marker. A shorter interval limits the reach of the two handles so their
+times stay ordered. A key without a following segment loses its marker.
+Undo restores both the original curve and its markers.
+
+### Animate Pins
+
+Select an unlocked raster and open **Animation > Timeline > Animate
+Pins**. In **Place Pins**, put an anchor where the drawing should stay
+still and another at the point to move. In **Pose Pins**, move to a
+later frame and drag the second pin. Its first move sets a resting key
+on frame one. A single pin translates the layer. Several pins bend it
+as one surface. Use separate layers for parts that should move
+independently.
+
+The X and Y fields are raster pixels. Place Pins moves the binding on
+every frame, preserving its keyed offsets. Pose Pins changes only the
+current key. Choose Hold, Linear or Smooth for the outgoing segment.
+Key All records the current pose of every pin. Return to Rest sets the
+selected control to its binding on the current frame. The diamonds and
+Previous Key and Next Key follow the selected pin. In Pose Pins, drag a
+diamond to move that pin's key. A drop on another key of the same pin
+replaces it. A drag on the blank strip scrubs through the frames.
+
+Use Space for playback, the arrow keys to step, Home or End to jump,
+Shift to constrain a drag, the wheel to zoom, the middle button to pan
+and F to fit. Undo and Redo in the dialog affect only its draft.
+Cancel discards it. OK records one document edit. On a still page the
+first change creates a 48-frame timeline at 24 fps in that same edit.
+Existing timelines keep their rate and length.
+
+The optional layer property `anim.pins` stores a three-element list.
+Version 1 has an integer 1, a Boolean recording whether the rig enabled
+layer keyframes and a list of up to 24 bindings. Resting anchors alone
+leave painting available. When removing the last pin key, the editor
+releases its keyframes switch if no other motion needs it.
+Each binding is a list containing a UUID as text and a Vec2 resting
+position. The matching Animation channels `layer.pin.<uuid>.x` and
+`layer.pin.<uuid>.y` store displacement from rest. Both positions and
+offsets are fractions of the raster's width and height. Missing keys
+mean zero displacement. The layer keyframes switch also controls pins.
+Timeline moves, repeats and frame ranges carry these curves. A paste
+requires the matching binding IDs. Graph Editor and motion presets
+continue to edit the ordinary layer or camera values.
+
+The CPU compositor samples a bounded inverse grid in raster space,
+before layer, folder and camera motion. Posed pixels and masks use the
+same mapping on the canvas and in animation output. No warped bitmap
+is stored. An unposed frame uses the original raster path. Code that
+does not understand the pins can preserve the property and animation
+channels while showing the source layer.
+
+### Repeating a frame range
+
+Drag across the frames and tracks to reuse. Choose **Animation > Edit
+Track > Repeat Selection** or right-click the selection. Set the number
+of extra passes. **Ping-pong** alternates direction and skips the shared
+turnaround frame. For example, two extra passes of frames 1, 2, 3 add
+frames 2, 1, 2, 3. The dialog shows the inserted range and total length.
+
+Repeating inserts frames directly after the selection and shifts later
+exposures and motion on those tracks. Other tracks, including audio,
+keep their timing. Exposure runs retain their holds, blanks and links to
+the original drawings. A selection can start or end inside a tween. Sue
+splits its cubic at the boundary, mirrors the handles on a reverse pass
+and pins any handles that automatic smoothing would change at a join.
+These edits use the same curves, clips and handle markers as hand edits.
+Undo restores the complete selection edit in one step.
+
+Cut, copy, paste, move and delete also handle mixed rows of layer keys,
+camera keys and cel exposures. Paste onto matching rows in the same
+order or click the first original row to reuse all the source rows.
+Drawings stay in their own animation folder. Locked rows, incompatible
+destinations and edits past the 100,000 frame limit reject the entire
+edit. A locked source can still be copied.
+
+### Motion presets
+
+Pick a layer, animation folder or camera row. **Animation > Edit Track >
+Motion Presets** is also available from the row's context menu. Choose
+**Save Motion** and give it a name. A selection of two or more frames
+captures just that interval, even if it begins inside a tween. A single
+picked frame saves the whole motion between the first and last keys.
+The preset contains the keyed channels, including shaped handles, source
+dimensions and frame rate. The drawing and layer identifiers stay behind.
+
+Choose **Apply Motion** on another row of the same kind. Layers and
+animation folders share presets. Cameras have their own. The preview
+shows the resulting curve for each channel. Select a range to fit the
+motion to it, or start from the playhead and keep the duration, keep the
+frame count or set a new one. Sue keeps simultaneous keys together and
+rejects a span too short for the distinct poses.
+
+**Start from current pose** adds the recorded changes to the current
+values and applies scale changes as ratios. Turn it off for the recorded
+values. **Scale positions to canvas** adjusts horizontal and vertical
+coordinates and pivots independently. Angles and zoom do not change with
+page size. Camera angles use radians internally and appear in degrees.
+Applying changes only the preset's channels. Sue preserves the preceding
+frames and resumes later keyed motion on the first frame after the range.
+Without later keys the final pose holds. Applying turns on layer
+keyframes, including previously disabled curves. Undo restores the
+original keys, clips and timeline length together.
+
+Motion Presets also offers rename, remove and **Undo Library Change**.
+These affect the local library, separately from drawing history. **Export
+Motion** and **Import Motion** exchange individual `.suemotion` files.
+Duplicate imports receive a numbered name. The Paint data folder stores
+`motion_presets.suemotions` as an atomic snapshot of named presets. Each
+version 1 entry records seven channels in timeline order with local frame
+offsets, native values and cubic handles. A file is limited to 8 MiB and
+the library to 2,048 entries or 32 MiB.
+
+### Storyboard and animatic
+
+Open **Animation > Timeline > Storyboard** on a picture with a timeline. **Add
+Panel** takes the selected range or holds the current drawing for one
+second. **Add Selection to Storyboard** does the same from the timeline.
+**From Labels** makes a panel from each label up to the next one, ending
+at the last frame of the active timeline. A one-frame label lasts one
+source frame. Each panel has a title, notes, source timeline, first and
+last frames, and a duration in storyboard frames. Equal endpoints hold
+one drawing. Set the last frame earlier than the first to run backwards.
+Changing duration samples the range evenly, keeping both endpoints when
+the duration exceeds one frame.
+
+Click a card or use Page Up and Page Down. Duplicate, move earlier or
+later, or remove the selected card. **Play Animatic** and the frame
+slider preview the board at its saved rate. Space toggles playback when
+no field has focus. Double-click a card or choose **Go to Drawing** to
+accept the board, switch timelines if necessary and jump to the card's
+first frame. **Previous Panel** and **Next Panel** outside the dialog
+wrap around the board. Accepting the draft, including a timeline switch,
+makes one undo step. Escape discards the draft. Export accepts the draft
+before opening a file chooser.
+
+The picture property `anim.storyboard` is a map with integer `version`
+(1), `rate` and `denominator`, boolean `camera` and ordered list `panels`.
+The rate comes from the timeline where the board was started and stays
+fixed through timeline changes. Each panel map stores text `title`,
+`notes` and `timeline`, zero-based inclusive integer `first` and `last`
+and positive integer `duration`. A board holds up to 512 panels of at
+most 100,000 frames each. Removing the final card removes the board.
+
+A panel's `timeline` matches a UUID string in `anim.storyboard.source`,
+assigned on the first accepted reference and carried with the timeline
+when stored aside or switched. The picture and the storage slot can both
+change which timeline they show. The UUID continues to identify the
+original timeline even if it is renamed. Panels reference source frame
+numbers directly. Editing exposures changes what they show. If a range
+no longer fits, adjust the endpoints, choose another timeline or remove
+the panel before exporting. Layers, camera keys and motion keys remain
+shared across timelines in the picture.
+
+Previews and exports use the output crop and optional camera, omit draft
+layers and show transparency over white. The PDF contact sheet shows
+six cards per letter page with timing and an excerpt of long notes.
+Bookmarks carry each card's title and notes. The Motion JPEG AVI fits
+within 640 by 360 pixels and allows 48 MiB including sound and index.
+Both exports run on a snapshot, check cancellation and destination
+changes, and replace the target only after writing the temporary file.
+
+**Play and export sound** uses each panel's own timeline, with its
+clip positions, cuts, fades, volume and mute state. A held panel plays
+the dialogue at normal speed from its first frame and falls silent at
+the end of that timeline. A moving panel plays the sound between its
+inclusive source frames, backwards when the picture runs backwards.
+Fitting that interval to a different duration changes speed and pitch.
+The preview loads at most eight seconds of stereo samples at a time.
+The sound checkbox is a session preference and leaves the board data
+unchanged. The PDF never includes audio.
+
+### Mouth timing guides
+
+In Audio Clip Settings, choose an unlocked animation folder under
+**Lip cues on**. **Open above** sets the level for O (mouth open).
+The guide drops to C (closed) about 6 dB below the opening level.
+Check the preview before accepting. The source is the clip's peak
+level including trims, gain and fades. Music and other voices will
+also trigger labels. The guide does not recognize speech or draw cels.
+
+Existing labels take priority. OK saves ordinary ranges on the folder
+track and pending audio changes in a single edit. Undo before trying
+a different threshold on the same range. The analysis is limited to
+8,192 frames and eight million samples across channels per clip.
+
+### Movie sound
+
+In **File > Export Animation > Movie**, **With the timeline's sound**
+includes stereo audio in both MP4 and Motion JPEG AVI. AVI uses 16-bit
+PCM at 48 kHz on every platform. Muted tracks, disabled clips and clips
+with zero gain contribute nothing. A range without overlapping audible
+clips produces a video-only file. The movie mixes the selected range in
+blocks and pads a rounded final video frame with silence. At fractional
+frame rates the sample boundary is calculated from each absolute frame
+number so rounding never accumulates over the edit.
+
+The desktop AVI writer streams one picture and its audio at a time into
+a seekable temporary file. It keeps the frame index in memory and fills
+the header when the export finishes. Classic RIFF limits the whole file
+to just under 4 GiB. In the browser the virtual file store needs a
+complete file buffer. A failed or cancelled export leaves the previous
+file in place.
 
 ## The 2D camera
 

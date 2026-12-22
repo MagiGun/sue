@@ -1,9 +1,12 @@
 //! Pen Pressure Settings: the curve every tool uses, fitted to a hand.
 
-use egui::{Sense, Ui};
+use std::collections::VecDeque;
+
+use egui::{RichText, Sense, Ui};
 use sue_model::Response;
+use sue_platform::stylus::{self, PenKind, PenSample, PenSource};
 use sue_rice::{RiceValue, SetRiceValue};
-use sue_wm::ui::{Radius, Space, TextRole, button, checkbox};
+use sue_wm::ui::{ProgressBar, Radius, Space, TextRole, button, checkbox};
 use sue_wm::{AppletContext, Theme, widgets};
 
 use super::{Outcome, note, tip};
@@ -33,8 +36,8 @@ pub(crate) struct PressureDialog {
     pub checked: bool,
     /// The graph shows.
     pub show_graph: bool,
-    /// The pen's latest pressure, while it touches.
-    pub force: Option<f32>,
+    /// The last stroke on the pad, until the next one or a reset.
+    readings: Readings,
 }
 
 impl PressureDialog {
@@ -46,7 +49,7 @@ impl PressureDialog {
             lines: Vec::new(),
             checked: false,
             show_graph: true,
-            force: None,
+            readings: Readings::default(),
         }
     }
 
@@ -86,6 +89,80 @@ impl PressureDialog {
         self.raw.clear();
         self.lines.clear();
         self.checked = false;
+        self.readings = Readings::default();
+    }
+}
+
+/// Input seen on the pad only. Keep the final contact when the tip
+/// lifts so the artist can read the figures without holding a stroke.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Readings {
+    source: Option<PenSource>,
+    pointer: bool,
+    ink: bool,
+    force: Option<f32>,
+    tilt: Option<[f32; 2]>,
+    twist: Option<f32>,
+    eraser: bool,
+    times: VecDeque<f64>,
+}
+
+impl Readings {
+    /// The last half second of one stroke from one source. The rate
+    /// describes packets delivered to Sue, not the display's frames.
+    fn record(&mut self, sample: PenSample) {
+        if sample.kind == PenKind::Up {
+            return;
+        }
+        if self.source != Some(sample.source) || sample.kind == PenKind::Down {
+            self.times.clear();
+        }
+        self.source = Some(sample.source);
+        // Mouse packets carry a constant 1 for painting. It must never
+        // appear as a pressure reading or influence the fitted curve.
+        self.force = sample
+            .pressure
+            .filter(|_| sample.source != PenSource::Mouse);
+        self.tilt = sample.tilt;
+        self.twist = sample.twist;
+        self.eraser = sample.eraser;
+        let time = sample.time;
+        while self.times.len() >= 512 || self.times.front().is_some_and(|first| time - first > 0.5)
+        {
+            self.times.pop_front();
+        }
+        self.times.push_back(time);
+    }
+
+    /// Short strokes and bursts with indistinguishable time stamps
+    /// cannot give a useful rate.
+    fn hz(&self) -> Option<f64> {
+        let span = self.times.back()? - self.times.front()?;
+        (self.times.len() >= 6 && span >= 0.05).then(|| (self.times.len() - 1) as f64 / span)
+    }
+
+    fn device(&self) -> String {
+        let name = match self.source {
+            None => tr!("pressure-pointer"),
+            Some(PenSource::Mouse) => tr!("pressure-mouse"),
+            Some(PenSource::WinTab) => tr!("pressure-wintab"),
+            Some(PenSource::XInput) => tr!("pressure-xinput"),
+            Some(PenSource::WaylandTablet) => tr!("pressure-wayland"),
+            Some(PenSource::Browser) => tr!("pressure-browser"),
+            Some(PenSource::Touch)
+                if self.ink
+                    && sue_platform::OsFamily::current() == sue_platform::OsFamily::Android =>
+            {
+                tr!("pressure-android-stylus")
+            }
+            Some(PenSource::Touch) if self.ink => tr!("pressure-windows-ink"),
+            Some(PenSource::Touch) => tr!("pressure-touch"),
+        };
+        if self.eraser {
+            tr!("pressure-eraser", name = name)
+        } else {
+            name
+        }
     }
 }
 
@@ -134,39 +211,127 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
     let height = theme.space(Space::P8) * 19.0;
     let (pad, response) =
         ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), height), Sense::drag());
-    let touch = ui.input(|input| {
-        input.events.iter().rev().find_map(|event| match event {
-            egui::Event::Touch { phase, force, .. } => Some(match phase {
-                egui::TouchPhase::Start | egui::TouchPhase::Move => *force,
-                egui::TouchPhase::End | egui::TouchPhase::Cancel => None,
-            }),
-            _ => None,
-        })
-    });
-    if let Some(force) = touch {
-        pressure.force = force.map(|force| force.clamp(0.0, 1.0));
-    } else if sue_platform::stylus::source().is_some() {
-        // A WinTab tablet or a pen in a browser.
-        pressure.force = sue_platform::stylus::pressure();
+    read_pad(ui, pressure, pad, &response);
+    draw_pad(ui, pressure, pad, theme);
+    let label = tr!("show-pen-pressure-graph");
+    let shown = checkbox("sue-paint-pressure-graph", &label, pressure.show_graph).show(ui, theme);
+    if tip(shown, &label, "", theme).clicked() {
+        pressure.show_graph = !pressure.show_graph;
     }
+    let live = response.dragged();
+    let graph = |ui: &mut Ui, pressure: &mut PressureDialog| {
+        let side = height.min((ui.available_width() - 52.0).max(60.0));
+        widgets::response_curve(
+            ui,
+            "pen-pressure",
+            &mut pressure.curve,
+            side,
+            widgets::CurveLabels::pressure(),
+            theme,
+        );
+    };
+    // Use the spare space beside the curve on desktop. Stack the same
+    // readings above the graph if the dialog is too narrow for both.
+    if pressure.show_graph && ui.available_width() >= height + 52.0 + theme.space(Space::P8) * 29.0
+    {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = theme.space(Space::P16);
+            graph(ui, pressure);
+            ui.vertical(|ui| readings_ui(ui, pressure, live, theme));
+        });
+    } else {
+        readings_ui(ui, pressure, live, theme);
+        if pressure.show_graph {
+            graph(ui, pressure);
+        }
+    }
+    Outcome::Open
+}
+
+fn read_pad(ui: &Ui, pressure: &mut PressureDialog, pad: egui::Rect, response: &egui::Response) {
+    // One reader per frame. Nothing pressed outside the pad or left
+    // over from a dialog button goes into a stroke or the next canvas.
+    let packets = stylus::take_pen_samples();
     if response.drag_started() {
+        pressure.readings = Readings::default();
         pressure.lines.push(Vec::new());
         if pressure.lines.len() > 40 {
             pressure.lines.remove(0);
         }
     }
-    if response.dragged()
-        && let (Some(pos), Some(line)) =
-            (response.interact_pointer_pos(), pressure.lines.last_mut())
+    if (response.dragged() || response.drag_stopped())
+        && let Some(line) = pressure.lines.last_mut()
     {
-        let raw = pressure.force.unwrap_or(1.0);
-        line.push((pos - pad.min, raw));
-        if let Some(force) = pressure.force
-            && pressure.raw.len() < 4000
+        let touch = ui.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Touch {
+                    id,
+                    force,
+                    pos,
+                    phase: egui::TouchPhase::Start | egui::TouchPhase::Move,
+                    ..
+                } if pad.contains(*pos) => Some((id.0, *force)),
+                _ => None,
+            })
+        });
+        if let Some((id, _)) = touch {
+            pressure.readings.ink = stylus::touch_is_pen(id) == Some(true);
+        }
+        let mut point = |pos: egui::Pos2, force: Option<f32>| {
+            // Only the preview needs positions. Bound even a very long
+            // scribble and do not store a motionless pointer every frame.
+            let offset = pos - pad.min;
+            if line.last().is_none_or(|(last, _)| *last != offset) {
+                if line.len() >= 4096 {
+                    let mut keep = false;
+                    line.retain(|_| {
+                        keep = !keep;
+                        keep
+                    });
+                }
+                line.push((offset, force.unwrap_or(1.0)));
+            }
+            if let Some(value) = force
+                && value > 0.0
+                && pressure.raw.len() < 4000
+            {
+                pressure.raw.push(value);
+            }
+        };
+        if packets.is_empty()
+            && response.dragged()
+            && let Some(pos) = response
+                .interact_pointer_pos()
+                .filter(|pos| pad.contains(*pos))
         {
-            pressure.raw.push(force);
+            // A host with only egui events has no packet clock. Never
+            // infer a device, a sample rate or a pressure from a frame.
+            if let Some((_, force)) = touch {
+                pressure.readings.source = Some(PenSource::Touch);
+                pressure.readings.force =
+                    force.filter(|f| f.is_finite()).map(|f| f.clamp(0.0, 1.0));
+                point(pos, pressure.readings.force);
+            } else if pressure.readings.source.is_none() {
+                pressure.readings.pointer = true;
+                point(pos, None);
+            }
+        }
+        for sample in packets {
+            let pos = egui::pos2(sample.pos[0], sample.pos[1]);
+            if pad.contains(pos)
+                && sample.kind != PenKind::Up
+                && (sample.pressure.is_some()
+                    || sample.source == PenSource::Touch
+                    || sample.kind == PenKind::Down)
+            {
+                pressure.readings.record(sample);
+                point(pos, pressure.readings.force);
+            }
         }
     }
+}
+
+fn draw_pad(ui: &Ui, pressure: &PressureDialog, pad: egui::Rect, theme: &Theme) {
     let painter = ui.painter_at(pad);
     // The pad is a sheet of the theme's lightest surface, inked in its
     // text color.
@@ -189,7 +354,10 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
             );
         }
     }
-    if pressure.lines.iter().any(|line| !line.is_empty()) && pressure.raw.is_empty() {
+    if pressure.lines.last().is_some_and(|line| !line.is_empty())
+        && pressure.readings.force.is_none()
+        && (pressure.readings.source.is_some() || pressure.readings.pointer)
+    {
         painter.text(
             pad.center_bottom() - egui::Vec2::new(0.0, theme.space(Space::P8)),
             egui::Align2::CENTER_BOTTOM,
@@ -198,22 +366,84 @@ pub(super) fn pressure_ui(ui: &mut Ui, pressure: &mut PressureDialog, theme: &Th
             theme.text_muted(),
         );
     }
-    let label = tr!("show-pen-pressure-graph");
-    let shown = checkbox("sue-paint-pressure-graph", &label, pressure.show_graph).show(ui, theme);
-    if tip(shown, &label, "", theme).clicked() {
-        pressure.show_graph = !pressure.show_graph;
+}
+
+/// Pressure and adjusted output use the same scale as the graph. Tilt is
+/// measured as a fraction of each device axis, not as an angle.
+fn readings_ui(ui: &mut Ui, pressure: &PressureDialog, live: bool, theme: &Theme) {
+    let readings = &pressure.readings;
+    let seen = readings.source.is_some() || readings.pointer;
+    let device = if live {
+        tr!("pressure-live")
+    } else if seen {
+        tr!("pressure-last")
+    } else {
+        tr!("pressure-input")
+    };
+    let caption = |text: &str| RichText::new(text).font(theme.text_font(TextRole::Caption));
+    let row = |ui: &mut Ui, name: &str, value: Option<String>| {
+        ui.horizontal(|ui| {
+            ui.label(caption(name).color(theme.text_muted()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(value) = value {
+                    ui.label(caption(&value).color(theme.text));
+                } else {
+                    ui.label(caption(&tr!("pressure-unavailable")).color(theme.text_muted()));
+                }
+            });
+        })
+        .response
+    };
+    ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
+    row(
+        ui,
+        &device,
+        Some(if seen {
+            readings.device()
+        } else {
+            tr!("pressure-idle")
+        }),
+    );
+    let percent = |f: f32| format!("{}%", sue_lang::number(f64::from(f) * 100.0, 0));
+    for (label, force) in [
+        (tr!("pressure-raw"), readings.force),
+        (
+            tr!("pressure-adjusted"),
+            readings.force.map(|value| pressure.curve.eval(value)),
+        ),
+    ] {
+        row(ui, &label, force.map(percent));
+        if let Some(value) = force {
+            ProgressBar::new(value).label(&label).show(ui, theme);
+        } else {
+            ui.add_space(
+                ProgressBar::thickness(theme, sue_wm::ui::Density::of(ui)) + theme.space(Space::P4),
+            );
+        }
     }
-    if pressure.show_graph {
-        widgets::response_curve(
-            ui,
-            "pen-pressure",
-            &mut pressure.curve,
-            height,
-            widgets::CurveLabels::pressure(),
-            theme,
-        );
-    }
-    Outcome::Open
+    let tilt = row(
+        ui,
+        &tr!("pressure-tilt"),
+        readings
+            .tilt
+            .map(|[x, y]| format!("{} / {}", percent(x), percent(y))),
+    );
+    tip(tilt, &tr!("pressure-tilt-help"), "", theme);
+    row(
+        ui,
+        &tr!("pressure-twist"),
+        readings
+            .twist
+            .map(|twist| format!("{}°", sue_lang::number(f64::from(twist), 0))),
+    );
+    let rate = row(
+        ui,
+        &tr!("pressure-rate"),
+        readings
+            .hz()
+            .map(|hz| tr!("pressure-hz", rate = sue_lang::number(hz, 0))),
+    );
+    tip(rate, &tr!("pressure-rate-help"), "", theme);
 }
 
 impl SuePaint {
@@ -232,6 +462,55 @@ impl SuePaint {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_probe_counts_packet_intervals_per_stroke() {
+        let mut readings = Readings::default();
+        let mut packet = PenSample::at(PenSource::WinTab, [10.0, 50.0], 0.0);
+        packet.pressure = Some(0.45);
+        packet.tilt = Some([-0.25, 0.5]);
+        packet.twist = Some(230.0);
+        packet.eraser = true;
+        for i in 0..101 {
+            packet.time = f64::from(i) / 125.0;
+            readings.record(packet);
+        }
+        assert!(readings.times.len() < 101);
+        assert!((readings.hz().unwrap() - 125.0).abs() < 0.001);
+        let before = readings.clone();
+        packet.kind = PenKind::Up;
+        packet.pressure = None;
+        readings.record(packet);
+        assert_eq!(readings, before);
+        assert_eq!(readings.tilt, Some([-0.25, 0.5]));
+        assert_eq!(readings.twist, Some(230.0));
+        assert!(readings.eraser);
+        packet.kind = PenKind::Down;
+        readings.record(packet);
+        assert_eq!(readings.hz(), None);
+        packet.kind = PenKind::Move;
+        for _ in 0..1000 {
+            readings.record(packet);
+        }
+        assert!(readings.times.len() <= 512);
+        assert_eq!(readings.hz(), None);
+    }
+
+    #[test]
+    fn pressure_probe_mouse_is_not_full_pressure_and_reset_clears_data() {
+        let mut dialog = PressureDialog::new(Response::default());
+        let mut packet = PenSample::at(PenSource::Touch, [100.0, 200.0], 0.0);
+        packet.pressure = Some(0.25);
+        dialog.readings.record(packet);
+        assert_eq!(dialog.readings.force, Some(0.25));
+        packet.source = PenSource::Mouse;
+        packet.pressure = Some(1.0);
+        dialog.readings.record(packet);
+        assert_eq!(dialog.readings.force, None);
+        assert_eq!(dialog.readings.times.len(), 1);
+        dialog.reset();
+        assert_eq!(dialog.readings, Readings::default());
+    }
 
     #[test]
     fn the_default_pen_curve_is_a_little_soft() {

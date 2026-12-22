@@ -3,12 +3,12 @@
 //! imported from a `.clip` and not changed since (its fingerprint is the
 //! one its `clip.foreign` component was made with) goes back exactly as
 //! it was read, with everything Sue does not map; a changed one is
-//! written from Sue's model and its kept data is left out. What the file
-//! held beyond its layers comes back while the canvas keeps its size.
+//! written from Sue's model, retaining independent masks and effects.
+//! What lies beyond the layers comes back while the canvas keeps its size.
 
 use sue_core::{Arena, ComponentKind, Entity, EntityId, PixelFormat, RasterTile2D};
 use sue_io::clip::{
-    ClipBitmap, ClipContent, ClipDocument, ClipLayer, ClipLayerPath, ClipMask, RASTER,
+    ClipAlign, ClipBitmap, ClipContent, ClipDocument, ClipLayer, ClipLayerPath, ClipMask, RASTER,
 };
 use sue_model::picture::{self, LayerKind};
 use sue_model::{BlendMode, Foreign, class};
@@ -57,12 +57,7 @@ fn native_outcome(content: &ClipContent) -> (Outcome, bool) {
 /// Clip Studio drew from more than pixels (text, vector lines, a
 /// correction, a fill) is written as its pixels only, and its own data
 /// is gone from the file.
-fn lost(entity: &Entity) -> Outcome {
-    let Some(layer) =
-        kept(entity, "layer").and_then(|foreign| keep::layer_from(&foreign.data).ok())
-    else {
-        return Outcome::Exact;
-    };
+fn lost(layer: &ClipLayer) -> Outcome {
     if super::to_sue::drawn_by_clip_studio(&layer.columns)
         || !(layer.layer_type == RASTER || layer.is_paper() || layer.is_folder())
     {
@@ -70,6 +65,117 @@ fn lost(entity: &Entity) -> Outcome {
     } else {
         Outcome::Exact
     }
+}
+
+/// A rename, a lock or other row-only edit must not strip native
+/// adjustments, extra text boxes, embedded effects or unknown columns.
+/// Compare the whole layer and mask with only these fields restored.
+fn row_edit(
+    entity: &Entity,
+    mask: Option<&Entity>,
+    foreign: &Foreign,
+    original: &ClipLayer,
+) -> bool {
+    let mut properties = entity.properties().clone();
+    super::to_sue::apply_style(&mut properties, original);
+    (entity.name() != original.name || properties != *entity.properties())
+        && foreign.unchanged(&print::layer_as(entity, mask, &original.name, &properties))
+}
+
+/// Import pads a mask to cover at least its layer. Compare the actual
+/// coverage, including that padding, before reusing the original tiles.
+/// An edit outside the stored rectangle must also invalidate the copy.
+fn unchanged_mask(original: &ClipLayer, raster: &RasterTile2D, at: [i64; 2]) -> bool {
+    let (Some(mask), Some([x, y]), Some(gray)) =
+        (&original.mask, original.mask_at(), raster.bytes())
+    else {
+        return false;
+    };
+    if raster.format() != PixelFormat::Gray8 || raster.width() == 0 {
+        return false;
+    }
+    let (Ok(dx), Ok(dy)) = (
+        usize::try_from(x.saturating_sub(at[0])),
+        usize::try_from(y.saturating_sub(at[1])),
+    ) else {
+        return false;
+    };
+    let Ok(pixels) = mask.bitmap.decode() else {
+        return false;
+    };
+    let (w, h) = (pixels.width as usize, pixels.height as usize);
+    let stride = raster.width() as usize;
+    if pixels.channels != 1
+        || dx.saturating_add(w) > stride
+        || dy.saturating_add(h) > raster.height() as usize
+    {
+        return false;
+    }
+    let outside = if mask.bitmap.white() { 255 } else { 0 };
+    let blank = |row: &[u8]| row.iter().all(|&byte| byte == outside);
+    gray.chunks_exact(stride).enumerate().all(|(row, bytes)| {
+        if row < dy || row >= dy + h {
+            return blank(bytes);
+        }
+        let start = (row - dy) * w;
+        blank(&bytes[..dx])
+            && bytes[dx..dx + w] == pixels.data[start..start + w]
+            && blank(&bytes[dx + w..])
+    })
+}
+
+/// Transfer independent native fields. Preserve the primary text
+/// records across unrelated changes, but never reuse stale render ids.
+fn preserve_details(layer: &mut ClipLayer, original: ClipLayer, dpi: f64) -> bool {
+    let mut same_text = false;
+    let mut text = false;
+    let mut approximate = false;
+    if let (Some(ClipContent::Text(before)), Some(ClipContent::Text(after))) =
+        (&original.content, &mut layer.content)
+    {
+        text = true;
+        layer.id = original.id;
+        layer.uuid = original.uuid;
+        layer.visibility |= original.visibility & !3;
+        // Paint has no frame or full-justification control. They can
+        // still travel with the words in the editable text part.
+        after.frame = before.frame;
+        if after.align == ClipAlign::Start && before.align == ClipAlign::Justify {
+            after.align = before.align;
+        }
+        approximate = after.frame.is_some() || after.align == ClipAlign::Justify;
+        same_text = before == after;
+        if same_text {
+            layer.layer_type = original.layer_type;
+        } else if after.runs.iter().any(|run| !run.text.is_empty()) {
+            // Rebuild the primary records now so the document contains
+            // only the visible language even before its bytes are written.
+            layer.layer_type = sue_io::clip::native::DRAWN;
+            layer.columns.extend(
+                sue_io::clip::native::text_columns(after, dpi, &original.columns)
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value)),
+            );
+        }
+    }
+    let same_effects = layer.effects == original.effects;
+    let has_mask = layer.mask.is_some();
+    layer
+        .columns
+        .extend(original.columns.into_iter().filter(|(key, _)| {
+            (same_effects && key.starts_with("LayerEffect"))
+                || (has_mask && key == "LayerMasking")
+                || (text && key.starts_with("TextLayer") && (same_text || key.contains("Array")))
+                || (same_text
+                    && matches!(
+                        key.as_str(),
+                        "DrawToRenderOffscreenType"
+                            | "DrawToRenderMipmapType"
+                            | "MoveOffsetAndExpandType"
+                            | "MaterialContentType"
+                    ))
+        }));
+    approximate
 }
 
 struct Writing<'a> {
@@ -114,17 +220,30 @@ impl Writing<'_> {
             at.pop();
             let mask =
                 doc::mask_of(self.arena, info.id).and_then(|mask| self.arena.get_by_id(mask).ok());
-            let now = print::layer(entity, mask);
-            if let Some(foreign) = kept(entity, "layer").filter(|foreign| foreign.unchanged(&now))
+            let mut previous = Outcome::Exact;
+            let mut other_locks = 0;
+            let mut original = None;
+            if let Some(foreign) = kept(entity, "layer")
                 && let Ok(mut layer) = keep::layer_from(&foreign.data)
             {
-                layer.children = children;
-                self.report
-                    .lines
-                    .push(Line::new(info.name.clone(), Outcome::Exact));
-                self.paths.push((info.id, path));
-                out.push(layer);
-                continue;
+                let unchanged = foreign.unchanged(&print::layer(entity, mask));
+                if unchanged || row_edit(entity, mask, foreign, &layer) {
+                    if !unchanged {
+                        layer.name.clone_from(&info.name);
+                        self.style(info, &mut layer);
+                        self.all_kept = false;
+                    }
+                    layer.children = children;
+                    self.report
+                        .lines
+                        .push(Line::new(info.name.clone(), Outcome::Exact));
+                    self.paths.push((info.id, path));
+                    out.push(layer);
+                    continue;
+                }
+                previous = lost(&layer);
+                other_locks = layer.lock & !(super::LOCK_EDIT | super::LOCK_ALPHA);
+                original = Some(layer);
             }
             self.all_kept = false;
             let made = if folder {
@@ -133,12 +252,12 @@ impl Writing<'_> {
                 self.layer(entity, info)
             }
             .map(|(layer, outcome, lost)| {
-                // Written again in Clip Studio's own storage, it is live
-                // there, whatever it was read as.
-                let outcome = if outcome == Outcome::Native {
+                // A rewritten native layer stays live. Sue-only corrections
+                // have no rendered pixels to call a flattened copy.
+                let outcome = if matches!(outcome, Outcome::Native | Outcome::SueOnly) {
                     outcome
                 } else {
-                    outcome.max(self::lost(entity))
+                    outcome.max(previous)
                 };
                 (layer, outcome, lost)
             });
@@ -149,6 +268,7 @@ impl Writing<'_> {
                 continue;
             };
             let (effects, lost) = layers::effects_out(entity);
+            layer.lock |= other_locks;
             approximated |= lost;
             if effects.is_some() && outcome == Outcome::Exact {
                 outcome = Outcome::Live;
@@ -160,9 +280,12 @@ impl Writing<'_> {
                 layer.draw_color = color;
             }
             layer.palette_color = layers::palette_out(entity);
-            if let Some(mask) = self.mask(info, &layer) {
+            if let Some(mask) = self.mask(info, &layer, original.as_mut()) {
                 layer.mask = Some(mask);
                 layer.set_mask_enabled(doc::mask_on(self.arena, info.id));
+            }
+            if let Some(original) = original {
+                approximated |= preserve_details(&mut layer, original, self.dpi);
             }
             self.report
                 .lines
@@ -177,7 +300,12 @@ impl Writing<'_> {
     fn style(&self, info: &doc::LayerInfo, layer: &mut ClipLayer) {
         layer.opacity = (f64::from(info.style.opacity.clamp(0.0, 1.0)) * 256.0).round() as i64;
         layer.set_visible(info.style.visible);
-        layer.clip = i64::from(info.style.clip);
+        layer.lock = (layer.lock & !(super::LOCK_EDIT | super::LOCK_ALPHA))
+            | (i64::from(info.locked) * super::LOCK_EDIT)
+            | (i64::from(info.alpha_locked) * super::LOCK_ALPHA);
+        if layer.clipped() != info.style.clip {
+            layer.clip = i64::from(info.style.clip);
+        }
         layer.draft = info.style.draft;
         layer.reference = doc::is_reference(self.arena, info.id);
     }
@@ -219,7 +347,9 @@ impl Writing<'_> {
                     ClipBitmap::color(raster.width(), raster.height(), &pixels),
                 );
                 let format_lost = raster.format() != PixelFormat::Rgba8;
-                if let Some((content, lost)) = layers::content_out(entity, [x, y], self.dpi) {
+                if let Some((content, lost)) =
+                    layers::content_out(self.arena, entity, [x, y], self.dpi)
+                {
                     // Text and vector lines: Clip Studio gets them in its
                     // own storage where it has a place for them (and the
                     // pixels Sue drew), Sue gets the words and the lines.
@@ -255,7 +385,7 @@ impl Writing<'_> {
                     None => (ClipBitmap::color(width, height, &[]), [0, 0]),
                 };
                 if let Some((content, lost)) =
-                    layers::content_out(entity, info.style.offset, self.dpi)
+                    layers::content_out(self.arena, entity, info.style.offset, self.dpi)
                 {
                     let correction = matches!(content, ClipContent::Correction(_));
                     let (native, studio_lost) = native_outcome(&content);
@@ -294,10 +424,26 @@ impl Writing<'_> {
     }
 
     /// `layer`'s mask, as a one channel bitmap where it sits.
-    fn mask(&self, info: &doc::LayerInfo, layer: &ClipLayer) -> Option<ClipMask> {
+    fn mask(
+        &self,
+        info: &doc::LayerInfo,
+        layer: &ClipLayer,
+        original: Option<&mut ClipLayer>,
+    ) -> Option<ClipMask> {
         let mask = doc::mask_of(self.arena, info.id)?;
         let raster = doc::raster(self.arena, mask)?;
         let at = doc::mask_offset(self.arena, info.id)?;
+        if let Some(original) = original
+            && unchanged_mask(original, raster, at)
+            && let Some(mut kept) = original.mask.take()
+        {
+            for (axis, value) in kept.offset.iter_mut().enumerate() {
+                *value = value
+                    .saturating_add(original.offset[axis])
+                    .saturating_sub(layer.offset[axis]);
+            }
+            return Some(kept);
+        }
         let (w, h) = (raster.width(), raster.height());
         let mut values = Vec::with_capacity(w as usize * h as usize);
         for y in 0..i64::from(h) {
@@ -306,7 +452,10 @@ impl Writing<'_> {
             }
         }
         Some(ClipMask {
-            offset: [at[0] - layer.offset[0], at[1] - layer.offset[1]],
+            offset: [
+                at[0].saturating_sub(layer.offset[0]),
+                at[1].saturating_sub(layer.offset[1]),
+            ],
             offscreen_offset: [0, 0],
             bitmap: ClipBitmap::gray(w, h, &values, false),
         })
@@ -356,6 +505,15 @@ pub fn document(arena: &Arena, picture: EntityId) -> Result<(ClipDocument, Repor
     let parts = extras::parts(arena, picture, &writing.paths);
     let unchanged = kept_parts == Some(parts.print());
     if unchanged {
+        // Guides, scale marks and other unsupported settings do not
+        // change the encoded parts. Their omission still needs reporting.
+        writing.report.parts.extend(
+            parts
+                .lines
+                .iter()
+                .filter(|line| line.approximated || line.outcome == Outcome::LeftOut)
+                .cloned(),
+        );
         // A layer written again holds none of them: what hangs on it
         // goes back on it.
         parts.put_on(&mut doc, &writing.remade);

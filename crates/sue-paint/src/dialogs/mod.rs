@@ -24,12 +24,18 @@ pub mod hand_scanner;
 mod lines_tones;
 mod modifiers;
 mod new;
+mod pattern;
+pub(crate) mod poses;
+mod preflight;
 mod pressure;
 mod register;
+mod scene_snapshot;
 mod settings;
 mod story;
 mod text;
 mod timelapse;
+mod views;
+pub(crate) mod webtoon;
 
 use egui::{Response, Ui, vec2};
 use sue_core::EntityId;
@@ -53,7 +59,7 @@ use modifiers::modifiers_ui;
 use pressure::pressure_ui;
 pub(crate) use register::RegisterForm;
 use settings::{shortcuts_ui, workspace_ui};
-use story::{page_settings_ui, story_editor_ui, story_info_ui, webtoon_ui};
+use story::{page_settings_ui, story_info_ui};
 use text::text_ui;
 
 pub(crate) use crate::gradient_bar::GradientLibrary;
@@ -74,7 +80,7 @@ pub(crate) use new::{CanvasPreset, NEW_PRESET_TARGET, NewDialog, Project, new_pr
 pub(crate) use pressure::{DEFAULT_PEN_PRESSURE, PEN_PRESSURE, PressureDialog};
 #[cfg(test)]
 pub(crate) use settings::GESTURES;
-pub(crate) use story::{PageSettings, PagesDialog, StoryInfo};
+pub(crate) use story::{PageSettings, PagesDialog, StoryEditor, StoryInfo};
 pub(crate) use timelapse::TimelapseDialog;
 
 /// An open dialog.
@@ -83,6 +89,7 @@ pub(crate) use timelapse::TimelapseDialog;
 pub(crate) enum Dialog {
     /// Edit, Advanced Fill (its settings live on the studio).
     AdvancedFill,
+    AutoPreview(Box<crate::panels::auto_action::preview::Preview>),
     New(NewDialog),
     Filter(FilterDialog),
     Shortcuts,
@@ -113,6 +120,8 @@ pub(crate) enum Dialog {
     Timelapse(Box<TimelapseDialog>),
     /// Register Material, Image: its name, tags, place and settings.
     Material(register::RegisterForm),
+    /// A repeating tile, new or reopened from Layer Property.
+    Pattern(pattern::PatternDialog),
     /// Register Material, Template: its name.
     Template(String),
     /// View, Webtoon Display Settings.
@@ -124,21 +133,27 @@ pub(crate) enum Dialog {
     /// Select Color Gamut: the tolerance and whether it looks at every
     /// layer.
     Gamut(f32, bool),
-    /// Export Webtoon: the height each piece is cut at and the width the
-    /// pieces are scaled to, in pixels.
-    Webtoon(u32, u32),
+    /// Export Webtoon, including a scrollable reader and file boundaries.
+    Webtoon(Box<webtoon::Webtoon>),
     /// Edit Timeline: frames a second and length in frames.
     Timeline(u32, u32),
     /// New 3D Layer: which of Sue Paint's shapes.
     Shape3D(usize),
     /// Register Workspace: its name.
     Workspace(String),
+    WorkspaceImport(crate::extras::transfer::Preview),
     /// Manage Workspaces.
     Workspaces,
     /// A page to read: its title and paragraphs.
     Message(String, Vec<String>),
-    /// Print Settings, or Print when set.
-    Print(crate::print::PrintSettings, bool),
+    /// A whole-book report at the pages' original sizes.
+    Preflight(Box<preflight::Preflight>),
+    /// Print Settings, or Print when set, with optional paper checks.
+    Print(
+        crate::print::PrintSettings,
+        bool,
+        Option<Box<preflight::Preflight>>,
+    ),
     /// Modifier Key Settings: what the keys, the wheel and the buttons do
     /// on the canvas.
     Modifiers(Box<ModifiersDialog>),
@@ -147,20 +162,25 @@ pub(crate) enum Dialog {
     /// Canvas Properties.
     CanvasProperties(CanvasProperties),
     /// Color Profile Preview Settings: which profile.
-    Proof(usize),
+    Proof(crate::studio::proof::ProofSettings),
     /// Change Page Settings.
     PageSettings(PageSettings),
     /// Change Story Information.
     StoryInfo(StoryInfo),
-    /// The Story Editor: each text layer's page number, page, layer and
-    /// words.
-    StoryEditor(Vec<(usize, sue_core::EntityId, sue_core::EntityId, String)>),
+    /// Proofreading drafts, until OK keeps them as one edit.
+    StoryEditor(Box<StoryEditor>),
     /// Convert Layer: the layer and what it becomes.
     Convert(ConvertDialog),
     /// File, Manage Fonts: Sue's shared font list.
     Fonts(sue_wm::fonts::FontManager),
     /// Convert to Lines and Tones: its settings and live preview.
     LinesTones(LinesTonesDialog),
+    /// Depth-sorted image of selected models, reviewed before committing.
+    SceneSnapshot(scene_snapshot::Review),
+    /// Preview gestures, partial poses, mirrors or a frame in a motion clip.
+    Poses(Box<poses::Library>),
+    /// Orbit the selected object from four independent viewpoints.
+    Views(Box<views::Inspector>),
     /// View, Grid Settings: the picture and its grid as set so far.
     Grid(EntityId, crate::grid::Grid),
     /// Layer, Ruler/Frame, Divide Frame Border Equally.
@@ -400,6 +420,7 @@ impl Dialog {
             Dialog::Onion(_) => Look::new(tr!("onion-skin-settings"), Form, ok()),
             Dialog::Timelapse(_) => Look::new(tr!("export-timelapse"), Form, ok()),
             Dialog::Material(_) => Look::new(tr!("register-material"), Form, ok()),
+            Dialog::Pattern(form) => Look::new(form.title(), Form, ok()),
             Dialog::Template(_) => Look::new(tr!("register-template"), Form, ok()),
             Dialog::WebtoonDisplay(_) => Look::new(tr!("webtoon-display-settings"), Form, ok()),
             Dialog::SelectBy(kind, _) => Look::new(
@@ -413,14 +434,29 @@ impl Dialog {
                 ok(),
             ),
             Dialog::Gamut(..) => Look::new(tr!("select-color-gamut"), Form, ok()),
-            Dialog::Webtoon(..) => Look::new(tr!("export-webtoon"), Form, ok()),
+            Dialog::Webtoon(_) => Look::new(tr!("export-webtoon"), Width::Points(720.0), ok()),
             Dialog::Timeline(..) => Look::new(tr!("change-frame-rate"), Narrow, ok()),
             Dialog::Shape3D(_) => Look::new(tr!("new-3d-layer"), Narrow, ok()),
             Dialog::Workspace(_) => Look::new(tr!("register-workspace"), Form, ok()),
+            Dialog::WorkspaceImport(_) => Look::new(
+                tr!("workspace-import-title"),
+                Form,
+                Footer {
+                    accept: Some(tr!("import")),
+                    ..ok()
+                },
+            ),
             Dialog::Workspaces => Look::new(tr!("manage-workspaces"), Form, Footer::none()),
             Dialog::Message(title, _) => Look::new(title.clone(), Wide, Footer::close()).room(11.5),
-            Dialog::Print(_, true) => Look::new(tr!("print"), Form, ok()),
-            Dialog::Print(_, false) => Look::new(tr!("print-settings"), Form, ok()),
+            Dialog::Preflight(_) => Look::new(
+                tr!("preflight-title"),
+                Width::Points(704.0),
+                Footer::accept_only(tr!("close")),
+            ),
+            Dialog::Print(_, true, _) => Look::new(tr!("print"), Width::Points(688.0), ok()),
+            Dialog::Print(_, false, _) => {
+                Look::new(tr!("print-settings"), Width::Points(688.0), ok())
+            }
             // Its rows fill the dialog down to Reset and the note.
             Dialog::Modifiers(_) => Look::new(
                 tr!("modifier-key-settings"),
@@ -429,6 +465,16 @@ impl Dialog {
             )
             .fixed(MODIFIERS_SIZE.y),
             Dialog::AdvancedFill => Look::new(tr!("advanced-fill"), Wide, ok()),
+            Dialog::AutoPreview(preview) => Look::new(
+                tr!("auto-preview-title"),
+                Wide,
+                Footer {
+                    accept: preview.apply_caption(),
+                    cancel: Some(tr!("cancel")),
+                    extra: preview.can_save().then(|| tr!("auto-preview-save")),
+                    danger: false,
+                },
+            ),
             Dialog::CommandBar(bar) => Look::new(
                 bar.title(),
                 Width::Points(COMMAND_BAR_SIZE.x),
@@ -440,11 +486,26 @@ impl Dialog {
             Dialog::Proof(_) => Look::new(tr!("color-profile-preview-settings"), Form, ok()),
             Dialog::PageSettings(_) => Look::new(tr!("change-page-settings"), Form, ok()),
             Dialog::StoryInfo(_) => Look::new(tr!("change-story-information"), Form, ok()),
-            Dialog::StoryEditor(_) => Look::new(tr!("story-editor"), Wide, ok())
-                .room(13.0)
+            Dialog::StoryEditor(_) => Look::new(tr!("story-editor"), Width::Forms, ok())
+                .room(9.5)
                 .enter_is_the_bodys(),
             Dialog::Convert(_) => Look::new(tr!("convert-layer"), Form, ok()),
+            Dialog::LinesTones(dialog) if dialog.is_3d() => {
+                Look::new(tr!("lt-3d-title"), Width::Forms, ok())
+            }
             Dialog::LinesTones(_) => Look::new(tr!("convert-to-lines-and-tones"), Wide, ok()),
+            Dialog::Views(inspector) => Look::new(
+                tr!("views-3d-title"),
+                Width::Points(820.0),
+                inspector.footer(),
+            )
+            .fixed(548.0),
+            Dialog::Poses(library) => {
+                Look::new(library.title(), Width::Points(860.), library.footer()).fixed(522.)
+            }
+            Dialog::SceneSnapshot(review) => {
+                Look::new(tr!("scene-snapshot"), Form, review.footer())
+            }
             Dialog::Grid(..) => Look::new(tr!("grid-settings"), Narrow, ok()),
             // These draw their own buttons.
             Dialog::DivideFrame(_) => {
@@ -516,6 +577,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         self.save_ask_ui(ctx, cx, theme);
+        self.check_storyboard_owner(cx);
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
@@ -536,7 +598,13 @@ impl SuePaint {
             &look.title,
             theme,
         )
-        .host(DialogHost::Window)
+        // The full tablet stream is routed to the main window. Keep
+        // its calibration pad in that window, even on the desktop.
+        .host(if matches!(dialog, Dialog::Pressure(_)) {
+            DialogHost::Embedded
+        } else {
+            DialogHost::Window
+        })
         .width(width)
         // Moved by its title bar and sized from its edges; it opens where
         // it was last left, at the size it was made.
@@ -552,8 +620,19 @@ impl SuePaint {
         }
         if let Some(points) = look.fixed {
             // Never taller than the window less the dialog's own frame.
-            let room = ctx.content_rect().height() - theme.space(Space::P48) * 4.0;
-            host = host.height(points.min(room).max(theme.space(Space::P48)));
+            let screen = ctx.content_rect();
+            let room = screen.height() - theme.space(Space::P48) * 4.0;
+            let height = if matches!(dialog, Dialog::Poses(_) | Dialog::Views(_))
+                && screen.width().min(screen.height()) < 640.
+            {
+                // Keep both the gallery and the confirmation row in reach
+                // when the phone turns sideways. Ask the host for its actual
+                // touch margins and footer height, including wrapped buttons.
+                (screen.height() - host.chrome_height(ctx) - theme.space(Space::P16)).min(740.)
+            } else {
+                points.min(room)
+            };
+            host = host.height(height.max(theme.space(Space::P48)));
         }
         if look.enter_is_the_bodys {
             host = host.enter_is_the_bodys();
@@ -606,6 +685,7 @@ impl SuePaint {
             Outcome::Ok => self.dialog_ok(cx, dialog),
             Outcome::Cancel => self.dialog_cancel(cx, dialog),
         }
+        self.sync_storyboard_sound(cx);
     }
 
     /// The open dialog's body: one function per kind of dialog, each
@@ -624,6 +704,10 @@ impl SuePaint {
         match dialog {
             Dialog::New(new) => self.new_dialog_ui(ui, new, cx, theme),
             Dialog::AdvancedFill => self.advanced_fill_dialog_ui(ui, theme),
+            Dialog::AutoPreview(preview) => {
+                preview.show(ui, theme, &cx.world.arena);
+                Outcome::Open
+            }
             Dialog::Filter(filter) => self.filter_dialog_ui(ui, filter, cx, theme),
             Dialog::Pressure(pressure) => pressure_ui(ui, pressure, theme),
             Dialog::Pages(preview) => self.binding_ui(ui, preview, cx, theme),
@@ -635,25 +719,36 @@ impl SuePaint {
             Dialog::Onion(onion) => onion_ui(ui, onion, theme),
             Dialog::SelectBy(kind, amount) => select_by_ui(ui, kind, amount, theme),
             Dialog::Workspace(name) => workspace_ui(ui, name, theme),
+            Dialog::WorkspaceImport(preview) => {
+                preview.show(ui, theme);
+                Outcome::Open
+            }
             Dialog::Workspaces => self.workspaces_ui(ui, cx, theme),
-            Dialog::Print(settings, printing) => print_ui(ui, settings, *printing, theme),
+            Dialog::Preflight(report) => report.show(self, ui, cx, theme),
+            Dialog::Print(settings, printing, report) => {
+                print_ui(self, ui, settings, *printing, cx, theme, report)
+            }
             Dialog::Modifiers(chosen) => modifiers_ui(ui, chosen, theme),
             Dialog::CommandBar(bar) => self.command_bar_ui(ui, bar, cx, room, theme),
             Dialog::PageSettings(settings) => page_settings_ui(ui, settings, theme),
             Dialog::StoryInfo(info) => story_info_ui(ui, info, theme),
-            Dialog::StoryEditor(texts) => story_editor_ui(ui, texts, room, theme),
-            Dialog::Proof(profile) => proof_ui(ui, profile, theme),
+            Dialog::StoryEditor(editor) => self.story_editor_ui(ui, editor, cx, room, theme),
+            Dialog::Proof(profile) => proof_ui(ui, profile, cx, theme),
             Dialog::CanvasProperties(props) => canvas_properties_ui(ui, props, theme),
             Dialog::Convert(convert) => convert_ui(ui, convert, theme),
             Dialog::LinesTones(lines) => lines_tones_ui(ui, lines, theme),
+            Dialog::Poses(library) => library.show(ui, theme),
+            Dialog::Views(inspector) => inspector.show(ui, theme),
+            Dialog::SceneSnapshot(review) => review.show(ui, theme),
             Dialog::Grid(_, grid) => grid_ui(ui, grid, theme),
             Dialog::Message(_, paragraphs) => message_ui(ui, paragraphs, room, theme),
             Dialog::Gamut(tolerance, all) => gamut_ui(ui, tolerance, all, theme),
-            Dialog::Webtoon(height, width) => webtoon_ui(ui, height, width, theme),
+            Dialog::Webtoon(form) => form.show(ui, cx, theme),
             Dialog::DivideFrame(spec) => crate::comic::divide_frame_ui(ui, spec, theme),
             Dialog::Timeline(fps, length) => timeline_ui(ui, fps, length, theme),
             Dialog::Shape3D(kind) => shape_3d_ui(ui, kind, theme),
             Dialog::Material(form) => register::register_ui(ui, form, theme),
+            Dialog::Pattern(form) => form.show(ui, theme),
             Dialog::Template(name) => assets::template_ui(ui, name, theme),
             Dialog::WebtoonDisplay(display) => assets::webtoon_display_ui(ui, display, theme),
             Dialog::Timelapse(dialog) => dialog.ui(ui, theme),
@@ -665,7 +760,7 @@ impl SuePaint {
             Dialog::Resolution(resolution) => resolution_ui(ui, resolution, theme),
             Dialog::Shortcuts => shortcuts_ui(ui, cx, room, change_keys, theme),
             Dialog::SimpleTone(tone) => Self::simple_tone_ui(ui, tone, theme),
-            Dialog::Anim(dialog) => dialog.ui(ui, theme),
+            Dialog::Anim(dialog) => dialog.ui(ui, theme, &cx.world.arena),
             Dialog::Color(color) => self.color_dialog_ui(ui, color, theme),
             Dialog::Fonts(manager) => {
                 if sue_wm::fonts::manage_ui(ui, manager, theme) {
@@ -683,6 +778,7 @@ impl SuePaint {
         match dialog {
             Dialog::New(new) => self.canvas_preset(cx, new, true),
             Dialog::Pressure(pressure) => pressure.reset(),
+            Dialog::AutoPreview(preview) => self.save_preview_action(cx, preview),
             _ => {}
         }
     }
@@ -712,6 +808,7 @@ impl SuePaint {
         match dialog {
             Dialog::New(new) => self.new_ok(cx, &new),
             Dialog::AdvancedFill => self.advanced_fill_now(cx),
+            Dialog::AutoPreview(preview) => self.apply_preview_action(cx, &preview),
             Dialog::Filter(filter) => self.keep_filter(cx, &filter),
             Dialog::Pressure(pressure) => Self::pressure_ok(cx, &pressure),
             Dialog::Frame(frame) => self.add_frame_layer(cx, frame),
@@ -720,24 +817,29 @@ impl SuePaint {
             Dialog::Perspective(perspective) => self.perspective_ok(cx, perspective),
             Dialog::Timelapse(dialog) => self.ask_export_timelapse(cx, dialog.export),
             Dialog::Material(form) => self.register_material(cx, &form),
+            Dialog::Pattern(form) => self.pattern_ok(cx, form),
             Dialog::Template(name) => self.register_template(cx, &name),
             Dialog::WebtoonDisplay(display) => self.webtoon_display_ok(cx, display),
             Dialog::SelectBy(3, width) => self.outline_selection(cx, width),
             Dialog::SelectBy(kind, amount) => self.select_by_ok(kind, amount),
             Dialog::Gamut(tolerance, all) => self.select_gamut(cx, tolerance, all),
             Dialog::Workspace(name) => self.workspace_ok(cx, &name),
+            Dialog::WorkspaceImport(preview) => self.accept_workspace_file(cx, preview),
             Dialog::Workspaces | Dialog::CommandBar(_) => self.save_extras(cx),
-            Dialog::Print(settings, printing) => self.print_ok(cx, settings, printing),
+            Dialog::Print(settings, printing, _) => self.print_ok(cx, settings, printing),
             Dialog::Modifiers(chosen) => self.keep_modifier_map(chosen.map, cx),
             Dialog::PageSettings(settings) => self.page_settings_ok(cx, &settings),
             Dialog::StoryInfo(info) => Self::story_info_ok(cx, &info),
-            Dialog::StoryEditor(texts) => Self::story_editor_ok(cx, texts),
+            Dialog::StoryEditor(editor) => self.story_editor_ok(cx, editor),
             Dialog::Proof(profile) => self.proof_ok(profile),
             Dialog::CanvasProperties(props) => Self::canvas_properties_ok(cx, &props),
             Dialog::Convert(convert) => self.convert_ok(cx, &convert),
             Dialog::LinesTones(lines) => self.lines_tones_ok(cx, &lines),
+            Dialog::Poses(library) => self.use_pose_library(cx, *library),
+            Dialog::Views(inspector) => self.use_3d_camera(cx, *inspector),
+            Dialog::SceneSnapshot(review) => self.place_scene_snapshot(cx, review),
             Dialog::Grid(picture, grid) => Self::grid_ok(cx, picture, grid),
-            Dialog::Webtoon(height, width) => self.ask_export_webtoon(cx, height, width),
+            Dialog::Webtoon(form) => self.accept_webtoon(cx, form),
             Dialog::DivideFrame(spec) => self.divide_frame_ok(cx, &spec),
             Dialog::Shape3D(kind) => self.shape_3d_ok(cx, kind),
             Dialog::Timeline(fps, length) => self.timeline_ok(cx, fps, length),
@@ -753,6 +855,7 @@ impl SuePaint {
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
             Dialog::HandScanner => self.hand_scanner_end(cx, true),
             Dialog::Message(..)
+            | Dialog::Preflight(_)
             | Dialog::Shortcuts
             | Dialog::Pages(_)
             | Dialog::Comps(_)
@@ -776,6 +879,7 @@ impl SuePaint {
             Dialog::Workspaces | Dialog::CommandBar(_) => self.save_extras(cx),
             Dialog::New(_)
             | Dialog::AdvancedFill
+            | Dialog::AutoPreview(_)
             | Dialog::Pressure(_)
             | Dialog::Pages(_)
             | Dialog::Comps(_)
@@ -789,6 +893,7 @@ impl SuePaint {
             | Dialog::Onion(_)
             | Dialog::Timelapse(_)
             | Dialog::Material(_)
+            | Dialog::Pattern(_)
             | Dialog::Template(_)
             | Dialog::WebtoonDisplay(_)
             | Dialog::SelectBy(..)
@@ -797,7 +902,9 @@ impl SuePaint {
             | Dialog::Timeline(..)
             | Dialog::Shape3D(_)
             | Dialog::Workspace(_)
+            | Dialog::WorkspaceImport(_)
             | Dialog::Message(..)
+            | Dialog::Preflight(_)
             | Dialog::Print(..)
             | Dialog::Modifiers(_)
             | Dialog::CanvasProperties(_)
@@ -807,6 +914,9 @@ impl SuePaint {
             | Dialog::StoryEditor(_)
             | Dialog::Convert(_)
             | Dialog::LinesTones(_)
+            | Dialog::Views(_)
+            | Dialog::Poses(_)
+            | Dialog::SceneSnapshot(_)
             | Dialog::Grid(..)
             | Dialog::Shortcuts
             | Dialog::Fonts(_)
@@ -849,6 +959,21 @@ pub(crate) fn bare(text: String) -> String {
         text
     } else {
         kept.to_owned()
+    }
+}
+
+/// White print stock and the portion of a page that lands on it.
+/// The caller clips to the paper and adds any guides above it.
+fn paper_preview(
+    painter: &egui::Painter,
+    paper: egui::Rect,
+    ink: egui::Rect,
+    texture: Option<egui::TextureId>,
+) {
+    painter.rect_filled(paper, egui::CornerRadius::ZERO, egui::Color32::WHITE);
+    if let Some(id) = texture {
+        let uv = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::ONE);
+        painter.image(id, ink, uv, crate::panels::run_button::UNTINTED);
     }
 }
 

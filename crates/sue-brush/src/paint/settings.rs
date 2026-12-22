@@ -26,6 +26,11 @@ pub mod key {
     pub const AMOUNT_OF_PAINT: &str = "paint.amount_of_paint";
     /// Multiplies the brush's color stretch (`mix.pull`); 1 leaves it.
     pub const COLOR_STRETCH: &str = "paint.color_stretch";
+    /// Presence loads the brush's two sides separately. The value is the
+    /// width of the transition as a fraction of the tip.
+    pub const SPLIT_LOAD: &str = "paint.split_load";
+    /// Orientation of the two colors relative to the tip, in degrees.
+    pub const LOAD_ANGLE: &str = "paint.load_angle";
     /// A sprayed particle's diameter: pixels, or a share of the brush's
     /// size when the particle size is linked to it.
     pub const PARTICLE_SIZE: &str = "paint.particle_size";
@@ -41,6 +46,8 @@ pub mod key {
     pub const DUAL_SPACING: &str = "paint.dual_spacing";
     /// How far the second tip's dabs fall from the line, in its sizes.
     pub const DUAL_SCATTER: &str = "paint.dual_scatter";
+    /// How strongly pigment gathers without changing hue, 0 to 1.
+    pub const WATERCOLOR_POOLING: &str = "paint.watercolor_pooling";
     /// How far in from the stroke's rim the watercolor edge reaches, in
     /// pixels.
     pub const WATERCOLOR_RANGE: &str = "paint.watercolor_range";
@@ -65,6 +72,8 @@ pub mod key {
 /// The tagged fields (switches and choices) the behaviours store on a
 /// preset, beside the brush model's own.
 pub mod field {
+    /// The wet brush's color wheel. Absent for classic RGB mixing.
+    pub const MIXING_SPACE: &str = "paint.mixing_space";
     /// How a several-picture tip takes its pictures: [`super::TipOrder`].
     pub const TIP_ORDER: &str = "paint.tip_order";
     /// Flip the tip across: [`super::Flip`].
@@ -108,6 +117,8 @@ pub mod field {
     pub const WATERCOLOR: &str = "paint.watercolor";
     /// The edge is made once the pen lifts, not while drawing: a flag.
     pub const WATERCOLOR_AFTER: &str = "paint.watercolor_after";
+    /// Vivid style, as two space-separated fractions, strength and vividness.
+    pub const WATERCOLOR_VIVID: &str = "paint.watercolor_vivid";
     /// Corners stay sharp (on, the default) or are rounded: a flag.
     pub const SHARP_ANGLES: &str = "paint.sharp_angles";
     /// The brush lays a halftone: a flag.
@@ -127,12 +138,15 @@ pub fn register(registry: &mut BrushRegistry) {
         ParamDef::new(key::PAINT_DENSITY, Unit::Share, 1.0, 0.0, 1.0),
         ParamDef::new(key::AMOUNT_OF_PAINT, Unit::Share, 1.0, 0.0, 1.0),
         ParamDef::new(key::COLOR_STRETCH, Unit::Share, 1.0, 0.0, 1.0),
+        ParamDef::new(key::SPLIT_LOAD, Unit::Share, 0.35, 0.0, 1.0),
+        ParamDef::new(key::LOAD_ANGLE, Unit::Degrees, 0.0, -180.0, 180.0),
         ParamDef::new(key::PARTICLE_SIZE, Unit::Pixels, 0.15, 0.0, 2000.0),
         ParamDef::new(key::PARTICLE_DENSITY, Unit::Pixels, 12.0, 1.0, 256.0),
         ParamDef::new(key::SPRAY_DEVIATION, Unit::Share, 0.0, 0.0, 1.0),
         ParamDef::new(key::DUAL_SIZE, Unit::Pixels, 0.5, 0.0, 2000.0),
         ParamDef::new(key::DUAL_SPACING, Unit::Sizes, 0.5, 0.0, 100.0),
         ParamDef::new(key::DUAL_SCATTER, Unit::Sizes, 0.5, 0.0, 100.0),
+        ParamDef::new(key::WATERCOLOR_POOLING, Unit::Share, 0.0, 0.0, 1.0),
         ParamDef::new(key::WATERCOLOR_RANGE, Unit::Pixels, 6.0, 0.0, 200.0),
         ParamDef::new(key::WATERCOLOR_OPACITY, Unit::Share, 0.55, 0.0, 1.0),
         ParamDef::new(key::WATERCOLOR_DARKNESS, Unit::Share, 0.35, 0.0, 1.0),
@@ -349,6 +363,25 @@ impl Default for DualBrush {
     }
 }
 
+/// The Vivid edge keeps the interior of a wash intact. Its strength
+/// controls the color change at the rim, independent of its brightness.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VividEdge {
+    /// Amount of color change, 0 to 1.
+    pub strength: f32,
+    /// From a deep stain to a bright, saturated rim, 0 to 1.
+    pub vividness: f32,
+}
+
+impl Default for VividEdge {
+    fn default() -> Self {
+        Self {
+            strength: 0.65,
+            vividness: 0.7,
+        }
+    }
+}
+
 /// The watercolor edge: the paint gathers at the stroke's rim, as wet
 /// paint does when it dries, and the inside stays lighter.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -427,6 +460,11 @@ pub struct Behaviours {
     pub dual: Option<DualBrush>,
     /// The watercolor edge.
     pub watercolor: Option<WatercolorEdge>,
+    /// The Vivid style, in place of the standard watercolor finish.
+    pub vivid: Option<VividEdge>,
+    /// Pigment pooling at the watercolor edge. Zero keeps the original
+    /// finish and leaves mixing strokes alone.
+    pub pooling: f32,
     /// Corners stay sharp; off, they are rounded within the brush's
     /// radius.
     pub sharp_angles: bool,
@@ -451,6 +489,8 @@ impl Default for Behaviours {
             texture: None,
             dual: None,
             watercolor: None,
+            vivid: None,
+            pooling: 0.0,
             sharp_angles: true,
             tone: None,
             behind: false,
@@ -577,6 +617,14 @@ impl Behaviours {
             });
         }
         if on(field::WATERCOLOR) {
+            behaviours.vivid = name(field::WATERCOLOR_VIVID).and_then(|text| {
+                let (strength, vividness) = text.split_once(' ')?;
+                Some(VividEdge {
+                    strength: super::math::unit(strength.parse().ok()?),
+                    vividness: super::math::unit(vividness.parse().ok()?),
+                })
+            });
+            behaviours.pooling = super::math::unit(number(key::WATERCOLOR_POOLING));
             behaviours.watercolor = Some(WatercolorEdge {
                 range: number(key::WATERCOLOR_RANGE),
                 opacity: number(key::WATERCOLOR_OPACITY),
@@ -604,6 +652,10 @@ impl Behaviours {
     /// are; a setting at its default is still written, so what a person
     /// chose reads back the same in a build whose defaults differ.
     pub fn write_to(&self, preset: &mut BrushPreset) {
+        let vivid = self.watercolor.and(self.vivid);
+        if vivid.is_none() {
+            preset.extra.retain(|(k, _)| k != field::WATERCOLOR_VIVID);
+        }
         let mut put = |field: &str, bytes: Vec<u8>| {
             if let Some(slot) = preset.extra.iter_mut().find(|(k, _)| k == field) {
                 slot.1 = bytes;
@@ -638,6 +690,12 @@ impl Behaviours {
         put(field::WATERCOLOR, flag(self.watercolor.is_some()));
         if let Some(edge) = &self.watercolor {
             put(field::WATERCOLOR_AFTER, flag(edge.after_stroke));
+            if let Some(vivid) = vivid {
+                put(
+                    field::WATERCOLOR_VIVID,
+                    format!("{} {}", vivid.strength, vivid.vividness).into_bytes(),
+                );
+            }
         }
         put(field::TONE, flag(self.tone.is_some()));
         if let Some(tone) = &self.tone {
@@ -655,6 +713,11 @@ impl Behaviours {
         }
 
         preset.set(key::PAINT_DENSITY, self.paint_density);
+        if self.watercolor.is_some() && self.pooling > 0.0 {
+            preset.set(key::WATERCOLOR_POOLING, self.pooling.min(1.0));
+        } else {
+            preset.unset(key::WATERCOLOR_POOLING);
+        }
         if let Some(spray) = &self.spray {
             preset.set(key::PARTICLE_SIZE, spray.size);
             preset.set(key::PARTICLE_DENSITY, spray.density);
@@ -752,6 +815,8 @@ mod tests {
                 blur: 2.0,
                 after_stroke: true,
             }),
+            vivid: Some(VividEdge::default()),
+            pooling: 0.65,
             sharp_angles: false,
             tone: Some(Tone {
                 cell: 8.0,
@@ -842,12 +907,15 @@ mod tests {
             key::PAINT_DENSITY,
             key::AMOUNT_OF_PAINT,
             key::COLOR_STRETCH,
+            key::SPLIT_LOAD,
+            key::LOAD_ANGLE,
             key::PARTICLE_SIZE,
             key::PARTICLE_DENSITY,
             key::SPRAY_DEVIATION,
             key::DUAL_SIZE,
             key::DUAL_SPACING,
             key::DUAL_SCATTER,
+            key::WATERCOLOR_POOLING,
             key::WATERCOLOR_RANGE,
             key::WATERCOLOR_OPACITY,
             key::WATERCOLOR_DARKNESS,

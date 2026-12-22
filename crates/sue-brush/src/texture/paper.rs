@@ -1,6 +1,8 @@
 //! A paper: a gray height field that repeats in both directions, with a
 //! mip pyramid so a paper shown small does not shimmer.
 
+use std::sync::Arc;
+
 /// The longest side a paper is kept at. A larger picture is scaled down
 /// to it when it is made into a paper.
 pub const LARGEST: usize = 2048;
@@ -64,7 +66,9 @@ impl Level {
 /// level of its pyramid tiles exactly.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paper {
-    levels: Vec<Level>,
+    /// Level contents never change. A clone shares every texel, even
+    /// when several brush workers or strokes read the paper at once.
+    levels: Arc<[Level]>,
 }
 
 impl Paper {
@@ -130,7 +134,9 @@ impl Paper {
             let next = last.halved();
             levels.push(next);
         }
-        Some(Self { levels })
+        Some(Self {
+            levels: levels.into(),
+        })
     }
 
     /// A paper from a gray picture of `width` by `height` bytes (0 is a
@@ -202,6 +208,21 @@ impl Paper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtins_reuse_their_pyramids_but_user_pictures_stay_independent() {
+        let papers: Vec<_> = crate::texture::BUILTIN
+            .iter()
+            .map(|name| Paper::builtin(name).unwrap())
+            .collect();
+        for (name, paper) in crate::texture::BUILTIN.iter().zip(&papers).rev() {
+            let again = Paper::builtin(name).unwrap();
+            assert!(Arc::ptr_eq(&paper.levels, &again.levels), "{name}");
+        }
+        let a = Paper::from_gray8(1, 1, &[127]).unwrap();
+        let b = Paper::from_gray8(1, 1, &[127]).unwrap();
+        assert!(!Arc::ptr_eq(&a.levels, &b.levels));
+    }
 
     #[test]
     fn a_paper_repeats_without_a_seam_in_both_directions() {

@@ -3,7 +3,10 @@
 //! held in a [`Shared`] buffer (a mix made on the fly, which is not project
 //! data); each tick feeds the platform sink's ring with the next slice of the
 //! clip, resampled to the device rate (the ring is the device boundary,
-//! like a texture upload for images).
+//! like a texture upload for images). A generated source instead renders
+//! only the stereo block the ring needs, on the producer's thread.
+
+use std::sync::Arc;
 
 use sue_core::{AssetHandle, ComponentKind, PCMFloat1D, Shared};
 use sue_platform::AudioSink;
@@ -38,18 +41,21 @@ fn resample(
 ) -> Vec<f32> {
     let channels_in = usize::from(pcm.channels());
     let samples = pcm.samples();
-    let last = end.min(pcm.frames()).saturating_sub(1);
+    let end = end.min(pcm.frames());
     let mut out = Vec::with_capacity(free * channels_out);
     for frame in 0..free {
         let t = start + frame as f64 * ratio;
-        if t >= last as f64 {
+        if !(0.0..end as f64).contains(&t) {
             break;
         }
         let i0 = t.floor() as usize;
+        // Hold the last frame for interpolation without taking a sample
+        // from beyond the out point, even on a one-frame clip.
+        let i1 = (i0 + 1).min(end - 1);
         let mix = (t - i0 as f64) as f32;
         let sample = |channel: usize| {
             let a = samples[i0 * channels_in + channel];
-            let b = samples[(i0 + 1) * channels_in + channel];
+            let b = samples[i1 * channels_in + channel];
             (a + (b - a) * mix) * gain
         };
         for channel in 0..channels_out {
@@ -64,13 +70,42 @@ fn resample(
     out
 }
 
+type Render = dyn Fn(&World, usize, &mut [f32]) -> bool + Send + Sync;
+
 /// Where a clip's sound comes from.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub enum ClipSource {
     /// An audio entity in the arena.
     Entity(AssetHandle),
     /// A decoded track outside the arena, shared without copying.
     Stream(Shared<PCMFloat1D>),
+    /// Interleaved stereo rendered on demand. The callback receives the
+    /// first absolute source frame and the sample buffer to fill. It
+    /// returns false when the source has gone away.
+    Blocks {
+        sample_rate: u32,
+        render: Arc<Render>,
+    },
+}
+
+impl PartialEq for ClipSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Entity(a), Self::Entity(b)) => a == b,
+            (Self::Stream(a), Self::Stream(b)) => a == b,
+            (
+                Self::Blocks {
+                    sample_rate: a,
+                    render: left,
+                },
+                Self::Blocks {
+                    sample_rate: b,
+                    render: right,
+                },
+            ) => a == b && Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
 }
 
 impl std::fmt::Debug for ClipSource {
@@ -78,6 +113,7 @@ impl std::fmt::Debug for ClipSource {
         match self {
             Self::Entity(handle) => f.debug_tuple("Entity").field(handle).finish(),
             Self::Stream(pcm) => write!(f, "Stream({} frames)", pcm.frames()),
+            Self::Blocks { sample_rate, .. } => write!(f, "Blocks({sample_rate} Hz)"),
         }
     }
 }
@@ -88,14 +124,63 @@ impl ClipSource {
     pub fn entity(&self) -> Option<AssetHandle> {
         match self {
             Self::Entity(handle) => Some(*handle),
-            Self::Stream(_) => None,
+            Self::Stream(_) | Self::Blocks { .. } => None,
         }
     }
 
-    fn pcm<'w>(&'w self, world: &'w World) -> Option<&'w PCMFloat1D> {
+    fn source<'w>(&'w self, world: &'w World) -> Option<Source<'w>> {
         match self {
-            Self::Entity(handle) => pcm_of(world, *handle),
-            Self::Stream(pcm) => Some(pcm),
+            Self::Entity(handle) => Some(Source::Pcm(pcm_of(world, *handle)?)),
+            Self::Stream(pcm) => Some(Source::Pcm(pcm)),
+            Self::Blocks {
+                sample_rate,
+                render,
+            } if *sample_rate > 0 => Some(Source::Blocks(*sample_rate, render.as_ref(), world)),
+            Self::Blocks { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Pcm(&'a PCMFloat1D),
+    Blocks(u32, &'a Render, &'a World),
+}
+
+impl Source<'_> {
+    fn bounds(self, end: usize) -> (u32, usize) {
+        match self {
+            Self::Pcm(pcm) => (pcm.sample_rate(), end.min(pcm.frames())),
+            Self::Blocks(rate, ..) => (rate, end),
+        }
+    }
+
+    /// Limit both the device request and the source scratch space, even
+    /// when downsampling. Include the adjacent source sample required for
+    /// interpolation, without ever asking for a frame beyond the cut.
+    fn samples(
+        self,
+        start: f64,
+        end: usize,
+        ratio: f64,
+        free: usize,
+        channels: usize,
+        gain: f32,
+    ) -> Option<Vec<f32>> {
+        match self {
+            Self::Pcm(pcm) => Some(resample(pcm, start, end, ratio, free, channels, gain)),
+            Self::Blocks(rate, render, world) => {
+                let first = start.floor() as usize;
+                let offset = start.fract();
+                let free = free.min((FEED_CHUNK as f64 / ratio).floor().max(1.0) as usize);
+                let last = (offset + free.saturating_sub(1) as f64 * ratio).floor() as usize;
+                let count = (last + 2).min(end.saturating_sub(first));
+                let mut block = PCMFloat1D::silence(rate, 2, count).ok()?;
+                if !render(world, first, block.samples_mut()) {
+                    return None;
+                }
+                Some(resample(&block, offset, count, ratio, free, channels, gain))
+            }
         }
     }
 }
@@ -122,7 +207,9 @@ pub struct Transport {
     playing: bool,
     anchor_frame: f64,
     anchor_played: u64,
-    feed: f64,
+    // Accepted device frames since the last seek. Convert once from the
+    // anchor so fractional resampling steps cannot accumulate drift.
+    fed: u64,
     position: f64,
     last_played: u64,
 }
@@ -176,8 +263,9 @@ impl Transport {
 
     /// Jumps to track frame `frame`, dropping what is queued.
     pub fn seek(&mut self, frame: f64, sink: Option<&mut (dyn AudioSink + 'static)>) {
+        let frame = frame.max(0.0);
         self.anchor_frame = frame;
-        self.feed = frame;
+        self.fed = 0;
         self.position = frame;
         if let Some(sink) = sink {
             sink.clear();
@@ -199,6 +287,13 @@ impl Transport {
         }
     }
 
+    fn missing_source(&mut self, sink: &mut dyn AudioSink) -> bool {
+        self.stop(None);
+        sink.clear();
+        sink.set_playing(false);
+        true
+    }
+
     /// Feeds the sink and advances the position. Returns `true` when the
     /// clip finished (and stops).
     pub fn pump(&mut self, world: &World, sink: &mut dyn AudioSink, volume: f32) -> bool {
@@ -208,33 +303,36 @@ impl Transport {
         if !self.playing {
             return false;
         }
-        let Some(pcm) = clip.source.pcm(world) else {
-            self.playing = false;
-            return true;
+        let Some(source) = clip.source.source(world) else {
+            return self.missing_source(sink);
         };
-        let end = clip.end.min(pcm.frames());
+        let (rate, end) = source.bounds(clip.end);
         let played = sink.played_frames();
         if played < self.last_played {
             // A new device: what was queued is gone, carry on from here.
             self.anchor_frame = self.position;
             self.anchor_played = played;
-            self.feed = self.position;
+            self.fed = 0;
         }
         self.last_played = played;
         sink.set_volume(volume);
         sink.set_playing(true);
-        let ratio = f64::from(pcm.sample_rate()) / f64::from(sink.info().sample_rate.max(1));
+        let ratio = f64::from(rate) / f64::from(sink.info().sample_rate.max(1));
         let free = sink.free_frames().min(FEED_CHUNK);
-        if free > 0 && self.feed < end as f64 {
+        let feed = self.anchor_frame + self.fed as f64 * ratio;
+        if free > 0 && feed < end as f64 {
             let channels = usize::from(sink.info().channels.max(1));
-            let samples = resample(pcm, self.feed, end, ratio, free, channels, clip.gain);
+            let Some(samples) = source.samples(feed, end, ratio, free, channels, clip.gain) else {
+                return self.missing_source(sink);
+            };
             let pushed = sink.push(&samples);
-            self.feed += pushed as f64 * ratio;
+            self.fed = self.fed.saturating_add(pushed as u64);
         }
         self.position = (self.anchor_frame
             + (played.saturating_sub(self.anchor_played)) as f64 * ratio)
             .min(end as f64);
-        if self.position >= end as f64 - 1.0 && sink.queued_frames() == 0 {
+        if self.anchor_frame + self.fed as f64 * ratio >= end as f64 && sink.queued_frames() == 0 {
+            self.position = end as f64;
             self.playing = false;
             sink.set_playing(false);
             return true;
@@ -256,6 +354,17 @@ mod tests {
         let pcm = PCMFloat1D::new(rate, 1, samples).unwrap();
         let handle = world.arena.spawn("tone", pcm);
         (world, handle)
+    }
+
+    #[test]
+    fn resampling_includes_the_final_frame_without_leaking_the_cut_tail() {
+        let pcm = PCMFloat1D::new(24_000, 1, vec![0.25, 0.5, -1.0]).unwrap();
+        assert_eq!(resample(&pcm, 1.0, 2, 1.0, 8, 1, 1.0), [0.5]);
+        assert_eq!(
+            resample(&pcm, 0.0, 2, 0.5, 8, 1, 1.0),
+            [0.25, 0.375, 0.5, 0.5]
+        );
+        assert!(resample(&pcm, 0.0, 0, 1.0, 8, 1, 1.0).is_empty());
     }
 
     #[test]
@@ -286,6 +395,88 @@ mod tests {
         assert!(ended, "the clip never ended");
         assert!(!transport.is_playing());
         assert!(transport.position() >= 3_999.0);
+    }
+
+    #[test]
+    fn generated_stereo_matches_the_same_pcm_across_fractional_boundaries_and_a_cut() {
+        let world = World::default();
+        let rate = 48_000;
+        let samples: Vec<_> = (0..8192).map(|index| (index % 17) as f32 / 16.0).collect();
+        let pcm = PCMFloat1D::new(rate, 2, samples.clone()).unwrap();
+        let source = ClipSource::Blocks {
+            sample_rate: rate,
+            render: Arc::new(move |_, first, out| {
+                let end = 2 * first + out.len();
+                assert!(end <= 4001 * 2, "never borrow from the next shot");
+                out.copy_from_slice(&samples[2 * first..end]);
+                true
+            }),
+        };
+        let generated = source.source(&world).unwrap();
+        for device in [8_000, 44_100, 48_000, 96_000] {
+            let ratio = f64::from(rate) / f64::from(device);
+            let whole = resample(&pcm, 3.25, 4001, ratio, 8192, 1, 0.7);
+            let mut fed = 0;
+            while fed < whole.len() {
+                let start = 3.25 + fed as f64 * ratio;
+                let next = generated.samples(start, 4001, ratio, 137, 1, 0.7).unwrap();
+                assert!(!next.is_empty());
+                for (i, value) in next.iter().enumerate() {
+                    assert!((whole[fed + i] - value).abs() < 1e-5);
+                }
+                fed += next.len();
+            }
+            assert_eq!(fed, whole.len());
+        }
+    }
+
+    #[test]
+    fn long_stream_seeks_with_bounded_blocks_and_stops_when_removed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let world = World::default();
+        let mut sink = NullAudio::new(44_100, 2, 65_536);
+        let mut transport = Transport::default();
+        let alive = Arc::new(AtomicBool::new(true));
+        let present = alive.clone();
+        let hour = 48_000 * 3600;
+        transport.load(
+            Clip {
+                source: ClipSource::Blocks {
+                    sample_rate: 48_000,
+                    render: Arc::new(move |_, first, out| {
+                        assert!(first >= hour);
+                        assert!(out.len() <= 2 * (FEED_CHUNK + 2));
+                        assert!(first + out.len() / 2 <= 3 * hour);
+                        present.load(Ordering::Relaxed)
+                    }),
+                },
+                start: hour,
+                end: 3 * hour,
+                gain: 1.0,
+                owner: "movie".to_owned(),
+            },
+            Some(&mut sink),
+        );
+        transport.set_playing(true, Some(&mut sink));
+        for _ in 0..32 {
+            assert!(!transport.pump(&world, &mut sink, 1.0));
+            sink.advance(441);
+        }
+        transport.seek((3 * hour - 480) as f64, Some(&mut sink));
+        assert_eq!(sink.queued_frames(), 0);
+        assert!(!transport.pump(&world, &mut sink, 1.0));
+        assert_eq!(sink.queued_frames(), 441);
+        sink.advance(441);
+        assert!(transport.pump(&world, &mut sink, 1.0));
+        assert_eq!(transport.position(), (3 * hour) as f64);
+        transport.seek(hour as f64, Some(&mut sink));
+        transport.set_playing(true, Some(&mut sink));
+        assert!(!transport.pump(&world, &mut sink, 1.0));
+        alive.store(false, Ordering::Relaxed);
+        assert!(transport.pump(&world, &mut sink, 1.0));
+        assert!(!transport.is_playing());
+        assert!(transport.clip().is_none());
+        assert_eq!(sink.queued_frames(), 0);
     }
 
     #[test]

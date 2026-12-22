@@ -146,6 +146,31 @@ impl<'a> Dab<'a> {
             ],
         )
     }
+
+    fn picture_point(&self, image: &TipImage, ux: f32, uy: f32) -> [f32; 3] {
+        let (scale, _) = self.picture_scale(image);
+        let tx = ux / scale + image.width() as f32 * 0.5;
+        let ty = uy / (scale * self.aspect) + image.height() as f32 * 0.5;
+        [tx, ty, 1.0 / (scale * self.aspect)]
+    }
+
+    pub(crate) fn colored_picture(&self) -> Option<(&'a TipImage, f32)> {
+        match self.shape {
+            DabShape::Image(image) if image.has_color() => Some((image, self.aspect)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn sample_color(&self, p: [f32; 2]) -> (f32, Option<[f32; 3]>) {
+        let Some((image, _)) = self.colored_picture() else {
+            return (self.coverage(p), None);
+        };
+        let at = self.disc.at;
+        let [ux, uy] = self.turn.back([p[0] - at[0], p[1] - at[1]]);
+        let [tx, ty, footprint] = self.picture_point(image, ux, uy);
+        let (alpha, color) = image.sample_color(tx, ty, footprint, false);
+        (alpha * self.disc.strength, color)
+    }
 }
 
 impl Shape for Dab<'_> {
@@ -198,10 +223,8 @@ impl Shape for Dab<'_> {
                 }
             }
             DabShape::Image(image) => {
-                let (scale, _) = self.picture_scale(image);
-                let tx = ux / scale + image.width() as f32 * 0.5;
-                let ty = uy / (scale * self.aspect) + image.height() as f32 * 0.5;
-                image.sample(tx, ty, 1.0 / (scale * self.aspect), false)
+                let [tx, ty, footprint] = self.picture_point(image, ux, uy);
+                image.sample(tx, ty, footprint, false)
             }
         };
         profile * self.disc.strength

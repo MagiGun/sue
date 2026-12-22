@@ -1,0 +1,560 @@
+//! Edit exposures and layer or camera curves as one range. The clipboard
+//! keeps one row per source track, including rows without a cel.
+
+use super::*;
+use crate::anim::{self, motion, setup};
+use crate::doc;
+use motion::range as movement;
+use std::collections::BTreeSet;
+use sue_model::{SequenceEdit, picture};
+
+/// Extra passes inserted immediately after the picked frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cycle {
+    /// Number of additional passes.
+    pub copies: u32,
+    /// Reverse every other pass, showing the turnaround frame once.
+    pub ping_pong: bool,
+}
+
+impl Cycle {
+    /// Frames in one additional pass.
+    #[must_use]
+    pub fn stride(self, span: u32) -> u32 {
+        if self.ping_pong && span > 1 {
+            span - 1
+        } else {
+            span
+        }
+    }
+
+    /// Frames the operation would insert.
+    #[must_use]
+    pub fn extra(self, span: u32) -> u32 {
+        self.stride(span).saturating_mul(self.copies)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Cels,
+    Layer,
+    Camera,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Target {
+    kind: Kind,
+    layer: Option<EntityId>,
+}
+
+fn target(track: &Track) -> Option<Target> {
+    let (kind, layer) = match track.kind.as_str() {
+        CELS => (Kind::Cels, anim::track_folder(track)),
+        setup::LAYER => (Kind::Layer, Some(setup::track_layer(track)?)),
+        setup::CAMERA => (Kind::Camera, Some(anim::track_folder(track)?)),
+        _ => return None,
+    };
+    Some(Target { kind, layer })
+}
+
+/// Whether the row and all the layers that control it allow an edit.
+#[must_use]
+pub fn editable(arena: &Arena, track: &Track) -> bool {
+    let Some(target) = target(track) else {
+        return false;
+    };
+    !track.locked
+        && target.layer.is_none_or(|layer| {
+            std::iter::once(layer)
+                .chain(doc::folders_around(arena, layer))
+                .all(|id| {
+                    arena
+                        .get_by_id(id)
+                        .is_ok_and(|entity| !picture::is_locked(entity))
+                })
+        })
+}
+
+#[derive(Clone, Debug)]
+struct Row {
+    target: Target,
+    /// Sparse exposure runs, starting with the held cel or an explicit
+    /// blank. Clip properties also keep named cels that are not drawn yet.
+    runs: Vec<(u32, Clip)>,
+    keys: Vec<motion::CopiedKey>,
+}
+
+/// A clipboard holding timeline references and curve data, never pixels.
+#[derive(Clone, Debug, Default)]
+pub struct Frames {
+    span: u32,
+    rate: Option<Rate>,
+    rows: Vec<Row>,
+}
+
+impl Frames {
+    /// Whether it has neither cel exposures nor animation keys.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.span == 0
+            || self
+                .rows
+                .iter()
+                .all(|row| row.runs.is_empty() && row.keys.is_empty())
+    }
+}
+
+fn validate(sequence: &Sequence, length: u32, selection: &Selection) -> Result<(), String> {
+    if selection.span() == 0
+        || selection.end > length
+        || selection.tracks.is_empty()
+        || selection
+            .tracks
+            .iter()
+            .any(|&i| sequence.tracks.get(i).and_then(target).is_none())
+    {
+        return Err(tr!("timeline-select-frames"));
+    }
+    Ok(())
+}
+
+fn holds(track: &Track, frame: u32, rate: Rate, picture: EntityId) -> Clip {
+    let time = Time::from_frames(i64::from(frame), rate);
+    let index = track.clips().partition_point(|clip| clip.start <= time);
+    index.checked_sub(1).map_or_else(
+        || key_clip(None, frame, picture, rate),
+        |i| track.clips()[i].clone(),
+    )
+}
+
+fn runs(track: &Track, selection: &Selection, rate: Rate, picture: EntityId) -> Vec<(u32, Clip)> {
+    let mut runs = vec![(0, holds(track, selection.start, rate, picture))];
+    for clip in track.clips() {
+        let frame = clip.start.frame(rate).max(0) as u32;
+        if frame >= selection.end {
+            break;
+        }
+        if frame > selection.start {
+            runs.push((frame - selection.start, clip.clone()));
+        }
+    }
+    runs
+}
+
+/// Copy selected motion and exposure runs, retaining blank rows for
+/// alignment. A locked track can be read but cannot be a destination.
+pub fn copy(arena: &Arena, picture: EntityId, selection: &Selection) -> Result<Frames, String> {
+    let sequence = timeline(arena, picture).ok_or_else(|| tr!("timeline-select-frames"))?;
+    validate(sequence, length(arena, picture), selection)?;
+    let rate = sequence.rate;
+    let mut rows = Vec::with_capacity(selection.tracks.len());
+    for &index in &selection.tracks {
+        let track = &sequence.tracks[index];
+        let target = target(track).ok_or_else(|| tr!("timeline-select-frames"))?;
+        let runs = if target.kind == Kind::Cels {
+            runs(track, selection, rate, picture)
+        } else {
+            Vec::new()
+        };
+        let keys = target.layer.map_or_else(Vec::new, |layer| {
+            movement::copy(arena, layer, rate, selection.start..selection.end)
+        });
+        rows.push(Row { target, runs, keys });
+    }
+    Ok(Frames {
+        span: selection.span(),
+        rate: Some(rate),
+        rows,
+    })
+}
+
+/// One timeline operation. For a paste the frame is the playhead and the
+/// selection names the destination tracks.
+#[derive(Clone, Copy, Debug)]
+pub enum Operation<'a> {
+    /// Remove what was copied to the clipboard.
+    Cut,
+    /// Clear the selected frames.
+    Delete,
+    /// Move the selection on its own tracks to this frame.
+    Move(u32),
+    /// Paste the copied rows from this frame.
+    Paste(u32, &'a Frames),
+    /// Insert one or more passes after the selection.
+    Repeat(Cycle),
+}
+
+impl Operation<'_> {
+    fn label(self) -> String {
+        match self {
+            Self::Cut => tr!("cut-frames"),
+            Self::Delete => tr!("delete-frames"),
+            Self::Move(_) => tr!("timeline-move-frames"),
+            Self::Paste(..) => tr!("paste-frames"),
+            Self::Repeat(_) => tr!("repeat-selection"),
+        }
+    }
+}
+
+/// Resolve a multi-row paste from a click back on the first source row
+/// by its layer IDs. Track numbers can change after a reorder.
+fn destinations(
+    sequence: &Sequence,
+    selection: &Selection,
+    frames: Option<&Frames>,
+) -> Result<Vec<usize>, String> {
+    let Some(frames) = frames else {
+        return Ok(selection.tracks.clone());
+    };
+    if frames.rows.len() == selection.tracks.len() {
+        return Ok(selection.tracks.clone());
+    }
+    let fail = || tr!("timeline-incompatible-rows");
+    if selection.tracks.len() != 1
+        || frames.rows.first().map(|row| row.target)
+            != target(&sequence.tracks[selection.tracks[0]])
+    {
+        return Err(fail());
+    }
+    frames
+        .rows
+        .iter()
+        .map(|row| {
+            if row.target.layer.is_none() {
+                return Err(fail());
+            }
+            sequence
+                .tracks
+                .iter()
+                .position(|track| target(track) == Some(row.target))
+                .ok_or_else(fail)
+        })
+        .collect()
+}
+
+fn check_targets(
+    arena: &Arena,
+    sequence: &Sequence,
+    indices: &[usize],
+    frames: Option<&Frames>,
+) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    let mut tracks = BTreeSet::new();
+    for (i, &index) in indices.iter().enumerate() {
+        let track = &sequence.tracks[index];
+        if !editable(arena, track) {
+            return Err(tr!("timeline-locked-rows"));
+        }
+        let to = target(track).ok_or_else(|| tr!("timeline-select-frames"))?;
+        if !tracks.insert(index) || to.layer.is_some_and(|id| !seen.insert(id)) {
+            return Err(tr!("timeline-incompatible-rows"));
+        }
+        if let Some(frames) = frames {
+            let row = &frames.rows[i];
+            if row.target.kind != to.kind
+                || (to.kind == Kind::Cels && row.target.layer != to.layer)
+                || to
+                    .layer
+                    .is_some_and(|id| !motion::pins::accepts(arena, id, &row.keys))
+                || row.runs.iter().any(|(_, clip)| {
+                    clip.properties.get(BLANK).and_then(Value::as_bool) != Some(true)
+                        && (arena.get_by_id(clip.source).is_err()
+                            || !anim::may_show(arena, sequence, index, clip.source))
+                })
+            {
+                return Err(tr!("timeline-incompatible-rows"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn place(track: &mut Track, mut clip: Clip, frame: u32, rate: Rate, picture: EntityId) {
+    clip.id = 0;
+    clip.start = Time::from_frames(i64::from(frame), rate);
+    if clip.properties.get(BLANK).and_then(Value::as_bool) == Some(true) {
+        clip.source = picture;
+    }
+    track.clips_mut().push(clip);
+}
+
+fn durations(track: &mut Track, rate: Rate, length: u32) {
+    track.sort();
+    let one = Time::from_frames(1, rate);
+    let mut end = Time::from_frames(i64::from(length), rate);
+    for clip in track.clips_mut().iter_mut().rev() {
+        clip.duration = (end - clip.start).max(one);
+        end = clip.start;
+    }
+}
+
+/// Replace exposure runs, restoring the old hold at the far edge.
+fn overlay(
+    track: &mut Track,
+    range: std::ops::Range<u32>,
+    runs: &[(u32, Clip)],
+    rate: Rate,
+    length: u32,
+    picture: EntityId,
+) {
+    let end = Time::from_frames(i64::from(range.end), rate);
+    let after = holds(track, range.end, rate, picture);
+    let restore = range.end < length && !track.clips().iter().any(|clip| clip.start == end);
+    track
+        .clips_mut()
+        .retain(|clip| !range.contains(&(clip.start.frame(rate).max(0) as u32)));
+    if restore {
+        place(track, after, range.end, rate, picture);
+    }
+    if runs.is_empty() {
+        place(
+            track,
+            key_clip(None, range.start, picture, rate),
+            range.start,
+            rate,
+            picture,
+        );
+    } else {
+        for (offset, clip) in runs {
+            place(track, clip.clone(), range.start + offset, rate, picture);
+        }
+    }
+    durations(track, rate, length);
+}
+
+fn repeat_cels(
+    track: &mut Track,
+    selection: &Selection,
+    cycle: Cycle,
+    picture: EntityId,
+    rate: Rate,
+    length: u32,
+) {
+    let original = runs(track, selection, rate, picture);
+    let span = selection.span();
+    let stride = cycle.stride(span);
+    let skip = span - stride;
+    let added = cycle.extra(span);
+    let at = Time::from_frames(i64::from(selection.end), rate);
+    let after = holds(track, selection.end, rate, picture);
+    let restore = selection.end < length && !track.clips().iter().any(|clip| clip.start == at);
+    let shift = Time::from_frames(i64::from(added), rate);
+    for clip in track.clips_mut() {
+        if clip.start >= at {
+            clip.start = clip.start + shift;
+        }
+    }
+    if restore {
+        place(track, after, selection.end + added, rate, picture);
+    }
+    for pass in 0..cycle.copies {
+        let reverse = cycle.ping_pong && pass.is_multiple_of(2);
+        let start = selection.end + pass * stride;
+        for (index, (offset, clip)) in original.iter().enumerate() {
+            let end = original.get(index + 1).map_or(span, |(offset, _)| *offset);
+            let (from, until) = if reverse {
+                (span - end, span - *offset)
+            } else {
+                (*offset, end)
+            };
+            if until > skip {
+                place(
+                    track,
+                    clip.clone(),
+                    start + from.saturating_sub(skip),
+                    rate,
+                    picture,
+                );
+            }
+        }
+    }
+    durations(track, rate, length + added);
+}
+
+/// A layer that runs through the insertion stays visible during the new
+/// frames. Explicit gaps, trims and split boundaries remain intentional.
+pub(in crate::anim) fn extend(track: &mut Track, at: u32, added: u32, rate: Rate) {
+    let at = Time::from_frames(i64::from(at), rate);
+    let duration = Time::from_frames(i64::from(added), rate);
+    for clip in track.clips_mut() {
+        if clip.start >= at {
+            clip.start = clip.start + duration;
+        } else if clip.end() >= at {
+            clip.duration = clip.duration + duration;
+        }
+    }
+}
+
+/// Check the whole selection before offering to repeat it. A span that
+/// starts and ends between two keys can still contain a visible tween.
+pub fn can_repeat(arena: &Arena, picture: EntityId, selection: &Selection) -> Result<(), String> {
+    let sequence = timeline(arena, picture).ok_or_else(|| tr!("timeline-select-frames"))?;
+    let length = length(arena, picture);
+    validate(sequence, length, selection)?;
+    check_targets(arena, sequence, &selection.tracks, None)?;
+    if length.saturating_add(selection.span().saturating_sub(1).max(1)) > 100_000 {
+        return Err(tr!("timeline-too-long"));
+    }
+    let visible = selection.tracks.iter().any(|&index| {
+        let track = &sequence.tracks[index];
+        if track.kind == CELS {
+            return true;
+        }
+        let Some(layer) = target(track).and_then(|target| target.layer) else {
+            return false;
+        };
+        let Some(animation) = arena
+            .get_by_id(layer)
+            .ok()
+            .and_then(|entity| entity.ext::<sue_model::Animation>())
+        else {
+            return false;
+        };
+        movement::channels(arena, layer)
+            .iter()
+            .filter_map(|name| animation.channel(name))
+            .any(|curve| {
+                curve
+                    .keys()
+                    .first()
+                    .is_some_and(|key| key.time.frame(sequence.rate) < i64::from(selection.end))
+                    && curve.keys().last().is_some_and(|key| {
+                        key.time.frame(sequence.rate) >= i64::from(selection.start)
+                    })
+            })
+    });
+    if visible {
+        Ok(())
+    } else {
+        Err(tr!("timeline-select-frames"))
+    }
+}
+
+/// Prepare the entire operation before committing any part of it. Undo
+/// holds just the modified sequence rows and the affected layer curves.
+pub fn change(
+    arena: &Arena,
+    picture: EntityId,
+    selection: &Selection,
+    operation: Operation<'_>,
+) -> Result<Option<Edit>, String> {
+    let sequence = timeline(arena, picture).ok_or_else(|| tr!("timeline-select-frames"))?;
+    let length = length(arena, picture);
+    validate(sequence, length, selection)?;
+    let moved;
+    let destination = match operation {
+        Operation::Paste(at, frames) => Some((at, frames)),
+        Operation::Move(at) => {
+            if at == selection.start {
+                return Ok(None);
+            }
+            moved = copy(arena, picture, selection)?;
+            Some((at, &moved))
+        }
+        _ => None,
+    };
+    if destination.is_some_and(|(_, frames)| frames.is_empty()) {
+        return Ok(None);
+    }
+    let frames = destination.map(|(_, frames)| frames);
+    let indices = destinations(sequence, selection, frames)?;
+    if let Operation::Repeat(cycle) = operation {
+        if cycle.copies == 0 {
+            return Ok(None);
+        }
+        can_repeat(arena, picture, selection)?;
+    } else {
+        check_targets(arena, sequence, &indices, frames)?;
+    }
+    let new_length = match operation {
+        Operation::Repeat(cycle) => length.saturating_add(cycle.extra(selection.span())),
+        _ => destination.map_or(length, |(at, frames)| {
+            length.max(at.saturating_add(frames.span))
+        }),
+    };
+    if new_length > 100_000 {
+        return Err(tr!("timeline-too-long"));
+    }
+    let rate = sequence.rate;
+    let label = operation.label();
+    let mut edit = Edit::new(&label);
+    let remove = matches!(
+        operation,
+        Operation::Cut | Operation::Delete | Operation::Move(_)
+    );
+    // Moving and pasting keys within the current length leaves every
+    // sequence clip intact. Skip copying even the selected rows then.
+    let mut out = (new_length > length || indices.iter().any(|&i| sequence.tracks[i].kind == CELS))
+        .then(|| sequence.clone());
+    for (row, index) in indices.into_iter().enumerate() {
+        if let Some(sequence) = &mut out {
+            let track = &mut sequence.tracks[index];
+            if let Operation::Repeat(cycle) = operation {
+                if track.kind == CELS {
+                    repeat_cels(track, selection, cycle, picture, rate, length);
+                } else {
+                    extend(track, selection.end, new_length - length, rate);
+                }
+            } else if track.kind == CELS {
+                if remove {
+                    overlay(
+                        track,
+                        selection.start..selection.end,
+                        &[],
+                        rate,
+                        length,
+                        picture,
+                    );
+                }
+                if let Some((at, frames)) = destination {
+                    overlay(
+                        track,
+                        at..at + frames.span,
+                        &frames.rows[row].runs,
+                        rate,
+                        new_length,
+                        picture,
+                    );
+                }
+            } else if new_length > length {
+                extend(track, length, new_length - length, rate);
+            }
+        }
+        let Some(layer) = target(&sequence.tracks[index]).and_then(|target| target.layer) else {
+            continue;
+        };
+        let motion = if let Operation::Repeat(cycle) = operation {
+            movement::repeat(arena, layer, rate, selection, cycle, length)
+        } else {
+            let paste = destination.map(|(at, frames)| movement::Paste {
+                at,
+                rate: frames.rate.unwrap_or(rate),
+                keys: &frames.rows[row].keys,
+            });
+            movement::replace(
+                arena,
+                layer,
+                rate,
+                remove.then_some(selection.start..selection.end),
+                paste,
+                &label,
+            )
+        };
+        if let Some(motion) = motion {
+            edit = edit.then(motion);
+        }
+    }
+    if let Some(out) = out
+        && let Some(changed) = SequenceEdit::between(picture, &label, sequence, &out)
+    {
+        edit = edit.then(changed);
+    }
+    if new_length != length {
+        edit = edit.then(SetProperty::new(picture, LENGTH, i64::from(new_length)));
+    }
+    Ok((!edit.is_empty()).then_some(edit))
+}
+
+#[cfg(test)]
+mod tests;

@@ -15,7 +15,7 @@ how a vector layer keeps it, and the promise that comes with it.
 | `brush` | The SHA-256 of the brush's bytes (`BrushPreset::to_bytes`, the component `sue.brush`). The document keeps each brush once, beside its strokes; a stroke never changes when the brush in the library is edited later. The brush holds the finish settings too (post correction, flick, stabilization). |
 | `seed` | The seed of the stroke's chances. Every random choice (scatter, spray, the pick of a tip picture, color jitter, the `random` input) is a counter hash of this seed and a dab's number, never of where the stroke lies, so a stroke moved elsewhere keeps its look. |
 | `device` | A pen (pressure comes with its samples), or a device that presses the same all along (a mouse at 1). |
-| `curve` | The person's own pressure curve when the stroke was drawn, as its control points. |
+| `curve` | The pressure curve for this stroke, as its control points. It starts with the person's pen settings and can be edited on the line. |
 | `scale` | Screen points per layer pixel when it was drawn (the zoom), which the stabilizer's reach and a size measured on the screen depend on. |
 | `step` | The arc length between two stroke points, when it was set; absent, the engine's own choice. |
 | `colors` | The main color and the sub color, straight sRGB from 0 to 1. |
@@ -83,27 +83,47 @@ the SHA-256 of its width and height (little endian `u32`) and its
 coverage. So a line paints the same without the library it was drawn
 from.
 
-A tool that changes a line's samples without knowing the engine (Correct
-Line, today) leaves the line with a different number of samples than
-times: the line then takes its times again from its samples, spread by
-arc length over the stroke's own span, and its pressures and tilts from
-them. The vector eraser cuts a line where the pen was, each cut taking
-what the pen said at that place.
+## Editing a stored stroke
 
-Old files load unchanged: a file without these attributes holds legacy
-lines only, which keep their stored pixels and are painted again by the
-frozen legacy engine when they must be (the vector eraser, Correct Line,
-a move). The action "Update lines to the new brush engine"
-(`vector::update_lines`) turns the legacy lines of a layer into lines of
-the new engine, painted again, as one step that undo takes back. A
-converted line reads its brush from its text
-(`BrushPreset::from_legacy_text`), keeps its tip pictures by hash, takes
-its times from the speeds it kept, dwells a few milliseconds where it
-landed (so its first pressure is painted whole) and gains a lift where
-it ended. It looks a little different, mostly at its ends: engine 1
-ramps every pen line to no pressure at its lift, and has no flick or
-post correction yet (the brush keeps both settings for the version that
-paints them).
+With the Object tool, pick lines on a vector layer and open Tool
+Property. Stabilization, Adjust by speed and Flick into a point change
+the input settings of each picked stroke's stored brush. Sue gives the
+changed brush its own hash. Strokes that shared the old brush keep it
+unless they were picked too. Tip pictures and paper stay shared.
+
+Stroke pressure changes the curve of picked pen strokes that recorded
+pressure. Linear removes the curve's effect. Current pen copies the
+current Pen Pressure Settings. A constant-pressure device has no curve
+to adjust. A mixed selection leaves legacy lines alone.
+
+Sue replays the same samples with the recorded zoom, timing, seed and
+copies. A drag previews the result and records one undo step on release.
+The only geometry attributes these controls can change are `brush`,
+`brushes` and `curve`. They use the existing format and engine version.
+
+If a tool changes the number of samples without updating the pen
+record, Sue spreads the original time span over the new path by arc
+length and takes pressure and tilt from the samples. When the vector
+eraser or Split line cuts a stroke, the pieces take the pen readings
+at the cut. Only the piece ending at the original pen lift keeps Flick
+into a point. A new cut end stops at the cut, even if the pen was
+moving fast there.
+
+## Legacy lines
+
+A vector layer without the engine attributes holds legacy lines. They
+keep their stored pixels and the legacy engine redraws them when needed.
+Update Lines to New Brush Engine (`vector::update_lines_kept`) converts
+eligible lines as one undo step. A converted line takes its brush from
+its text and its timing from the stored speeds. It keeps its tip
+pictures by hash, dwells briefly at the start to establish pressure and
+gains a lift at the end.
+
+Engine 1 infers a flick from recent speed when the brush allows it.
+With no flick, a pen ramps to zero pressure at the lift. Sue applies
+post correction to the path before storing the finished stroke.
+The converter leaves lines with legacy flick velocity or post
+correction on the legacy engine so their original finish survives.
 
 ## The promise
 

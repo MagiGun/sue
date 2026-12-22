@@ -81,6 +81,336 @@ fn pages(driver: &PaintDriver) -> Vec<sue_core::EntityId> {
         .unwrap_or_default()
 }
 
+/// Exercise the desktop dialog at laptop size without creating a native
+/// window. Keep the clip too, so a button outside its column fails.
+fn check_story_editor_fit(driver: &mut PaintDriver) {
+    check_story_controls_fit(
+        driver,
+        [
+            "Find exact text",
+            "Replace with",
+            "Replace here",
+            "Replace all",
+            "Text layers",
+            "Original page with draft outline",
+            "Original",
+            "Draft",
+            "Revert layer",
+            "Language drafts",
+            "Lettering Styles",
+            "OK",
+            "Cancel",
+        ],
+    );
+}
+
+fn check_story_controls_fit<const N: usize>(driver: &mut PaintDriver, wanted: [&str; N]) {
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1366.0, 768.0));
+    let mut shown = Vec::new();
+    for _ in 0..12 {
+        shown.clear();
+        let mut raw = next_frame_input(&driver.ctx, Vec::new());
+        raw.screen_rect = Some(screen);
+        driver.now += Duration::from_millis(16);
+        let output = driver
+            .ctx
+            .run_ui(raw, |ui| driver.runtime.ui(ui, &mut NoTextures, driver.now));
+        for clipped in &output.shapes {
+            let mut visible = |shape: &egui::Shape| {
+                if let egui::Shape::Text(text) = shape {
+                    let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                    if screen
+                        .intersect(clipped.clip_rect)
+                        .expand(1.0)
+                        .contains_rect(rect)
+                    {
+                        shown.push(text.galley.text().to_owned());
+                    }
+                }
+            };
+            match &clipped.shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(&mut visible),
+                shape => visible(shape),
+            }
+        }
+        output.drop_without_applying_deltas();
+    }
+    for label in wanted {
+        assert!(
+            shown.iter().any(|name| name == label),
+            "{label} should fit on the laptop screen: {shown:?}"
+        );
+    }
+}
+
+#[test]
+fn story_editor_proofreads_an_imported_script_without_changing_the_art_until_ok() {
+    let mut driver = PaintDriver::new("paint-story-editor");
+    driver.command("story.add");
+    driver.command("story.first");
+    driver.settle(3);
+    let path = driver.root.join("lines.txt");
+    std::fs::create_dir_all(&driver.root).unwrap();
+    std::fs::write(&path, "red kite\n\u{c}\nred fox").unwrap();
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::open(Some(paint()), "story-text", "Batch Import Text"),
+            path,
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(3);
+    let words = |driver: &PaintDriver| {
+        let arena = &driver.runtime.engine.world.arena;
+        pages(driver)
+            .iter()
+            .flat_map(|page| sue_paint::doc::layers(arena, *page))
+            .filter_map(|layer| {
+                let text = arena
+                    .get_by_id(layer.id)
+                    .ok()?
+                    .property("text.content")?
+                    .as_str()?;
+                Some(text.to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(&driver), ["red kite", "red fox"]);
+    driver.command("story.editor");
+    check_story_editor_fit(&mut driver);
+    driver.settle(6);
+    let change = |driver: &mut PaintDriver| {
+        driver.click_text("Find exact text");
+        driver.step(vec![egui::Event::Text("red".to_owned())]);
+        driver.click_text("Replace with");
+        driver.step(vec![egui::Event::Text("blue".to_owned())]);
+        driver.click_text("Replace all");
+        assert!(driver.rect_of("blue kite").is_some());
+        assert!(driver.rect_of("blue fox").is_some());
+        assert_eq!(words(driver), ["red kite", "red fox"]);
+    };
+    change(&mut driver);
+    driver.click_text("Cancel");
+    assert_eq!(words(&driver), ["red kite", "red fox"]);
+    driver.command("story.editor");
+    driver.settle(8);
+    change(&mut driver);
+    driver.click_text("OK");
+    assert_eq!(words(&driver), ["blue kite", "blue fox"]);
+    undo(&mut driver);
+    assert_eq!(words(&driver), ["red kite", "red fox"]);
+    redo(&mut driver);
+    assert_eq!(words(&driver), ["blue kite", "blue fox"]);
+    let _ = std::fs::remove_dir_all(&driver.root);
+}
+
+#[test]
+fn lettering_styles_preview_cancel_then_reuse_a_saved_size_in_one_undo() {
+    let mut driver = PaintDriver::new("paint-lettering-styles");
+    let path = driver.root.join("speech.txt");
+    std::fs::create_dir_all(&driver.root).unwrap();
+    std::fs::write(&path, "Red fox").unwrap();
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::open(Some(paint()), "story-text", "Batch Import Text"),
+            path,
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(4);
+    let size = |driver: &PaintDriver| {
+        let arena = &driver.runtime.engine.world.arena;
+        sue_paint::doc::layers(arena, current(driver))
+            .into_iter()
+            .find_map(|info| {
+                let layer = arena.get_by_id(info.id).ok()?;
+                (layer.property("text.content")?.as_str()? == "Red fox")
+                    .then(|| layer.property("text.size")?.as_f64())
+                    .flatten()
+            })
+            .unwrap()
+    };
+    let original = size(&driver);
+    let requested = if original > 20. { 18. } else { 22. };
+    driver.command("story.lettering");
+    check_story_controls_fit(
+        &mut driver,
+        [
+            "Back to text",
+            "Saved styles",
+            "Style name",
+            "Save style",
+            "Type size",
+            "Width",
+            "Height",
+            "Minimum size",
+            "Shrink to fit",
+            "Stage lettering",
+            "OK",
+            "Cancel",
+        ],
+    );
+    driver.settle(7);
+    driver.ctx.enable_accesskit();
+    let raw = next_frame_input(&driver.ctx, Vec::new());
+    driver.now += Duration::from_millis(16);
+    let output = driver
+        .ctx
+        .run_ui(raw, |ui| driver.runtime.ui(ui, &mut NoTextures, driver.now));
+    let field = output
+        .platform_output
+        .accesskit_update
+        .iter()
+        .flat_map(|u| &u.nodes)
+        .filter(|(_, node)| node.label() == Some("Type size"))
+        .filter_map(|(_, node)| node.bounds())
+        .max_by(|a, b| a.x0.total_cmp(&b.x0))
+        .unwrap();
+    let at = Pos2::new(
+        ((field.x0 + field.x1) / 2.) as f32,
+        ((field.y0 + field.y1) / 2.) as f32,
+    );
+    output.drop_without_applying_deltas();
+    driver.step(vec![egui::Event::PointerMoved(at)]);
+    driver.step(vec![primary(at, true)]);
+    driver.step(vec![primary(at, false)]);
+    driver.settle(3);
+    driver.step(vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+    driver.step(vec![egui::Event::Text(requested.to_string())]);
+    driver.click_text("Style name");
+    driver.step(vec![egui::Event::Text("Dialogue".into())]);
+    driver.click_text("Save style");
+    assert!(driver.rect_of("Dialogue").is_some(), "{:?}", driver.texts);
+    driver.click_text("Stage lettering");
+    assert_eq!(size(&driver), original);
+    driver.click_text("Cancel");
+    assert_eq!(size(&driver), original);
+    driver.command("story.editor");
+    driver.settle(6);
+    driver.click_text("Lettering Styles");
+    driver.click_text("Current lettering");
+    driver.click_text("Dialogue");
+    driver.click_text("Stage lettering");
+    assert_eq!(size(&driver), original);
+    driver.click_text("OK");
+    assert_eq!(size(&driver), requested);
+    undo(&mut driver);
+    assert_eq!(size(&driver), original);
+    redo(&mut driver);
+    assert_eq!(size(&driver), requested);
+    let _ = std::fs::remove_dir_all(&driver.root);
+}
+
+#[test]
+fn script_exchange_reviews_a_table_then_restores_original_after_reopening() {
+    let mut driver = PaintDriver::new("paint-script-exchange");
+    let path = driver.root.join("script.txt");
+    std::fs::create_dir_all(&driver.root).unwrap();
+    std::fs::write(&path, "Red fox").unwrap();
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::open(Some(paint()), "story-text", "Batch Import Text"),
+            path,
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(3);
+    let open = |driver: &mut PaintDriver| {
+        driver.command("story.editor");
+        driver.settle(8);
+        driver.click_text("Language drafts");
+    };
+    open(&mut driver);
+    check_story_controls_fit(
+        &mut driver,
+        [
+            "Back to text",
+            "Export table",
+            "Import table",
+            "Stage selected",
+            "On page",
+            "Proposed text",
+        ],
+    );
+    let path = driver.root.join("Script.tsv");
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::save(
+                Some(paint()),
+                "story-script-export",
+                "Export table",
+                "Script.tsv",
+            ),
+            path: path.clone(),
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    let format = sue_io::DelimitedFormat::tsv();
+    let mut rows = format.read_rows(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][5], "draft:translation");
+    assert_eq!(rows[1][4], "Red fox");
+    let layer = rows[1][3].parse::<sue_core::EntityId>().unwrap();
+    let words = |driver: &PaintDriver| {
+        driver
+            .runtime
+            .engine
+            .world
+            .arena
+            .get_by_id(layer)
+            .unwrap()
+            .property("text.content")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    rows[1][5] = "Renard roux".to_owned();
+    std::fs::write(&path, format.write_rows(&rows)).unwrap();
+    let import = |driver: &mut PaintDriver| {
+        driver.runtime.request(
+            ShellRequest::Picked {
+                pick: FilePick::open(Some(paint()), "story-script-import", "Import table"),
+                path: path.clone(),
+            },
+            &mut NoTextures,
+            driver.now,
+        );
+        driver.settle(5);
+        assert!(driver.rect_of("Renard roux").is_some());
+        assert_eq!(words(driver), "Red fox");
+        driver.click_text("Stage selected");
+        assert_eq!(words(driver), "Red fox");
+    };
+    import(&mut driver);
+    driver.click_text("Cancel");
+    assert_eq!(words(&driver), "Red fox");
+    open(&mut driver);
+    import(&mut driver);
+    driver.click_text("OK");
+    assert_eq!(words(&driver), "Renard roux");
+    undo(&mut driver);
+    assert_eq!(words(&driver), "Red fox");
+    redo(&mut driver);
+    assert_eq!(words(&driver), "Renard roux");
+    let project = driver.root.join("draft.sue");
+    driver.runtime.save_project_to(&project).unwrap();
+    let bytes = std::fs::read(&project).unwrap();
+    driver.runtime.open_project(&project, &bytes).unwrap();
+    driver.settle(5);
+    assert_eq!(words(&driver), "Renard roux");
+    open(&mut driver);
+    driver.click_text("Stage selected");
+    assert_eq!(words(&driver), "Renard roux");
+    driver.click_text("OK");
+    assert_eq!(words(&driver), "Red fox");
+    let _ = std::fs::remove_dir_all(&driver.root);
+}
+
 fn undo(driver: &mut PaintDriver) {
     driver.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
     driver.settle(2);
@@ -130,7 +460,7 @@ fn story_commands() -> Vec<&'static sue_wm::Command<sue_paint::SuePaint>> {
 fn every_story_command_runs_through_the_registry() {
     let mut driver = PaintDriver::new("paint-cmd-story-all");
     let commands = story_commands();
-    assert_eq!(commands.len(), 23, "the Story group");
+    assert_eq!(commands.len(), 24, "the Story group");
     // Once on a lone picture, once on the middle page of a story of
     // three: nothing says it is missing, and whatever opened closes.
     for round in 0..2 {
@@ -195,6 +525,7 @@ fn story_commands_have_their_icons_and_flags() {
         unrecorded,
         [
             "story.editor",
+            "story.lettering",
             "story.import_text",
             "story.export_page",
             "story.export_pages",

@@ -44,11 +44,6 @@ pub(crate) fn bold(theme: &Theme) -> f32 {
     thin(theme) * 2.0
 }
 
-/// The boldest line over the picture (what is being posed).
-pub(crate) fn heavy(theme: &Theme) -> f32 {
-    thin(theme) * 2.5
-}
-
 /// The radius of the smallest dot (the middle of the brush cursor).
 pub(crate) fn speck(theme: &Theme) -> f32 {
     thin(theme)

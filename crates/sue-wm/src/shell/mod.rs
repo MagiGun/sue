@@ -40,6 +40,7 @@ mod command_palette;
 mod hub;
 mod keys;
 mod quit;
+mod recovery;
 mod status;
 mod sue_menu;
 mod window;
@@ -47,8 +48,7 @@ mod window;
 pub use hub::{HubRow, StartButton};
 pub use window::view_key;
 
-/// The rice key of where Sue opens at launch: `start` (Sue START when it
-/// has something to show, else the workspace) or `workspace`.
+/// Where Sue opens at launch, Sue START or the workspace.
 pub const OPEN_AT_LAUNCH_KEY: &str = "launchpad.open_at_launch";
 
 /// The rice key of the layout the whole app uses: `auto`, `desktop`,
@@ -197,6 +197,7 @@ pub struct Shell {
     quit_saving_all: bool,
     /// The About Sue dialog, while it is open, and which page it shows.
     about: Option<about::AboutPage>,
+    recovery: Option<recovery::RecoveryDialog>,
     /// Where the last frame drew the cards of Sue START and their Remove.
     hub_rows: Vec<(HubRow, Rect)>,
     booted: bool,
@@ -287,6 +288,7 @@ impl Shell {
             quit_stops_work: false,
             quit_saving_all: false,
             about: None,
+            recovery: None,
             hub_rows: Vec::new(),
             booted: false,
             scripts: (Vec::new(), String::new()),
@@ -653,6 +655,7 @@ impl Shell {
             }
         }
         self.dismiss_overlays();
+        self.hub.leave();
         self.page = Some(id);
         self.touch();
     }
@@ -727,6 +730,7 @@ impl Shell {
             ShellRequest::Language(setting) => self.set_language(&setting, io),
             ShellRequest::SueMenu => self.open_sue_menu(io),
             ShellRequest::About => self.open_about(),
+            ShellRequest::RecoveryPoints => self.open_recovery(io.work),
             ShellRequest::OpenIn { entity, applet } => {
                 if io.world.arena.get_by_id(entity).is_err() {
                     self.notify(tr!("that-is-gone"), true);
@@ -830,10 +834,8 @@ impl Shell {
         None
     }
 
-    /// Boots: opens the pinned studio or tool, already in place; else
-    /// stays on Sue START when it has recent projects to show; else opens
-    /// the workspace (the first studio), whose empty page offers New and
-    /// Open, so a first start never lands on an empty page.
+    /// Keep any page selected by a launch request. Otherwise the startup
+    /// preference applies, including on the first run.
     pub fn boot(&mut self, io: &mut ShellIo<'_>) {
         if self.booted {
             return;
@@ -842,8 +844,7 @@ impl Shell {
         if self.page.is_some() {
             return;
         }
-        let workspace = opens_in_workspace(&io.world.rice) || !self.start_has_recents(io);
-        let into = workspace
+        let into = opens_in_workspace(&io.world.rice)
             .then(|| io.applets.with_role(AppletRole::Studio).next())
             .flatten()
             .map(|manifest| manifest.id.clone());
@@ -942,10 +943,12 @@ impl Shell {
                 .filter(|path| !path.as_os_str().is_empty())
                 .collect()
         });
-        for path in dropped {
-            io.requests.push(ShellRequest::OpenFile(path));
+        if self.recovery.is_none() {
+            for path in dropped {
+                io.requests.push(ShellRequest::OpenFile(path));
+            }
+            self.global_keys(&ctx, io, now);
         }
-        self.global_keys(&ctx, io, now);
 
         if !self.window_open {
             self.window = None;
@@ -1023,6 +1026,7 @@ impl Shell {
         self.palette_ui(&ctx, io, &theme, now);
         self.window_ui(&ctx, window, io, &theme, now, dt);
         self.about_ui(&ctx, io, &theme);
+        self.recovery_ui(&ctx, io, &theme);
         self.quit_ui(&ctx, io, &theme, now);
         if self.own_frame {
             crate::widgets::resize_edges(root, root.max_rect());

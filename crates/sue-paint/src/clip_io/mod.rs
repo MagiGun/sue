@@ -25,6 +25,8 @@ mod to_clip;
 mod to_sue;
 
 #[cfg(test)]
+mod interoperability;
+#[cfg(test)]
 mod kinds_tests;
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,10 @@ use crate::doc::Edit;
 
 /// The format name the `clip.foreign` components of this converter carry.
 pub const FORMAT: &str = "clip";
+
+/// The two LayerLock bits observed in Clip Studio files.
+const LOCK_EDIT: i64 = 1;
+const LOCK_ALPHA: i64 = 16;
 
 /// The Settings key that picks how Sue Paint saves a new picture: `sue`
 /// (a Sue project, the default) or `clip`.

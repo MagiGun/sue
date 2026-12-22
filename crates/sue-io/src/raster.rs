@@ -1,13 +1,17 @@
 //! PNG and JPEG: decoding with `zune-png` / `zune-jpeg`, and PNG encoding.
 //! Decoded images are `Rgba8` arena rasters, like JPEG XL ones.
 
+mod photo;
+
+pub use photo::PhotoInfo;
+
 use sue_core::{PixelFormat, PixelStorage, RasterTile2D};
 use zune_core::bit_depth::BitDepth;
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::{DecoderOptions, EncoderOptions};
 
-/// Facts about a decoded PNG or JPEG.
+/// Facts about a decoded raster. Dimensions reflect display orientation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RasterInfo {
     /// Width in pixels.
@@ -27,6 +31,8 @@ pub struct DecodedRaster {
     pub tile: RasterTile2D,
     /// What the file said.
     pub info: RasterInfo,
+    /// Physical print resolution and provenance of the color conversion.
+    pub photo: PhotoInfo,
 }
 
 fn color_model(colorspace: ColorSpace) -> &'static str {
@@ -41,7 +47,10 @@ fn color_model(colorspace: ColorSpace) -> &'static str {
 }
 
 /// Widens 1- to 4-channel 8-bit samples to RGBA.
-fn to_rgba(samples: &[u8], channels: usize) -> Result<Vec<u8>, String> {
+fn to_rgba(samples: Vec<u8>, channels: usize) -> Result<Vec<u8>, String> {
+    if channels == 4 {
+        return Ok(samples);
+    }
     if !(1..=4).contains(&channels) {
         return Err(format!("unsupported channel count {channels}"));
     }
@@ -51,25 +60,9 @@ fn to_rgba(samples: &[u8], channels: usize) -> Result<Vec<u8>, String> {
             [gray] => [gray, gray, gray, u8::MAX],
             [gray, alpha] => [gray, gray, gray, alpha],
             [r, g, b] => [r, g, b, u8::MAX],
-            [r, g, b, a] => [r, g, b, a],
             _ => [0; 4],
         })
         .collect())
-}
-
-fn finish(
-    width: usize,
-    height: usize,
-    pixels: Vec<u8>,
-    info: RasterInfo,
-) -> Result<DecodedRaster, String> {
-    let (width, height) = (
-        u32::try_from(width).map_err(|_| "the image is too wide".to_owned())?,
-        u32::try_from(height).map_err(|_| "the image is too tall".to_owned())?,
-    );
-    let tile = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
-        .map_err(|error| error.to_string())?;
-    Ok(DecodedRaster { tile, info })
 }
 
 /// Decodes a PNG into `Rgba8`. 16-bit images are reduced to 8 bits.
@@ -95,18 +88,8 @@ pub fn decode_png(bytes: &[u8]) -> Result<DecodedRaster, String> {
         .map_err(|error| error.to_string())?
         .u8()
         .ok_or_else(|| "the decoder did not produce 8-bit samples".to_owned())?;
-    let rgba = to_rgba(&pixels, colorspace.num_components())?;
-    finish(
-        width,
-        height,
-        rgba,
-        RasterInfo {
-            width: u32::try_from(width).unwrap_or(u32::MAX),
-            height: u32::try_from(height).unwrap_or(u32::MAX),
-            color_model: color_model(colorspace),
-            bits_per_sample: bits,
-        },
-    )
+    let rgba = to_rgba(pixels, colorspace.num_components())?;
+    photo::png(bytes).finish(width, height, rgba, color_model(colorspace), bits)
 }
 
 /// Decodes a baseline or progressive JPEG into `Rgba8`.
@@ -126,22 +109,51 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<DecodedRaster, String> {
         .ok_or_else(|| "the JPEG has no header".to_owned())?;
     let (width, height) = (usize::from(info.width), usize::from(info.height));
     let channels = pixels.len() / (width * height).max(1);
-    let rgba = if channels == 4 {
-        pixels
-    } else {
-        to_rgba(&pixels, channels)?
-    };
-    finish(
-        width,
-        height,
-        rgba,
-        RasterInfo {
-            width: u32::from(info.width),
-            height: u32::from(info.height),
-            color_model: color_model(source),
-            bits_per_sample: 8,
-        },
-    )
+    let rgba = to_rgba(pixels, channels)?;
+    photo::jpeg(bytes).finish(width, height, rgba, color_model(source), 8)
+}
+
+impl DecodedRaster {
+    /// Decode an additional picture format with its source metadata.
+    /// TIFF and WebP share the color and orientation path used for photos.
+    ///
+    /// # Errors
+    /// If the format is not supported, decoding or color conversion fails.
+    pub fn decode_picture(
+        bytes: &[u8],
+        hint: Option<crate::PictureFormat>,
+    ) -> Result<Self, String> {
+        let (format, picture) = crate::pictures::read_image(bytes, hint)?;
+        let rgb = matches!(
+            picture.color(),
+            image::ColorType::Rgb8
+                | image::ColorType::Rgba8
+                | image::ColorType::Rgb16
+                | image::ColorType::Rgba16
+                | image::ColorType::Rgb32F
+                | image::ColorType::Rgba32F
+        );
+        let bits = picture.color().bits_per_pixel() / u16::from(picture.color().channel_count());
+        let color_model = match (rgb, picture.color().has_alpha()) {
+            (true, false) => "RGB",
+            (true, true) => "RGB + alpha",
+            (false, false) => "Gray",
+            (false, true) => "Gray + alpha",
+        };
+        let metadata = match format {
+            image::ImageFormat::Tiff => photo::tiff(bytes),
+            image::ImageFormat::WebP => photo::webp(bytes),
+            _ => photo::Metadata::default(),
+        };
+        let picture = picture.into_rgba8();
+        metadata.finish(
+            picture.width() as usize,
+            picture.height() as usize,
+            picture.into_raw(),
+            color_model,
+            u32::from(bits),
+        )
+    }
 }
 
 /// Encodes a raster as a compressed PNG (`Gray8` stays gray; everything

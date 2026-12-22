@@ -35,19 +35,17 @@
 //! before every ending window the stroke can still have, and its
 //! starting is settled.
 
+use std::collections::VecDeque;
+
 use sue_model::brush::{Taper, TaperMode};
 
-use super::StrokePoint;
+use super::{StrokePoint, StrokeResponse};
 
 /// How much "by speed" stretches a taper at full speed.
 const BY_SPEED: f32 = 1.7;
 
 /// The device time the starting speed is measured over.
 const START_SPEED_TIME: f64 = 0.025;
-
-/// Layer pixels a second that read as full speed, as for the `speed`
-/// input.
-const FULL_SPEED: f32 = 2000.0;
 
 /// The share of a stroke both tapers fit in.
 const FIT: f32 = 0.8;
@@ -94,10 +92,11 @@ fn ease(x: f32) -> f32 {
 #[derive(Clone, Debug)]
 pub(crate) struct Shaper {
     taper: Taper,
+    response: StrokeResponse,
     min_width: f32,
     /// Points of final segments that are not committed yet, before the
     /// tapers.
-    pending: Vec<StrokePoint>,
+    pending: VecDeque<StrokePoint>,
     committed: Vec<StrokePoint>,
     /// The newest committed point, once the committed points were
     /// taken away ([`Self::take_committed`]).
@@ -117,7 +116,13 @@ pub(crate) struct Shaper {
 }
 
 impl Shaper {
-    pub fn new(taper: Taper, min_width: f32, pressureless: bool, base_size: f32) -> Self {
+    pub fn new(
+        taper: Taper,
+        response: StrokeResponse,
+        min_width: f32,
+        pressureless: bool,
+        base_size: f32,
+    ) -> Self {
         let clean = |length: f32| {
             if length.is_finite() {
                 length.max(0.0)
@@ -131,12 +136,13 @@ impl Shaper {
                 end: clean(taper.end),
                 ..taper
             },
+            response,
             min_width: if min_width.is_finite() {
                 min_width.max(0.0)
             } else {
                 0.0
             },
-            pending: Vec::new(),
+            pending: VecDeque::new(),
             committed: Vec::new(),
             taken_last: None,
             start: None,
@@ -190,7 +196,7 @@ impl Shaper {
     /// The newest point taken so far, pending or committed.
     pub fn last(&self) -> Option<&StrokePoint> {
         self.pending
-            .last()
+            .back()
             .or_else(|| self.committed.last())
             .or(self.taken_last.as_ref())
     }
@@ -216,7 +222,7 @@ impl Shaper {
         }
         let start = *self.start.get_or_insert(point.time);
         if point.time - start <= START_SPEED_TIME {
-            self.speeds.0 += point.speed / FULL_SPEED;
+            self.speeds.0 += point.speed / self.response.full_speed;
             self.speeds.1 += 1;
         } else {
             self.start_speed = Some(self.measured());
@@ -240,19 +246,18 @@ impl Shaper {
     pub fn push(&mut self, point: StrokePoint) {
         self.measure(&point);
         let known = point.arc;
-        self.pending.push(point);
-        let settled = self.pending.iter().take_while(|p| self.settled(p, known));
-        let count = settled.count();
-        if count > 0 {
-            let start_speed = self.start_speed.unwrap_or(0.0);
-            let mut done: Vec<StrokePoint> = self.pending.drain(..count).collect();
-            for p in &mut done {
-                // Settled points have no ending, and a settled starting
-                // does not depend on the length.
-                let factor = self.factor(p.arc, f32::INFINITY, start_speed, 0.0, Floor::default());
-                self.apply(p, factor);
-            }
-            self.committed.extend(done);
+        self.pending.push_back(point);
+        // Commit directly from the front. A long ending keeps hundreds of
+        // points in flight. Sliding all of them on every point costs more
+        // than computing the taper.
+        let start_speed = self.start_speed.unwrap_or(0.0);
+        while self.pending.front().is_some_and(|p| self.settled(p, known)) {
+            let Some(mut p) = self.pending.pop_front() else {
+                break;
+            };
+            let factor = self.factor(p.arc, f32::INFINITY, start_speed, 0.0, Floor::default());
+            self.apply(&mut p, factor);
+            self.committed.push(p);
         }
     }
 
@@ -359,11 +364,15 @@ impl Shaper {
     /// kept at the least the brush allows.
     fn apply(&self, point: &mut StrokePoint, factor: f32) {
         point.taper = factor;
+        let share = |minimum: f32| minimum + (1.0 - minimum) * factor;
         if self.taper.size {
-            point.size *= factor;
+            point.size *= share(self.response.size_min);
         }
         if self.taper.opacity {
-            point.opacity *= factor;
+            point.opacity *= share(self.response.opacity_min);
+        }
+        if let Some(minimum) = self.response.density_min {
+            point.density *= share(minimum);
         }
         point.size = point.size.max(self.min_width);
     }
@@ -403,7 +412,7 @@ impl Shaper {
             return points;
         };
         let length = last.arc;
-        let end_speed = (last.speed / FULL_SPEED).clamp(0.0, 1.0);
+        let end_speed = (last.speed / self.response.full_speed).clamp(0.0, 1.0);
         let start_speed = self.start_speed.unwrap_or_else(|| {
             // Still within the starting time: what was seen so far, the
             // provisional points included.
@@ -411,7 +420,7 @@ impl Shaper {
             if let Some(start) = self.start {
                 for p in provisional {
                     if p.time - start <= START_SPEED_TIME {
-                        sum += p.speed / FULL_SPEED;
+                        sum += p.speed / self.response.full_speed;
                         count += 1;
                     }
                 }

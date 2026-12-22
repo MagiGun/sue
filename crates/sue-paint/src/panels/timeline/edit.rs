@@ -10,8 +10,11 @@ use sue_model::Sequence;
 use sue_wm::AppletContext;
 
 use super::Edit;
-use super::forms::{AssignManyForm, InsertForm, LabelForm, TimelineForm, TrackNoteForm};
+use super::forms::{
+    AssignManyForm, InsertForm, LabelForm, RepeatForm, TimelineForm, TrackNoteForm,
+};
 use crate::anim;
+use crate::anim::editing::range::{self, Operation};
 use crate::anim::editing::{self, Selection, TrackLabel};
 use crate::anim::motion::Ease;
 use crate::dialogs::{AnimDialog, Dialog};
@@ -59,11 +62,20 @@ impl SuePaint {
     /// What is picked on the timeline now: the selection, else the frame
     /// shown on the current track.
     pub(crate) fn timeline_selection(&self, sequence: &Sequence) -> Selection {
+        if self.anim_ui.graph.open
+            && let Some(layer) = self.layer()
+            && let Some(track) = anim::setup::track_of_layer(sequence, layer)
+                .or_else(|| anim::track_of(sequence, layer))
+        {
+            let frame = self.doc().map_or(0, |doc| doc.frame);
+            return Selection::dragged(vec![track], frame, frame);
+        }
         self.anim_ui
             .selection
             .clone()
             .filter(|selection| {
-                !selection.tracks.is_empty()
+                self.anim_ui.selection_picture == self.picture()
+                    && !selection.tracks.is_empty()
                     && selection
                         .tracks
                         .iter()
@@ -71,6 +83,10 @@ impl SuePaint {
             })
             .unwrap_or_else(|| {
                 let (frame, track) = self.doc().map_or((0, 0), |doc| (doc.frame, doc.track));
+                let track = self
+                    .layer()
+                    .and_then(|layer| anim::setup::track_of_layer(sequence, layer))
+                    .unwrap_or(track);
                 Selection::dragged(vec![track], frame, frame)
             })
     }
@@ -104,6 +120,14 @@ impl SuePaint {
                 }
             }
             Action::Assign { track, frame, cel } => {
+                if !sequence
+                    .tracks
+                    .get(track)
+                    .is_some_and(|row| range::editable(&cx.world.arena, row))
+                {
+                    cx.fail(tr!("timeline-locked-rows"));
+                    return;
+                }
                 if let Some(doc) = self.doc_mut() {
                     doc.track = track;
                 }
@@ -116,6 +140,7 @@ impl SuePaint {
                 self.go_to_frame(&cx.world.arena, i64::from(frame));
             }
             Action::Select(selection) => {
+                self.anim_ui.selection_picture = Some(picture);
                 if let Some(track) = selection.tracks.first().copied()
                     && let Some(doc) = self.doc_mut()
                 {
@@ -125,20 +150,7 @@ impl SuePaint {
             }
             Action::MoveTo(to) => {
                 let selection = self.timeline_selection(&sequence);
-                if to == selection.start {
-                    return;
-                }
-                let (moved, new_length) =
-                    editing::move_range(&sequence, &selection, to, length, picture);
-                let mut edit = anim::set(picture, moved, &tr!("move-cels"));
-                if new_length != length {
-                    edit = edit.then(SetProperty::new(
-                        picture,
-                        anim::LENGTH,
-                        i64::from(new_length),
-                    ));
-                }
-                if Self::apply(cx, edit) {
+                if Self::apply_frame_range(cx, picture, &selection, Operation::Move(to)) {
                     self.anim_ui.selection = Some(Selection {
                         tracks: selection.tracks.clone(),
                         start: to,
@@ -148,6 +160,14 @@ impl SuePaint {
                 }
             }
             Action::MoveKey { track, from, to } => {
+                if !sequence
+                    .tracks
+                    .get(track)
+                    .is_some_and(|row| range::editable(&cx.world.arena, row))
+                {
+                    cx.fail(tr!("timeline-locked-rows"));
+                    return;
+                }
                 // Kept between the keys around it, as the drag showed.
                 let Some(range) = editing::key_moves(&sequence, track, from, length) else {
                     return;
@@ -162,6 +182,15 @@ impl SuePaint {
                 }
             }
             Action::MoveKeyframe { layer, from, to } => {
+                let track = anim::setup::track_of_layer(&sequence, layer)
+                    .or_else(|| anim::track_of(&sequence, layer));
+                if !track
+                    .and_then(|index| sequence.tracks.get(index))
+                    .is_some_and(|row| range::editable(&cx.world.arena, row))
+                {
+                    cx.fail(tr!("timeline-locked-rows"));
+                    return;
+                }
                 let time = |frame: u32| Time::from_frames(i64::from(frame), sequence.rate);
                 if let Some(edit) =
                     anim::motion::move_key(&cx.world.arena, layer, time(from), time(to))
@@ -238,87 +267,113 @@ impl SuePaint {
         }
     }
 
-    /// Edit, Cut, Copy, Paste and Delete on the timeline (`what`): the
-    /// frames picked, or the frame shown on the current track.
+    fn apply_frame_range(
+        cx: &mut AppletContext<'_>,
+        picture: EntityId,
+        selection: &Selection,
+        operation: Operation<'_>,
+    ) -> bool {
+        match range::change(&cx.world.arena, picture, selection, operation) {
+            Ok(Some(edit)) => Self::apply(cx, edit),
+            Ok(None) => false,
+            Err(reason) => {
+                cx.fail(reason);
+                false
+            }
+        }
+    }
+
+    /// Timeline clipboard commands work on one row per selected track.
+    /// Never replace a good clipboard with a rejected cut.
     pub(crate) fn timeline_clipboard(&mut self, cx: &mut AppletContext<'_>, what: &str) {
-        let Some((picture, sequence, length)) = self.timeline_here(&cx.world.arena) else {
+        let arena = &cx.world.arena;
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        let Some(sequence) = anim::timeline(arena, picture) else {
             cx.fail(tr!("make-timeline-first-animation-timeline-new"));
             return;
         };
-        let selection = self.timeline_selection(&sequence);
-        // The keyframes of what each track picked stands for go with its
-        // frames.
-        let target = |index: usize| {
-            sequence.tracks.get(index).and_then(|track| {
-                anim::track_folder(track).or_else(|| anim::setup::track_layer(track))
-            })
-        };
-        let keys: Vec<Vec<anim::motion::CopiedKey>> = selection
-            .tracks
-            .iter()
-            .map(|index| {
-                target(*index).map_or_else(Vec::new, |layer| {
-                    anim::motion::copy_keys(
-                        &cx.world.arena,
-                        layer,
-                        sequence.rate,
-                        selection.start,
-                        selection.end,
-                    )
-                })
-            })
-            .collect();
+        let selection = self.timeline_selection(sequence);
         match what {
-            "copy" => {
-                self.anim_ui.clipboard = editing::copy(&sequence, &selection);
-                self.anim_ui.key_clipboard = keys;
-            }
-            "cut" => {
-                let (changed, clipboard) = editing::cut(&sequence, &selection, length, picture);
-                if Self::apply(cx, anim::set(picture, changed, &tr!("cut-frames"))) {
-                    self.anim_ui.clipboard = clipboard;
-                    self.anim_ui.key_clipboard = keys;
+            "copy" | "cut" => {
+                let frames = match range::copy(arena, picture, &selection) {
+                    Ok(frames) => frames,
+                    Err(reason) => {
+                        cx.fail(reason);
+                        return;
+                    }
+                };
+                if what == "copy"
+                    || Self::apply_frame_range(cx, picture, &selection, Operation::Cut)
+                {
+                    self.anim_ui.clipboard = frames;
                 }
             }
             "delete" => {
-                let changed = editing::clear(&sequence, &selection, length, picture);
-                Self::apply(cx, anim::set(picture, changed, &tr!("delete-frames")));
+                Self::apply_frame_range(cx, picture, &selection, Operation::Delete);
             }
-            _ => {
-                let keyed = self.anim_ui.key_clipboard.iter().any(|row| !row.is_empty());
-                if self.anim_ui.clipboard.is_empty() && !keyed {
+            "paste" => {
+                let at = self.doc().map_or(selection.start, |doc| doc.frame);
+                Self::apply_frame_range(
+                    cx,
+                    picture,
+                    &selection,
+                    Operation::Paste(at, &self.anim_ui.clipboard),
+                );
+            }
+            "repeat" => {
+                if let Err(reason) = range::can_repeat(arena, picture, &selection) {
+                    cx.fail(reason);
                     return;
                 }
-                // Paste lands at the frame shown, on the tracks picked.
-                let at = self.doc().map_or(selection.start, |doc| doc.frame);
-                let arena = &cx.world.arena;
-                let (changed, new_length) = editing::paste(
-                    &sequence,
-                    &self.anim_ui.clipboard,
-                    &selection.tracks,
-                    at,
-                    length,
+                let length = anim::length(arena, picture);
+                let mut cycle = range::Cycle {
+                    copies: 1,
+                    ping_pong: false,
+                };
+                if length.saturating_add(selection.span()) > 100_000 {
+                    cycle.ping_pong = true;
+                }
+                self.dialog = Some(Dialog::Anim(Box::new(AnimDialog::Repeat(RepeatForm {
                     picture,
-                    |track, cel| anim::may_show(arena, &sequence, track, cel),
-                );
-                let mut edit = anim::set(picture, changed, &tr!("paste-frames"));
-                if new_length != length {
-                    edit = edit.then(SetProperty::new(
-                        picture,
-                        anim::LENGTH,
-                        i64::from(new_length),
-                    ));
-                }
-                for (row, index) in self.anim_ui.key_clipboard.iter().zip(&selection.tracks) {
-                    if let Some(layer) = target(*index)
-                        && let Some(keys) =
-                            anim::motion::paste_keys(arena, layer, sequence.rate, at, row)
-                    {
-                        edit = edit.then(keys);
-                    }
-                }
-                Self::apply(cx, edit);
+                    selection,
+                    length,
+                    cycle,
+                    revision: arena
+                        .get_by_id(picture)
+                        .map_or(0, sue_core::Entity::revision),
+                }))));
             }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn repeat_frames(&mut self, cx: &mut AppletContext<'_>, form: &RepeatForm) {
+        if self.picture() != Some(form.picture)
+            || !cx
+                .world
+                .arena
+                .get_by_id(form.picture)
+                .is_ok_and(|entity| entity.revision() == form.revision)
+        {
+            cx.fail(tr!("timeline-select-frames"));
+            return;
+        }
+        if Self::apply_frame_range(
+            cx,
+            form.picture,
+            &form.selection,
+            Operation::Repeat(form.cycle),
+        ) {
+            let start = form.selection.end;
+            self.anim_ui.selection_picture = Some(form.picture);
+            self.anim_ui.selection = Some(Selection {
+                tracks: form.selection.tracks.clone(),
+                start,
+                end: start + form.cycle.extra(form.selection.span()),
+            });
+            self.go_to_frame(&cx.world.arena, i64::from(start));
         }
     }
 
@@ -624,19 +679,21 @@ impl SuePaint {
 
     /// The timeline the palette shows: the one there, or while the Insert
     /// Frame dialog previews, the one it would leave.
-    pub(crate) fn timeline_shown(
+    pub(crate) fn timeline_shown<'a>(
         &self,
-        arena: &sue_core::Arena,
-    ) -> Option<(EntityId, Sequence, u32, bool)> {
+        arena: &'a sue_core::Arena,
+    ) -> Option<(EntityId, std::borrow::Cow<'a, Sequence>, u32, bool)> {
         if let Some(crate::dialogs::Dialog::Anim(dialog)) = &self.dialog
             && let crate::dialogs::AnimDialog::Insert(form) = dialog.as_ref()
             && form.preview
             && let Some((picture, sequence, length)) = self.inserted(arena, form)
         {
-            return Some((picture, sequence, length, true));
+            return Some((picture, std::borrow::Cow::Owned(sequence), length, true));
         }
-        self.timeline_here(arena)
-            .map(|(picture, sequence, length)| (picture, sequence, length, false))
+        self.current_timeline(arena)
+            .map(|(picture, sequence, length)| {
+                (picture, std::borrow::Cow::Borrowed(sequence), length, false)
+            })
     }
 
     /// The frames Insert Frame's Preview adds: the first, and how many.
@@ -674,7 +731,7 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        let Some((_, _, length)) = self.timeline_here(&cx.world.arena) else {
+        let Some((_, _, length)) = self.current_timeline(&cx.world.arena) else {
             cx.fail(tr!("make-timeline-first-animation-timeline-new"));
             return;
         };
@@ -703,7 +760,7 @@ impl SuePaint {
     /// Moves a playback marker by a drag: the start (`true`) or the end to
     /// `frame`.
     pub(crate) fn drag_play_marker(&mut self, cx: &mut AppletContext<'_>, start: bool, frame: u32) {
-        let Some((picture, _, length)) = self.timeline_here(&cx.world.arena) else {
+        let Some((picture, _, length)) = self.current_timeline(&cx.world.arena) else {
             return;
         };
         let mut settings = anim::setup::Settings::of(&cx.world.arena, picture);

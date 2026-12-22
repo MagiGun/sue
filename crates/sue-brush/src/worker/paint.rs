@@ -72,6 +72,17 @@ struct Copy {
     paint: PaintStroke,
 }
 
+/// The area estimate used for both committed and provisional points.
+fn point_work(points: &[crate::input::StrokePoint]) -> u64 {
+    points
+        .iter()
+        .map(|p| {
+            let d = f64::from(p.size.max(1.0));
+            (d * d) as u64
+        })
+        .fold(0, u64::saturating_add)
+}
+
 /// A stroke with paint behaviours, painted on the worker.
 #[derive(Debug)]
 pub(crate) struct Painter {
@@ -212,18 +223,11 @@ impl Painter {
             // none of them, however long the stroke gets.
             let fresh = copy.pipeline.take_committed();
             if !fresh.is_empty() {
-                work += fresh
-                    .iter()
-                    .map(|p| {
-                        let d = f64::from(p.size.max(1.0));
-                        (d * d) as u64
-                    })
-                    .sum::<u64>();
+                work = work.saturating_add(point_work(&fresh));
                 copy.paint.commit(&fresh, backdrop);
             }
             if sample.kind != Kind::Up {
-                let tail = copy.pipeline.tail();
-                copy.paint.hold(sample.time, tail.last(), backdrop);
+                copy.paint.hold_from(sample.time, &copy.pipeline, backdrop);
             }
         }
         if core.copies.iter().all(|copy| copy.pipeline.is_done()) {
@@ -235,6 +239,12 @@ impl Painter {
         work
     }
 
+    pub(crate) fn suppress_flick(&mut self) {
+        for copy in &mut self.copies {
+            copy.pipeline.suppress_flick();
+        }
+    }
+
     /// How many stroke points the stroke holds on to (its pipelines'):
     /// bounded, however long the stroke is.
     pub(crate) fn held(&self) -> usize {
@@ -242,14 +252,18 @@ impl Painter {
     }
 
     /// Draws the provisional tail of every copy.
-    pub(crate) fn tail(&mut self) {
+    pub(crate) fn tail(&mut self) -> u64 {
         if self.closed {
-            return;
+            return 0;
         }
+        let mut work = 0_u64;
+        let snapshot = Arc::clone(&self.snapshot);
         for copy in &mut self.copies {
-            let tail = copy.pipeline.tail();
-            copy.paint.tail(&tail);
+            let tail = copy.pipeline.preview_tail();
+            work = work.saturating_add(point_work(&tail));
+            copy.paint.preview(&tail, snapshot.as_ref());
         }
+        work
     }
 
     /// The pen never said it lifted: the stroke ends as drawn.
@@ -339,6 +353,20 @@ impl Core {
             })
     }
 
+    /// Tiles to merge, in patch order, or None if the finishing pass
+    /// must process the whole field together.
+    pub(super) fn edit_keys(&self) -> Option<Vec<TileKey>> {
+        let mut keys = Vec::new();
+        for copy in &self.copies {
+            if !copy.paint.extend_edit_keys(&mut keys) {
+                return None;
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
+    }
+
     /// The stroke's field over `rect`, its copies laid once.
     fn field(&self, rect: PixelRect, live: bool) -> Option<Field> {
         let fields: Vec<Field> = self
@@ -346,8 +374,8 @@ impl Core {
             .iter()
             .filter_map(|copy| copy.paint.field(rect, live))
             .collect();
-        if let [only] = fields.as_slice() {
-            return Some(only.clone());
+        if fields.len() == 1 {
+            return fields.into_iter().next();
         }
         strongest(&fields)
     }
@@ -453,6 +481,29 @@ impl Core {
             .filter(|patch| patch.before != patch.after)
             .collect();
         Ok(RasterEdit::new(layer, label, patches))
+    }
+
+    /// Merges one of the tiles returned by `edit_keys`. Clip the
+    /// finishing field at the right and bottom edges of the layer.
+    pub(super) fn merge_tile(
+        &self,
+        raster: &mut RasterTile2D,
+        key: TileKey,
+    ) -> Result<(), MergeError> {
+        let [x0, y0] = key.origin();
+        if self.wet {
+            return self.merge(raster, [x0, y0]);
+        }
+        let rect = PixelRect {
+            x0,
+            y0,
+            x1: x0 + raster.width() as i32,
+            y1: y0 + raster.height() as i32,
+        };
+        if let Some(field) = self.field(rect, false) {
+            lay_field(&field, raster, [x0, y0], self.lay, self.keep_alpha)?;
+        }
+        Ok(())
     }
 
     /// Lays the finished stroke on `raster`.

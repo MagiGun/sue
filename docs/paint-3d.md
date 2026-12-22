@@ -15,6 +15,27 @@ Sue Paint's current 3D is a cube, sphere, cylinder, cone or plane, OBJ
 import, camera drag, and Convert to Lines and Tones; this is what to
 grow it into.
 
+### Current Sue implementation
+
+The description below records the Clip Studio reference. For the
+current Sue tools and their limits, see the 3D instructions in
+[HUMANS.md](../HUMANS.md) and the implementation notes in
+[HUMANZ.md](../HUMANZ.md). The comparison table in
+[paint-parity.md](paint-parity.md) predates the trial features.
+
+- Each model is still on its own layer. Match cameras or lighting and
+  use a depth snapshot for interacting silhouettes. This does not add
+  shadows from other objects or a single shared scene graph.
+- Transfer all or part of a pose from the library, mirror body regions
+  and sample a BVH frame. VRM humanoid support maps recognized body
+  bones, without cloth simulation, toon shaders or expression clips.
+- Paint and erase on visible, mapped surfaces. Per-material RGBA overlays
+  are independent of original color maps. Batch Export Textures writes
+  the unlit maps, editable components and UV guides.
+- The inspector uses independent reference views. A perspective ruler
+  records the view when the artist invokes the command. Recreate the
+  ruler when the camera moves.
+
 ## 1. 3D layers
 
 **What makes one.** Layer menu > New Layer > 3D Layer, or File menu >

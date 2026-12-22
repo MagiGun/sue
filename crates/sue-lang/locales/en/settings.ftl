@@ -5,7 +5,7 @@
 
 general = General
 startup = Startup
-sue-opens-hub-straight-into-studio = Sue opens on Sue START when you have recent projects, else in the workspace. Open At Launch can send it straight into the workspace every time.
+sue-opens-hub-straight-into-studio = Sue opens on Sue START. Choose Workspace under Open At Launch to go straight to your tools.
 language = Language
 each-studio-tool-follows-sues-language = Each studio and tool follows Sue's language, or speaks one of its own.
 sue = Sue

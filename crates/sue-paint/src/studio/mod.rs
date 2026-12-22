@@ -26,6 +26,7 @@ use crate::view::View;
 
 mod applet;
 mod assets;
+mod linked;
 pub(crate) use assets::{FILE_OBJECT, THEME_DENSITY};
 mod clipboard;
 mod edit;
@@ -36,8 +37,10 @@ pub(crate) mod import_many;
 mod layers;
 mod materials;
 mod media;
+pub(crate) mod proof;
 mod rulers;
 mod saving;
+pub(crate) mod swatches;
 mod three;
 
 /// Fingers on the canvas since the first came down: whether, when they
@@ -52,7 +55,7 @@ pub(crate) struct TouchTap {
     pub travel: f32,
     /// The view's zoom and pan when they came down: a pinch or a drag
     /// changes them, and is no tap.
-    pub view: (f32, egui::Vec2),
+    pub view: (f32, egui::Vec2, f32),
 }
 
 /// The applet id.
@@ -83,6 +86,33 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
         .is_some_and(|extension| extensions.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
+/// Files the active canvas accepts through its dedicated importers.
+/// Keep this separate from OPENS so a model or movie in a mixed drop
+/// never enters the multi-picture dialog.
+enum CanvasImport {
+    Model,
+    Vector,
+    Movie,
+    Audio,
+    Actions,
+}
+
+fn canvas_import(path: &Path) -> Option<CanvasImport> {
+    if has_extension(path, &crate::model3d::EXTENSIONS) {
+        Some(CanvasImport::Model)
+    } else if has_extension(path, &["svg"]) {
+        Some(CanvasImport::Vector)
+    } else if has_extension(path, &["avi", "apng"]) {
+        Some(CanvasImport::Movie)
+    } else if has_extension(path, SOUNDS) {
+        Some(CanvasImport::Audio)
+    } else if has_extension(path, &[crate::panels::auto_action::EXTENSION]) {
+        Some(CanvasImport::Actions)
+    } else {
+        None
+    }
+}
+
 /// `true` for a picture file Sue Paint opens as a canvas.
 pub(crate) fn opens(path: &Path) -> bool {
     has_extension(path, OPENS)
@@ -93,6 +123,8 @@ pub(crate) fn opens(path: &Path) -> bool {
 pub(crate) struct Doc {
     pub picture: EntityId,
     pub view: View,
+    /// Last room available while the page was on a touch device.
+    pub touch_viewport: Option<egui::Vec2>,
     pub compositor: Compositor,
     pub layer: Option<EntityId>,
     /// The animation frame shown (from 0).
@@ -124,6 +156,9 @@ pub(crate) struct Doc {
     /// The number of its canvas on the graphics card (see
     /// [`crate::canvas::gpu`]).
     pub gpu_key: u64,
+    /// The path this tab took, independent of the launch-wide graphics
+    /// preference. No pixels or GPU handles here.
+    pub canvas_report: crate::canvas::gpu::CanvasReport,
 }
 
 impl Doc {
@@ -131,6 +166,7 @@ impl Doc {
         Self {
             picture,
             view: View::default(),
+            touch_viewport: None,
             compositor: Compositor::new(picture),
             layer: None,
             frame: 0,
@@ -147,6 +183,7 @@ impl Doc {
             edges: None,
             window: None,
             gpu_key: crate::canvas::gpu::next_key(),
+            canvas_report: Default::default(),
         }
     }
 
@@ -310,7 +347,16 @@ pub(crate) enum Gesture {
     },
     /// Painting the selection with the Selection pen (or out of it with
     /// Erase selection): where the pen last was (picture pixels).
-    SelectPaint { add: bool, last: [f32; 2] },
+    SelectPaint {
+        add: bool,
+        last: [f32; 2],
+        before: Option<Selection>,
+    },
+    /// A brush guide over a 3D model. Paint is applied on release.
+    Surface {
+        stroke: Box<crate::three::paint::Stroke>,
+        offset: [f32; 2],
+    },
     /// The Object tool turning a 3D layer's camera: where the drag began
     /// (screen), the view then, its pixels then, and how it moves (0 turn,
     /// 1 pan, 2 zoom).
@@ -320,6 +366,8 @@ pub(crate) enum Gesture {
         base: crate::three::View3D,
         before: Vec<u8>,
         mode: u8,
+        /// Move a picked object on its depth plane instead of the camera.
+        grab: Option<Box<crate::three::scene::Grab>>,
     },
     /// Posing a drawing figure: bending (or, with `twist`, twisting) its
     /// `joint`; its pose and pixels from before.
@@ -335,7 +383,8 @@ pub(crate) enum Gesture {
         /// x, y or z (a ring of the rotation manipulator), 6 to 8 move
         /// the whole body along the world's x, y or z (an arrow of the
         /// translate manipulator), 9 moves it where the pointer goes,
-        /// 10 leans its trunk toward the pointer.
+        /// 10 leans its trunk, 11 swivels an elbow or knee, 12 to 14
+        /// turn an edge-on ring by its projected tangent.
         how: u8,
         /// Where the figure stood when the drag began: its place along
         /// x, y and z, each `None` while nothing had placed it yet.
@@ -343,18 +392,22 @@ pub(crate) enum Gesture {
         /// Where on the layer the drag began.
         grip: [f32; 2],
         /// The point of the model the drag carries, and for a ring the
-        /// joint on the layer and which way round the ring runs.
+        /// joint on the layer and which way round the ring runs. Edge-on
+        /// rings store their drag direction and degrees per layer pixel.
         like: [f32; 3],
     },
     /// Dragging a ruler's handle: the ruler's text from before.
     RulerHandle {
+        picture: EntityId,
         handle: crate::rulers::Handle,
-        before: Option<String>,
+        before: Option<Value>,
     },
     /// Dragging puppet warp's pins: moving or turning the picked ones,
     /// or a box that picks them.
     Pin {
         drag: crate::canvas::puppet::PinDrag,
+        /// Before adding or selecting the pin that started the drag.
+        before: Vec<crate::warp::Pin>,
     },
     /// A Blend tool drag on `layer`: its pixels from before, where the
     /// last dab was (layer pixels), and how far the pen went since.
@@ -366,7 +419,7 @@ pub(crate) enum Gesture {
         offset: [i64; 2],
         label: String,
         /// On a gray mask (`layer` is the mask): its values as RGBA that
-        /// the blend dabs work on, `before` being its gray bytes.
+        /// the blend dabs work on. `before` is also expanded to RGBA.
         work: Option<Vec<u8>>,
     },
     /// Dragging a transform handle: what it grabbed, where (picture
@@ -374,6 +427,9 @@ pub(crate) enum Gesture {
     /// it grabbed, and the lattice's points then.
     Transform {
         handle: crate::transform_ui::Handle,
+        free: bool,
+        pivot: crate::transform_ui::Pivot,
+        pivot_at: [f32; 2],
         start: [f32; 2],
         quad: crate::transform::Quad,
         center: [f32; 2],
@@ -422,6 +478,7 @@ pub(crate) enum Gesture {
     /// (picture pixels), the handle of the box it grabbed and the box.
     LightTable {
         layers: Vec<(EntityId, crate::anim::Place, Option<Value>)>,
+        centre: [f32; 2],
         start: Pos2,
         grip: crate::transform_ui::FrameGrip,
         quad: crate::transform::Quad,
@@ -594,10 +651,14 @@ pub struct SuePaint {
     pub(crate) menus_hidden: bool,
     /// Where the palettes are docked, floating or collapsed.
     pub(crate) dock: crate::dock::Dock,
+    /// Palette arrangement history for this workspace.
+    pub(crate) dock_trail: crate::dock::Trail,
     /// The Sub View's reference pictures.
     pub(crate) sub_view: crate::subview::SubView,
     /// The color sets.
     pub(crate) color_sets: crate::colorsets::ColorSets,
+    /// Project colors have a separate undo tree shared by all canvases.
+    pub(crate) project_colors: swatches::ProjectColors,
     /// The color set's settings menu is open.
     pub(crate) set_menu: bool,
     /// What the color palettes keep between frames: the Color Slider's
@@ -613,6 +674,8 @@ pub struct SuePaint {
     /// Where in the undo history each picture was last saved or opened
     /// (File, Revert goes back there).
     pub(crate) saved_at: HashMap<EntityId, sue_core::NodeId>,
+    /// Tiny previews of visited undo tips in the current History palette.
+    pub(crate) history_tips: crate::panels::HistoryTips,
     /// The `.clip` file each picture was opened from or saved to (Save
     /// writes it again).
     pub(crate) clip_paths: HashMap<EntityId, PathBuf>,
@@ -678,10 +741,10 @@ pub struct SuePaint {
     pub(crate) view_marks: crate::commands::ViewMarks,
     /// The picture shows as printed (View, Color Profile, Preview).
     pub(crate) proof_on: bool,
-    /// Which of [`crate::proof::PROFILES`].
-    pub(crate) proof_profile: usize,
-    /// The proofed picture and the version and profile it was made for.
-    pub(crate) proof_cache: Option<(u64, usize, Vec<u8>)>,
+    /// Active paper simulation or loaded press profile for this session.
+    pub(crate) proof_settings: proof::ProofSettings,
+    /// The most recent proof and the picture and version it was made for.
+    pub(crate) proof_cache: proof::ProofCache,
     /// The tone area mask and the version it was made for.
     pub(crate) tone_cache: Option<(u64, [u32; 2], Vec<u8>)>,
     /// The sheet the phone layout shows, if any.
@@ -689,8 +752,6 @@ pub struct SuePaint {
     /// The layout the studio was last drawn in, to lay the palettes out
     /// again when it changes.
     pub(crate) laid_for: Option<sue_platform::FormFactor>,
-    /// The desktop's palette layout, kept while a tablet layout shows.
-    pub(crate) desk_dock: Option<crate::dock::Dock>,
     /// The Window menu's palettes as the dock last drew them, so a palette
     /// shown again comes to the front of its tabs.
     pub(crate) panels_seen: Panels,
@@ -765,13 +826,10 @@ pub struct SuePaint {
     pub(crate) object_bounds: Option<(EntityId, u64, Option<[f32; 4]>)>,
     /// How Export Webtoon cuts and scales the picture.
     pub(crate) webtoon: (u32, u32),
+    /// Canvas reviewed before choosing the output location.
+    pub(crate) webtoon_source: Option<(EntityId, [u32; 2])>,
     /// The timeline drives what shows (Enable Timeline).
     pub(crate) timeline_on: bool,
-    /// The timeline's sound mixed, and what it was mixed from.
-    pub(crate) audio_mix: Option<(u64, sue_core::Shared<sue_core::PCMFloat1D>)>,
-    /// The lap of playback the sound was started for (`None` while
-    /// stopped).
-    pub(crate) audio_lap: Option<i64>,
     /// An audio clip being dragged in the timeline: its track, where the
     /// drag began (frame) and the clip's start then.
     pub(crate) audio_drag: Option<(usize, i64, i64)>,
@@ -791,6 +849,10 @@ pub struct SuePaint {
     pub(crate) view3d_release: bool,
     /// The drawing figure's joint picked to pose.
     pub(crate) figure_joint: Option<usize>,
+    /// The figure that asked for a local BVH, until the file picker returns.
+    pub(crate) bvh_target: Option<(EntityId, EntityId)>,
+    /// The camera controls and the overlapping parts under the last pick.
+    pub(crate) pose_controls: crate::canvas::PoseControls,
     /// Posing keeps every joint within what a body can do.
     pub(crate) figure_limits: bool,
     /// The hand setup as Tool Property last left it, and the hand of a
@@ -826,6 +888,8 @@ pub struct SuePaint {
     /// How Tool Property asked an imported model to look this frame:
     /// properties of its model (its colors, morph targets and limits).
     pub(crate) pending_look: Option<(EntityId, Vec<(&'static str, sue_core::Value)>)>,
+    /// Tool settings for the selected imported model, outside the document.
+    pub(crate) surface_tool: three::SurfaceTool,
     /// The body part the body shape chart shapes (0 the full body).
     pub(crate) figure_part: usize,
     /// A camera being set up and not keyed yet: its folder, the frame and
@@ -840,7 +904,7 @@ pub struct SuePaint {
     /// What each canvas point sees on the layer a stroke is drawn on,
     /// when keyframes or a keyed folder move it at the frame shown: the
     /// stroke lands where the layer shows.
-    pub(crate) stroke_warp: Option<[f32; 6]>,
+    pub(crate) stroke_warp: Option<crate::composite::SampleMap>,
     /// The Material palette: the kind it shows (0 all, then by the kinds
     /// registered) and the material picked, by name.
     pub(crate) material_kind: u8,
@@ -948,15 +1012,16 @@ pub struct SuePaint {
     pub(crate) pixel_grid: bool,
     pub(crate) show_selection: bool,
     pub(crate) clipboard: Option<Clip>,
+    /// Copy Layer Link keeps a project id, separate from the system clipboard.
+    pub(crate) copied_artwork: Option<EntityId>,
     pub(crate) hex: String,
     pub(crate) viewport: Rect,
     pub(crate) pointer: Option<Pos2>,
     pub(crate) thumbs: HashMap<EntityId, (u64, Vec<u8>, [u32; 2])>,
     /// Page thumbnails for the Page Manager, by page.
     pub(crate) page_thumbs: HashMap<EntityId, (u64, Vec<u8>, [u32; 2])>,
-    pub(crate) preview: Option<(u64, Vec<u8>)>,
-    /// Each sub tool's sample stroke for the Sub Tool list, by its tip.
-    pub(crate) sub_previews: std::collections::HashMap<u64, Vec<u8>>,
+    /// Rendered examples shared by Sub Tool, Tool Property and Sub Tool Detail.
+    pub(crate) stroke_samples: crate::panels::StrokeSamples,
     pub(crate) last_dir: Option<PathBuf>,
     /// An encoded export waiting for the save dialog to say where it goes.
     pub(crate) pending_export: Option<Vec<u8>>,
@@ -987,6 +1052,8 @@ pub struct SuePaint {
     /// The registered workspace last used, checked in Window, Workspace
     /// and named by Reload.
     pub(crate) current_workspace: Option<String>,
+    /// The built-in workspace in use and how to get back.
+    pub(crate) workspace_trail: crate::extras::WorkspaceTrail,
     /// Each layout style left this run and its palettes as they were, so
     /// switching styles and back loses nothing even without a data folder.
     pub(crate) kept_styles: Vec<(&'static str, Vec<String>)>,
@@ -1103,6 +1170,7 @@ impl Default for SuePaint {
             hue: 0.0,
             recent: History::default(),
             saved_at: HashMap::new(),
+            history_tips: crate::panels::HistoryTips::default(),
             clip_paths: HashMap::new(),
             save_targets: HashMap::new(),
             save_ask: None,
@@ -1131,12 +1199,11 @@ impl Default for SuePaint {
             tone_area: false,
             view_marks: crate::commands::ViewMarks::default(),
             proof_on: false,
-            proof_profile: 0,
-            proof_cache: None,
+            proof_settings: proof::ProofSettings::default(),
+            proof_cache: proof::ProofCache::default(),
             tone_cache: None,
             sheet: None,
             laid_for: None,
-            desk_dock: None,
             panels_seen: Panels::default(),
             layout_kept: Vec::new(),
             layout_changed: None,
@@ -1170,9 +1237,8 @@ impl Default for SuePaint {
             object_launcher: true,
             object_bounds: None,
             webtoon: (1280, 800),
+            webtoon_source: None,
             timeline_on: true,
-            audio_mix: None,
-            audio_lap: None,
             audio_drag: None,
             timeline_view: crate::panels::timeline::TimelineView::default(),
             anim_ui: crate::panels::timeline::AnimUi::default(),
@@ -1183,6 +1249,8 @@ impl Default for SuePaint {
             view3d_before: None,
             pending_view3d: None,
             figure_joint: None,
+            bvh_target: None,
+            pose_controls: crate::canvas::PoseControls::default(),
             figure_limits: true,
             hand_setup: crate::figure::HandSetup::default(),
             hand_side: 2,
@@ -1197,6 +1265,7 @@ impl Default for SuePaint {
             pending_place: None,
             pending_shape: None,
             pending_look: None,
+            surface_tool: three::SurfaceTool::default(),
             figure_part: 0,
             view3d_release: false,
             material_kind: 0,
@@ -1260,19 +1329,21 @@ impl Default for SuePaint {
             pixel_grid: true,
             show_selection: true,
             clipboard: None,
+            copied_artwork: None,
             hex: color::hex([0, 0, 0]),
             viewport: Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0)),
             pointer: None,
             thumbs: HashMap::new(),
             page_thumbs: HashMap::new(),
-            preview: None,
-            sub_previews: std::collections::HashMap::new(),
+            stroke_samples: crate::panels::StrokeSamples::default(),
             last_dir: None,
             transparent: false,
             menus_hidden: false,
             dock: crate::dock::Dock::default(),
+            dock_trail: crate::dock::Trail::default(),
             sub_view: crate::subview::SubView::default(),
             color_sets: crate::colorsets::ColorSets::default(),
+            project_colors: swatches::ProjectColors::default(),
             set_menu: false,
             color_ui: crate::colorsets::ColorUi::default(),
             nav_tab: 0,
@@ -1289,6 +1360,7 @@ impl Default for SuePaint {
             hidden_all: None,
             strip_as_tab: false,
             current_workspace: None,
+            workspace_trail: crate::extras::WorkspaceTrail::default(),
             kept_styles: Vec::new(),
             pen_stream: Vec::new(),
             figure_draft: crate::canvas::FigureDraft::default(),
@@ -1446,8 +1518,13 @@ pub(crate) struct WarpSession {
     pub offset: [i64; 2],
     /// The settings the preview last showed.
     pub shown_settings: Option<crate::warp::PuppetSettings>,
-    /// The mesh's triangles as the pins bend them, for Show mesh.
-    pub mesh: Vec<crate::warp::Triangle>,
+    /// The original silhouette is invariant while a pin is dragged.
+    pub silhouette: Option<crate::warp::PuppetMesh>,
+    /// Pairs of source and bent triangles drive both preview and Apply.
+    pub mesh: Vec<(crate::warp::Triangle, crate::warp::Triangle)>,
+    /// Keep the original pixels on the canvas while previewing over them.
+    pub bare: Option<bool>,
+    pub ghost: Option<crate::transform_ui::Ghost>,
     /// The undo step's name: the menu item that started it (Puppet Warp
     /// or Mesh Transformation).
     pub label: String,
@@ -1491,10 +1568,9 @@ impl SuePaint {
         } else {
             self.main = rgb;
         }
-        let hsv = color::Hsv::from_rgb(color::unit(rgb));
-        if hsv.s > 0.0 && hsv.v > 0.0 {
-            self.hue = hsv.h;
-        }
+        let wheel = self.drawing_wheel(self.sub_active);
+        self.hue = wheel.hsv()[0];
+        self.color_ui.wheels[usize::from(self.sub_active)] = Some(wheel);
         self.hex = color::hex(rgb);
     }
 
@@ -1584,6 +1660,9 @@ impl SuePaint {
             LayerKind::Other if on_mask => {}
             LayerKind::Other if doc::is_folder(arena, info.id) => {
                 return Err(tr!("folder-pick-layer-draw", name = info.name));
+            }
+            LayerKind::Other if doc::linked::source(arena, info.id).is_some() => {
+                return Err(tr!("linked-read-only", name = info.name));
             }
             LayerKind::Other => return Err(tr!("cannot-be-drawn-on-yet", name = info.name)),
         }

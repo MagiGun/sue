@@ -52,6 +52,24 @@ impl SuePaint {
         let Some(target) = clicked.or(current) else {
             return;
         };
+        // Image materials keep their center as floating-point coordinates
+        // and have no writable pixels. Move the placement as a single edit.
+        if let Ok(entity) = cx.world.arena.get_by_id(target)
+            && entity.class() == doc::MATERIAL_LAYER
+        {
+            if picture::is_locked(entity) {
+                cx.fail(tr!("is-locked", name = entity.name()));
+            } else {
+                self.nudge_press(
+                    target,
+                    [doc::MATERIAL_X, doc::MATERIAL_Y],
+                    p,
+                    tr!("move-layer"),
+                    cx,
+                );
+            }
+            return;
+        }
         // Move layers in the selected area: every layer painted inside
         // the selection moves whole, the topmost becoming current.
         if sub.move_in_selection && clicked.is_none() {
@@ -324,33 +342,29 @@ impl SuePaint {
         let by = [f64::from(p.x - start.x), f64::from(p.y - start.y)];
         if let Ok(found) = cx.world.arena.get_by_id_mut(*entity) {
             for axis in 0..2 {
-                found
-                    .properties_mut()
-                    .set(keys[axis], (base[axis] + by[axis]).round());
+                let next = if keys[0] == doc::MATERIAL_X {
+                    // Keep the half-pixel center of an odd-sized image.
+                    base[axis] + by[axis].round()
+                } else {
+                    (base[axis] + by[axis]).round()
+                };
+                found.properties_mut().set(keys[axis], next);
             }
         }
         doc.compositor
             .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
     }
 
-    /// The tone dots or the grid taken back as if never moved (a second
-    /// finger came down): nothing to undo.
-    pub(crate) fn nudge_abandon(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(Gesture::Nudge {
-            entity,
-            keys,
-            before,
-            ..
-        }) = self.gesture.take()
-        else {
-            return;
-        };
-        if let Ok(found) = cx.world.arena.get_by_id_mut(entity) {
-            put_back(found, keys, &before);
-        }
-        if let Some(doc) = self.doc_mut() {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+    /// Restore the same pair of raw properties for moved layers, tone
+    /// patterns and the grid. Missing properties must stay missing.
+    pub(in crate::canvas) fn restore_pair(
+        arena: &mut sue_core::Arena,
+        entity: EntityId,
+        keys: [&'static str; 2],
+        before: &[Option<sue_core::Value>; 2],
+    ) {
+        if let Ok(found) = arena.get_by_id_mut(entity) {
+            put_back(found, keys, before);
         }
     }
 

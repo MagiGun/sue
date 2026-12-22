@@ -191,6 +191,10 @@ const DETAIL_ONLY: &[&str] = &[
     "texture-mode",
     "texture-per-dab",
     "watercolor-edge",
+    "watercolor-style",
+    "watercolor-strength",
+    "watercolor-vividness",
+    "watercolor-pooling",
     "watercolor-range",
     "watercolor-opacity",
     "watercolor-darkness",
@@ -206,6 +210,10 @@ const DETAIL_ONLY: &[&str] = &[
     // The brush rows of FG-4 that Clip Studio Paint keeps in Sub Tool
     // Detail.
     "brush-blend",
+    "pigment-mixing",
+    "split-load",
+    "split-load-softness",
+    "split-load-angle",
     "blur-intensity",
     // Spraying effect's switch; a spraying brush shows its rows.
     "spray",
@@ -214,7 +222,10 @@ const DETAIL_ONLY: &[&str] = &[
     "brush-shape-register",
     "tip-kind",
     "tip-list",
+    "tip-keep-colors",
     "tip-thickness",
+    "tip-thickness-by",
+    "tip-thickness-end",
     "tip-thickness-direction",
     "brush-density",
     "tip-flip-x",
@@ -227,6 +238,13 @@ const DETAIL_ONLY: &[&str] = &[
     "repeat-method",
     "tip-blend-darken",
     "erase-all-layers",
+    "stroke-preview",
+    "correct-velocity",
+    "velocity-limit",
+    "taper-size-min",
+    "taper-opacity-min",
+    "taper-density",
+    "taper-density-min",
     "correction-by-speed",
     "correction-by-scale",
     "correction-bezier",
@@ -263,6 +281,26 @@ fn set_shown(hidden: &mut Vec<String>, id: &str, show: bool) {
     }
 }
 
+/// A real setting of the active sub tool, as it is labeled in the current
+/// language. The dynamics button and its slider share a row.
+#[derive(Debug)]
+pub(super) struct Setting {
+    pub id: String,
+    pub category: Category,
+    pub label: String,
+    pub dynamics: bool,
+    pub checked: Option<bool>,
+}
+
+/// Scroll once when the matching row is laid out. Leave a focus ring
+/// briefly so the person can find it among the other controls.
+#[derive(Debug)]
+pub(super) struct Reveal {
+    pub setting: Setting,
+    pub scrolled: bool,
+    pub until: f64,
+}
+
 /// Which of the two palettes the rows are drawn in.
 enum View<'h> {
     /// Tool Property: every row whose eye is open, with the category's
@@ -275,7 +313,10 @@ enum View<'h> {
     Detail {
         category: Category,
         hidden: &'h mut Vec<String>,
+        reveal: Option<&'h mut Reveal>,
     },
+    /// The same rows, without drawing or changing any setting.
+    Search(&'h mut Vec<Setting>),
     /// Nothing is drawn: the categories the rows fall in are written down
     /// (Sub Tool Detail's list).
     Census(&'h mut Vec<Category>),
@@ -323,15 +364,31 @@ impl<'h> Rows<'h> {
 
     /// Sub Tool Detail's rows of `category`, each with an eye that adds
     /// its name to `hidden` or takes it out.
-    pub(crate) fn detail(
+    pub(super) fn detail(
         category: Category,
         hidden: &'h mut Vec<String>,
+        reveal: Option<&'h mut Reveal>,
         enabled: bool,
         theme: &'h Theme,
     ) -> Self {
         Self {
-            view: View::Detail { category, hidden },
+            view: View::Detail {
+                category,
+                hidden,
+                reveal,
+            },
             enabled,
+            last: None,
+            theme,
+            grid: tool_grid(),
+            defaults: None,
+        }
+    }
+
+    pub(super) fn search(found: &'h mut Vec<Setting>, theme: &'h Theme) -> Self {
+        Self {
+            view: View::Search(found),
+            enabled: false,
             last: None,
             theme,
             grid: tool_grid(),
@@ -388,7 +445,7 @@ impl<'h> Rows<'h> {
             View::Detail {
                 category: chosen, ..
             } => *chosen == category,
-            View::Census(_) | View::Values(_) => true,
+            View::Search(_) | View::Census(_) | View::Values(_) => true,
         }
     }
 
@@ -408,9 +465,43 @@ impl<'h> Rows<'h> {
         category: Category,
         add: impl FnOnce(&mut Ui, &Theme, bool) -> R,
     ) -> Option<R> {
+        self.named_row(ui, id, category, "", add)
+    }
+
+    fn named_row<R>(
+        &mut self,
+        ui: &mut Ui,
+        id: &str,
+        category: Category,
+        label: &str,
+        add: impl FnOnce(&mut Ui, &Theme, bool) -> R,
+    ) -> Option<R> {
         let theme = self.theme;
         let enabled = self.enabled;
         match &mut self.view {
+            View::Search(found) => {
+                // Composite rows draw their own label inside `add`.
+                let label = if label.is_empty() {
+                    match id {
+                        "tip-list" => tr!("brush-tips"),
+                        "gradient-bar" => tr!("gradient"),
+                        "object-selectable" => tr!("tp-selectable"),
+                        "eyedropper-exclude" | "select-layer-exclude" => tr!("exclude"),
+                        id if id.ends_with("-own") => tr!("own-color"),
+                        _ => sue_lang::text_or("paint", id, &category.label()),
+                    }
+                } else {
+                    label.to_owned()
+                };
+                found.push(Setting {
+                    id: id.to_owned(),
+                    category,
+                    label,
+                    dynamics: false,
+                    checked: None,
+                });
+                None
+            }
             View::Census(found) => {
                 if !found.contains(&category) {
                     found.push(category);
@@ -438,13 +529,14 @@ impl<'h> Rows<'h> {
             View::Detail {
                 category: chosen,
                 hidden,
+                reveal,
             } => {
                 if *chosen != category {
                     return None;
                 }
                 let shown = !left_out(hidden, id);
                 let side = Density::Compact.icon_button();
-                ui.horizontal(|ui| {
+                let row = ui.horizontal(|ui| {
                     let name = if shown {
                         tr!("hide-in-tool-property")
                     } else {
@@ -463,9 +555,28 @@ impl<'h> Rows<'h> {
                         set_shown(hidden, id, !shown);
                     }
                     ui.vertical(|ui| add(ui, theme, enabled)).inner
-                })
-                .inner
-                .into()
+                });
+                if let Some(target) = reveal.as_deref_mut()
+                    && target.setting.id == id
+                    && target.setting.category == category
+                {
+                    let rect = row.response.rect;
+                    if !target.scrolled {
+                        ui.scroll_to_rect_animation(
+                            rect,
+                            Some(egui::Align::Center),
+                            egui::style::ScrollAnimation::none(),
+                        );
+                        target.scrolled = true;
+                    }
+                    ui.painter().rect_stroke(
+                        rect,
+                        theme.corner(sue_wm::ui::Radius::Sm),
+                        theme.focus_stroke(),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                Some(row.inner)
             }
         }
     }
@@ -485,7 +596,7 @@ impl<'h> Rows<'h> {
     ) -> bool {
         let grid = self.grid;
         let default = self.default_of(id, f64::from(*value));
-        self.row(ui, id, category, |ui, theme, enabled| {
+        self.named_row(ui, id, category, label, |ui, theme, enabled| {
             let mut shown = f64::from(*value);
             let decimals = if log && *range.start() < 10.0 { 1 } else { 0 };
             let mut slider = sue_wm::ui::slider(
@@ -575,8 +686,18 @@ impl<'h> Rows<'h> {
         hint: Option<&str>,
         value: &mut bool,
     ) -> bool {
+        if let View::Search(found) = &mut self.view {
+            found.push(Setting {
+                id: id.to_owned(),
+                category,
+                label: label.to_owned(),
+                dynamics: false,
+                checked: Some(*value),
+            });
+            return false;
+        }
         let grid = self.grid;
-        self.row(ui, id, category, |ui, theme, enabled| {
+        self.named_row(ui, id, category, label, |ui, theme, enabled| {
             let row = grid.row(ui, theme, "");
             let response = sue_wm::ui::checkbox(("sue-paint-tool-check", id), label, *value)
                 .enabled(enabled)
@@ -607,7 +728,7 @@ impl<'h> Rows<'h> {
         options: &[String],
     ) -> bool {
         let grid = self.grid;
-        self.row(ui, id, category, |ui, theme, enabled| {
+        self.named_row(ui, id, category, label, |ui, theme, enabled| {
             let row = grid.row(ui, theme, label);
             let room = row.field();
             let strip =
@@ -664,7 +785,7 @@ impl<'h> Rows<'h> {
     ) -> bool {
         // A button runs a command; a locked sub tool still runs it.
         let grid = self.grid;
-        self.row(ui, id, category, |ui, theme, _| {
+        self.named_row(ui, id, category, label, |ui, theme, _| {
             let row = grid.row(ui, theme, "");
             let button = sue_wm::ui::button(("sue-paint-tool-button", id), label);
             let size = button.size(ui.painter(), theme, Density::of(ui));

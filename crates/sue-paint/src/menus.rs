@@ -60,7 +60,7 @@ pub fn commands(menus: &[Menu]) -> Vec<(String, String)> {
 /// The items of Window, Workspace in Clip Studio Paint's order: Reset to
 /// Default, Register Workspace, Manage Workspaces, Sue's Use Current
 /// Workspace as Default, Reload with the name of the workspace in use
-/// (`current`), then the workspaces Sue Paint ships and the registered
+/// (`current`), Back, then the workspaces Sue Paint ships and the registered
 /// ones (`names`), the one in use checked by its state.
 #[must_use]
 pub fn workspace_items(names: &[String], current: Option<&str>) -> Vec<MenuItem> {
@@ -68,6 +68,8 @@ pub fn workspace_items(names: &[String], current: Option<&str>) -> Vec<MenuItem>
         item("window.workspace.reset"),
         item("window.workspace.save"),
         item("window.workspace.manage"),
+        item("window.workspace.import"),
+        item("window.workspace.export"),
         item("window.workspace.default"),
         match current {
             Some(name) => named(
@@ -76,14 +78,14 @@ pub fn workspace_items(names: &[String], current: Option<&str>) -> Vec<MenuItem>
             ),
             None => item("window.workspace.reload"),
         },
+        item("window.workspace.back"),
         SEP,
     ];
-    items.extend(crate::extras::PRESETS.iter().map(|preset| {
-        named(
-            &sue_lang::text_or("paint", preset.label, preset.id),
-            &format!("window.workspace.preset.{}", preset.id),
-        )
-    }));
+    items.extend(
+        crate::extras::PRESETS
+            .iter()
+            .map(|preset| named(&preset.title(), preset.command)),
+    );
     if !names.is_empty() {
         items.push(SEP);
     }
@@ -373,6 +375,8 @@ pub fn menus() -> Vec<Menu> {
         sub(&tr!("canvas"), canvas_items(&[])),
         sub(&tr!("layout-style"), layout_style_items()),
         sub(&tr!("workspace"), workspace_items(&[], None)),
+        item("window.layout.undo"),
+        item("window.layout.redo"),
     ];
     window.extend(palette_items());
     // One Material palette entry per folder: the palette open at it.
@@ -387,7 +391,9 @@ pub fn menus() -> Vec<Menu> {
                 item("file.new"),
                 item("file.new_clipboard"),
                 named(&tr!("open-ellipsis"), "file.open"),
+                item("file.comic_pages"),
                 sub(&tr!("open-recent"), vec![item("file.recent.clear")]),
+                item("file.leave"),
                 SEP,
                 item("file.close"),
                 item("file.save"),
@@ -462,6 +468,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.webtoon"),
                         item("file.export.vectors"),
                         item("file.export.layer_comps"),
+                        item("file.export.textures"),
                     ],
                 ),
                 item("file.batch_convert"),
@@ -471,6 +478,7 @@ pub fn menus() -> Vec<Menu> {
                     vec![item("file.timelapse.record"), item("file.timelapse.export")],
                 ),
                 SEP,
+                item("file.place_image"),
                 sub(
                     &tr!("import"),
                     vec![
@@ -483,11 +491,14 @@ pub fn menus() -> Vec<Menu> {
                         item("file.import.audio"),
                         item("file.import.movie"),
                         item("file.import.3d"),
+                        item("figure.motion"),
                         SEP,
                         item("file.import.pose_scanner"),
                     ],
                 ),
                 SEP,
+                item("file.import_report"),
+                item("file.preflight"),
                 item("file.print_settings"),
                 item("file.print"),
                 SEP,
@@ -500,7 +511,6 @@ pub fn menus() -> Vec<Menu> {
                 SEP,
                 item("file.pressure"),
                 SEP,
-                item("file.leave"),
                 item("app.quit"),
             ],
         ),
@@ -636,6 +646,7 @@ pub fn menus() -> Vec<Menu> {
                 ),
                 SEP,
                 item("story.editor"),
+                item("story.lettering"),
                 item("story.import_text"),
                 sub(
                     &tr!("page-management"),
@@ -669,6 +680,8 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.edit.cut"),
                         item("anim.edit.copy"),
                         item("anim.edit.paste"),
+                        item("anim.edit.repeat"),
+                        item("anim.motion"),
                         SEP,
                         item("anim.keyframes"),
                         item("anim.key.layer"),
@@ -741,6 +754,13 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.timeline.next"),
                         item("anim.timeline.edit"),
                         item("anim.exposure_sheet"),
+                        item("anim.graph"),
+                        item("anim.pins"),
+                        SEP,
+                        item("anim.storyboard"),
+                        item("anim.storyboard.add"),
+                        item("anim.storyboard.prev"),
+                        item("anim.storyboard.next"),
                     ],
                 ),
                 sub(
@@ -776,6 +796,7 @@ pub fn menus() -> Vec<Menu> {
                         item("layer.new.text"),
                         item("layer.new.balloon"),
                         item("layer.new.gradient"),
+                        item("layer.new.pattern"),
                         item("layer.new.fill"),
                         item("layer.new.tone"),
                         item("layer.new.paper"),
@@ -809,6 +830,28 @@ pub fn menus() -> Vec<Menu> {
                 item("layer.from_selection"),
                 SEP,
                 item("layer.duplicate"),
+                sub(
+                    &tr!("project-colors"),
+                    vec![
+                        item("color.project.show"),
+                        item("color.project.add"),
+                        SEP,
+                        item("color.project.new_fill"),
+                        item("color.project.link"),
+                        item("color.project.unlink"),
+                    ],
+                ),
+                sub(
+                    &tr!("linked-artwork"),
+                    vec![
+                        item("layer.link.copy"),
+                        item("layer.link.paste"),
+                        SEP,
+                        item("layer.link.source"),
+                        item("layer.link.relink"),
+                        item("layer.link.detach"),
+                    ],
+                ),
                 item("layer.delete"),
                 sub(
                     &tr!("delete-layers"),
@@ -837,11 +880,25 @@ pub fn menus() -> Vec<Menu> {
                         item("layer.ruler.link_guide"),
                         SEP,
                         item("layer.ruler.perspective"),
+                        item("figure.camera.ruler"),
                         item("layer.ruler.symmetry"),
                         item("layer.ruler.circle"),
                         SEP,
                         item("layer.frame.divide_equally"),
                         item("layer.frame.combine"),
+                    ],
+                ),
+                sub(
+                    &tr!("scene-menu"),
+                    vec![
+                        item("figure.views"),
+                        item("figure.library"),
+                        item("figure.motion"),
+                        SEP,
+                        item("figure.scene.camera"),
+                        item("figure.scene.light"),
+                        item("figure.scene.snapshot"),
+                        item("file.export.textures"),
                     ],
                 ),
                 sub(
@@ -912,6 +969,7 @@ pub fn menus() -> Vec<Menu> {
                 item("layer.convert"),
                 item("filter.lines_tones"),
                 item("layer.lines_tones_vector"),
+                item("figure.lines_tones"),
                 item("layer.update_lines"),
                 item("select.from_layer"),
             ],
@@ -1349,6 +1407,7 @@ mod tests {
             "file.export.sequence",
             "file.export.webtoon",
             "file.timelapse.record",
+            "file.place_image",
             "file.import.image",
             "file.import.pose_scanner",
             "file.print",

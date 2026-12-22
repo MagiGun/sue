@@ -25,6 +25,8 @@ pub struct FrameView {
     /// this frame: what each canvas point sees on them (an affine map, as
     /// for cameras).
     pub moves: Vec<(EntityId, [f32; 6])>,
+    /// Raster layers bent in their own coordinates before affine motion.
+    pub pins: Vec<(EntityId, super::PinWarp)>,
     /// Layers and folders whose opacity their keyframes set at this frame
     /// (0 to 1), in place of their own.
     pub opacities: Vec<(EntityId, f32)>,

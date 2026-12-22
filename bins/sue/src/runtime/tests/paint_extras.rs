@@ -395,6 +395,44 @@ fn the_sub_view_flips_and_its_menu_hides_its_rows() {
 }
 
 #[test]
+fn information_shows_actual_renderer_and_tracks_shared_layers_without_editing() {
+    let mut kept = Kept::new("extras-information-memory");
+    let depth = kept.driver.runtime.engine.history.depth();
+    kept.show("info");
+    kept.driver.command("info.canvas");
+    kept.driver.command("info.coordinates");
+    kept.settle(6);
+    // NoTextures provides no GPU. The panel uses this tab's actual
+    // decision even if another test recently changed the global status.
+    assert_eq!(kept.value_of("Renderer").as_deref(), Some("CPU"));
+    let original = kept.value_of("Memory").unwrap();
+    assert_eq!(kept.driver.runtime.engine.history.depth(), depth);
+    let refresh = |kept: &mut Kept| {
+        kept.driver.now = kept
+            .driver
+            .now
+            .checked_add(std::time::Duration::from_millis(600))
+            .unwrap();
+        kept.settle(5);
+    };
+    kept.driver.command("layer.duplicate");
+    refresh(&mut kept);
+    assert_eq!(kept.value_of("Memory").as_deref(), Some(original.as_str()));
+    kept.driver.command("edit.fill");
+    refresh(&mut kept);
+    assert_ne!(kept.value_of("Memory").unwrap(), original);
+    kept.undo();
+    kept.undo();
+    refresh(&mut kept);
+    assert_eq!(kept.value_of("Memory").unwrap(), original);
+    assert_eq!(kept.driver.runtime.engine.history.depth(), depth);
+    kept.driver.command("info.memory");
+    kept.settle(6);
+    assert!(kept.value_of("Renderer").is_none());
+    assert!(kept.value_of("Memory").is_none());
+}
+
+#[test]
 fn information_shows_memory_length_and_the_unit_chosen() {
     // WS-22.
     let mut kept = Kept::new("extras-information");
@@ -514,6 +552,172 @@ fn auto_actions_come_in_sets_with_switches_and_play_with_a_key() {
     let file = kept.data("auto_actions.txt");
     assert!(file.starts_with("sue-auto-actions 1"), "{file}");
     assert!(file.contains("set Sue Paint Actions") && file.contains("set Set 2"));
+}
+
+fn auto_preview_driver(tag: &str, steps: &str) -> Kept {
+    let (runtime, root) = fresh_runtime(tag);
+    last_canvas(&root, 64, 64);
+    std::fs::write(
+        root.join("data/paint/auto_actions.txt"),
+        format!("sue-auto-actions 1\nset Studio\n[Finish]\nid finish\n{steps}\n"),
+    )
+    .unwrap();
+    let driver = PaintDriver::with(runtime, root);
+    driver.ctx.enable_accesskit();
+    let mut kept = Kept {
+        driver,
+        nodes: Vec::new(),
+        held: Modifiers::NONE,
+    };
+    kept.settle(4);
+    kept
+}
+
+#[test]
+fn auto_preview_cancel_save_copy_and_apply_have_independent_effects() {
+    let mut kept = auto_preview_driver(
+        "extras-auto-preview",
+        "step layer.duplicate\nstep filter.invert\nstep filter.brightness\nsettings filter:brightness:0.1,0",
+    );
+    kept.driver.command("edit.fill");
+    kept.settle(4);
+    let file = kept.data("auto_actions.txt");
+    let depth = kept.driver.runtime.engine.history.depth();
+    let layers = kept.layers();
+    let pixels = |kept: &Kept| {
+        let arena = &kept.driver.runtime.engine.world.arena;
+        let layer = sue_paint::doc::layers(arena, kept.picture())
+            .last()
+            .unwrap()
+            .id;
+        (
+            layer,
+            sue_paint::doc::raster(arena, layer)
+                .unwrap()
+                .bytes()
+                .unwrap()
+                .to_vec(),
+        )
+    };
+    let painted = pixels(&kept);
+    kept.driver.command("auto.preview");
+    kept.settle(6);
+    kept.click("Add Step", Some(Role::Button));
+    kept.click("Cancel", Some(Role::Button));
+    assert_eq!(kept.data("auto_actions.txt"), file);
+    assert_eq!(pixels(&kept), painted);
+    assert_eq!(kept.driver.runtime.engine.history.depth(), depth);
+
+    kept.driver.command("auto.preview");
+    kept.settle(6);
+    kept.click("Save a Copy", Some(Role::Button));
+    let saved = kept.data("auto_actions.txt");
+    assert!(saved.starts_with(&file), "{saved}");
+    assert!(saved.contains("[Finish Copy]\nid finish-copy\n"), "{saved}");
+    assert_eq!(saved.matches("settings filter:brightness:0.1,0").count(), 2);
+    assert_eq!(kept.driver.runtime.engine.history.depth(), depth);
+    assert_eq!(pixels(&kept), painted);
+    kept.click("Apply Once", Some(Role::Button));
+    assert_eq!(kept.driver.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(kept.layers(), layers + 1);
+    let copy = pixels(&kept);
+    assert_ne!(copy.0, painted.0);
+    assert_ne!(copy.1, painted.1);
+    kept.undo();
+    assert_eq!(pixels(&kept), painted);
+    assert_eq!(kept.layers(), layers);
+    kept.redo();
+    assert_eq!(pixels(&kept), copy);
+    // The new id is usable by the regular command and shortcut system.
+    kept.undo();
+    kept.driver.command("auto.run.finish-copy");
+    kept.settle(5);
+    assert_eq!(pixels(&kept).1, copy.1);
+}
+
+#[test]
+fn auto_preview_story_ui_reviews_targets_and_undoes_the_batch() {
+    let mut kept = auto_preview_driver(
+        "extras-auto-story",
+        "step layer.duplicate\nstep filter.invert",
+    );
+    kept.driver.command("edit.fill");
+    kept.driver.command("story.add");
+    kept.settle(6);
+    kept.driver.command("story.first");
+    kept.settle(6);
+    let first = kept.picture();
+    let counts = |kept: &Kept| {
+        let arena = &kept.driver.runtime.engine.world.arena;
+        let book = sue_paint::story::story_of(arena, first).unwrap();
+        sue_paint::story::pages(arena, book)
+            .into_iter()
+            .map(|p| sue_paint::doc::layers(arena, p).len())
+            .collect::<Vec<_>>()
+    };
+    let before = counts(&kept);
+    assert_eq!(before.len(), 2);
+    kept.driver.command("auto.preview");
+    kept.settle(6);
+    kept.click("Story pages", Some(Role::CheckBox));
+    kept.click("None", Some(Role::Button));
+    assert!(kept.find("Apply to 2 pages", Some(Role::Button)).is_empty());
+    kept.click("All", Some(Role::Button));
+    kept.click("Apply to 2 pages", Some(Role::Button));
+    assert_eq!(counts(&kept), vec![before[0] + 1, before[1] + 1]);
+    kept.undo();
+    assert_eq!(counts(&kept), before);
+    kept.redo();
+    assert_eq!(counts(&kept), vec![before[0] + 1, before[1] + 1]);
+}
+
+#[test]
+fn auto_preview_refuses_to_apply_over_changed_pixels() {
+    let mut kept = auto_preview_driver(
+        "extras-auto-stale",
+        "step layer.duplicate\nstep filter.invert",
+    );
+    let before = (kept.layers(), kept.driver.runtime.engine.history.depth());
+    let id = sue_paint::doc::layers(&kept.driver.runtime.engine.world.arena, kept.picture())
+        .last()
+        .unwrap()
+        .id;
+    kept.driver.command("auto.preview");
+    kept.settle(6);
+    let raster =
+        sue_paint::doc::raster_mut(&mut kept.driver.runtime.engine.world.arena, id).unwrap();
+    raster.bytes_mut().unwrap()[..4].copy_from_slice(&[20, 40, 60, 255]);
+    kept.click("Apply Once", Some(Role::Button));
+    assert_eq!(
+        (kept.layers(), kept.driver.runtime.engine.history.depth()),
+        before
+    );
+    let raster = sue_paint::doc::raster(&kept.driver.runtime.engine.world.arena, id).unwrap();
+    assert_eq!(&raster.bytes().unwrap()[..4], &[20, 40, 60, 255]);
+}
+
+#[test]
+fn auto_preview_and_play_reject_unavailable_steps_before_touching_the_canvas() {
+    let mut kept = auto_preview_driver(
+        "extras-auto-blocked",
+        "step layer.duplicate\nstep file.save",
+    );
+    let before = (kept.layers(), kept.driver.runtime.engine.history.depth());
+    kept.driver.command("auto.play");
+    kept.settle(6);
+    assert_eq!(
+        (kept.layers(), kept.driver.runtime.engine.history.depth()),
+        before
+    );
+    kept.driver.command("auto.preview");
+    kept.settle(6);
+    assert!(kept.find("Apply Once", Some(Role::Button)).is_empty());
+    assert!(kept.find("Save a Copy", Some(Role::Button)).is_empty());
+    kept.click("Cancel", Some(Role::Button));
+    assert_eq!(
+        (kept.layers(), kept.driver.runtime.engine.history.depth()),
+        before
+    );
 }
 
 #[test]
@@ -645,6 +849,61 @@ fn item_bank_pictures_drag_onto_the_canvas_as_one_undo_step() {
     assert_eq!(kept.layers(), layers);
     kept.redo();
     assert_eq!(kept.layers(), layers + 1);
+}
+
+#[test]
+fn finder_reveals_a_distant_material_and_named_color_without_pasting() {
+    let (runtime, root) = fresh_runtime("extras-find-assets");
+    let paint = root.join("data").join("paint");
+    let folder = paint.join("materials");
+    std::fs::create_dir_all(&folder).unwrap();
+    let png = sue_io::encode_png_rgba(1, 1, &[12, 34, 56, 255]).unwrap();
+    for index in 0..80 {
+        std::fs::write(folder.join(format!("Foliage {index:02}.png")), &png).unwrap();
+    }
+    let palette = format!(
+        "# sue paint color sets 2\nForest\t{}#ab346c/Orchid\n",
+        "- ".repeat(384)
+    );
+    std::fs::write(paint.join("color_sets.txt"), &palette).unwrap();
+    let driver = PaintDriver::with(runtime, root);
+    driver.ctx.enable_accesskit();
+    let mut kept = Kept {
+        driver,
+        nodes: Vec::new(),
+        held: Modifiers::NONE,
+    };
+    kept.settle(4);
+    let before = (kept.layers(), kept.driver.runtime.engine.history.depth());
+    kept.driver.command("sub_tool.find");
+    kept.settle(6);
+    kept.step(vec![egui::Event::Text("local foliage 79".to_owned())]);
+    kept.settle(4);
+    assert!(kept.driver.rect_of("Foliage 79").is_some());
+    kept.key(egui::Key::Enter, Modifiers::NONE);
+    kept.settle(8);
+    let result = kept.node("Foliage 79", Some(Role::Button));
+    assert_eq!(result.on, Some(true));
+    assert!(result.rect.top() >= 0.0 && result.rect.bottom() < 900.0);
+    assert!(
+        kept.find("Foliage 00", Some(Role::Button)).is_empty(),
+        "distant rows stay unrendered"
+    );
+
+    kept.driver.command("sub_tool.find");
+    kept.settle(6);
+    kept.step(vec![egui::Event::Text("forest #AB346C".to_owned())]);
+    kept.settle(4);
+    kept.driver.click_text("Orchid");
+    kept.settle(8);
+    let color = kept.node("Orchid (#ab346c)", Some(Role::Button));
+    assert_eq!(color.on, Some(true));
+    assert!(color.rect.top() >= 0.0 && color.rect.bottom() < 900.0);
+    assert_eq!(kept.data("color_sets.txt"), palette);
+    assert_eq!(
+        (kept.layers(), kept.driver.runtime.engine.history.depth()),
+        before
+    );
 }
 
 #[test]
@@ -782,6 +1041,41 @@ fn materials_are_searched_tagged_and_dragged_onto_the_canvas() {
         .unwrap();
     kept.drag(first.rect.center(), to);
     assert_eq!(kept.layers(), layers + 1, "dropped on the canvas");
+    kept.undo();
+    assert_eq!(kept.layers(), layers);
+}
+
+#[test]
+#[ignore = "SUE_ACTION_EXAMPLE points to the Paper Studies .sueactions generated by tools/paint_actions.py"]
+fn auto_preview_imports_compiled_paper_studies_and_applies_one_undoable_copy() {
+    let path = std::path::PathBuf::from(std::env::var_os("SUE_ACTION_EXAMPLE").unwrap());
+    let mut kept = Kept::new("extras-auto-script");
+    kept.driver.command("edit.fill");
+    kept.settle(5);
+    kept.show("auto_action");
+    kept.driver.command("auto.import_set");
+    kept.settle(2);
+    assert!(
+        kept.driver
+            .runtime
+            .answer_pick(&path, &mut NoTextures, kept.driver.now)
+    );
+    kept.settle(6);
+    let text = kept.data("auto_actions.txt");
+    for (name, setting) in [
+        ("Four Value Study", "filter:posterize:4"),
+        ("Ink on Paper", "filter:binarize:0.55"),
+        ("Distant Background", "filter:hue:0,-0.30,0.08"),
+    ] {
+        assert!(text.contains(name) && text.contains(setting), "{text}");
+    }
+    let layers = kept.layers();
+    let depth = kept.driver.runtime.engine.history.depth();
+    kept.driver.command("auto.preview");
+    kept.settle(8);
+    kept.click("Apply Once", Some(Role::Button));
+    assert_eq!(kept.driver.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(kept.layers(), layers + 1);
     kept.undo();
     assert_eq!(kept.layers(), layers);
 }

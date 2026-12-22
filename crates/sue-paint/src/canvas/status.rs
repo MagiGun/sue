@@ -56,16 +56,14 @@ impl SuePaint {
         let field = density.number_box();
         // The dials: as tall as the strip leaves room for.
         let dial = (height - theme.space(Space::P4)).max(12.0);
-        let mut inner = crate::panels::child(ui, strip, "status-strip");
-        let mut x = strip.left() + theme.space(Space::P8);
-        let mut next = |width: f32, tall: f32| {
-            let rect = Rect::from_min_size(
-                pos2(x, strip.center().y - tall / 2.0),
-                Vec2::new(width, tall),
-            );
-            x = rect.right() + gap;
-            rect
-        };
+        // Float stays fixed. A narrow split view can pan the controls, while
+        // their paint and hit targets stay entirely inside the free interval.
+        let pad = theme.space(Space::P8);
+        let right = strip.right() - if self.bare { gap } else { side + gap * 2.0 };
+        let left = (strip.left() + pad).min(right);
+        let available = Rect::from_min_max(pos2(left, strip.top()), pos2(right, strip.bottom()));
+        let mut inner = crate::panels::child(ui, available, "status-strip");
+        let total = field * 2.0 + dial * 2.0 + side * 7.0 + pad + gap * 12.0;
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
@@ -78,7 +76,16 @@ impl SuePaint {
         // The canvas's own window has a strip of its own.
         let window = matches!(column, Column::Window);
         let mut run = None;
-        let (zoomed, turned) = density.scope(&mut inner, |ui| {
+        let mut widgets = |ui: &mut Ui| {
+            let mut x = ui.max_rect().left();
+            let mut next = |width: f32, tall: f32| {
+                let rect = Rect::from_min_size(
+                    pos2(x, strip.center().y - tall / 2.0),
+                    Vec2::new(width, tall),
+                );
+                x = rect.right() + gap;
+                rect
+            };
             let mut zoomed = number_field("sue-paint-status-zoom", &mut percent)
                 .range(1.0..=6400.0)
                 .decimals(1)
@@ -123,8 +130,26 @@ impl SuePaint {
                 }
             }
             (zoomed, turned)
+        };
+        let (zoomed, turned) = density.scope(&mut inner, |ui| {
+            if available.width() >= total {
+                widgets(ui)
+            } else if available.width() >= side {
+                egui::ScrollArea::horizontal()
+                    .id_salt(("view-controls", window))
+                    .min_scrolled_width(0.0)
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(total, strip.height()));
+                        widgets(ui)
+                    })
+                    .inner
+            } else {
+                (false, false)
+            }
         });
-        let controls = x;
+        let controls = left + total;
         if let Some(doc) = self.docs.get_mut(self.active) {
             if zoomed {
                 doc.view

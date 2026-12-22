@@ -32,7 +32,9 @@ pub use markdown::{from_markdown, to_markdown};
 pub use odt::to_odt;
 pub use odt_read::{from_odt, read_odt};
 pub use pdf_read::from_pdf;
-pub use pictures::{PictureBook, picture_epub, picture_pdf};
+pub use pictures::{
+    PictureBook, picture_epub, picture_epub_from, picture_pdf, picture_pdf_with_profile,
+};
 pub use rtf::to_rtf;
 
 /// A paragraph style, as the formats need it.

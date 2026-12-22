@@ -38,6 +38,7 @@ mod window;
 pub(crate) use assets::{
     FOLDER_PREFIX, MOVE_BY_PREFIX, PALETTE_IN_FOLDER, PALETTE_ON_CANVAS, STROKE_PREFIX,
 };
+pub(crate) use select::overlapping_lines;
 pub(crate) use story::{WEBTOON_READING, webtoon_right_to_left};
 pub(crate) use view::{ViewMarks, special_snaps};
 
@@ -66,6 +67,7 @@ pub fn registry() -> &'static CommandRegistry<SuePaint> {
         registry.add(view::COMMANDS);
         registry.add(filter::COMMANDS);
         registry.add(window::COMMANDS);
+        registry.add(window::PRESET_COMMANDS);
         registry.add(help::COMMANDS);
         registry.add(canvas::COMMANDS);
         registry.add(figure::COMMANDS);
@@ -99,6 +101,10 @@ pub(crate) fn shortcut_table() -> &'static [sue_wm::shortcuts::Shortcut] {
 impl SuePaint {
     /// Runs a command of the menus, the command bar or a shortcut.
     pub(crate) fn run(&mut self, command: &str, cx: &mut AppletContext<'_>) {
+        // A search must never end text entry or a gesture just to open.
+        if command == "sub_tool.find" && !self.can_find_tool_setting() {
+            return;
+        }
         // A lifted stroke its worker is still laying lands first, so the
         // command finds the picture and the history in order.
         if self.engine_ending() {
@@ -206,8 +212,8 @@ impl SuePaint {
     pub(crate) fn keys(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
         // A tool picked by holding its key goes back once the key is up.
         self.follow_held_tool(ctx, cx);
-        // Quick Access at the pointer, while open, takes the keys.
-        if self.quick_pie(ctx, cx) {
+        // The search box and Quick Access at the pointer take the keys.
+        if self.finding_tool_setting() || self.quick_pie(ctx, cx) {
             return;
         }
         // Puppet warp keeps Enter and Esc for itself.

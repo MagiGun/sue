@@ -225,3 +225,454 @@ fn a_canvas_from_a_png_saves_back_and_warns_before_merging_layers() {
     assert!(driver.rect_of("Save as PNG").is_none());
     assert!(path.exists());
 }
+
+#[test]
+fn a_photo_and_a_masked_single_layer_both_get_a_save_review() {
+    let tile = sue_core::RasterTile2D::from_bytes(
+        40,
+        32,
+        sue_core::PixelFormat::Rgba8,
+        [128, 64, 32, 255].repeat(40 * 32),
+    )
+    .unwrap();
+    for (tag, name, bytes, accept) in [
+        (
+            "save-photo",
+            "Photo.jpg",
+            sue_io::encode_jpeg(&tile, 90).unwrap(),
+            "Save as JPG",
+        ),
+        (
+            "save-masked",
+            "Masked.png",
+            sue_io::encode_png(&tile).unwrap(),
+            "Save as PNG",
+        ),
+    ] {
+        let mut driver = PaintDriver::new(tag);
+        std::fs::create_dir_all(&driver.root).unwrap();
+        let path = driver.root.join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        open(&mut driver, &path);
+        if name.ends_with("png") {
+            driver.command("layer.mask.outside");
+            driver.settle(5);
+        }
+        save(&mut driver);
+        assert!(
+            driver.rect_of(accept).is_some(),
+            "{accept} should require confirmation"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        driver.click_text("Cancel");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+/// An imported file with a new, Sue-only correction. Clip Studio Paint
+/// cannot show it even though Sue can read it back from the file.
+fn risky_clip(tag: &str) -> (PaintDriver, PathBuf, Vec<u8>) {
+    let mut driver = PaintDriver::new(tag);
+    std::fs::create_dir_all(&driver.root).unwrap();
+    let path = driver.root.join("Page.clip");
+    let original = a_clip(64, 48);
+    std::fs::write(&path, &original).unwrap();
+    open(&mut driver, &path);
+    driver.command("layer.correction.invert");
+    driver.settle(6);
+    assert_eq!(layer_count(&driver), 2);
+    (driver, path, original)
+}
+
+fn review_first_save(driver: &mut PaintDriver) {
+    save(driver);
+    driver.click_text("Export to the .clip");
+    assert!(driver.rect_of("Review .clip export").is_some());
+    assert!(
+        driver
+            .rect_of("Empty in Clip Studio Paint, editable in Sue")
+            .is_some()
+    );
+}
+
+fn save_as_clip(driver: &mut PaintDriver, path: &std::path::Path) {
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::save(Some(paint()), "save-as", "Save As", "Page.clip"),
+            path: path.to_path_buf(),
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(6);
+}
+
+#[test]
+fn clip_review_cancel_escape_enter_and_copy_leave_the_original_and_save_choice_alone() {
+    let (mut driver, path, original) = risky_clip("clip-review-cancel");
+    review_first_save(&mut driver);
+    driver.click_text("Cancel");
+    for keycode in [egui::Key::Escape, egui::Key::Enter] {
+        review_first_save(&mut driver);
+        driver.step(vec![key(keycode, egui::Modifiers::NONE)]);
+        driver.settle(5);
+        assert!(driver.rect_of("Review .clip export").is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    let other = driver.root.join("Page (2).clip");
+    std::fs::write(&other, b"keep me").unwrap();
+    review_first_save(&mut driver);
+    driver.click_text("Write a copy");
+    let copy = driver.root.join("Page (3).clip");
+    let copied = sue_io::clip::read(&std::fs::read(&copy).unwrap()).unwrap();
+    assert_eq!(copied.layers().len(), 2);
+    assert_eq!(std::fs::read(&other).unwrap(), b"keep me");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(title(&driver).starts_with("Page.clip"));
+    review_first_save(&mut driver);
+    driver.click_text("Replace .clip");
+    let written = std::fs::read(&path).unwrap();
+    assert_ne!(written, original);
+    assert_eq!(sue_io::clip::read(&written).unwrap().layers().len(), 2);
+    // The destination choice now sticks. A later lossy conversion still asks.
+    save(&mut driver);
+    assert!(driver.rect_of("Export to the .clip").is_none());
+    assert!(driver.rect_of("Replace .clip").is_some());
+    driver.click_text("Cancel");
+    assert_eq!(std::fs::read(&path).unwrap(), written);
+}
+
+#[test]
+fn clip_review_rechecks_the_canvas_and_file_and_never_clobbers_a_new_copy() {
+    let (mut driver, path, original) = risky_clip("clip-review-conflict");
+    driver.command("file.export.clip_back");
+    driver.settle(4);
+    assert!(driver.rect_of("Replace .clip").is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    // A change from another view invalidates a pending export.
+    let picture = canvas(&driver);
+    driver
+        .runtime
+        .engine
+        .world
+        .arena
+        .get_by_id_mut(picture)
+        .unwrap();
+    driver.settle(4);
+    assert!(driver.rect_of("Replace .clip").is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    driver.command("file.export.clip_back");
+    driver.settle(4);
+    let copy = driver.root.join("Page (2).clip");
+    std::fs::write(&copy, b"someone else's copy").unwrap();
+    driver.click_text("Write a copy");
+    assert_eq!(std::fs::read(&copy).unwrap(), b"someone else's copy");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    driver.command("file.export.clip_back");
+    driver.settle(4);
+    std::fs::write(&path, b"newer file").unwrap();
+    driver.click_text("Replace .clip");
+    assert_eq!(std::fs::read(&path).unwrap(), b"newer file");
+}
+
+#[test]
+fn clip_review_save_as_changes_the_target_only_on_success() {
+    let (mut driver, path, original) = risky_clip("clip-review-save-as");
+    let elsewhere = driver.root.join("Elsewhere.clip");
+    save_as_clip(&mut driver, &elsewhere);
+    assert!(!elsewhere.exists());
+    assert!(driver.rect_of("Write .clip").is_some());
+    driver.click_text("Cancel");
+    assert!(title(&driver).starts_with("Page.clip"));
+    review_first_save(&mut driver);
+    driver.click_text("Cancel");
+
+    save_as_clip(&mut driver, &elsewhere);
+    std::fs::write(&elsewhere, b"occupied").unwrap();
+    driver.click_text("Write .clip");
+    assert_eq!(std::fs::read(&elsewhere).unwrap(), b"occupied");
+    assert!(title(&driver).starts_with("Page.clip"));
+    save_as_clip(&mut driver, &elsewhere);
+    driver.click_text("Replace .clip");
+    assert!(title(&driver).starts_with("Elsewhere.clip"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(sue_io::clip::read(&std::fs::read(&elsewhere).unwrap()).is_ok());
+}
+
+#[test]
+fn clip_review_duplicate_uses_the_picked_path_and_keeps_the_save_target() {
+    let (mut driver, path, original) = risky_clip("clip-review-duplicate");
+    // A headless export still requires an answer for a lossy conversion.
+    driver.command("file.duplicate.clip");
+    driver.settle(4);
+    assert!(driver.rect_of("Review .clip export").is_some());
+    driver.click_text("Cancel");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    // Ask for the desktop picker while the headless runtime still handles it.
+    driver.runtime.shell.set_interactive(true);
+    driver.command("file.duplicate.clip");
+    driver.runtime.shell.set_interactive(false);
+    driver.settle(3);
+    let picked = driver.root.join("My duplicate.clip");
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&picked, &mut NoTextures, driver.now)
+    );
+    driver.settle(4);
+    assert!(!picked.exists());
+    driver.click_text("Write .clip");
+    assert!(sue_io::clip::read(&std::fs::read(&picked).unwrap()).is_ok());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    review_first_save(&mut driver);
+    driver.click_text("Cancel");
+}
+
+#[test]
+fn clip_review_failed_lossless_save_as_preserves_the_original_target() {
+    let mut driver = PaintDriver::new("clip-review-failure");
+    let blocked = driver.root.join("Directory.clip");
+    std::fs::create_dir_all(&blocked).unwrap();
+    let path = driver.root.join("Original.clip");
+    let original = a_clip(32, 32);
+    std::fs::write(&path, &original).unwrap();
+    open(&mut driver, &path);
+    save_as_clip(&mut driver, &blocked);
+    assert!(blocked.is_dir());
+    assert!(title(&driver).starts_with("Original.clip"));
+    save(&mut driver);
+    assert!(driver.rect_of("Export to the .clip").is_some());
+    driver.click_text("Cancel");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+}
+
+fn save_driver(tag: &str) -> PaintDriver {
+    let (runtime, root) = runtime(tag);
+    last_canvas(&root, 160, 160);
+    PaintDriver::with(runtime, root)
+}
+
+fn save_stroke(driver: &mut PaintDriver, offset: f32) {
+    let start = paint_middle(&driver.runtime) + vec2(-28.0, offset);
+    driver.drag(
+        start,
+        start + vec2(52.0, 17.0),
+        egui::PointerButton::Primary,
+    );
+    driver.settle(8);
+}
+
+fn dirty_pictures(driver: &PaintDriver) -> Vec<String> {
+    driver
+        .runtime
+        .applets
+        .get(&paint())
+        .unwrap()
+        .unsaved(&driver.runtime.engine.world.arena)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect()
+}
+
+#[test]
+fn project_save_cancelled_picker_and_disk_failure_leave_the_stroke_dirty() {
+    let mut driver = save_driver("project-save-cancel");
+    save_stroke(&mut driver, -25.0);
+    let dirty = [canvas(&driver).to_string()];
+    assert_eq!(dirty_pictures(&driver), dirty);
+    save(&mut driver);
+    let pick = driver.runtime.pending_pick.take().unwrap();
+    driver.runtime.answered(pick, Picking::Cancelled);
+    assert_eq!(dirty_pictures(&driver), dirty);
+    let path = driver.root.join("sketch.sue");
+    save(&mut driver);
+    driver.runtime.fail_save_after = Some(10);
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&path, &mut NoTextures, driver.now)
+    );
+    assert!(!path.exists());
+    assert_eq!(driver.runtime.project(), None);
+    assert_eq!(dirty_pictures(&driver), dirty);
+    driver.runtime.fail_save_after = None;
+    save(&mut driver);
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&path, &mut NoTextures, driver.now)
+    );
+    assert_eq!(driver.runtime.project(), Some(path.as_path()));
+    assert!(dirty_pictures(&driver).is_empty());
+    let saved = driver.runtime.engine.history.cursor();
+    save_stroke(&mut driver, 20.0);
+    driver.runtime.fail_save_after = Some(20);
+    save(&mut driver);
+    assert_eq!(dirty_pictures(&driver), dirty);
+    driver.command("file.revert");
+    driver.settle(6);
+    assert_eq!(
+        driver.runtime.engine.history.cursor(),
+        saved,
+        "back to the last successful write"
+    );
+    assert!(dirty_pictures(&driver).is_empty());
+}
+
+#[test]
+fn project_save_uses_the_parked_cursor_and_keeps_edits_during_the_write_dirty() {
+    let mut driver = save_driver("project-save-tabs");
+    save_stroke(&mut driver, -22.0);
+    let first = canvas(&driver);
+    let first_at = driver.runtime.engine.history.cursor();
+    driver.step(vec![key(egui::Key::N, egui::Modifiers::COMMAND)]);
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    driver.settle(14);
+    let second = canvas(&driver);
+    assert_ne!(first, second);
+    driver.command("layer.new");
+    driver.settle(5);
+    save_stroke(&mut driver, 8.0);
+    let second_at = driver.runtime.engine.history.cursor();
+    assert_ne!(first_at, second_at);
+    let project = driver.root.join("two.sue");
+    let (go, gate) = std::sync::mpsc::channel();
+    driver.runtime.save_gate = Some(gate);
+    driver.runtime.start_save(&project);
+    assert_eq!(dirty_pictures(&driver).len(), 2);
+    driver.command("window.next_tab");
+    driver.settle(6);
+    assert_eq!(canvas(&driver), first);
+    save_stroke(&mut driver, 24.0);
+    go.send(()).unwrap();
+    driver.runtime.wait_jobs();
+    assert_eq!(dirty_pictures(&driver), [first.to_string()]);
+    driver.command("file.revert");
+    driver.settle(6);
+    assert_eq!(driver.runtime.engine.history.cursor(), first_at);
+    assert!(dirty_pictures(&driver).is_empty());
+    driver.command("window.next_tab");
+    driver.settle(6);
+    assert_eq!(canvas(&driver), second);
+    save_stroke(&mut driver, -23.0);
+    driver.command("file.revert");
+    driver.settle(6);
+    assert_eq!(driver.runtime.engine.history.cursor(), second_at);
+    assert!(dirty_pictures(&driver).is_empty());
+}
+
+#[test]
+fn project_save_cancelled_transfer_preserves_the_old_file_target_and_revert_mark() {
+    let mut driver = save_driver("project-save-stop");
+    save_stroke(&mut driver, -20.0);
+    let original = driver.root.join("original.sue");
+    driver.runtime.save_project_to(&original).unwrap();
+    let at = driver.runtime.engine.history.cursor();
+    save_stroke(&mut driver, 18.0);
+    let alternate = driver.root.join("alternate.sue");
+    std::fs::write(&alternate, b"existing file").unwrap();
+    let (go, gate) = std::sync::mpsc::channel();
+    driver.runtime.save_gate = Some(gate);
+    driver.runtime.start_save(&alternate);
+    let transfer = driver.runtime.saving.as_ref().unwrap().0.transfer;
+    driver.runtime.transfers.cancel(transfer);
+    // A worker cancelled before it started has already dropped the gate.
+    let _ = go.send(());
+    driver.runtime.wait_jobs();
+    assert_eq!(std::fs::read(&alternate).unwrap(), b"existing file");
+    assert_eq!(driver.runtime.project(), Some(original.as_path()));
+    assert_eq!(dirty_pictures(&driver), [canvas(&driver).to_string()]);
+    driver.command("file.revert");
+    driver.settle(5);
+    assert_eq!(driver.runtime.engine.history.cursor(), at);
+}
+
+#[test]
+fn project_save_adopts_a_clip_only_after_the_project_write_succeeds() {
+    let mut driver = save_driver("project-save-clip");
+    let clip = driver.root.join("Imported.clip");
+    let bytes = a_clip(32, 32);
+    std::fs::write(&clip, &bytes).unwrap();
+    open(&mut driver, &clip);
+    let path = driver.root.join("New project.sue");
+    save(&mut driver);
+    driver.click_text("Keep in a Sue Project");
+    let pick = driver.runtime.pending_pick.take().unwrap();
+    driver.runtime.answered(pick, Picking::Cancelled);
+    assert!(title(&driver).starts_with("Imported.clip"));
+    save(&mut driver);
+    driver.click_text("Keep in a Sue Project");
+    driver.runtime.fail_save_after = Some(1);
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&path, &mut NoTextures, driver.now)
+    );
+    assert!(title(&driver).starts_with("Imported.clip"));
+    assert!(!path.exists());
+    driver.runtime.fail_save_after = None;
+    driver.runtime.request(
+        ShellRequest::Picked {
+            pick: FilePick::save(Some(paint()), "save-as", "Save As", "New project.sue"),
+            path: path.clone(),
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    assert!(title(&driver).starts_with("New project.sue"));
+    assert_eq!(driver.runtime.project(), Some(path.as_path()));
+    save(&mut driver);
+    assert!(driver.rect_of("Export to the .clip").is_none());
+    assert_eq!(std::fs::read(&clip).unwrap(), bytes);
+}
+
+#[test]
+fn project_save_clear_history_rebases_only_the_state_that_became_root() {
+    let mut driver = save_driver("project-save-clear");
+    save_stroke(&mut driver, -22.0);
+    let path = driver.root.join("canvas.sue");
+    driver.runtime.save_project_to(&path).unwrap();
+    driver.command("edit.clear_history");
+    save_stroke(&mut driver, 19.0);
+    driver.command("file.revert");
+    driver.settle(6);
+    assert_eq!(
+        driver.runtime.engine.history.cursor(),
+        sue_core::NodeId::ROOT
+    );
+    assert!(dirty_pictures(&driver).is_empty());
+    // A different root must invalidate a still-pending mark, even if
+    // the replacement history later allocates the same numeric node.
+    save_stroke(&mut driver, -8.0);
+    let (go, gate) = std::sync::mpsc::channel();
+    driver.runtime.save_gate = Some(gate);
+    driver.runtime.start_save(&path);
+    save_stroke(&mut driver, 7.0);
+    driver.command("edit.clear_history");
+    for offset in [-31.0, 0.0, 25.0] {
+        save_stroke(&mut driver, offset);
+    }
+    let at = driver.runtime.engine.history.cursor();
+    go.send(()).unwrap();
+    driver.runtime.wait_jobs();
+    driver.command("file.revert");
+    assert_eq!(driver.runtime.engine.history.cursor(), at);
+    assert_eq!(dirty_pictures(&driver), [canvas(&driver).to_string()]);
+}
+
+#[test]
+fn project_save_marks_all_views_of_one_picture_once() {
+    let mut driver = save_driver("project-save-views");
+    save_stroke(&mut driver, 12.0);
+    let picture = canvas(&driver);
+    driver.command("window.new");
+    driver.settle(6);
+    assert_eq!(canvas(&driver), picture);
+    assert_eq!(dirty_pictures(&driver), [picture.to_string()]);
+    let path = driver.root.join("views.sue");
+    driver.runtime.save_project_to(&path).unwrap();
+    assert!(dirty_pictures(&driver).is_empty());
+    assert!(!title(&driver).contains('*'));
+}

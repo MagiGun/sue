@@ -75,6 +75,7 @@ pub fn shape(name: &str) -> u32 {
                     side: SIDE,
                     cover: coverage(*inside),
                     colors: None,
+                    opaque_rgba: None,
                 });
                 (*name, id)
             })
@@ -94,46 +95,92 @@ pub fn imported_tip(
     brush: &sue_io::brushes::ImportedBrush,
     folder: Option<&std::path::Path>,
 ) -> Option<crate::brush::Tip> {
+    imported_shapes(brush, folder).map(|import| import.tip)
+}
+
+/// The registered pictures and tip of a downloaded brush.
+pub struct ImportedTip {
+    /// The tip including its pressure settings.
+    pub tip: crate::brush::Tip,
+    /// Shape numbers in dab order.
+    pub shapes: Vec<u32>,
+    /// Whether the pictures were also stored for the next session.
+    pub saved: bool,
+}
+
+/// As [`imported_tip`], with the actual numbers of the registered shapes.
+/// A replaced shape keeps its old number, so a set need not be contiguous.
+#[must_use]
+pub fn imported_shapes(
+    brush: &sue_io::brushes::ImportedBrush,
+    folder: Option<&std::path::Path>,
+) -> Option<ImportedTip> {
     let count = brush.tips.len();
-    let (mut first, mut largest) = (0, 0);
+    let mut ids = Vec::new();
+    let mut largest = 0;
+    let mut saved = true;
     for (index, (width, height, pixels)) in brush.tips.iter().enumerate() {
         let name = if count > 1 {
             format!("{} #{}", brush.name, index + 1)
         } else {
             brush.name.clone()
         };
-        let Some(shape) = TipShape::from_rgba(&name, pixels, *width, *height) else {
+        let name: String = name
+            .chars()
+            .map(|c| {
+                if r#"\/:*?"<>|;="#.contains(c) || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let Some(shape) = TipShape::from_imported_rgba(&name, pixels, *width, *height) else {
             continue;
         };
         if let Some(folder) = folder
             && let Ok(png) = sue_io::encode_png_rgba(*width, *height, pixels)
         {
-            let safe: String = name
-                .chars()
-                .map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c })
-                .collect();
-            let _ = sue_platform::fs::create_dir_all(folder)
-                .and_then(|()| sue_platform::fs::write(folder.join(format!("{safe}.png")), png));
+            saved &= sue_platform::fs::create_dir_all(folder)
+                .and_then(|()| {
+                    sue_platform::write_atomic(&folder.join(format!("{name}.png")), &png)
+                })
+                .is_ok();
+        } else {
+            saved = false;
         }
-        let id = register_shape(shape);
-        if first == 0 {
-            first = id;
-        }
+        ids.push(register_shape(shape));
         largest = largest.max(*width.max(height));
     }
-    (first != 0).then(|| crate::brush::Tip {
+    let first = *ids.first()?;
+    let base = brush
+        .preset
+        .as_ref()
+        .map(|preset| crate::brush::Tip::from_text(&sue_brush::presets::legacy_text(preset)))
+        .unwrap_or_default();
+    let tip = crate::brush::Tip {
         size: brush.size.unwrap_or(largest as f32).clamp(1.0, 2000.0),
         opacity: brush.opacity.unwrap_or(1.0).clamp(0.0, 1.0),
         hardness: brush.hardness.unwrap_or(1.0).clamp(0.0, 1.0),
         spacing: brush.spacing.unwrap_or(0.25),
         shape: first,
-        shape_count: count.max(1) as u32,
+        shape_count: ids.len() as u32,
         angle: brush.angle.unwrap_or(0.0),
         follow: brush.follow,
-        scatter: brush.scatter.unwrap_or(0.0),
+        // The preset's real spray is applied by the paint engine.
+        scatter: if brush.preset.is_some() {
+            base.scatter
+        } else {
+            brush.scatter.unwrap_or(0.0)
+        },
         ribbon: brush.ribbon,
         keep_colors: brush.keep_colors,
-        ..crate::brush::Tip::default()
+        ..base
+    };
+    Some(ImportedTip {
+        tip,
+        shapes: ids,
+        saved,
     })
 }
 
@@ -278,6 +325,29 @@ fn stitched_ribbon(u: f32, v: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imported_tips_keep_one_pixel_detail_without_upsampling() {
+        for side in [7, 129, 300, 800] {
+            let bytes: Vec<u8> = (0..side * side)
+                .flat_map(|at| [0, 0, 0, if at % 2 == 0 { 0 } else { 255 }])
+                .collect();
+            let shape = TipShape::from_imported_rgba("Fine", &bytes, side, side).unwrap();
+            assert_eq!(shape.side, side.min(320));
+            if side <= 320 {
+                assert!(
+                    shape
+                        .cover
+                        .iter()
+                        .enumerate()
+                        .all(|(at, &v)| v == (at % 2) as f32)
+                );
+            }
+            let original = TipShape::from_rgba("Paper", &bytes, side, side).unwrap();
+            assert_eq!(original.side, side.min(128));
+        }
+        assert!(TipShape::from_imported_rgba("Empty", &[], u32::MAX, 2).is_none());
+    }
 
     #[test]
     fn every_shape_is_drawn_and_registered_once() {

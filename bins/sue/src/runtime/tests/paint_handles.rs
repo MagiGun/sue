@@ -61,6 +61,11 @@ fn click_button(driver: &mut PaintDriver, id: &str) {
     click(driver, at, egui::Modifiers::NONE);
 }
 
+/// On a laptop the settings live under the gear, keeping the canvas clear.
+pub(super) fn transform_settings(driver: &mut PaintDriver) {
+    click_button(driver, "mark.transform.settings");
+}
+
 fn picture(driver: &PaintDriver) -> sue_core::EntityId {
     driver
         .runtime
@@ -344,15 +349,45 @@ fn sue_paint_scale_rotate_turns_around_a_moved_centre() {
 }
 
 #[test]
+fn rotation_stalk_turns_the_picture_about_its_center_then_cancel_restores_the_original() {
+    let mut driver = PaintDriver::new("transform-turn-grip");
+    let (_, _, _) = box_to_transform(&mut driver, "edit.transform.scale");
+    let before = bytes(&driver);
+    let pivot = mark(&driver, "transform.pivot");
+    let corner = mark(&driver, "transform.corner.0");
+    let grip = mark(&driver, "transform.rotate");
+    let arm = grip - pivot;
+    drag_with(
+        &mut driver,
+        grip,
+        pivot + vec2(-arm.y, arm.x),
+        egui::Modifiers::SHIFT,
+    );
+    let moved = mark(&driver, "transform.corner.0");
+    let delta = corner - pivot;
+    assert!(
+        moved.distance(pivot + vec2(-delta.y, delta.x)) < 3.0,
+        "{corner:?} -> {moved:?} around {pivot:?}"
+    );
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    driver.settle(4);
+    assert!(bytes(&driver) == before);
+}
+
+#[test]
 fn sue_paint_transform_modes_and_ctrl_distort() {
     // FG-13, FGV-49: the modes are named in the bar, Skew slides an edge,
     // Ctrl on a corner of Scale/Rotate moves that corner alone.
     let mut driver = PaintDriver::new("paint-transform-modes");
     let (rect, from, _) = box_to_transform(&mut driver, "edit.transform.skew");
     assert!(driver.rect_of("Skew").is_some(), "the bar names the mode");
+    assert!(driver.rect_of("Keep original image").is_none());
+    transform_settings(&mut driver);
     for name in ["Keep original image", "OK", "Cancel", "Reset"] {
         assert!(driver.rect_of(name).is_some(), "{name} is on the bar");
     }
+    transform_settings(&mut driver);
+    assert!(driver.rect_of("Keep original image").is_none());
     // The top left corner dragged right: the top edge slides, the bottom
     // stays.
     drag_with(
@@ -410,6 +445,7 @@ fn sue_paint_mesh_transformation_bends_by_a_lattice_point() {
     // and down in the bar), a point bends what is near it, OK and Cancel.
     let mut driver = PaintDriver::new("paint-mesh");
     let (rect, from, to) = box_to_transform(&mut driver, "edit.transform.mesh");
+    transform_settings(&mut driver);
     for name in ["Across", "Down", "OK", "Cancel"] {
         assert!(
             driver.texts.iter().any(|(text, _)| text == name),
@@ -427,6 +463,10 @@ fn sue_paint_mesh_transformation_bends_by_a_lattice_point() {
     };
     assert_eq!(points(&driver), 16, "4 by 4 at first");
     let across = driver.rect_of("Across").expect("Across on the bar");
+    assert!(
+        across.top() > driver.rect_of("OK").unwrap().bottom(),
+        "settings must start below the action row"
+    );
     let field = driver
         .texts
         .iter()
@@ -588,6 +628,7 @@ fn sue_paint_puppet_warp_pins_pick_together_turn_and_go() {
     let rect = drawn(&driver, layer).unwrap();
     driver.command("edit.transform.puppet");
     driver.settle(4);
+    transform_settings(&mut driver);
     for name in [
         "Puppet Warp",
         "Keep original image",
@@ -608,6 +649,8 @@ fn sue_paint_puppet_warp_pins_pick_together_turn_and_go() {
             driver.texts
         );
     }
+    assert!(driver.rect_of("Puppet Warp").unwrap().top() > driver.rect_of("OK").unwrap().bottom());
+    transform_settings(&mut driver);
     // Two pins, both picked with Shift, dragged up together: all of it
     // goes up, unbent, as one undo step.
     let (left, right) = (middle - vec2(60.0, 0.0), middle + vec2(60.0, 0.0));

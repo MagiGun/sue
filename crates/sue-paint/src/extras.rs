@@ -12,6 +12,10 @@ pub(crate) use crate::panels::auto_action::AutoActions;
 pub(crate) use crate::panels::item_bank::Item;
 use crate::studio::{Panels, SuePaint};
 
+mod presets;
+pub(crate) mod transfer;
+pub(crate) use presets::{PRESETS, WorkspaceTrail};
+
 /// The Sue Paint Guide (Help), as headings (`# `) and paragraphs.
 #[must_use]
 pub(crate) fn guide() -> Vec<String> {
@@ -164,48 +168,6 @@ pub(crate) struct Workspace {
     pub lines: Vec<String>,
 }
 
-/// A workspace Sue Paint ships, offered in Window, Workspace before the
-/// registered ones: its id (saved in the command
-/// `window.workspace.preset.<id>`), the language key of its name, and
-/// what it changes on the style's own arrangement.
-pub(crate) struct Preset {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub arrange: fn(&mut crate::dock::Dock, &mut Panels),
-}
-
-/// The workspaces Sue Paint ships: Illustration (the style's own
-/// arrangement) and Animation (the Timeline open under the canvas and
-/// Animation Cels beside the layers).
-pub(crate) const PRESETS: [Preset; 2] = [
-    Preset {
-        id: "illustration",
-        label: "workspace-illustration",
-        arrange: |_, _| {},
-    },
-    Preset {
-        id: "animation",
-        label: "workspace-animation",
-        arrange: |dock, panels| {
-            use crate::dock::Palette;
-            panels.timeline = true;
-            dock.row_folded[sue_wm::dock::Row::Bottom.index()] = false;
-            dock.row_hidden[sue_wm::dock::Row::Bottom.index()] = false;
-            dock.bottom_height = dock.bottom_height.max(crate::dock::TIMELINE_HEIGHT);
-            if dock.find(Palette::Layer).is_some() {
-                dock.put(
-                    Palette::Cels,
-                    sue_wm::dock::Target::Join {
-                        anchor: Palette::Layer,
-                        before: false,
-                    },
-                );
-                dock.choose(Palette::Layer);
-            }
-        },
-    },
-];
-
 // ----- The lines a layout or workspace is kept as -------------------------
 //
 // These lines are a file format (docs/paint-workspace-files.md), never
@@ -338,7 +300,7 @@ impl SuePaint {
                     .and_then(|bytes| sue_io::decode_png(&bytes).ok())
                     .and_then(|decoded| {
                         let tile = decoded.tile;
-                        crate::brush::TipShape::from_rgba(
+                        crate::brush::TipShape::from_imported_rgba(
                             &name,
                             tile.bytes()?,
                             tile.width(),
@@ -367,6 +329,7 @@ impl SuePaint {
         self.default_workspace = read(folder, &file(DEFAULT_FILE))
             .and_then(|text| workspaces_from(&text).into_iter().next());
         self.current_workspace = None;
+        self.workspace_trail = WorkspaceTrail::default();
         self.hidden_all = None;
         self.refresh_workspace_menu();
         let kept = remember
@@ -438,18 +401,30 @@ impl SuePaint {
     /// Writes the palette layout to the data folder once it has stayed the
     /// same a moment, when Settings say to remember it.
     pub(crate) fn keep_layout(&mut self, ctx: &egui::Context, cx: &mut AppletContext<'_>) {
-        if !remember_layout(cx) || self.dock.dragging() {
+        if self.dock.dragging() || ctx.input(|i| i.pointer.primary_down()) {
             return;
         }
-        let lines = self.workspace_now("").lines;
-        if lines == self.layout_kept {
+        let changed = self.observe_layout(ctx.input(|i| i.pointer.primary_released()));
+        if !remember_layout(cx) {
             self.layout_changed = None;
+            self.dock_trail.request_save_when_enabled();
             return;
         }
         let now = ctx.input(|input| input.time);
-        let since = *self.layout_changed.get_or_insert(now);
+        if changed {
+            self.layout_changed = Some(now);
+        }
+        let Some(since) = self.layout_changed else {
+            return;
+        };
         if now - since < LAYOUT_SETTLE {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(LAYOUT_SETTLE + 0.1));
+            let left = LAYOUT_SETTLE - (now - since).max(0.0);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left + 0.01));
+            return;
+        }
+        self.layout_changed = None;
+        let lines = self.workspace_now("").lines;
+        if lines == self.layout_kept {
             return;
         }
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
@@ -462,7 +437,6 @@ impl SuePaint {
             ));
         }
         self.layout_kept = lines;
-        self.layout_changed = None;
     }
 
     /// Remembers `made` as the last canvas the New dialog made, for the
@@ -526,6 +500,7 @@ impl SuePaint {
             &names,
             self.current_workspace.as_deref(),
         );
+        self.bound.invalidate();
     }
 
     /// The current palette layout as a workspace named `name`: the dock's
@@ -576,6 +551,7 @@ impl SuePaint {
     pub(crate) fn use_workspace(&mut self, index: usize) {
         if let Some(space) = self.workspaces.get(index).cloned() {
             self.apply_layout(&space.lines);
+            self.workspace_trail.preset = None;
             self.current_workspace = Some(space.name);
             self.refresh_workspace_menu();
         }
@@ -585,8 +561,10 @@ impl SuePaint {
     /// ([`Self::use_workspace`]) with the keyboard shortcuts and the unit
     /// it keeps.
     pub(crate) fn pick_workspace(&mut self, index: usize, cx: &mut AppletContext<'_>) {
-        self.use_workspace(index);
         if let Some(lines) = self.workspaces.get(index).map(|space| space.lines.clone()) {
+            self.reveal_desktop_layout();
+            self.remember_workspace(Some((index, cx.rice())));
+            self.use_workspace(index);
             self.apply_workspace_settings(&lines, cx);
         }
     }
@@ -698,21 +676,6 @@ impl SuePaint {
         }
     }
 
-    /// Lays the palettes out as the preset workspace `id` says.
-    pub(crate) fn use_preset(&mut self, id: &str) {
-        if let Some(preset) = PRESETS.iter().find(|preset| preset.id == id) {
-            self.hidden_all = None;
-            let mut dock = self.style_layout();
-            let mut panels = Panels::default();
-            (preset.arrange)(&mut dock, &mut panels);
-            self.dock = dock;
-            self.panels = panels;
-            self.menus_hidden = false;
-            self.current_workspace = None;
-            self.refresh_workspace_menu();
-        }
-    }
-
     /// The snapshot tour's routes into these palettes:
     /// `extras/show/<palette key>` shows a palette where the layout has
     /// it.
@@ -734,6 +697,7 @@ impl SuePaint {
     /// such lines in another language); palettes the lines lack go where
     /// the layout style in use has them.
     pub(crate) fn apply_layout(&mut self, lines: &[String]) {
+        self.dock_trail = crate::dock::Trail::default();
         self.hidden_all = None;
         if let Some(dock) = Self::read_layout(lines, &self.style_layout()) {
             self.dock = dock;
@@ -752,6 +716,8 @@ impl SuePaint {
             }
         }
         bar.apply(self);
+        // The saved active tabs outrank a newly visible palette.
+        self.panels_seen = self.panels;
     }
 }
 

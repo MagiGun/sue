@@ -11,6 +11,8 @@
 //! Until the new engine paints on the canvas, the 0.0.75 engine paints
 //! with them through [`legacy_text`], the text that engine reads.
 
+use std::sync::LazyLock;
+
 use crate::paint::{field as paint_field, key as paint_key};
 use crate::texture::TextureMode;
 use sue_model::BrushPreset;
@@ -67,18 +69,24 @@ pub fn tool_of(preset: &BrushPreset) -> Option<&str> {
     TOOLS.contains(&tool).then_some(tool)
 }
 
+/// Library lookups happen at pen-down. Keep the shipped definitions
+/// immutable and clone only the brushes the caller can edit.
+static CATALOG: LazyLock<Vec<BrushPreset>> = LazyLock::new(make_builtin);
+static STANDARD: LazyLock<BrushRegistry> = LazyLock::new(BrushRegistry::standard);
+
 /// The built-in preset with id `id`.
 #[must_use]
 pub fn find(id: &str) -> Option<BrushPreset> {
-    builtin().into_iter().find(|preset| preset.id == id)
+    CATALOG.iter().find(|preset| preset.id == id).cloned()
 }
 
 /// The built-in presets of tool `tool` ([`TOOLS`]), in palette order.
 #[must_use]
 pub fn of_tool(tool: &str) -> Vec<BrushPreset> {
-    builtin()
-        .into_iter()
+    CATALOG
+        .iter()
         .filter(|preset| tool_of(preset) == Some(tool))
+        .cloned()
         .collect()
 }
 
@@ -371,7 +379,6 @@ impl Make {
     /// in its order, the engine its rule picks.
     fn done(self) -> BrushPreset {
         let mut preset = self.preset;
-        let registry = BrushRegistry::standard();
         for key in [
             param::OPACITY,
             param::HARDNESS,
@@ -381,7 +388,7 @@ impl Make {
             param::SCATTER,
         ] {
             if preset.value(key).is_none()
-                && let Some(value) = registry.value(&preset, key)
+                && let Some(value) = STANDARD.value(&preset, key)
             {
                 preset.set(key, value);
             }
@@ -496,11 +503,16 @@ fn extra(preset: &mut BrushPreset, key: &str, bytes: &[u8]) {
 /// Every built-in brush, tool by tool in [`TOOLS`] order, each tool's in
 /// the order its Sub Tool palette lists them.
 #[must_use]
+pub fn builtin() -> Vec<BrushPreset> {
+    CATALOG.to_vec()
+}
+
+/// Build the immutable catalog once, without consulting the library.
 #[expect(
     clippy::too_many_lines,
     reason = "one pass from top to bottom; split up, its steps would be read out of order"
 )]
-pub fn builtin() -> Vec<BrushPreset> {
+fn make_builtin() -> Vec<BrushPreset> {
     use AntiAlias::{None as Hard, Strong, Weak};
     use TextureMode::{Height, Multiply, Subtract};
     let pen = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pen", size);
@@ -565,6 +577,9 @@ pub fn builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .pressure_min(0.2)
             .grain(0.35)
+            // The same ink at full coverage, with paper showing
+            // through the soft rim where the tip just grazes it.
+            .paper("grain", Subtract, 1.0)
             .stabilization(10),
         // 1.2 mm in Clip Studio, at 350 dpi.
         pen("sue.pen.rough_pen", "Rough pen", 17.0)
@@ -1000,8 +1015,7 @@ pub fn keep_unsaid(base: &BrushPreset, mut read: BrushPreset) -> BrushPreset {
 /// reads it back. What the old engine has no word for is left out.
 #[must_use]
 pub fn legacy_text(preset: &BrushPreset) -> String {
-    let registry = BrushRegistry::standard();
-    let value = |key: &str| registry.value(preset, key).unwrap_or(0.0);
+    let value = |key: &str| STANDARD.value(preset, key).unwrap_or(0.0);
     let flag = |on: bool| if on { "1" } else { "0" }.to_owned();
     let legacy = |key: &str| {
         preset
@@ -1318,6 +1332,25 @@ mod tests {
         );
         assert_eq!(of_tool("airbrush").len(), 4);
         assert_eq!(of_tool("blend").len(), 5);
+    }
+
+    #[test]
+    fn preset_lookups_are_isolated_and_keep_the_original_bytes_in_order() {
+        let fresh = make_builtin();
+        for original in fresh.iter().rev() {
+            let mut copy = find(&original.id).expect("a shipped brush");
+            assert_eq!(copy.to_bytes(), original.to_bytes());
+            copy.set(param::SIZE, 999.0);
+            copy.extra.clear();
+            assert_eq!(find(&original.id).unwrap().to_bytes(), original.to_bytes());
+        }
+        let mut pens = of_tool("pen");
+        pens[0].name.clear();
+        let from_tools: Vec<_> = TOOLS.iter().flat_map(|tool| of_tool(tool)).collect();
+        assert_eq!(from_tools, fresh);
+        assert_eq!(builtin(), fresh);
+        assert!(find("unknown").is_none());
+        assert!(of_tool("unknown").is_empty());
     }
 
     #[test]

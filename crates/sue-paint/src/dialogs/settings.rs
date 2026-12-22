@@ -4,7 +4,7 @@
 use egui::{RichText, Ui};
 use sue_wm::{AppletContext, Theme};
 
-use sue_wm::ui::{Space, form_grid, text_field};
+use sue_wm::ui::{ListRow, ScrollView, Space, form_grid, text_field};
 
 use super::{Outcome, bare, note};
 use crate::studio::SuePaint;
@@ -111,7 +111,7 @@ pub(super) fn shortcuts_ui(
 }
 
 impl SuePaint {
-    /// Manage Workspaces: rename, use or delete each.
+    /// Try a built-in layout or manage registered workspaces.
     pub(super) fn workspaces_ui(
         &mut self,
         ui: &mut Ui,
@@ -120,11 +120,28 @@ impl SuePaint {
     ) -> Outcome {
         let mut outcome = Outcome::Open;
         let mut chosen = None;
+        let mut preset_choice = None;
         let mut gone = None;
         let name = bare(tr!("name"));
-        egui::ScrollArea::vertical()
-            .max_height(theme.space(Space::P48) * 5.0)
-            .show(ui, |ui| {
+        let step = theme.space(Space::P48);
+        let room = (ui.ctx().content_rect().height() - step * 4.0).clamp(step * 2.0, step * 8.0);
+        ScrollView::vertical("sue-paint-workspaces")
+            .max_height(room)
+            .auto_shrink(false, true)
+            .show(ui, theme, |ui| {
+                ui.strong(tr!("workspace-built-ins"));
+                for preset in &crate::extras::PRESETS {
+                    let row = ListRow::new(("workspace-preset", preset.command), &preset.title())
+                        .icon(preset.icon.symbol())
+                        .detail(&sue_lang::text("paint", preset.detail))
+                        .selected(self.workspace_trail.preset == Some(preset.command))
+                        .show(ui, theme);
+                    if row.response.clicked() {
+                        preset_choice = Some(preset.command);
+                    }
+                }
+                ui.add_space(theme.space(Space::P12));
+                ui.strong(tr!("workspace-registered"));
                 for (index, space) in self.workspaces.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         let salt = ("sue-paint-workspace-row", index);
@@ -142,15 +159,16 @@ impl SuePaint {
                     });
                 }
                 if self.workspaces.is_empty() {
-                    note(
-                        ui,
-                        &tr!("no-workspaces-yet-window-workspace-register"),
-                        theme,
-                    );
+                    note(ui, &tr!("workspace-register-hint"), theme);
                 }
             });
+        if let Some(command) = preset_choice {
+            self.use_preset(command);
+            outcome = Outcome::Ok;
+        }
         if let Some(index) = chosen {
             self.pick_workspace(index, cx);
+            outcome = Outcome::Ok;
         }
         if let Some(index) = gone {
             self.workspaces.remove(index);
@@ -158,6 +176,10 @@ impl SuePaint {
         ui.add_space(theme.space(Space::P16));
         super::button_row(ui, |ui| {
             if ui.button(tr!("close")).clicked() {
+                outcome = Outcome::Ok;
+            }
+            if self.workspace_trail.can_return() && ui.button(tr!("workspace-back")).clicked() {
+                self.previous_workspace(cx);
                 outcome = Outcome::Ok;
             }
         });

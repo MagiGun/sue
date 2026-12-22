@@ -6,7 +6,7 @@
 //! | Input | Share |
 //! | --- | --- |
 //! | `pressure` | the conditioned pressure |
-//! | `speed` | layer pixels a second over 2,000 |
+//! | `speed` | layer pixels a second over the chosen maximum (2,000 by default) |
 //! | `tilt` | how far the pen leans, upright to flat |
 //! | `tilt_direction` | the way it leans, over a full turn |
 //! | `twist` | its turn, over a full turn |
@@ -26,9 +26,6 @@ use sue_model::brush::{Binding, input, param};
 use super::StrokePoint;
 use super::curve::Base;
 use super::math;
-
-/// Layer pixels a second that read as full speed.
-const FULL_SPEED: f32 = 2000.0;
 
 /// Layer pixels that read as the full distance.
 const FULL_DISTANCE: f32 = 1000.0;
@@ -105,7 +102,7 @@ impl Inputs {
         let turn = |degrees: f32| (degrees / 360.0).rem_euclid(1.0);
         match key {
             input::PRESSURE => self.pressure,
-            input::SPEED => self.speed / FULL_SPEED,
+            input::SPEED => self.speed,
             input::TILT => {
                 let [x, y] = self.tilt;
                 (x * x + y * y).sqrt()
@@ -126,21 +123,25 @@ impl Inputs {
 /// The brush's parameters and what drives them. See the module.
 #[derive(Clone, Debug)]
 pub(crate) struct Dynamics {
-    standard: Vec<Param>,
+    standard: Box<[Param; STANDARD.len()]>,
     extra: Vec<Param>,
     extra_keys: Vec<String>,
     seed: u64,
     stroke_random: f32,
+    full_speed: f32,
     /// The time of the stroke's first point.
     start: Option<f64>,
 }
 
 impl Dynamics {
-    pub fn new(preset: &BrushPreset, registry: &BrushRegistry, scale: f32, seed: u64) -> Self {
-        let standard = STANDARD
-            .iter()
-            .map(|key| Param::new(preset, registry, key, scale))
-            .collect();
+    pub fn new(
+        preset: &BrushPreset,
+        registry: &BrushRegistry,
+        scale: f32,
+        seed: u64,
+        full_speed: f32,
+    ) -> Self {
+        let standard = Box::new(STANDARD.map(|key| Param::new(preset, registry, key, scale)));
         // Every other parameter the registry knows or the preset holds.
         let mut extra_keys: Vec<String> = registry
             .params()
@@ -162,6 +163,7 @@ impl Dynamics {
             seed,
             stroke_random: math::chance(seed, u64::MAX),
             start: None,
+            full_speed,
         }
     }
 
@@ -180,7 +182,7 @@ impl Dynamics {
         let start = self.start.unwrap_or(r.time);
         let inputs = Inputs {
             pressure: r.pressure,
-            speed: r.speed,
+            speed: r.speed / self.full_speed,
             tilt: r.tilt,
             twist: r.twist,
             direction: base.direction,
@@ -189,7 +191,9 @@ impl Dynamics {
             random: math::chance(self.seed, base.index),
             stroke_random: self.stroke_random,
         };
-        let v: Vec<f32> = self.standard.iter().map(|p| p.eval(&inputs)).collect();
+        // A fixed set of parameters goes to every point, including
+        // points re-evaluated for the preview.
+        let v = self.standard.each_ref().map(|p| p.eval(&inputs));
         StrokePoint {
             pos: r.pos,
             arc: base.arc,

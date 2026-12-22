@@ -19,6 +19,10 @@ pub const WIDTH: &str = "image.width";
 pub const HEIGHT: &str = "image.height";
 /// Print resolution in pixels per inch (`Float`).
 pub const DPI: &str = "image.dpi";
+/// Original embedded RGB profile of a converted photo (`Bytes`).
+/// Provenance only. The pixels in Sue are sRGB, so never tag a flat
+/// export with this profile without converting the pixels back first.
+pub const SOURCE_ICC: &str = "image.source_icc";
 /// Layer opacity, 0 to 1 (`Float`).
 pub const OPACITY: &str = "style.opacity";
 /// Layer blend mode by [`BlendMode::name`] (`Text`).

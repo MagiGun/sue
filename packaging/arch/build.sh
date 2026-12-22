@@ -17,6 +17,7 @@ cd "$root"
 version="${SUE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr -d '\r')}"
 version="${version#v}"
 export SUE_VERSION="$version"
+package_version="$(bash packaging/package-version.sh "$version")"
 # Another CPU's package (SUE_ARCH=aarch64): it only repackages the release
 # tarball, so any Arch machine can make it.
 arch="${SUE_ARCH:-$(uname -m)}"
@@ -31,10 +32,17 @@ rm -rf "$work"
 mkdir -p "$work"
 sum="$(sha256sum "$tarball" | cut -d ' ' -f 1)"
 cp "$tarball" "$work/"
-sed -e "s/^pkgver=.*/pkgver=$version/" \
+# When pkgver differs, pin both the download URLs and the extracted
+# directory to the public label. The unmodified template uses pkgver.
+template=packaging/arch/PKGBUILD
+if [ "$package_version" != "$version" ]; then
+  sed 's/${pkgver}/'"$version"'/g' "$template" > "$work/PKGBUILD.in"
+  template="$work/PKGBUILD.in"
+fi
+sed -e "s/^pkgver=.*/pkgver=$package_version/" \
     -e "s|^source_$arch=.*|source_$arch=(\"$(basename "$tarball")\")|" \
     -e "s/^sha256sums_$arch=.*/sha256sums_$arch=('$sum')/" \
-    packaging/arch/PKGBUILD > "$work/PKGBUILD"
+    "$template" > "$work/PKGBUILD"
 
 # makepkg builds for the CPU its configuration names.
 sed "s/^CARCH=.*/CARCH=\"$arch\"/" /etc/makepkg.conf > "$work/makepkg.conf"
@@ -49,11 +57,10 @@ cp "$work"/sue-bin-*-"$arch".pkg.tar.zst "$out/Sue-$version-linux-$arch.pkg.tar.
 
 # The AUR's PKGBUILD for this release: the downloads and their checksums.
 # A second CPU's run adds its checksum to the first one's.
-template=packaging/arch/PKGBUILD
-if [ -f "$out/PKGBUILD" ] && grep -q "^pkgver=$version\$" "$out/PKGBUILD"; then
+if [ -f "$out/PKGBUILD" ] && grep -Fxq "pkgver=$package_version" "$out/PKGBUILD"; then
   template="$out/PKGBUILD"
 fi
-sed -e "s/^pkgver=.*/pkgver=$version/" \
+sed -e "s/^pkgver=.*/pkgver=$package_version/" \
     -e "s/^sha256sums_$arch=.*/sha256sums_$arch=('$sum')/" \
     "$template" > "$work/PKGBUILD.release"
 cp "$work/PKGBUILD.release" "$out/PKGBUILD"

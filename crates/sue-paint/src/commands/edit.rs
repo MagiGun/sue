@@ -39,9 +39,13 @@ fn with_selection(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState
 }
 
 /// Works while something was copied and a canvas is open.
-fn with_clipboard(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+fn with_clipboard(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
     let Basis { has_doc, .. } = paint.basis(facts.arena);
-    when(has_doc && paint.clipboard.is_some())
+    let external = call.name == "edit.paste"
+        && sue_platform::HAS_IMAGE_CLIPBOARD
+        && !paint.auto.replaying
+        && paint.auto.recording.is_none();
+    when(has_doc && (paint.clipboard.is_some() || external))
 }
 
 /// Works on a vector layer.
@@ -197,7 +201,7 @@ fn svg_of(
 }
 
 fn paste(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.paste(cx, &tr!("pasted"));
+    paint.paste_command(cx);
 }
 
 /// Paste to Shown Position: the copy lands in the middle of the view.
@@ -361,21 +365,64 @@ fn cancel_transform(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_
 }
 
 fn flip_h(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if flip_lines(paint, cx, true, false) {
+        return;
+    }
     paint.rewrite(cx, &tr!("flip-layer"), |p, w, h| {
         mirror(p, w, h, true, false)
     });
 }
 
 fn flip_v(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if flip_lines(paint, cx, false, true) {
+        return;
+    }
     paint.rewrite(cx, &tr!("flip-layer"), |p, w, h| {
         mirror(p, w, h, false, true)
     });
 }
 
 fn rotate180(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if flip_lines(paint, cx, true, true) {
+        return;
+    }
     paint.rewrite(cx, &tr!("rotate-layer"), |p, w, h| {
         mirror(p, w, h, true, true);
     });
+}
+
+/// The one-step flip commands also act on real vector paths. A running
+/// box stays open, so its Cancel can still undo the entire preview.
+fn flip_lines(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    horizontal: bool,
+    vertical: bool,
+) -> bool {
+    if !paint
+        .layer()
+        .is_some_and(|layer| vector::is_vector(&cx.world.arena, layer))
+    {
+        return false;
+    }
+    let running = paint.transform.is_some();
+    if !running {
+        paint.start_transform_in(cx, crate::transform::Mode::ScaleRotate, false);
+    }
+    if let Some(session) = &mut paint.transform {
+        if horizontal {
+            session.flip(true);
+        }
+        if vertical {
+            session.flip(false);
+        }
+        if !running {
+            let keep_original = std::mem::take(&mut paint.transform_prefs.keep_original);
+            paint.finish_transform(cx, true);
+            paint.transform_prefs.keep_original = keep_original;
+        }
+    }
+    true
 }
 
 /// Mesh Transformation: a lattice of points over what is transformed
@@ -401,6 +448,13 @@ fn copy_paste(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn puppet(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint
+        .layer()
+        .is_some_and(|layer| vector::is_vector(&cx.world.arena, layer))
+    {
+        cx.fail(tr!("transform-vector-mesh"));
+        return;
+    }
     paint.start_warp(cx);
 }
 
@@ -538,8 +592,9 @@ fn canvas_properties(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'
 
 /// Edit, Clear work history: this canvas's steps only, as each canvas
 /// keeps its own.
-fn clear_history(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+fn clear_history(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     cx.typing.flush(cx.history);
+    paint.clear_saved_history(&cx.world.arena, cx.history.cursor());
     *cx.history = sue_core::UndoStack::new();
     cx.notify(tr!("work-history-cleared"));
 }

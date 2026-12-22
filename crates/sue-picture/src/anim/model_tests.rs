@@ -1125,3 +1125,41 @@ fn assign_multiple_cels_names_cels_to_come_and_create_all_supported_cels_makes_t
         "nothing left to make"
     );
 }
+
+#[test]
+fn long_timeline_seeks_all_100000_frames_and_draws_only_the_visible_holds() {
+    let rate = Rate::FPS_29_97;
+    let mut track = Track::new("Ink", CELS);
+    let cels = [EntityId::new(), EntityId::new(), EntityId::new()];
+    let expected = |key: usize| (key % 5 != 4).then_some(cels[key % 3]);
+    for key in 0..50_000 {
+        let start = Time::from_frames((2 * key) as i64, rate);
+        let mut clip = Clip::new(cels[key % 3], start, Time::from_frames(2, rate));
+        if expected(key).is_none() {
+            clip.properties.set(BLANK, true);
+            clip.properties.set(editing::WANTED_CEL, "Inbetween");
+        }
+        track.insert(clip);
+    }
+    for frame in 0..100_000 {
+        assert_eq!(cel_at(&track, rate, frame), expected(frame as usize / 2));
+    }
+    let keys: Vec<_> = visible_keys(&track, rate, 99_991..100_000).collect();
+    assert_eq!(keys.len(), 5);
+    assert_eq!(keys[0], (99_990, expected(49_995), None));
+    assert_eq!(keys[4], (99_998, None, Some("Inbetween")));
+    assert_eq!(visible_keys(&track, rate, 99_991..99_992).len(), 1);
+    assert_eq!(visible_keys(&track, rate, 99_992..99_994).len(), 1);
+    assert_eq!(visible_keys(&track, rate, 99_993..99_993).len(), 0);
+
+    // When keys coincide the last one wins, even if it is a blank.
+    let start = Time::from_frames(99_996, rate);
+    let mut blank = Clip::new(cels[0], start, Time::from_frames(1, rate));
+    blank.properties.set(BLANK, true);
+    track.insert(blank);
+    assert_eq!(cel_at(&track, rate, 99_997), None);
+    assert_eq!(
+        visible_keys(&track, rate, 99_997..99_998).next(),
+        Some((99_996, None, None))
+    );
+}

@@ -1,0 +1,236 @@
+; FBX 7.4.0 project file
+; Original Sue demonstration model. Centimetres, Y up.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+    Creator: "Sue"
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",1
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",2
+        P: "FrontAxisSign", "int", "Integer", "",1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",1
+    }
+}
+Objects: {
+    Geometry: 1, "Geometry::Window", "Mesh" {
+        GeometryVersion: 124
+        Vertices: *24 { a: -45,-60,35, 45,-60,35, 45,60,35, -45,60,35, -45,-60,-35, 45,-60,-35, 45,60,-35, -45,60,-35 }
+        PolygonVertexIndex: *24 { a: 0,1,2,-4, 1,5,6,-3, 5,4,7,-7, 4,0,3,-8, 3,2,6,-8, 4,5,1,-1 }
+        LayerElementNormal: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "Direct"
+            Normals: *18 { a: 0,0,1, 1,0,0, 0,0,-1, -1,0,0, 0,1,0, 0,-1,0 }
+        }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "Wrap"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *8 { a: 0,0,1,0,1,1,0,1 }
+            UVIndex: *24 { a: 0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3 }
+        }
+        LayerElementMaterial: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *6 { a: 0,0,0,0,1,1 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement: {
+                Type: "LayerElementNormal"
+                TypedIndex: 0
+            }
+            LayerElement: {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+            LayerElement: {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+        }
+    }
+    Geometry: 2, "Geometry::Cap", "Mesh" {
+        GeometryVersion: 124
+        Vertices: *24 { a: -60,0,45, 60,0,45, 15,35,12, -15,35,12, -60,0,-45, 60,0,-45, 15,35,-12, -15,35,-12 }
+        PolygonVertexIndex: *24 { a: 0,1,2,-4, 1,5,6,-3, 5,4,7,-7, 4,0,3,-8, 3,2,6,-8, 4,5,1,-1 }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "Wrap"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *8 { a: 0,0,1,0,1,1,0,1 }
+            UVIndex: *24 { a: 0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3 }
+        }
+        LayerElementMaterial: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "ByPolygon"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *6 { a: 0,0,0,0,1,1 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement: {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+            LayerElement: {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+        }
+    }
+    Geometry: 3, "Geometry::Rail", "Mesh" {
+        GeometryVersion: 124
+        Vertices: *24 { a: -3,-60,3, 3,-60,3, 3,60,3, -3,60,3, -3,-60,-3, 3,-60,-3, 3,60,-3, -3,60,-3 }
+        PolygonVertexIndex: *24 { a: 0,1,2,-4, 1,5,6,-3, 5,4,7,-7, 4,0,3,-8, 3,2,6,-8, 4,5,1,-1 }
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "Wrap"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "IndexToDirect"
+            UV: *8 { a: 0,0,1,0,1,1,0,1 }
+            UVIndex: *24 { a: 0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3,0,1,2,3 }
+        }
+        LayerElementMaterial: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "AllSame"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *1 { a: 0 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement: {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+            LayerElement: {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+        }
+    }
+    Model: 10, "Model::Porch lantern", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,75,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,20,0
+        }
+    }
+    Model: 11, "Model::Paper", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 12, "Model::Canopy", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,60,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 13, "Model::Foot", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,-60,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",0.9,-0.42,0.9
+        }
+    }
+    Model: 14, "Model::Left front", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",-45,0,35
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 15, "Model::Right front", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",45,0,35
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 16, "Model::Left back", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",-45,0,-35
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Model: 17, "Model::Right back", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "InheritType", "enum", "", "",1
+            P: "Lcl Translation", "Lcl Translation", "", "A",45,0,-35
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,1,1
+        }
+    }
+    Material: 21, "Material::Saffron paper", "" {
+        Version: 102
+        ShadingModel: "lambert"
+        Properties70: {
+            P: "DiffuseColor", "Color", "", "A",1,0.51,0.09
+        }
+    }
+    Material: 22, "Material::Midnight enamel", "" {
+        Version: 102
+        ShadingModel: "lambert"
+        Properties70: {
+            P: "DiffuseColor", "Color", "", "A",0.025,0.075,0.16
+        }
+    }
+    Material: 23, "Material::Brass", "" {
+        Version: 102
+        ShadingModel: "lambert"
+        Properties70: {
+            P: "DiffuseColor", "Color", "", "A",0.55,0.23,0.065
+        }
+    }
+}
+Connections: {
+    C: "OO",10,0
+    C: "OO",11,10
+    C: "OO",1,11
+    C: "OO",21,11
+    C: "OO",22,11
+    C: "OO",12,10
+    C: "OO",2,12
+    C: "OO",22,12
+    C: "OO",23,12
+    C: "OO",13,10
+    C: "OO",2,13
+    C: "OO",22,13
+    C: "OO",23,13
+    C: "OO",14,10
+    C: "OO",3,14
+    C: "OO",23,14
+    C: "OO",15,10
+    C: "OO",3,15
+    C: "OO",23,15
+    C: "OO",16,10
+    C: "OO",3,16
+    C: "OO",23,16
+    C: "OO",17,10
+    C: "OO",3,17
+    C: "OO",23,17
+}

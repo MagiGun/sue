@@ -1450,6 +1450,9 @@ keys
     set_key(&mut walk, "edit.undo", "Ctrl+Z");
     walk.paint.command("info.unit_px");
     walk.settle(2);
+    let before = sue_wm::shortcuts::SparseKeys::read(&walk.paint.runtime.engine.world.rice, KEYS)
+        .get("edit.undo")
+        .map(ToString::to_string);
     walk.menu_path(&["Window", "Workspace", "Tutorial"]);
     let rice = &walk.paint.runtime.engine.world.rice;
     let keys = sue_wm::shortcuts::SparseKeys::read(rice, KEYS);
@@ -1459,6 +1462,10 @@ keys
         "{undo}"
     );
     assert!(walk.file("information.txt").contains("unit mm"));
+    walk.menu_path(&["Window", "Workspace", "Back to Previous Workspace"]);
+    let restored = sue_wm::shortcuts::SparseKeys::read(&walk.paint.runtime.engine.world.rice, KEYS);
+    assert_eq!(restored.get("edit.undo").map(ToString::to_string), before);
+    assert!(walk.file("information.txt").contains("unit px"));
 }
 
 /// The section Sue Paint's keys are set in.
@@ -1567,7 +1574,13 @@ fn b02_register_the_current_workspace_and_the_presets() {
         .into_iter()
         .map(|(text, _)| text)
         .collect();
-    for preset in ["Illustration", "Animation"] {
+    for preset in [
+        "Illustration",
+        "Comics",
+        "Animation",
+        "Lettering",
+        "Concept Art",
+    ] {
         assert!(
             entries.iter().any(|text| text == preset),
             "{preset}: {entries:?}"
@@ -1579,6 +1592,145 @@ fn b02_register_the_current_workspace_and_the_presets() {
     walk.type_over("MyCurrentWorkspace");
     walk.enter();
     assert!(walk.file("workspaces.txt").contains("MyCurrentWorkspace"));
+}
+
+/// Try a layout from the manager and a second one from the submenu.
+/// Going back twice restores the same tabs and room as at the start.
+#[test]
+fn workspace_manager_tries_lettering_and_concept_art_and_goes_back() {
+    let mut walk = Walk::new("ws-try-layouts");
+    let place = |walk: &Walk, key: &str| sue_paint::palette_place(&walk.paint.ctx, key);
+    let properties = place(&walk, "tool_property").unwrap();
+    let wheel = place(&walk, "color").unwrap();
+    walk.menu_path(&["Window", "Workspace", "Manage Workspaces..."]);
+    assert!(walk.drawn("Built-in workspaces"));
+    assert!(walk.drawn("Your workspaces"));
+    walk.click_text("Lettering");
+    assert!(place(&walk, "color_set").is_some());
+    assert!(place(&walk, "tool_property").unwrap().height() > properties.height());
+    walk.menu_path(&["Window", "Workspace", "Concept Art"]);
+    assert!(place(&walk, "sub_view").is_some());
+    assert!(place(&walk, "color").unwrap().height() > wheel.height());
+    walk.menu_path(&["Window", "Workspace", "Back to Previous Workspace"]);
+    assert!(place(&walk, "color_set").is_some());
+    walk.menu_path(&["Window", "Workspace", "Back to Previous Workspace"]);
+    assert_eq!(place(&walk, "tool_property"), Some(properties));
+    assert_eq!(place(&walk, "color"), Some(wheel));
+}
+
+#[test]
+fn workspace_transfer_previews_conflicts_and_goes_back_to_the_unsaved_layout() {
+    let mut walk = Walk::new("ws-transfer-roundtrip");
+    let file = walk.paint.root.join("Inks.sueworkspace");
+    let place = |walk: &Walk| sue_paint::palette_place(&walk.paint.ctx, "tool_property").unwrap();
+    walk.menu_path(&["Window", "Workspace", "Register Workspace..."]);
+    walk.type_over("Inks");
+    walk.enter();
+    let registered = walk.file("workspaces.txt");
+    assert!(registered.contains("[Inks]"));
+    let cursor = walk.paint.runtime.engine.history.cursor();
+    let revision = walk.paint.runtime.engine.world.arena.revision();
+    walk.menu_path(&["Window", "Workspace", "Lettering"]);
+    let exported = place(&walk);
+    walk.menu_path(&["Window", "Workspace", "Export Current Workspace..."]);
+    let picker = walk.paint.runtime.pending_pick().unwrap();
+    assert_eq!(picker.purpose, "workspace-export");
+    assert_eq!(picker.extensions, ["sueworkspace"]);
+    assert!(
+        walk.paint
+            .runtime
+            .answer_pick(&file, &mut NoTextures, walk.paint.now)
+    );
+    let bytes = std::fs::read_to_string(&file).unwrap();
+    assert!(bytes.starts_with("Sue Workspace 1\n[Inks]\n"));
+    walk.paint.command("window.workspace.back");
+    walk.settle(8);
+    let before = place(&walk);
+    assert_ne!(before, exported);
+    for cancel in [true, false] {
+        walk.paint.command("window.workspace.import");
+        assert!(
+            walk.paint
+                .runtime
+                .answer_pick(&file, &mut NoTextures, walk.paint.now)
+        );
+        walk.settle(5);
+        assert!(walk.drawn("Import Workspace"));
+        assert!(walk.drawn("Inks (2)"));
+        assert_eq!(walk.file("workspaces.txt"), registered);
+        assert_eq!(place(&walk), before);
+        if cancel {
+            walk.step(vec![key(egui::Key::Escape, Modifiers::NONE)]);
+            walk.settle(4);
+            assert!(!walk.drawn("Import Workspace"));
+        } else {
+            // The user confirms the layout already reviewed.
+            std::fs::write(&file, b"changed during preview").unwrap();
+            walk.click_text("Import");
+        }
+    }
+    let after = walk.file("workspaces.txt");
+    assert!(after.starts_with(&registered) && after.contains("[Inks (2)]"));
+    assert_eq!(place(&walk), exported);
+    walk.paint.command("window.workspace.back");
+    walk.settle(6);
+    assert_eq!(place(&walk), before);
+    assert_eq!(walk.paint.runtime.engine.history.cursor(), cursor);
+    assert_eq!(walk.paint.runtime.engine.world.arena.revision(), revision);
+    // A registration can also be kept for later without switching.
+    std::fs::write(&file, bytes).unwrap();
+    walk.paint.command("window.workspace.import");
+    assert!(
+        walk.paint
+            .runtime
+            .answer_pick(&file, &mut NoTextures, walk.paint.now)
+    );
+    walk.settle(5);
+    walk.click("Switch to this workspace after import");
+    walk.click_text("Import");
+    assert!(walk.file("workspaces.txt").contains("[Inks (3)]"));
+    assert_eq!(place(&walk), before);
+}
+
+#[test]
+fn workspace_transfer_leaves_other_files_and_concurrent_registrations_intact() {
+    let mut walk = Walk::new("ws-transfer-guard");
+    let project = walk.paint.root.join("art.sue");
+    std::fs::write(&project, b"original").unwrap();
+    walk.paint.command("window.workspace.export");
+    assert!(
+        walk.paint
+            .runtime
+            .answer_pick(&project, &mut NoTextures, walk.paint.now)
+    );
+    assert_eq!(std::fs::read(&project).unwrap(), b"original");
+    let file = walk.paint.root.join("Shared.sueworkspace");
+    walk.paint.command("window.workspace.export");
+    assert!(
+        walk.paint
+            .runtime
+            .answer_pick(&file, &mut NoTextures, walk.paint.now)
+    );
+    walk.paint.command("window.workspace.import");
+    assert!(
+        walk.paint
+            .runtime
+            .answer_pick(&file, &mut NoTextures, walk.paint.now)
+    );
+    walk.settle(5);
+    assert!(walk.drawn("Import Workspace"));
+    let target = walk
+        .paint
+        .root
+        .join("data")
+        .join("paint")
+        .join("workspaces.txt");
+    let external = "[Added Elsewhere]\nstyle classic\n";
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, external).unwrap();
+    walk.click_text("Import");
+    assert_eq!(walk.file("workspaces.txt"), external);
+    assert_eq!(std::fs::read(&project).unwrap(), b"original");
 }
 
 /// Every palette of the default workspace: its key and the name its icon
@@ -2290,4 +2442,205 @@ fn b31_the_spacer_docks_under_the_canvas() {
         tab.top() > 600.0 && tab.left() < 1100.0,
         "under the canvas: {tab:?}"
     );
+}
+
+/// Locking protects the arrangement from stray drags of a pen. Picking
+/// another tab still works and unlocking restores both drag handles.
+#[test]
+fn locked_dock_still_switches_tabs_and_can_be_unlocked() {
+    let mut walk = Walk::new("dock-lock");
+    walk.palette_menu("Navigator");
+    walk.click("Lock palette dragging");
+    let before = walk.tab("navigator").unwrap();
+    let menu = walk.expect("Navigator: palette menu");
+    let edge = pos2(menu.left() + 0.5, 400.0);
+    let end = edge - vec2(90.0, 0.0);
+    walk.drag(edge, end);
+    assert_eq!(walk.tab("navigator"), Some(before));
+    let layer = walk.tab("layer").unwrap();
+    walk.tear("layer", pos2(700.0, 425.0));
+    assert_eq!(walk.tab("layer"), Some(layer));
+    let history = walk.tab("history").unwrap();
+    walk.press(history.center(), PointerButton::Primary);
+    walk.palette_menu("History");
+    walk.click("Unlock palette dragging");
+    walk.drag(edge, end);
+    assert!(walk.tab("navigator").unwrap().left() < before.left() - 60.0);
+}
+
+/// Move a whole group off the dock, reselect within the same window,
+/// and put one tab back. Moving the group must not strand the other tab.
+#[test]
+fn dock_stack_floats_with_shift_and_releases_one_tab_at_a_time() {
+    let mut walk = Walk::new("dock-floating-stack");
+    let wheel = walk.tab("color").unwrap().center();
+    let at = pos2(622.0, 297.0);
+    walk.held = Modifiers::SHIFT;
+    walk.drag(wheel, at);
+    walk.held = Modifiers::NONE;
+    let floated = walk.tab("color").expect("Color Wheel floats");
+    let slider = walk
+        .tab("color_slider")
+        .expect("Color Slider floats beside it");
+    assert!(
+        floated.left() > 500.0 && (slider.top() - floated.top()).abs() < 1.0,
+        "{floated:?}, {slider:?}"
+    );
+    walk.press(slider.center(), PointerButton::Primary);
+    assert!(
+        walk.float_button("color_slider", 2).is_some(),
+        "the same window shows the other tab"
+    );
+    let into = walk.tab("sub_tool").unwrap().center();
+    walk.tear("color_slider", into);
+    let docked = walk.tab("color_slider").unwrap();
+    assert!(
+        (docked.top() - into.y).abs() < 22.0,
+        "one tab returned {docked:?}"
+    );
+    assert!(
+        walk.tab("color").unwrap().left() > 500.0,
+        "its neighbour stays floating"
+    );
+}
+
+#[test]
+fn dock_ctrl_forces_a_float_then_a_second_palette_joins_its_window() {
+    let mut walk = Walk::new("dock-ctrl-float");
+    let history = walk.tab("history").unwrap().center();
+    let over = walk.tab("sub_tool").unwrap().center() + vec2(40.0, 70.0);
+    walk.held = Modifiers::CTRL;
+    walk.drag(history, over);
+    walk.held = Modifiers::NONE;
+    assert!(
+        walk.float_button("history", 2).is_some(),
+        "Ctrl floats over a panel"
+    );
+    let first = walk.float_rect("history").unwrap();
+    walk.tear("auto_action", first.center());
+    assert!(walk.float_button("auto_action", 2).is_some());
+    let first_tab = walk.tab("history").expect("first tab");
+    let second_tab = walk.tab("auto_action").expect("second tab");
+    assert!(first.contains(first_tab.center()) && first.contains(second_tab.center()));
+    assert!((first_tab.top() - second_tab.top()).abs() < 1.0);
+
+    let next = pos2(722.0, 340.0);
+    walk.held = Modifiers::SHIFT;
+    walk.drag(second_tab.center(), next);
+    walk.held = Modifiers::NONE;
+    let moved = walk.float_rect("history").unwrap();
+    assert!((moved.left() - next.x).abs() < 50.0, "{moved:?}");
+    for tab in ["auto_action", "history"] {
+        assert!(moved.contains(walk.tab(tab).unwrap().center()));
+    }
+}
+
+#[test]
+fn dock_a_detached_tab_reopens_where_it_was_dropped() {
+    let mut walk = Walk::new("dock-different-position");
+    let first = pos2(510.0, 350.0);
+    walk.tear("history", first);
+    assert!(walk.float_rect("history").unwrap().contains(first));
+    let into = walk.tab("layer").unwrap().center();
+    walk.tear("history", into);
+    assert!(walk.float_button_gone("history"));
+    let second = pos2(860.0, 220.0);
+    walk.tear("history", second);
+    let actual = walk.float_rect("history").unwrap();
+    assert!(actual.contains(second), "expected {second:?} in {actual:?}");
+    assert!(!actual.contains(first), "{actual:?}");
+}
+
+#[test]
+fn dock_history_tracks_one_gesture_keeps_document_history_and_supports_redo() {
+    let mut walk = Walk::new("dock-history");
+    walk.paint.command("layer.new");
+    walk.settle(5);
+    let cursor = walk.paint.runtime.engine.history.cursor();
+    let before = walk.tab("navigator").unwrap();
+    let edge = pos2(walk.expect("Navigator: palette menu").left() + 0.5, 400.0);
+    walk.drag(edge, edge - vec2(90., 0.));
+    let resized = walk.tab("navigator").unwrap();
+    assert!(resized.left() < before.left() - 60.);
+    walk.menu("Window", "Undo Palette Layout");
+    walk.settle(6);
+    assert_eq!(walk.tab("navigator"), Some(before));
+    walk.menu("Window", "Redo Palette Layout");
+    walk.settle(6);
+    assert_eq!(walk.tab("navigator"), Some(resized));
+    let old = walk.tab("history").unwrap();
+    walk.tear("history", pos2(542., 290.));
+    assert!(walk.float_button("history", 2).is_some());
+    walk.paint.command("window.layout.undo");
+    walk.settle(6);
+    assert_eq!(walk.tab("history"), Some(old));
+    assert_eq!(walk.tab("navigator"), Some(resized));
+    walk.paint.command("window.layout.redo");
+    walk.settle(6);
+    assert!(walk.float_button("history", 2).is_some());
+    assert_eq!(walk.paint.runtime.engine.history.cursor(), cursor);
+    walk.paint.command("edit.undo");
+    walk.settle(4);
+    assert_ne!(walk.paint.runtime.engine.history.cursor(), cursor);
+    assert!(walk.float_button("history", 2).is_some());
+}
+
+#[test]
+fn dock_history_reorders_a_floating_tab_without_tearing_it_off() {
+    let mut walk = Walk::new("dock-reorder-float");
+    walk.held = Modifiers::SHIFT;
+    walk.drag(walk.tab("layer").unwrap().center(), pos2(622., 196.));
+    walk.held = Modifiers::NONE;
+    let layer = walk.tab("layer").unwrap();
+    let history = walk.tab("history").expect("History floats with Layer");
+    assert!(history.left() > layer.left());
+    let before = pos2(layer.left() + 4., layer.center().y);
+    walk.drag(history.center(), before);
+    let new_layer = walk.tab("layer").expect("Layer still shares the window");
+    let moved = walk.tab("history").expect("History still has a tab");
+    assert!(
+        moved.left() < new_layer.left() && (new_layer.top() - moved.top()).abs() < 1.,
+        "the tab moved to the first position in its own window, {moved:?} {new_layer:?}"
+    );
+    // Reordering a tab leaves the current palette visible.
+    assert!(walk.float_button("layer", 2).is_some());
+    walk.paint.command("window.layout.undo");
+    walk.settle(6);
+    let restored = walk.tab("layer").unwrap();
+    assert!(walk.tab("history").unwrap().left() > restored.left());
+    assert!((restored.left() - layer.left()).abs() < 4.);
+}
+
+#[test]
+fn dock_history_inserts_an_incoming_tab_at_the_floating_header_marker() {
+    let mut walk = Walk::new("dock-insert-float");
+    walk.held = Modifiers::SHIFT;
+    walk.drag(walk.tab("layer").unwrap().center(), pos2(604., 212.));
+    walk.held = Modifiers::NONE;
+    let first = walk.tab("layer").unwrap();
+    let start = walk.tab("color").unwrap().center();
+    walk.drag(start, pos2(first.left() + 4.0, first.center().y));
+    let moved = walk.tab("color").expect("new tab is visible");
+    let neighbour = walk.tab("layer").expect("first tab is still visible");
+    assert!(
+        (moved.top() - neighbour.top()).abs() < 1.0 && moved.left() < neighbour.left(),
+        "drop before the first floating tab, {moved:?}, {neighbour:?}"
+    );
+    walk.paint.command("window.layout.undo");
+    walk.settle(6);
+    assert_eq!(walk.tab("color").unwrap().center(), start);
+    assert!((walk.tab("layer").unwrap().left() - first.left()).abs() < 4.);
+}
+
+#[test]
+fn layer_property_describes_the_active_vector_layer() {
+    let mut walk = Walk::new("layer-property-vector");
+    walk.paint.command("layer.new.vector");
+    walk.settle(6);
+    let property = walk.tab("layer_property").expect("Layer Property");
+    let layers = walk.tab("layer").expect("Layers");
+    let caption = walk.paint.texts.iter().any(|(text, rect)| {
+        text == "Vector layer" && rect.top() >= property.bottom() && rect.bottom() <= layers.top()
+    });
+    assert!(caption, "Layer Property caption: {:?}", walk.paint.texts);
 }

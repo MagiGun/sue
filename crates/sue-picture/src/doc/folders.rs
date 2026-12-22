@@ -1,7 +1,7 @@
 //! Layer folders: the layers in a folder by relation, folders inside
 //! folders, and the edits that make, fill and remove them.
 
-use sue_core::txn::{DespawnEntity, Relate, SpawnEntity, Unrelate};
+use sue_core::txn::{Relate, SpawnEntity, Unrelate};
 use sue_core::{Arena, CHILD, Entity, EntityId, Relation, Value};
 use sue_model::picture;
 use sue_model::{BlendMode, class};
@@ -141,9 +141,7 @@ pub fn set_folder(arena: &Arena, layer: EntityId, folder: Option<EntityId>) -> O
 /// The edit that removes `folder` and every layer in it.
 #[must_use]
 pub fn delete_folder(arena: &Arena, picture: EntityId, folder: EntityId) -> Edit {
-    let mut edit = Edit::new(tr!("delete-folder"));
-    for layer in members(arena, picture, folder) {
-        edit = edit.then(DespawnEntity::new(layer));
-    }
-    edit.then(DespawnEntity::new(folder))
+    let mut gone = members(arena, picture, folder);
+    gone.push(folder);
+    super::picked::remove_layers(arena, &gone, None, Edit::new(tr!("delete-folder")))
 }

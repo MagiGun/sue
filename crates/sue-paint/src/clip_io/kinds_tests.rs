@@ -526,6 +526,43 @@ fn an_animation_goes_out_and_comes_back_with_its_cels_keys_camera_and_sound() {
 }
 
 #[test]
+fn audio_edits_export_only_the_faded_window_and_report_the_baked_settings() {
+    let mut arena = Arena::new();
+    let picture = a_rich_picture(&mut arena);
+    let mut sequence = anim::timeline(&arena, picture).unwrap().clone();
+    let track = anim::audio_tracks(&sequence)[0];
+    let clip = &mut sequence.tracks[track].clips_mut()[0];
+    let original = arena
+        .get_by_id(clip.source)
+        .unwrap()
+        .component(sue_core::ComponentKind::PCMFloat1D)
+        .unwrap()
+        .as_pcm()
+        .unwrap();
+    assert!(anim::audio::set_timing(
+        clip,
+        original,
+        [0.02, 0.03],
+        [0.01, 0.02]
+    ));
+    apply(&mut arena, anim::set(picture, sequence, "Trim"));
+    let before = anim::mix(&arena, anim::timeline(&arena, picture).unwrap()).unwrap();
+    let (bytes, report) = encode_with_report(&arena, picture).unwrap();
+    assert!(report.parts.iter().any(|part| part.approximated));
+    let file = read(&bytes).unwrap();
+    let audio = &file.timeline.as_ref().unwrap().audio[0];
+    assert_eq!(audio.volume, 0.5);
+    let (back, again, _) = opened(&bytes);
+    let timeline = anim::timeline(&back, again).unwrap();
+    let clip = &timeline.tracks[anim::audio_tracks(timeline)[0]].clips()[0];
+    assert_eq!(clip.source_in, Time::ZERO);
+    assert_eq!(clip.duration, Time::from_samples(2400, 48_000));
+    assert_eq!(anim::audio::fades(clip), [0.0, 0.0]);
+    let after = anim::mix(&back, timeline).unwrap();
+    assert!(before == after, "the gain and fades apply exactly once");
+}
+
+#[test]
 fn a_rich_picture_through_sue_twice_writes_the_same_file() {
     let mut arena = Arena::new();
     let picture = a_rich_picture(&mut arena);
@@ -1241,7 +1278,9 @@ fn a_layer_changed_in_sue_goes_back_in_clip_studios_storage_again() {
     let (mut back, again, _) = opened(&saved);
     // Retype the words in Sue.
     let words = named(&back, again, "Sue Paint");
-    let retext = crate::lettering::retext(&back, words, "Changed", 160, 120).unwrap();
+    let mut lettering = crate::lettering::Lettering::of(back.get_by_id(words).unwrap()).unwrap();
+    lettering.content = "Changed".to_owned();
+    let retext = crate::lettering::retext(&back, words, &lettering, 160, 120).unwrap();
     apply(&mut back, retext);
     let (bytes, wrote) = encode_with_report(&back, again).unwrap();
     assert!(wrote.names(Outcome::Native).contains(&"Sue Paint"));
