@@ -2192,3 +2192,12 @@ Choose Orbit, Pan, Zoom, Look or Fly, then Key Camera to record your
 view at the playhead. Advance the timeline and drag to set another key.
 Move returns to arranging planes. On narrow screens the short Key
 button is for the plane only when you are arranging it.
+
+### Drawing with a local agent
+
+Give a trusted agent a folder containing copies of your art. With the
+[local MCP](docs/local-mcp.md) it can start Sue privately, find commands,
+use drawing tools and show progress as images. Ask for a new named
+`.sue` checkpoint before ending the conversation. You can open the file
+in Sue and edit the drawings and animation keys. Files you already had
+stay in place. Your open Sue windows are separate from the session.

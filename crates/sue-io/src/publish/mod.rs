@@ -27,7 +27,7 @@ use sue_model::{CharFormat, Running, RunningPiece, TextMarks, mark_kind as kind,
 
 pub use docx::{Imported, from_docx, read_docx, to_docx};
 pub use epub::to_epub;
-pub use html::{from_html, to_html};
+pub use html::{base64, from_html, to_html};
 pub use markdown::{from_markdown, to_markdown};
 pub use odt::to_odt;
 pub use odt_read::{from_odt, read_odt};

@@ -19,6 +19,9 @@ static COPYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// # Errors
 /// The clipboard's message when it is unavailable.
 pub fn copy_text(text: &str) -> Result<(), String> {
+    if crate::is_agent_session() {
+        return Err("the system clipboard is disabled in agent sessions".to_owned());
+    }
     #[cfg(target_arch = "wasm32")]
     {
         crate::web::page::copy_text(text)
@@ -46,6 +49,9 @@ pub fn copy_text(text: &str) -> Result<(), String> {
 /// thread of its own, so a big picture never holds up a frame; a
 /// clipboard that cannot be reached loses nothing but that.
 pub fn copy_image(width: u32, height: u32, rgba: Vec<u8>) {
+    if crate::is_agent_session() {
+        return;
+    }
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     {
         let (columns, rows) = (width as usize, height as usize);
@@ -108,6 +114,9 @@ fn keep_serving(board: arboard::Clipboard) {
 /// browser, which hands the clipboard over only in its own paste event.
 #[must_use]
 pub fn paste_text() -> Option<String> {
+    if crate::is_agent_session() {
+        return None;
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
         arboard::Clipboard::new()
@@ -136,6 +145,9 @@ pub const HAS_IMAGE_CLIPBOARD: bool = cfg!(not(any(
 /// image dimensions rather than expanding or cropping it to the canvas.
 #[must_use]
 pub fn paste_image() -> Option<sue_core::RasterTile2D> {
+    if crate::is_agent_session() {
+        return None;
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     if COPYING.load(std::sync::atomic::Ordering::Acquire) != 0 {
         return None;
@@ -172,6 +184,17 @@ pub fn paste_image() -> Option<sue_core::RasterTile2D> {
     {
         None
     }
+}
+
+// Check before even probing the path. It can refer to a network share.
+fn allow_external_app() -> io::Result<()> {
+    if crate::is_agent_session() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "opening external applications is disabled in agent sessions",
+        ));
+    }
+    Ok(())
 }
 
 /// The system opener for files, folders and web addresses, where there is
@@ -235,6 +258,7 @@ pub fn web_url(text: &str) -> io::Result<String> {
 /// # Errors
 /// An invalid address, or the OS failing to start a browser.
 pub fn open_url(text: &str) -> io::Result<String> {
+    allow_external_app()?;
     let url = web_url(text)?;
     #[cfg(target_arch = "wasm32")]
     crate::web::page::open_url(&url)?;
@@ -250,6 +274,7 @@ pub fn open_url(text: &str) -> io::Result<String> {
 /// # Errors
 /// If `dir` is not a folder, or the OS fails to open it.
 pub fn reveal_folder(dir: &Path) -> io::Result<()> {
+    allow_external_app()?;
     if !dir.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -265,6 +290,7 @@ pub fn reveal_folder(dir: &Path) -> io::Result<()> {
 /// # Errors
 /// If the file is gone, or the OS fails to open it.
 pub fn open_document(path: &Path) -> io::Result<()> {
+    allow_external_app()?;
     if !path.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -280,6 +306,7 @@ pub fn open_document(path: &Path) -> io::Result<()> {
 /// # Errors
 /// If the file is gone, or the OS fails to open the file manager.
 pub fn reveal_file(path: &Path) -> io::Result<()> {
+    allow_external_app()?;
     if !path.exists() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -313,6 +340,9 @@ pub fn reveal_file(path: &Path) -> io::Result<()> {
 /// file in one (phones, tablets and the browser).
 #[must_use]
 pub fn file_manager() -> Option<&'static str> {
+    if crate::is_agent_session() {
+        return None;
+    }
     if cfg!(any(
         target_os = "android",
         target_os = "ios",
@@ -448,6 +478,9 @@ pub fn pick_open_files(
     start: Option<&Path>,
     filters: &[FileFilter],
 ) -> Result<Vec<PathBuf>, Picking> {
+    if crate::is_agent_session() {
+        return Err(Picking::Cancelled);
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
         let mut dialog = rfd::FileDialog::new().set_title(title);
@@ -477,6 +510,9 @@ pub fn pick_open_files(
 /// where writes go back to it ([`deliver_picked_files`]).
 #[must_use]
 pub fn pick_open_file(title: &str, start: Option<&Path>, filters: &[FileFilter]) -> Picking {
+    if crate::is_agent_session() {
+        return Picking::Cancelled;
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
         let mut dialog = rfd::FileDialog::new().set_title(title);
@@ -506,6 +542,9 @@ pub fn pick_open_file(title: &str, start: Option<&Path>, filters: &[FileFilter])
 /// block until it closes; phones and tablets answer [`Picking::Waiting`].
 #[must_use]
 pub fn pick_folder(title: &str, start: Option<&Path>) -> Picking {
+    if crate::is_agent_session() {
+        return Picking::Cancelled;
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
         let mut dialog = rfd::FileDialog::new().set_title(title);
@@ -540,6 +579,9 @@ pub fn pick_save_file(
     file_name: &str,
     filters: &[FileFilter],
 ) -> Picking {
+    if crate::is_agent_session() {
+        return Picking::Cancelled;
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
     {
         let mut dialog = rfd::FileDialog::new()

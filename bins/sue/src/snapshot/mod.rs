@@ -12,6 +12,8 @@
 //! names, so `compare` can set any two runs side by side.
 
 pub mod compare;
+#[path = "../mcp/mod.rs"]
+pub mod mcp;
 mod scenes;
 
 use std::path::{Path, PathBuf};

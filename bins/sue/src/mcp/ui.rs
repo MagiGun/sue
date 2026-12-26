@@ -1,0 +1,420 @@
+//! Use the live applet catalog and accessible controls, including
+//! features that do not yet have their own parameterized agent tool.
+use super::*;
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use std::time::Duration;
+
+const SIZE: [u32; 2] = [1440, 900];
+
+pub(super) struct Control {
+    label: String,
+    role: String,
+    rect: Rect,
+    enabled: bool,
+}
+
+pub(super) fn tool_spec() -> Tool {
+    tool(
+        "sue_ui",
+        "Search live controls or interact with the headless window. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
+        json!({
+            "action":{"enum":["list","click","drag","key","text","scroll","wait"]},
+            "query":{"type":"string"},"offset":{"type":"integer","minimum":0},
+            "control":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"to_x":{"type":"number"},"to_y":{"type":"number"},
+            "key":{"type":"string"},"text":{"type":"string"},"ctrl":{"type":"boolean"},"shift":{"type":"boolean"},"alt":{"type":"boolean"},
+            "steps":{"type":"integer","minimum":1,"maximum":120},"delta":{"type":"number","minimum":-4096,"maximum":4096}
+        }),
+        &[],
+        Session::ui,
+    )
+}
+
+fn page(mut rows: Vec<Json>, args: &Json) -> Json {
+    let query = args["query"].as_str().unwrap_or("").trim().to_lowercase();
+    if !query.is_empty() {
+        rows.retain(|row| {
+            let text = ["label", "id", "group", "category", "summary", "applet"]
+                .iter()
+                .filter_map(|k| row[*k].as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            query.split_whitespace().all(|term| text.contains(term))
+        });
+        // Keep visual/registry order for ties and preserve the original control handles.
+        rows.sort_by_cached_key(|row| {
+            let label = row["label"].as_str().unwrap_or_default().to_lowercase();
+            let id = row["id"].as_str().unwrap_or_default().to_lowercase();
+            if label == query || id == query {
+                0
+            } else if label.starts_with(&query) || id.starts_with(&query) {
+                1
+            } else {
+                2
+            }
+        });
+    }
+    let offset = args["offset"].as_u64().unwrap_or(0).min(rows.len() as u64) as usize;
+    let end = (offset + 40).min(rows.len());
+    json!({"total":rows.len(),"items":&rows[offset..end],"next_offset":(end<rows.len()).then_some(end)})
+}
+
+impl Session {
+    pub(super) fn drop_on_canvas(&mut self, path: PathBuf, a: &Json) -> Result<(), String> {
+        #[derive(Debug)]
+        struct DropFile(PathBuf);
+        impl egui::DroppedFile for DropFile {
+            fn path(&self) -> &Path {
+                &self.0
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                std::fs::read(&self.0).map_err(err)
+            }
+        }
+        self.frames(3);
+        let rect = self
+            .ctx
+            .read_response(egui::Id::unique("sue-paint-canvas"))
+            .ok_or("No active canvas.")?
+            .rect;
+        let point = pos2(
+            a["x"].as_f64().map_or(rect.center().x, |n| n as f32),
+            a["y"].as_f64().map_or(rect.center().y, |n| n as f32),
+        );
+        if !rect.contains(point) {
+            return Err("Drop point outside the canvas.".into());
+        }
+        let before = self.runtime.revision();
+        self.frame(vec![Event::PointerMoved(point)], false)?;
+        self.draw_frame(vec![], false, vec![Arc::new(DropFile(path))])?;
+        self.frames(6);
+        if before == self.runtime.revision() {
+            return Err("The drop made no edit. Check the canvas and current tool.".into());
+        }
+        Ok(())
+    }
+    fn frame(&mut self, events: Vec<Event>, screen: bool) -> Result<Option<Vec<u8>>, String> {
+        self.draw_frame(events, screen, vec![])
+    }
+    fn draw_frame(
+        &mut self,
+        events: Vec<Event>,
+        screen: bool,
+        dropped_files: Vec<egui::DroppedFileHandle>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.now += Duration::from_millis(16);
+        self.elapsed += 0.016;
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32));
+        let raw = egui::RawInput {
+            screen_rect: Some(bounds),
+            time: Some(self.elapsed),
+            events,
+            dropped_files,
+            ..Default::default()
+        };
+        let output = self.ctx.run_ui(raw, |ui| {
+            self.runtime.ui(ui, self.painter.upload(), self.now)
+        });
+        self.generation += 1;
+        self.controls = output
+            .platform_output
+            .accesskit_update
+            .iter()
+            .flat_map(|u| &u.nodes)
+            .filter_map(|(_, node)| {
+                let b = node.bounds()?;
+                let rect = bounds.intersect(Rect::from_min_max(
+                    pos2(b.x0 as f32, b.y0 as f32),
+                    pos2(b.x1 as f32, b.y1 as f32),
+                ));
+                let label = node.label()?.trim();
+                if label.is_empty() || !rect.is_positive() {
+                    return None;
+                }
+                Some(Control {
+                    label: label.chars().take(256).collect(),
+                    role: format!("{:?}", node.role()),
+                    rect,
+                    enabled: !node.is_disabled(),
+                })
+            })
+            .collect();
+        let mut png = None;
+        if let Some(painter) = &mut self.painter.textures {
+            if screen {
+                let pixels = painter.paint_offscreen(
+                    &self.ctx,
+                    SIZE,
+                    self.runtime.theme().void,
+                    output.shapes,
+                    output.textures_delta,
+                    output.pixels_per_point,
+                )?;
+                png = Some(sue_io::encode_png_rgba(SIZE[0], SIZE[1], &pixels)?);
+            } else {
+                painter.apply_textures(output.textures_delta)
+            }
+        } else {
+            output.drop_without_applying_deltas();
+        }
+        if matches!(self.runtime.pacing(self.now),sue_platform::FramePacing::WakeAt(at) if at<=self.now)
+        {
+            self.runtime.timer(self.painter.upload(), self.now);
+        }
+        Ok(png)
+    }
+
+    pub(super) fn screen(&mut self) -> Result<Vec<u8>, String> {
+        self.frames(3);
+        self.frame(vec![], true)?
+            .ok_or_else(|| "Window capture unavailable on CPU. Use canvas preview.".into())
+    }
+    pub(super) fn frames(&mut self, count: usize) {
+        for _ in 0..count {
+            let _ = self.frame(vec![], false);
+        }
+    }
+    pub(super) fn catalog(&mut self, a: &Json) -> Answer {
+        let kind = a["kind"].as_str().unwrap_or("commands");
+        let filter = a["applet"].as_str();
+        let mut rows = Vec::new();
+        if kind == "commands" && self.catalog.is_empty() {
+            for (m, app) in self.runtime.applets.iter() {
+                let id = m.id.as_str();
+                if m.id == self.paint {
+                    for c in sue_paint::registry()
+                        .iter()
+                        .filter(|c| !c.flags.has(sue_wm::Flags::HIDDEN))
+                    {
+                        self.catalog.push(json!({"applet":id,"id":c.name,"label":sue_paint::registry().label(c.name).unwrap_or_else(||sue_lang::text("paint",c.label)),"group":c.group,"family":c.flags.has(sue_wm::Flags::FAMILY)}));
+                    }
+                } else {
+                    for c in app.commands() {
+                        self.catalog
+                            .push(json!({"applet":id,"id":c.command,"label":c.label}));
+                    }
+                }
+            }
+        }
+        if kind == "commands" {
+            rows.extend(
+                self.catalog
+                    .iter()
+                    .filter(|r| filter.is_none_or(|app| r["applet"] == app))
+                    .cloned(),
+            );
+        } else {
+            for (m, app) in self.runtime.applets.iter() {
+                let id = m.id.as_str();
+                if filter.is_some_and(|f| id != f) {
+                    continue;
+                }
+                if kind == "templates" {
+                    for t in app.templates() {
+                        rows.push(
+                            json!({"applet":id,"id":t.key,"label":t.label,"category":t.category}),
+                        );
+                    }
+                } else {
+                    rows.push(json!({"applet":id,"label":m.name,"summary":m.summary}));
+                }
+            }
+        }
+        Ok(page(rows, a))
+    }
+
+    pub(super) fn action(&mut self, a: &Json) -> Answer {
+        let applet = AppletId::new(a["applet"].as_str().unwrap_or(sue_paint::ID)).map_err(err)?;
+        let app = self
+            .runtime
+            .applets
+            .get(&applet)
+            .ok_or("Unknown applet. Search sue_catalog.")?;
+        let id = a["id"].as_str().unwrap_or_default();
+        let kind = a["kind"].as_str().unwrap_or("command");
+        let request = match kind {
+            "open" => ShellRequest::Open(applet),
+            "template" if app.templates().iter().any(|t| t.key == id) => ShellRequest::Create {
+                applet,
+                key: id.into(),
+            },
+            "command" => {
+                let found = if applet == self.paint {
+                    sue_paint::registry().find(id).is_some_and(|(c, _)| {
+                        !c.flags.has(sue_wm::Flags::HIDDEN)
+                            && (!c.flags.has(sue_wm::Flags::FAMILY) || id.len() > c.name.len())
+                    })
+                } else {
+                    app.commands().iter().any(|c| c.command == id)
+                };
+                if !found {
+                    return Err(
+                        "Unknown command. Use a concrete registered id from sue_catalog.".into(),
+                    );
+                }
+                if applet == self.paint && self.runtime.shell.page() != Some(&applet) {
+                    self.request(ShellRequest::Open(applet.clone()));
+                    if self.runtime.shell.page() != Some(&applet) {
+                        return Err("Paint could not take focus.".into());
+                    }
+                }
+                self.runtime.follow_history();
+                ShellRequest::AppletCommand {
+                    applet,
+                    command: id.into(),
+                }
+            }
+            "undo" | "redo" => {
+                let changed = self.context(|cx| cx.undo(kind == "redo")).map_err(err)?;
+                self.frames(4);
+                return Ok(json!({"history_moved":changed}));
+            }
+            _ => return Err("Unknown template. Use sue_catalog with kind templates.".into()),
+        };
+        self.request(request);
+        self.catalog.clear();
+        Ok(json!({"dispatched":id,"picture":self.picture().ok().map(|p|p.to_string())}))
+    }
+
+    fn controls_page(&self, a: &Json) -> Answer {
+        let items=self.controls.iter().enumerate().map(|(i,c)|{
+            let r=c.rect;
+            json!({"control":format!("{}-{i}",self.generation),"label":c.label,"role":c.role,"enabled":c.enabled,"bounds":[r.left(),r.top(),r.right(),r.bottom()]})
+        }).collect();
+        let mut result = page(items, a);
+        result["viewport"] = json!(SIZE);
+        Ok(result)
+    }
+
+    fn ui(&mut self, a: &Json) -> Answer {
+        let action = a["action"].as_str().unwrap_or("list");
+        let steps = a["steps"].as_u64().unwrap_or(8) as usize;
+        let ctrl = a["ctrl"].as_bool().unwrap_or(false);
+        let mods = Modifiers {
+            ctrl,
+            command: ctrl,
+            shift: a["shift"].as_bool().unwrap_or(false),
+            alt: a["alt"].as_bool().unwrap_or(false),
+            ..Default::default()
+        };
+        let point = |x: &str, y: &str| -> Result<Pos2, String> {
+            let p = pos2(
+                a[x].as_f64().ok_or("Missing x coordinate")? as f32,
+                a[y].as_f64().ok_or("Missing y coordinate")? as f32,
+            );
+            if p.x < 0. || p.y < 0. || p.x >= SIZE[0] as f32 || p.y >= SIZE[1] as f32 {
+                return Err("Point outside window".into());
+            }
+            Ok(p)
+        };
+        match action {
+            "list" => {
+                self.frames(2);
+                return self.controls_page(a);
+            }
+            "wait" => self.frames(steps),
+            "text" => {
+                let text = a["text"]
+                    .as_str()
+                    .filter(|t| t.len() <= 65536)
+                    .ok_or("Supply up to 64 KiB of text")?;
+                self.frame(vec![Event::Text(text.into())], false)?;
+            }
+            "key" => {
+                let key = a["key"]
+                    .as_str()
+                    .and_then(egui::Key::from_name)
+                    .ok_or("Unknown key")?;
+                for pressed in [true, false] {
+                    self.frame(
+                        vec![Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed,
+                            repeat: false,
+                            modifiers: mods,
+                        }],
+                        false,
+                    )?;
+                }
+            }
+            "click" | "drag" | "scroll" => {
+                let start = if let Some(token) = a["control"].as_str() {
+                    let c = self
+                        .controls
+                        .iter()
+                        .enumerate()
+                        .find(|(i, _)| token == format!("{}-{i}", self.generation))
+                        .map(|(_, c)| c)
+                        .ok_or("Stale control. Search again.")?;
+                    if !c.enabled {
+                        return Err("Control disabled".into());
+                    }
+                    c.rect.center()
+                } else {
+                    point("x", "y")?
+                };
+                let end = if action == "drag" {
+                    point("to_x", "to_y")?
+                } else {
+                    start
+                };
+                let button = |pos, pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: mods,
+                };
+                self.frame(vec![Event::PointerMoved(start)], false)?;
+                if action == "scroll" {
+                    let delta = a["delta"].as_f64().ok_or("Supply scroll delta in points")? as f32;
+                    self.frame(
+                        vec![Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Wheel,
+                            delta: vec2(0., delta),
+                            modifiers: mods,
+                        }],
+                        false,
+                    )?;
+                } else {
+                    self.frame(vec![button(start, true)], false)?;
+                    if action == "drag" {
+                        for i in 1..=steps {
+                            self.frame(
+                                vec![Event::PointerMoved(
+                                    start.lerp(end, i as f32 / steps as f32),
+                                )],
+                                false,
+                            )?;
+                        }
+                    }
+                    self.frame(vec![button(end, false)], false)?;
+                }
+            }
+            _ => return Err("Unknown UI action".into()),
+        }
+        self.frames(4);
+        Ok(json!({"input":action,"picture":self.picture().ok().map(|p|p.to_string())}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_controls_come_before_names_that_contain_them() {
+        let rows = vec![
+            json!({"label":"Pick Flying koi with the others","control":"3-0"}),
+            json!({"label":"Fly up","control":"3-1"}),
+            json!({"label":"Fly","control":"3-2"}),
+        ];
+        let found = page(rows, &json!({"query":" FLY "}));
+        assert_eq!(found["items"][0]["control"], "3-2");
+        assert_eq!(found["items"][1]["control"], "3-1");
+        let commands = vec![json!({"label":"Create plane","group":"World Space"})];
+        assert_eq!(page(commands, &json!({"query":"world plane"}))["total"], 1);
+    }
+}

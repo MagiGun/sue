@@ -1069,7 +1069,7 @@ impl Runtime {
 
     /// Opens what the project holds in its studio (`prefer` first). Returns
     /// the studio or tool, if anything opened.
-    fn open_first_page(
+    pub(crate) fn open_first_page(
         &mut self,
         prefer: Option<&AppletId>,
         textures: &mut dyn TextureUpload,
@@ -1478,8 +1478,12 @@ impl Runtime {
         true
     }
 
-    /// The file dialog a headless run could not show, if any (tests).
-    #[cfg(test)]
+    /// Cancel a scripted file choice without satisfying another request.
+    pub(crate) fn cancel_pick(&mut self) -> bool {
+        self.pending_pick.take().is_some()
+    }
+
+    /// The file dialog a headless run could not show, if any.
     #[must_use]
     pub fn pending_pick(&self) -> Option<&FilePick> {
         self.pending_pick.as_ref()
@@ -1742,6 +1746,17 @@ impl Runtime {
     /// # Errors
     /// Why the project could not be read; nothing changes then.
     pub fn open_project(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        // All project loading routes converge here, including file-picker
+        // replies and files recognized by their contents on drop. A private
+        // agent process cannot recover a replaced project after it exits.
+        if sue_platform::is_agent_session()
+            && (self.project.is_some()
+                || self.applets.iter().any(|(_, app)| {
+                    app.focus().is_some() || !app.unsaved(&self.engine.world.arena).is_empty()
+                }))
+        {
+            return Err(tr!("project-open-unsaved"));
+        }
         let file = SueFile::from_bytes(bytes).map_err(|error| error.to_string())?;
         // A drop can arrive during an edit, even on top of a preview.
         if self.applets.holds_preview() {

@@ -138,6 +138,25 @@ pub use os::{
 pub use paint::{EguiPainter, NoTextures, TextureUpload};
 pub use paths::{PlatformPaths, font_dirs, system_font_dirs};
 pub use windows::{HeadlessWindows, Screen, WindowSet, WindowSpec, WindowSupport};
+
+static AGENT_SESSION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Call once at startup in a dedicated headless agent process, before
+/// creating the engine or any workers. This permanently disables system
+/// clipboard access, cameras, screen sampling, native pickers and opening
+/// documents, folders and links through Sue's platform helpers.
+///
+/// The caller still controls file access, profile paths and networking.
+pub fn isolate_agent_session() {
+    AGENT_SESSION.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether this process has opted into [`isolate_agent_session`].
+#[must_use]
+pub fn is_agent_session() -> bool {
+    AGENT_SESSION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Random bits for seeding entity ids (`sue_core::seed_entity_ids`): the
 /// page's own randomness in the browser, where std has none; elsewhere
 /// std's hasher keys, which the system fills.

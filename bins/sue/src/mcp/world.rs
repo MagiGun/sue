@@ -1,0 +1,605 @@
+//! Direct World Space edits on the active picture. A tool call builds one
+//! native arena transaction, including any new timeline row or cel.
+
+use serde_json::{Value, json};
+use sue_core::{Arena, Entity, EntityId, Time, txn::Rename};
+use sue_model::picture;
+use sue_paint::anim::{self, motion, setup};
+use sue_paint::doc::{self, Edit};
+use sue_paint::three::{self, Placement, View3D, world};
+use sue_wm::{AppletContext, ArenaEdit};
+
+// Reject misplaced fields as well as unknown ones. In particular, a typo
+// in a target or key must never silently modify another layer or frame.
+const ACTIONS: &[(&str, &str)] = &[
+    ("list", "camera frame"),
+    ("new_camera", "name"),
+    ("new_plane", "camera frame name"),
+    ("add_model", "camera frame model name"),
+    ("attach", "camera member"),
+    ("animate_plane", "camera member"),
+    ("new_cel", "camera member frame"),
+    ("facing", "camera member frame facing"),
+    ("place", "camera member frame x y z yaw pitch roll scale"),
+    (
+        "key_placement",
+        "camera member frame x y z yaw pitch roll scale ease",
+    ),
+    (
+        "key_camera",
+        "camera frame yaw pitch pan_x pan_y distance fov travel manga ease",
+    ),
+];
+
+const NUMBERS: &[(&str, f64, f64)] = &[
+    ("x", -500., 500.),
+    ("y", -500., 500.),
+    ("z", -500., 500.),
+    ("yaw", -3600., 3600.),
+    ("pitch", -3600., 3600.),
+    ("roll", -3600., 3600.),
+    ("scale", 0.05, 20.),
+    ("pan_x", -500., 500.),
+    ("pan_y", -500., 500.),
+    ("distance", 0.5, 500.),
+    ("fov", 5., 150.),
+    ("travel", -500., 500.),
+    ("manga", 0., 1.),
+];
+
+fn models() -> impl Iterator<Item = String> {
+    three::SHAPES
+        .into_iter()
+        .chain(["House", "Tower"])
+        .map(str::to_ascii_lowercase)
+}
+
+pub(super) fn schema() -> Value {
+    let names: Vec<_> = ACTIONS.iter().map(|(name, _)| *name).collect();
+    let mut properties = json!({
+        "action": {"type":"string", "enum":names,
+            "description":ACTIONS.iter().map(|(action,fields)| format!("{action} accepts {fields}")).collect::<Vec<_>>().join(". ")},
+        "camera": {"type":"string", "format":"uuid", "description":"World camera ID. Defaults to the topmost camera."},
+        "member": {"type":"string", "format":"uuid", "description":"Member ID from list. For attach, an unattached raster or model layer in this picture."},
+        "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys and new_cel. Sampling defaults to frame 0."},
+        "name": {"type":"string", "minLength":1, "maxLength":128, "description":"Optional new layer name."},
+        "model": {"type":"string", "enum":models().collect::<Vec<_>>()},
+        "facing": {"type":"string", "enum":["camera","fixed","inherit","align"],
+            "description":"Follow camera, use stored angles, inherit world default, or turn toward this shot once and stay fixed."},
+        "ease": {"type":"string", "enum":["linear","smooth","hold"], "description":"Interpolation for new keys. Defaults to smooth."}
+    });
+    for &(name, min, max) in NUMBERS {
+        properties[name] = json!({"type":"number","minimum":min,"maximum":max});
+    }
+    json!({
+        "name":"sue_world",
+        "description": concat!(
+            "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
+            "Use new_camera, then new_plane, add_model (model required), or attach. ",
+            "animate_plane converts a member to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
+            "Use the returned member for new_cel. Occupied assignments advance to the next free frame. ",
+            "facing sets the member's facing mode. place edits x/y/z in world units, yaw/pitch/roll in degrees and scale. ",
+            "On animated layers specify frame to place a key. key_placement and key_camera require a timeline. ",
+            "Camera fields are yaw, pitch (-89 to 89), pan_x, pan_y, distance, fov, travel and manga. ",
+            "Omitted fields keep their sampled values. Each edit is one undo step."
+        ),
+        "inputSchema":{"type":"object","properties":properties,"required":["action"],"additionalProperties":false}
+    })
+}
+
+fn validate(args: &Value) -> Result<&str, String> {
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .ok_or("Expected action")?;
+    let (_, allowed) = ACTIONS
+        .iter()
+        .find(|(name, _)| *name == action)
+        .ok_or("Unknown World Space action")?;
+    for (key, value) in args.as_object().ok_or("Expected an object")? {
+        if key == "action" {
+            continue;
+        }
+        if !allowed
+            .split_whitespace()
+            .any(|field| field == key.as_str())
+        {
+            return Err(format!("Unexpected field {key} for {action}"));
+        }
+        if let Some(&(_, low, high)) = NUMBERS.iter().find(|(name, _, _)| *name == key.as_str())
+            && !value
+                .as_f64()
+                .is_some_and(|v| v.is_finite() && (low..=high).contains(&v))
+        {
+            return Err(format!("{key} must be a number from {low} to {high}"));
+        }
+    }
+    if let Some(name) = args.get("name")
+        && !name.as_str().is_some_and(|s| {
+            !s.trim().is_empty() && s.chars().count() <= 128 && !s.contains(char::is_control)
+        })
+    {
+        return Err("Expected a layer name of 1 to 128 characters".into());
+    }
+    if action == "place" && !NUMBERS.iter().any(|(name, _, _)| args.get(*name).is_some()) {
+        return Err("Expected at least one placement value".into());
+    }
+    Ok(action)
+}
+
+fn id(args: &Value, field: &str) -> Result<EntityId, String> {
+    args[field]
+        .as_str()
+        .and_then(|s| {
+            if s.len() != 36 {
+                return None;
+            }
+            let id = s.parse::<EntityId>().ok()?;
+            (!id.is_nil() && id.to_string().eq_ignore_ascii_case(s)).then_some(id)
+        })
+        .ok_or_else(|| format!("Expected a {field} UUID"))
+}
+
+fn editable(arena: &Arena, pic: EntityId, id: EntityId) -> bool {
+    let timeline = anim::timeline(arena, pic);
+    std::iter::once(id)
+        .chain(doc::folders_around(arena, id))
+        .all(|layer| {
+            arena.get_by_id(layer).is_ok_and(|entity| {
+                let style = picture::LayerStyle::of(entity);
+                !picture::is_locked(entity) && style.visible && style.opacity > 0.
+            }) && timeline.is_none_or(|sequence| {
+                sequence.tracks.iter().all(|row| {
+                    !row.locked
+                        || (setup::track_layer(row) != Some(layer)
+                            && anim::track_folder(row) != Some(layer))
+                })
+            })
+        })
+}
+
+fn pose(arena: &Arena, layer: &Entity, time: Option<Time>) -> Placement {
+    time.and_then(|t| motion::placement_at(arena, layer.id(), t))
+        .unwrap_or_else(|| Placement::of(layer))
+}
+
+fn coordinates(at: Placement) -> Value {
+    let [x, y, z] = at.position;
+    let [yaw, pitch, roll] = at.turn;
+    json!({"x":x,"y":y,"z":z,"yaw":yaw,"pitch":pitch,"roll":roll,"scale":at.scale})
+}
+
+fn lens(view: &View3D) -> Value {
+    json!({"yaw":view.yaw, "pitch":view.pitch, "pan_x":view.pan[0], "pan_y":view.pan[1],
+        "distance":view.distance, "fov":view.fov, "travel":view.travel, "manga":view.manga})
+}
+
+fn inspect(
+    arena: &Arena,
+    pic: EntityId,
+    camera: EntityId,
+    frame: u32,
+    time: Option<Time>,
+    writable: bool,
+) -> Vec<Value> {
+    world::members(arena, pic, camera)
+        .into_iter()
+        .filter_map(|member| {
+            let layer = arena.get_by_id(member).ok()?;
+            let animated = anim::is_animation_folder(arena, member);
+            let kind = if animated {
+                "animated_plane"
+            } else if three::is_3d(arena, member) {
+                "model"
+            } else {
+                "plane"
+            };
+            let held = world::cels::held(arena, pic, member, frame);
+            let facing = match world::plane_facing(arena, member) {
+                None if kind == "model" => "fixed",
+                None => "inherit",
+                Some(true) => "camera",
+                Some(false) => "fixed",
+            };
+            Some(json!({
+                "id":member.to_string(),"name":layer.name(),"kind":kind,
+                "editable":writable && editable(arena, pic, member),
+                "placement":coordinates(pose(arena, layer, time)),
+                "keyed":motion::placement_keyed(arena, member),
+                "facing":facing, "faces_camera":world::faces_camera(arena, camera, member),
+                "held_cel":held.map(|cel| cel.to_string())
+            }))
+        })
+        .collect()
+}
+
+fn named(args: &Value, id: EntityId, edit: Edit) -> Edit {
+    match args["name"].as_str() {
+        Some(name) => edit.then(Rename::new(id, name.trim())),
+        None => edit,
+    }
+}
+
+fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Value), String> {
+    let action = validate(args)?;
+    let picture = arena.get_by_id(pic).map_err(|_| "No active picture")?;
+    let size = picture::size(picture)
+        .filter(|size| {
+            picture::is_picture(picture)
+                && size.iter().all(|side| (1..=doc::MAX_SIDE).contains(side))
+        })
+        .ok_or("Invalid picture dimensions")?;
+    let timeline = anim::timeline(arena, pic);
+    let length = timeline.map_or(1, |_| anim::length(arena, pic));
+    let frame = match args.get("frame") {
+        Some(value) => value
+            .as_u64()
+            .filter(|n| *n < u64::from(length))
+            .ok_or_else(|| format!("Expected frame from 0 to {}", length - 1))?
+            as u32,
+        None if matches!(action, "key_camera" | "key_placement" | "new_cel") => {
+            return Err("Expected frame".into());
+        }
+        None => 0,
+    };
+    let time = timeline.map(|s| Time::from_frames(i64::from(frame), s.rate));
+    let ease = match args.get("ease") {
+        None => motion::Ease::Smooth,
+        Some(value) => match value.as_str() {
+            Some("smooth") => motion::Ease::Smooth,
+            Some("linear") => motion::Ease::Linear,
+            Some("hold") => motion::Ease::Hold,
+            _ => return Err("Expected smooth, linear or hold".into()),
+        },
+    };
+    let cameras: Vec<_> = picture::layers(arena, pic)
+        .into_iter()
+        .rev()
+        .filter(|&layer| world::is_world(arena, layer))
+        .collect();
+    let camera = if args.get("camera").is_some() {
+        let selected = id(args, "camera")?;
+        if !cameras.contains(&selected) {
+            return Err("Camera does not belong to the active picture".into());
+        }
+        Some(selected)
+    } else {
+        cameras.first().copied()
+    };
+    if action != "list" && picture::is_locked(picture) {
+        return Err("The picture is locked".into());
+    }
+    let tracked = |id, edit| setup::with_layer_track(arena, pic, id, edit);
+    if action == "new_camera" {
+        let (edit, created) = world::create(arena, pic, None)?;
+        return Ok((
+            Some(tracked(created, named(args, created, edit))),
+            json!({"camera":created.to_string()}),
+        ));
+    }
+    let mut reply = json!({"camera":camera.map(|id| id.to_string()),"frame":frame});
+    if action == "list" {
+        reply["picture"] = json!(pic.to_string());
+        reply["size"] = json!(size);
+        reply["cameras"] = json!(cameras.iter().map(ToString::to_string).collect::<Vec<_>>());
+        reply["members"] = json!([]);
+        reply["frames"] = json!(length);
+        reply["fps"] = json!(timeline.map(anim::fps));
+        if camera.is_none() {
+            return Ok((None, reply));
+        }
+    }
+    let camera = camera.ok_or("Create a World Space camera first with new_camera")?;
+    let camera_layer = arena.get_by_id(camera).map_err(|_| "Camera missing")?;
+    let mut view = time
+        .and_then(|t| motion::camera_at(arena, camera, t))
+        .unwrap_or_else(|| View3D::of(camera_layer));
+    let writable = !picture::is_locked(picture) && editable(arena, pic, camera);
+    if action == "list" {
+        reply["view"] = lens(&view);
+        reply["name"] = json!(camera_layer.name());
+        reply["editable"] = json!(writable);
+        reply["members"] = Value::Array(inspect(arena, pic, camera, frame, time, writable));
+        return Ok((None, reply));
+    }
+    if !writable {
+        return Err("Camera, parent folder or timeline row is protected".into());
+    }
+    if ![
+        view.yaw,
+        view.pitch,
+        view.distance,
+        view.fov,
+        view.pan[0],
+        view.pan[1],
+        view.travel,
+        view.manga,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+    {
+        return Err("Camera view contains a non-finite value".into());
+    }
+    let num = |key: &str, value: f32| args[key].as_f64().map_or(value, |n| n as f32);
+    if action == "key_camera" {
+        let t = time.ok_or("Create a timeline before adding a camera key")?;
+        view.yaw = num("yaw", view.yaw);
+        view.pitch = num("pitch", view.pitch);
+        if !(-89.0..=89.0).contains(&view.pitch) {
+            return Err("Camera pitch must be from -89 to 89".into());
+        }
+        view.distance = num("distance", view.distance);
+        view.fov = num("fov", view.fov);
+        view.pan = [num("pan_x", view.pan[0]), num("pan_y", view.pan[1])];
+        view.travel = num("travel", view.travel);
+        view.manga = num("manga", view.manga);
+        reply["view"] = lens(&view);
+        let edit = motion::key_camera(arena, camera, t, &view, ease);
+        return Ok((Some(tracked(camera, edit)), reply));
+    }
+    if matches!(action, "new_plane" | "add_model") {
+        let (edit, member) = if action == "new_plane" {
+            world::add_plane_in_view(arena, pic, camera, &view)?
+        } else {
+            let model = args["model"].as_str().ok_or("Expected model")?;
+            let kind = models()
+                .position(|name| name == model)
+                .ok_or("Unknown native model")?;
+            world::add_object_in_view(arena, pic, camera, kind, &view)?
+        };
+        reply["member"] = json!(member.to_string());
+        return Ok((Some(tracked(member, named(args, member, edit))), reply));
+    }
+
+    let member = id(args, "member")?;
+    if picture::picture_of(arena, member) != Some(pic) || !editable(arena, pic, member) {
+        return Err("Member is missing, hidden, locked or outside the active picture".into());
+    }
+    reply["member"] = json!(member.to_string());
+    if action == "attach" {
+        if !setup::standalone_layer(arena, member) {
+            return Err("Attach a standalone layer".into());
+        }
+        return Ok((
+            Some(tracked(member, world::attach(arena, pic, camera, member)?)),
+            reply,
+        ));
+    }
+    if world::owner(arena, member) != Some(camera) || world::member(arena, member) != member {
+        return Err("Choose a direct member of this camera from list".into());
+    }
+    let edit = match action {
+        "animate_plane" => {
+            let (edit, folder, _) = world::cels::convert(arena, pic, camera, member)?;
+            reply["member"] = json!(folder.to_string());
+            reply["cel"] = json!(member.to_string());
+            edit
+        }
+        "new_cel" => {
+            let (edit, cel, at) = world::cels::new_cel(arena, pic, camera, member, frame)?;
+            reply["cel"] = json!(cel.to_string());
+            reply["frame"] = json!(at);
+            edit
+        }
+        "facing" if args["facing"] != "align" => {
+            let mode = match args["facing"].as_str() {
+                Some("camera") => Some(true),
+                Some("fixed") => Some(false),
+                Some("inherit") => None,
+                _ => return Err("Expected facing camera, fixed, inherit or align".into()),
+            };
+            world::set_plane_facing(arena, camera, member, mode)?
+        }
+        "facing" | "place" | "key_placement" => {
+            let layer = arena.get_by_id(member).map_err(|_| "Member missing")?;
+            let mut at = pose(arena, layer, time);
+            let align = action == "facing";
+            if align {
+                at = world::face_viewer(&view, at);
+            } else {
+                at.position = [
+                    num("x", at.position[0]),
+                    num("y", at.position[1]),
+                    num("z", at.position[2]),
+                ];
+                at.turn = [
+                    num("yaw", at.turn[0]),
+                    num("pitch", at.turn[1]),
+                    num("roll", at.turn[2]),
+                ];
+                at.scale = num("scale", at.scale);
+            }
+            if action == "place" && args.get("frame").is_some() && !motion::keyframes_on(layer) {
+                return Err("Use key_placement to move this plane at one frame, or omit frame for a static placement.".into());
+            }
+            let mut edit = world::place(arena, camera, member, &at)?;
+            if action == "key_placement" || (time.is_some() && motion::keyframes_on(layer)) {
+                if args.get("frame").is_none() {
+                    return Err("Specify frame for an animated member".into());
+                }
+                let t = time.ok_or("Create a timeline before adding a placement key")?;
+                edit = motion::key_placement(arena, member, t, &at, ease);
+            }
+            if align && world::plane_facing(arena, member) != Some(false) {
+                edit = edit.then(world::set_plane_facing(arena, camera, member, Some(false))?);
+            }
+            reply["placement"] = coordinates(at);
+            tracked(member, edit)
+        }
+        _ => return Err("Unknown World Space action".into()),
+    };
+    Ok((Some(edit), reply))
+}
+
+pub(super) fn run(
+    cx: &mut AppletContext<'_>,
+    picture: EntityId,
+    args: &Value,
+) -> Result<Value, String> {
+    let (edit, reply) = plan(cx.arena(), picture, args)?;
+    if let Some(edit) = edit {
+        cx.apply(ArenaEdit(edit))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sue_core::{ReversibleTransaction, txn::SetProperty};
+
+    fn scene(arena: &mut Arena) -> EntityId {
+        let (mut create, pic) = doc::create(&doc::NewPicture {
+            width: 64,
+            height: 48,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        create.apply(arena).unwrap();
+        call(arena, pic, json!({"action":"new_camera"}));
+        pic
+    }
+
+    fn call(arena: &mut Arena, pic: EntityId, args: Value) -> Value {
+        let (edit, reply) = plan(arena, pic, &args).unwrap();
+        if let Some(mut edit) = edit {
+            edit.apply(arena).unwrap();
+        }
+        reply
+    }
+
+    #[test]
+    fn world_tool_samples_live_placements_camera_and_cels() {
+        let mut arena = Arena::new();
+        let pic = scene(&mut arena);
+        let mut ask = |args| call(&mut arena, pic, args);
+        let plane = ask(json!({"action":"new_plane","name":"Light"}));
+        let folder = ask(json!({"action":"animate_plane","member":plane["member"]}));
+        assert_eq!(folder["cel"], plane["member"]);
+        let member = &folder["member"];
+        let next = ask(json!({"action":"new_cel","member":member,"frame":0}));
+        assert_eq!(next["frame"], 1);
+        assert_ne!(next["cel"], folder["cel"]);
+        for (f, x, yaw) in [(0, 0, 0), (10, 2, 40)] {
+            ask(json!({"action":"key_camera","frame":f,"yaw":yaw,"ease":"linear"}));
+            ask(json!({"action":"key_placement","frame":f,"member":member,"x":x,"ease":"linear"}));
+        }
+        ask(json!({"action":"key_camera","frame":5,"pitch":15}));
+        ask(json!({"action":"key_placement","frame":5,"member":member,"y":3}));
+        ask(json!({"action":"facing","member":member,"facing":"camera"}));
+        let state = ask(json!({"action":"list","frame":5}));
+        assert_eq!(state["view"]["yaw"], 20.0);
+        let card = &state["members"][0];
+        assert_eq!(card["id"], *member);
+        assert_eq!(card["held_cel"], next["cel"]);
+        assert_eq!(card["placement"]["x"], 1.0);
+        assert_eq!(card["placement"]["y"], 3.0);
+        assert_eq!(card["faces_camera"], true);
+
+        // A single undo must restore both the sampled key and the facing mode.
+        let args = json!({"action":"facing","member":member,"facing":"align","frame":5});
+        let (edit, aligned) = plan(&arena, pic, &args).unwrap();
+        let mut edit = edit.unwrap();
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(aligned["placement"]["yaw"], 20.0);
+        assert_eq!(aligned["placement"]["pitch"], -15.0);
+        let list = json!({"action":"list","frame":5});
+        assert_eq!(
+            call(&mut arena, pic, list.clone())["members"][0]["facing"],
+            "fixed"
+        );
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(call(&mut arena, pic, list), state);
+    }
+
+    #[test]
+    fn world_tool_model_and_timeline_row_undo_together() {
+        let mut arena = Arena::new();
+        let pic = scene(&mut arena);
+        assert!(
+            schema()["inputSchema"]["properties"]["model"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("house"))
+        );
+        let source = picture::layers(&arena, pic)
+            .into_iter()
+            .find(|&id| !world::is_world(&arena, id))
+            .unwrap();
+        call(
+            &mut arena,
+            pic,
+            json!({"action":"attach","member":source.to_string()}),
+        );
+        call(
+            &mut arena,
+            pic,
+            json!({"action":"animate_plane","member":source.to_string()}),
+        );
+        let count = arena.len();
+        let args = json!({"action":"add_model","model":"house","name":"Hut"});
+        let (edit, reply) = plan(&arena, pic, &args).unwrap();
+        let model = id(&reply, "member").unwrap();
+        let mut edit = edit.unwrap();
+        edit.apply(&mut arena).unwrap();
+        assert!(three::model_of(&arena, model).is_some());
+        assert_eq!(arena.get_by_id(model).unwrap().name(), "Hut");
+        assert!(setup::track_of_layer(anim::timeline(&arena, pic).unwrap(), model).is_some());
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(arena.len(), count);
+        assert!(setup::track_of_layer(anim::timeline(&arena, pic).unwrap(), model).is_none());
+    }
+
+    #[test]
+    fn world_tool_rejects_bad_inputs_foreign_targets_and_locks() {
+        let mut arena = Arena::new();
+        let pic = scene(&mut arena);
+        let other = scene(&mut arena);
+        let foreign = call(&mut arena, other, json!({"action":"list"}));
+        let plane = call(&mut arena, pic, json!({"action":"new_plane"}));
+        let folder = call(
+            &mut arena,
+            pic,
+            json!({"action":"animate_plane","member":plane["member"]}),
+        );
+        let member = &folder["member"];
+        for args in [
+            json!({"action":"new_plane","camera":foreign["camera"]}),
+            json!({"action":"place","member":plane["member"],"x":1}),
+            json!({"action":"place","member":member,"xx":1}),
+            json!({"action":"place","member":member,"scale":0}),
+            json!({"action":"key_camera","frame":0,"yaw":1e99}),
+            json!({"action":"key_camera","frame":0,"pitch":90}),
+            json!({"action":"key_placement","member":member,"frame":24}),
+            json!({"action":"new_cel","member":member}),
+        ] {
+            assert!(plan(&arena, pic, &args).is_err(), "{args}");
+        }
+        let target = id(&folder, "member").unwrap();
+        let args = json!({"action":"key_placement","member":member,"frame":2,"x":1});
+        assert!(plan(&arena, pic, &args).is_ok());
+        for layer in [target, id(&plane, "camera").unwrap(), pic] {
+            let mut lock = SetProperty::new(layer, picture::LOCKED, true);
+            lock.apply(&mut arena).unwrap();
+            assert!(plan(&arena, pic, &args).is_err());
+            lock.revert(&mut arena).unwrap();
+        }
+        let mut sequence = anim::timeline(&arena, pic).unwrap().clone();
+        let row = anim::track_of(&sequence, target).unwrap();
+        sequence.tracks[row].locked = true;
+        anim::set(pic, sequence, "Lock row")
+            .apply(&mut arena)
+            .unwrap();
+        assert!(plan(&arena, pic, &args).is_err());
+        assert_eq!(
+            call(&mut arena, pic, json!({"action":"list"}))["members"][0]["editable"],
+            false
+        );
+        SetProperty::new(pic, picture::WIDTH, 0_i64)
+            .apply(&mut arena)
+            .unwrap();
+        assert!(plan(&arena, pic, &json!({"action":"new_camera"})).is_err());
+    }
+}

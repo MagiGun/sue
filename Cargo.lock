@@ -3696,7 +3696,9 @@ name = "sue"
 version = "0.0.83"
 dependencies = [
  "egui",
+ "serde_json",
  "sue-ai",
+ "sue-brush",
  "sue-core",
  "sue-io",
  "sue-lang",

@@ -13,6 +13,8 @@ default-run = "sue"
 
 [dependencies]
 egui.workspace = true
+serde_json.workspace = true
+sue-brush.workspace = true
 sue-ai.workspace = true
 sue-core.workspace = true
 sue-io.workspace = true

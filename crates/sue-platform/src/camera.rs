@@ -94,7 +94,7 @@ pub type CameraOpener = Box<dyn FnOnce() -> Result<Box<dyn CameraSource>, Camera
 /// `true` on systems where Sue can use cameras.
 #[must_use]
 pub fn available() -> bool {
-    cfg!(target_os = "windows")
+    cfg!(target_os = "windows") && !crate::is_agent_session()
 }
 
 /// The cameras of this computer; an empty list when it has none.
@@ -104,6 +104,9 @@ pub fn available() -> bool {
 /// [`CameraError::Unsupported`] where Sue cannot use cameras yet,
 /// [`CameraError::Failed`] when the system cannot list them.
 pub fn cameras() -> Result<Vec<CameraInfo>, CameraError> {
+    if crate::is_agent_session() {
+        return Err(CameraError::Denied);
+    }
     #[cfg(target_os = "windows")]
     {
         sue_windows::camera::cameras()
@@ -169,6 +172,9 @@ pub fn open_source(
     id: Option<&str>,
     want: (u32, u32),
 ) -> Result<Box<dyn CameraSource>, CameraError> {
+    if crate::is_agent_session() {
+        return Err(CameraError::Denied);
+    }
     #[cfg(target_os = "windows")]
     {
         system::open(id, want)

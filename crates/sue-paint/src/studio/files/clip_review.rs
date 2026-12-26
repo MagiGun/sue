@@ -158,7 +158,7 @@ impl SuePaint {
                 |name| name.to_string_lossy().into_owned(),
             );
         let file = format!("{name}.clip");
-        if cx.view.interactive {
+        if super::ask_export_destination(cx) {
             self.files.clip_pick = Some((picture, arena.revision()));
             let start = self.last_dir.clone().unwrap_or_else(|| export_dir(cx));
             cx.request(ShellRequest::PickFile(

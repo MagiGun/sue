@@ -1,0 +1,486 @@
+//! Local pen input for an existing Sue Paint raster. Validate the whole
+//! request before painting and commit only the changed tiles, once.
+
+use serde_json::{Value, json};
+use sue_brush::input::{Device, Kind, RATE, Sample, Settings};
+use sue_brush::paint::{Colors, wet::RasterBackdrop};
+use sue_brush::presets;
+use sue_brush::replay::{self, StoredStroke};
+use sue_core::txn::RasterEdit;
+use sue_core::{Arena, CHILD, EntityId, PixelFormat};
+use sue_model::brush::param;
+use sue_model::{BrushPreset, class, picture};
+use sue_paint::{brush::engine, color, doc, three, tools::Tool, vector};
+use sue_wm::{AppletContext, ArenaEdit};
+
+const STROKES: usize = 64;
+const POINTS: usize = 4096;
+const MAX_SIZE: f64 = 512.;
+const MAX_LENGTH: f64 = 65_536.;
+const MAX_AREA: u64 = 16_777_216;
+
+pub(super) fn schema() -> Value {
+    let style = json!({
+        "preset": {"type":"string", "description":"Exact ID from action=list. Defaults to the first Pen preset."},
+        "size": {"type":"number", "minimum":0.1, "maximum":MAX_SIZE, "description":"Diameter in layer pixels. Defaults to preset size."},
+        "color": {"type":"string", "pattern":"^#[0-9a-fA-F]{6}$", "description":"sRGB #RRGGBB, default black."},
+        "points": {
+            "type":"array", "minItems":1, "maxItems":POINTS,
+            "description":"One stroke. Each point is [x,y] or [x,y,pressure] in source layer pixels from top left. X grows right, Y down. Pressure is 0 to 1, default 1. One point makes a dot.",
+            "items":{"type":"array", "minItems":2, "maxItems":3, "items":{"type":"number", "minimum":0},
+                "prefixItems":[{"type":"number", "minimum":0}, {"type":"number", "minimum":0}, {"type":"number", "minimum":0, "maximum":1}]}
+        }
+    });
+    let mut properties = style.clone();
+    properties["action"] = json!({"type":"string", "enum":["paint","list"], "default":"paint"});
+    properties["query"] = json!({"type":"string", "maxLength":128, "description":"For list only, match words in a preset's name, group or ID."});
+    properties["layer"] = json!({"type":"string", "format":"uuid", "description":"Visible, unlocked raster layer in the current picture."});
+    properties["strokes"] = json!({
+        "type":"array", "minItems":1, "maxItems":STROKES,
+        "description":"Instead of points, paint several strokes in order. Each can override preset, size or color.",
+        "items":{"type":"object", "properties":style, "additionalProperties":false, "required":["points"]}
+    });
+    json!({
+        "name":"sue_ink",
+        "description":"List or search Sue's built-in brush presets with action=list and optional query. To paint, give a layer UUID and either points or strokes. Coordinates must be inside the source raster. Up to 4096 points and 65536 pixels of travel per batch. Split very large marks. Changes share one undo step.",
+        "inputSchema":{
+            "type":"object", "additionalProperties":false, "properties":properties
+        }
+    })
+}
+
+fn fields(value: &Value, allowed: &[&str]) -> Result<(), String> {
+    let object = value.as_object().ok_or("Expected an object.")?;
+    if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("Unexpected field {key:?}."));
+    }
+    Ok(())
+}
+
+fn list(args: &Value) -> Result<Value, String> {
+    fields(args, &["action", "query"])?;
+    let query = match args.get("query") {
+        None => String::new(),
+        Some(q) => q
+            .as_str()
+            .filter(|s| s.chars().count() <= 128)
+            .ok_or("query must be a string up to 128 characters.")?
+            .to_lowercase(),
+    };
+    let matches: Vec<_> = presets::builtin().into_iter().filter(|p| {
+        let text = format!("{} {} {}", p.id, p.name, p.group).to_lowercase();
+        query.split_whitespace().all(|word| text.contains(word))
+    }).map(|p| json!({
+        "id":p.id, "name":p.name, "group":p.group, "size":p.value(param::SIZE), "erase":p.erase
+    })).collect();
+    Ok(json!({"presets":matches}))
+}
+
+/// Verify the full chain of ownership. A locked folder applies even when
+/// the leaf is visible and unlocked in its own right.
+fn available(arena: &Arena, picture: EntityId, mut id: EntityId) -> Result<(), String> {
+    for _ in 0..=32 {
+        if arena.relations().sources(id, CHILD) != [picture] {
+            return Err("The layer or folder does not belong to this picture.".into());
+        }
+        let entity = arena.get_by_id(id).map_err(|e| e.to_string())?;
+        let style = picture::LayerStyle::of(entity);
+        if picture::is_locked(entity) || !style.visible || style.opacity <= 0. {
+            return Err(format!("{} is locked or hidden.", entity.name()));
+        }
+        match arena.relations().sources(id, doc::MEMBER).as_slice() {
+            [] => return Ok(()),
+            [folder] if doc::is_folder(arena, *folder) => id = *folder,
+            _ => return Err("Invalid layer folder.".into()),
+        }
+    }
+    Err("Cyclic or excessively deep layer folders.".into())
+}
+
+struct Style {
+    preset: BrushPreset,
+    size: Option<f32>,
+    rgb: [f32; 3],
+}
+
+impl Style {
+    fn read(args: &Value, parent: Option<&Self>) -> Result<Self, String> {
+        let preset = match args.get("preset") {
+            Some(id) => id
+                .as_str()
+                .and_then(presets::find)
+                .ok_or("Unknown brush ID. Use action=list to find a preset.")?,
+            None => match parent {
+                Some(p) => p.preset.clone(),
+                None => presets::of_tool(Tool::Pen.id())
+                    .into_iter()
+                    .next()
+                    .ok_or("No Pen preset.")?,
+            },
+        };
+        let size = match args.get("size") {
+            Some(n) => Some(
+                n.as_f64()
+                    .filter(|n| (0.1..=MAX_SIZE).contains(n))
+                    .ok_or("size must be between 0.1 and 512 pixels.")? as f32,
+            ),
+            None => parent.and_then(|p| p.size),
+        };
+        let rgb = match args.get("color") {
+            Some(value) => value
+                .as_str()
+                .filter(|s| {
+                    s.len() == 7
+                        && s.starts_with('#')
+                        && s.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
+                })
+                .and_then(color::parse_hex)
+                .map(color::unit)
+                .ok_or("color must be #RRGGBB.")?,
+            None => parent.map_or([0.; 3], |p| p.rgb),
+        };
+        Ok(Self { preset, size, rgb })
+    }
+
+    fn brush(&self) -> Result<vector::LineBrush, String> {
+        // The same sub tool resolves Sue's named graphite and decoration
+        // shapes to actual tip pictures before replay.
+        let tool = presets::tool_of(&self.preset)
+            .and_then(Tool::from_id)
+            .ok_or("No tool for this brush.")?;
+        let sub = tool
+            .sub_tools()
+            .into_iter()
+            .find(|s| s.name == self.preset.name)
+            .ok_or("No sub tool for this brush.")?;
+        let mut brush = engine::line_brush(&sub.tip, Some(&self.preset));
+        if let Some(size) = self.size {
+            brush.preset.set(param::SIZE, size);
+        }
+        Ok(brush)
+    }
+}
+
+#[derive(Default)]
+struct Budget {
+    count: usize,
+    length: f64,
+    coverage: f64,
+}
+
+struct Stroke {
+    style: Style,
+    device: Device,
+    samples: Vec<Sample>,
+}
+
+impl Stroke {
+    fn read(
+        style: Style,
+        points: &Value,
+        size: [u32; 2],
+        budget: &mut Budget,
+    ) -> Result<Self, String> {
+        let points = points.as_array().ok_or("points must be an array.")?;
+        budget.count += points.len();
+        if points.is_empty() || budget.count > POINTS {
+            return Err("Each stroke needs points, with at most 4096 across the batch.".into());
+        }
+        let diameter = f64::from(
+            style
+                .size
+                .or_else(|| style.preset.value(param::SIZE))
+                .ok_or("This preset needs an explicit size.")?,
+        );
+        let mut samples = Vec::with_capacity(points.len() + 1);
+        let mut previous: Option<Sample> = None;
+        budget.coverage += diameter * diameter;
+        for point in points {
+            let p = point
+                .as_array()
+                .filter(|p| matches!(p.len(), 2 | 3))
+                .ok_or("Expected [x,y] or [x,y,pressure].")?;
+            let coordinate = |i: usize| {
+                p[i].as_f64()
+                    .map(|n| n as f32)
+                    .filter(|n| (0.0..size[i] as f32).contains(n))
+                    .ok_or("Coordinates must be inside the source layer.")
+            };
+            let pos = [coordinate(0)?, coordinate(1)?];
+            let pressure = match p.get(2) {
+                Some(v) => v
+                    .as_f64()
+                    .filter(|n| (0.0..=1.).contains(n))
+                    .ok_or("Pressure must be between 0 and 1.")? as f32,
+                None => 1.,
+            };
+            if let Some(last) = previous {
+                let distance = f64::from((pos[0] - last.pos[0]).hypot(pos[1] - last.pos[1]));
+                budget.length += distance;
+                budget.coverage += diameter * distance;
+                if budget.length > MAX_LENGTH || budget.coverage > MAX_AREA as f64 {
+                    return Err("Too much brush travel or coverage. Split the batch.".into());
+                }
+                // Supply intermediate packets at Sue's sampling rate. Without
+                // them a two-point pressure ramp is filtered as a single spike.
+                let ticks = (distance * RATE / 1500.).ceil().max(1.) as u32;
+                let start = last.pressure.unwrap_or(1.);
+                for tick in 1..=ticks {
+                    let t = tick as f32 / ticks as f32;
+                    let xy = [0, 1].map(|i| last.pos[i] + (pos[i] - last.pos[i]) * t);
+                    let sample = Sample::new(Kind::Move, xy, last.time + f64::from(tick) / RATE);
+                    samples.push(sample.pressing(start + (pressure - start) * t));
+                }
+            } else {
+                samples.push(Sample::new(Kind::Down, pos, 0.).pressing(pressure));
+            }
+            previous = samples.last().copied();
+        }
+        // A lift has no pressure. Preserve the final contact (also a dot)
+        // by lifting separately at that last coordinate.
+        let last = previous.ok_or("Missing point.")?;
+        let device = if samples.iter().all(|s| s.pressure == last.pressure) {
+            Device::Constant(last.pressure.unwrap_or(1.))
+        } else {
+            Device::Pen
+        };
+        samples.push(Sample::new(Kind::Up, last.pos, last.time + 1. / RATE));
+        Ok(Self {
+            style,
+            device,
+            samples,
+        })
+    }
+}
+
+fn strokes(args: &Value, size: [u32; 2]) -> Result<Vec<Stroke>, String> {
+    let style = Style::read(args, None)?;
+    let mut budget = Budget::default();
+    match (args.get("points"), args.get("strokes")) {
+        (Some(points), None) => Ok(vec![Stroke::read(style, points, size, &mut budget)?]),
+        (None, Some(batch)) => {
+            let batch = batch
+                .as_array()
+                .filter(|b| (1..=STROKES).contains(&b.len()))
+                .ok_or("strokes must contain 1 to 64 strokes.")?;
+            batch
+                .iter()
+                .map(|s| {
+                    fields(s, &["points", "color", "size", "preset"])?;
+                    Stroke::read(
+                        Style::read(s, Some(&style))?,
+                        &s["points"],
+                        size,
+                        &mut budget,
+                    )
+                })
+                .collect()
+        }
+        _ => Err("Provide either points or strokes.".into()),
+    }
+}
+
+fn draw(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    args: &Value,
+) -> Result<(RasterEdit, usize), String> {
+    if picture::picture_of(arena, layer) != Some(picture) {
+        return Err("Choose a layer of the current picture.".into());
+    }
+    available(arena, picture, layer)?;
+    if let Some(camera) = three::world::owner(arena, layer) {
+        available(arena, picture, camera)?;
+    }
+    let entity = arena.get_by_id(layer).map_err(|e| e.to_string())?;
+    if !matches!(entity.class(), class::LAYER | class::IMAGE)
+        || picture::LayerKind::of(entity) != picture::LayerKind::Raster
+        || entity.property("sue_paint.file_object").is_some()
+        || entity.property(doc::linked::SOURCE).is_some()
+        || vector::is_vector(arena, layer)
+    {
+        return Err("Choose an editable raster layer.".into());
+    }
+    let before = doc::raster(arena, layer)
+        .filter(|tile| tile.format() == PixelFormat::Rgba8)
+        .ok_or("The layer must use RGBA8 pixels.")?;
+    let size = [before.width(), before.height()];
+    if size.into_iter().any(|side| side > doc::MAX_SIDE)
+        || u64::from(size[0]) * u64::from(size[1]) > 4 * MAX_AREA
+    {
+        return Err("The source layer is too large for a local ink batch.".into());
+    }
+    let strokes = strokes(args, size)?;
+    let keep_alpha = picture::is_alpha_locked(entity);
+    let mut after = before.clone();
+    let mut rects = Vec::new();
+    let mut area = 0;
+    let count = strokes.len();
+    for (index, stroke) in strokes.into_iter().enumerate() {
+        let brush = stroke.style.brush()?;
+        let mut settings = Settings::new(stroke.device);
+        settings.seed = entity.revision().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ index as u64;
+        let rgb = stroke.style.rgb;
+        let mut input = StoredStroke::new(
+            replay::ENGINE,
+            brush.hash(),
+            &settings,
+            Colors {
+                main: rgb,
+                sub: rgb,
+            },
+            Vec::new(),
+        );
+        input.samples = stroke.samples;
+        // A wet stroke reads all earlier strokes of this same batch.
+        let backdrop = RasterBackdrop {
+            raster: &after,
+            origin: [0; 2],
+        };
+        let mark = replay::painted(
+            &input,
+            &brush.preset,
+            brush.resources(),
+            None,
+            Some(&backdrop),
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(r) = mark.bounds() {
+            area += (r.x1 - r.x0) as u64 * (r.y1 - r.y0) as u64;
+            if area > MAX_AREA {
+                return Err("Brush bounds too large. Split the stroke or batch.".into());
+            }
+        }
+        for r in mark
+            .merge(&mut after, [0; 2], keep_alpha)
+            .map_err(|e| e.to_string())?
+        {
+            rects.push([r.x0, r.y0, r.x1, r.y1]);
+        }
+    }
+    let label = sue_lang::tr!("paint", "brush");
+    Ok((
+        engine::edit_between(layer, &label, before, &after, &rects),
+        count,
+    ))
+}
+
+pub(super) fn run(
+    cx: &mut AppletContext<'_>,
+    picture: EntityId,
+    args: &Value,
+) -> Result<Value, String> {
+    match args.get("action") {
+        Some(a) if a == "list" => return list(args),
+        Some(a) if a != "paint" => return Err("action must be list or paint.".into()),
+        _ => {}
+    }
+    fields(
+        args,
+        &[
+            "action", "layer", "points", "strokes", "color", "size", "preset",
+        ],
+    )?;
+    let layer = args["layer"]
+        .as_str()
+        .and_then(|s| {
+            s.parse::<EntityId>()
+                .ok()
+                .filter(|id| s.eq_ignore_ascii_case(&id.to_string()))
+        })
+        .ok_or("Provide the raster layer UUID.")?;
+    let (edit, count) = draw(cx.arena(), picture, layer, args)?;
+    let changed = !edit.is_empty();
+    if changed {
+        cx.apply(ArenaEdit(edit)).map_err(|e| e.to_string())?;
+    }
+    Ok(
+        json!({"picture":picture.to_string(), "layer":layer.to_string(), "strokes":count, "changed":changed}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sue_core::{ReversibleTransaction, UndoStack};
+
+    fn canvas() -> (Arena, EntityId, EntityId) {
+        let mut arena = Arena::new();
+        let (mut create, picture) = doc::create(&doc::NewPicture {
+            width: 256,
+            height: 128,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        create.apply(&mut arena).unwrap();
+        let id = picture::layers(&arena, picture)[0];
+        (arena, picture, id)
+    }
+
+    #[test]
+    fn ink_search_pressure_and_batch_round_trip_as_one_edit() {
+        let (mut arena, picture, layer) = canvas();
+        let found = list(&json!({"action":"list", "query":"PENCIL"})).unwrap();
+        let preset = found["presets"][0]["id"].as_str().unwrap();
+        assert!(presets::find(preset).is_some());
+        let batch = json!({"size":18, "color":"#e11020", "strokes":[
+            {"points":[[15,24,0.1],[225,24,1.0]]},
+            {"preset":preset, "color":"#2050f0", "points":[[15,88],[225,88]]}
+        ]});
+        let (edit, count) = draw(&arena, picture, layer, &batch).unwrap();
+        assert_eq!(count, 2);
+        let bytes = |arena: &Arena| doc::raster(arena, layer).unwrap().bytes().unwrap().to_vec();
+        let before = bytes(&arena);
+        let mut history = UndoStack::new();
+        history.apply(&mut arena, edit).unwrap();
+        let after = bytes(&arena);
+        let alpha = |x: usize| {
+            (0..55)
+                .map(|y| u32::from(after[(y * 256 + x) * 4 + 3]))
+                .sum::<u32>()
+        };
+        assert!(alpha(175) > alpha(55));
+        assert!(
+            after[256 * 64 * 4..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 0 && p[2] > p[0])
+        );
+        history.undo(&mut arena).unwrap();
+        assert!(bytes(&arena) == before);
+        history.redo(&mut arena).unwrap();
+        assert!(bytes(&arena) == after);
+    }
+
+    #[test]
+    fn ink_checks_ownership_folders_alpha_and_every_stroke() {
+        let (mut arena, picture, layer) = canvas();
+        let tap = json!({"points":[[20,20]]});
+        assert!(!draw(&arena, picture, layer, &tap).unwrap().0.is_empty());
+        assert!(draw(&arena, EntityId::new(), layer, &tap).is_err());
+        for bad in [
+            json!({"strokes":[tap, {"points":[[256,10]]}]}),
+            json!({"points":[[20,20,1.2]]}),
+            json!({"points":[[20,20]], "preset":"unknown"}),
+            json!({"points":[[20,20]], "size":10000}),
+            json!({"points":[[20,20]], "color":"#FF000X"}),
+        ] {
+            assert!(draw(&arena, picture, layer, &bad).is_err());
+        }
+        let (mut group, folder) = doc::new_folder(&arena, picture, Some(layer), true);
+        group.apply(&mut arena).unwrap();
+        for (key, value) in [(picture::LOCKED, true), (picture::VISIBLE, false)] {
+            let mut change = doc::set(folder, key, value);
+            change.apply(&mut arena).unwrap();
+            assert!(draw(&arena, picture, layer, &tap).is_err());
+            change.revert(&mut arena).unwrap();
+        }
+        doc::set(layer, picture::ALPHA_LOCKED, true)
+            .apply(&mut arena)
+            .unwrap();
+        assert!(draw(&arena, picture, layer, &tap).unwrap().0.is_empty());
+    }
+}

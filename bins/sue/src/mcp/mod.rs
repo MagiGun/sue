@@ -1,0 +1,415 @@
+//! A local headless Sue session. Only sue-cli explicitly starts this
+//! service. The regular app and its live documents are never attached.
+mod document;
+mod files;
+mod ink;
+mod protocol;
+mod ui;
+mod world;
+
+use super::{
+    AppletId, EguiPainter, Engine, FormFactor, GpuContext, HardwareCapabilities, HeadlessHost,
+    Instant, OsFamily, PlatformPaths, Runtime, ShellRequest, wgpu,
+};
+use serde_json::{Value as Json, json};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    sync::Arc,
+};
+use sue_core::EntityId;
+use sue_platform::{NoTextures, TextureUpload};
+use sue_wm::AppletContext;
+
+type Answer = Result<Json, String>;
+type Handler = fn(&mut Session, &Json) -> Answer;
+struct Tool {
+    schema: Json,
+    run: Handler,
+}
+
+fn tool(name: &str, description: &str, props: Json, required: &[&str], run: Handler) -> Tool {
+    Tool {
+        schema: json!({"name":name,"description":description,"inputSchema":{
+            "type":"object","properties":props,"required":required,"additionalProperties":false
+        }}),
+        run,
+    }
+}
+
+// Tool contracts are static for a build. Applet commands, templates,
+// controls and brush choices are still read from the running app.
+static TOOLS: std::sync::LazyLock<Vec<Tool>> = std::sync::LazyLock::new(registry);
+
+fn registry() -> Vec<Tool> {
+    let mut tools = vec![
+        tool(
+            "sue_state",
+            "Inspect current revision, applets, focused picture, native layer IDs and pending picker. Frames start at zero.",
+            json!({"offset":{"type":"integer","minimum":0}}),
+            &[],
+            Session::state,
+        ),
+        tool(
+            "sue_catalog",
+            "Find live actions, applets or START templates. Search by id or localized label. Use sue_action with the returned applet and id.",
+            json!({
+                "kind":{"enum":["commands","templates","applets"]},"query":{"type":"string"},"applet":{"type":"string"},"offset":{"type":"integer","minimum":0}
+            }),
+            &[],
+            Session::catalog,
+        ),
+        tool(
+            "sue_action",
+            "Dispatch one registered command, open an applet or start a template in this session. Check sue_state or sue_ui for resulting controls and prompts.",
+            json!({
+                "kind":{"enum":["command","template","open","undo","redo"]},"applet":{"type":"string"},"id":{"type":"string"}
+            }),
+            &[],
+            Session::action,
+        ),
+        document::canvas_tool(),
+        document::preview_tool(),
+        files::tool_spec(),
+        ui::tool_spec(),
+        Tool {
+            schema: world::schema(),
+            run: |s, a| s.on_picture(a, world::run),
+        },
+        Tool {
+            schema: ink::schema(),
+            run: |s, a| {
+                if a["action"] == "list" {
+                    s.context(|cx| ink::run(cx, EntityId::NIL, a))
+                } else {
+                    s.on_picture(a, ink::run)
+                }
+            },
+        },
+        tool(
+            "sue_batch",
+            "Run up to 64 ordered actions in one round trip. Standard Sue undo steps are retained. Stops at first error and reports which steps already ran. No nesting or image replies.",
+            json!({
+                "steps":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","required":["tool","arguments"],"properties":{"tool":{"type":"string"},"arguments":{"type":"object"}}}}
+            }),
+            &["steps"],
+            Session::batch,
+        ),
+    ];
+    for entry in &mut tools {
+        // Some clients require an explicit type even for a string enum.
+        if let Some(properties) = entry.schema["inputSchema"]["properties"].as_object_mut() {
+            for field in properties.values_mut() {
+                if field["type"].is_null()
+                    && field["enum"]
+                        .as_array()
+                        .is_some_and(|choices| choices.iter().all(Json::is_string))
+                {
+                    field["type"] = "string".into();
+                }
+            }
+        }
+        entry.schema["inputSchema"]["properties"]["if_revision"] = json!({"type":"integer","minimum":0,"description":"Optional. Reject stale changes after another edit."});
+    }
+    tools
+}
+
+struct Local {
+    workspace: PathBuf,
+    cpu: bool,
+    session: Option<Session>,
+}
+
+impl protocol::Service for Local {
+    fn tools(&self) -> Vec<Json> {
+        TOOLS.iter().map(|t| t.schema.clone()).collect()
+    }
+    fn call(&mut self, name: &str, args: &Json) -> Result<Vec<Json>, String> {
+        if self.session.is_none() {
+            self.session = Some(Session::boot(&self.workspace, self.cpu)?);
+        }
+        let session = self.session.as_mut().ok_or("No active session")?;
+        let mut result = session.execute(name, args)?;
+        let image = result
+            .as_object_mut()
+            .and_then(|obj| obj.remove("image_block"));
+        let mut content = vec![json!({"type":"text","text":result.to_string()})];
+        if let Some(image) = image {
+            content.push(image);
+        }
+        Ok(content)
+    }
+}
+
+struct Session {
+    runtime: Runtime,
+    root: files::Private,
+    workspace: PathBuf,
+    ctx: egui::Context,
+    painter: Graphics,
+    now: Instant,
+    elapsed: f64,
+    paint: AppletId,
+    controls: Vec<ui::Control>,
+    generation: u64,
+    catalog: Vec<Json>,
+}
+
+struct Graphics {
+    textures: Option<EguiPainter>,
+    off: NoTextures,
+}
+
+impl Graphics {
+    fn upload(&mut self) -> &mut dyn TextureUpload {
+        match &mut self.textures {
+            Some(p) => p,
+            None => &mut self.off,
+        }
+    }
+}
+
+impl Session {
+    fn boot(workspace: &Path, cpu: bool) -> Result<Self, String> {
+        use sue_platform::packages::{NoNetwork, PackageCenter};
+        let root = files::Private::new()?;
+        let paths = PlatformPaths {
+            config_dir: root.0.join("config"),
+            data_dir: root.0.join("data"),
+            cache_dir: root.0.join("cache"),
+            home_dir: root.0.join("home"),
+        };
+        std::fs::create_dir_all(&paths.home_dir).map_err(err)?;
+        PackageCenter::put(Arc::new(PackageCenter::new(
+            paths.packages_dir(),
+            Arc::new(NoNetwork),
+        )));
+        let host = HeadlessHost::new(
+            OsFamily::current(),
+            FormFactor::Desktop,
+            HardwareCapabilities::probe_portable(),
+            paths,
+        );
+        let runtime = Runtime::new(Engine::boot(&host)?)?;
+        let textures = if cpu {
+            None
+        } else {
+            GpuContext::headless()
+                .ok()
+                .map(|gpu| EguiPainter::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb))
+        };
+        let mut session = Self {
+            runtime,
+            root,
+            workspace: workspace.to_owned(),
+            ctx: egui::Context::default(),
+            painter: Graphics {
+                textures,
+                off: NoTextures,
+            },
+            now: Instant::now(),
+            elapsed: 0.,
+            paint: AppletId::new(sue_paint::ID).map_err(err)?,
+            controls: vec![],
+            generation: 0,
+            catalog: vec![],
+        };
+        session.ctx.enable_accesskit();
+        session.frames(5);
+        Ok(session)
+    }
+
+    fn request(&mut self, request: ShellRequest) {
+        self.runtime
+            .request(request, self.painter.upload(), self.now);
+        self.frames(5);
+    }
+    fn picture(&self) -> Result<EntityId, String> {
+        self.runtime
+            .applets
+            .get(&self.paint)
+            .and_then(|p| p.focus())
+            .ok_or_else(|| "Create or open a picture first.".to_string())
+    }
+    fn context<R>(&mut self, work: impl FnOnce(&mut AppletContext<'_>) -> R) -> R {
+        self.runtime.follow_history();
+        self.runtime
+            .with_context(self.painter.upload(), self.now, work)
+    }
+    fn on_picture(
+        &mut self,
+        args: &Json,
+        work: fn(&mut AppletContext<'_>, EntityId, &Json) -> Answer,
+    ) -> Answer {
+        let id = self.picture()?;
+        if self.runtime.shell.page() != Some(&self.paint) {
+            return Err("Open the Paint workspace before editing.".into());
+        }
+        self.context(|cx| work(cx, id, args))
+    }
+
+    fn execute(&mut self, name: &str, args: &Json) -> Answer {
+        let cmd = TOOLS
+            .iter()
+            .find(|t| t.schema["name"] == name)
+            .ok_or("Unknown Sue tool")?;
+        let object = args.as_object().ok_or("Expected an object")?;
+        let schema = &cmd.schema["inputSchema"];
+        for (key, val) in object {
+            let prop = schema["properties"]
+                .get(key)
+                .ok_or_else(|| format!("Unknown argument {key}"))?;
+            let valid = match prop["type"].as_str() {
+                Some("string") => val.is_string(),
+                Some("integer") => val.is_i64() || val.is_u64(),
+                Some("number") => val.is_number(),
+                Some("boolean") => val.is_boolean(),
+                Some("array") => val.is_array(),
+                Some("object") => val.is_object(),
+                _ => true,
+            };
+            if !valid
+                || prop["enum"]
+                    .as_array()
+                    .is_some_and(|values| !values.contains(val))
+                || val.as_f64().is_some_and(|n| {
+                    prop["minimum"].as_f64().is_some_and(|m| n < m)
+                        || prop["maximum"].as_f64().is_some_and(|m| n > m)
+                })
+            {
+                return Err(format!("Invalid {key}"));
+            }
+        }
+        if let Some(keys) = schema["required"].as_array() {
+            for key in keys.iter().filter_map(Json::as_str) {
+                if !object.contains_key(key) {
+                    return Err(format!("Missing {key}"));
+                }
+            }
+        }
+        let before = self.runtime.revision();
+        if args["if_revision"].as_u64().is_some_and(|r| r != before) {
+            return Err(format!("Stale revision. Current revision is {before}"));
+        }
+        if self.runtime.pending_pick().is_some()
+            && !matches!(
+                name,
+                "sue_state" | "sue_file" | "sue_catalog" | "sue_preview"
+            )
+        {
+            return Err("A file picker is open. Use sue_file to answer or cancel.".into());
+        }
+        let data_edit = matches!(name, "sue_canvas" | "sue_action")
+            || (matches!(name, "sue_world" | "sue_ink") && args["action"] != "list")
+            || (name == "sue_file"
+                && matches!(args["action"].as_str(), Some("save" | "open" | "drop")));
+        if data_edit
+            && (self.runtime.applets.holds_preview() || self.runtime.applets.captures_keys())
+        {
+            return Err("Finish the active edit or dismiss its dialog with sue_ui first.".into());
+        }
+        if name == "sue_canvas"
+            && args["action"] != "new"
+            && self.runtime.shell.page() != Some(&self.paint)
+        {
+            return Err("Open the Paint workspace before editing.".into());
+        }
+        let mut clean = args.clone();
+        if let Some(obj) = clean.as_object_mut() {
+            obj.remove("if_revision");
+        }
+        let previous = self
+            .runtime
+            .shell
+            .message()
+            .map(|(s, error)| (s.to_owned(), error));
+        let notices = self.runtime.shell.notices();
+        let output = (cmd.run)(self, &clean);
+        if before != self.runtime.revision() {
+            self.controls.clear();
+            self.generation += 1;
+        }
+        let mut result = output?;
+        if let Some((message, true)) = self.runtime.shell.message()
+            && (previous
+                .as_ref()
+                .is_none_or(|(old, error)| !error || old != message)
+                || notices != self.runtime.shell.notices())
+        {
+            return Err(message.to_owned());
+        }
+        if !result.is_object() {
+            result = json!({"value":result});
+        }
+        result["revision"] = self.runtime.revision().into();
+        result["changed"] = (before != self.runtime.revision()).into();
+        if let Some(pick) = self.picker() {
+            result["picker"] = pick;
+        }
+        Ok(result)
+    }
+    fn batch(&mut self, args: &Json) -> Answer {
+        let steps = args["steps"]
+            .as_array()
+            .filter(|s| (1..=64).contains(&s.len()))
+            .ok_or("Supply 1 to 64 steps")?;
+        let mut results = Vec::new();
+        for (index, step) in steps.iter().enumerate() {
+            let name = step["tool"].as_str().unwrap_or_default();
+            if matches!(name, "sue_batch" | "sue_preview") {
+                return Err(format!(
+                    "Step {index} cannot run inside a batch. {index} completed."
+                ));
+            }
+            match self.execute(name, &step["arguments"]) {
+                Ok(result) => results.push(result),
+                Err(e) => {
+                    return Err(format!(
+                        "Step {index} ({name}) failed. {index} completed. {e}"
+                    ));
+                }
+            }
+        }
+        Ok(json!({"results":results}))
+    }
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Start a local MCP subprocess. Never bind a port or attach to another app.
+pub fn cli(args: &[String]) -> ExitCode {
+    let mut rest = args;
+    let cpu = rest.last().is_some_and(|s| s == "--cpu");
+    if cpu {
+        rest = &rest[..rest.len() - 1];
+    }
+    let [flag, dir] = rest else {
+        eprintln!("Usage: sue-cli mcp --workspace <folder> [--cpu]");
+        return ExitCode::FAILURE;
+    };
+    if flag != "--workspace" || !Path::new(dir).is_dir() {
+        eprintln!("Choose an existing folder with --workspace.");
+        return ExitCode::FAILURE;
+    }
+    let workspace = match std::fs::canonicalize(dir) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    sue_platform::isolate_agent_session();
+    let mut server = Local {
+        workspace,
+        cpu,
+        session: None,
+    };
+    if let Err(e) = protocol::serve(io::stdin().lock(), io::stdout().lock(), &mut server) {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}

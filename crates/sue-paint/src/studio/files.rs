@@ -99,6 +99,24 @@ fn batch_extensions() -> Vec<&'static str> {
         .collect()
 }
 
+// An agent can answer a pending picker even though it has no desktop.
+fn ask_export_destination(cx: &AppletContext<'_>) -> bool {
+    cx.view.interactive || sue_platform::is_agent_session()
+}
+
+fn canvas_export_name(arena: &sue_core::Arena, picture: EntityId) -> String {
+    let Ok(entity) = arena.get_by_id(picture) else {
+        return tr!("picture");
+    };
+    if sue_platform::is_agent_session() {
+        // Batch export also uses this label to build a path beside the
+        // chosen file. Keep separators and drive prefixes out of it.
+        entity.name().replace(['/', '\\', ':'], "_")
+    } else {
+        entity.name().to_owned()
+    }
+}
+
 impl SuePaint {
     /// File, Save Duplicate and Export (Single Layer) as `ext`: the
     /// export settings dialog, for the canvas flattened, with `ext`
@@ -347,13 +365,9 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        let name = cx
-            .world
-            .arena
-            .get_by_id(picture)
-            .map_or_else(|_| tr!("picture"), |entity| entity.name().to_owned());
+        let name = canvas_export_name(&cx.world.arena, picture);
         let file = format!("{name}.{ext}");
-        if cx.view.interactive {
+        if ask_export_destination(cx) {
             // The save dialog asks where; `picked` writes it.
             let start = self.last_dir.clone().unwrap_or_else(|| export_dir(cx));
             self.pending_export = Some(bytes);
@@ -1143,9 +1157,7 @@ impl SuePaint {
             let Some(flat) = self.flatten_picture_export(arena, picture, options) else {
                 continue;
             };
-            let name = arena
-                .get_by_id(picture)
-                .map_or_else(|_| tr!("picture"), |entity| entity.name().to_owned());
+            let name = canvas_export_name(arena, picture);
             let target = free_path(&dir.join(format!("{stem}-{name}.{extension}")));
             match sue_io::encode_as(&flat, &extension, jpeg_quality(cx), super::JXL_EFFORT)
                 .and_then(|bytes| {

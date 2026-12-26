@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Let a local agent use Sue in a private headless session. Find tools and
+  START templates, paint with pressure, animate drawings in World Space,
+  preview frames and save editable copies. See [Local MCP](docs/local-mcp.md).
+
 - Key Camera moves to the front when you choose a camera tool. This
   keeps shot animation separate from the selected plane on phones.
 - World Space skips hidden paint behind opaque planes and spends less

@@ -37,7 +37,7 @@ pub enum PickState {
 /// Whether this system can pick a screen colour.
 #[must_use]
 pub fn available() -> bool {
-    cfg!(target_os = "windows")
+    cfg!(target_os = "windows") && !crate::is_agent_session()
 }
 
 /// The sRGB colour of the screen pixel at `x`, `y`, in the system's
@@ -47,6 +47,9 @@ pub fn available() -> bool {
 /// [`ScreenError::Unsupported`] where there is no route, else
 /// [`ScreenError::OffScreen`] or [`ScreenError::Capture`]. Never panics.
 pub fn pixel_at(x: i32, y: i32) -> Result<[u8; 3], ScreenError> {
+    if !available() {
+        return Err(ScreenError::Unsupported);
+    }
     #[cfg(target_os = "windows")]
     {
         sue_windows::screen::pixel_at(x, y).map_err(from_windows)
@@ -88,6 +91,9 @@ impl ScreenPick {
         title: String,
         wake: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Self, ScreenError> {
+        if !available() {
+            return Err(ScreenError::Unsupported);
+        }
         #[cfg(target_os = "windows")]
         {
             Ok(Self {

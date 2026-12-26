@@ -4983,3 +4983,18 @@ Run benchmark_lantern_tide with SUE_THREADS=1 and SUE_TIDE_BENCH
 pointing to a scratch directory. Set SUE_TIDE_SHRINK to 1 or 2. The
 first run records 96 frames per grid. Later runs time projection and
 require byte-for-byte agreement with that grid before reporting.
+
+### Drawing with a local agent
+
+`sue-cli mcp --workspace DIR [--cpu]` starts the stdio service in
+`bins/sue/src/mcp`. The server boots a temporary headless Runtime on its
+first tool call. The command catalog reads the Paint registry, applet
+palettes and START templates. The UI driver resolves AccessKit labels
+and invalidates handles after edits. Structured ink, canvas and World
+Space tools use AppletContext, the existing arena, undo and rendering
+paths. Tool contracts are cached and batches are bounded. Each session
+isolates the standard desktop helpers in sue-platform, stages copies
+and publishes new files with create_new. This is for trusted clients.
+The [protocol and example](docs/local-mcp.md) cover setup and limits.
+The integration test in `bins/sue/tests/mcp.rs` starts the real CLI
+twice to compare rendered pixels across a project save and reopen.

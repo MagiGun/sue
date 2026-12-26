@@ -1,0 +1,165 @@
+# Local Sue MCP
+
+Sue can run a private drawing session for a local agent. Each client starts its own
+`sue-cli` process. The client talks to it over standard input and output. There
+is no listening port. A session does not attach to an open Sue window.
+
+## Start a session
+
+Create an empty folder for the project. Put copies of any input files there.
+In a client that accepts an `mcpServers` configuration, replace the two example paths
+with the full path to Sue's console executable and your project folder.
+
+```json
+{
+  "mcpServers": {
+    "sue": {
+      "command": "C:/Sue/bin/sue-cli.exe",
+      "args": ["mcp", "--workspace", "C:/Art/Flight", "--cpu"],
+      "env": { "SUE_THREADS": "1" }
+    }
+  }
+}
+```
+
+On a different client, use the same executable, arguments and optional environment
+setting for its local stdio configuration. The workspace must already exist.
+A source build uses `cargo build --locked -p sue --bin sue-cli`.
+
+Use `--cpu` for a lighter session with canvas and layer images. Omit it to enable
+offscreen window screenshots on machines with a compatible GPU. The first tool
+call starts the engine. Discovery alone can run without loading the drawing app.
+
+Try this instruction with the connected agent.
+
+> Start a new World Space shot in Sue. Use two drawing planes and one animation
+> folder with three cels. Draw on the cels. Pan the camera and move the character
+> independently. Show me the first, middle and last frames. Save a new editable
+> project called Flight.sue and a proof called Flight.png in the workspace.
+
+## Try a complete scene
+
+The [postcard example](../tools/mcp_postcard.py) uses Python 3 and the
+standard library. From the source tree, run this with an empty output
+folder. Replace the executable path with your build.
+
+```text
+python tools/mcp_postcard.py C:/Sue/bin/sue-cli.exe "My postcard"
+```
+
+It draws a sunset with a moving swallow, creates twelve cels, keys the
+camera and bird independently and writes an editable `Evening Flight.sue`
+and all 24 frames. The sample uses the CPU option and one worker.
+Its `Studio` class shows the actual JSON requests and how to handle
+tool errors without a separate library.
+
+## Find an action
+
+| Tool | What it does |
+| --- | --- |
+| `sue_state` | Read the focused picture, canvas size, layers, timeline, revision and pending file choice. |
+| `sue_catalog` | Search the installed commands, templates or applets. Use `offset` for another page. |
+| `sue_action` | Dispatch an exact command ID, open an applet, start a template, undo or redo. |
+| `sue_ui` | Find controls by label, click, drag, scroll, type or send keys in the private window. |
+| `sue_canvas` | Start a picture of a specific size, add a raster layer or add a timeline. |
+| `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
+| `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
+| `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
+| `sue_file` | List files, open a private copy, drop a file onto the canvas, answer a picker, or save a fresh .sue checkpoint. |
+| `sue_batch` | Run up to 64 ordered calls. Each edit keeps its native undo boundaries. |
+
+Search accepts multiple words in any order. Exact control labels and
+command IDs appear before partial matches. For example, searching for
+`Fly` finds the camera control ahead of a layer named Flying koi.
+
+The first text block in a successful tool result holds a JSON object. A preview
+can add an image block. Pass the returned `revision` back as `if_revision` to
+reject an edit based on stale document state. The revision tracks document and
+settings changes. It does not identify the current pointer, dialog or playhead.
+
+## Make an animated drawing
+
+1. Call `sue_action` with `{"kind":"template","id":"world"}`. For a custom
+   size use `sue_canvas` with `{"action":"new","width":640,"height":360}`,
+   then `{"action":"timeline","fps":12,"frames":24}` and `sue_world` with
+   `{"action":"new_camera"}`.
+2. Call `sue_world` with `{"action":"new_plane","name":"Swallow"}`.
+   Use its returned `member` UUID as the target. The `list` action reports
+   each member's placement and the cel visible at the requested frame.
+3. Find a brush with `sue_ink` and `{"action":"list","query":"pencil"}`.
+   Replace `LAYER` below with the actual raster UUID. This paints in source
+   pixels. Pressure is optional and ranges from zero to one.
+
+   ```json
+   {"layer":"LAYER","color":"#18406F","size":15,
+    "points":[[40,100,0.2],[112,64,1],[185,108,0.3]]}
+   ```
+
+4. Call `sue_world` with `{"action":"animate_plane","member":"LAYER"}`.
+   The returned member now denotes the folder. Use it for placement, facing,
+   and `new_cel`. Use the returned cel UUID for ink. A held drawing is shared
+   by all its frames. Create a new cel to make a different drawing.
+5. Use `key_placement` for folder motion and `key_camera` for the shot.
+   Frames start at zero, and angles use degrees. Unspecified numeric channels
+   retain their evaluated values. Here is a camera move using `sue_batch`.
+
+   ```json
+   {"steps":[
+     {"tool":"sue_world","arguments":{"action":"key_camera","frame":0,"yaw":0}},
+     {"tool":"sue_world","arguments":{"action":"key_camera","frame":12,"yaw":12}}
+   ]}
+   ```
+
+6. Inspect frame six with `sue_preview` and `{"frame":6,"side":480}`.
+   Omitting `side` gives a full-resolution canvas render. Set `name` to a
+   new PNG filename to publish the image. A smaller proof uses a white ground.
+7. **Save before disconnecting.** Use `sue_file` with
+   `{"action":"save","name":"Flight.sue"}`. To verify the result, start
+   a second session and open it with `{"action":"open","name":"Flight.sue"}`.
+
+## Working inside the app
+
+A command may open a dialog. Check its result and inspect `sue_ui` before you
+continue. A successful dispatch alone does not mean the document changed.
+Use `{"action":"list","query":"OK"}` to find a button and
+`{"action":"click","control":"ID"}` with its current token. Controls belong
+to one layout. Search again after editing, resizing or switching panels.
+UI positions are window points in a 1440 by 900 viewport. Use `canvas_bounds`
+from `sue_state` when positioning a drop. Use `sue_file` to answer or cancel
+a pending picker. Folder selection is unsupported.
+
+A batch stops on its first error. Earlier edits and published files remain.
+Check the state before retrying. Use `strokes` in a single `sue_ink`
+call to group up to 64 strokes on one layer into one undo step.
+The tools accept up to 4096 points across those strokes.
+
+## Scope and limits
+
+Use this with trusted local clients and trusted project inputs. A session
+uses a private profile and works on staged input copies. File tools accept
+simple workspace filenames and create fresh outputs. They refuse path
+traversal, existing outputs and symbolic link inputs. Standard application
+Save operations may stay in temporary storage. Explicitly publish work with
+`sue_file`. The profile is temporary and may be lost at exit.
+
+The agent process disables normal system clipboard, screen picker, physical
+camera, external viewer and native file picker helpers. Package downloads
+are offline. These safeguards do not provide an operating-system sandbox.
+Commands that require real devices, native windows, unsupported pickers or
+external services may be unavailable. Long synchronous actions finish before
+the next request can be read. Keep each session to a single trusted writer.
+
+## Extending Sue
+
+Register a public Paint command in its existing command registry or supply
+another applet's public palette entries. START templates come from the
+applets themselves. Label accessible controls so an agent can find them.
+New public commands appear in the next build without a second MCP command
+list. A parameterized family still needs a concrete member ID. Hidden
+commands stay private. A new dedicated structured tool needs its own schema,
+handler and tests.
+
+The protocol module accepts legacy initialization and per-request discovery
+over stdio. See the official [version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
+[stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)
+and [tool contract](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).

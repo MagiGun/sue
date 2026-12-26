@@ -3,7 +3,7 @@
 //! --version print where they were run (on Windows, `sue` has no console).
 //!
 //! It also has the tools that only make sense in a terminal: `clip dump`
-//! and `clip diff`, the survey of Clip Studio files.
+//! and `clip diff` for Clip Studio files and `mcp` for a local agent.
 
 use std::process::ExitCode;
 
@@ -13,10 +13,14 @@ mod clip;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.split_first() {
+        Some((first, rest)) if first == "mcp" => sue::mcp_cli(rest),
         Some((first, rest)) if first == "clip" => clip::run(rest),
         Some((first, [])) if first == "--help" || first == "-h" => {
             let code = sue::cli(&args);
             println!("\n{}", clip::USAGE);
+            println!(
+                "  mcp --workspace <folder> [--cpu]  Start a private stdio session for a local agent"
+            );
             code
         }
         _ => sue::cli(&args),

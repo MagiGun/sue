@@ -19,6 +19,7 @@ mod runtime;
 mod selfcheck;
 mod settings;
 mod snapshot;
+pub use snapshot::mcp::cli as mcp_cli;
 #[cfg(test)]
 mod style;
 #[cfg(test)]

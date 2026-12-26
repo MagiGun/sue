@@ -157,7 +157,7 @@ impl SuePaint {
             );
         let ext = if big { "psb" } else { "psd" };
         let file = format!("{name}.{ext}");
-        if cx.view.interactive {
+        if super::ask_export_destination(cx) {
             self.files.photoshop_pick = Some((picture, arena.revision(), big));
             let start = self.last_dir.clone().unwrap_or_else(|| export_dir(cx));
             cx.request(ShellRequest::PickFile(
