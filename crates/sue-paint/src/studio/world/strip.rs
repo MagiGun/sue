@@ -178,6 +178,28 @@ impl SuePaint {
                 Action::Key,
             ));
         }
+        if let Some(member) = member
+            && !three::is_3d(arena, member)
+            && !editing
+        {
+            // The per-plane override never rewrites the plane's placement
+            // or its rotation keys. Match view once explicitly changes them.
+            let follows = world::faces_camera(arena, world, member);
+            out.push(Item::new(
+                if follows {
+                    tr!("world-original-angle")
+                } else {
+                    tr!("world-always-face")
+                },
+                tr!("world-toggle-facing-help"),
+                Action::PlaneFacing(member, Some(!follows)),
+            ));
+            out.push(Item::new(
+                tr!("world-align-now"),
+                tr!("world-align-now-help"),
+                Action::Align(member),
+            ));
+        }
         out
     }
 
@@ -189,6 +211,8 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        let slot = ui.scope_id().with("sue-world-camera-area");
+        let camera_bar = ui.data_mut(|data| data.remove_temp::<Option<Rect>>(slot).flatten());
         if !self.ready
             || self.touch.fullscreen
             || self.dialog.is_some()
@@ -269,7 +293,7 @@ impl SuePaint {
         if room.width() < 70. || room.height() < if layer == world { 150. } else { 116. } {
             return;
         }
-        let items = self.stage_items(arena, world, member);
+        let mut items = self.stage_items(arena, world, member);
         if items.is_empty() {
             return;
         }
@@ -285,6 +309,29 @@ impl SuePaint {
         };
         let cap = room.width() - pad * 2.;
         let more_size = width(&more);
+        // A phone keeps the chosen transform, drawing and keying in reach.
+        // Changing mode in More promotes that mode into the first slot.
+        if layer == world && member.is_some() && cap < theme.space(Space::P48) * 12. {
+            let current = self.extras.world.mode;
+            items.sort_by_key(|item| match item.action {
+                Action::Arrange(mode) if mode == current => 0,
+                Action::Draw(_) => 1,
+                Action::KeyMember(_) => 2,
+                _ => 3,
+            });
+            if cap < theme.space(Space::P48) * 8. {
+                for item in &mut items {
+                    match item.action {
+                        Action::Draw(_) => item.title = tr!("world-narrow-draw"),
+                        Action::KeyMember(target) => {
+                            item.title = tr!("world-narrow-key");
+                            item.active = self.camera_time_3d(arena, target).is_some();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         let mut widths = items
             .iter()
             .map(|item| width(&item.title))
@@ -313,6 +360,43 @@ impl SuePaint {
             room.center_bottom() - egui::Vec2::Y * (height * 0.5 + pad),
             vec2(total, height) + egui::Vec2::splat(pad + pad),
         );
+        if layer == world
+            && let Some(doc) = self.doc()
+        {
+            let gap = theme.space(Space::P4);
+            let slot = theme.space(Space::P48);
+            let target_size = vec2((slot * 4.).min(room.width()), height);
+            let right = Rect::from_min_size(
+                room.right_top() - egui::Vec2::X * target_size.x,
+                target_size,
+            );
+            let below = Rect::from_center_size(
+                bar.center_top() - egui::Vec2::Y * (height * 0.5 + gap),
+                target_size,
+            );
+            let target = if camera_bar.is_none_or(|top| !top.expand(gap).intersects(right)) {
+                right
+            } else {
+                below
+            };
+            if room.contains_rect(target)
+                && camera_bar.is_none_or(|top| !top.expand(gap).intersects(target))
+            {
+                let mut members = world::members(arena, doc.picture, world);
+                if !members.is_empty() {
+                    members.reverse();
+                    crate::launchers::note(ui.ctx(), target);
+                    sue_wm::cover::cover(ui.ctx(), ui.layer_id(), target);
+                    let chosen =
+                        self.extras
+                            .world
+                            .pick_member_at(ui, theme, arena, &members, Some(target));
+                    if Some(chosen) != member {
+                        self.pose_controls.arrange_world();
+                    }
+                }
+            }
+        }
         let inner = bar.shrink(pad);
         let painter = ui.painter().with_clip_rect(room);
         painter.rect_filled(bar, theme.corner(Radius::Lg), theme.panel);
@@ -328,7 +412,7 @@ impl SuePaint {
         let mut x = inner.left();
         for (i, (&width, item)) in widths.iter().zip(&items).enumerate() {
             let at = Rect::from_min_size(egui::pos2(x, inner.top()), vec2(width, height));
-            let button = if matches!(item.action, Action::Arrange(_)) {
+            let button = if matches!(item.action, Action::Arrange(_)) || item.active {
                 ui::toggle_button(id.with(i), &item.title, item.active)
             } else {
                 ui::button(id.with(i), &item.title)

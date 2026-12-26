@@ -5473,3 +5473,7 @@ world-cel-current = Cel { $name } (frame { $frame })
 world-cel-current-help = Open this drawing on the timeline and draw from the camera.
 world-cel-blank = Blank (frame { $frame })
 world-cel-empty-help = This frame is blank. Choose New cel to draw here.
+
+world-narrow-key = Key
+world-narrow-draw = Draw
+world-toggle-facing-help = Switch between facing the camera and using this plane's saved angles and rotation keys.

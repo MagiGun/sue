@@ -718,7 +718,11 @@ impl SuePaint {
         }
         let command = scroll
             .show(&mut inner, |ui| {
-                self.tool_properties(ui, tool, &cx.world.arena, theme)
+                // Keep scrolling the panel over a closed list until the
+                // artist focuses it or deliberately holds the modifier.
+                sue_wm::ui::input::dropdown_wheel_on_focus(ui, |ui| {
+                    self.tool_properties(ui, tool, &cx.world.arena, theme)
+                })
             })
             .inner;
         if three {

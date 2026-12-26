@@ -595,6 +595,17 @@ impl WorldTools {
         arena: &Arena,
         members: &[EntityId],
     ) -> EntityId {
+        self.pick_member_at(ui, theme, arena, members, None)
+    }
+
+    pub(crate) fn pick_member_at(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        arena: &sue_core::Arena,
+        members: &[EntityId],
+        at: Option<egui::Rect>,
+    ) -> EntityId {
         self.selected = self.selected.map(|id| world::member(arena, id));
         let mut chosen = members
             .iter()
@@ -610,10 +621,12 @@ impl WorldTools {
             .collect();
         let title = tr!("world-panel-layers");
         let response = ui::input::dropdown_wheel_on_focus(ui, |ui| {
-            ui::dropdown("member", &mut chosen, &names)
-                .label(&title)
-                .width(ui.available_width())
-                .show(ui, theme)
+            let control = ui::dropdown(("member", at.is_some()), &mut chosen, &names).label(&title);
+            if let Some(rect) = at {
+                control.show_at(ui, rect, theme)
+            } else {
+                control.width(ui.available_width()).show(ui, theme)
+            }
         });
         let _ = ui::tooltip(response, &Tip::new(&title).help(&names[chosen]), theme);
         let id = members[chosen];

@@ -775,6 +775,10 @@ fn toolbar(
     painter.rect_filled(bar, radius, theme.panel);
     painter.rect_stroke(bar, radius, theme.hairline(), StrokeKind::Inside);
     sue_wm::cover::cover(ui.ctx(), ui.layer_id(), bar);
+    if actions == WORLD_CAMERA {
+        let slot = ui.scope_id().with("sue-world-camera-area");
+        ui.data_mut(|data| data.insert_temp(slot, Some(bar)));
+    }
     let mut picked = None;
     for ((action, icon, label, selected, _), rect) in items.into_iter().zip(buttons) {
         if matches!(action, Action::Focus | Action::Restore) || WORLD_CAMERA.contains(&action) {

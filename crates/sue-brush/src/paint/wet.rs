@@ -1289,7 +1289,7 @@ impl WetCanvas {
         let squared = wet.amount * wet.amount;
         let fourth = squared * squared;
         let direct = fourth * fourth;
-        let paint = self.reservoir.mix(
+        let (paint, pigment_share) = self.reservoir.mix(
             primary,
             wet,
             self.wet.amount > 0.0,
@@ -1298,7 +1298,7 @@ impl WetCanvas {
             direct,
         );
         work.split = self.secondary.as_mut().zip(seam).map(|(load, seam)| {
-            let second = load
+            let (second, _) = load
                 .reservoir
                 .mix(secondary, wet, true, load.color, refill, direct);
             (seam, second)
@@ -1376,8 +1376,6 @@ impl WetCanvas {
         work.reach = reach as usize;
         work.ow = ow;
         work.paint = paint;
-        let own_share = self.reservoir.own_share;
-        let pigment_share = own_share + (1.0 - own_share) * direct;
         work.pigment = pigment
             .filter(|_| pigment_share > 0.0)
             .map(|tip| (tip, self.color, pigment_share));
@@ -2138,6 +2136,34 @@ mod tests {
         );
         let thin = paint(1.0, 0.3, 8.0, 8.0);
         assert!(thin[0] > full[0] + 0.2, "{thin:?}");
+    }
+
+    #[test]
+    fn a_loaded_brush_carries_paint_it_only_touched_on_landing() {
+        struct Edge;
+        impl Backdrop for Edge {
+            fn pixel(&self, x: i32, _: i32) -> [f32; 4] {
+                if x < 16 {
+                    [0.0, 0.0, 0.0, 1.0]
+                } else {
+                    [0.0; 4]
+                }
+            }
+        }
+        let mut oil = Mixing::new(0.6);
+        oil.load = 0.8;
+        oil.pull = 0.5;
+        let mut canvas = WetCanvas::new(Wet::new(oil, 1.0), [1.0; 3]).capped(true);
+        let tips = Tips::round(1.0);
+        // The first dab alone touches black. It lays the fresh white
+        // mixed on contact. The second lands entirely on clear pixels.
+        canvas.stamp(&Edge, &dabs(9.0, 9.0, 6.0), &tips, None);
+        let landing = red_at(&canvas, &Edge, 9);
+        assert!((0.72..0.78).contains(&landing), "{landing}");
+        canvas.stamp(&Edge, &dabs(23.0, 23.0, 6.0), &tips, None);
+        let carried = canvas.pixel(&Edge, 23, 16);
+        assert!(carried[3] > 0.99, "{carried:?}");
+        assert!((landing..0.95).contains(&carried[0]), "{carried:?}");
     }
 
     /// A brush whose own paint is capped lays it as strongly as its

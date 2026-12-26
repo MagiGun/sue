@@ -4962,3 +4962,11 @@ pictures. Sustained late frames lower its resolution, and sustained
 on-time frames raise it again. Stopping restores the normal camera.
 A projected stroke stops the playback clock and binds a stable plane
 until pen lift. Movie export always uses the project camera.
+
+### Selecting a drawing in a crowded shot
+
+The canvas and inspector share one member picker and the same
+transaction handlers for orientation. The camera bar reports its bounds
+during layout so the picker can move above the lower controls on small
+screens. The compact strip promotes the current transform while keeping
+the other modes available in the overflow menu.

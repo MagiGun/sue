@@ -209,6 +209,49 @@ fn world_space_pick_drag_turn_frame_and_restore_keep_the_source() {
 }
 
 #[test]
+fn world_space_strip_follows_and_restores_a_turned_plane_without_moving_it() {
+    let (mut d, world, plane) = arrange_plane("stage-facing");
+    click(&mut d, "Turn");
+    let center = stage_center(&d);
+    d.drag(
+        center,
+        center + vec2(40., 12.),
+        egui::PointerButton::Primary,
+    );
+    d.settle(4);
+    let turned = at(&d, plane);
+    assert!(turned.turn[0].abs() > 10.);
+    let start = arena_bytes(&d);
+    for (label, expected) in [("Follow camera", true), ("Original angle", false)] {
+        let controls = step_named(&mut d, Vec::new());
+        let viewport = d
+            .ctx
+            .read_response(egui::Id::unique("sue-paint-canvas"))
+            .unwrap()
+            .rect;
+        if !controls
+            .iter()
+            .any(|(n, r)| n == label && viewport.contains(r.center()))
+        {
+            click(&mut d, "More");
+            d.settle(5);
+        }
+        click(&mut d, label);
+        d.settle(4);
+        assert_eq!(
+            world::faces_camera(&d.runtime.engine.world.arena, world, plane),
+            expected
+        );
+        assert_eq!(at(&d, plane), turned);
+    }
+    for _ in 0..2 {
+        d.command("edit.undo");
+        d.settle(4);
+    }
+    assert!(arena_bytes(&d) == start);
+}
+
+#[test]
 fn world_space_projected_ink_lands_on_the_translated_plane() {
     let (mut d, _, plane) = arrange_plane("stage-pen");
     let center = stage_center(&d);

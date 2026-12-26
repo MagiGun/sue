@@ -2173,3 +2173,15 @@ shows the first exposure. Enable it again to return to the playhead.
 Drop one picture into the canvas while its World Space camera is
 selected to position a new drawing under the pointer. The original
 image remains editable.
+
+### Selecting a drawing in a crowded shot
+
+With the World Space camera selected, use the numbered list to choose
+a plane. Frame plane fits the whole drawing in view. Previous view
+returns you to the shot. Follow camera keeps the drawing facing you.
+Original angle brings back its saved turns. Match view once sets the
+angle for this view and lets you orbit away.
+
+On a phone, open More to choose another transform. The chosen tool
+moves to the first position. Draw and Key are the short versions of
+Draw here and Key layer. A highlighted Key indicates automatic keying.

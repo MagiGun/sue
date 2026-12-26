@@ -3,7 +3,7 @@
 
 use sue_model::BrushPreset;
 
-use super::{PICKUP_BOOST, Planned, Wet, unit};
+use super::{LOCAL_MIX, PICKUP_BOOST, Planned, Wet, unit};
 use crate::paint::key;
 
 /// A wet brush loaded with the main and sub colors. Without this setting
@@ -129,12 +129,13 @@ impl Pickup {
 pub(super) struct Reservoir {
     color: Option<[f32; 4]>,
     /// Share of the original pigment left after pickup and replenishment.
-    pub own_share: f32,
+    own_share: f32,
 }
 
 impl Reservoir {
-    /// Keep the order of the original single-load arithmetic. Empty
-    /// pixels do not dilute a loaded brush. A blender drags transparency.
+    /// Returns the paint for this dab and the share of its original
+    /// pigment. The mixture left on the bristles feeds the next dab.
+    /// Empty pixels do not dilute a loaded brush. A blender drags transparency.
     pub fn mix(
         &mut self,
         contact: Pickup,
@@ -143,7 +144,7 @@ impl Reservoir {
         color: [f32; 3],
         refill: f32,
         direct: f32,
-    ) -> [f32; 4] {
+    ) -> ([f32; 4], f32) {
         let fresh = if contact.weight > 0.0 {
             contact.met / contact.weight
         } else {
@@ -166,8 +167,16 @@ impl Reservoir {
         let own = [color[0], color[1], color[2], 1.0];
         let reservoir = match self.color {
             None if loaded => {
-                self.own_share = 1.0;
-                own
+                // Land with fresh paint. The first dab mixes locally on
+                // contact, and the bristles carry part of that contact
+                // onward. A broad tip can cover all the paint at an edge
+                // before its leading rim meets any more of it.
+                let touched = take * LOCAL_MIX;
+                self.own_share = 1.0 - touched;
+                self.color = Some(std::array::from_fn(|k| {
+                    own[k] + (picked[k] - own[k]) * touched
+                }));
+                return (own, 1.0);
             }
             None => picked,
             Some(r) => {
@@ -178,6 +187,7 @@ impl Reservoir {
             }
         };
         self.color = Some(reservoir);
-        std::array::from_fn(|k| reservoir[k] + (own[k] - reservoir[k]) * direct)
+        let paint = std::array::from_fn(|k| reservoir[k] + (own[k] - reservoir[k]) * direct);
+        (paint, self.own_share + (1.0 - self.own_share) * direct)
     }
 }

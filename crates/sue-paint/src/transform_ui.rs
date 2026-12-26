@@ -341,6 +341,18 @@ impl TransformSession {
         self.pivot.on(&self.quad()).unwrap_or(self.pivot_at)
     }
 
+    /// On a thin stroke the default pivot occupies the entire interior
+    /// hit band. Keep the middle available for moving the ink. A pivot
+    /// deliberately placed by the artist stays draggable.
+    fn middle_moves_ink(&self, corners: &[Pos2], reach: f32) -> bool {
+        self.mode == Mode::ScaleRotate
+            && self.pivot == Pivot::Middle
+            && corners[0]
+                .distance(corners[1])
+                .min(corners[0].distance(corners[3]))
+                <= 2.0 * reach
+    }
+
     /// Mirrors the box: left to right when `horizontal`, else top to
     /// bottom, across its own middle.
     pub(crate) fn flip(&mut self, horizontal: bool) {
@@ -1188,7 +1200,11 @@ impl SuePaint {
         } else if session.mode != Mode::Rotate && (0..4).any(|corner| near(quad[corner])) {
             Handle::Corner((0..4).find(|&corner| near(quad[corner])).unwrap_or(0))
         } else if screen(pivot).distance(pos) <= reach / 2.0 && !session.mode.frees_corners() {
-            Handle::Pivot
+            if session.middle_moves_ink(&quad.map(screen), reach) {
+                Handle::Move
+            } else {
+                Handle::Pivot
+            }
         } else if let Some(edge) = (0..4).find(|&edge| {
             let (a, b) = (quad[edge], quad[(edge + 1) % 4]);
             session.mode != Mode::Rotate && near([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0])
@@ -1475,7 +1491,8 @@ impl SuePaint {
                     );
                 }
             }
-            if !session.mode.frees_corners() {
+            if !session.mode.frees_corners() && !session.middle_moves_ink(&corners, self.grab_reach)
+            {
                 crate::canvas::marks::pivot(
                     &painter,
                     screen(session.pivot_point()),
@@ -1487,7 +1504,7 @@ impl SuePaint {
         for (corner, at) in corners.iter().enumerate() {
             crate::launchers::note_mark(ui.ctx(), &format!("transform.corner.{corner}"), *at);
         }
-        if let Some(session) = self.transform.as_ref() {
+        if !session.middle_moves_ink(&corners, self.grab_reach) {
             crate::launchers::note_mark(ui.ctx(), "transform.pivot", screen(session.pivot_point()));
         }
         let modal = self.touch_popup() || self.sheet.is_some();

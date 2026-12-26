@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pick a plane by name on the canvas, even when it is out of view.
+  Switch between Follow camera, Original angle and Match view once
+  from the canvas controls. Small screens keep the current transform,
+  drawing and key controls together when space permits.
+
 - Convert a drawing plane into an animation folder and create and flip
   through native cels in the shot. Position and animate the whole stack
   independently. Drop one image onto the selected camera to place a
@@ -470,6 +475,11 @@ follow [Semantic Versioning](https://semver.org/).
   name and its control across the whole row, so it wraps less.
 
 ### Fixed
+
+- Move thin strokes by dragging their middle in Scale/Rotate. A manually
+  positioned pivot stays draggable. Scrolling Tool Property over a closed
+  dropdown now leaves its value alone unless you focus it or hold Ctrl.
+  Loaded oil brushes carry color picked up at the start of a stroke.
 
 - Default to OpenGL on 32-bit Windows to avoid graphics startup crashes.
 
