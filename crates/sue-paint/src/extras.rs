@@ -92,6 +92,8 @@ pub(crate) fn write_sections<'a>(items: impl Iterator<Item = (&'a str, Vec<Strin
 /// palettes keep besides the older fields of `SuePaint`.
 #[derive(Debug, Default)]
 pub(crate) struct Extras {
+    /// Filtering and favorites in the 3D Tool Property palette.
+    pub figure_controls: crate::panels::figure_controls::Sections,
     /// What the Information palette shows.
     pub info: crate::panels::InfoOptions,
     /// The Item Bank's pictures, PNG files in its folder.
@@ -272,6 +274,7 @@ impl SuePaint {
         self.item_bank = read(folder.as_deref(), "item_bank.txt")
             .map(|text| text.lines().filter_map(Item::from_line).collect())
             .unwrap_or_default();
+        self.extras.figure_controls.load(folder.as_deref());
         self.extras.info = read(folder.as_deref(), crate::panels::InfoOptions::FILE)
             .map(|text| crate::panels::InfoOptions::from_text(&text))
             .unwrap_or_default();

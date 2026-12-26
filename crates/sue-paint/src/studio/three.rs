@@ -69,7 +69,7 @@ impl SuePaint {
             })
             .find(|name| !taken.contains(name))
             .unwrap_or_default();
-        match crate::materials::register_pose(&folder, &name, body.kind, &pose) {
+        match crate::materials::register_figure_pose(&folder, &name, &body, &pose) {
             Ok(_) => {
                 cx.notify(tr!("is-in-the-material-palette", name = name));
                 self.show_material(crate::materials::POSE, name);
@@ -89,45 +89,74 @@ impl SuePaint {
             self.apply_body_material(cx, material);
             return;
         }
-        let Some((kind, pose)) = crate::materials::pose_of(material) else {
+        let Some(source) = crate::materials::pose_material(material) else {
             cx.fail(tr!("cannot-read-the-material", name = material.name));
             return;
         };
-        use crate::figure::{Body, Kind, Pose, Side};
-        // The figure on the current layer, with its pose and body.
-        let current = self.layer().and_then(|layer| {
-            let model = crate::figure::of_layer(&cx.world.arena, layer)
-                .and_then(|model| cx.world.arena.get_by_id(model).ok())?;
-            Some((layer, Pose::of(model), Body::of(model)))
-        });
-        // How the pose lies on that figure: as it is on one of its own
-        // kind; a hand pose on a body's hands (the one whose arm is
-        // picked, else both); and any other by the joints that share a
-        // name (a body pose on an imported model with the same bones).
-        let fitted = current.and_then(|(layer, now, body)| {
-            if body.kind == kind {
-                return Some((layer, pose.clone()));
+        if let Some(layer) = self.layer()
+            && let Some(next) = self.fitted_material_pose(&cx.world.arena, layer, &source)
+        {
+            if !crate::three::scene::editable(&cx.world.arena, layer) {
+                cx.notify(tr!("pose-lib-target"));
+                return;
             }
-            if body.kind == Kind::Imported
-                && kind == Kind::Body
-                && crate::model3d::is_vrm_humanoid(body.rig)
+            if let Some(edit) =
+                crate::figure::set_pose(&cx.world.arena, layer, &next, &material.name)
             {
-                let model = crate::figure::of_layer(&cx.world.arena, layer)?;
-                let entity = cx.world.arena.get_by_id(model).ok()?;
-                let pins = crate::figure::pins_of(entity);
-                return crate::figure::applied_part(
-                    &now,
-                    &body,
-                    &pose,
-                    kind,
-                    crate::figure::PosePart::All,
-                    &pins,
-                    body.limits,
-                )
-                .map(|next| (layer, next));
+                Self::apply(cx, edit);
             }
-            if kind == Kind::Hand && body.kind == Kind::Body {
-                let picked = self.figure_joint.and_then(|joint| {
+            return;
+        }
+        if source.kind == crate::figure::Kind::Imported {
+            cx.notify(tr!("pose-imported-rig-required"));
+            return;
+        }
+        let model = crate::figure::new_of(&material.name, source.kind)
+            .with_property(crate::figure::POSE, Value::from(source.pose.to_text()));
+        self.add_3d_layer(cx, &material.name, model);
+    }
+
+    /// Both a material drop and its preview fit the same pose, including
+    /// hand selection on the current body and VRM joint limits.
+    pub(crate) fn fitted_material_pose(
+        &self,
+        arena: &sue_core::Arena,
+        layer: EntityId,
+        source: &crate::materials::PoseMaterial,
+    ) -> Option<crate::figure::Pose> {
+        use crate::figure::{Body, Kind, Pose, Side};
+        let entity = arena
+            .get_by_id(crate::figure::of_layer(arena, layer)?)
+            .ok()?;
+        let body = Body::of(entity);
+        let (kind, pose) = (source.kind, &source.pose);
+        if kind == Kind::Imported {
+            return source.fits_imported(&body).then(|| pose.clone());
+        }
+        let now = Pose::of(entity);
+        if body.kind == kind {
+            return Some(pose.clone());
+        }
+        if body.kind == Kind::Imported
+            && kind == Kind::Body
+            && crate::model3d::is_vrm_humanoid(body.rig)
+        {
+            let pins = crate::figure::pins_of(entity);
+            return crate::figure::applied_part(
+                &now,
+                &body,
+                pose,
+                kind,
+                crate::figure::PosePart::All,
+                &pins,
+                body.limits,
+            );
+        }
+        if kind == Kind::Hand && body.kind == Kind::Body {
+            let picked = self
+                .figure_joint
+                .filter(|_| self.layer() == Some(layer))
+                .and_then(|joint| {
                     let joints = body.joints();
                     let name = joints.get(joint)?.name;
                     if name.starts_with("Left") {
@@ -138,32 +167,20 @@ impl SuePaint {
                         None
                     }
                 });
-                let mut next = now;
-                for side in [Side::Left, Side::Right] {
-                    if picked.is_none_or(|picked| picked == side) {
-                        crate::figure::hand_onto_body(&body, &mut next, side, &pose);
-                    }
+            let mut next = now;
+            for side in [Side::Left, Side::Right] {
+                if picked.is_none_or(|picked| picked == side) {
+                    crate::figure::hand_onto_body(&body, &mut next, side, pose);
                 }
-                return Some((layer, next));
             }
-            let from = Body {
-                kind,
-                ..Body::default()
-            }
-            .joints();
-            crate::figure::retargeted(&pose, &from, &body.joints(), &now).map(|next| (layer, next))
-        });
-        if let Some((layer, next)) = fitted {
-            if let Some(edit) =
-                crate::figure::set_pose(&cx.world.arena, layer, &next, &material.name)
-            {
-                Self::apply(cx, edit);
-            }
-            return;
+            return Some(next);
         }
-        let model = crate::figure::new_of(&material.name, kind)
-            .with_property(crate::figure::POSE, Value::from(pose.to_text()));
-        self.add_3d_layer(cx, &material.name, model);
+        let from = Body {
+            kind,
+            ..Body::default()
+        }
+        .joints();
+        crate::figure::retargeted(pose, &from, &body.joints(), &now)
     }
 
     /// Shapes the current drawing figure as body shape material
@@ -250,21 +267,25 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         name: &str,
         model: sue_core::Entity,
-    ) {
+    ) -> bool {
         let Some(picture) = self.picture() else {
-            return;
+            return false;
         };
         match crate::three::new_layer(&cx.world.arena, picture, self.layer(), name, model) {
             Ok((edit, id)) => {
-                if Self::apply(cx, edit)
-                    && let Some(doc) = self.doc_mut()
-                {
-                    doc.layer = Some(id);
+                if !Self::apply(cx, edit) {
+                    return false;
                 }
+                self.pick_layers(&cx.world.arena, &[id], crate::select::Op::Replace);
+                self.figure_joint = None;
                 self.toolbox.pick(crate::tools::Tool::Operation);
                 self.toolbox.pick_sub(crate::tools::Tool::Operation, 0);
+                true
             }
-            Err(error) => cx.fail(error),
+            Err(error) => {
+                cx.fail(error);
+                false
+            }
         }
     }
 
@@ -742,7 +763,13 @@ impl SuePaint {
                 .filter_map(|((key, now), _)| now.map(|now| (key, now)))
                 .collect::<Vec<_>>()
         };
-        let layer_changed = changed(&draft.layer_props, layer_now);
+        // A camera dragged back to its original view may have written
+        // default properties that were implicit before the drag.
+        let layer_changed = if view == base {
+            Vec::new()
+        } else {
+            changed(&draft.layer_props, layer_now)
+        };
         let model_changed = changed(&draft.model_props, model_now);
         // Back as it was.
         restore(&mut cx.world.arena, layer, &draft.layer_props);

@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Search the 3D Tool Property sections and star the ones you use.
+  Preview pose drops before applying them, turn a joint in tenths of a
+  degree, or drag labeled camera controls directly on the canvas.
+  Large-head figures, bent arms, wrists and hand shapes have new contour
+  adjustments.
+
 - Pencil has a textured tip and matching outline. Puppet Warp follows
   the shape of selected ink with a triangle mesh.
 - Edit shortcuts by command or key, apply them together and reset one

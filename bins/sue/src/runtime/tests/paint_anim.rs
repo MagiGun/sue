@@ -2457,3 +2457,36 @@ fn sue_paint_steps_between_timelines_from_the_menu() {
     paint.settle(2);
     assert_eq!(shown(&paint), Some(1), "back to the second");
 }
+
+#[test]
+fn camera_orbit_on_a_keyed_3d_layer_undo_restores_the_view() {
+    let mut paint = PaintDriver::new("camera-orbit-keys");
+    let picture = open_picture(&paint);
+    paint.command("anim.timeline.new");
+    paint.settle(3);
+    press(&mut paint, egui::Key::Enter);
+    let layer = super::paint_3d::new_3d(&mut paint, "layer.new.3d");
+    let frame = |paint: &PaintDriver, index| {
+        let arena = &paint.runtime.engine.world.arena;
+        let view = sue_paint::anim::frame_view(arena, picture, index, None, Some(true)).unwrap();
+        sue_paint::composite::flatten_view(arena, picture, Default::default(), Some(&view)).unwrap()
+    };
+    paint.command("anim.key.layer");
+    paint.settle(2);
+    paint.command("anim.next");
+    paint.settle(3);
+    paint.command("anim.key.layer");
+    paint.settle(4);
+    let arena = &paint.runtime.engine.world.arena;
+    assert_eq!(sue_paint::anim::motion::key_times(arena, layer).len(), 2);
+    let first = frame(&paint, 0);
+    let last = frame(&paint, 1);
+    super::paint_3d::drag_control(&mut paint, "Orbit", vec2(50.0, 0.0));
+    paint.settle(6);
+    let turned = frame(&paint, 1);
+    assert!(turned.bytes() != last.bytes(), "orbit changes the view");
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert!(frame(&paint, 0).bytes() == first.bytes());
+    assert!(frame(&paint, 1).bytes() == last.bytes());
+}

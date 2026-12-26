@@ -3,13 +3,18 @@
 //! and the next finger in a fist may be closer than the joint's own skin.
 
 use super::{Mat3, Shaped, dot, smoothstep, sub3, unit};
-use crate::figure::{Joint, Kind, apply, human::at};
+use crate::figure::{
+    Joint, Kind, apply,
+    human::{Tendons, at},
+};
 
 type Point = [f32; 3];
 
 #[derive(Clone, Copy)]
 enum Form {
     ElbowOrKnee,
+    Biceps,
+    Wrist,
     Knuckle,
     Cap { side: f32 },
 }
@@ -25,6 +30,7 @@ pub(crate) struct Patch {
     parent: usize,
     form: Form,
     skin: Vec<Sample>,
+    tendon: Vec<(u32, f32)>,
 }
 
 /// Select the skin once per build, using the shaped lengths, thicknesses
@@ -35,6 +41,7 @@ pub(crate) fn patches(
     ends: &[[Point; 2]],
     points: &[Point],
     weights: &[[(u16, f32); 4]],
+    tendons: impl IntoIterator<Item = Tendons>,
 ) -> Vec<Patch> {
     let mut patches = Vec::new();
     let mut add = |joint: usize, form| {
@@ -48,6 +55,12 @@ pub(crate) fn patches(
         let radius = match form {
             Form::Cap { .. } => thickness * 2.6,
             Form::ElbowOrKnee => reach * 0.6,
+            Form::Biceps => {
+                let upper = joints[parent].bone;
+                0.82 * dot(upper, upper).sqrt()
+            }
+            // Fade out where the thumb leaves the wrist.
+            Form::Wrist => (thickness * 2.).min(reach * 0.45),
             Form::Knuckle => (thickness * 2.4).min(reach * 0.93),
         };
         let palm = joints[parent].parent.is_none()
@@ -76,7 +89,13 @@ pub(crate) fn patches(
                         let outward = smoothstep(-1.8, -0.2, from[1] / thickness);
                         lateral * outward * smoothstep(0.03, 0.5, weight(joint))
                     }
-                    Form::ElbowOrKnee => smoothstep(0.25, 0.75, weight(joint) + weight(parent)),
+                    Form::ElbowOrKnee | Form::Wrist => {
+                        smoothstep(0.25, 0.75, weight(joint) + weight(parent))
+                    }
+                    Form::Biceps => {
+                        smoothstep(0.22, 0.56, distance / radius)
+                            * smoothstep(0.5, 0.9, weight(parent))
+                    }
                     Form::Knuckle => {
                         // A shared palm alone never selects a neighboring digit.
                         let above = if palm { 0. } else { weight(parent) };
@@ -96,6 +115,7 @@ pub(crate) fn patches(
             parent,
             form,
             skin,
+            tendon: Vec::new(),
         });
     };
     if kind == Kind::Body {
@@ -104,6 +124,8 @@ pub(crate) fn patches(
                 add(chain[0], Form::Cap { side: sign });
                 add(chain[1], Form::ElbowOrKnee);
             }
+            add(at::ARMS[side][1], Form::Biceps);
+            add(at::ARMS[side][2], Form::Wrist);
             for joint in at::FINGERS[side]..at::FINGERS[side] + 15 {
                 add(joint, Form::Knuckle);
             }
@@ -111,6 +133,18 @@ pub(crate) fn patches(
     } else if kind == Kind::Hand {
         for joint in 1..16 {
             add(joint, Form::Knuckle);
+        }
+    }
+    for (side, strips) in tendons.into_iter().enumerate() {
+        let first = if kind == Kind::Body {
+            at::FINGERS[side]
+        } else {
+            1
+        };
+        for (digit, strip) in strips.into_iter().enumerate() {
+            if let Some(base) = patches.iter_mut().find(|p| p.joint == first + 3 * digit) {
+                base.tendon = strip;
+            }
         }
     }
     patches
@@ -129,6 +163,40 @@ impl Patch {
         let joint = &shaped.joints[self.joint];
         let thickness = joint.start[0] * size;
         let down = unit(apply(&turn, joint.bone));
+        if let Form::Biceps = self.form {
+            // Fullest at a right angle. Ease off as the forearm comes
+            // against the upper arm. The bend plane follows the shoulder.
+            let arm = unit(sub3(center, above));
+            let cosine = dot(arm, down);
+            let strength = smoothstep(0.94, -0.1, cosine) * smoothstep(-1., -0.55, cosine);
+            if strength <= 0. {
+                return;
+            }
+            let radial = |v| unit(sub3(v, arm.map(|a| a * dot(v, arm))));
+            let inward = radial(down);
+            let bulge = 0.12 * shaped.joints[self.parent].start[0] * size * strength;
+            for sample in &self.skin {
+                let p = &mut points[sample.index as usize];
+                let normal = radial(sub3(*p, center));
+                let lift = sample.weight * bulge * smoothstep(-0.25, 0.9, dot(normal, inward));
+                *p = [0, 1, 2].map(|k| p[k] + normal[k] * lift);
+            }
+            return;
+        }
+        if !self.tendon.is_empty() {
+            // Only closing toward the palm tightens the strip. Spreading
+            // fingers or rotating the entire wrist leaves it at rest.
+            let side = usize::from(self.parent == at::ARMS[1][2]);
+            let back = apply(&parent, apply(&shaped.hands[side], [0., 0., -1.]));
+            let tension = smoothstep(0.12, 0.96, -dot(down, back));
+            if tension > 0. {
+                for &(index, height) in &self.tendon {
+                    let p = &mut points[index as usize];
+                    let lift = 1.8 * height * size * tension;
+                    *p = [0, 1, 2].map(|k| p[k] + back[k] * lift);
+                }
+            }
+        }
         if let Form::Cap { .. } = self.form {
             // A high arm or thigh compresses the blended deltoid or hip.
             // Return part of its lost radius, bounded by the shaped limb's
@@ -150,6 +218,7 @@ impl Patch {
         }
         let (before, factor) = match self.form {
             Form::Knuckle => (unit(apply(&parent, joint.bone)), 0.36),
+            Form::Wrist => (unit(apply(&parent, joint.bone)), 0.42),
             _ => (unit(sub3(center, above)), 0.5),
         };
         let half_cos = ((1. + dot(before, down)).clamp(0., 2.) * 0.5).sqrt();
@@ -176,6 +245,101 @@ mod tests {
 
     fn length(v: Point) -> f32 {
         dot(v, v).sqrt()
+    }
+
+    #[test]
+    fn a_flexed_upper_arm_fills_out_toward_its_own_forearm() {
+        let body = Body::default();
+        let shaped = human::shaped(&body);
+        for [_, elbow, _] in at::ARMS {
+            let patch = shaped
+                .patches
+                .iter()
+                .find(|p| p.joint == elbow && matches!(p.form, Form::Biceps))
+                .unwrap();
+            let mut pose = Pose::rest();
+            pose.0[patch.parent] = [0., 35., 50.];
+            pose.0[patch.joint] = [-90., 0., 0.];
+            let placed = human::posed(&pose, &shaped, &body);
+            let mut points = skin::blended(&shaped, &pose, &placed, 1.);
+            let fore = unit(apply(
+                &placed[patch.joint].1,
+                shaped.joints[patch.joint].bone,
+            ));
+            let before: Vec<_> = patch
+                .skin
+                .iter()
+                .map(|s| points[s.index as usize])
+                .collect();
+            patch.apply(&mut points, &placed, &shaped, 1.);
+            let lift = patch
+                .skin
+                .iter()
+                .zip(before)
+                .map(|(s, p)| dot(fore, sub3(points[s.index as usize], p)))
+                .fold(0_f32, f32::max);
+            assert!((0.001..0.01).contains(&lift), "elbow {elbow}: {lift}");
+        }
+    }
+
+    #[test]
+    fn bent_wrists_round_on_the_outside_and_twist_stays_free() {
+        let body = Body::default();
+        let shaped = human::shaped(&body);
+        for [_, _, wrist] in at::ARMS {
+            let patch = shaped.patches.iter().find(|p| p.joint == wrist).unwrap();
+            for bend in [-85., 0., 85.] {
+                let mut pose = Pose::rest();
+                pose.0[wrist] = [bend, 20., 0.];
+                let placed = human::posed(&pose, &shaped, &body);
+                let mut points = skin::blended(&shaped, &pose, &placed, 1.);
+                let before: Vec<_> = patch
+                    .skin
+                    .iter()
+                    .map(|s| points[s.index as usize])
+                    .collect();
+                patch.apply(&mut points, &placed, &shaped, 1.);
+                let mut rounded = 0;
+                for (sample, p) in patch.skin.iter().zip(before) {
+                    let q = points[sample.index as usize];
+                    let center = placed[wrist].0;
+                    assert!(length(sub3(q, center)) + 1e-6 >= length(sub3(p, center)));
+                    if length(sub3(q, p)) > 1e-5 {
+                        rounded += 1;
+                    }
+                }
+                assert_eq!(rounded > 0, bend != 0., "wrist {wrist} bend {bend}");
+            }
+        }
+    }
+
+    #[test]
+    fn closing_one_finger_tightens_only_its_tendon() {
+        let hand = Body {
+            kind: Kind::Hand,
+            ..Body::default()
+        }
+        .with_slider("prominence", 1.);
+        let shaped = human::shaped(&hand);
+        let mut pose = Pose(vec![[0.; 3]; 16]);
+        pose.0[4][0] = 85.;
+        let placed = human::posed(&pose, &shaped, &hand);
+        let before = skin::blended(&shaped, &pose, &placed, 1.);
+        let after = skin::skinned(&shaped, &pose, &placed, 1.);
+        for joint in [1, 4, 7, 10] {
+            let patch = shaped.patches.iter().find(|p| p.joint == joint).unwrap();
+            let mut raised = 0;
+            for &(index, _) in &patch.tendon {
+                let i = index as usize;
+                // Keep clear of the knuckle itself.
+                if before[i][1] < 0.07 && before[i][2] - after[i][2] > 1e-5 {
+                    raised += 1;
+                }
+            }
+            assert_eq!(raised > 0, joint == 4, "finger joint {joint}");
+        }
+        let smooth = human::shaped(&hand.with_slider("prominence", 0.));
+        assert!(smooth.patches.iter().all(|patch| patch.tendon.is_empty()));
     }
 
     #[test]

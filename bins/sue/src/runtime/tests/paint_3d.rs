@@ -9,6 +9,7 @@ use egui::pos2;
 
 mod library;
 mod pose;
+mod wheel;
 
 /// The whole arena as bytes: entities, ids, components, properties and
 /// relations, so two states compare exactly.
@@ -140,6 +141,10 @@ pub(super) fn control(paint: &mut PaintDriver, name: &str) -> egui::Rect {
             )
         });
         let (x, top, bottom) = band(paint);
+        let top = told
+            .iter()
+            .filter(|(label, _, _)| label == "Search 3D")
+            .fold(top, |edge, (_, _, rect)| edge.max(rect.bottom() + 4.));
         let y = found.center().y;
         if y >= top && y <= bottom {
             return found;
@@ -229,6 +234,24 @@ pub(super) fn text_shown(paint: &mut PaintDriver, text: &str) -> egui::Rect {
 pub(super) fn show_tool_property(paint: &mut PaintDriver) {
     paint.settle(2);
     paint.click_text("Tool Property");
+    // The following workflows cover every control, including folded
+    // detail sections. Use the same shortcut as someone browsing them.
+    if !step_named(paint, Vec::new())
+        .iter()
+        .any(|(name, _)| name == "Collapse all 3D sections")
+    {
+        click_property_header(paint, "Expand all 3D sections");
+    }
+}
+
+/// The search and section buttons are outside the scrolling band.
+fn click_property_header(paint: &mut PaintDriver, name: &str) {
+    let rect = step_named(paint, Vec::new())
+        .into_iter()
+        .find(|(label, _)| label == name)
+        .unwrap_or_else(|| panic!("Missing 3D header control {name}"))
+        .1;
+    click_property_at(paint, rect.center());
 }
 
 /// Drags from the middle of the control named `name` by `by`, in small
@@ -241,6 +264,10 @@ pub(super) fn drag_control(paint: &mut PaintDriver, name: &str, by: egui::Vec2) 
 /// Clicks the middle of the control named `name`.
 pub(super) fn click_control(paint: &mut PaintDriver, name: &str) {
     let at = control(paint, name).center();
+    click_property_at(paint, at);
+}
+
+fn click_property_at(paint: &mut PaintDriver, at: egui::Pos2) {
     let press = |pressed| egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,
@@ -607,6 +634,51 @@ fn sue_paint_3d_material_controls_edit_the_import_and_restore_exactly() {
             assert!(!materials(p).shows_picture(0));
         },
     );
+}
+
+#[test]
+fn sue_paint_3d_filter_reveals_one_face_control_without_changing_the_figure() {
+    let mut paint = PaintDriver::new("paint-3d-filter");
+    paint.command("layer.new.figure");
+    paint.settle(6);
+    paint.click_text("Tool Property");
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let names = |paint: &mut PaintDriver| {
+        step_named(paint, Vec::new())
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    let folded = names(&mut paint);
+    for title in [
+        "Pose and Hands",
+        "Body",
+        "Camera and Object",
+        "Lighting",
+        "Effects",
+    ] {
+        assert!(folded.iter().any(|label| label == title), "{title}");
+    }
+    assert!(!folded.iter().any(|name| name == "Nose length"));
+    click_property_header(&mut paint, "Search 3D");
+    paint.step(vec![egui::Event::Text("NoSe LeNgTh".to_owned())]);
+    paint.settle(3);
+    let found = names(&mut paint);
+    assert!(found.iter().any(|name| name == "Nose length"));
+    assert!(
+        !found
+            .iter()
+            .any(|name| name == "Nose width" || name == "Camera and Object")
+    );
+    click_property_header(&mut paint, "Add Face to favorites");
+    assert!(
+        names(&mut paint)
+            .iter()
+            .any(|name| name == "Remove Face from favorites")
+    );
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    assert!(arena_bytes(&paint) == before);
 }
 
 #[test]

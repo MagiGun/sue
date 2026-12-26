@@ -1,21 +1,22 @@
 //! The Object tool's compact figure controls. Pose and camera gestures
 //! stay separate even when the model fills the entire canvas.
 
-use egui::{Align2, Pos2, Rect, StrokeKind, Ui, Vec2, vec2};
+use egui::{Pos2, Rect, Sense, StrokeKind, Ui, Vec2, vec2};
 use sue_core::EntityId;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Radius, TextRole};
 use sue_wm::{AppletContext, Theme};
 
 use super::FigureSight;
+use super::camera;
 use super::rig::Hit;
 use crate::figure;
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{PICKS_3D, Tool};
 use crate::view::{View, ZOOM_RANGE};
 
-#[derive(Default)]
 pub(crate) struct PoseControls {
+    pub(crate) show_camera_bar: bool,
     camera: Option<(EntityId, u8)>,
     // Each open tab has a unique canvas key, even for a second view
     // of the same picture. No return position crosses tab boundaries.
@@ -23,8 +24,19 @@ pub(crate) struct PoseControls {
     pub(super) parts: Option<(EntityId, Vec<usize>)>,
 }
 
+impl Default for PoseControls {
+    fn default() -> Self {
+        Self {
+            show_camera_bar: true,
+            camera: None,
+            previous: Default::default(),
+            parts: None,
+        }
+    }
+}
+
 impl PoseControls {
-    pub(super) fn camera(&self, layer: EntityId) -> Option<u8> {
+    pub(crate) fn camera(&self, layer: EntityId) -> Option<u8> {
         self.camera
             .filter(|(id, _)| *id == layer)
             .map(|(_, mode)| mode)
@@ -59,6 +71,7 @@ enum Action {
     Orbit,
     Pan,
     Dolly,
+    Reset,
     Cycle,
     Focus,
     Restore,
@@ -67,7 +80,23 @@ enum Action {
     Right,
 }
 
+enum Control {
+    Pick(Action),
+    Camera(camera::Change),
+}
+
+const CAMERA: [Action; 4] = [Action::Orbit, Action::Pan, Action::Dolly, Action::Reset];
+
 impl Action {
+    fn mode(self) -> Option<u8> {
+        match self {
+            Self::Orbit => Some(0),
+            Self::Pan => Some(1),
+            Self::Dolly => Some(2),
+            _ => None,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Self::Pose => "figure.pose",
@@ -77,6 +106,7 @@ impl Action {
             Self::Orbit => "figure.orbit",
             Self::Pan => "figure.pan",
             Self::Dolly => "figure.dolly",
+            Self::Reset => "figure.camera-reset",
             Self::Cycle => "figure.cycle",
             Self::Focus => "figure.focus-hand",
             Self::Restore => "figure.restore-view",
@@ -92,9 +122,10 @@ impl Action {
             Self::Camera => (Icon::Cube, tr!("camera-view"), camera.is_some()),
             Self::Library => (Icon::MaterialPose, tr!("pose-lib-title"), false),
             Self::Views => (Icon::Cube, tr!("views-3d-title"), false),
-            Self::Orbit => (Icon::ToolRotateView, tr!("turn-camera"), camera == Some(0)),
-            Self::Pan => (Icon::ToolHand, tr!("pan-camera"), camera == Some(1)),
-            Self::Dolly => (Icon::ToolZoom, tr!("zoom-camera"), camera == Some(2)),
+            Self::Orbit => (Icon::ToolRotateView, tr!("drag-orbit"), camera == Some(0)),
+            Self::Pan => (Icon::ToolHand, tr!("drag-pan"), camera == Some(1)),
+            Self::Dolly => (Icon::ToolZoom, tr!("drag-zoom"), camera == Some(2)),
+            Self::Reset => (Icon::Reset, tr!("reset"), false),
             Self::Cycle => (Icon::Layers, tr!("pose-pick-next"), false),
             Self::Focus => (Icon::ZoomIn, tr!("pose-focus-hand"), false),
             Self::Restore => (Icon::ZoomOut, tr!("pose-restore-view"), true),
@@ -146,28 +177,72 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) -> bool {
-        if !self.ready
-            || self.toolbox.tool() != Tool::Operation
-            || self.toolbox.current().mode != 0
-            || self.toolbox.current().objects & PICKS_3D == 0
-            || self.transform.is_some()
-            || self.light_tool
-            || self.surface_tool.move_objects
-        {
+        if !self.ready || self.transform.is_some() || self.warp.is_some() || self.light_tool {
             return false;
         }
         let Some(layer) = self.layer() else {
             return false;
         };
-        let Some(sight) = self.figure_sight(&cx.world.arena, layer) else {
+        let arena = &cx.world.arena;
+        if !crate::three::scene::editable(arena, layer) {
             return false;
-        };
-        if !sight.editable
-            || self.surface_tool.paint && self.surface_tool.model == Some(sight.model)
+        }
+        // A control that held keyboard focus before a modal opened must
+        // not consume its navigation keys or edit the underlying picture.
+        if self.dialog.is_some()
+            || self.sheet.is_some()
+            || self.files.dialog_open()
+            || self.menubar.is_open()
+            || self.checking_cels()
         {
             return true;
         }
+        let touch = sue_wm::widgets::is_touch(ui.ctx());
+        let area = viewport.shrink(if self.ruler_bar { 26.0 } else { 6.0 });
+        let object = self.toolbox.tool() == Tool::Operation
+            && self.toolbox.current().mode == 0
+            && self.toolbox.current().objects & PICKS_3D != 0
+            && !self.surface_tool.move_objects
+            && !(self.surface_tool.paint
+                && self.surface_tool.model == crate::three::model_of(arena, layer));
+        let show = self.pose_controls.show_camera_bar;
+        if !show && !touch {
+            self.pose_controls.camera = None;
+        }
         let camera = self.pose_controls.camera(layer);
+        // A single direct drag is also useful while painting a material,
+        // with another tool active, or on a model without a skeleton.
+        let sight = if object {
+            self.figure_sight(arena, layer)
+        } else {
+            None
+        };
+        let Some(sight) = sight else {
+            if touch || !show || self.hide > 0.8 {
+                return false;
+            }
+            let selected = object.then_some(camera.unwrap_or(0));
+            if self.gesture.is_none() {
+                match toolbar(ui, area, &CAMERA, selected, false, None, theme) {
+                    Some(Control::Camera(change)) => {
+                        self.apply_camera_control(layer, change, size, cx)
+                    }
+                    Some(Control::Pick(action)) if object => {
+                        self.pose_controls.camera = action.mode().map(|mode| (layer, mode));
+                    }
+                    _ => {}
+                }
+            } else if let Some(Gesture::Orbit {
+                mode, grab: None, ..
+            }) = self.gesture
+            {
+                draw_caption(ui, area, &camera_caption(mode), theme);
+            }
+            return object;
+        };
+        if !sight.editable {
+            return true;
+        }
         let rig = if camera.is_none() {
             self.project_rig(&sight, viewport, size, cx)
         } else {
@@ -212,11 +287,26 @@ impl SuePaint {
             if hover.is_some() && self.gesture.is_none() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            caption = rig.caption(active);
+            caption = rig.caption(active, self.figure_limits);
         }
-        let touch = sue_wm::widgets::is_touch(ui.ctx());
-        if (!touch && self.gesture.is_some()) || self.hide > 0.8 {
+        if self.hide > 0.8 {
             return true;
+        }
+        if let Some(Gesture::Orbit {
+            mode, grab: None, ..
+        }) = self.gesture
+        {
+            caption = Some(camera_caption(mode));
+        } else if let Some(mode) = camera {
+            caption = Some(camera_caption(mode));
+        }
+        if touch || self.gesture.is_some() {
+            if let Some(label) = caption.as_deref() {
+                draw_caption(ui, area, label, theme);
+            }
+            if !touch {
+                return true;
+            }
         }
         let next = self.pose_controls.next(sight.model, self.figure_joint);
         let limb = rig
@@ -224,7 +314,13 @@ impl SuePaint {
             .and_then(|rig| rig.chosen)
             .and_then(|joint| figure::limb_of(&sight.body, joint));
         let pinned = limb.is_some_and(|limb| pins.contains(&limb[2]));
-        let mut commands = vec![Action::Pose, Action::Camera];
+        let mut commands = Vec::new();
+        if touch || show {
+            commands.extend([Action::Pose, Action::Camera]);
+        }
+        if (touch && camera.is_some()) || (!touch && show) {
+            commands.extend(CAMERA);
+        }
         let hand = rig
             .as_ref()
             .and_then(|r| hand_of(sight.body.kind, r.chosen?));
@@ -236,9 +332,7 @@ impl SuePaint {
         } else if hand.is_some() {
             commands.push(Action::Focus);
         }
-        if camera.is_some() {
-            commands.extend([Action::Orbit, Action::Pan, Action::Dolly]);
-        } else {
+        if camera.is_none() {
             if next.is_some() {
                 commands.push(Action::Cycle);
             }
@@ -266,13 +360,16 @@ impl SuePaint {
                 .collect::<Vec<_>>();
             band.show(ui, &slots, theme).and_then(|id| {
                 let action = id.strip_prefix("launcher.")?;
-                commands.iter().copied().find(|a| a.id() == action)
+                commands
+                    .iter()
+                    .copied()
+                    .find(|a| a.id() == action)
+                    .map(Control::Pick)
             })
         } else {
-            let inset = if self.ruler_bar { 26.0 } else { 6.0 };
             toolbar(
                 ui,
-                viewport.shrink(inset),
+                area,
                 &commands,
                 camera,
                 pinned,
@@ -280,8 +377,13 @@ impl SuePaint {
                 theme,
             )
         };
-        let Some(action) = selected else {
-            return true;
+        let action = match selected {
+            None => return true,
+            Some(Control::Camera(change)) => {
+                self.apply_camera_control(layer, change, size, cx);
+                return true;
+            }
+            Some(Control::Pick(action)) => action,
         };
         match action {
             Action::Pose => self.pose_controls.camera = None,
@@ -290,6 +392,7 @@ impl SuePaint {
             Action::Camera | Action::Orbit => self.pose_controls.camera = Some((layer, 0)),
             Action::Pan => self.pose_controls.camera = Some((layer, 1)),
             Action::Dolly => self.pose_controls.camera = Some((layer, 2)),
+            Action::Reset => self.apply_camera_control(layer, camera::Change::Reset, size, cx),
             Action::Cycle => self.figure_joint = next,
             Action::Focus | Action::Restore => {
                 self.pose_controls
@@ -390,6 +493,37 @@ fn focused_view(
     Some(view)
 }
 
+fn camera_caption(mode: u8) -> String {
+    let mode = match mode {
+        1 => tr!("drag-pan"),
+        2 => tr!("drag-zoom"),
+        _ => tr!("drag-orbit"),
+    };
+    tr!("pose-camera-active", mode = mode.as_str())
+}
+
+fn draw_caption(ui: &Ui, area: Rect, caption: &str, theme: &Theme) {
+    let pad = vec2(theme.space(ui::Space::P8), theme.space(ui::Space::P4));
+    let room = area.shrink2(pad);
+    if !room.is_positive() {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(area);
+    let font = theme.text_font(TextRole::Caption);
+    let text = painter.layout(caption.to_owned(), font, theme.text, room.width());
+    let chip = Rect::from_min_size(area.min, text.size() + pad * 2.);
+    if area.contains_rect(chip) {
+        painter.rect_filled(chip, theme.corner(Radius::Lg), theme.panel);
+        painter.galley(room.min, text, theme.text);
+        let response = ui.interact(
+            chip,
+            ui.scope_id().with("sue-figure-caption"),
+            Sense::hover(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, caption));
+    }
+}
+
 fn toolbar(
     ui: &Ui,
     area: Rect,
@@ -398,31 +532,64 @@ fn toolbar(
     pinned: bool,
     caption: Option<&str>,
     theme: &Theme,
-) -> Option<Action> {
-    let touch = ui::Density::of(ui) == ui::Density::Touch;
-    let side = if touch { 44.0 } else { 30.0 };
-    let pad = 3.0;
-    let count = actions.len() as f32;
-    let minimum = side * count + pad * 2.0;
-    let vertical = area.width() < 500.0 && area.height() >= minimum;
-    let labels = !vertical && area.width() >= minimum + 145.0;
-    let name_pin = labels && area.width() >= minimum + 205.;
-    let width = |action| {
-        if name_pin && action == Action::Pin {
-            if touch { 114.0 } else { 100.0 }
-        } else if labels && matches!(action, Action::Pose | Action::Camera) {
-            if touch { 88.0 } else { 78.0 }
-        } else {
-            side
+) -> Option<Control> {
+    if actions.is_empty() {
+        if let Some(caption) = caption {
+            draw_caption(ui, area, caption, theme);
         }
+        return None;
+    }
+    let density = ui::Density::of(ui);
+    let side = density.min_hit().max(30.);
+    let pad = 3.;
+    let room = area.shrink(pad);
+    if room.width() < side || room.height() < side {
+        return None;
+    }
+    // Measure translated labels at the current text size. Wrap in a narrow
+    // canvas before falling back to icons in a very short, tiled view.
+    let items = actions
+        .iter()
+        .map(|&action| {
+            let (icon, label, selected) = action.appearance(camera, pinned);
+            let width = if matches!(action, Action::Pose | Action::Camera | Action::Pin)
+                || CAMERA.contains(&action)
+            {
+                ui::button(action.id(), &label)
+                    .size(ui.painter(), theme, density)
+                    .x
+                    .max(side)
+            } else {
+                side
+            };
+            (action, icon, label, selected, width)
+        })
+        .collect::<Vec<_>>();
+    let layout = |compact: bool| {
+        let mut at = room.min;
+        let mut bounds = Rect::NOTHING;
+        let mut buttons = Vec::with_capacity(items.len());
+        for &(_, _, _, _, width) in &items {
+            let width = if compact || width > room.width() {
+                side
+            } else {
+                width
+            };
+            if at.x + width > room.right() {
+                at.x = room.left();
+                at.y += side;
+            }
+            let rect = Rect::from_min_size(at, vec2(width, side));
+            bounds = bounds.union(rect);
+            buttons.push(rect);
+            at.x += width;
+        }
+        (bounds.expand(pad), buttons)
     };
-    let length: f32 = actions.iter().copied().map(width).sum();
-    let size = if vertical {
-        vec2(side, length)
-    } else {
-        vec2(length, side)
-    };
-    let bar = Rect::from_min_size(area.min, size + Vec2::splat(pad) * 2.0);
+    let (mut bar, mut buttons) = layout(false);
+    if !area.contains_rect(bar) {
+        (bar, buttons) = layout(true);
+    }
     if !area.contains_rect(bar) {
         return None;
     }
@@ -431,64 +598,55 @@ fn toolbar(
     painter.rect_filled(bar, radius, theme.panel);
     painter.rect_stroke(bar, radius, theme.hairline(), StrokeKind::Inside);
     sue_wm::cover::cover(ui.ctx(), ui.layer_id(), bar);
-    let mut at = bar.min + Vec2::splat(pad);
     let mut picked = None;
-    for &action in actions {
-        let size = vec2(width(action), side);
-        let rect = Rect::from_min_size(at, size);
-        let (icon, label, selected) = action.appearance(camera, pinned);
-        if matches!(action, Action::Focus | Action::Restore) {
+    for ((action, icon, label, selected, _), rect) in items.into_iter().zip(buttons) {
+        if matches!(action, Action::Focus | Action::Restore) || CAMERA.contains(&action) {
             crate::launchers::note_mark(ui.ctx(), action.id(), rect.center());
         }
         let id = ("sue-figure-control", action);
-        let pressed = if labels && matches!(action, Action::Pose | Action::Camera)
-            || name_pin && action == Action::Pin
-        {
+        let keys = match action {
+            Action::Orbit | Action::Pan | Action::Dolly => tr!("pose-camera-keys"),
+            _ => String::new(),
+        };
+        let button = if rect.width() > side {
             let hint = match action {
                 Action::Pose => tr!("pose-manipulate-hint"),
                 Action::Camera => tr!("pose-camera-hint"),
+                Action::Orbit => tr!("pose-camera-orbit"),
+                Action::Pan => tr!("pose-camera-pan"),
+                Action::Dolly => tr!("pose-camera-zoom"),
+                Action::Reset => tr!("pose-camera-reset"),
                 _ => label.clone(),
             };
-            ui::toggle_button(id, &label, selected)
-                .hint(&hint)
-                .show_at(ui, rect, theme)
-                .clicked()
+            let widget = if action == Action::Reset {
+                ui::button(id, &label)
+            } else {
+                ui::toggle_button(id, &label, selected)
+            };
+            widget.hint(&hint).shortcut(&keys).show_at(ui, rect, theme)
         } else {
             ui::icon_button(id, icon, &label)
-                .min_icon_size(if touch { 22.0 } else { 17.0 })
+                .min_icon_size(17.)
                 .selected(selected)
+                .shortcut(&keys)
                 .show_at(ui, rect, theme)
-                .clicked()
         };
-        if pressed {
-            picked = Some(action);
-        }
-        if vertical {
-            at.y += size.y;
-        } else {
-            at.x += size.x;
+        if let Some(mode) = action.mode()
+            && let Some(change) = camera::input(ui, mode, &button)
+        {
+            picked = Some(Control::Camera(change));
+        } else if button.clicked() {
+            picked = Some(if action == Action::Reset {
+                Control::Camera(camera::Change::Reset)
+            } else {
+                Control::Pick(action)
+            });
         }
     }
     if let Some(caption) = caption {
-        let font = theme.text_font(TextRole::Caption);
-        let label = painter.layout_no_wrap(caption.to_owned(), font, theme.text);
-        let size = label.size() + vec2(theme.space(ui::Space::P12), pad + pad);
-        let at = if vertical {
-            bar.right_top() + Vec2::X * theme.space(ui::Space::P4)
-        } else {
-            bar.left_bottom() + Vec2::Y * theme.space(ui::Space::P4)
-        };
-        let chip = Rect::from_min_size(at, size);
-        if area.contains_rect(chip) {
-            painter.rect_filled(chip, radius, theme.panel);
-            painter.text(
-                chip.center(),
-                Align2::CENTER_CENTER,
-                caption,
-                theme.text_font(TextRole::Caption),
-                theme.text,
-            );
-        }
+        let mut below = area;
+        below.min.y = bar.bottom() + theme.space(ui::Space::P4);
+        draw_caption(ui, below, caption, theme);
     }
     picked
 }

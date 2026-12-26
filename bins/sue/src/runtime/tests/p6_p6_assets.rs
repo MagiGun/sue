@@ -1203,6 +1203,129 @@ fn step_00_58_39_drag_a_pose_onto_a_3d_model() {
     );
 }
 
+fn held_pose(paint: &mut PaintDriver, from: Pos2, at: Pos2) {
+    paint.step(vec![egui::Event::PointerMoved(from)]);
+    paint.step(vec![primary(from, true)]);
+    paint.step(vec![egui::Event::PointerMoved(at)]);
+    paint.settle(2);
+}
+
+fn pose_preview(paint: &PaintDriver) -> Option<(egui::TextureId, [usize; 2])> {
+    paint
+        .ctx
+        .tex_manager()
+        .read()
+        .allocated()
+        .find_map(|(id, meta)| (meta.name == "sue-pose-drop").then_some((*id, meta.size)))
+}
+
+#[test]
+fn material_pose_hover_switches_destinations_and_escape_cancels_until_release() {
+    let mut paint = PaintDriver::new("pose-drop-preview");
+    paint.command("layer.new.figure");
+    paint.settle(6);
+    let from = thumb(&material_folder(&mut paint, "Poses"), "T-pose").center();
+    let target = middle(&paint);
+    let empty = target + vec2(-250., -150.);
+    let depth = paint.runtime.engine.history.depth();
+    let before = arena_bytes(&paint);
+    held_pose(&mut paint, from, target);
+    assert!(paint.rect_of("Apply Pose").is_some());
+    assert!(paint.rect_of("Add Figure").is_none());
+    let ghost = pose_preview(&paint).expect("a rendered preview while held");
+    assert!(
+        ghost
+            .1
+            .into_iter()
+            .all(|dimension| (1..=384).contains(&dimension))
+    );
+    paint.settle(2);
+    assert_eq!(
+        pose_preview(&paint),
+        Some(ghost),
+        "the same target reuses its preview"
+    );
+    paint.step(vec![egui::Event::PointerMoved(empty)]);
+    assert!(paint.rect_of("Add Figure").is_some());
+    assert!(paint.rect_of("Apply Pose").is_none());
+    let selected = paint.rect_of("Apply to selected (Alt)").unwrap().center();
+    paint.step(vec![egui::Event::PointerMoved(selected)]);
+    assert!(paint.rect_of("Apply Pose").is_some());
+    let add = paint.rect_of("Add Figure (Shift)").unwrap().center();
+    paint.step(vec![egui::Event::PointerMoved(add)]);
+    assert!(paint.rect_of("Add Figure").is_some());
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+
+    // Keep the button down after Escape. A source that recreated the
+    // payload every frame would drop the pose at the next release.
+    press(&mut paint, egui::Key::Escape);
+    assert!(
+        pose_preview(&paint).is_none(),
+        "the drag released its preview"
+    );
+    paint.step(vec![egui::Event::PointerMoved(target)]);
+    assert!(paint.rect_of("Apply Pose").is_none());
+    paint.step(vec![primary(target, false)]);
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+
+    held_pose(&mut paint, from, target);
+    paint.step(vec![egui::Event::PointerMoved(from)]);
+    paint.step(vec![primary(from, false)]);
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+
+    paint.command("layer.toggle.lock");
+    paint.settle(3);
+    let locked = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    held_pose(&mut paint, from, target);
+    assert!(paint.rect_of("No editable target").is_some());
+    paint.step(vec![primary(target, false)]);
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == locked);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+}
+
+#[test]
+fn material_pose_explicit_drop_targets_each_make_one_undoable_edit() {
+    let mut paint = PaintDriver::new("pose-drop-choices");
+    paint.command("layer.new.figure");
+    paint.settle(6);
+    let figure = layers(&paint).last().unwrap().id;
+    let start = model_bytes(&paint, figure);
+    let count = layers(&paint).len();
+    let from = thumb(&material_folder(&mut paint, "Poses"), "T-pose").center();
+    let target = middle(&paint);
+    let drop_on = |paint: &mut PaintDriver, action: &str| {
+        let depth = paint.runtime.engine.history.depth();
+        held_pose(paint, from, target);
+        let at = paint.rect_of(action).unwrap().center();
+        paint.step(vec![egui::Event::PointerMoved(at)]);
+        paint.step(vec![primary(at, false)]);
+        paint.settle(3);
+        assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    };
+    undo_pair(
+        &mut paint,
+        "apply to the selected figure",
+        |paint| drop_on(paint, "Apply to selected (Alt)"),
+        |paint| model_bytes(paint, figure) != start,
+    );
+    assert_eq!(layers(&paint).len(), count);
+    let posed = model_bytes(&paint, figure);
+    undo_pair(
+        &mut paint,
+        "add another figure",
+        |paint| drop_on(paint, "Add Figure (Shift)"),
+        |paint| layers(paint).len() == count + 1,
+    );
+    assert!(model_bytes(&paint, figure) == posed);
+}
+
 /// 00:58:56 to 00:59:19: 3D backgrounds and small objects of Sue Paint's
 /// own, each put on the canvas as a 3D layer. (Characters with physics
 /// are Clip Studio's downloaded character models: excluded, as the

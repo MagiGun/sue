@@ -109,7 +109,12 @@ impl WarpSession {
             pixels.copy_from_slice(&self.before);
         } else if let Some(piece) = &self.selected {
             pixels.copy_from_slice(&self.before);
-            for (p, s) in pixels.chunks_exact_mut(4).zip(piece.chunks_exact(4)) {
+            for (p, s) in pixels
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(piece.as_chunks::<4>().0)
+            {
                 p[3] -= s[3];
                 if p[3] == 0 && s[3] != 0 {
                     p[..3].fill(0);

@@ -3459,6 +3459,82 @@ mod preview {
         std::fs::write(path, png).unwrap();
     }
 
+    /// Matched views in the ordinary clay material, with the same pose
+    /// and camera for every build and ratio. The second sheet compares
+    /// elbow and wrist flexion and three stages of closing the hand.
+    #[test]
+    #[ignore = "writes matched drawing figures under SUE_FIGURE_PREVIEW"]
+    fn proportion_and_hand_sheets() {
+        let Ok(folder) = std::env::var("SUE_FIGURE_PREVIEW") else {
+            return;
+        };
+        std::fs::create_dir_all(&folder).unwrap();
+        let plain = Body {
+            guides: false,
+            ..Body::default()
+        };
+        let pose = plain.standing();
+        let view = |yaw, pitch| View3D {
+            yaw,
+            pitch,
+            distance: 3.1,
+            ..crate::three::figure_view(Kind::Body)
+        };
+        let mut tiles = Vec::new();
+        let size = [248, 360];
+        for build in Build::ALL {
+            for yaw in [15., 90.] {
+                for heads in [7.5, 4., 3., 2.] {
+                    let body = Body {
+                        build,
+                        heads,
+                        ..plain
+                    };
+                    tiles.push(tile(&pose, &body, &view(yaw, 2.), body.frame(), size));
+                }
+            }
+        }
+        sheet(
+            &format!("{folder}/matched-proportions.png"),
+            &tiles,
+            size,
+            4,
+        );
+        tiles.clear();
+        let size = [336, 336];
+        for angle in [0., -90., -135.] {
+            let mut pose = Pose::rest();
+            pose.0[5][2] = 22.;
+            pose.0[6][0] = angle;
+            let arm = solve(&pose, &plain);
+            let middle = [0, 1, 2].map(|k| (arm[5].0[k] + arm[6].0[k]) * 0.5);
+            tiles.push(tile(&pose, &plain, &view(80., 4.), (middle, 0.5), size));
+        }
+        for angle in [-85., 0., 85.] {
+            let mut pose = Pose::rest();
+            pose.0[7][0] = angle;
+            let wrist = solve(&pose, &plain)[7].0;
+            tiles.push(tile(&pose, &plain, &view(90., 0.), (wrist, 0.22), size));
+        }
+        let hand = Body {
+            kind: Kind::Hand,
+            ..plain
+        }
+        .with_slider("prominence", 1.);
+        for yaw in [165., 35.] {
+            for pick in [0, 6, 2] {
+                tiles.push(tile(
+                    &hand.preset(pick),
+                    &hand,
+                    &view(yaw, 12.),
+                    hand.frame(),
+                    size,
+                ));
+            }
+        }
+        sheet(&format!("{folder}/matched-hands.png"), &tiles, size, 3);
+    }
+
     /// Only the new gestures. Both rows follow the preset menu left to
     /// right. The second body row uses the narrower shoulder build.
     #[test]

@@ -225,7 +225,9 @@ impl SuePaint {
         } else {
             ui.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(sheet.state().with("room")));
         }
-        if shown.dismissed {
+        // A modal palette covers the entire canvas, including the clear
+        // part above the sheet. Let the active pose drag reach the canvas.
+        if shown.dismissed || Self::dropping_pose(ui.ctx()) {
             self.sheet = None;
         }
         // A row that ran a command, or a tile that picked a tool, closes

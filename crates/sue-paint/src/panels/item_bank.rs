@@ -255,7 +255,10 @@ impl SuePaint {
         let (Some(at), true) = (at, released) else {
             return;
         };
-        if !self.viewport.contains(at) {
+        // Taking a payload clears it even if it belongs to another
+        // target, such as the canvas's live pose preview.
+        if !self.viewport.contains(at) || !egui::DragAndDrop::has_payload_of_type::<CanvasDrop>(ctx)
+        {
             return;
         }
         let Some(dropped) = egui::DragAndDrop::take_payload::<CanvasDrop>(ctx) else {

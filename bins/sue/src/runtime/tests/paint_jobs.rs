@@ -471,7 +471,7 @@ fn file_menu_exports_numbered_transparent_cels_as_tga() {
     for file in names {
         let bytes = std::fs::read(dir.join(file)).unwrap();
         let image = sue_io::decode_picture(&bytes, Some(sue_io::PictureFormat::Tga)).unwrap();
-        let mut pixels = image.bytes().unwrap().chunks_exact(4);
+        let mut pixels = image.bytes().unwrap().as_chunks::<4>().0.iter();
         assert!(
             pixels.clone().any(|pixel| pixel[3] == 0),
             "transparent background"

@@ -14,6 +14,8 @@
 //! hands.
 
 pub(crate) mod face;
+#[cfg(test)]
+mod proportions;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -496,8 +498,8 @@ fn follows(skin: &[(u16, f32); 4], of: &[usize]) -> f32 {
 /// ratio.
 const HEAD_GROUP: [usize; 4] = [at::HEAD, at::JAW, at::EYES[0], at::EYES[1]];
 
-/// Grows or shrinks the head about its joint so the body stands `heads`
-/// heads tall, then stands the body on the ground `tall` high.
+/// Sizes the head so the body stands `heads` heads tall, then stands
+/// the body on the ground `tall` high.
 fn proportioned(
     points: &mut [[f32; 3]],
     joints: &mut [[[f32; 3]; 2]],
@@ -511,29 +513,48 @@ fn proportioned(
             (low.min(p[1]), high.max(p[1]))
         });
     let mut top = high;
-    if let Some(heads) = heads {
-        let pivot = joints[at::HEAD][0];
+    if let Some(heads) = heads.filter(|heads| heads.is_finite()) {
+        let heads = heads.clamp(*Body::RATIOS.start(), *Body::RATIOS.end());
+        let mut pivot = joints[at::HEAD][0];
         let chin = points
             .iter()
             .zip(skin)
             .filter(|(_, skin)| follows(skin, &HEAD_GROUP) > 0.95)
             .map(|(p, _)| p[1])
             .fold(f32::INFINITY, f32::min);
-        let (whole, head, above) = (high - low, high - chin, high - pivot[1]);
-        let by = ((whole - above) / (head * heads - above).max(1e-3)).clamp(0.3, 5.0);
-        let grow = |p: [f32; 3], share: f32| add(p, scale(sub(p, pivot), share * (by - 1.0)));
+        let (whole, head) = (high - low, high - chin);
+        // A large head grown about the skull joint buries the jaw in
+        // the chest. Ease the center of growth down to chin height as
+        // the requested head gets larger than the modeled one. Keep
+        // the soft transition into the throat from folding downward.
+        let anchor = smoothstep(1.06, 1.36, whole / (head * heads).max(1e-3));
+        pivot[1] += anchor * (chin - pivot[1]);
+        let above = high - pivot[1];
+        // The part below the pivot is fixed. The rest of the height
+        // and the head both grow by the same factor. Even an ordinary
+        // head needs more than five times its size at a ratio of two.
+        let by = (whole - above) / (head * heads - above).max(1e-3);
+        // Give the short builds a wider stance and fuller limbs. At
+        // two heads tall, reducing the entire body uniformly would make
+        // the neck and shoulders nearly vanish. Taper this correction to
+        // zero at six heads, leaving the skull and its features alone.
+        let fullness = 0.72 * smoothstep(0., 1., (heads.recip() - 1. / 6.) * 3.);
+        let grow = |p: [f32; 3], share: f32| {
+            let mut offset = sub(p, pivot);
+            offset[1] -= anchor * (p[1] - chin).min(0.);
+            let mut q = add(p, scale(offset, share * (by - 1.0)));
+            q[0] += p[0] * fullness * (1. - share);
+            q[2] += (p[2] - pivot[2]) * fullness * (1. - share);
+            q
+        };
         for (p, skin) in points.iter_mut().zip(skin) {
-            let share = follows(skin, &HEAD_GROUP);
-            if share > 0.0 {
-                *p = grow(*p, share);
-            }
+            *p = grow(*p, follows(skin, &HEAD_GROUP));
         }
         for (index, joint) in joints.iter_mut().enumerate() {
-            if HEAD_GROUP.contains(&index) {
-                joint[0] = grow(joint[0], 1.0);
-                joint[1] = grow(joint[1], 1.0);
-            }
+            let weight = if HEAD_GROUP.contains(&index) { 1. } else { 0. };
+            *joint = [grow(joint[0], weight), grow(joint[1], weight)];
         }
+        joints[at::NECK][1] = joints[at::HEAD][0];
         top = pivot[1] + above * by;
     }
     let by = tall / (top - low).max(1e-3);
@@ -1214,27 +1235,35 @@ impl Back {
         }
     }
 
-    /// How high the knuckles and tendons stand at `p`.
-    fn bones(&self, p: [f32; 2]) -> f32 {
+    /// Total relief at `p`, and the strongest tendon there and its height.
+    /// Keep this strip of skin so that finger can tighten it as it curls.
+    fn bones(&self, p: [f32; 2]) -> (f32, usize, f32) {
         let mut height = 0.0_f32;
         for (at, wide, high) in &self.knuckles {
             let far = ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt();
             height += high * bell(far / wide);
         }
         let mut ridge = 0.0_f32;
-        for (from, to) in &self.tendons {
+        let mut finger = 0;
+        for (index, (from, to)) in self.tendons.iter().enumerate() {
             let (far, along) = to_segment(p, *from, *to);
             // A tendon rises out of the wrist, is clearest behind its
             // knuckle and sinks into it.
-            ridge = ridge.max(
-                0.00085
-                    * self.size
-                    * bell(far / (0.0052 * self.size))
-                    * smoothstep(0.1, 0.8, along)
-                    * (1.0 - smoothstep(0.9, 1.0, along) * 0.6),
-            );
+            let lift = 0.00085
+                * self.size
+                * bell(far / (0.0052 * self.size))
+                * smoothstep(0.1, 0.8, along)
+                * (1.0 - smoothstep(0.9, 1.0, along) * 0.6);
+            if lift > ridge {
+                ridge = lift;
+                finger = index;
+            }
         }
-        (height + ridge) * self.prominence
+        (
+            (height + ridge) * self.prominence,
+            finger,
+            ridge * self.prominence,
+        )
     }
 
     /// How high the veins stand at `p`.
@@ -1294,7 +1323,7 @@ fn relief_of(back: &Back, whole: bool) -> Relief {
             // light only sharpens them.
             let veins = if whole { 1.7 } else { 0.7 };
             let bones = if whole { 0.6 } else { 0.35 };
-            heights.push(veins * back.veins(p) + bones * back.bones(p));
+            heights.push(veins * back.veins(p) + bones * back.bones(p).0);
         }
     }
     Relief {
@@ -1481,7 +1510,7 @@ fn hand_ends(joints: &[[[f32; 3]; 2]], side: usize) -> (Mat3, [f32; 3], Vec<[[f3
 /// Raises the knuckles, tendons (and veins, on a mesh fine enough to
 /// hold them) of a hand out of its points, and says where each point is
 /// on the relief. `own` takes a point and its normal into the hand's own
-/// axes; `out` takes a direction back.
+/// axes. Keep the four finger tendons in mesh order for posing.
 #[allow(clippy::too_many_arguments)]
 fn embossed(
     points: &mut [[f32; 3]],
@@ -1492,7 +1521,8 @@ fn embossed(
     back: &Back,
     veins: bool,
     group: f32,
-) {
+) -> Tendons {
+    let mut tendons = Tendons::default();
     for index in 0..points.len() {
         if !picks(index) {
             continue;
@@ -1505,13 +1535,22 @@ fn embossed(
         }
         detail[index] = [u, v, amount, group];
         let flat = [p[0], p[1]];
-        let mut height = back.bones(flat);
+        let (mut height, finger, ridge) = back.bones(flat);
+        if ridge > 0.
+            && let Some(strip) = tendons.get_mut(finger)
+        {
+            strip.push((index as u32, ridge * amount));
+        }
         if veins {
             height += back.veins(flat);
         }
         points[index] = add(points[index], scale(normals[index], height * amount));
     }
+    tendons
 }
+
+/// Vertex numbers and relief heights, from the index to the little finger.
+pub(crate) type Tendons = [Vec<(u32, f32)>; 4];
 
 /// The parts of a body whose twist is spread along them: the upper
 /// arms and thighs (still at the trunk, turned at the elbow or knee),
@@ -1651,6 +1690,7 @@ fn shaped_body(body: &Body) -> Shaped {
     let mut detail = vec![[0.0_f32; 4]; points.len()];
     let mut axes = Vec::new();
     let mut relief = None;
+    let mut tendons = Vec::with_capacity(2);
     let (vein, prominence) = (body.slider("veins"), body.slider("prominence"));
     let pattern = body.slider("vein_pattern");
     for side in 0..2 {
@@ -1667,7 +1707,7 @@ fn shaped_body(body: &Body) -> Shaped {
             .chain(std::iter::once(at::ARMS[side][1]))
             .collect();
         let flip = if side == 1 { -1.0 } else { 1.0 };
-        embossed(
+        tendons.push(embossed(
             &mut points,
             &normals,
             &mut detail,
@@ -1683,7 +1723,7 @@ fn shaped_body(body: &Body) -> Shaped {
             &back,
             false,
             side as f32,
-        );
+        ));
         let across = apply(&hand_frame, [flip, 0.0, 0.0]);
         let up = apply(&hand_frame, [0.0, 1.0, 0.0]);
         axes.push((at::ARMS[side][2], [across, up]));
@@ -1704,7 +1744,7 @@ fn shaped_body(body: &Body) -> Shaped {
         finishes: Arc::default(),
         dual: body_dual(),
         helpers: HELPERS.iter().map(|(_, helper)| *helper).collect(),
-        patches: skin::patches(Kind::Body, &joints, &ends, &points, &skin),
+        patches: skin::patches(Kind::Body, &joints, &ends, &points, &skin, tendons),
         rest: points,
         skin,
         extra_skin: Vec::new(),
@@ -1777,7 +1817,7 @@ fn shaped_hand(body: &Body) -> Shaped {
         body.slider("vein_pattern"),
     );
     let mut detail = vec![[0.0_f32; 4]; points.len()];
-    embossed(
+    let tendons = embossed(
         &mut points,
         &normals,
         &mut detail,
@@ -1800,7 +1840,7 @@ fn shaped_hand(body: &Body) -> Shaped {
         .collect();
     Shaped {
         order: ordered(&joints),
-        patches: skin::patches(Kind::Hand, &joints, &all_ends, &points, &skin),
+        patches: skin::patches(Kind::Hand, &joints, &all_ends, &points, &skin, [tendons]),
         rest: points,
         skin,
         extra_skin: Vec::new(),

@@ -975,7 +975,11 @@ impl SuePaint {
                 .layer()
                 .filter(|layer| crate::three::is_3d(arena, *layer))
         {
-            self.view3d_properties(ui, layer, arena, theme);
+            sue_wm::ui::input::dropdown_wheel_on_focus(ui, |ui| {
+                ui.add_enabled_ui(crate::three::scene::editable(arena, layer), |ui| {
+                    self.view3d_properties(ui, layer, arena, theme);
+                });
+            });
             return None;
         }
         if tool == Tool::Operation

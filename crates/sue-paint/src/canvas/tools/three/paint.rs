@@ -10,24 +10,79 @@ use super::rig::{Hit, Rig};
 
 const LETTERS: [&str; 3] = ["X", "Y", "Z"];
 
+fn degrees(value: f32) -> String {
+    let value = if value.abs() < 0.05 { 0.0 } else { value };
+    if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
+}
+
 impl Rig {
-    pub(super) fn caption(&self, focus: Option<Hit>) -> Option<String> {
+    pub(super) fn caption(&self, focus: Option<Hit>, limits: bool) -> Option<String> {
+        let name = |part| {
+            self.bones
+                .iter()
+                .find(|bone| bone.index == part)
+                .map(|bone| crate::localize(bone.name))
+        };
         match focus {
             Some(Hit::Swivel) => Some(tr!("pose-swivel")),
-            Some(Hit::Ring(i, _) | Hit::Tangent(i, _)) => {
-                Some(tr!("pose-twist-axis", axis = LETTERS[i]))
-            }
-            Some(Hit::Arrow(_, _)) => Some(tr!("figure-move")),
+            Some(Hit::Arrow(axis, _)) => Some(tr!("pose-move-axis", axis = LETTERS[axis])),
+            Some(Hit::Part(id)) if Some(id) != self.chosen => name(id),
             _ => {
-                let part = if let Some(Hit::Part(joint)) = focus {
-                    joint
-                } else {
-                    self.chosen?
+                let part = name(self.chosen?)?;
+                let Some(turn) = self.angles else {
+                    return Some(part);
                 };
-                self.bones
-                    .iter()
-                    .find(|bone| bone.index == part)
-                    .map(|bone| crate::localize(bone.name))
+                let active = match focus {
+                    Some(Hit::Ring(axis, _) | Hit::Tangent(axis, _)) => axis,
+                    _ => {
+                        return Some(tr!(
+                            "pose-joint-angles",
+                            name = part.as_str(),
+                            x = degrees(turn[0]),
+                            y = degrees(turn[1]),
+                            z = degrees(turn[2])
+                        ));
+                    }
+                };
+                let axis = LETTERS[active];
+                let value = degrees(turn[active]);
+                let Some([min, max]) = self.ranges.filter(|_| limits).map(|range| range[active])
+                else {
+                    return Some(tr!(
+                        "pose-axis-value",
+                        name = part.as_str(),
+                        axis = axis,
+                        value = value
+                    ));
+                };
+                if min == max {
+                    Some(tr!(
+                        "pose-axis-locked",
+                        name = part.as_str(),
+                        axis = axis,
+                        value = value
+                    ))
+                } else if min <= -180. && max >= 180. {
+                    Some(tr!(
+                        "pose-axis-value",
+                        name = part.as_str(),
+                        axis = axis,
+                        value = value
+                    ))
+                } else {
+                    Some(tr!(
+                        "pose-axis-bounds",
+                        name = part.as_str(),
+                        axis = axis,
+                        value = value,
+                        low = degrees(min),
+                        high = degrees(max)
+                    ))
+                }
             }
         }
     }

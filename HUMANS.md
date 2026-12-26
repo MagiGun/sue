@@ -1984,3 +1984,29 @@ If the selected pixels are clear, check the active layer before copying.
 To bend a limb in Puppet Warp, pin the shoulder and elbow first. Add a
 wrist pin and drag it. A single pin moves a connected part. Increase
 expansion to join close strokes or set it to zero to preserve small gaps.
+
+### Posing and camera controls
+
+Choose Object on a 3D layer. Search 3D finds a control by name. Long
+lists of face and body sliders show only the matching rows. Use a star
+to keep a whole section in Favorites. Selecting a joint reveals the
+pose section. Choose Camera for the camera settings. To change a closed
+list with the wheel, give it focus or hold Ctrl (Command on Mac).
+
+Drag a pose onto a compatible figure to see its new pose and the target
+name first. Esc cancels. Drop on clear space or use Add Figure to create
+another figure. Apply to selected works even when the selected figure
+is behind another one. Shift and Alt choose these two actions during a
+drag. A hand pose can go directly onto a body.
+
+Select a handle to see its angles. Hold Shift as you start a ring drag
+for ten times finer movement. Reset joint leaves other joints alone.
+Drag Orbit, Pan or Zoom directly, or focus a camera handle and use the
+arrow keys. Home resets the view. Reset camera leaves the pose and
+lighting intact. To hide the handles, clear Show camera toolbar on
+canvas in Camera and Object. Use Undo to reverse a completed change.
+
+For a pose registered from an imported skeleton, select the same rig
+before dragging or pasting it. The pose file contains rotations. You
+still need the original model. New poses check the joint names and
+hierarchy. Older pose files can only check the number of joints.

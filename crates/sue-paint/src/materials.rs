@@ -404,12 +404,110 @@ fn scan_files(folder: Option<&Path>, dir: &str, extension: &str, kind: &str) -> 
         .collect()
 }
 
-/// A pose material's figure kind and pose, read from its file: the kind's
-/// name on the first line, the pose ([`crate::figure::Pose::to_text`]) on
-/// the second.
+/// A pose material's figure kind and rotations, including every turn
+/// of a registered imported model even when the model is not open.
 #[must_use]
 pub fn pose_of(material: &Material) -> Option<(crate::figure::Kind, crate::figure::Pose)> {
-    let path = match &material.source {
+    pose_material(material).map(|source| (source.kind, source.pose))
+}
+
+/// Keep the rig information alongside the turns until the target has
+/// been checked. Material thumbnails only need the public pair above.
+pub(crate) struct PoseMaterial {
+    pub kind: crate::figure::Kind,
+    pub pose: crate::figure::Pose,
+    rig: Option<String>,
+}
+
+impl PoseMaterial {
+    pub(crate) fn fits_imported(&self, body: &crate::figure::Body) -> bool {
+        if self.kind != crate::figure::Kind::Imported || body.kind != self.kind || body.rig == 0 {
+            return false;
+        }
+        let joints = body.joints();
+        // Two-line files have only the turns to check. New registrations
+        // also identify each joint and its parent in rotation order.
+        !joints.is_empty()
+            && joints.len() == self.pose.0.len()
+            && self
+                .rig
+                .as_ref()
+                .is_none_or(|rig| *rig == rig_layout(&joints))
+    }
+}
+
+/// A stable description, independent of the transient mesh cache key,
+/// materials, morphs and placement. Zero denotes a root, other parents
+/// are one-based. Escape names to keep the descriptor on one line.
+fn rig_layout(joints: &[crate::figure::Joint]) -> String {
+    use std::fmt::Write;
+    let mut out = String::from("rig-v1");
+    for joint in joints {
+        let parent = joint.parent.map_or(0, |index| index + 1);
+        write!(out, ";{parent}:\"{}\"", joint.name.escape_default()).expect("write to string");
+    }
+    out
+}
+
+fn decode_pose(text: &str) -> Option<PoseMaterial> {
+    use crate::figure::{Body, Kind, Pose};
+    let mut lines = text.lines();
+    let key = lines.next()?.trim();
+    let kind = Kind::from_key(key);
+    if key != kind.key() {
+        return None;
+    }
+    let line = lines.next()?.trim();
+    if kind != Kind::Imported {
+        let count = Body {
+            kind,
+            ..Body::default()
+        }
+        .joints()
+        .len();
+        return Some(PoseMaterial {
+            kind,
+            pose: Pose::from_text_for(line, count),
+            rig: None,
+        });
+    }
+    // Imported rigs have no default joint count. Reject malformed or
+    // incomplete triples instead of filling them with a zero rotation.
+    let mut turns = Vec::new();
+    for joint in line.strip_prefix("v1;")?.split(';') {
+        if turns.len() >= crate::model3d::MOST_BONES {
+            return None;
+        }
+        let mut values = joint.split(',');
+        let mut turn = [0.; 3];
+        for angle in &mut turn {
+            *angle = values
+                .next()?
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())?;
+        }
+        if values.next().is_some() {
+            return None;
+        }
+        turns.push(turn);
+    }
+    let rig = match lines.next() {
+        Some(line) if line.starts_with("rig-v1;") && lines.next().is_none() => {
+            Some(line.to_owned())
+        }
+        Some(_) => return None,
+        None => None,
+    };
+    Some(PoseMaterial {
+        kind,
+        pose: Pose(turns),
+        rig,
+    })
+}
+
+pub(crate) fn pose_material(material: &Material) -> Option<PoseMaterial> {
+    match &material.source {
         Source::Builtin(index) => {
             let Some((_, _, Art::Pose(kind, preset))) = OWN.get(*index) else {
                 return None;
@@ -418,40 +516,70 @@ pub fn pose_of(material: &Material) -> Option<(crate::figure::Kind, crate::figur
                 kind: *kind,
                 ..crate::figure::Body::default()
             };
-            return Some((*kind, body.preset(*preset)));
+            Some(PoseMaterial {
+                kind: *kind,
+                pose: body.preset(*preset),
+                rig: None,
+            })
         }
-        Source::File(path) => path,
-    };
-    let text = String::from_utf8(sue_platform::fs::read(path).ok()?).ok()?;
-    let mut lines = text.lines();
-    let kind = crate::figure::Kind::from_key(lines.next()?.trim());
-    let count = crate::figure::Body {
-        kind,
-        ..crate::figure::Body::default()
+        Source::File(path) => {
+            let text = String::from_utf8(sue_platform::fs::read(path).ok()?).ok()?;
+            decode_pose(&text)
+        }
     }
-    .joints()
-    .len();
-    Some((
-        kind,
-        crate::figure::Pose::from_text_for(lines.next()?.trim(), count),
-    ))
 }
 
-/// Keeps `pose` of a figure of `kind` as a pose material named `name` in
-/// Sue Paint's `folder`; returns its file.
+/// Keeps a pose when only its kind and joint rotations are available.
+/// Register Pose in the app also supplies the original joint layout.
 ///
 /// # Errors
-/// If it will not write.
+/// If the imported rotations are invalid or the file cannot be written.
 pub fn register_pose(
     folder: &Path,
     name: &str,
     kind: crate::figure::Kind,
     pose: &crate::figure::Pose,
 ) -> Result<PathBuf, String> {
+    write_pose(folder, name, kind, pose, None)
+}
+
+pub(crate) fn register_figure_pose(
+    folder: &Path,
+    name: &str,
+    body: &crate::figure::Body,
+    pose: &crate::figure::Pose,
+) -> Result<PathBuf, String> {
+    if body.kind != crate::figure::Kind::Imported {
+        return register_pose(folder, name, body.kind, pose);
+    }
+    let joints = body.joints();
+    if body.rig == 0 || joints.len() != pose.0.len() {
+        return Err(tr!("pose-imported-rig-required"));
+    }
+    write_pose(folder, name, body.kind, pose, Some(&rig_layout(&joints)))
+}
+
+fn write_pose(
+    folder: &Path,
+    name: &str,
+    kind: crate::figure::Kind,
+    pose: &crate::figure::Pose,
+    rig: Option<&str>,
+) -> Result<PathBuf, String> {
+    if kind == crate::figure::Kind::Imported
+        && (!(1..=crate::model3d::MOST_BONES).contains(&pose.0.len())
+            || !pose.0.iter().flatten().all(|angle| angle.is_finite()))
+    {
+        return Err(tr!("pose-imported-rig-required"));
+    }
+    let mut text = format!("{}\n{}\n", kind.key(), pose.to_text());
+    if let Some(rig) = rig {
+        text.push_str(rig);
+        text.push('\n');
+    }
     let dir = folder.join("poses");
     sue_platform::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let path = dir.join(format!("{}.pose", safe_name(name)));
-    let text = format!("{}\n{}\n", kind.key(), pose.to_text());
     sue_platform::write_atomic(&path, text.as_bytes()).map_err(|error| error.to_string())?;
     Ok(path)
 }
@@ -1211,6 +1339,54 @@ mod tests {
             let file = name.to_lowercase().replace(' ', "-");
             sue_platform::fs::write(std::path::Path::new(&dir).join(format!("{file}.png")), png)
                 .unwrap();
+        }
+    }
+
+    #[test]
+    fn imported_materials_match_joint_count_and_order_without_a_mesh_cache_id() {
+        use crate::figure::{Body, Kind, Pose};
+        let model =
+            crate::model3d::import(crate::model3d::sample::post_gltf(), "Post", "gltf", &|_| {
+                None
+            })
+            .unwrap();
+        let body = Body::of(&model);
+        let turns = Pose(vec![[3., 0., -4.], [0., 21.5, 0.]]);
+        let legacy = format!("imported\n{}\n", turns.to_text());
+        let saved = decode_pose(&legacy).unwrap();
+        assert_eq!(saved.kind, Kind::Imported);
+        assert_eq!(saved.pose, turns);
+        assert!(saved.fits_imported(&body));
+        assert!(!saved.fits_imported(&Body::default()));
+        assert!(
+            !decode_pose("imported\nv1;0,0,0\n")
+                .unwrap()
+                .fits_imported(&body)
+        );
+        let descriptor = rig_layout(&body.joints());
+        let text = format!("{legacy}{descriptor}\n");
+        assert!(decode_pose(&text).unwrap().fits_imported(&body));
+        assert!(
+            !decode_pose(&text.replace("Arm", "Leg"))
+                .unwrap()
+                .fits_imported(&body)
+        );
+        let mut swapped = body.joints();
+        swapped.swap(0, 1);
+        assert!(
+            !decode_pose(&format!("{legacy}{}\n", rig_layout(&swapped)))
+                .unwrap()
+                .fits_imported(&body)
+        );
+        for bad in [
+            "v1;",
+            "v1;1,2",
+            "v1;1,2,3,4",
+            "v1;0,NaN,0",
+            "v1;1,2,3;",
+            "v2;0,0,0",
+        ] {
+            assert!(decode_pose(&format!("imported\n{bad}\n")).is_none());
         }
     }
 

@@ -203,7 +203,7 @@ impl SuePaint {
         let drawing = self.drawing_color();
         let mut changed = false;
         let mut movement = Slid::default();
-        ui::section(ui, theme, &tr!("model-materials"), |ui| {
+        ui.vertical(|ui| {
             let item = |index: usize| {
                 let name = &materials.slots()[index].name;
                 if name.is_empty() {
@@ -447,12 +447,7 @@ impl SuePaint {
     /// (guide lines) and whether it keeps to the ground.
     pub(super) fn part_rows(&mut self, ui: &mut Ui, theme: &Theme, body: &mut Body) -> Slid {
         let mut slid = Slid::default();
-        let title = if body.kind == Kind::Hand {
-            tr!("hand-shape")
-        } else {
-            tr!("body-shape-details")
-        };
-        ui::section(ui, theme, &title, |ui| {
+        ui.vertical(|ui| {
             if body.kind == Kind::Hand {
                 let mut height = body.height;
                 let moved = slide(
@@ -472,11 +467,11 @@ impl SuePaint {
             }
             let mut group = "";
             for (index, slider) in SLIDERS.iter().enumerate() {
-                // The head and face have their own section.
-                let shown = slider.suits(body.kind)
-                    && !slider.of_face()
-                    && (slider.key != "bust" || body.build == Build::Female);
-                if !shown {
+                if !self
+                    .extras
+                    .figure_controls
+                    .slider_visible(slider, body, false)
+                {
                     continue;
                 }
                 if slider.group != group {
@@ -538,7 +533,7 @@ impl SuePaint {
         if !matches!(body.kind, Kind::Body | Kind::Head) {
             return slid;
         }
-        ui::section(ui, theme, &tr!("face-shape"), |ui| {
+        ui.vertical(|ui| {
             let names: Vec<String> = crate::figure::EXPRESSIONS
                 .iter()
                 .map(|(name, _)| crate::localize(name))
@@ -559,7 +554,11 @@ impl SuePaint {
             }
             let mut group = "";
             for (index, slider) in SLIDERS.iter().enumerate() {
-                if !slider.of_face() {
+                if !self
+                    .extras
+                    .figure_controls
+                    .slider_visible(slider, body, true)
+                {
                     continue;
                 }
                 if slider.group != group {
@@ -695,10 +694,14 @@ impl SuePaint {
         );
         if body.kind == Kind::Body {
             let sides = [tr!("left-hand"), tr!("right-hand"), tr!("both-hands")];
-            let picked = ui::segmented("sue-paint-hand-setup-side", &sides, Some(self.hand_side))
-                .full_width()
-                .show(ui, theme);
-            if let Some(side) = picked.picked {
+            let sides_control =
+                ui::segmented("sue-paint-hand-setup-side", &sides, Some(self.hand_side));
+            if sides_control.size(ui.painter(), theme, Density::of(ui)).x > ui.available_width() {
+                ui::dropdown("sue-paint-hand-side-choice", &mut self.hand_side, &sides)
+                    .label(&tr!("hand-setup"))
+                    .width(ui.available_width())
+                    .show(ui, theme);
+            } else if let Some(side) = sides_control.show(ui, theme).picked {
                 self.hand_side = side;
             }
         }

@@ -4778,3 +4778,25 @@ The selected brush mask supplies the tip cursor. Puppet Warp triangulates
 the coverage mask and propagates pin influence along the connected mesh.
 The same vertices drive the guide, preview and committed pixels. High
 coverage complexity can reduce the resolution of the generated mesh.
+
+### Posing and camera controls
+
+FigureControls keeps per-session folds and searches in Paint and writes
+only stable section names to 3d_favorites.txt. The panel scopes closed
+dropdown wheel events to focus or a modifier. Camera handles reuse the
+orbit gesture and commit a single edit on release. The temporary pose
+preview uses reduced geometry, with a fresh destination check before
+commit. No preview becomes part of the saved picture.
+
+The built-in MakeHuman conversion stays in place. Proportion corrections
+account for chin clearance on short builds. Flexion adjusts the upper
+arm and wrist, and finger curls drive the tendons on the back of the
+hand. No rig indices or saved poses change. To compare builds, set
+SUE_FIGURE_PREVIEW to a scratch directory and run the ignored
+proportion_and_hand_sheets test in sue-picture.
+
+Imported pose materials retain all finite triples and add a rig-v1 line
+describing the ordered skeleton. Reading a legacy file uses the stored
+rotation count. The release path and the preview check compatibility
+before changing the selected model. Short builds gain torso and limb
+width below six heads, with the same adjustment on joint endpoints.

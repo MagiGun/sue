@@ -144,6 +144,33 @@ fn thumb_key(material: &Material) -> u64 {
     hasher.finish()
 }
 
+/// A pose has a live preview on the canvas. Set its payload once when
+/// the drag begins so Escape cannot restart it on the next held frame.
+fn material_source(
+    ui: &mut Ui,
+    id: Id,
+    entry: &Entry,
+    picture: Option<sue_core::EntityId>,
+    cx: &mut AppletContext<'_>,
+    paint: impl FnOnce(&mut Ui) -> Rect,
+) -> egui::Response {
+    if entry.material.kind != crate::materials::POSE {
+        return ui
+            .dnd_drag_source(id, CanvasDrop::Material(entry.material.key()), paint)
+            .response;
+    }
+    let source = ui.scope(paint);
+    let response = ui
+        .interact(source.response.rect, id, Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && let Some(picture) = picture
+    {
+        SuePaint::start_pose_drop(ui.ctx(), picture, entry, cx);
+    }
+    response | source.response
+}
+
 impl SuePaint {
     /// Every material of the library, without reading its pixels.
     pub(crate) fn material_entries(&mut self, cx: &AppletContext<'_>) -> Vec<Entry> {
@@ -209,17 +236,23 @@ impl SuePaint {
             if !self.paste_picture_at(cx, &name, &tile, at) {
                 return;
             }
-        } else if material.placement == Placement::Pose {
-            self.drop_pose(cx, material, at);
         } else {
             self.paste_material(cx, material);
         }
+        self.mark_material_used(cx, entry.id);
+    }
+
+    pub(crate) fn mark_material_used(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        id: sue_core::EntityId,
+    ) {
         let now = sue_core::clock::system_now()
             .duration_since(sue_platform::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
         let folder = crate::materials::location(cx);
         let library = self.hub.library(&self.material_kinds, folder);
-        if let Err(error) = library.used(entry.id, now) {
+        if let Err(error) = library.used(id, now) {
             cx.fail(error);
         }
     }
@@ -459,6 +492,7 @@ impl SuePaint {
                 ThumbSize::List => button,
             };
             let picked = self.extras.material.picked.clone();
+            let picture = self.picture();
             let thumbs = &mut self.material_thumbs;
             let columns = if size == ThumbSize::List {
                 1
@@ -519,80 +553,73 @@ impl SuePaint {
                                     );
                                     let is_picked = picked.contains(&key);
                                     let id = Id::unique(("sue-paint-material", &key));
-                                    let response = ui
-                                        .dnd_drag_source(
-                                            id,
-                                            CanvasDrop::Material(key.clone()),
-                                            |ui| {
-                                                if size == ThumbSize::List {
-                                                    let leading = texture.map_or(
-                                                        sue_wm::ui::Leading::Icon(kind_icon(
-                                                            &material.kind,
-                                                        )),
-                                                        sue_wm::ui::Leading::Picture,
-                                                    );
-                                                    let favorite = tr!("material-favorite");
-                                                    let note = if entry.favorite {
-                                                        Some(favorite)
-                                                    } else {
-                                                        None
-                                                    };
-                                                    let mut row =
-                                                        ListRow::new(("material-row", &key), &name)
-                                                            .leading(leading)
-                                                            .selected(is_picked);
-                                                    if let Some(note) = note.as_deref() {
-                                                        row = row.note(note);
-                                                    }
-                                                    row.show(ui, theme).response.rect
+                                    let response =
+                                        material_source(ui, id, entry, picture, cx, |ui| {
+                                            if size == ThumbSize::List {
+                                                let leading = texture.map_or(
+                                                    sue_wm::ui::Leading::Icon(kind_icon(
+                                                        &material.kind,
+                                                    )),
+                                                    sue_wm::ui::Leading::Picture,
+                                                );
+                                                let favorite = tr!("material-favorite");
+                                                let note = if entry.favorite {
+                                                    Some(favorite)
                                                 } else {
-                                                    let (rect, _) = ui.allocate_exact_size(
-                                                        vec2(side, side),
-                                                        Sense::hover(),
-                                                    );
-                                                    if let Some(texture) = texture {
-                                                        ui.painter().image(
-                                                            texture,
-                                                            rect,
-                                                            Rect::from_min_max(
-                                                                Pos2::ZERO,
-                                                                pos2(1.0, 1.0),
-                                                            ),
-                                                            crate::panels::run_button::UNTINTED,
-                                                        );
-                                                    }
-                                                    let corner =
-                                                        theme.corner(sue_wm::ui::Radius::Sm);
-                                                    let stroke = if is_picked {
-                                                        theme.selected_stroke()
-                                                    } else {
-                                                        theme.hairline()
-                                                    };
-                                                    ui.painter().rect_stroke(
-                                                        rect,
-                                                        corner,
-                                                        stroke,
-                                                        StrokeKind::Outside,
-                                                    );
-                                                    if entry.favorite {
-                                                        let mark = Rect::from_min_size(
-                                                            rect.min + vec2(gap, gap),
-                                                            vec2(density.icon(), density.icon())
-                                                                * 0.6,
-                                                        );
-                                                        sue_wm::icons::paint_styled(
-                                                            ui.painter(),
-                                                            mark,
-                                                            Icon::Star,
-                                                            IconStyle::Solid,
-                                                            theme.text,
-                                                        );
-                                                    }
-                                                    rect
+                                                    None
+                                                };
+                                                let mut row =
+                                                    ListRow::new(("material-row", &key), &name)
+                                                        .leading(leading)
+                                                        .selected(is_picked);
+                                                if let Some(note) = note.as_deref() {
+                                                    row = row.note(note);
                                                 }
-                                            },
-                                        )
-                                        .response;
+                                                row.show(ui, theme).response.rect
+                                            } else {
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    vec2(side, side),
+                                                    Sense::hover(),
+                                                );
+                                                if let Some(texture) = texture {
+                                                    ui.painter().image(
+                                                        texture,
+                                                        rect,
+                                                        Rect::from_min_max(
+                                                            Pos2::ZERO,
+                                                            pos2(1.0, 1.0),
+                                                        ),
+                                                        crate::panels::run_button::UNTINTED,
+                                                    );
+                                                }
+                                                let corner = theme.corner(sue_wm::ui::Radius::Sm);
+                                                let stroke = if is_picked {
+                                                    theme.selected_stroke()
+                                                } else {
+                                                    theme.hairline()
+                                                };
+                                                ui.painter().rect_stroke(
+                                                    rect,
+                                                    corner,
+                                                    stroke,
+                                                    StrokeKind::Outside,
+                                                );
+                                                if entry.favorite {
+                                                    let mark = Rect::from_min_size(
+                                                        rect.min + vec2(gap, gap),
+                                                        vec2(density.icon(), density.icon()) * 0.6,
+                                                    );
+                                                    sue_wm::icons::paint_styled(
+                                                        ui.painter(),
+                                                        mark,
+                                                        Icon::Star,
+                                                        IconStyle::Solid,
+                                                        theme.text,
+                                                    );
+                                                }
+                                                rect
+                                            }
+                                        });
                                     let response = response.interact(Sense::click());
                                     let selected = is_picked;
                                     response.widget_info(|| {

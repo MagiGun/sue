@@ -14,6 +14,7 @@ pub(crate) mod cels;
 mod color;
 mod color_set;
 mod command_bar;
+pub(crate) mod figure_controls;
 mod history;
 mod info;
 pub(crate) mod item_bank;

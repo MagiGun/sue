@@ -624,3 +624,96 @@ fn p81_gltf_and_obj_files_import_as_3d_layers_and_a_skinned_one_poses() {
     );
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn p81_registered_imported_pose_round_trips_by_paste_and_drag_only_on_its_rig() {
+    let mut paint = PaintDriver::new("p81-imported-pose");
+    let folder = paint.root.join("registered-poses");
+    std::fs::create_dir_all(&folder).unwrap();
+    let _ = paint.runtime.engine.world.rice.set(
+        "sue_paint.materials_dir",
+        sue_rice::RiceValue::Text(folder.display().to_string()),
+    );
+    let post = folder.join("Post.gltf");
+    std::fs::write(&post, sue_paint::model3d::sample::post_gltf()).unwrap();
+    let had = layers(&paint);
+    paint.command("file.import.3d");
+    paint.settle(2);
+    let _ = paint.runtime.answer_pick(&post, &mut NoTextures, paint.now);
+    paint.settle(6);
+    let layer = added(&paint, &had);
+    let (rest, body, _) = sight(&paint, layer);
+    let placed = sue_paint::figure::bones(&rest, &body);
+    let middle = [0, 1, 2].map(|axis| (placed[1].0[axis] + placed[1].1[axis]) / 2.);
+    let from = on_screen(&paint, layer, middle);
+    paint.drag(from, from + vec2(60., 10.), egui::PointerButton::Primary);
+    let posed = sight(&paint, layer).0;
+    assert_ne!(posed, rest);
+    let depth = paint.runtime.engine.history.depth();
+    paint.command("figure.register_pose");
+    paint.settle(6);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    let saved = sue_paint::materials::library(Some(&folder))
+        .into_iter()
+        .find(|m| m.kind == sue_paint::materials::POSE && m.removable())
+        .unwrap();
+    assert_eq!(
+        sue_paint::materials::pose_of(&saved),
+        Some((Kind::Imported, posed.clone()))
+    );
+    undo(&mut paint);
+    assert_eq!(sight(&paint, layer).0, rest);
+    material_folder(&mut paint, "Poses");
+    let search = named(&mut paint, "Search names and tags").center();
+    click_at(&mut paint, search);
+    paint.step(vec![egui::Event::Text(saved.name.clone())]);
+    paint.settle(5);
+    let thumbnail = named(&mut paint, &saved.name).center();
+    click_at(&mut paint, thumbnail);
+    undo_pair(
+        &mut paint,
+        "the saved rotations pasted onto the original rig",
+        |paint| paint.command("material.paste"),
+        |paint| sight(paint, layer).0 == posed,
+    );
+    undo(&mut paint);
+    let target = on_screen(&paint, layer, middle);
+    undo_pair(
+        &mut paint,
+        "the saved rotations dragged onto the original rig",
+        |paint| {
+            paint.drag(thumbnail, target, egui::PointerButton::Primary);
+        },
+        |paint| sight(paint, layer).0 == posed,
+    );
+    undo(&mut paint);
+    // A different joint at the same index must not receive the rotation.
+    let sue_paint::materials::Source::File(path) = saved.source else {
+        panic!("registered file")
+    };
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("Arm"));
+    std::fs::write(&path, text.replace("Arm", "Leg")).unwrap();
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    paint.command("material.paste");
+    paint.settle(4);
+    paint.drag(thumbnail, target, egui::PointerButton::Primary);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    // Even a valid imported pose has no geometry for a new layer.
+    std::fs::write(&path, text).unwrap();
+    paint.command("layer.new.raster_top");
+    paint.settle(4);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    paint.command("material.paste");
+    paint.settle(4);
+    paint.drag(
+        thumbnail,
+        target + vec2(-220., -110.),
+        egui::PointerButton::Primary,
+    );
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+}

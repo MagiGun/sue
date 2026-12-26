@@ -2,6 +2,7 @@
 //! it, Ctrl comes nearer or goes further), and on a drawing figure a body
 //! part bends at its joint (Shift twists it).
 
+mod camera;
 mod controls;
 mod paint;
 mod rig;
@@ -169,13 +170,21 @@ impl SuePaint {
                     }
                     other => {
                         let Some(joint) = rig.chosen else { return };
-                        let (how, like) = match other {
+                        let (how, mut like) = match other {
                             rig::Hit::Ring(axis, around) => (3 + axis as u8, around),
                             rig::Hit::Arrow(axis, start) => (6 + axis as u8, start),
                             rig::Hit::Tangent(axis, tangent) => (12 + axis as u8, tangent),
                             rig::Hit::Swivel => (11, [0.0; 3]),
                             rig::Hit::Part(_) => return,
                         };
+                        // Both ring projections carry their signed angular gain
+                        // in the last slot. Latch fine control on press so the
+                        // joint stays put if Shift is released before the pen.
+                        if modifiers.shift
+                            && matches!(other, rig::Hit::Ring(..) | rig::Hit::Tangent(..))
+                        {
+                            like[2] *= 0.1;
+                        }
                         (joint, how, like)
                     }
                 };
@@ -212,9 +221,6 @@ impl SuePaint {
                 return;
             }
         }
-        let Ok(entity) = cx.world.arena.get_by_id(layer) else {
-            return;
-        };
         let mode = if modifiers.shift {
             1
         } else if modifiers.command {
@@ -222,14 +228,7 @@ impl SuePaint {
         } else {
             camera.unwrap_or(0)
         };
-        self.gesture = Some(Gesture::Orbit {
-            layer,
-            start: pos,
-            base: crate::three::View3D::of(entity),
-            before: Vec::new(),
-            mode,
-            grab: None,
-        });
+        self.start_camera_drag(layer, pos, mode, cx);
     }
 
     /// Before the first real motion only. Tapping a joint or the canvas
@@ -587,19 +586,7 @@ impl SuePaint {
         if !self.begin_3d_motion(pos, cx) {
             return;
         }
-        let (dx, dy) = (pos.x - start.x, pos.y - start.y);
-        let mut view = base;
-        match mode {
-            1 => {
-                let scale = base.distance / 600.0;
-                view.pan = [base.pan[0] - dx * scale, base.pan[1] + dy * scale];
-            }
-            2 => view.distance = (base.distance * (dy / 200.0).exp()).clamp(0.6, 100.0),
-            _ => {
-                view.yaw = base.yaw - dx * 0.4;
-                view.pitch = (base.pitch + dy * 0.4).clamp(-89.0, 89.0);
-            }
-        }
+        let view = camera::moved(base, mode, pos - start);
         self.preview_view3d(cx, layer, &view);
     }
 }

@@ -12,7 +12,7 @@ impl Clip {
     pub(crate) fn is_transparent(&self) -> bool {
         self.raster
             .bytes()
-            .is_some_and(|bytes| bytes.chunks_exact(4).all(|pixel| pixel[3] == 0))
+            .is_some_and(|bytes| bytes.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0))
     }
 }
 

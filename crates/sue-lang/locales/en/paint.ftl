@@ -5292,3 +5292,44 @@ layer-palette-color-hint = Choose a label color for the selected layers and thei
 layer-opacity-type-hint = Type a percentage and press Enter. Esc cancels.
 
 copied-transparent-pixels = Copied only transparent pixels. Check the active layer and selection.
+
+pose-move-axis = Move on { $axis }
+pose-joint-angles = { $name }  X { $x }°  Y { $y }°  Z { $z }°
+pose-axis-value = { $name }  { $axis } { $value }°
+pose-axis-locked = { $name }  { $axis } { $value }°  (locked)
+pose-axis-bounds = { $name }  { $axis } { $value }°  ({ $low }° to { $high }°)
+
+## 3D camera controls on the canvas
+pose-camera-bar = Show camera toolbar on canvas
+pose-camera-active = Camera / { $mode }
+pose-camera-reset = Reset camera
+pose-camera-keys = Arrow keys to move, Home to reset
+pose-camera-orbit = Drag to orbit. With the Object tool, drag the background to orbit.
+pose-camera-pan = Drag to pan. With the Object tool, Shift-drag the background to pan.
+pose-camera-zoom = Drag up to zoom in or down to zoom out. With the Object tool, Ctrl-drag the background to zoom.
+
+## Pose materials on the canvas
+pose-drop-apply = Apply Pose
+pose-drop-add = Add Figure
+pose-drop-selected = Apply to selected
+pose-drop-selected-key = Apply to selected (Alt)
+pose-drop-add-key = Add Figure (Shift)
+pose-drop-unavailable = No editable target
+
+# Navigation for the Object tool on a 3D layer.
+property-3d-search = Search 3D
+property-3d-favorites = Show favorite 3D sections
+property-3d-add = Add { $name } to favorites
+property-3d-remove = Remove { $name } from favorites
+property-3d-expand = Expand all 3D sections
+property-3d-collapse = Collapse all 3D sections
+property-3d-empty = No matching 3D controls. Try another search.
+property-3d-empty-favorites = No matching favorites. Turn off the star filter to see all sections.
+property-3d-pose = Pose and Hands
+property-3d-camera = Camera and Object
+property-3d-lighting = Lighting
+property-3d-effects = Effects
+property-3d-reset-joint = Reset joint
+property-3d-locked = { $name } (locked)
+
+pose-imported-rig-required = Select an imported model with matching joints to use this pose.

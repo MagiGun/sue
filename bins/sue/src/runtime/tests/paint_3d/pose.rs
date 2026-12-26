@@ -86,6 +86,119 @@ fn an_explicit_camera_drag_over_the_hand_cannot_repose_it() {
 }
 
 #[test]
+fn camera_handles_drag_directly_keep_pose_and_reset_in_one_step_each() {
+    let mut paint = PaintDriver::new("pose-camera-handles");
+    let layer = new_3d(&mut paint, "layer.new.figure");
+    let view = |paint: &PaintDriver| {
+        three::View3D::of(paint.runtime.engine.world.arena.get_by_id(layer).unwrap())
+    };
+    let start = view(&paint);
+    let pose = sight(&paint, layer).0;
+    for (key, by) in [
+        ("drag-orbit", vec2(35., 20.)),
+        ("drag-pan", vec2(24., 30.)),
+        ("drag-zoom", vec2(0., 40.)),
+    ] {
+        let before = view(&paint);
+        one_step(
+            &mut paint,
+            layer,
+            key,
+            |p| {
+                let from = button(p, key);
+                p.drag(from, from + by, egui::PointerButton::Primary);
+            },
+            |p| {
+                let after = view(p);
+                assert_eq!(after.yaw != before.yaw, key == "drag-orbit");
+                assert_eq!(after.pitch != before.pitch, key == "drag-orbit");
+                assert_eq!(after.pan != before.pan, key == "drag-pan");
+                assert_eq!(after.distance != before.distance, key == "drag-zoom");
+                assert_eq!(sight(p, layer).0, pose);
+            },
+        );
+    }
+    // Drags leave the rig in Pose mode. The next click still selects a joint.
+    let hand = wrist(&paint, layer);
+    click_at(&mut paint, hand);
+    let _ = button(&mut paint, "pin-joint");
+    one_step(
+        &mut paint,
+        layer,
+        "reset camera",
+        |p| tap(p, "reset"),
+        |p| {
+            assert_eq!(view(p), start);
+            assert_eq!(sight(p, layer).0, pose);
+        },
+    );
+    let depth = paint.runtime.engine.history.depth();
+    tap(&mut paint, "reset");
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+}
+
+#[test]
+fn camera_toolbar_can_be_hidden_and_restored_without_changing_the_layer() {
+    let mut paint = PaintDriver::new("pose-camera-visibility");
+    new_3d(&mut paint, "layer.new.figure");
+    click_property_header(&mut paint, "Collapse all 3D sections");
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    tap(&mut paint, "camera-view");
+    // Let the newly expanded camera section settle before a second gesture.
+    paint.settle(24);
+    let checkbox = sue_lang::text("paint", "pose-camera-bar");
+    click_control(&mut paint, &checkbox);
+    assert!(
+        !sue_paint::shown_buttons(&paint.ctx)
+            .iter()
+            .any(|(id, _)| id == "mark.figure.orbit")
+    );
+    click_control(&mut paint, &checkbox);
+    let _ = button(&mut paint, "drag-orbit");
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+}
+
+#[test]
+fn camera_buttons_work_with_a_paint_tool_and_cancel_an_interrupted_drag() {
+    let mut paint = PaintDriver::new("pose-camera-cancel");
+    let layer = new_3d(&mut paint, "layer.new.hand");
+    paint.command("tool.pen");
+    paint.settle(4);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let from = button(&mut paint, "drag-orbit");
+    let edge = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let to = from + vec2(56., 30.);
+    paint.step(vec![egui::Event::PointerMoved(from)]);
+    paint.step(vec![edge(from, true)]);
+    paint.step(vec![egui::Event::PointerMoved(to)]);
+    paint.settle(2);
+    assert!(paint.runtime.applets.holds_preview());
+    paint.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    paint.step(vec![edge(to, false)]);
+    paint.settle(3);
+    assert!(!paint.runtime.applets.holds_preview());
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    let view =
+        |p: &PaintDriver| three::View3D::of(p.runtime.engine.world.arena.get_by_id(layer).unwrap());
+    let home = view(&paint);
+    tap(&mut paint, "drag-pan");
+    paint.step(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)]);
+    assert_ne!(view(&paint).pan, home.pan);
+    paint.step(vec![key(egui::Key::Home, egui::Modifiers::NONE)]);
+    assert_eq!(view(&paint), home);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 2);
+}
+
+#[test]
 fn stepping_an_elbow_swivel_keeps_the_hand_in_place_in_one_undo_step() {
     let mut paint = PaintDriver::new("pose-swivel-step");
     let layer = new_3d(&mut paint, "layer.new.figure");
@@ -116,4 +229,39 @@ fn stepping_an_elbow_swivel_keeps_the_hand_in_place_in_one_undo_step() {
     };
     assert!(displacement(6) > 1e-4, "the elbow moves around the arm");
     assert!(displacement(7) < 0.01, "the wrist stays in place");
+}
+
+#[test]
+fn sideways_zoom_does_not_record_an_unchanged_camera() {
+    let mut paint = PaintDriver::new("pose-camera-noop");
+    new_3d(&mut paint, "layer.new.figure");
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let at = button(&mut paint, "drag-zoom");
+    paint.drag(at, at + vec2(42., 0.), egui::PointerButton::Primary);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    assert!(arena_bytes(&paint) == before);
+}
+
+#[test]
+fn locked_figure_rejects_joints_and_camera_changes_in_properties() {
+    let mut paint = PaintDriver::new("pose-property-locked");
+    let layer = new_3d(&mut paint, "layer.new.figure");
+    let point = wrist(&paint, layer);
+    click_at(&mut paint, point);
+    paint.command("layer.toggle.lock");
+    paint.settle(5);
+    assert!(!three::scene::editable(
+        &paint.runtime.engine.world.arena,
+        layer
+    ));
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    click_control(
+        &mut paint,
+        &sue_lang::text("paint", "property-3d-reset-joint"),
+    );
+    drag_control(&mut paint, "Orbit", vec2(45., 28.));
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
 }

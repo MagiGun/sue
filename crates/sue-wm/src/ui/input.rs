@@ -1913,6 +1913,44 @@ fn pressed_outside(ui: &Ui, anchor: Rect, list: Option<Rect>) -> bool {
 
 // ----- The dropdown -------------------------------------------------------------
 
+const DROPDOWN_WHEEL_FOCUS: &str = "sue-dropdown-wheel-focus";
+
+/// In a scrollable panel where picking an item edits the document, a
+/// closed dropdown under the pointer should leave scrolling to the panel.
+/// In this scope it steps only with focus or with Ctrl (Command on a Mac).
+pub fn dropdown_wheel_on_focus<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let info = egui::UiStackInfo::default().with_tag_value(DROPDOWN_WHEEL_FOCUS, true);
+    ui.scope_builder(UiBuilder::new().ui_stack_info(info), show)
+        .inner
+}
+
+/// Steps for a closed dropdown, leaving a plain wheel to its scroll area
+/// until the panel's focus or hover condition is met.
+fn dropdown_wheel_steps(ui: &Ui, response: &Response, density: Density) -> i64 {
+    let id = response.id;
+    let scoped = response.hovered()
+        && ui.stack().iter().any(|node| {
+            node.tags()
+                .get_downcast::<bool>(DROPDOWN_WHEEL_FOCUS)
+                .is_some()
+        });
+    let mut steps = 0;
+    let plain = if scoped {
+        // A list advances downwards, the opposite of a value bar.
+        steps = -ctrl_wheel_steps(ui, id, true).0;
+        response.has_focus()
+    } else {
+        wheel_is_ours(ui, id, response.rect, response.hovered())
+    };
+    if plain {
+        steps += wheel_steps(ui, id, density.row() * POINTS_PER_STEP);
+    }
+    if plain || steps != 0 {
+        ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
+    }
+    steps
+}
+
 /// Whole steps the wheel turned over the control `id` this frame, down
 /// (toward the end of a list) counting up. A trackpad's points are added
 /// up between frames, `notch` points a step.
@@ -1997,6 +2035,7 @@ pub struct Dropdown<'a, S> {
 /// holds focus and is closed, and Enter, Space or Alt and Down open it.
 /// The wheel over it steps it too, once the pointer has rested on it for
 /// [`WHEEL_SETTLE`] seconds, and the page under it does not scroll then.
+/// [`dropdown_wheel_on_focus`] opts a panel out of stepping on hover.
 /// Each step changes the choice at once, so what it drives previews it.
 pub fn dropdown<'a, S: AsRef<str>>(
     salt: impl AsIdSalt,
@@ -2094,13 +2133,11 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
             });
         }
         // The wheel, over it while it is closed.
-        let ours = enabled && !state.open && wheel_is_ours(ui, id, rect, response.hovered());
-        if ours {
-            let steps = wheel_steps(ui, id, density.row() * POINTS_PER_STEP);
+        if enabled && !state.open {
+            let steps = dropdown_wheel_steps(ui, &response, density);
             if steps != 0 {
                 *self.chosen = step_index(*self.chosen, steps, last);
             }
-            ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
         }
         // A click of the pointer opens and closes it. Enter and Space
         // count as clicks in egui too, but they are the list's keys here.

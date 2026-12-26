@@ -693,21 +693,36 @@ impl SuePaint {
                 self.stroke_preview_at(&mut inner, cx, theme, high);
             }
         }
+        // Keep search and the way out of a filter within reach even
+        // when a long list of face or body controls is scrolled.
+        let three = tool == crate::tools::Tool::Operation
+            && transforming.is_none()
+            && self
+                .layer()
+                .is_some_and(|layer| crate::three::is_3d(&cx.world.arena, layer));
+        let reset_scroll = three && self.extras.figure_controls.toolbar(&mut inner, theme);
         // A brush scrolled down to its tip settings should not open Fill
         // halfway through its reference options. Remember each sub tool
         // separately. Transform settings have their own scroll position.
-        let command = egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt((
                 "sue-paint-props",
                 tool.id(),
                 &self.toolbox.current().name,
                 transforming.is_some(),
             ))
-            .min_scrolled_height(0.0)
+            .min_scrolled_height(0.0);
+        if reset_scroll {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        let command = scroll
             .show(&mut inner, |ui| {
                 self.tool_properties(ui, tool, &cx.world.arena, theme)
             })
             .inner;
+        if three {
+            self.extras.figure_controls.save_if_changed(cx);
+        }
         if let Some(command) = command {
             self.run(command, cx);
         }

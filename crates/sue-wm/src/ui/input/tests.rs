@@ -964,6 +964,56 @@ fn the_wheel_over_a_resting_dropdown_steps_it_and_not_the_page() {
 }
 
 #[test]
+fn an_unfocused_dropdown_can_leave_the_wheel_to_the_panel_even_after_a_pause() {
+    let swipe = Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, -Density::Regular.row()),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Trackpad,
+        modifiers: Modifiers::NONE,
+    };
+    for event in [wheel(1.0), swipe] {
+        let mut harness = Harness::new();
+        let mut chosen = 1;
+        let mut draw = |ui: &mut Ui, theme: &Theme| {
+            dropdown_wheel_on_focus(ui, |ui| page(ui, theme, &mut chosen, 40.0))
+        };
+        let (rect, _) = harness.frame(vec![], &mut draw);
+        for _ in 0..2 {
+            harness.frame(vec![moved(rect.center())], &mut draw);
+        }
+        harness.wait(WHEEL_SETTLE * 2.0);
+        harness.frame(vec![event], &mut draw);
+        let (_, offset) = harness.frame(vec![], draw);
+        assert!(offset > 0.0, "the page scrolled");
+        assert_eq!(chosen, 1);
+    }
+}
+
+#[test]
+fn a_scoped_dropdown_steps_with_the_modifier_or_with_focus() {
+    let mut harness = Harness::new();
+    let mut chosen = 1;
+    let draw = |ui: &mut Ui, theme: &Theme, chosen: &mut usize| {
+        dropdown_wheel_on_focus(ui, |ui| blends(ui, theme, chosen))
+    };
+    let over = place().center();
+    harness.frame(vec![moved(over)], |ui, theme| draw(ui, theme, &mut chosen));
+    for modifier in [Modifiers::CTRL, Modifiers::COMMAND] {
+        let response = harness.frame(vec![ctrl_wheel(1.0, modifier)], |ui, theme| {
+            draw(ui, theme, &mut chosen)
+        });
+        assert!(response.changed() && !response.has_focus());
+    }
+    assert_eq!(chosen, 3);
+    harness.click(over, |ui, theme| draw(ui, theme, &mut chosen));
+    harness.key(Key::Escape, |ui, theme| draw(ui, theme, &mut chosen));
+    let response = harness.frame(vec![wheel(-1.0)], |ui, theme| draw(ui, theme, &mut chosen));
+    assert!(response.has_focus() && response.changed());
+    assert_eq!(chosen, 2);
+}
+
+#[test]
 fn a_disabled_dropdown_neither_opens_nor_steps() {
     let mut harness = Harness::new();
     let mut chosen = 2;

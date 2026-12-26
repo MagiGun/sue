@@ -191,7 +191,15 @@ fn a_painted_model_exports_editable_maps_without_changing_the_scene() {
     assert!(paint.runtime.answer_pick(&path, &mut NoTextures, paint.now));
     let archive = path.with_extension("zip");
     let start = Instant::now();
-    while !archive.exists() {
+    // Transfers opens the destination before streaming the textures.
+    // Wait for the ZIP end record, then validate all entries normally.
+    let bytes = loop {
+        if let Ok(bytes) = std::fs::read(&archive)
+            && bytes.len() >= 22
+            && bytes[bytes.len() - 22..].starts_with(b"PK\x05\x06")
+        {
+            break bytes;
+        }
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "texture export failed: {:?}",
@@ -199,9 +207,9 @@ fn a_painted_model_exports_editable_maps_without_changing_the_scene() {
         );
         paint.step(Vec::new());
         std::thread::sleep(Duration::from_millis(10));
-    }
+    };
     paint.settle(4);
-    let entries = sue_io::zip::read_zip(&std::fs::read(&archive).unwrap()).unwrap();
+    let entries = sue_io::zip::read_zip(&bytes).unwrap();
     assert!(entries.iter().any(|e| e.0 == "Materials.json"));
     for file in ["Color.png", "UV.png", "Base.png", "Paint.png"] {
         let data = &entries

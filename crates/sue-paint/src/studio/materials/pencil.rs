@@ -192,7 +192,14 @@ fn sheet(brush: &LineBrush, name: &str) {
     for (i, stroke) in strokes.iter().enumerate() {
         paint(brush, &mut tile, stroke, 1234 + i as u64);
     }
-    assert!(tile.bytes().unwrap().chunks_exact(4).any(|p| p[3] != 0));
+    assert!(
+        tile.bytes()
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] != 0)
+    );
     let png = sue_io::encode_png_rgba(1024, 1024, tile.bytes().unwrap()).unwrap();
     let directory = std::path::PathBuf::from(std::env::var_os("SUE_PENCIL_SHEETS").unwrap());
     std::fs::create_dir_all(&directory).unwrap();

@@ -2,9 +2,9 @@
 
 use super::{Frames, MovieForm, Range, Steps, encode_movie, scaled, write_movie};
 use crate::{anim, doc};
-use std::time::Instant;
 use sue_core::{Arena, Color, EntityId, PCMFloat1D, ReversibleTransaction, SueFile, Time};
 use sue_io::MovieSettings;
+use sue_platform::time::Instant;
 
 fn movie(arena: Arena, picture: EntityId) -> Frames {
     let sequence = anim::timeline(&arena, picture).unwrap().clone();
@@ -42,7 +42,8 @@ fn two_holds(width: u32, height: u32) -> (Frames, EntityId) {
             .unwrap()
             .bytes_mut()
             .unwrap()
-            .chunks_exact_mut(4)
+            .as_chunks_mut::<4>()
+            .0
         {
             pixel.copy_from_slice(&ink);
         }

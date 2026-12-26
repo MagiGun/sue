@@ -99,7 +99,7 @@ impl SuePaint {
             .map(|selection| {
                 let mut piece = before.clone();
                 let [ox, oy] = info.style.offset;
-                for (i, pixel) in piece.chunks_exact_mut(4).enumerate() {
+                for (i, pixel) in piece.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                     let x = ox.saturating_add((i % size[0] as usize) as i64);
                     let y = oy.saturating_add((i / size[0] as usize) as i64);
                     let cover = match (u32::try_from(x), u32::try_from(y)) {
@@ -112,7 +112,7 @@ impl SuePaint {
             });
         if selected
             .as_ref()
-            .is_some_and(|piece| piece.chunks_exact(4).all(|p| p[3] == 0))
+            .is_some_and(|piece| piece.as_chunks::<4>().0.iter().all(|p| p[3] == 0))
         {
             cx.notify(tr!("nothing-to-transform-here"));
             return;

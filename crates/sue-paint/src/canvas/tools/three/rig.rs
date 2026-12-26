@@ -142,6 +142,9 @@ pub(super) struct Rig {
     /// Hinge, control, limb.
     pub swivel: Option<(Pos2, Pos2, [usize; 3])>,
     pub chosen: Option<usize>,
+    /// The current local angles, shared with the numeric pose controls.
+    pub angles: Option<[f32; 3]>,
+    pub ranges: Option<figure::Limits>,
     pub touch: bool,
     zoom: f32,
 }
@@ -231,6 +234,12 @@ impl Rig {
         let mut rig = Self {
             bones,
             chosen,
+            angles: chosen.and_then(|id| pose.0.get(id).copied()),
+            // Body fingers use hand-space bounds, not the body-space
+            // angles shown in the inspector. Never label them unrestricted.
+            ranges: chosen
+                .filter(|&id| hand(id).is_none() && body.kind != figure::Kind::Imported)
+                .map(|id| figure::limits(body, id)),
             zoom,
             touch,
             rings: Vec::new(),
@@ -436,6 +445,30 @@ mod tests {
     }
 
     #[test]
+    fn selected_joint_readout_distinguishes_axis_ranges_and_locked_turns() {
+        let _language = sue_lang::scope(sue_lang::ENGLISH);
+        let mut model = body();
+        model.pose.0[6][0] = -42.25;
+        let elbow = Rig::new(&model, Some(6), 1., false, Rect::EVERYTHING);
+        let x = Some(Hit::Ring(0, [0.; 3]));
+        let z = Some(Hit::Tangent(2, [0.; 3]));
+        let caption = elbow.caption(x, true).unwrap();
+        assert!(
+            caption.contains("-42.2") && caption.contains("-155"),
+            "{caption}"
+        );
+        assert!(elbow.caption(z, true).unwrap().contains("locked"));
+        assert!(!elbow.caption(z, false).unwrap().contains("locked"));
+        assert!(!elbow.caption(x, false).unwrap().contains("-155"));
+        let idle = elbow.caption(None, true).unwrap();
+        for letter in ["X", "Y", "Z"] {
+            assert!(idle.contains(letter), "{idle}");
+        }
+        let finger = Rig::new(&model, Some(21), 1., true, Rect::EVERYTHING);
+        assert!(finger.ranges.is_none());
+    }
+
+    #[test]
     fn hidden_fingers_do_not_steal_picks_and_center_drags_survive_small_zooms() {
         let sight = body();
         for (zoom, touch) in [(1.0, false), (0.12, true)] {
@@ -494,6 +527,8 @@ mod tests {
             arrows: Vec::new(),
             swivel: None,
             chosen: None,
+            angles: None,
+            ranges: None,
             touch: true,
             zoom: 1.0,
         };

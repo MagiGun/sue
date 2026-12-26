@@ -33,6 +33,7 @@ pub(crate) mod marks;
 mod overlays;
 mod pick;
 mod place;
+mod pose_drop;
 pub(crate) mod puppet;
 mod shape;
 pub(crate) use shape::FigureDraft;
@@ -219,6 +220,7 @@ impl SuePaint {
         }
         self.light_table_launcher(ui, viewport, size, cx, theme);
         self.placement_ui(ui, viewport, size, cx, theme);
+        self.pose_drop_ui(ui, &response, size, cx, theme);
         if self.ruler_bar {
             self.ruler_bars(ui, viewport, size, theme);
         }

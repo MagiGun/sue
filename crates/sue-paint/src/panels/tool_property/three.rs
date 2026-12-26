@@ -11,6 +11,7 @@ use sue_wm::Theme;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Radius, Space, TextRole, Tip};
 
+use crate::panels::figure_controls::Group;
 use crate::studio::SuePaint;
 
 /// The commands that turn the object to [`crate::three::ANGLES`], in
@@ -75,14 +76,30 @@ pub(super) fn slide(
     if angle {
         slider = slider.angle(ui::Zero::Up);
     }
-    let response = slider
-        .label(name)
-        // The grid's label column, so "Head width" and the like fit and
-        // the tracks line up with Brush Size.
-        .label_width(ui::PROPERTY_LABEL_WIDTH)
-        .suffix(suffix)
-        .decimals(decimals)
-        .show(ui, theme);
+    // A long translation and a slim dock both need a separate label.
+    // Give the bar enough room for typing even when it has a dial.
+    let text = ui.painter().layout_no_wrap(
+        name.to_owned(),
+        theme.text_font(TextRole::Body),
+        theme.text_muted(),
+    );
+    let room = ui.available_width() - ui::PROPERTY_LABEL_WIDTH - theme.space(Space::P8);
+    let dial = if angle {
+        Density::of(ui).control_height()
+    } else {
+        0.
+    };
+    if text.size().x > ui::PROPERTY_LABEL_WIDTH || room < 72. + dial {
+        ui.label(
+            egui::RichText::new(name)
+                .font(theme.text_font(TextRole::Body))
+                .color(theme.text_muted()),
+        );
+        slider = slider.name(name);
+    } else {
+        slider = slider.label(name).label_width(ui::PROPERTY_LABEL_WIDTH);
+    }
+    let response = slider.suffix(suffix).decimals(decimals).show(ui, theme);
     let response = ui::tooltip(response, &Tip::new(name), theme);
     if response.changed() {
         *value = wide as f32;
@@ -136,6 +153,27 @@ fn drag_row(ui: &mut Ui, theme: &Theme, specs: [DragSpec; 3]) -> [Dragged; 3] {
     let count = specs.len() as f32;
     let width = ((ui.available_width() - gap * (count - 1.0)) / count).max(height);
     let across = width * count + gap * (count - 1.0);
+    // Preserve the action names, including when a touch target needs
+    // a full row to itself.
+    if across > ui.available_width()
+        || specs.iter().any(|spec| {
+            ui.painter()
+                .layout_no_wrap(
+                    spec.label.clone(),
+                    theme.text_font(TextRole::BodyStrong),
+                    theme.text,
+                )
+                .size()
+                .x
+                + theme.space(Space::P16)
+                > width
+        })
+    {
+        return specs.map(|spec| {
+            let rect = ui.allocate_space(vec2(ui.available_width(), height)).1;
+            drag_button(ui, theme, rect, &spec)
+        });
+    }
     let (row, _) = ui.allocate_exact_size(vec2(across, height), Sense::hover());
     let mut left = row.left();
     specs.map(|spec| {
@@ -153,9 +191,17 @@ fn drag_button(ui: &mut Ui, theme: &Theme, rect: Rect, spec: &DragSpec) -> Dragg
     // The drag is sensed under the button, which takes the clicks, the
     // focus and the hover on top of it.
     let drag = ui.interact(rect, ui.scope_id().with((salt, "drag")), Sense::drag());
-    let button = ui::toggle_button(salt, &spec.label, drag.dragged())
+    let mut button = ui::toggle_button(salt, &spec.label, drag.dragged());
+    if button
+        .clone()
         .icon(spec.icon)
-        .show_at(ui, rect, theme);
+        .size(ui.painter(), theme, Density::of(ui))
+        .x
+        <= rect.width()
+    {
+        button = button.icon(spec.icon);
+    }
+    let button = button.show_at(ui, rect, theme);
     let button = ui::tooltip(
         button,
         &Tip::new(&spec.name).help(&tr!("drag-a-button-or-use-arrow-keys")),
@@ -325,7 +371,11 @@ impl SuePaint {
         let key = self
             .bound
             .first_chord(crate::commands::shortcut_table(), command);
-        let response = ui::button(command, name).show(ui, theme);
+        let button = ui::button(command, name);
+        let mut size = button.size(ui.painter(), theme, Density::of(ui));
+        size.x = size.x.min(ui.max_rect().width());
+        let rect = ui.allocate_space(size).1;
+        let response = button.show_at(ui, rect, theme);
         let response = ui::tooltip(response, &Tip::new(name).shortcut(&key), theme);
         if response.clicked() {
             self.pending_command = Some(command);
@@ -491,70 +541,102 @@ impl SuePaint {
                 self.three_command_button(ui, theme, "figure.motion", &tr!("pose-lib-clip"));
             }
         });
-        // A model from a file: its colors, limits and morph targets.
+        let body = figure.map(crate::figure::Body::of);
+        let mut shaped = body;
         let mut look = None;
-        if let Some(model) = model.filter(|model| crate::model3d::is_imported(model)) {
-            ui.add_space(gap);
-            let (set, moved) = self.look_rows(ui, theme, model, view.style != 1);
-            look = set;
-            slid |= moved;
-            self.three_command_button(
-                ui,
-                theme,
-                "file.export.textures",
-                &tr!("model-textures-menu"),
-            );
-        }
-        if let Some(model) = figure {
-            let body = crate::figure::Body::of(model);
-            self.figure_properties(
-                ui,
-                layer,
-                &crate::figure::Pose::of(model),
-                &body,
-                arena,
-                theme,
-            );
-            ui.add_space(gap);
-        }
-        if self.scene_rows(ui, layer, arena, theme) {
-            return;
-        }
-        ui.add_space(gap);
         let place_now = model.map(crate::three::Placement::of);
         let mut place = place_now;
-        if let Some(place) = place.as_mut() {
-            slid |= self.object_rows(ui, theme, &view, place);
+        let camera = self.pose_controls.camera(layer).is_some() || self.surface_tool.move_objects;
+        self.extras
+            .figure_controls
+            .begin(layer, self.figure_joint, camera);
+        for group in Group::ALL {
+            if !self
+                .extras
+                .figure_controls
+                .header(ui, theme, group, body.as_ref(), model)
+            {
+                continue;
+            }
+            match group {
+                Group::Pose => {
+                    if let (Some(body), Some(model)) = (body.as_ref(), figure) {
+                        self.figure_properties(
+                            ui,
+                            layer,
+                            &crate::figure::Pose::of(model),
+                            body,
+                            arena,
+                            theme,
+                        );
+                    }
+                }
+                Group::Body => {
+                    if let Some(shaped) = shaped.as_mut() {
+                        self.model_rows(ui, theme, shaped);
+                        if shaped.kind == crate::figure::Kind::Body {
+                            slid |= self.body_rows(ui, theme, shaped);
+                        }
+                    }
+                }
+                Group::Camera => {
+                    if self.scene_rows(ui, layer, arena, theme) {
+                        return;
+                    }
+                    slid |= self.camera_rows(ui, theme, layer, &mut view);
+                    if let Some(place) = place.as_mut() {
+                        slid |= self.object_rows(ui, theme, &view, place);
+                    }
+                }
+                Group::Lighting => slid |= light_rows(ui, theme, &mut view),
+                Group::Effects => {
+                    slid |= outline_rows(ui, theme, &mut view);
+                    self.three_command_button(
+                        ui,
+                        theme,
+                        "figure.lines_tones",
+                        &tr!("lt-3d-settings"),
+                    );
+                }
+                Group::Parts => {
+                    if let Some(shaped) = shaped.as_mut() {
+                        slid |= self.part_rows(ui, theme, shaped);
+                    }
+                }
+                Group::Face => {
+                    if let Some(shaped) = shaped.as_mut() {
+                        slid |= self.face_rows(ui, theme, shaped);
+                    }
+                }
+                Group::Materials => {
+                    if let Some(model) = model {
+                        let (set, moved) = self.look_rows(ui, theme, model, view.style != 1);
+                        look = set;
+                        slid |= moved;
+                        self.three_command_button(
+                            ui,
+                            theme,
+                            "file.export.textures",
+                            &tr!("model-textures-menu"),
+                        );
+                    }
+                }
+            }
             ui.add_space(gap);
         }
-        slid |= self.camera_rows(ui, theme, layer, &mut view);
-        ui.add_space(gap);
-        slid |= light_rows(ui, theme, &mut view);
-        ui.add_space(gap);
-        slid |= outline_rows(ui, theme, &mut view);
-        self.three_command_button(ui, theme, "figure.lines_tones", &tr!("lt-3d-settings"));
-        let mut shape: Option<(crate::figure::Body, crate::figure::Body)> = None;
-        if let Some(model) = figure {
-            let body = crate::figure::Body::of(model);
-            ui.add_space(gap);
-            self.model_rows(ui, theme, &body);
-            ui.add_space(gap);
-            // A body has its type, height, ratio and chart, then every
-            // part's sliders; a hand its size and its own sliders.
-            let mut shaped = body;
-            if body.kind == crate::figure::Kind::Body {
-                slid |= self.body_rows(ui, theme, &mut shaped);
-                ui.add_space(gap);
-            }
-            if body.kind != crate::figure::Kind::Imported {
-                slid |= self.part_rows(ui, theme, &mut shaped);
-            }
-            // The face comes last: it is the longest list.
-            if body.kind != crate::figure::Kind::Imported {
-                ui.add_space(gap);
-                slid |= self.face_rows(ui, theme, &mut shaped);
-                shape = Some((body, shaped));
-            }
+        self.extras.figure_controls.show_empty(ui);
+        let shape = body.zip(shaped);
+        // Folding a section during a drag must still finish the edit.
+        if self.pose_before.is_some() && !held(ui) {
+            self.pose_release = true;
+        }
+        if self.surface_tool.paint
+            && (view.style == 1
+                || model.is_none_or(|m| {
+                    Some(m.id()) != self.surface_tool.model || !crate::model3d::Look::of(m).colors
+                }))
+        {
+            self.surface_tool.paint = false;
         }
         ui.add_space(gap);
         let guide = if self.surface_tool.move_objects {
@@ -684,6 +766,12 @@ impl SuePaint {
                 let mut chosen = 0;
                 let response = ui::dropdown("sue-paint-3d-angle", &mut chosen, &names)
                     .label(&tr!("object-angle"))
+                    .width(
+                        (ui.available_width()
+                            - Density::of(ui).icon_button()
+                            - ui.spacing().item_spacing.x)
+                            .max(1.),
+                    )
                     .show(ui, theme);
                 let response = ui::tooltip(response, &Tip::new(&tr!("object-angle")), theme);
                 if response.changed()
@@ -731,7 +819,7 @@ impl SuePaint {
                     2,
                 );
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 self.three_command_button(ui, theme, "figure.object.ground", &tr!("put-on-ground"));
                 self.command_icon(
                     ui,
@@ -742,18 +830,22 @@ impl SuePaint {
                 );
             });
             // The size, in percent.
+            let scale = tr!("object-scale");
+            ui::heading(ui, &scale, theme);
             ui.horizontal(|ui| {
                 let mut percent = place.scale * 100.0;
                 let range = crate::three::Placement::SCALES;
-                let room =
-                    ui.available_width() - Density::of(ui).icon_button() - theme.space(Space::P4);
+                let room = (ui.available_width()
+                    - Density::of(ui).icon_button()
+                    - ui.spacing().item_spacing.x)
+                    .max(1.);
                 let mut wide = f64::from(percent);
                 let response = ui::slider(
                     "sue-paint-3d-scale",
                     &mut wide,
                     f64::from(*range.start() * 100.0)..=f64::from(*range.end() * 100.0),
                 )
-                .label(&tr!("object-scale"))
+                .name(&scale)
                 .suffix(&tr!("percent"))
                 .logarithmic()
                 .width(room)
@@ -789,6 +881,17 @@ impl SuePaint {
     ) -> Slid {
         let mut slid = Slid::default();
         ui::section(ui, theme, &tr!("section-camera"), |ui| {
+            if !sue_wm::widgets::is_touch(ui.ctx())
+                && check(
+                    ui,
+                    theme,
+                    "pose-camera-bar",
+                    &tr!("pose-camera-bar"),
+                    &mut self.pose_controls.show_camera_bar,
+                )
+            {
+                self.extras.figure_controls.keep_camera_open();
+            }
             let [turn, pan, zoom] = drag_row(
                 ui,
                 theme,
@@ -882,7 +985,7 @@ impl SuePaint {
                 "sue-paint-3d-distance",
                 &tr!("distance"),
                 &mut view.distance,
-                0.6..=30.0,
+                0.6..=100.0,
                 "",
                 1,
             );
@@ -996,7 +1099,7 @@ impl SuePaint {
                 self.figure_part = part;
             }
             slid |= shape_chart(ui, theme, part, &mut body.shape.0[part]);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 self.three_command_button(
                     ui,
                     theme,
@@ -1030,21 +1133,99 @@ impl SuePaint {
         let mut next: Option<crate::figure::Pose> = None;
         let mut released = false;
         ui::section(ui, theme, &tr!("pose"), |ui| {
-            let names: Vec<String> = std::iter::once(tr!("choose-a-pose"))
-                .chain(body.presets().iter().map(|name| crate::localize(name)))
+            ui::heading(ui, &tr!("joint"), theme);
+            let names: Vec<String> = std::iter::once(tr!("none"))
+                .chain(joints.iter().map(|joint| crate::localize(joint.name)))
                 .collect();
-            let mut chosen = 0;
-            let response = ui::dropdown(("sue-paint-figure-preset", layer), &mut chosen, &names)
-                .label(&tr!("pose"))
+            let mut chosen = self
+                .figure_joint
+                .filter(|joint| *joint < joints.len())
+                .map_or(0, |joint| joint + 1);
+            let response = ui::dropdown(("sue-paint-figure-joint", layer), &mut chosen, &names)
+                .label(&tr!("joint"))
+                .width(ui.available_width())
                 .show(ui, theme);
-            let response = ui::tooltip(response, &Tip::new(&tr!("pose")), theme);
-            if response.changed()
-                && let Some(index) = chosen.checked_sub(1)
-            {
-                next = Some(body.preset(index));
-                released = true;
+            let response = ui::tooltip(response, &Tip::new(&tr!("joint")), theme);
+            if response.changed() {
+                self.figure_joint = chosen.checked_sub(1);
             }
-            ui.horizontal(|ui| {
+            let pinned = self.figure_joint.is_some_and(|joint| {
+                crate::figure::limb_of(body, joint).is_some_and(|limb| {
+                    crate::figure::of_layer(arena, layer)
+                        .and_then(|model| arena.get_by_id(model).ok())
+                        .is_some_and(|model| crate::figure::pins_of(model).contains(&limb[2]))
+                })
+            });
+            self.pose_option_rows(ui, theme, body, pinned);
+            if let Some(joint) = self
+                .figure_joint
+                .filter(|joint| *joint < joints.len() && *joint < pose.0.len())
+            {
+                let keep = if body.kind == crate::figure::Kind::Imported {
+                    body.limits
+                } else {
+                    self.figure_limits
+                };
+                let limits = if keep {
+                    crate::figure::limits(body, joint)
+                } else {
+                    [[-180., 180.]; 3]
+                };
+                let mut turn = pose.0[joint];
+                for (axis, name) in [tr!("bend"), tr!("twist"), tr!("swing")].iter().enumerate() {
+                    let [min, max] = limits[axis];
+                    if min >= max {
+                        ui.label(
+                            egui::RichText::new(tr!("property-3d-locked", name = name.as_str()))
+                                .font(theme.text_font(TextRole::Caption))
+                                .color(theme.text_muted()),
+                        );
+                        continue;
+                    }
+                    let moved = slide(
+                        ui,
+                        theme,
+                        ("sue-paint-figure-turn", layer, joint, axis),
+                        name,
+                        &mut turn[axis],
+                        min..=max,
+                        &tr!("deg"),
+                        1,
+                    );
+                    released |= moved.released;
+                }
+                if turn != pose.0[joint] {
+                    next = Some(with_joint(pose, body, joint, turn, keep));
+                }
+                let name = tr!("property-3d-reset-joint");
+                if ui::button("property-3d-reset-joint", &name)
+                    .show(ui, theme)
+                    .clicked()
+                    && let Some(&rest) = body.standing().0.get(joint)
+                    && rest != pose.0[joint]
+                {
+                    next = Some(with_joint(pose, body, joint, rest, false));
+                    released = true;
+                }
+            }
+            if !body.presets().is_empty() {
+                let names: Vec<String> = std::iter::once(tr!("choose-a-pose"))
+                    .chain(body.presets().iter().map(|name| crate::localize(name)))
+                    .collect();
+                let mut chosen = 0;
+                let response =
+                    ui::dropdown(("sue-paint-figure-preset", layer), &mut chosen, &names)
+                        .label(&tr!("pose"))
+                        .show(ui, theme);
+                let response = ui::tooltip(response, &Tip::new(&tr!("pose")), theme);
+                if response.changed()
+                    && let Some(index) = chosen.checked_sub(1)
+                {
+                    next = Some(body.preset(index));
+                    released = true;
+                }
+            }
+            ui.horizontal_wrapped(|ui| {
                 self.command_icon(
                     ui,
                     theme,
@@ -1061,14 +1242,6 @@ impl SuePaint {
                     &tr!("register-pose-as-material"),
                 );
             });
-            let pinned = self.figure_joint.is_some_and(|joint| {
-                crate::figure::limb_of(body, joint).is_some_and(|limb| {
-                    crate::figure::of_layer(arena, layer)
-                        .and_then(|model| arena.get_by_id(model).ok())
-                        .is_some_and(|model| crate::figure::pins_of(model).contains(&limb[2]))
-                })
-            });
-            self.pose_option_rows(ui, theme, body, pinned);
             // The Hand Scanner: the camera poses its hand, live.
             if body.kind != crate::figure::Kind::Head {
                 self.three_command_button(
@@ -1097,46 +1270,6 @@ impl SuePaint {
                     );
                 }
                 crate::figure::Kind::Head | crate::figure::Kind::Imported => {}
-            }
-            let names: Vec<String> = std::iter::once(tr!("none"))
-                .chain(joints.iter().map(|joint| crate::localize(joint.name)))
-                .collect();
-            let mut chosen = self
-                .figure_joint
-                .filter(|joint| *joint < joints.len())
-                .map_or(0, |joint| joint + 1);
-            let response = ui::dropdown(("sue-paint-figure-joint", layer), &mut chosen, &names)
-                .label(&tr!("joint"))
-                .show(ui, theme);
-            let response = ui::tooltip(response, &Tip::new(&tr!("joint")), theme);
-            if response.changed() {
-                self.figure_joint = chosen.checked_sub(1);
-            }
-            if let Some(joint) = self
-                .figure_joint
-                .filter(|joint| *joint < joints.len() && *joint < pose.0.len())
-            {
-                let mut turned = pose.clone();
-                for (axis, name) in [tr!("bend"), tr!("twist"), tr!("swing")].iter().enumerate() {
-                    let moved = slide(
-                        ui,
-                        theme,
-                        ("sue-paint-figure-turn", axis),
-                        name,
-                        &mut turned.0[joint][axis],
-                        -180.0..=180.0,
-                        &tr!("deg"),
-                        0,
-                    );
-                    released |= moved.released;
-                }
-                if turned != *pose {
-                    next = Some(if self.figure_limits {
-                        crate::figure::limited(&turned, body)
-                    } else {
-                        turned
-                    });
-                }
             }
             if let Some((set, let_go)) = self.hand_setup_rows(ui, theme, pose, body) {
                 if set != *pose {
@@ -1602,6 +1735,24 @@ fn outline_rows(ui: &mut Ui, theme: &Theme, view: &mut crate::three::View3D) -> 
     slid
 }
 
+/// A numeric edit or reset changes only the picked joint. In particular
+/// enabling limits must leave a previously posed sibling alone. Use the
+/// shared solver for fingers whose limits live in the hand's own axes.
+fn with_joint(
+    pose: &crate::figure::Pose,
+    body: &crate::figure::Body,
+    joint: usize,
+    turn: [f32; 3],
+    keep: bool,
+) -> crate::figure::Pose {
+    let mut next = pose.clone();
+    next.0[joint] = turn;
+    if keep {
+        next.0[joint] = crate::figure::limited(&next, body).0[joint];
+    }
+    next
+}
+
 /// `degrees` kept between -180 and 180.
 fn wrap(degrees: f32) -> f32 {
     (degrees + 180.0).rem_euclid(360.0) - 180.0
@@ -1609,7 +1760,63 @@ fn wrap(degrees: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::wrap;
+    use super::{with_joint, wrap};
+
+    #[test]
+    fn setting_or_resetting_a_joint_preserves_its_children_and_other_out_of_range_turns() {
+        let body = crate::figure::Body::default();
+        let mut pose = body.standing();
+        pose.0[6] = [-42.5, 11., 0.];
+        pose.0[12] = [-20., 0., 7.];
+        let changed = with_joint(&pose, &body, 5, [-182.5, 2.3, 6.7], true);
+        assert_eq!(changed.0[5], [-182.5, 2.3, 6.7]);
+        let reset = with_joint(&changed, &body, 5, body.standing().0[5], false);
+        assert_eq!(reset, pose);
+        let locked = with_joint(&pose, &body, 6, [-4.5, 12., 27.], true);
+        assert_eq!(locked.0[6], [-4.5, 12., 0.]);
+        assert_eq!(locked.0[12], pose.0[12]);
+    }
+
+    #[test]
+    fn narrow_3d_slider_keeps_its_name_and_full_input_width() {
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let mut rice = sue_rice::RiceSchema::new();
+        sue_wm::register_rice(&mut rice).unwrap();
+        let theme = sue_wm::Theme::from_rice(&rice);
+        theme.apply(&context, None, None);
+        let name = tr!("head-to-body-ratio");
+        let mut value = 7.5;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(144., 140.),
+            )),
+            ..Default::default()
+        };
+        let output = context.run_ui(input, |ui| {
+            sue_wm::ui::Density::Compact.scope(ui, |ui| {
+                super::slide(ui, &theme, "narrow-3d", &name, &mut value, 2.0..=10., "", 1);
+            });
+        });
+        let bar = output
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find_map(|(_, node)| {
+                (node.role() == egui::accesskit::Role::Slider
+                    && node.label() == Some(name.as_str()))
+                .then(|| node.bounds())
+                .flatten()
+            })
+            .expect("the accessible numeric control");
+        assert!(bar.x1 - bar.x0 >= 120. && bar.x0 >= 0. && bar.x1 <= 144.);
+        assert_eq!(value, 7.5);
+        output.drop_without_applying_deltas();
+    }
 
     #[test]
     fn turns_wrap_round() {
