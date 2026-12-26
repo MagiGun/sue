@@ -2,12 +2,13 @@
 //! To paint, select the original layer. The canvas isolates that source
 //! without changing anything that another view or an export can see.
 
+mod cels;
 mod stage;
 mod strip;
 
 use super::{Gesture, SuePaint};
 use crate::anim::{motion, setup};
-use crate::panels::tool_property::world::Action;
+use crate::panels::tool_property::world::{Action, CelAction};
 use crate::three::Placement;
 use crate::three::world;
 use crate::tools::Tool;
@@ -69,7 +70,10 @@ impl SuePaint {
             return (None, None);
         };
         let edit = world::owner(arena, layer)
-            .filter(|_| self.extras.world.projected != Some(layer))
+            .filter(|_| {
+                self.extras.world.projected != Some(layer)
+                    && self.world_source(arena, layer) == Some(layer)
+            })
             .map(|_| layer);
         if let Some(Gesture::World(drag)) = &self.gesture
             && drag.world == layer
@@ -139,9 +143,9 @@ impl SuePaint {
         cameras.next().is_none().then_some(first)
     }
 
-    fn focus_world(&mut self, arena: &Arena, world: EntityId, member: Option<EntityId>) {
+    pub(crate) fn focus_world(&mut self, arena: &Arena, world: EntityId, member: Option<EntityId>) {
         self.pick_layers(arena, &[world], crate::select::Op::Replace);
-        self.extras.world.selected = member;
+        self.extras.world.selected = member.map(|id| world::member(arena, id));
         self.extras.world.projected = None;
         self.extras.world.ink_map = None;
         self.pose_controls.arrange_world();
@@ -183,7 +187,7 @@ impl SuePaint {
     fn edit_source(&mut self, arena: &Arena, member: EntityId) {
         self.extras.world.projected = None;
         self.extras.world.ink_map = None;
-        self.extras.world.selected = Some(member);
+        self.extras.world.selected = Some(world::member(arena, member));
         self.pick_layers(arena, &[member], crate::select::Op::Replace);
         self.figure_joint = None;
         self.sheet = None;
@@ -250,21 +254,36 @@ impl SuePaint {
                 }
                 return;
             }
-            Action::Edit(member) => {
-                if world::owner(arena, member) == Some(id) {
-                    self.edit_source(arena, member);
-                }
+            Action::Cel(member, action) => {
+                self.world_cel_action(cx, id, member, action);
                 return;
             }
-            Action::Draw(member) => {
-                if world::owner(arena, member) == Some(id) && !crate::three::is_3d(arena, member) {
-                    self.edit_source(arena, member);
+            Action::Edit(member) | Action::Draw(member) => {
+                let member = world::member(arena, member);
+                let draw = matches!(action, Action::Draw(_));
+                if world::owner(arena, member) != Some(id)
+                    || (draw && crate::three::is_3d(arena, member))
+                {
+                    return;
+                }
+                if crate::anim::is_animation_folder(arena, member) {
+                    let mode = if draw {
+                        CelAction::Draw
+                    } else {
+                        CelAction::Flat
+                    };
+                    self.world_cel_action(cx, id, member, mode);
+                    return;
+                }
+                self.edit_source(arena, member);
+                if draw {
                     self.extras.world.projected = Some(member);
                     self.prepare_world_input(arena);
                 }
                 return;
             }
             Action::Frame(member) => {
+                let member = world::member(arena, member);
                 let Some(base) = self.view3d_now(arena, id) else {
                     return;
                 };
@@ -282,7 +301,8 @@ impl SuePaint {
                     Ok(view) => {
                         if let Some(doc) = self.doc() {
                             let flat = self.layer().filter(|&layer| {
-                                layer == member && self.extras.world.projected.is_none()
+                                self.world_source(arena, member) == Some(layer)
+                                    && self.extras.world.projected.is_none()
                             });
                             self.extras.world.back =
                                 Some(crate::panels::tool_property::world::Previous {
@@ -329,7 +349,9 @@ impl SuePaint {
                 }
                 return;
             }
-            Action::PlaneFacing(member, mode) => world::set_plane_facing(arena, id, member, mode),
+            Action::PlaneFacing(member, mode) => {
+                world::set_plane_facing(arena, id, world::member(arena, member), mode)
+            }
             Action::Align(member) => {
                 let (Some(view), Some(at)) =
                     (self.view3d_now(arena, id), self.world_at(arena, member))
@@ -357,7 +379,7 @@ impl SuePaint {
                 self.place_world(cx, id, member, at, false, false);
                 return;
             }
-            Action::Detach(member) => world::detach(arena, id, member),
+            Action::Detach(member) => world::detach(arena, id, world::member(arena, member)),
             Action::Facing(on) => world::set_facing(arena, id, on),
             Action::Key => {
                 if crate::anim::timeline(arena, pic).is_none() {
@@ -405,6 +427,7 @@ impl SuePaint {
     }
 
     fn world_at(&self, arena: &Arena, member: EntityId) -> Option<Placement> {
+        let member = world::member(arena, member);
         self.timeline_time_3d(arena)
             .and_then(|time| motion::placement_at(arena, member, time))
             .or_else(|| arena.get_by_id(member).ok().map(Placement::of))
@@ -420,6 +443,7 @@ impl SuePaint {
         align: bool,
     ) {
         let arena = &cx.world.arena;
+        let member = world::member(arena, member);
         let mut edit = match world::place(arena, world, member, &at) {
             Ok(edit) => edit,
             Err(error) => {
@@ -508,7 +532,9 @@ impl SuePaint {
         let rect = Rect::from_min_size(room.right_top() - egui::Vec2::X * size.x, size);
         crate::launchers::note(ui.ctx(), rect);
         if self.layer().is_some_and(|id| {
-            self.extras.world.projected != Some(id) && !crate::three::is_3d(&cx.world.arena, id)
+            self.extras.world.projected != Some(id)
+                && !crate::three::is_3d(&cx.world.arena, id)
+                && self.world_source(&cx.world.arena, id) == Some(id)
         }) {
             let name = tr!("world-guide");
             let hint = tr!("world-guide-help");

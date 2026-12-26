@@ -86,7 +86,10 @@ fn render(
     let hidden = sue_model::picture::layers(arena, picture)
         .into_iter()
         .filter(|id| !keep.contains(id));
-    let view = composite::FrameView::default().hiding(hidden);
+    let mut view = composite::FrameView::default().hiding(hidden);
+    if crate::three::world::owner(arena, cel).is_some() {
+        view.world_edit = Some(cel);
+    }
     let tile = composite::flatten_view(
         arena,
         picture,

@@ -329,7 +329,8 @@ pub(crate) fn put_keys(
 /// Other layers key the layer pose and, for a 3D layer, its camera.
 #[must_use]
 pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
-    if crate::three::world::owner(arena, layer).is_some()
+    let layer = crate::three::world::member(arena, layer);
+    if crate::three::world::direct_owner(arena, layer).is_some()
         && let Ok(entity) = arena.get_by_id(layer)
     {
         let at =
@@ -528,7 +529,7 @@ pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> boo
         && (!keys
             .iter()
             .any(|key| PLACEMENT_VALUES.contains(&key.channel.as_str()))
-            || crate::three::world::owner(arena, layer).is_some())
+            || crate::three::world::direct_owner(arena, layer).is_some())
         && (crate::three::is_3d(arena, layer)
             || !keys
                 .iter()

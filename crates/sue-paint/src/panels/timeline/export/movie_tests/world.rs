@@ -1,6 +1,8 @@
 //! Snow Pass. A camera move through painted scenery with two model cabins.
 //! The only moving drawing is the flurry, keyed on its own layer.
 
+mod lanterns;
+
 use super::{
     Arena, EntityId, MovieForm, Range, ReversibleTransaction, Steps, SueFile, Time, anim, doc,
     movie, write_movie,

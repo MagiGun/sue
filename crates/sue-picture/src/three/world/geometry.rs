@@ -219,8 +219,16 @@ pub fn fit_at_frame(
     let [w, h] = size.map(|side| side as f32);
     let [x, y] = LayerStyle::of(layer).offset.map(|n| n as f32);
     let [a, b] = extent.map(|side| side as f32);
+    let source = if crate::anim::is_animation_folder(arena, id) {
+        super::sources(arena, picture, world, frame)
+            .into_iter()
+            .find(|&cel| super::member(arena, cel) == id)
+            .unwrap_or(id)
+    } else {
+        id
+    };
     let corners = frame
-        .and_then(|v| super::render::drawing(arena, world, id, view, Some(v)))
+        .and_then(|v| super::render::drawing(arena, world, source, view, Some(v)))
         .and_then(|d| d.sheet())
         .unwrap_or([[x, y], [x + a, y], [x + a, y + b], [x, y + b]]);
     let [cx, cy] = corners

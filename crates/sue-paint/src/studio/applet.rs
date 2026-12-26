@@ -1058,11 +1058,10 @@ impl SuePaint {
                 // Several dropped together ask what they become.
                 if self.dropped_together() {
                     self.add_to_import_many(cx, path);
+                } else if let Some(at) = self.chrome.landing {
+                    self.open_dropped_at(cx, path, at);
                 } else {
-                    let at = self
-                        .chrome
-                        .landing
-                        .or_else(|| self.placement_point(cx, None, self.viewport));
+                    let at = self.placement_point(cx, None, self.viewport);
                     self.open_picked_at(cx, path, true, at);
                 }
             }

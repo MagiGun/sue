@@ -117,6 +117,7 @@ impl<'a> Shot<'a> {
     }
 
     fn place(&self, id: EntityId) -> Option<Placement> {
+        let id = super::member(self.arena, id);
         self.frame
             .and_then(|f| f.world_placement(id))
             .or_else(|| Some(Placement::of(self.arena.get_by_id(id).ok()?)))
@@ -155,7 +156,7 @@ impl<'a> Shot<'a> {
             .property(picture::DPI)
             .and_then(sue_core::Value::as_f64)
             .unwrap_or(72.);
-        let layers: Vec<_> = super::members(arena, self.picture, self.world)
+        let layers: Vec<_> = super::sources(arena, self.picture, self.world, frame)
             .into_iter()
             .rev()
             .filter(|&id| Some(id) != self.editing)

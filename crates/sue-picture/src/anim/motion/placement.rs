@@ -38,7 +38,7 @@ pub fn placement_keyed(arena: &Arena, member: EntityId) -> bool {
                     .is_some_and(|curve| !curve.keys().is_empty())
             })
         })
-        && world::owner(arena, member).is_some()
+        && world::direct_owner(arena, member).is_some()
 }
 
 /// Sample the member's active curves. Unkeyed fields use the member's own
@@ -57,7 +57,7 @@ pub fn placement_at(arena: &Arena, member: EntityId, time: Time) -> Option<Place
     if samples.iter().all(Option::is_none) {
         return None;
     }
-    world::owner(arena, member)?;
+    world::direct_owner(arena, member)?;
     let base = Placement::of(entity);
     let [x, y, z, yaw, pitch, roll, scale] = samples;
     Some(Placement {
@@ -87,7 +87,7 @@ pub fn key_placement(
     at: &Placement,
     ease: Ease,
 ) -> Edit {
-    let Some(camera) = world::owner(arena, member) else {
+    let Some(camera) = world::direct_owner(arena, member) else {
         return Edit::new(tr!("add-keyframe"));
     };
     if world::place(arena, camera, member, at).is_err() {
@@ -106,7 +106,7 @@ pub fn key_placement_value(
     value: f64,
     ease: Ease,
 ) -> Option<Edit> {
-    world::owner(arena, member)?;
+    world::direct_owner(arena, member)?;
     if !PLACEMENT_VALUES.contains(&name)
         || !(value as f32).is_finite()
         || (name == three::OBJECT_SCALE && !Placement::SCALES.contains(&(value as f32)))

@@ -5456,3 +5456,20 @@ world-more = More
 world-depth-help = Drag up to pull the layer nearer or down to push it away.
 world-turn-help = Drag sideways to turn the layer and vertically to tilt it.
 world-scale-help = Drag up to enlarge the layer or down to shrink it.
+
+world-cels-convert = Animate Drawing Plane
+world-cels-plain = Choose a drawing plane that is outside an animation folder.
+world-cels-raster = Use individual raster layers for the cels of a drawing plane.
+
+world-cel-animate = Animate plane
+world-cel-animate-help = Keep this drawing as cel 1 and open its animation track.
+world-cel-new = New cel
+world-cel-new-help = Start a new drawing here or on the next free frame.
+world-cel-previous = Previous cel
+world-cel-previous-help = Go to the previous drawing on this plane and draw from the camera.
+world-cel-next = Next cel
+world-cel-next-help = Go to the next drawing on this plane and draw from the camera.
+world-cel-current = Cel { $name } (frame { $frame })
+world-cel-current-help = Open this drawing on the timeline and draw from the camera.
+world-cel-blank = Blank (frame { $frame })
+world-cel-empty-help = This frame is blank. Choose New cel to draw here.

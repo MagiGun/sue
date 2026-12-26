@@ -594,3 +594,86 @@ fn guide_following_key_and_drag_matches_the_stored_placement() {
     s.place(id, moved);
     assert!(keyed == s.draw(world::home(), Some(&frame)));
 }
+
+#[test]
+fn a_world_cel_is_picked_drawn_and_keyed_through_its_folder_without_floaters() {
+    use crate::anim::{self, motion};
+    use sue_core::Time;
+    let mut s = Scene::new([96, 96]);
+    let first = s.plane(RED);
+    let (mut convert, folder, _) =
+        world::cels::convert(&s.arena, s.picture, s.world, first).unwrap();
+    convert.apply(&mut s.arena).unwrap();
+    assert_eq!(world::members(&s.arena, s.picture, s.world), [folder]);
+    assert_eq!(world::member(&s.arena, first), folder);
+    assert_eq!(world::owner(&s.arena, first), Some(s.world));
+    assert!(!world::can_attach(&s.arena, s.picture, s.world, first));
+    let (mut add, second, frame) =
+        world::cels::new_cel(&s.arena, s.picture, s.world, folder, 8).unwrap();
+    add.apply(&mut s.arena).unwrap();
+    assert_eq!(frame, 8);
+    doc::raster_mut(&mut s.arena, second)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()
+        .as_chunks_mut::<4>()
+        .0
+        .fill(BLUE);
+    let rate = anim::timeline(&s.arena, s.picture).unwrap().rate;
+    let end = Placement {
+        position: [0.75, 0., 0.],
+        ..Placement::default()
+    };
+    motion::key_placement(
+        &s.arena,
+        folder,
+        Time::from_frames(8, rate),
+        &end,
+        motion::Ease::Linear,
+    )
+    .apply(&mut s.arena)
+    .unwrap();
+    let home = world::home();
+    assert_eq!(pixel(&s.draw(home, None), 40, 40), RED);
+    for (frame, id, hidden, color) in [
+        (0, first, second, RED),
+        (7, first, second, RED),
+        (8, second, first, BLUE),
+        (19, second, first, BLUE),
+    ] {
+        let v = anim::frame_view(&s.arena, s.picture, frame, None, None).unwrap();
+        let hit = pick(
+            &s.arena,
+            s.picture,
+            s.world,
+            &home,
+            [48., 48.],
+            Some(&v),
+            true,
+        )
+        .unwrap();
+        assert_eq!(hit.id, id);
+        assert!(drawing(&s.arena, s.world, hidden, &home, Some(&v)).is_none());
+        let map = drawing(&s.arena, s.world, id, &home, Some(&v)).unwrap();
+        let tile = s.draw(home, Some(&v));
+        assert_eq!(pixel(&tile, 48, 48), color);
+        if frame >= 8 {
+            assert!((map.center().unwrap()[0] - 72.).abs() < 0.01);
+            assert_eq!(pixel(&tile, 10, 48), [0; 4]);
+        }
+        let flat = crate::composite::flatten_view(
+            &s.arena,
+            s.picture,
+            crate::composite::RenderOptions {
+                paper: false,
+                drafts: false,
+            },
+            Some(&v),
+        )
+        .unwrap();
+        assert!(
+            flat.bytes() == tile.bytes(),
+            "flat cel leaked into frame {frame}"
+        );
+    }
+}

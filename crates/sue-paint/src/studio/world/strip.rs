@@ -3,7 +3,7 @@
 
 use super::{Action, Gesture, SuePaint, Tool, world};
 use crate::canvas::marks;
-use crate::panels::tool_property::world::Mode;
+use crate::panels::tool_property::world::{CelAction, CelInfo, Mode};
 use crate::three;
 use egui::{Pos2, Rect, StrokeKind, Ui, vec2};
 use sue_core::EntityId;
@@ -15,6 +15,7 @@ struct Item {
     hint: String,
     action: Action,
     active: bool,
+    enabled: bool,
 }
 
 impl Item {
@@ -24,7 +25,44 @@ impl Item {
             hint,
             action,
             active: false,
+            enabled: true,
         }
+    }
+
+    fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+fn cel_items(out: &mut Vec<Item>, member: EntityId, info: CelInfo) {
+    for (title, hint, action, enabled) in [
+        (
+            info.title,
+            tr!("world-cel-current-help"),
+            CelAction::Draw,
+            info.drawing,
+        ),
+        (
+            tr!("world-cel-new"),
+            tr!("world-cel-new-help"),
+            CelAction::New,
+            info.editable,
+        ),
+        (
+            tr!("world-cel-previous"),
+            tr!("world-cel-previous-help"),
+            CelAction::Previous,
+            info.previous,
+        ),
+        (
+            tr!("world-cel-next"),
+            tr!("world-cel-next-help"),
+            CelAction::Next,
+            info.next,
+        ),
+    ] {
+        out.push(Item::new(title, hint, Action::Cel(member, action)).enabled(enabled));
     }
 }
 
@@ -50,23 +88,43 @@ impl SuePaint {
                     action: Action::Arrange(mode),
                     active: self.pose_controls.camera(world).is_none()
                         && self.extras.world.mode == mode,
+                    enabled: true,
                 });
             }
         }
         if let Some(member) = member {
+            let mut additional = Vec::new();
             if !three::is_3d(arena, member) {
-                if self.extras.world.projected == Some(member) {
-                    out.push(Item::new(
-                        tr!("world-flat"),
-                        tr!("world-panel-edit-plane"),
-                        Action::Edit(member),
-                    ));
+                let cel = self
+                    .doc()
+                    .and_then(|d| CelInfo::of(arena, d.picture, member, self.world_frame()));
+                let animated = cel.is_some();
+                let has_source = cel.as_ref().is_none_or(|info| info.drawing);
+                if let Some(info) = cel {
+                    cel_items(
+                        if editing { &mut out } else { &mut additional },
+                        member,
+                        info,
+                    );
+                }
+                if editing && self.extras.world.projected == self.layer() {
+                    out.push(
+                        Item::new(
+                            tr!("world-flat"),
+                            tr!("world-panel-edit-plane"),
+                            Action::Edit(member),
+                        )
+                        .enabled(has_source),
+                    );
                 } else {
-                    out.push(Item::new(
-                        tr!("world-draw-here"),
-                        tr!("world-draw-here-help"),
-                        Action::Draw(member),
-                    ));
+                    out.push(
+                        Item::new(
+                            tr!("world-draw-here"),
+                            tr!("world-draw-here-help"),
+                            Action::Draw(member),
+                        )
+                        .enabled(has_source),
+                    );
                 }
                 out.push(Item::new(
                     tr!("world-fit-plane"),
@@ -84,6 +142,17 @@ impl SuePaint {
                         Action::Back,
                     ));
                 }
+                if !animated
+                    && self.picture().is_some_and(|picture| {
+                        world::cels::can_convert(arena, picture, world, member)
+                    })
+                {
+                    additional.push(Item::new(
+                        tr!("world-cel-animate"),
+                        tr!("world-cel-animate-help"),
+                        Action::Cel(member, CelAction::Animate),
+                    ));
+                }
             }
             let auto = self.camera_time_3d(arena, member).is_some();
             out.push(Item::new(
@@ -95,6 +164,7 @@ impl SuePaint {
                 tr!("world-key-member-help"),
                 Action::KeyMember(member),
             ));
+            out.append(&mut additional);
         }
         if !editing {
             out.push(Item::new(
@@ -154,13 +224,14 @@ impl SuePaint {
         if !three::scene::editable(arena, world) {
             return;
         }
+        let member = member.map(|id| world::member(arena, id));
         let arranging = matches!(self.gesture, Some(Gesture::World(_)));
         if self.gesture.is_some() && !arranging {
             return;
         }
         if let (Some(id), Some(doc)) = (member, self.doc())
             && !three::is_3d(arena, id)
-            && (world == layer || self.extras.world.projected == Some(id))
+            && (world == layer || self.extras.world.projected == Some(layer))
         {
             let map = if layer == world {
                 self.stage_map(arena, world, id)
@@ -172,7 +243,7 @@ impl SuePaint {
                     .world
                     .ink_map
                     .as_ref()
-                    .filter(|(source, _)| *source == id)
+                    .filter(|(source, _)| *source == layer)
                     .map(|(_, map)| map)
             });
             if let Some(corners) = chosen.and_then(world::render::Drawing::corners) {
@@ -262,7 +333,12 @@ impl SuePaint {
             } else {
                 ui::button(id.with(i), &item.title)
             };
-            if button.hint(&item.hint).show_at(ui, at, theme).clicked() {
+            if button
+                .enabled(item.enabled)
+                .hint(&item.hint)
+                .show_at(ui, at, theme)
+                .clicked()
+            {
                 clicked = Some(item.action);
             }
             x += width;
@@ -273,6 +349,7 @@ impl SuePaint {
             self.extras.world.choices(answer, theme, |ui| {
                 for (index, item) in items.iter().enumerate().skip(widths.len()) {
                     if ui::list_row(index, &item.title)
+                        .enabled(item.enabled)
                         .show(ui, theme)
                         .response
                         .clicked()

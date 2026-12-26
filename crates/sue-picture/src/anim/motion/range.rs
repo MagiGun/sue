@@ -23,7 +23,7 @@ pub(in crate::anim) fn channels(arena: &Arena, layer: EntityId) -> Vec<String> {
         if crate::three::is_3d(arena, layer) {
             names.extend(camera3d::CHANNELS.map(str::to_owned));
         }
-        if crate::three::world::owner(arena, layer).is_some() {
+        if crate::three::world::direct_owner(arena, layer).is_some() {
             names.extend(PLACEMENT_VALUES.map(str::to_owned));
         }
         names

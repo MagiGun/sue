@@ -173,7 +173,12 @@ impl CameraRasters {
             if world {
                 entity.revision().hash(&mut stamp);
                 drafts.hash(&mut stamp);
-                for member in three::world::members(arena, picture, id) {
+                for member in three::world::sources(arena, picture, id, view) {
+                    let parent = three::world::member(arena, member);
+                    if parent != member {
+                        affected.insert(parent);
+                        super::preview::source_revision(arena, parent).hash(&mut stamp);
+                    }
                     member.hash(&mut stamp);
                     if view.is_some() {
                         affected.insert(member);

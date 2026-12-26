@@ -1,6 +1,8 @@
 //! The timeline in the studio: the cel being drawn, the frame shown,
 //! playing with its sound, and the light table's file.
 
+pub(super) mod world;
+
 use std::path::Path;
 
 use sue_core::EntityId;
@@ -139,11 +141,35 @@ impl SuePaint {
             return;
         };
         let frame = frame.rem_euclid(i64::from(length)) as u32;
+        if self.world_stroke_active() {
+            return;
+        }
+        let exposure = if self.timeline_on { frame } else { 0 };
         let Some(doc) = self.doc_mut() else {
             return;
         };
         doc.frame = frame;
         doc.track = doc.track.min(sequence.tracks.len().saturating_sub(1));
+        // In a projected track the keys act on the folder while the pen
+        // edits the exposed raster. Never keep writing to a previous cel.
+        if let Some(layer) = doc.layer {
+            let folder = crate::three::world::member(arena, layer);
+            if crate::anim::is_animation_folder(arena, folder)
+                && crate::three::world::owner(arena, folder).is_some()
+            {
+                let held = crate::three::world::cels::held(arena, picture, folder, exposure);
+                doc.layer = Some(held.unwrap_or(folder));
+                if doc.layer != Some(layer) {
+                    doc.picked.clear();
+                    doc.mask_edit = false;
+                    if self.extras.world.projected == Some(layer) {
+                        self.extras.world.projected = Some(held.unwrap_or(folder));
+                        self.extras.world.ink_map = None;
+                    }
+                }
+                return;
+            }
+        }
         // A camera, or a layer or folder moved by its keyframes, stays
         // picked from frame to frame, so the Object tool keys it on each
         // (as in Clip Studio Paint). Else the cel shown becomes the
@@ -211,7 +237,9 @@ impl SuePaint {
         let range = anim::setup::Settings::of(&cx.world.arena, picture).range(length);
         let mut cursor = None;
         // Keep the projection and the destination key at the press frame.
-        if self.dragging_3d()
+        if (self.dragging_3d()
+            || self.world_stroke_active()
+            || matches!(self.gesture, Some(crate::studio::Gesture::World(_))))
             && let Some(doc) = self.doc_mut()
         {
             doc.playing = None;
@@ -235,11 +263,12 @@ impl SuePaint {
             if frame != doc.frame {
                 self.go_to_frame(&cx.world.arena, i64::from(frame));
             }
-            self.measure_playback(now, frame);
+            self.measure_playback(now, frame, sequence.rate.as_f64());
             ctx.request_repaint();
         } else {
             self.anim_ui.clock = None;
             self.anim_ui.measured = 0.0;
+            self.anim_ui.world_quality = world::Quality::default();
         }
         let settings = self
             .picture()
@@ -353,6 +382,7 @@ impl SuePaint {
             }
         });
         let world_guide = self.show_world_guide(arena, world_edit);
+        let preview_step = self.anim_ui.world_quality.step(size);
         if let Some(doc) = self.doc_mut() {
             let playing = doc.playing.is_some();
             let shown = peeked.unwrap_or(doc.frame);
@@ -362,6 +392,9 @@ impl SuePaint {
             let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(false))
                 .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
             view.cameras = cameras_at(shown);
+            if playing {
+                world::preview(arena, doc.picture, &mut view, preview_step);
+            }
             if !playing && peeked.is_none() {
                 view.world_edit = world_edit;
                 view.world_guide = world_guide;
@@ -497,14 +530,14 @@ impl SuePaint {
 
     /// Measures how many frames a second playback reaches, for the bar's
     /// readout.
-    fn measure_playback(&mut self, now: sue_platform::time::Instant, frame: u32) {
+    fn measure_playback(&mut self, now: sue_platform::time::Instant, frame: u32, target: f64) {
         match self.anim_ui.clock {
             Some((since, seen)) if seen != frame => {
                 let seconds = now.saturating_duration_since(since).as_secs_f64();
                 if seconds > 0.0 {
-                    // Frames passed (one at a wrap to the range's start).
-                    let passed = if frame > seen { frame - seen } else { 1 };
-                    let fps = f64::from(passed) / seconds;
+                    self.anim_ui.world_quality.update(seconds, target);
+                    // Count frames actually displayed, excluding skipped frames.
+                    let fps = (1. / seconds).min(target);
                     // Smoothed, so the number does not flicker.
                     self.anim_ui.measured = if self.anim_ui.measured > 0.0 {
                         self.anim_ui.measured * 0.8 + fps * 0.2

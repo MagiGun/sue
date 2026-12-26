@@ -25,7 +25,7 @@ pub(crate) struct Arrange {
 }
 
 impl SuePaint {
-    pub(super) fn stage_frame(&self, arena: &Arena) -> Option<FrameView> {
+    pub(crate) fn stage_frame(&self, arena: &Arena) -> Option<FrameView> {
         let doc = self.doc()?;
         if self.timeline_on {
             crate::anim::frame_view(arena, doc.picture, doc.frame, None, None)
@@ -42,12 +42,22 @@ impl SuePaint {
         world: EntityId,
         member: EntityId,
     ) -> Option<world::render::Drawing> {
+        let source = self.world_source(arena, member)?;
         let view = self.view3d_now(arena, world)?;
+        // Reuse the frame already evaluated by playback. Recompute only
+        // when a live gesture has moved ahead of the displayed draft.
+        let (_, draft) = self.world_canvas_state(arena);
+        if self.timeline_on
+            && let Some(display) = self.doc()?.compositor.view()
+            && display.world_place == draft
+        {
+            return world::render::drawing(arena, world, source, &view, Some(display));
+        }
         let mut frame = self.stage_frame(arena);
-        if let (_, Some(placement)) = self.world_canvas_state(arena) {
+        if let Some(placement) = draft {
             frame.get_or_insert_with(FrameView::default).world_place = Some(placement);
         }
-        world::render::drawing(arena, world, member, &view, frame.as_ref())
+        world::render::drawing(arena, world, source, &view, frame.as_ref())
     }
 
     pub(crate) fn prepare_world_input(&mut self, arena: &Arena) {
@@ -64,12 +74,21 @@ impl SuePaint {
         if matches!(self.gesture, Some(Gesture::Engine(_))) {
             return;
         }
+        // Never reuse another exposure's projection after a scrub or undo.
+        if self.world_source(arena, member) != Some(member) {
+            self.extras.world.ink_map = None;
+            return;
+        }
         self.extras.world.ink_map = self
             .stage_map(arena, world, member)
             .map(|map| (member, map));
     }
 
-    pub(crate) fn projected_tool_blocked(&self, tool: Tool, cx: &mut AppletContext<'_>) -> bool {
+    pub(crate) fn projected_tool_blocked(
+        &mut self,
+        tool: Tool,
+        cx: &mut AppletContext<'_>,
+    ) -> bool {
         let Some(id) = self
             .extras
             .world
@@ -104,7 +123,15 @@ impl SuePaint {
             cx.notify(tr!("world-ink-outside"));
             return true;
         }
+        // The mapping was prepared for the frame the artist touched.
+        if let Some(doc) = self.doc_mut() {
+            doc.playing = None;
+        }
         false
+    }
+
+    pub(crate) fn world_stroke_active(&self) -> bool {
+        self.extras.world.projected.is_some() && matches!(self.gesture, Some(Gesture::Engine(_)))
     }
 
     pub(crate) fn world_press(
@@ -140,7 +167,7 @@ impl SuePaint {
         ) else {
             return false; // Empty space runs the usual orbit gesture.
         };
-        let member = hit.id;
+        let member = world::member(arena, hit.id);
         let Some(at) = self.world_at(arena, member) else {
             return true;
         };

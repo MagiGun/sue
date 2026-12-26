@@ -519,7 +519,17 @@ fn gather_layer<'a>(
     // A member is sampled by its world camera, never also as a flat
     // layer. Only the editing canvas swaps a scene for its source art.
     let editing = how.view.and_then(|v| v.world_edit);
-    if editing != Some(entity.id()) && crate::three::world::owner(arena, entity.id()).is_some()
+    // In flat drawing mode adjacent exposures of this same plane can
+    // also appear as ordinary onion skins. Never stack other world art.
+    let onion = editing.is_some_and(|cel| {
+        how.view
+            .is_some_and(|v| v.onion.iter().any(|s| s.cel == entity.id()))
+            && crate::anim::cel_folder(arena, cel)
+                .is_some_and(|folder| crate::anim::cel_folder(arena, entity.id()) == Some(folder))
+    });
+    if !onion
+        && editing != Some(entity.id())
+        && crate::three::world::owner(arena, entity.id()).is_some()
         || editing.is_some_and(|member| {
             !how.view.is_some_and(|v| v.world_guide)
                 && crate::three::world::is_world(arena, entity.id())

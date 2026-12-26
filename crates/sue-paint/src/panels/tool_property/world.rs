@@ -9,6 +9,7 @@ use sue_wm::icons::Icon;
 use sue_wm::ui::{self, Density, Space, Tip};
 
 use super::three::{Slid, slide};
+use crate::anim;
 use crate::studio::SuePaint;
 use crate::three::{self, Placement, world};
 
@@ -20,6 +21,7 @@ pub(crate) enum Action {
     Attach(EntityId),
     Edit(EntityId),
     Draw(EntityId),
+    Cel(EntityId, CelAction),
     Frame(EntityId),
     Back,
     Arrange(Mode),
@@ -31,6 +33,71 @@ pub(crate) enum Action {
     Facing(bool),
     Key,
     Home,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CelAction {
+    Animate,
+    New,
+    Previous,
+    Next,
+    Draw,
+    Flat,
+}
+
+/// Both the inspector and the stage follow the plane's own row, even
+/// while the camera is selected or a different timeline row has focus.
+pub(crate) struct CelInfo {
+    pub(crate) title: String,
+    pub(crate) drawing: bool,
+    pub(crate) editable: bool,
+    pub(crate) previous: bool,
+    pub(crate) next: bool,
+}
+
+impl CelInfo {
+    pub(crate) fn of(
+        arena: &Arena,
+        picture: EntityId,
+        member: EntityId,
+        frame: u32,
+    ) -> Option<Self> {
+        if !anim::is_animation_folder(arena, member) {
+            return None;
+        }
+        let held = world::cels::held(arena, picture, member, frame);
+        let title = match held {
+            Some(cel) => {
+                let name = arena
+                    .get_by_id(cel)
+                    .map_or("", sue_core::Entity::name)
+                    .trim();
+                let mut chars = name.chars();
+                let mut short: String = chars.by_ref().take(16).collect();
+                if chars.next().is_some() {
+                    short.push('…');
+                } else if short.is_empty() {
+                    let index = anim::cels(arena, picture, member)
+                        .iter()
+                        .position(|&id| id == cel)
+                        .unwrap_or_default();
+                    short = (index + 1).to_string();
+                }
+                tr!("world-cel-current", name = short, frame = frame + 1)
+            }
+            None => tr!("world-cel-blank", frame = frame + 1),
+        };
+        let editable = anim::timeline(arena, picture)
+            .and_then(|s| s.tracks.get(anim::track_of(s, member)?))
+            .is_some_and(|row| anim::editing::range::editable(arena, row));
+        Some(Self {
+            title,
+            drawing: held.is_some(),
+            editable,
+            previous: world::cels::step(arena, picture, member, frame, false).is_some(),
+            next: world::cels::step(arena, picture, member, frame, true).is_some(),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,7 +156,7 @@ impl SuePaint {
         };
         let time = self.timeline_time_3d(arena);
         let key = self.camera_time_3d(arena, world);
-        let frame = self.doc().map_or(0, |d| d.frame);
+        let frame = self.world_frame();
         let tools = &mut self.extras.world;
         let facing = world::facing(arena, world);
         let locked = |id| {
@@ -142,13 +209,35 @@ impl SuePaint {
                     return;
                 };
                 let model = three::is_3d(arena, id);
+                let cel = CelInfo::of(arena, picture, id, frame);
+                let has_source = cel.as_ref().is_none_or(|info| info.drawing);
+                if let Some(info) = &cel {
+                    ui.label(super::small_text(theme)(&info.title));
+                }
                 if locked(world) || locked(id) {
                     tools.draft = None;
                     ui.label(super::small_text(theme)(&tr!("script-locked")));
                     return;
                 }
                 if !model {
-                    let [draw, fit] = buttons(
+                    if let Some(info) = &cel {
+                        tools.cel_controls(ui, theme, id, info);
+                    } else if world::cels::can_convert(arena, picture, world, id)
+                        && buttons(
+                            ui,
+                            theme,
+                            [(
+                                "animate-plane",
+                                Icon::AnimationFolder,
+                                tr!("world-cel-animate"),
+                                tr!("world-cel-animate-help"),
+                            )],
+                        )[0]
+                        .clicked()
+                    {
+                        tools.pending = Some(Action::Cel(id, CelAction::Animate));
+                    }
+                    let [draw, fit] = buttons_enabled(
                         ui,
                         theme,
                         [
@@ -165,6 +254,7 @@ impl SuePaint {
                                 tr!("world-fit-plane-help"),
                             ),
                         ],
+                        [has_source, true],
                     );
                     if draw.clicked() {
                         tools.pending = Some(Action::Draw(id));
@@ -251,7 +341,7 @@ impl SuePaint {
                 } else {
                     tr!("world-panel-edit-plane")
                 };
-                let [edit, detach] = buttons(
+                let [edit, detach] = buttons_enabled(
                     ui,
                     theme,
                     [
@@ -268,6 +358,7 @@ impl SuePaint {
                             tr!("world-panel-detach-help"),
                         ),
                     ],
+                    [has_source, true],
                 );
                 if edit.clicked() {
                     tools.pending = Some(Action::Edit(id));
@@ -294,6 +385,48 @@ impl SuePaint {
 }
 
 impl WorldTools {
+    fn cel_controls(&mut self, ui: &mut Ui, theme: &Theme, member: EntityId, info: &CelInfo) {
+        let [new] = buttons_enabled(
+            ui,
+            theme,
+            [(
+                "new-cel",
+                Icon::Plus,
+                tr!("world-cel-new"),
+                tr!("world-cel-new-help"),
+            )],
+            [info.editable],
+        );
+        let [prev, next] = buttons_enabled(
+            ui,
+            theme,
+            [
+                (
+                    "previous-cel",
+                    Icon::ChevronLeft,
+                    tr!("world-cel-previous"),
+                    tr!("world-cel-previous-help"),
+                ),
+                (
+                    "next-cel",
+                    Icon::ChevronRight,
+                    tr!("world-cel-next"),
+                    tr!("world-cel-next-help"),
+                ),
+            ],
+            [info.previous, info.next],
+        );
+        for (button, action) in [
+            (new, CelAction::New),
+            (prev, CelAction::Previous),
+            (next, CelAction::Next),
+        ] {
+            if button.clicked() {
+                self.pending = Some(Action::Cel(member, action));
+            }
+        }
+    }
+
     /// The compositor can draw each intermediate placement without
     /// turning the motion of the slider into a string of undo steps.
     pub(crate) fn preview(&self) -> Option<(EntityId, Placement)> {
@@ -462,6 +595,7 @@ impl WorldTools {
         arena: &Arena,
         members: &[EntityId],
     ) -> EntityId {
+        self.selected = self.selected.map(|id| world::member(arena, id));
         let mut chosen = members
             .iter()
             .position(|id| Some(*id) == self.selected)
@@ -592,6 +726,15 @@ fn buttons<const N: usize>(
     theme: &Theme,
     specs: [(&str, Icon, String, String); N],
 ) -> [Response; N] {
+    buttons_enabled(ui, theme, specs, [true; N])
+}
+
+fn buttons_enabled<const N: usize>(
+    ui: &mut Ui,
+    theme: &Theme,
+    specs: [(&str, Icon, String, String); N],
+    enabled: [bool; N],
+) -> [Response; N] {
     let density = Density::of(ui);
     let room = ui.available_width();
     let cell = (room - ui.spacing().item_spacing.x * N.saturating_sub(1) as f32) / N as f32;
@@ -610,15 +753,16 @@ fn buttons<const N: usize>(
             <= width
     });
     let draw = |ui: &mut Ui| {
-        specs.map(|(salt, icon, title, help)| {
-            let mut button = ui::button(salt, &title);
+        std::array::from_fn(|i| {
+            let (salt, icon, title, help) = &specs[i];
+            let mut button = ui::button(*salt, title).enabled(enabled[i]);
             if icons {
-                button = button.icon(icon);
+                button = button.icon(*icon);
             }
             let rect = ui.allocate_space(vec2(width, density.control_height())).1;
             ui::tooltip(
                 button.show_at(ui, rect, theme),
-                &Tip::new(&title).help(&help),
+                &Tip::new(title).help(help),
                 theme,
             )
         })
@@ -633,6 +777,43 @@ fn buttons<const N: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cel_controls_follow_the_plane_and_allow_a_new_drawing_on_a_blank() {
+        use crate::doc;
+        use sue_core::ReversibleTransaction;
+
+        let mut arena = Arena::new();
+        let (mut edit, picture) = doc::create(&doc::NewPicture {
+            width: 32,
+            height: 24,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        edit.apply(&mut arena).unwrap();
+        let (mut edit, world) = world::create(&arena, picture, None).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let (mut edit, plane) = world::add_plane(&arena, picture, world).unwrap();
+        edit.apply(&mut arena).unwrap();
+        assert!(CelInfo::of(&arena, picture, plane, 0).is_none());
+        let (mut edit, folder, track) =
+            world::cels::convert(&arena, picture, world, plane).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let (mut edit, _, _) = world::cels::new_cel(&arena, picture, world, folder, 8).unwrap();
+        edit.apply(&mut arena).unwrap();
+        let sequence = anim::timeline(&arena, picture).unwrap();
+        let gap = anim::assign(sequence, track, 5, None, picture, 24);
+        anim::set(picture, gap, "Blank").apply(&mut arena).unwrap();
+        let info = |frame| CelInfo::of(&arena, picture, folder, frame).unwrap();
+        let first = info(0);
+        assert!(first.drawing && !first.previous && first.next);
+        assert!(info(4).drawing);
+        let gap = info(6);
+        assert!(!gap.drawing && gap.editable && gap.previous && gap.next);
+        let last = info(8);
+        assert!(last.drawing && last.previous && !last.next);
+    }
 
     #[test]
     fn drag_previews_one_layer_and_commits_only_the_final_placement() {

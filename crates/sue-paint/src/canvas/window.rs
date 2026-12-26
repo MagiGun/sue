@@ -378,9 +378,15 @@ impl SuePaint {
                         cx.request(ShellRequest::OpenFile(path.clone()));
                     }
                 }
-                match images.as_slice() {
-                    [] => {}
-                    [path] => paint.open_picked_at(
+                match (images.as_slice(), at) {
+                    ([], _) => {}
+                    ([path], Some(point))
+                        if image_drop::is_download(ui.ctx())
+                            || drop_position(ui).is_some_and(|p| viewport.contains(p)) =>
+                    {
+                        paint.open_dropped_at(cx, path, point);
+                    }
+                    ([path], _) => paint.open_picked_at(
                         cx,
                         path,
                         at.is_some() || !image_drop::is_download(ui.ctx()),

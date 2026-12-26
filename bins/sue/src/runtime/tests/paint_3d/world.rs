@@ -305,3 +305,98 @@ fn world_space_key_layer_and_drag_at_a_later_frame_are_separate_from_camera_keys
     d.settle(4);
     assert_eq!(sample(&d, 8), original);
 }
+
+#[test]
+fn world_space_animate_plane_strokes_and_track_keys_follow_the_current_exposure() {
+    use sue_paint::anim::{self, motion};
+    let (mut d, camera, first) = arrange_plane("cel-draw");
+    let pic = picture(&d);
+    let initial = arena_bytes(&d);
+    click(&mut d, "Draw here");
+    d.settle(4);
+    click(&mut d, "Animate plane");
+    d.settle(7);
+    let folder = world::member(&d.runtime.engine.world.arena, first);
+    assert_ne!(folder, first);
+    assert!(anim::is_animation_folder(
+        &d.runtime.engine.world.arena,
+        folder
+    ));
+    assert_eq!(
+        world::members(&d.runtime.engine.world.arena, pic, camera),
+        [folder]
+    );
+    d.command("edit.undo");
+    d.settle(5);
+    assert!(arena_bytes(&d) == initial);
+    d.command("edit.redo");
+    d.settle(6);
+    d.command("layer.world.return");
+    d.settle(4);
+    click(&mut d, "Draw here");
+    d.settle(5);
+    let mark = |d: &mut PaintDriver, off| {
+        let p = stage_center(d) + vec2(0., off);
+        d.drag(
+            p - vec2(20., 0.),
+            p + vec2(20., 0.),
+            egui::PointerButton::Primary,
+        );
+        d.settle(6);
+    };
+    mark(&mut d, -18.);
+    let first_ink = pixels(&d, first);
+    assert!(first_ink.iter().any(|&p| p != 0));
+    for _ in 0..8 {
+        d.command("anim.next");
+    }
+    d.settle(4);
+    d.command("anim.cel.new");
+    d.settle(6);
+    let held = |d: &PaintDriver, frame| {
+        world::cels::held(&d.runtime.engine.world.arena, pic, folder, frame).unwrap()
+    };
+    let second = held(&d, 8);
+    assert_ne!(second, first);
+    assert_eq!(held(&d, 7), first);
+    let empty = pixels(&d, second);
+    mark(&mut d, 18.);
+    assert!(pixels(&d, first) == first_ink);
+    let second_ink = pixels(&d, second);
+    assert!(second_ink != empty);
+    d.command("anim.prev");
+    d.settle(6);
+    mark(&mut d, 0.);
+    assert!(pixels(&d, first) != first_ink);
+    assert!(pixels(&d, second) == second_ink);
+    d.command("anim.next");
+    d.settle(6);
+    click(&mut d, "Key layer");
+    d.settle(5);
+    let arena = &d.runtime.engine.world.arena;
+    assert!(motion::placement_keyed(arena, folder));
+    assert!(!motion::placement_keyed(arena, second));
+    assert_eq!(
+        anim::timeline(arena, pic)
+            .unwrap()
+            .tracks
+            .iter()
+            .filter(|t| anim::track_folder(t) == Some(folder))
+            .count(),
+        1
+    );
+
+    // The still canvas shows cel one even while the playhead is parked at nine.
+    let parked = pixels(&d, first);
+    d.command("anim.timeline.enable");
+    d.settle(5);
+    mark(&mut d, -35.);
+    let still = pixels(&d, first);
+    assert!(parked != still);
+    assert!(pixels(&d, second) == second_ink);
+    d.command("anim.timeline.enable");
+    d.settle(5);
+    mark(&mut d, 35.);
+    assert!(pixels(&d, first) == still);
+    assert!(pixels(&d, second) != second_ink);
+}

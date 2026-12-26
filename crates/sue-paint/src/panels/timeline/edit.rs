@@ -856,7 +856,8 @@ impl SuePaint {
     /// Keys the current layer at the frame shown: its pose there, Smooth.
     /// Keyframes are switched on for it first when they were off.
     pub(crate) fn key_layer_here(&mut self, cx: &mut AppletContext<'_>) {
-        let (Some(picture), Some(layer)) = (self.picture(), self.layer()) else {
+        let (Some(picture), Some(layer)) = (self.picture(), self.key_target_layer(&cx.world.arena))
+        else {
             return;
         };
         let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
@@ -900,7 +901,10 @@ impl SuePaint {
 
     /// How the current layer's key at the frame shown moves on.
     pub(crate) fn ease_here(&mut self, cx: &mut AppletContext<'_>, ease: &str) {
-        let (Some(layer), Some(ease)) = (self.layer(), Ease::from_name(ease)) else {
+        let (Some(layer), Some(ease)) = (
+            self.key_target_layer(&cx.world.arena),
+            Ease::from_name(ease),
+        ) else {
             return;
         };
         let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
@@ -924,7 +928,7 @@ impl SuePaint {
     /// Takes the current layer's key (or the 2D camera's) at the frame
     /// shown away.
     pub(crate) fn delete_key_here(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(layer) = self.layer() else {
+        let Some(layer) = self.key_target_layer(&cx.world.arena) else {
             return;
         };
         let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
@@ -949,7 +953,7 @@ impl SuePaint {
 
     /// Switches keyframes on or off for the current layer.
     pub(crate) fn toggle_keyframes(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(layer) = self.layer() else {
+        let Some(layer) = self.key_target_layer(&cx.world.arena) else {
             return;
         };
         let on = cx

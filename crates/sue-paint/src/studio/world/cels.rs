@@ -1,0 +1,160 @@
+//! World controls address a plane by its folder. Painting always selects
+//! the real raster at the playhead, so a hold edits the same drawing.
+
+use super::{SuePaint, Tool, world};
+use crate::anim;
+use crate::panels::tool_property::world::CelAction;
+use crate::three::world::cels;
+use sue_core::{Arena, EntityId};
+use sue_wm::AppletContext;
+
+impl SuePaint {
+    pub(crate) fn world_frame(&self) -> u32 {
+        self.doc()
+            .filter(|_| self.timeline_on)
+            .map_or(0, |d| d.frame)
+    }
+
+    pub(crate) fn key_target_layer(&self, arena: &Arena) -> Option<EntityId> {
+        self.layer().map(|id| world::member(arena, id))
+    }
+
+    /// Resolve a strip selection, picked raster or inspector member.
+    /// A blank assignment has no source that can receive a brush stroke.
+    pub(crate) fn world_source(&self, arena: &Arena, id: EntityId) -> Option<EntityId> {
+        let member = world::member(arena, id);
+        if !anim::is_animation_folder(arena, member) {
+            return Some(member);
+        }
+        let doc = self.doc()?;
+        cels::held(arena, doc.picture, member, self.world_frame())
+    }
+
+    /// The generic New Animation Cel command also works from the camera
+    /// inspector. A failed request must never fall through to another row.
+    pub(crate) fn new_world_cel(&mut self, cx: &mut AppletContext<'_>) -> bool {
+        let arena = &cx.world.arena;
+        let Some(layer) = self.layer() else {
+            return false;
+        };
+        let target = if world::is_world(arena, layer) {
+            self.extras
+                .world
+                .selected
+                .filter(|&id| world::owner(arena, id) == Some(layer))
+        } else {
+            Some(layer)
+        };
+        let Some(folder) = target
+            .map(|id| world::member(arena, id))
+            .filter(|&id| anim::is_animation_folder(arena, id))
+        else {
+            return false;
+        };
+        let Some(camera) = world::owner(arena, folder) else {
+            return false;
+        };
+        self.world_cel_action(cx, camera, folder, CelAction::New);
+        true
+    }
+
+    pub(super) fn world_cel_action(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        camera: EntityId,
+        member: EntityId,
+        action: CelAction,
+    ) {
+        if self.gesture.is_some() || self.transform.is_some() || self.warp.is_some() {
+            return;
+        }
+        let Some((picture, frame)) = self.doc().map(|d| (d.picture, self.world_frame())) else {
+            return;
+        };
+        let arena = &cx.world.arena;
+        let member = world::member(arena, member);
+        if world::owner(arena, member) != Some(camera)
+            || sue_model::picture::picture_of(arena, member) != Some(picture)
+        {
+            return;
+        }
+        let (folder, frame) = match action {
+            CelAction::Animate => {
+                let (edit, folder, _) = match cels::convert(arena, picture, camera, member) {
+                    Ok(converted) => converted,
+                    Err(error) => return cx.fail(error),
+                };
+                if !Self::apply(cx, edit) {
+                    return;
+                }
+                // A trimmed clip may be blank at the current playhead.
+                // Find its drawing without extending the clip.
+                let arena = &cx.world.arena;
+                let frame = frame.min(anim::length(arena, picture) - 1);
+                let frame = if cels::held(arena, picture, folder, frame).is_some() {
+                    frame
+                } else {
+                    cels::step(arena, picture, folder, frame, true)
+                        .or_else(|| cels::step(arena, picture, folder, frame, false))
+                        .map_or(frame, |(_, frame)| frame)
+                };
+                (folder, frame)
+            }
+            CelAction::New => {
+                let (edit, _, frame) = match cels::new_cel(arena, picture, camera, member, frame) {
+                    Ok(added) => added,
+                    Err(error) => return cx.fail(error),
+                };
+                if !Self::apply(cx, edit) {
+                    return;
+                }
+                (member, frame)
+            }
+            CelAction::Previous | CelAction::Next => {
+                let Some((_, frame)) =
+                    cels::step(arena, picture, member, frame, action == CelAction::Next)
+                else {
+                    return;
+                };
+                (member, frame)
+            }
+            CelAction::Draw | CelAction::Flat => (member, frame),
+        };
+        let arena = &cx.world.arena;
+        let Some(track) =
+            anim::timeline(arena, picture).and_then(|sequence| anim::track_of(sequence, folder))
+        else {
+            return cx.fail(tr!("not-an-animation-folder"));
+        };
+        self.timeline_on = true;
+        self.cel_lock = None;
+        self.cel_peek = None;
+        self.anim_ui.selection = None;
+        self.anim_ui.press = None;
+        self.anim_ui.graph.set_open(false);
+        if let Some(doc) = self.doc_mut() {
+            doc.playing = None;
+            doc.track = track;
+            doc.frame = frame;
+            doc.mask_edit = false;
+        }
+        if let Some(cel) = cels::held(arena, picture, folder, frame) {
+            self.edit_source(arena, cel);
+            if action != CelAction::Flat {
+                if self.toolbox.tool() == Tool::Figure {
+                    self.toolbox.pick(Tool::Pen);
+                }
+                self.extras.world.projected = Some(cel);
+                self.prepare_world_input(arena);
+            }
+        } else {
+            // A blank is not a request to modify the previous exposure.
+            self.pick_layers(arena, &[folder], crate::select::Op::Replace);
+            self.extras.world.selected = Some(folder);
+            self.extras.world.projected = None;
+            self.extras.world.ink_map = None;
+            cx.notify(tr!("world-cel-empty-help"));
+        }
+        self.show_palette(crate::dock::Palette::Timeline);
+    }
+}

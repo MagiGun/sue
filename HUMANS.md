@@ -2161,3 +2161,15 @@ Key layer records the current placement. Advance the playhead and move
 the member to add another key. Key Camera works independently. Framing
 a plane while camera keys are on also records the shot at the playhead.
 Use the timeline graph for individual channels and easing.
+
+### Cel animation and image placement in World Space
+
+Choose Draw here on a drawing, then Animate plane. The original drawing
+stays on the first exposure. Choose New cel on the desired frame.
+Previous cel and Next cel move between drawings. Use the layer keys for
+the whole plane and camera keys for the shot. Turning the timeline off
+shows the first exposure. Enable it again to return to the playhead.
+
+Drop one picture into the canvas while its World Space camera is
+selected to position a new drawing under the pointer. The original
+image remains editable.

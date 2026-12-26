@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Convert a drawing plane into an animation folder and create and flip
+  through native cels in the shot. Position and animate the whole stack
+  independently. Drop one image onto the selected camera to place a
+  new layer under the pointer. Reduce preview detail on slow playback.
+
 - Start a World Space shot, select and place its drawings and models
   directly in the viewport, and animate them on layer tracks. Frame a
   plane and paint through the live camera or switch to flat editing.

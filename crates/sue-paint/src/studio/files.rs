@@ -4,6 +4,7 @@ mod clip_review;
 mod comic;
 mod photo;
 mod photoshop;
+mod world_drop;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ use super::{
 };
 use crate::composite::{self, RenderOptions};
 use crate::doc;
+use world_drop::Landing;
 
 /// What File's exports keep between one export and the next, and the
 /// dialogs they show: the export settings dialog, Batch Convert
@@ -634,6 +636,16 @@ impl SuePaint {
         as_layer: bool,
         at: Option<egui::Pos2>,
     ) {
+        self.open_at(cx, path, as_layer, at.map(Landing::Flat));
+    }
+
+    fn open_at(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        as_layer: bool,
+        at: Option<Landing>,
+    ) {
         if let Some(bytes) = sue_platform::fs::image_drop::bytes(path) {
             if let Err(error) = self.open_bytes_at(cx, path, &bytes, as_layer, at) {
                 cx.fail(error);
@@ -716,7 +728,7 @@ impl SuePaint {
         path: &Path,
         bytes: &[u8],
         as_layer: bool,
-        at: Option<egui::Pos2>,
+        at: Option<Landing>,
     ) -> Result<(), String> {
         let name = path.file_stem().map_or_else(
             || tr!("picture"),
@@ -805,14 +817,21 @@ impl SuePaint {
 
         let ignored = metadata.icc_ignored;
         let target = self.picture().filter(|_| as_layer);
-        match target {
-            Some(picture) => {
+        match (target, at) {
+            (Some(picture), Some(Landing::World(world, point))) => {
+                let mut layer = Entity::new(name, rgba).with_class(class::LAYER);
+                metadata.attach(&mut layer);
+                if self.drop_drawing(cx, picture, world, layer, point)? && place {
+                    cx.notify(tr!("comic-placed"));
+                }
+            }
+            (Some(picture), _) => {
                 let size = [rgba.width(), rgba.height()];
                 let mut layer = Entity::new(name, rgba).with_class(class::LAYER);
                 // Source print size belongs to the imported photo. Placing
                 // it must not alter the destination canvas resolution.
                 metadata.attach(&mut layer);
-                if let Some(at) = at
+                if let Some(Landing::Flat(at)) = at
                     && let Some(page) = cx
                         .world
                         .arena
@@ -846,7 +865,7 @@ impl SuePaint {
                     }
                 }
             }
-            None => {
+            (None, _) => {
                 let (width, height) = (rgba.width(), rgba.height());
                 let virtual_image = sue_platform::fs::image_drop::bytes(path).is_some();
                 let mut image = Entity::empty(name.clone(), class::IMAGE)

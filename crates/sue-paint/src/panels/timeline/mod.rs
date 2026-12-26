@@ -291,6 +291,7 @@ pub(crate) struct AnimUi {
     pub clock: Option<(sue_platform::time::Instant, u32)>,
     /// The frames a second playback reached.
     pub measured: f64,
+    world_quality: playback::world::Quality,
     /// The Animation Cels palette's picked entry, held slider and drop
     /// places.
     pub cels: crate::panels::cels::CelsUi,

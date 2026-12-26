@@ -4939,3 +4939,26 @@ passes with conservative tile coverage, keeping a fallback for warped
 sources. Its last shot depends on the relevant layers and folder motion.
 Run the ignored world_many_planes_timing test to compare the optimized
 and full paths for pixel equality and measure both on the same scene.
+
+### Cel animation and image placement in World Space
+
+World Space uses the existing CELS track and raster layers. A single
+edit wraps a free drawing in an animation folder, moves its camera
+relation and placement curves, and keeps the original drawing as the
+first exposure. The exposed child's pixels come from the native timeline.
+The folder remains the target for placement, graph curves and timeline
+key commands. A blank exposure has no projected ink target.
+
+A single picture dropped on a selected world camera uses the evaluated
+shot and drop coordinates. The source image keeps its own pixels. A
+standalone file command or multi-file import retains its prior behavior.
+
+Set SUE_LANTERN_TRIAL to an output directory and run the ignored
+write_lantern_trial test to create the editable example, three frame
+checks and a silent H.264 export.
+
+For playback, a separate preview lens limits the sampling grid on large
+pictures. Sustained late frames lower its resolution, and sustained
+on-time frames raise it again. Stopping restores the normal camera.
+A projected stroke stops the playback clock and binds a stable plane
+until pen lift. Movie export always uses the project camera.

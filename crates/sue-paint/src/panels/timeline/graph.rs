@@ -490,7 +490,10 @@ impl SuePaint {
             self.anim_ui.graph.set_open(false);
             return false;
         };
-        let Some(entity) = self.layer().and_then(|layer| arena.get_by_id(layer).ok()) else {
+        let Some(entity) = self
+            .key_target_layer(arena)
+            .and_then(|layer| arena.get_by_id(layer).ok())
+        else {
             self.anim_ui.graph.cancel();
             ui.painter().text(
                 area.center(),
@@ -539,6 +542,7 @@ impl SuePaint {
             source.channel = source.first_keyed();
             graph.choose(source);
         }
+        let exposures = world.is_some() && anim::is_animation_folder(arena, layer);
         let action = graph.show(ui, area, source, theme);
         let camera = source.camera;
         let changed = action.edit.is_some_and(|edit| Self::apply(cx, edit));
@@ -552,7 +556,11 @@ impl SuePaint {
             // The selected curve must remain selected even when its
             // layer belongs to a cel that is hidden at the new frame.
             if let Some(frame) = action.frame {
-                doc.frame = frame;
+                if exposures {
+                    self.go_to_frame(&cx.world.arena, i64::from(frame));
+                } else {
+                    doc.frame = frame;
+                }
             }
         }
         true

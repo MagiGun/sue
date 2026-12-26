@@ -154,6 +154,16 @@ fn graph_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
 fn timeline_enable(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.here(&cx.world.arena).is_some() {
         paint.timeline_on = !paint.timeline_on;
+        // A still shows the first exposure. Keep the timeline playhead
+        // parked so enabling it again returns to the same drawing.
+        let arena = &cx.world.arena;
+        if let Some(folder) = paint.key_target_layer(arena)
+            && anim::is_animation_folder(arena, folder)
+            && crate::three::world::owner(arena, folder).is_some()
+            && let Some(doc) = paint.doc()
+        {
+            paint.go_to_frame(arena, i64::from(doc.frame));
+        }
     }
 }
 
@@ -198,6 +208,9 @@ fn layer_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 /// picked cel is in, or the timeline's current one), as its top cel; with
 /// no folder, into a new one.
 fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.new_world_cel(cx) {
+        return;
+    }
     let Some(here) = paint.here(&cx.world.arena) else {
         return;
     };
@@ -1060,7 +1073,7 @@ fn keyframes(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn keyframes_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
-    flag(paint.layer().is_some_and(|layer| {
+    flag(paint.key_target_layer(facts.arena).is_some_and(|layer| {
         facts
             .arena
             .get_by_id(layer)

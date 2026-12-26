@@ -450,6 +450,75 @@ fn the_empty_canvas_says_its_keys_and_takes_a_dropped_picture() {
 }
 
 #[test]
+fn world_space_canvas_drop_places_a_drawing_in_the_current_shot_and_undoes_in_one() {
+    use super::paint_anim::arena_bytes;
+    use sue_paint::anim;
+    use sue_paint::three::{Placement, View3D, world};
+
+    let mut driver = PaintDriver::new("chrome-world-drop");
+    driver.new_timeline();
+    driver.command("layer.new.world");
+    driver.settle(7);
+    let picture = current(&driver);
+    let arena = &driver.runtime.engine.world.arena;
+    let camera = sue_model::picture::layers(arena, picture)
+        .into_iter()
+        .find(|&id| world::is_world(arena, id))
+        .unwrap();
+    let [width, height] = sue_model::picture::size(arena.get_by_id(picture).unwrap()).unwrap();
+    let center = pictures_drawn(&main_frame(&mut driver, Vec::new(), &[]))[0].center();
+    driver.drag(
+        center,
+        center + vec2(62., 25.),
+        egui::PointerButton::Primary,
+    );
+    let view = View3D::of(driver.runtime.engine.world.arena.get_by_id(camera).unwrap());
+    assert_ne!(view.yaw, 0., "orbited the empty scene");
+    let canvas = pictures_drawn(&main_frame(&mut driver, Vec::new(), &[]))[0];
+    let point = canvas.center() + vec2(47., -24.);
+    let file = picture_file(&driver.root, "world-art.png");
+    main_frame(&mut driver, vec![egui::Event::PointerMoved(point)], &[]);
+    let before = arena_bytes(&driver);
+    let history = driver.runtime.engine.history.depth();
+    main_frame(&mut driver, Vec::new(), &[file]);
+    driver.settle(6);
+
+    let arena = &driver.runtime.engine.world.arena;
+    let members = world::members(arena, picture, camera);
+    assert_eq!(members.len(), 1);
+    let id = members[0];
+    let tile = sue_paint::doc::raster(arena, id).unwrap();
+    assert_eq!((tile.width(), tile.height()), (4, 4));
+    assert_eq!(tile.bytes().unwrap(), [200_u8, 40, 40, 255].repeat(16));
+    let placement = Placement::of(arena.get_by_id(id).unwrap());
+    assert_eq!(placement.turn, world::plane_in_view(&view).turn);
+    let [x, y] = world::render::drawing(arena, camera, id, &view, None)
+        .unwrap()
+        .center()
+        .unwrap();
+    let expected_x = (point.x - canvas.left()) * width as f32 / canvas.width();
+    let expected_y = (point.y - canvas.top()) * height as f32 / canvas.height();
+    assert!(
+        (x - expected_x).abs() < 1.,
+        "projected x {x}, expected {expected_x}"
+    );
+    assert!(
+        (y - expected_y).abs() < 1.,
+        "projected y {y}, expected {expected_y}"
+    );
+    let sequence = anim::timeline(arena, picture).unwrap();
+    assert!(anim::setup::track_of_layer(sequence, id).is_some());
+    assert_eq!(driver.runtime.engine.history.depth(), history + 1);
+    let placed = arena_bytes(&driver);
+    driver.command("edit.undo");
+    driver.settle(4);
+    assert!(arena_bytes(&driver) == before);
+    driver.command("edit.redo");
+    driver.settle(4);
+    assert!(arena_bytes(&driver) == placed);
+}
+
+#[test]
 fn a_picture_dropped_on_the_canvas_becomes_a_layer_and_on_the_tabs_a_canvas() {
     let mut driver = PaintDriver::new("chrome-drop");
     second_canvas(&mut driver);

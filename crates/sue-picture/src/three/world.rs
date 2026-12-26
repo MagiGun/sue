@@ -10,7 +10,9 @@ use sue_model::{Geometry, PrimKind, class};
 use super::{CLASS, Camera, Placement, Quick, SHAPES, View3D};
 use crate::doc::{self, Edit};
 
+pub mod cels;
 mod geometry;
+pub mod import;
 pub mod render;
 pub use geometry::{
     face_viewer, fit_at_frame, fit_plane, move_at_depth, move_in_view, plane_in_view,
@@ -39,7 +41,26 @@ pub fn is_camera(layer: &Entity) -> bool {
 /// The camera this layer belongs to. A stale link must never hide a layer
 /// in another picture.
 #[must_use]
-pub fn owner(arena: &Arena, member: EntityId) -> Option<EntityId> {
+pub fn owner(arena: &Arena, id: EntityId) -> Option<EntityId> {
+    direct_owner(arena, id).or_else(|| {
+        let folder = crate::anim::cel_folder(arena, id)?;
+        direct_owner(arena, folder)
+            .filter(|_| picture::picture_of(arena, id) == picture::picture_of(arena, folder))
+    })
+}
+
+/// Placement curves and camera-facing mode belong to the whole exposure
+/// track. A loose drawing or model is its own direct member.
+#[must_use]
+pub fn member(arena: &Arena, id: EntityId) -> EntityId {
+    crate::anim::cel_folder(arena, id)
+        .filter(|&folder| {
+            direct_owner(arena, folder).is_some() && direct_owner(arena, id).is_none()
+        })
+        .unwrap_or(id)
+}
+
+pub(crate) fn direct_owner(arena: &Arena, member: EntityId) -> Option<EntityId> {
     let world = arena
         .relations()
         .targets(member, CAMERA)
@@ -60,7 +81,35 @@ pub fn members(arena: &Arena, picture: EntityId, world: EntityId) -> Vec<EntityI
     }
     picture::layers(arena, picture)
         .into_iter()
-        .filter(|&layer| owner(arena, layer) == Some(world))
+        .filter(|&layer| direct_owner(arena, layer) == Some(world))
+        .collect()
+}
+
+/// Only the drawing exposed by the native timeline participates in
+/// depth sorting, picking and retained rasters. A still shows frame one.
+pub(crate) fn sources(
+    arena: &Arena,
+    picture: EntityId,
+    world: EntityId,
+    frame: Option<&crate::composite::FrameView>,
+) -> Vec<EntityId> {
+    members(arena, picture, world)
+        .into_iter()
+        .filter_map(|id| {
+            if !crate::anim::is_animation_folder(arena, id) {
+                return Some(id);
+            }
+            if let Some(frame) = frame {
+                let mut shown = crate::anim::cels(arena, picture, id)
+                    .into_iter()
+                    .filter(|cel| !frame.hidden.contains(cel));
+                let first = shown.next()?;
+                if shown.next().is_none() {
+                    return Some(first);
+                }
+            }
+            cels::held(arena, picture, id, 0)
+        })
         .collect()
 }
 
@@ -92,6 +141,7 @@ pub fn plane_facing(arena: &Arena, id: EntityId) -> Option<bool> {
 /// Model layers always keep their own rotations.
 #[must_use]
 pub fn faces_camera(arena: &Arena, world: EntityId, id: EntityId) -> bool {
+    let id = member(arena, id);
     arena.get_by_id(id).is_ok_and(|layer| {
         is_plane(arena, layer)
             && owner(arena, id) == Some(world)
@@ -216,6 +266,7 @@ pub fn can_attach(arena: &Arena, picture: EntityId, world: EntityId, member: Ent
         || picture::picture_of(arena, world) != Some(picture)
         || picture::picture_of(arena, member) != Some(picture)
         || !arena.relations().targets(member, CAMERA).is_empty()
+        || owner(arena, member).is_some()
         || !editable(arena, world, true)
         || !editable(arena, member, true)
     {
@@ -258,7 +309,7 @@ fn check_member(
     member: EntityId,
     require_visible: bool,
 ) -> Result<(), String> {
-    if owner(arena, member) != Some(world) {
+    if direct_owner(arena, member) != Some(world) {
         return Err(tr!("world-model-member"));
     }
     if !editable(arena, world, require_visible) || !editable(arena, member, require_visible) {
