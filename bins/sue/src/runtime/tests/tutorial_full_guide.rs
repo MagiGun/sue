@@ -2803,7 +2803,11 @@ fn step_00_55_07_body_types_shape_chart_camera_and_object_buttons() {
     new_3d(&mut paint, "layer.new.figure");
     paint.command("tool.operation");
     paint.settle(3);
-    let rows = tool_property_rows(&mut paint);
+    super::paint_3d::show_tool_property(&mut paint);
+    let tab = paint
+        .rect_of("Tool Property")
+        .expect("the Tool Property tab");
+    let rows = scroll_all(&mut paint, tab.center() + vec2(0.0, 160.0));
     shows_all(
         &rows,
         &[

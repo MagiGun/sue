@@ -4998,3 +4998,13 @@ and publishes new files with create_new. This is for trusted clients.
 The [protocol and example](docs/local-mcp.md) cover setup and limits.
 The integration test in `bins/sue/tests/mcp.rs` starts the real CLI
 twice to compare rendered pixels across a project save and reopen.
+
+### World Space commands and small Navigators
+
+The layer registry supplies both World Space command icons. The
+Navigator accounts for its separator before sharing height between
+thumbnail and dials. Tutorial tests expand 3D sections, dwell beyond
+the diagonal submenu delay and drag actual pivot and pin locations.
+The brush reference checks retain the original fixed paper. Only the
+oil reference changed for the earlier first-contact pigment fix.
+The ignored full-size test accepts SUE_PERF_CASES for targeted runs.

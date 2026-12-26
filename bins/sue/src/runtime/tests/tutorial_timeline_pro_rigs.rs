@@ -1635,8 +1635,10 @@ fn rg_0028_one_part_scaled_and_turned_and_warped_alone() {
     let middle = paint_middle(&paint.runtime);
     paint.step(vec![key(egui::Key::M, egui::Modifiers::NONE)]);
     paint.drag(
-        middle + vec2(100.0, -10.0),
-        middle + vec2(200.0, 10.0),
+        // Make room for a draggable pivot. Narrow selections reserve
+        // their centre for moving the ink.
+        middle + vec2(100.0, -18.0),
+        middle + vec2(200.0, 18.0),
         egui::PointerButton::Primary,
     );
     paint.command("edit.fill");
@@ -1650,9 +1652,15 @@ fn rg_0028_one_part_scaled_and_turned_and_warped_alone() {
     paint.command("edit.transform.scale");
     paint.settle(4);
     let shoulder = middle + vec2(100.0, 0.0);
+    let pivot = sue_paint::shown_buttons(&paint.ctx)
+        .into_iter()
+        .find(|(id, _)| id == "mark.transform.pivot")
+        .expect("the arm has a rotation centre")
+        .1
+        .center();
     drag_with(
         &mut paint,
-        middle + vec2(150.0, 0.0),
+        pivot,
         shoulder + vec2(2.0, 0.0),
         egui::Modifiers::NONE,
     );
@@ -1690,10 +1698,16 @@ fn rg_0028_one_part_scaled_and_turned_and_warped_alone() {
         egui::PointerButton::Primary,
         egui::Modifiers::NONE,
     );
+    let hand_pin = sue_paint::shown_buttons(&paint.ctx)
+        .into_iter()
+        .find(|(id, _)| id == "mark.pin.1")
+        .expect("the hand pin landed on the rotated arm")
+        .1
+        .center();
     drag_with(
         &mut paint,
-        hand,
-        hand + vec2(40.0, 0.0),
+        hand_pin,
+        hand_pin + vec2(40.0, 0.0),
         egui::Modifiers::NONE,
     );
     let steps = paint.runtime.engine.history.depth();

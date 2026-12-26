@@ -1313,6 +1313,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("layer.world.attach", "world-attach", |paint, cx, _| {
         paint.attach_to_world(cx)
     })
+    .icon("layers")
     .state(|paint, facts, _| {
         when(
             paint
@@ -1327,6 +1328,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("layer.world.return", "world-return", |paint, cx, _| {
         paint.enter_world(cx)
     })
+    .icon("cube")
     .state(|paint, facts, _| when(paint.world_for_selection(facts.arena).is_some())),
     c("layer.new.3d", "n-3d-layer", new_3d).icon("cube"),
     c("layer.new.figure", "n-3d-drawing-figure", new_figure).icon("material-pose"),

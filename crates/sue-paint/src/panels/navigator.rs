@@ -84,9 +84,9 @@ impl DialLayout {
         } else {
             // Side by side, each dial grows with its half of the width up
             // to MOST_SIDE, while the picture keeps at least half the
-            // height.
+            // available height after the gap above the controls.
             let room = (body.width() - between) / 2.0 - 2.0 * (button + gap);
-            let tall = body.height() / 2.0 - gap - density.row();
+            let tall = (body.height() - theme.space(Space::P8)) / 2.0 - gap - density.row();
             room.min(tall).min(MOST_SIDE).max(full.min(room)).floor()
         };
         Self {

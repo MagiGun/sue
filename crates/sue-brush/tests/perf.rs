@@ -519,13 +519,13 @@ fn small(scale: f32, seconds: f64) -> (RasterTile2D, Vec<Heavy>, Vec<Sample>) {
     )
 }
 
-/// What every heavy brush laid before the engine was made quicker
-/// (recorded on the 0.0.81 candidate, the slow way): `SUE_PERF_HASHES=1`
-/// prints the table instead of holding it.
+/// Single-threaded reference marks from the 0.0.81 candidate, except
+/// where noted. Set `SUE_PERF_HASHES=1` to print new reference values.
 const AS_EVER: &[(&str, u64)] = &[
     ("textured 500", 0x95f6_4637_a36b_0ae3),
     ("watercolor edge 300", 0xe13b_2edd_04b7_cba2),
-    ("oil mixing 300", 0x0af8_20ce_4762_aa72),
+    // A loaded tip now carries pigment from its first contact (60b1daa3).
+    ("oil mixing 300", 0x4716_17a8_7c61_5a13),
     ("gouache mixing 300", 0x852a_1eb6_9436_8f31),
     ("dual brush", 0x4a9c_5276_3799_1745),
     ("spray 400", 0xd064_b0f8_a900_43db),
@@ -604,7 +604,8 @@ fn fresh_pastel_grain_is_identical_on_one_and_four_workers() {
 const FULL_AS_EVER: &[(&str, u64)] = &[
     ("textured 500", 0x6579_9283_408e_e4eb),
     ("watercolor edge 300", 0xe2ff_3b4a_07a1_ce44),
-    ("oil mixing 300", 0x6fe6_e396_814b_4ce9),
+    // The full-size tip carries its first pickup too.
+    ("oil mixing 300", 0x3f61_e344_b513_9369),
     ("gouache mixing 300", 0xb29a_2e16_7c23_5391),
     ("dual brush", 0x3e0e_270d_f584_0127),
     ("spray 400", 0x47ca_3121_49e1_1afe),
@@ -623,7 +624,13 @@ fn full_size_brushes_lay_the_same_bytes_the_slow_way() {
         .and_then(|text| text.parse().ok())
         .unwrap_or(1.0);
     let (base, brushes, samples) = small(1.0, seconds);
-    for heavy in brushes {
+    let only = std::env::var("SUE_PERF_CASES").unwrap_or_default();
+    let mut matched = false;
+    for heavy in brushes
+        .into_iter()
+        .filter(|heavy| heavy.name.contains(&only))
+    {
+        matched = true;
         let brush = heavy.historical_brush();
         let mut reference = base.clone();
         slow(&brush, &samples, &mut reference);
@@ -642,6 +649,7 @@ fn full_size_brushes_lay_the_same_bytes_the_slow_way() {
             );
         }
     }
+    assert!(matched, "No heavy brush matched {only:?}");
 }
 
 // ---------------------------------------------------------------------

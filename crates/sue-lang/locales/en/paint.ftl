@@ -5344,7 +5344,7 @@ sequence-no-alpha = This format saves transparent areas as white. Choose PNG to 
 curve-gentle-bend = Gentle bend
 curve-gentle-bend-hint = Use the click as a control point. The curve bends halfway toward it. Turn off to draw through the click.
 
-world-attach = Add selected layer to World Space
+world-attach = Add Selected Layer to World Space
 world-return = Back to World Space
 
 ## World Space layers and edit history
@@ -5440,7 +5440,7 @@ world-one-plane = This plane
 world-align-now = Match view once
 world-align-now-help = Set the plane's angle from the current view. Later camera turns will leave the plane in place.
 world-key-member = Key layer
-world-update-key = Key layer · Auto
+world-update-key = Key layer (auto)
 world-key-member-help = Key position, angle and size at this frame. Further moves record keys while keyframes are enabled on this layer.
 world-flat = Flat view
 world-ink-outside = The plane is outside the view. Try Frame plane or Flat view.

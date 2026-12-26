@@ -2201,3 +2201,10 @@ use drawing tools and show progress as images. Ask for a new named
 `.sue` checkpoint before ending the conversation. You can open the file
 in Sue and edit the drawings and animation keys. Files you already had
 stay in place. Your open Sue windows are separate from the session.
+
+### World Space commands and small Navigators
+
+In Layer > 3D Scene, the layers icon adds the selected layer to the
+world and the cube returns to its camera. The strip shows Key layer
+(auto) once placement animation is active. In a short Navigator the
+preview keeps its share of the panel when the controls are side by side.

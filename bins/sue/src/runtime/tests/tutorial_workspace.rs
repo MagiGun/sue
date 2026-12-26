@@ -221,7 +221,9 @@ impl Walk {
             let at = from + (to - from) * (index as f32 / 8.0);
             self.step(vec![Event::PointerMoved(at)]);
         }
-        self.settle(8);
+        // A diagonal approach keeps the previous submenu open for up to
+        // 250 ms. Dwell on the chosen row for 320 ms of simulated time.
+        self.settle(20);
     }
 
     /// A drag from `from` to `to` with the primary button, slow enough

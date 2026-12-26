@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Give Add Selected Layer to World Space and Back to World Space their
+  menu icons, clarify automatic layer keys and keep the Navigator preview
+  clear of the dials in short palettes.
+
 - Let a local agent use Sue in a private headless session. Find tools and
   START templates, paint with pressure, animate drawings in World Space,
   preview frames and save editable copies. See [Local MCP](docs/local-mcp.md).
