@@ -350,6 +350,69 @@ fn world_space_key_layer_and_drag_at_a_later_frame_are_separate_from_camera_keys
 }
 
 #[test]
+fn world_space_camera_mode_keys_travel_and_leaves_the_plane_alone() {
+    use sue_core::Time;
+    use sue_paint::anim::{self, motion};
+    let (mut d, camera, plane) = arrange_plane("stage-camera-track");
+    d.command("anim.timeline.new");
+    d.settle(3);
+    crate::runtime::tests::paint_anim::press(&mut d, egui::Key::Enter);
+    d.settle(6);
+    let rate = anim::timeline(&d.runtime.engine.world.arena, picture(&d))
+        .unwrap()
+        .rate;
+    let travel = |d: &PaintDriver, i| {
+        motion::camera_at(
+            &d.runtime.engine.world.arena,
+            camera,
+            Time::from_frames(i, rate),
+        )
+        .expect("keyed camera")
+        .travel
+    };
+    click(&mut d, "Fly");
+    d.settle(4);
+    let viewport = d
+        .ctx
+        .read_response(egui::Id::unique("sue-paint-canvas"))
+        .unwrap()
+        .rect;
+    let keys = step_named(&mut d, Vec::new());
+    let key = keys
+        .iter()
+        .find(|(name, rect)| name == "Key Camera" && viewport.contains(rect.center()))
+        .expect("the camera key is reachable on the shot");
+    click_property_at(&mut d, key.1.center());
+    d.settle(4);
+    let initial = travel(&d, 0);
+    for _ in 0..8 {
+        d.command("anim.next");
+    }
+    d.settle(4);
+    let from = stage_center(&d);
+    let depth = d.runtime.engine.history.depth();
+    d.drag(from, from - vec2(0., 50.), egui::PointerButton::Primary);
+    d.settle(5);
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(travel(&d, 0), initial);
+    assert!(initial < travel(&d, 4) && travel(&d, 4) < travel(&d, 8));
+    assert!(!motion::placement_keyed(
+        &d.runtime.engine.world.arena,
+        plane
+    ));
+    d.command("edit.undo");
+    d.settle(5);
+    assert_eq!(travel(&d, 8), initial);
+    click(&mut d, "Move");
+    d.settle(3);
+    assert!(
+        step_named(&mut d, Vec::new())
+            .iter()
+            .any(|(name, rect)| name == "Key layer" && viewport.contains(rect.center()))
+    );
+}
+
+#[test]
 fn world_space_animate_plane_strokes_and_track_keys_follow_the_current_exposure() {
     use sue_paint::anim::{self, motion};
     let (mut d, camera, first) = arrange_plane("cel-draw");

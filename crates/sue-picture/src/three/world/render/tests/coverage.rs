@@ -37,8 +37,165 @@ fn compare(s: &Scene, view: &View3D, frame: Option<&FrameView>) {
     let culled = paint(&shot, None, true).unwrap();
     assert!(
         reference == culled,
-        "a conservative block rejected a visible sample"
+        "visibility checks rejected a contributing sample"
     );
+}
+
+#[test]
+fn opaque_depth_rejects_ties_but_a_later_plane_can_cross_in_front() {
+    let mut s = Scene::new([64; 2]);
+    let lower = s.plane(BLUE);
+    let upper = s.plane(RED);
+    let view = world::home();
+    let at = [32.5; 2];
+    {
+        let shot = Shot::new(&s.arena, s.picture, s.world, &view, s.size, None, true).unwrap();
+        let mut passes = Vec::new();
+        shot.passes(None, None, true, |p| passes.push(p)).unwrap();
+        assert_eq!(passes[0].id, upper);
+        assert_eq!(passes[1].id, lower);
+        let front = passes[0].at(at, &view).unwrap();
+        assert_eq!(front.alpha, 1.);
+        assert_eq!(passes[1].at(at, &view).unwrap().depth, front.depth);
+        assert!(passes[1].before(at, &view, front.depth).is_none());
+    }
+    compare(&s, &view, None);
+    assert_eq!(pixel(&s.draw(view, None), 32, 32), RED);
+    assert_eq!(
+        pick(&s.arena, s.picture, s.world, &view, at, None, true)
+            .unwrap()
+            .id,
+        upper
+    );
+
+    // The first candidate is opaque across the entire canvas. The
+    // earlier depth is useful on the right only.
+    s.place(
+        lower,
+        Placement {
+            turn: [45., 0., 0.],
+            ..Default::default()
+        },
+    );
+    let tile = s.draw(view, None);
+    for (x, color, id) in [(24, BLUE, lower), (40, RED, upper)] {
+        assert_eq!(pixel(&tile, x, 32), color);
+        let hit = pick(
+            &s.arena,
+            s.picture,
+            s.world,
+            &view,
+            [x as f32 + 0.5, 32.5],
+            None,
+            true,
+        )
+        .unwrap();
+        assert_eq!(hit.id, id);
+        assert!(!hit.blank);
+    }
+    for (yaw, fast, shrink) in [(0., false, 1), (12., true, 1), (-22., false, 3)] {
+        compare(
+            &s,
+            &View3D {
+                yaw,
+                fast,
+                shrink,
+                ..view
+            },
+            None,
+        );
+    }
+}
+
+#[test]
+fn opaque_depth_skips_hidden_texel_reads_in_the_real_paint_loop() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct Reads(EntityId, AtomicUsize);
+    impl LiveStroke for Reads {
+        fn layer(&self) -> EntityId {
+            self.0
+        }
+        fn bounds(&self) -> Option<[i64; 4]> {
+            Some([0, 0, 64, 64])
+        }
+        fn over(&self, _: i64, _: i64, color: [f32; 4]) -> [f32; 4] {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            color
+        }
+    }
+
+    let mut s = Scene::new([64; 2]);
+    let reads = Reads(s.plane(BLUE), AtomicUsize::new(0));
+    s.plane(RED);
+    let shot = Shot::new(
+        &s.arena,
+        s.picture,
+        s.world,
+        &world::home(),
+        s.size,
+        None,
+        true,
+    )
+    .unwrap();
+    let reference = paint(&shot, Some(&reads), false).unwrap();
+    assert_eq!(reads.1.swap(0, Ordering::Relaxed), 64 * 64);
+    let culled = paint(&shot, Some(&reads), true).unwrap();
+    assert_eq!(reads.1.load(Ordering::Relaxed), 0);
+    assert!(reference == culled);
+}
+
+#[test]
+fn opaque_depth_respects_partial_texels_opacity_masks_and_antialiasing() {
+    let mut s = Scene::new([64; 2]);
+    s.plane(BLUE);
+    let upper = s.plane(RED);
+    let view = world::home();
+    let translucent = FrameView {
+        opacities: vec![(upper, 254. / 255.)],
+        ..Default::default()
+    };
+    compare(&s, &view, Some(&translucent));
+    assert_eq!(
+        pixel(&s.draw(view, Some(&translucent)), 20, 20),
+        [254, 0, 1, 255]
+    );
+
+    let (mut mask, _) =
+        doc::new_mask(&s.arena, upper, |x, _| if x < 32 { 0.5 } else { 1. }).unwrap();
+    mask.apply(&mut s.arena).unwrap();
+    compare(&s, &view, None);
+    let masked = s.draw(view, None);
+    assert!(pixel(&masked, 20, 20)[2] > 0);
+    assert_eq!(pixel(&masked, 40, 20), RED);
+    mask.revert(&mut s.arena).unwrap();
+
+    // Half the samples are transparent. At quarter size all sixteen
+    // taps must be combined before the background can be rejected.
+    let pixels = doc::raster_mut(&mut s.arena, upper)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()
+        .as_chunks_mut::<4>()
+        .0;
+    for p in pixels.iter_mut().skip(1).step_by(2) {
+        p[3] = 0;
+    }
+    pixels[20 * 64 + 20][3] = 254;
+    compare(&s, &view, None);
+    let full = s.draw(view, None);
+    assert_eq!(pixel(&full, 20, 20), [254, 0, 1, 255]);
+    assert_eq!(pixel(&full, 21, 20), BLUE);
+    s.place(
+        upper,
+        Placement {
+            scale: 0.25,
+            ..Default::default()
+        },
+    );
+    compare(&s, &view, None);
+    assert_eq!(pixel(&s.draw(view, None), 32, 32), [128, 0, 128, 255]);
 }
 
 #[test]

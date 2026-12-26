@@ -332,6 +332,23 @@ impl SuePaint {
                 }
             }
         }
+        // Dragging now moves the shot. Promote its own key, and never
+        // leave a bare "Key" that would silently move a different track.
+        if layer == world && self.pose_controls.camera(world).is_some() {
+            for item in &mut items {
+                match item.action {
+                    Action::Key => item.active = self.camera_time_3d(arena, world).is_some(),
+                    Action::KeyMember(_) => item.title = tr!("world-key-member"),
+                    _ => {}
+                }
+            }
+            items.sort_by_key(|item| match item.action {
+                Action::Key => 0,
+                Action::Arrange(Mode::Move) => 1,
+                Action::KeyMember(_) => 3,
+                _ => 2,
+            });
+        }
         let mut widths = items
             .iter()
             .map(|item| width(&item.title))

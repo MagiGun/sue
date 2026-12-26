@@ -4970,3 +4970,16 @@ transaction handlers for orientation. The camera bar reports its bounds
 during layout so the picker can move above the lower controls on small
 screens. The compact strip promotes the current transform while keeping
 the other modes available in the overflow menu.
+
+### Camera keying and World Space playback
+
+Only the final opaque alpha of a front sample can reject deeper plane
+samples. The renderer keeps testing nearer crossings and retains layer
+order at equal depth. The unoptimized reference and hit testing remain
+independent. The interior RGBA sampler handles constant neighborhoods
+directly and retains the premultiplied boundary filter.
+
+Run benchmark_lantern_tide with SUE_THREADS=1 and SUE_TIDE_BENCH
+pointing to a scratch directory. Set SUE_TIDE_SHRINK to 1 or 2. The
+first run records 96 frames per grid. Later runs time projection and
+require byte-for-byte agreement with that grid before reporting.

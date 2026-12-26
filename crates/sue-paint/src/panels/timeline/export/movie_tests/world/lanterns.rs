@@ -849,3 +849,109 @@ fn write_lantern_trial() {
     assert_eq!(done.frames, LENGTH as usize);
     assert!(done.bytes > 0);
 }
+
+/// Use the same SUE_TIDE_BENCH directory and SUE_THREADS=1 on both builds.
+/// A new grid records 96 raw RGBA frames. Existing grids are read only,
+/// including partial baselines. SUE_TIDE_SHRINK=2 exercises the half-size
+/// preview and its normal enlargement back to the canvas.
+#[test]
+#[ignore = "time Lantern Tide projections and record or compare SUE_TIDE_BENCH"]
+fn benchmark_lantern_tide() {
+    use std::fs;
+    use std::time::Duration;
+    use sue_platform::time::Instant;
+
+    let Some(root) = std::env::var_os("SUE_TIDE_BENCH") else {
+        return;
+    };
+    assert_eq!(crate::composite::workers(), 1, "set SUE_THREADS=1");
+    let shrink = std::env::var("SUE_TIDE_SHRINK").map_or(1, |s| s.parse::<u32>().unwrap());
+    assert!((1..=SIZE[1]).contains(&shrink));
+    let [w, h] = SIZE.map(|n| n.div_ceil(shrink));
+    let dir = std::path::PathBuf::from(root).join(format!("tide-{w}x{h}-s{shrink}"));
+    let record = !dir.try_exists().unwrap();
+    let Scene {
+        arena,
+        picture,
+        camera,
+        fish,
+        drawings,
+        ..
+    } = lantern_tide();
+
+    // Resolve all animated inputs before starting a timer. Keep the results
+    // until the last frame so neither reads nor writes interrupt the run.
+    let mut frames = Vec::with_capacity(LENGTH as usize);
+    let mut times = Vec::with_capacity(LENGTH as usize);
+    for index in 0..LENGTH {
+        let frame = anim::frame_view(&arena, picture, index, None, Some(true)).unwrap();
+        assert_eq!(
+            cels::held(&arena, picture, fish, index),
+            Some(drawings[(index as usize / 3) % drawings.len()])
+        );
+        assert!(frame.world_placement(fish).is_some());
+        let view = View3D {
+            fast: shrink > 1,
+            shrink,
+            ..frame.view_3d(camera).expect("animated World Space camera")
+        };
+        let project = || world::render(&arena, picture, camera, &view, SIZE, Some(&frame), false);
+        if index == 0 {
+            drop(project().expect("warm up the renderer"));
+        }
+        let start = Instant::now();
+        let output = project();
+        times.push(start.elapsed());
+        frames.push(output.expect("projected frame"));
+    }
+
+    for (index, pair) in frames.windows(2).enumerate() {
+        assert!(
+            pair[0].bytes() != pair[1].bytes(),
+            "repeated frames at {index}"
+        );
+    }
+    if record {
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        fs::create_dir(&dir).unwrap();
+    }
+    for (index, frame) in frames.iter().enumerate() {
+        let path = dir.join(format!("{index:03}.rgba"));
+        let actual = frame.bytes().unwrap();
+        assert_eq!(actual.len(), (SIZE[0] * SIZE[1] * 4) as usize);
+        if record {
+            fs::write(&path, actual).unwrap();
+        } else {
+            let expected = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert_eq!(expected.len(), actual.len(), "frame {index} byte count");
+            if let Some(i) = expected.iter().zip(actual).position(|(a, b)| a != b) {
+                panic!(
+                    "frame {index}, RGBA byte {i}: expected {}, got {}",
+                    expected[i], actual[i]
+                );
+            }
+        }
+    }
+    let total = times.iter().sum::<Duration>().as_secs_f64();
+    let count = times.len();
+    times.sort_unstable();
+    let ms = |rank: usize| times[rank - 1].as_secs_f64() * 1000.;
+    let percentile = |p: usize| ms((count * p).div_ceil(100));
+    println!(
+        "{TITLE}, {count} frames, {w}x{h} grid, 1 worker, {} {}",
+        if record { "recorded" } else { "matched" },
+        dir.display()
+    );
+    println!(
+        "render {:.3} s, {:.2} fps, ms/frame mean {:.3}, min {:.3}, p50 {:.3}, p90 {:.3}, p95 {:.3}, p99 {:.3}, max {:.3}",
+        total,
+        count as f64 / total,
+        total * 1000. / count as f64,
+        ms(1),
+        percentile(50),
+        percentile(90),
+        percentile(95),
+        percentile(99),
+        ms(count)
+    );
+}

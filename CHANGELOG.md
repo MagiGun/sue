@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Key Camera moves to the front when you choose a camera tool. This
+  keeps shot animation separate from the selected plane on phones.
+- World Space skips hidden paint behind opaque planes and spends less
+  time filtering transparent and solid areas in drawings.
+
 - Pick a plane by name on the canvas, even when it is out of view.
   Switch between Follow camera, Original angle and Match view once
   from the canvas controls. Small screens keep the current transform,

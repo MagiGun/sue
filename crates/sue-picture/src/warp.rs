@@ -487,6 +487,49 @@ pub(crate) fn sample(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> 
     let (x, y) = (x - 0.5, y - 0.5);
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
+    // A moving camera resamples large spans of flat ink and transparent
+    // paper. Four adjacent texels in the interior need no per-tap clipping.
+    // Preserve the edge path and order of premultiplied accumulation.
+    if x0 >= 0. && y0 >= 0. && x0 + 1. < width as f32 && y0 + 1. < height as f32 {
+        let row = width as usize;
+        let i = y0 as usize * row + x0 as usize;
+        let pixels = source.as_chunks::<4>().0;
+        let a = pixels[i];
+        let b = pixels[i + 1];
+        let c = pixels[i + row];
+        let d = pixels[i + row + 1];
+        if (a[3] | b[3] | c[3] | d[3]) == 0 {
+            return [0; 4];
+        }
+        if a == b && a == c && a == d {
+            return a;
+        }
+        let mut sum = [0.0_f32; 3];
+        let mut alpha = 0.;
+        for (color, weight) in [
+            (a, (1. - fx) * (1. - fy)),
+            (b, fx * (1. - fy)),
+            (c, (1. - fx) * fy),
+            (d, fx * fy),
+        ] {
+            let opacity = f32::from(color[3]) / 255. * weight;
+            for (value, channel) in sum.iter_mut().zip(color) {
+                *value += f32::from(channel) * opacity;
+            }
+            alpha += opacity;
+        }
+        return straight(sum, alpha);
+    }
+    clipped_sample(source, width, height, [x0, y0], [fx, fy])
+}
+
+fn clipped_sample(
+    source: &[u8],
+    width: u32,
+    height: u32,
+    [x0, y0]: [f32; 2],
+    [fx, fy]: [f32; 2],
+) -> [u8; 4] {
     let mut sum = [0.0_f32; 3];
     let mut alpha = 0.0_f32;
     for (dx, dy, weight) in [
@@ -506,6 +549,10 @@ pub(crate) fn sample(source: &[u8], width: u32, height: u32, x: f32, y: f32) -> 
         }
         alpha += a;
     }
+    straight(sum, alpha)
+}
+
+fn straight(sum: [f32; 3], alpha: f32) -> [u8; 4] {
     if alpha <= 1e-6 {
         return [0; 4];
     }
@@ -542,6 +589,33 @@ mod tests {
 
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3
+    }
+
+    #[test]
+    fn interior_sampler_matches_clipped_filter_for_flat_and_mixed_ink() {
+        let mut state = 0x5a081b42_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as u8
+        };
+        for i in 0..32768 {
+            let mut texels: [u8; 16] = std::array::from_fn(|_| next());
+            if i % 4 == 0 {
+                texels[3] = (i / 4) as u8;
+                for at in [4, 8, 12] {
+                    texels.copy_within(..4, at);
+                }
+            } else if i % 4 == 1 {
+                for at in [3, 7, 11, 15] {
+                    texels[at] = 0;
+                }
+            }
+            let [x, y] = [next(), next()].map(|n| f32::from(n) / 256.);
+            assert_eq!(
+                sample(&texels, 2, 2, x + 0.5, y + 0.5),
+                clipped_sample(&texels, 2, 2, [0., 0.], [x, y])
+            );
+        }
     }
 
     #[test]

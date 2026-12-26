@@ -2185,3 +2185,10 @@ angle for this view and lets you orbit away.
 On a phone, open More to choose another transform. The chosen tool
 moves to the first position. Draw and Key are the short versions of
 Draw here and Key layer. A highlighted Key indicates automatic keying.
+
+### Camera keying and World Space playback
+
+Choose Orbit, Pan, Zoom, Look or Fly, then Key Camera to record your
+view at the playhead. Advance the timeline and drag to set another key.
+Move returns to arranging planes. On narrow screens the short Key
+button is for the plane only when you are arranging it.

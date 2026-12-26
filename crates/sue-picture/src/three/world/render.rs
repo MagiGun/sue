@@ -258,8 +258,15 @@ fn paint<'a>(
                     continue;
                 }
                 hits.clear();
+                // Only a fully covered hit after filtering, style, mask
+                // and opacity can hide another plane. Picture order is
+                // stable for ties, but a later plane can cross in front.
+                let mut opaque = f32::INFINITY;
                 for &index in candidates {
-                    if let Some(hit) = passes[index].at(point, view) {
+                    if let Some(hit) = passes[index].before(point, view, opaque) {
+                        if cull && hit.alpha == 1. && hit.depth < opaque {
+                            opaque = hit.depth;
+                        }
                         hits.push(hit);
                     }
                 }
@@ -416,9 +423,16 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    // Picking examines each candidate independently.
     fn at(&self, point: [f32; 2], view: &View3D) -> Option<Hit> {
+        self.before(point, view, f32::INFINITY)
+    }
+
+    fn before(&self, point: [f32; 2], view: &View3D, opaque: f32) -> Option<Hit> {
         match &self.source {
-            Source::Plane(tile, projection) => projection.at(point, tile, &self.layer, view.fast),
+            Source::Plane(tile, projection) => {
+                projection.at(point, tile, &self.layer, view.fast, opaque)
+            }
             Source::Model(model) => {
                 let (p, opacity) = self.layer.locate(point.map(|a| a * view.shrink as f32));
                 let hit = self.layer.style(model.at(p, 1.)?, p)?;

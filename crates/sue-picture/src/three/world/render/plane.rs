@@ -102,8 +102,14 @@ impl Projection {
         tile: &RasterTile2D,
         layer: &Layer<'_>,
         fast: bool,
+        opaque: f32,
     ) -> Option<Hit> {
         let (uv, depth) = self.project(point)?;
+        // Even for many antialiasing taps the hit sorts at this
+        // center depth. Skip the texel reads if none can contribute.
+        if depth >= opaque {
+            return None;
+        }
         let (w, h) = (tile.width(), tile.height());
         let bytes = tile.bytes()?;
         let sample = |pos| {
