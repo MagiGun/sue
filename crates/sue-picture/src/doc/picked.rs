@@ -14,6 +14,47 @@ use super::{
     new_folder, size_of,
 };
 use crate::composite::{RenderOptions, render};
+use crate::three::world;
+
+/// The camera's own raster is transparent and a linked layer is sampled
+/// only by its camera. Baking either in isolation would lose the drawing.
+/// Pass the actual layers being replaced, including folder contents.
+///
+/// # Errors
+/// A camera and one of its sources would end up on opposite sides of the edit.
+pub fn check_world_selection(
+    arena: &Arena,
+    picture: EntityId,
+    ids: &[EntityId],
+) -> Result<(), String> {
+    for id in picture::layers(arena, picture) {
+        // A partial bake has no playhead. Never substitute a layer's
+        // static pixels for a keyed camera or a moving world member.
+        if ids.contains(&id)
+            && (world::is_world(arena, id) || world::owner(arena, id).is_some())
+            && std::iter::once(id)
+                .chain(super::folders_around(arena, id))
+                .any(|target| !crate::anim::motion::key_times(arena, target).is_empty())
+        {
+            return Err(tr!("world-bake-frame"));
+        }
+        if let Some(camera) = world::owner(arena, id)
+            && ids.contains(&id) != ids.contains(&camera)
+        {
+            return Err(tr!("world-incomplete-selection"));
+        }
+    }
+    Ok(())
+}
+
+/// A direct pixel operation cannot use the camera's backing raster or
+/// silently replace a world source by a layer without its placement.
+pub(super) fn standalone_pixels(arena: &Arena, id: EntityId) -> Result<(), String> {
+    if world::is_world(arena, id) || world::owner(arena, id).is_some() {
+        return Err(tr!("world-needs-flat-layer"));
+    }
+    Ok(())
+}
 
 /// `ids` without the ones inside a folder that is picked too (the folder
 /// speaks for them), in stacking order, bottom first.
@@ -416,7 +457,7 @@ fn kept_properties(source: &sue_core::Entity) -> Vec<(String, Value)> {
 ///
 /// # Errors
 /// If fewer than two layers are picked and none is a folder, or one is
-/// locked.
+/// locked, or the selection includes only part of a world.
 pub fn merge_picked(
     arena: &Arena,
     picture: EntityId,
@@ -428,6 +469,7 @@ pub fn merge_picked(
         return Err(tr!("pick-two-more-raster-layers-merge"));
     }
     let all = with_members(arena, picture, &picked);
+    check_world_selection(arena, picture, &all)?;
     if let Some(locked) = all
         .iter()
         .filter_map(|id| arena.get_by_id(*id).ok())
@@ -548,7 +590,7 @@ pub fn rasterizes(arena: &Arena, layer: EntityId) -> bool {
 ///
 /// # Errors
 /// If there is nothing to rasterize (see [`rasterizes`]) or the layer is
-/// locked.
+/// locked, or the layer contains only part of a world.
 pub fn rasterize_any(
     arena: &Arena,
     picture: EntityId,
@@ -562,6 +604,8 @@ pub fn rasterize_any(
         return Err(tr!("is-locked", name = entity.name()));
     }
     let folder = is_folder(arena, layer);
+    let gone = with_members(arena, picture, &[layer]);
+    check_world_selection(arena, picture, &gone)?;
     // What the layer itself shows, laid on plainly: its opacity and mode
     // stay properties, its mask stays a mask.
     let mut alone = arena.clone();
@@ -624,7 +668,6 @@ pub fn rasterize_any(
         // place on the canvas, remade over the canvas like the layer.
         edit = mask_over_canvas(arena, picture, layer, edit)?;
     }
-    let gone = with_members(arena, picture, &[layer]);
     edit = remove_layers(arena, &gone, mask_of(arena, layer), edit);
     Ok((edit, id))
 }

@@ -221,6 +221,7 @@ impl SuePaint {
         self.light_table_launcher(ui, viewport, size, cx, theme);
         self.placement_ui(ui, viewport, size, cx, theme);
         self.pose_drop_ui(ui, &response, size, cx, theme);
+        self.world_return_ui(ui, viewport, cx, theme);
         if self.ruler_bar {
             self.ruler_bars(ui, viewport, size, theme);
         }

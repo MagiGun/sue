@@ -212,6 +212,11 @@ pub fn delete_mask(arena: &Arena, layer: EntityId) -> Option<Edit> {
 /// If the layer has no 8-bit pixels or no mask.
 pub fn apply_mask(arena: &Arena, layer: EntityId) -> Result<Edit, String> {
     let mask = mask_of(arena, layer).ok_or(tr!("this-layer-has-no-mask"))?;
+    // A world renders models from geometry. Applying their masks to a
+    // preview would discard the mask while leaving the model uncovered.
+    if crate::three::is_3d(arena, layer) {
+        super::picked::standalone_pixels(arena, layer)?;
+    }
     let tile = raster(arena, layer).ok_or(tr!("the-layer-has-no-pixels"))?;
     let shape = raster(arena, mask).ok_or(tr!("the-mask-has-no-pixels"))?;
     if tile.format() != PixelFormat::Rgba8 {

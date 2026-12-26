@@ -465,12 +465,20 @@ impl Writing<'_> {
 /// `picture` as a [`ClipDocument`], and what became of each layer.
 ///
 /// # Errors
-/// When the picture has no size.
+/// When the picture has no size or contains a World Space camera.
 pub fn document(arena: &Arena, picture: EntityId) -> Result<(ClipDocument, Report), String> {
     let entity = arena
         .get_by_id(picture)
         .map_err(|_| tr!("this-picture-has-no-size"))?;
     let [width, height] = picture::size(entity).ok_or_else(|| tr!("this-picture-has-no-size"))?;
+    let stack = doc::layers(arena, picture);
+    // A .clip layer stack cannot link the camera to its sources.
+    if stack
+        .iter()
+        .any(|info| crate::three::world::is_world(arena, info.id))
+    {
+        return Err(tr!("world-layered-export"));
+    }
     let dpi = entity
         .property(picture::DPI)
         .and_then(sue_core::Value::as_f64)
@@ -497,7 +505,6 @@ pub fn document(arena: &Arena, picture: EntityId) -> Result<(ClipDocument, Repor
         }
     };
     doc.dpi = dpi;
-    let stack = doc::layers(arena, writing.picture);
     doc.root.children = writing.layers(&stack, None, &mut Vec::new());
     // What belongs to the picture as a whole: while Sue makes of it what
     // it made when the file was opened, it goes back as the file held it;

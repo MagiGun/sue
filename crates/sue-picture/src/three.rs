@@ -26,6 +26,8 @@ mod quick;
 mod ruler;
 pub mod scene;
 mod surface;
+/// Drawing planes and models viewed through a single camera.
+pub mod world;
 pub use ink::Ink3D;
 pub use quick::Quick;
 pub use surface::{
@@ -77,6 +79,8 @@ pub const FOG_HEIGHT: &str = "view3d.fog_height";
 /// in a drawn foreshortening, 0 (off) to 1 (`Float`). The model's middle
 /// keeps its size; the lens widens and the camera comes nearer.
 pub const MANGA: &str = "view3d.manga";
+/// Travel through a world past the orbit pivot, in world units.
+pub const TRAVEL: &str = "view3d.travel";
 /// How high the light stands, in degrees above the ground (`Float`).
 pub const LIGHT_HEIGHT: &str = "view3d.light_height";
 /// The model casts a shadow on the floor (`Bool`).
@@ -287,6 +291,8 @@ pub struct View3D {
     pub fog_height: f32,
     /// Manga Perspective, 0 (off) to 1.
     pub manga: f32,
+    /// Signed distance flown along the forward axis, independent of the lens.
+    pub travel: f32,
     /// How high the light stands, in degrees above the ground.
     pub light_height: f32,
     /// The model casts a shadow on the floor.
@@ -321,6 +327,7 @@ impl Default for View3D {
             fog: 0.0,
             fog_height: 0.5,
             manga: 0.0,
+            travel: 0.,
             light_height: Self::LIGHT_HEIGHT,
             floor: false,
             fast: false,
@@ -373,6 +380,7 @@ impl View3D {
             fog: number(FOG, still.fog).clamp(0.0, 1.0),
             fog_height: number(FOG_HEIGHT, still.fog_height).clamp(0.0, 1.0),
             manga: number(MANGA, still.manga).clamp(0.0, 1.0),
+            travel: number(TRAVEL, 0.).clamp(-500., 500.),
             light_height: number(LIGHT_HEIGHT, still.light_height).clamp(-89.0, 89.0),
             floor: entity
                 .property(FLOOR)
@@ -464,6 +472,7 @@ impl View3D {
             (FOG, Value::from(f64::from(self.fog))),
             (FOG_HEIGHT, Value::from(f64::from(self.fog_height))),
             (MANGA, Value::from(f64::from(self.manga))),
+            (TRAVEL, Value::from(f64::from(self.travel))),
             (LIGHT_HEIGHT, Value::from(f64::from(self.light_height))),
             (FLOOR, Value::from(self.floor)),
         ]
@@ -718,8 +727,11 @@ impl Camera {
         let forward = normalized(sub([0.0; 3], eye));
         let right = normalized(cross(forward, [0.0, 1.0, 0.0]));
         let up = cross(right, forward);
-        let eye =
-            [0, 1, 2].map(|axis| eye[axis] - right[axis] * view.pan[0] + up[axis] * view.pan[1]);
+        let eye = [0, 1, 2].map(|axis| {
+            eye[axis] - right[axis] * view.pan[0]
+                + up[axis] * view.pan[1]
+                + forward[axis] * view.travel
+        });
         // Drawn smaller: the same picture on a canvas a fraction of the
         // size, so a pixel of it covers exactly `shrink` of the canvas's
         // each way (the canvas's edge may fall inside a pixel).
@@ -1502,6 +1514,13 @@ pub fn new_layer_viewed(
 /// one step named `label`.
 #[must_use]
 pub fn set_view(arena: &Arena, layer: EntityId, view: &View3D, label: &str) -> Option<Edit> {
+    if world::is_world(arena, layer) {
+        let mut edit = Edit::new(label);
+        for set in view.edits(layer) {
+            edit = edit.then(set);
+        }
+        return Some(edit);
+    }
     let raster = crate::doc::raster(arena, layer)?;
     let size = [raster.width(), raster.height()];
     let buffers = buffers_of(arena, layer, view, size)?;

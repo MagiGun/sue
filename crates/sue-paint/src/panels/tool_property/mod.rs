@@ -24,6 +24,7 @@ mod shape;
 mod text;
 mod three;
 mod transform;
+pub(crate) mod world;
 
 use std::ops::RangeInclusive;
 
@@ -977,6 +978,9 @@ impl SuePaint {
         {
             sue_wm::ui::input::dropdown_wheel_on_focus(ui, |ui| {
                 ui.add_enabled_ui(crate::three::scene::editable(arena, layer), |ui| {
+                    if crate::three::world::is_world(arena, layer) {
+                        self.world_properties(ui, layer, arena, theme);
+                    }
                     self.view3d_properties(ui, layer, arena, theme);
                 });
             });

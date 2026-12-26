@@ -50,7 +50,7 @@ pub(super) fn input(ui: &Ui, mode: u8, button: &Response) -> Option<Change> {
         let mut steps = |key| i.count_and_consume_key(Modifiers::NONE, key) as f32;
         let x = steps(Key::ArrowRight) - steps(Key::ArrowLeft);
         let y = steps(Key::ArrowDown) - steps(Key::ArrowUp);
-        let delta = if mode == 2 {
+        let delta = if matches!(mode, 2 | 4) {
             Vec2::Y * (y - x)
         } else {
             vec2(x, y)
@@ -66,6 +66,16 @@ pub(super) fn moved(base: View3D, mode: u8, delta: Vec2) -> View3D {
             let scale = base.distance / 600.0;
             view.pan = [base.pan[0] - delta.x * scale, base.pan[1] + delta.y * scale];
         }
+        3 => {
+            if delta != Vec2::ZERO {
+                view = crate::three::world::looking(
+                    base,
+                    base.yaw + delta.x * 0.35,
+                    base.pitch + delta.y * 0.35,
+                );
+            }
+        }
+        4 => view.travel = (base.travel - delta.y * base.distance / 350.).clamp(-500., 500.),
         2 => view.distance = (base.distance * (delta.y / 200.0).exp()).clamp(0.6, 100.0),
         _ => {
             view.yaw = base.yaw - delta.x * 0.4;
@@ -127,7 +137,12 @@ impl SuePaint {
                 let kind = crate::figure::of_layer(arena, layer)
                     .and_then(|id| arena.get_by_id(id).ok())
                     .map(|model| crate::figure::Body::of(model).kind);
-                (reset(base, kind), tr!("pose-camera-reset"))
+                let home = if crate::three::world::is_world(arena, layer) {
+                    crate::three::scene::Match::Camera.apply(crate::three::world::home(), base)
+                } else {
+                    reset(base, kind)
+                };
+                (home, tr!("pose-camera-reset"))
             }
         };
         if view == base {

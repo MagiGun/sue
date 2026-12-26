@@ -1,0 +1,324 @@
+//! World Space selection stays on the camera while arranging the scene.
+//! To paint, select the original layer. The canvas isolates that source
+//! without changing anything that another view or an export can see.
+
+use super::SuePaint;
+use crate::panels::tool_property::world::Action;
+use crate::three::world;
+use crate::tools::Tool;
+use egui::{Rect, Ui};
+use sue_core::{Arena, EntityId};
+use sue_wm::ui::{self, Density, Space};
+use sue_wm::{AppletContext, Theme};
+
+impl SuePaint {
+    /// Raster exports of a keyed camera use the playhead. Build the clean
+    /// view from the timeline, never from an isolated plane, a drag preview
+    /// or the guide currently shown by the canvas.
+    pub(super) fn flatten_picture_export(
+        &self,
+        arena: &Arena,
+        picture: EntityId,
+        options: crate::composite::RenderOptions,
+    ) -> Option<sue_core::RasterTile2D> {
+        let current = self
+            .doc()
+            .filter(|doc| doc.picture == picture)
+            .or_else(|| self.docs.iter().find(|doc| doc.picture == picture));
+        Self::picture_at_frame(arena, picture, options, current.map_or(0, |doc| doc.frame))
+    }
+
+    pub(crate) fn picture_at_frame(
+        arena: &Arena,
+        picture: EntityId,
+        options: crate::composite::RenderOptions,
+        frame: u32,
+    ) -> Option<sue_core::RasterTile2D> {
+        let keyed = crate::anim::timeline(arena, picture).is_some()
+            && sue_model::picture::layers(arena, picture)
+                .into_iter()
+                .any(|id| crate::three::is_3d(arena, id));
+        let view = if keyed {
+            Some(crate::anim::frame_view(
+                arena,
+                picture,
+                frame,
+                None,
+                Some(false),
+            )?)
+        } else {
+            None
+        };
+        crate::composite::flatten_view(arena, picture, options, view.as_ref())
+    }
+
+    pub(crate) fn world_canvas_state(
+        &self,
+        arena: &Arena,
+    ) -> (
+        Option<EntityId>,
+        Option<(EntityId, crate::three::Placement)>,
+    ) {
+        let Some(layer) = self.layer() else {
+            return (None, None);
+        };
+        let edit = crate::three::world::owner(arena, layer).map(|_| layer);
+        let draft = self
+            .extras
+            .world
+            .preview()
+            .filter(|(member, _)| crate::three::world::owner(arena, *member) == Some(layer));
+        (edit, draft)
+    }
+
+    pub(crate) fn show_world_guide(&self, arena: &Arena, edit: Option<EntityId>) -> bool {
+        !self.extras.world.hide_guide && edit.is_some_and(|id| !crate::three::is_3d(arena, id))
+    }
+
+    pub(crate) fn static_world_view(&self, arena: &Arena) -> Option<crate::composite::FrameView> {
+        let (world_edit, world_place) = self.world_canvas_state(arena);
+        if world_edit.is_none() && world_place.is_none() {
+            return None;
+        }
+        Some(crate::composite::FrameView {
+            world_edit,
+            world_guide: self.show_world_guide(arena, world_edit),
+            world_place,
+            ..Default::default()
+        })
+    }
+    pub(crate) fn world_for_selection(&self, arena: &Arena) -> Option<EntityId> {
+        let picture = self.picture()?;
+        if let Some(layer) = self.layer() {
+            if world::is_world(arena, layer) {
+                return Some(layer);
+            }
+            if let Some(owner) = world::owner(arena, layer) {
+                return Some(owner);
+            }
+        }
+        // Avoid silently assigning a layer to the wrong camera. When
+        // there are several, the camera inspector offers Add layer.
+        let mut cameras = sue_model::picture::layers(arena, picture)
+            .into_iter()
+            .filter(|id| world::is_world(arena, *id));
+        let first = cameras.next()?;
+        cameras.next().is_none().then_some(first)
+    }
+
+    fn focus_world(&mut self, arena: &Arena, world: EntityId, member: Option<EntityId>) {
+        self.pick_layers(arena, &[world], crate::select::Op::Replace);
+        self.extras.world.selected = member;
+        self.surface_tool.move_objects = false;
+        self.surface_tool.paint = false;
+        self.figure_joint = None;
+        self.toolbox.pick(Tool::Operation);
+        self.toolbox.pick_sub(Tool::Operation, 0);
+        self.show_palette(crate::dock::Palette::ToolProperty);
+    }
+
+    pub(crate) fn enter_world(&mut self, cx: &mut AppletContext<'_>) {
+        let Some(world) = self.world_for_selection(&cx.world.arena) else {
+            return;
+        };
+        let layer = self
+            .layer()
+            .filter(|id| world::owner(&cx.world.arena, *id) == Some(world));
+        self.focus_world(&cx.world.arena, world, layer);
+    }
+
+    pub(crate) fn new_world(&mut self, cx: &mut AppletContext<'_>) {
+        let Some(pic) = self.picture() else {
+            return;
+        };
+        match world::create(&cx.world.arena, pic, self.layer()) {
+            Ok((edit, world)) => {
+                if Self::apply(cx, edit) {
+                    self.focus_world(&cx.world.arena, world, None);
+                }
+            }
+            Err(e) => cx.fail(e),
+        }
+    }
+
+    fn edit_source(&mut self, arena: &Arena, member: EntityId) {
+        self.extras.world.selected = Some(member);
+        self.pick_layers(arena, &[member], crate::select::Op::Replace);
+        self.figure_joint = None;
+        self.sheet = None;
+        if crate::three::is_3d(arena, member) {
+            self.toolbox.pick(Tool::Operation);
+            self.toolbox.pick_sub(Tool::Operation, 0);
+        } else if !self.toolbox.tool().paints() {
+            self.toolbox.pick(Tool::Pen);
+        }
+    }
+
+    pub(crate) fn attach_to_world(&mut self, cx: &mut AppletContext<'_>) {
+        if let Some(member) = self.layer() {
+            self.world_action(cx, Action::Attach(member));
+        }
+    }
+
+    pub(crate) fn world_action(&mut self, cx: &mut AppletContext<'_>, action: Action) {
+        let arena = &cx.world.arena;
+        let (Some(pic), Some(id)) = (self.picture(), self.world_for_selection(arena)) else {
+            return;
+        };
+        if !crate::three::scene::editable(arena, id) {
+            return;
+        }
+        let change = match action {
+            Action::AddPlane | Action::AddObject(_) => {
+                let plane = matches!(action, Action::AddPlane);
+                let added = match action {
+                    Action::AddObject(kind) => world::add_object(arena, pic, id, kind),
+                    _ => world::add_plane(arena, pic, id),
+                };
+                match added {
+                    Ok((edit, member)) => {
+                        if Self::apply(cx, edit) {
+                            if plane {
+                                self.edit_source(&cx.world.arena, member);
+                            } else {
+                                self.extras.world.selected = Some(member);
+                            }
+                        }
+                    }
+                    Err(e) => cx.fail(e),
+                }
+                return;
+            }
+            Action::Attach(member) => {
+                match world::attach(arena, pic, id, member) {
+                    Ok(edit) => {
+                        if Self::apply(cx, edit) {
+                            self.focus_world(&cx.world.arena, id, Some(member));
+                        }
+                    }
+                    Err(e) => cx.fail(e),
+                }
+                return;
+            }
+            Action::Edit(member) => {
+                if world::owner(arena, member) == Some(id) {
+                    self.edit_source(arena, member);
+                }
+                return;
+            }
+            Action::Place(member, at) => world::place(arena, id, member, &at),
+            Action::Detach(member) => world::detach(arena, id, member),
+            Action::Facing(on) => world::set_facing(arena, id, on),
+            Action::Key => {
+                if crate::anim::timeline(arena, pic).is_none() {
+                    self.run("anim.timeline.new", cx);
+                } else {
+                    self.key_layer_here(cx);
+                }
+                return;
+            }
+            Action::Home => {
+                let Some(base) = self.view3d_now(arena, id) else {
+                    return;
+                };
+                let view = crate::three::scene::Match::Camera.apply(world::home(), base);
+                if view == base {
+                    return;
+                }
+                self.commit_world_view(cx, id, view);
+                return;
+            }
+        };
+        match change {
+            Ok(edit) => {
+                Self::apply(cx, edit);
+            }
+            Err(e) => cx.fail(e),
+        }
+    }
+
+    pub(crate) fn commit_world_view(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        id: EntityId,
+        view: crate::three::View3D,
+    ) {
+        let arena = &cx.world.arena;
+        if !world::is_world(arena, id) || !crate::three::scene::editable(arena, id) {
+            return;
+        }
+        if let Some(time) = self.camera_time_3d(arena, id) {
+            Self::apply(
+                cx,
+                crate::anim::motion::key_camera(
+                    arena,
+                    id,
+                    time,
+                    &view,
+                    crate::anim::motion::Ease::Smooth,
+                ),
+            );
+        } else if let Some(edit) = crate::three::set_view(arena, id, &view, &tr!("move-camera")) {
+            Self::apply(cx, edit);
+        }
+    }
+
+    pub(crate) fn world_return_ui(
+        &mut self,
+        ui: &Ui,
+        viewport: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        if !self
+            .layer()
+            .is_some_and(|id| world::owner(&cx.world.arena, id).is_some())
+            || self.gesture.is_some()
+            || self.transform.is_some()
+            || self.warp.is_some()
+            || self.files.dialog_open()
+            || self.dialog.is_some()
+            || self.doc().is_some_and(|doc| doc.playing.is_some())
+        {
+            return;
+        }
+        let gap = theme.space(Space::P8);
+        let room = viewport.shrink(if self.ruler_bar {
+            theme.space(Space::P32)
+        } else {
+            gap
+        });
+        let label = tr!("world-return");
+        let button = ui::button("world-return", &label);
+        let size = button.size(ui.painter(), theme, Density::of(ui));
+        if size.x > room.width() || size.y > room.height() {
+            return;
+        }
+        let rect = Rect::from_min_size(room.right_top() - egui::Vec2::X * size.x, size);
+        crate::launchers::note(ui.ctx(), rect);
+        if self
+            .layer()
+            .is_some_and(|id| !crate::three::is_3d(&cx.world.arena, id))
+        {
+            let name = tr!("world-guide");
+            let hint = tr!("world-guide-help");
+            let guide =
+                ui::toggle_button("world-guide", &name, !self.extras.world.hide_guide).hint(&hint);
+            let size = guide.size(ui.painter(), theme, Density::of(ui));
+            let mut at = rect.left_top() - egui::Vec2::X * (gap + size.x);
+            if at.x < room.left() {
+                at = rect.right_bottom() + egui::vec2(-size.x, gap);
+            }
+            let slot = Rect::from_min_size(at, size);
+            if room.contains_rect(slot) {
+                crate::launchers::note(ui.ctx(), slot);
+                if guide.show_at(ui, slot, theme).clicked() {
+                    self.extras.world.hide_guide ^= true;
+                }
+            }
+        }
+        if button.show_at(ui, rect, theme).clicked() {
+            self.enter_world(cx);
+        }
+    }
+}

@@ -10,6 +10,7 @@ use egui::pos2;
 mod library;
 mod pose;
 mod wheel;
+mod world;
 
 /// The whole arena as bytes: entities, ids, components, properties and
 /// relations, so two states compare exactly.

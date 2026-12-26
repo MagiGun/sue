@@ -9,7 +9,7 @@ use sue_model::class;
 use sue_model::picture::{self, LayerKind, LayerStyle};
 
 use super::{Edit, MEMBER, bytes, is_folder, landing, layers, raster, size_of, unit};
-use crate::composite::{RenderOptions, render};
+use crate::composite::{RenderOptions, render_view};
 
 // ----- Text layers -------------------------------------------------------------------
 
@@ -289,7 +289,8 @@ pub fn delete(layer: EntityId) -> DespawnEntity {
 /// opacity, and removes it. Returns the edit and the layer merged into.
 ///
 /// # Errors
-/// If there is no raster layer right below, or either is not 8-bit RGBA.
+/// If there is no raster layer right below, either is not 8-bit RGBA,
+/// or the merge would overwrite a live world or split one up.
 pub fn merge_down(
     arena: &Arena,
     picture: EntityId,
@@ -314,6 +315,8 @@ pub fn merge_down(
     if below.locked {
         return Err(tr!("is-locked", name = below.name));
     }
+    super::picked::standalone_pixels(arena, below.id)?;
+    super::check_world_selection(arena, picture, &block)?;
     if !super::picked::merges_plainly(arena, layer) {
         // A folder, or a layer with a mask or effects: baked.
         let edit = super::picked::merge_down_baked(arena, picture, layer, below.id)?;
@@ -358,6 +361,8 @@ pub fn transfer_down(
     if below.locked || stack[index].locked {
         return Err(tr!("is-locked", name = below.name));
     }
+    super::picked::standalone_pixels(arena, layer)?;
+    super::picked::standalone_pixels(arena, below.id)?;
     let upper = raster(arena, layer).ok_or(tr!("only-raster-layers-merge"))?;
     let lower = raster(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
     if upper.format() != PixelFormat::Rgba8 || lower.format() != PixelFormat::Rgba8 {
@@ -448,6 +453,29 @@ fn merged_patch(
     })
 }
 
+/// Replace the visible layers with one raster, keeping hidden layers
+/// and their source data in place.
+///
+/// # Errors
+/// A missing picture size or a selection that would split up a world.
+pub fn merge_visible_here(arena: &Arena, picture: EntityId) -> Result<(Edit, EntityId), String> {
+    let visible = |id| {
+        arena
+            .get_by_id(id)
+            .is_ok_and(|layer| LayerStyle::of(layer).visible)
+    };
+    let shown = |id| visible(id) && super::folders_around(arena, id).into_iter().all(visible);
+    let gone: Vec<_> = picture::layers(arena, picture)
+        .into_iter()
+        .filter(|&id| !is_folder(arena, id) && shown(id))
+        .filter(|&id| crate::three::world::owner(arena, id).is_none_or(shown))
+        .collect();
+    super::check_world_selection(arena, picture, &gone)?;
+    let (merged, id) = merge_visible(arena, picture, false)?;
+    let edit = Edit::new(tr!("merge-visible-layers")).then(merged);
+    Ok((super::picked::remove_layers(arena, &gone, None, edit), id))
+}
+
 /// Composites the visible layers into a new raster layer on top (`flatten`
 /// false), or replaces every layer with that one layer (`flatten` true).
 ///
@@ -458,12 +486,39 @@ pub fn merge_visible(
     picture: EntityId,
     flatten: bool,
 ) -> Result<(Edit, EntityId), String> {
+    super::check_world_selection(arena, picture, &picture::layers(arena, picture))?;
+    merge_pixels(arena, picture, flatten, None)
+}
+
+/// Merge the shot at the playhead, excluding editor guides and onion skins.
+/// A non-destructive copy keeps the camera and animation available.
+///
+/// # Errors
+/// The picture or its timeline cannot be sampled at this frame.
+pub fn merge_visible_at(
+    arena: &Arena,
+    picture: EntityId,
+    frame: u32,
+    flatten: bool,
+) -> Result<(Edit, EntityId), String> {
+    let view = crate::anim::frame_view(arena, picture, frame, None, Some(false))
+        .ok_or_else(|| tr!("world-bake-frame"))?;
+    merge_pixels(arena, picture, flatten, Some(&view))
+}
+
+fn merge_pixels(
+    arena: &Arena,
+    picture: EntityId,
+    flatten: bool,
+    view: Option<&crate::composite::FrameView>,
+) -> Result<(Edit, EntityId), String> {
     let [width, height] = size_of(arena, picture)?;
-    let pixels = render(
+    let pixels = render_view(
         arena,
         picture,
         [0, 0, width, height],
         RenderOptions::default(),
+        view,
     );
     let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
         .map_err(|error| error.to_string())?;
@@ -481,9 +536,8 @@ pub fn merge_visible(
         tr!("merge-visible-to-new-layer")
     });
     if flatten {
-        for info in &stack {
-            edit = edit.then(DespawnEntity::new(info.id));
-        }
+        let gone: Vec<_> = stack.iter().map(|info| info.id).collect();
+        edit = super::picked::remove_layers(arena, &gone, None, edit);
         edit = edit.then(
             SpawnEntity::new(layer)
                 .with_relation(Relation::new(picture, CHILD, id).ordered(OrderKey::default())),

@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Arrange painted planes, 3D figures, imported models, buildings and
+  shapes behind one camera. See the scene as a faint guide while drawing.
+  Orbit, look, fly and key the camera, then composite the result in Paint.
+
 - Short figure shapes keep the chosen arm lengths when widened. Deep
   wrist bends have a rounder outer edge. Turning a single joint no longer
   clamps unrelated angles. Pose targets follow the animated camera.

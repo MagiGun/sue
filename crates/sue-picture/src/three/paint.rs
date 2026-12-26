@@ -75,7 +75,7 @@ pub(super) struct Coats<'a> {
 }
 
 impl<'a> Coats<'a> {
-    fn of(arena: &'a Arena, model: &Entity) -> Option<Self> {
+    pub(super) fn of(arena: &'a Arena, model: &Entity) -> Option<Self> {
         if !visible(model) || !has_paint(arena, model.id()) {
             return None;
         }

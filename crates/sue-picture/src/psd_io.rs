@@ -27,7 +27,8 @@ pub fn to_psd(arena: &Arena, picture: EntityId) -> Option<Psd> {
 /// kinds of live settings cannot be carried across.
 ///
 /// # Errors
-/// If a raster or mask cannot be written, or the picture is too large.
+/// If the picture has a World Space camera, a raster or mask cannot be
+/// written, or the picture is too large.
 pub fn encode(
     arena: &Arena,
     picture: EntityId,
@@ -56,6 +57,15 @@ fn document(arena: &Arena, picture: EntityId) -> Result<(Psd, PsdFeatures), Stri
         .ok()
         .and_then(picture::size)
         .ok_or_else(|| tr!("this-picture-has-no-size"))?;
+    let stack = doc::layers(arena, picture);
+    // The merged preview can show the shot, but reopening the layer
+    // records would replace it with an empty camera and raw sources.
+    if stack
+        .iter()
+        .any(|info| crate::three::world::is_world(arena, info.id))
+    {
+        return Err(tr!("world-layered-export"));
+    }
     let mut out = Output::default();
     out.budget.reserve(width, height, 4)?;
     let options = RenderOptions {
@@ -65,7 +75,6 @@ fn document(arena: &Arena, picture: EntityId) -> Result<(Psd, PsdFeatures), Stri
     let merged = flatten(arena, picture, options)
         .and_then(|tile| tile.bytes().map(<[u8]>::to_vec))
         .ok_or_else(|| tr!("this-picture-has-no-size"))?;
-    let stack = doc::layers(arena, picture);
     emit(arena, picture, &stack, None, [width, height], &mut out)?;
     Ok((
         Psd {

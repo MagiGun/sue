@@ -2059,3 +2059,40 @@ Turning a ring changes that joint without correcting other joints you
 posed before enabling limits. A pinned chain can still move several
 joints. Imported rigs use their own joint limit setting for numeric
 turns and canvas gestures.
+
+### World Space for painted scenes
+
+Use Layer > New Layer > World Space. In Tool Property, Add 3D places a
+solid. Add layer brings a visible unlocked raster or model into the
+scene. New plane opens a drawing at the center of the world. Use your
+ordinary paint tools. Scene guide shows where the other objects will
+line up in the shot. Toggle it off to see the drawing alone. Neither
+the guide nor the isolated drawing view appears in exports.
+
+Choose Back to World Space to see the shot. Under World layers, pick
+the drawing or object to move, rotate or resize. Depth Z moves it closer
+to or farther from the home camera. Edit source returns to its original
+layer. Detach keeps its contents in the picture.
+
+Fixed shows the turns you set on each drawing. Face camera presents
+all drawings flat to the lens without moving their centers. Nearby art
+still passes the camera faster. Solids keep their volume in both modes.
+
+Drag the camera toolbar to Orbit, Pan, Zoom, Look or Fly. Look turns
+from the current eye position. Drag Fly upward to advance or downward
+to back out. Home restores the view. With a timeline, use Key Camera
+at the start, move the playhead, then drag the camera. If the first
+click opens timeline setup, finish the setup and press Key Camera
+again. Use the Graph Editor for transitions.
+
+Use ordinary layers above the World Space layer for titles, masks
+and color adjustments. Audio clips on the timeline can accompany the
+shot in a movie. Save a .sue project to keep the editable scene. Choose
+Merge Visible to New Layer to copy the frame at the playhead. Flatten
+Image replaces the sources. Undo restores them. Detach a source before
+merging just part of a scene.
+
+PSD, PSB and CLIP cannot retain these camera links. Sue stops the
+conversion if a World Space layer is present. Use PNG or Image Sequence
+for a rendered shot. To convert the rest of the picture to layers,
+work on a copy with the world flattened.

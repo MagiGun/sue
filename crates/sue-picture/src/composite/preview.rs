@@ -41,6 +41,14 @@ pub(super) fn with_sources(
     for id in picture::layers(arena, picture) {
         let entity = arena.get_by_id(id).ok();
         seen.push((id, entity.map_or(u64::MAX, sue_core::Entity::revision)));
+        if let Some(world) = crate::three::world::owner(arena, id) {
+            // Relating a drawing changes the stack even without pixel edits.
+            seen.push((world, revision(world)));
+            super::scene::sources(arena, id, |source, rev| {
+                track(source, rev);
+                seen.push((source, rev));
+            });
+        }
         // A mask's edits change how its layer looks.
         if let Some(mask) = crate::doc::mask_of(arena, id) {
             seen.push((mask, revision(mask)));

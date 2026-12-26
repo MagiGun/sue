@@ -476,7 +476,9 @@ impl SuePaint {
         if let Some(draft) = self.three_draft.as_mut() {
             draft.shown = shown_now(&cx.world.arena, layer, draft.model);
         }
-        self.show_quick(cx, layer, view, size);
+        if !crate::three::world::is_world(&cx.world.arena, layer) {
+            self.show_quick(cx, layer, view, size);
+        }
     }
 
     /// Preview a grabbed object with the camera fixed. Only the affected
@@ -652,7 +654,7 @@ impl SuePaint {
             Some((time, view))
         });
         let pixels = doc::raster(arena, layer)
-            .filter(|_| camera.is_none())
+            .filter(|_| camera.is_none() && !crate::three::world::is_world(arena, layer))
             .and_then(|raster| raster.bytes())
             .filter(|bytes| {
                 self.three_draft.is_some() || held.is_none_or(|before| before.len() != bytes.len())
@@ -841,7 +843,8 @@ impl SuePaint {
             .filter(|(_, shown)| Match::Camera.apply(*shown, base) != base);
         // Only a change to the underlying layer needs a new static raster.
         let redraw = !layer_changed.is_empty() || !model_changed.is_empty();
-        let drawn = if redraw {
+        let live_world = crate::three::world::is_world(arena, layer);
+        let drawn = if redraw && !live_world {
             crate::three::buffers_of(arena, layer, &view, size)
                 .and_then(|buffers| crate::three::draw(&buffers, &view))
         } else {
@@ -849,7 +852,7 @@ impl SuePaint {
         };
         // Back as it was.
         self.restore_draft(cx, &draft, before);
-        if drawn.is_none() && (redraw || camera.is_none()) {
+        if (redraw && !live_world && drawn.is_none()) || (!redraw && camera.is_none()) {
             return;
         }
         let shaped = model_changed.iter().any(|(key, _)| BODY_KEYS.contains(key));

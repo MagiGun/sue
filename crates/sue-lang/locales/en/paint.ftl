@@ -5343,3 +5343,65 @@ sequence-no-alpha = This format saves transparent areas as white. Choose PNG to 
 
 curve-gentle-bend = Gentle bend
 curve-gentle-bend-hint = Use the click as a control point. The curve bends halfway toward it. Turn off to draw through the click.
+
+world-attach = Add selected layer to World Space
+world-return = Back to World Space
+
+## World Space layers and edit history
+world-model-name = World Space
+world-model-plane = Drawing plane
+world-model-house = House
+world-model-tower = City tower
+world-model-attach = Add Layer to World Space
+world-model-detach = Remove Layer from World Space
+world-model-place = Place Layer in World Space
+world-model-face = Face Drawings Toward Camera
+world-model-fix = Restore Drawing Angles
+world-model-pick = Select a World Space camera in this picture.
+world-model-source = Choose a visible, unlocked raster or 3D layer in this picture that does not already belong to a camera.
+world-model-member = Select a drawing or model that belongs to this camera.
+world-model-protected = Show and unlock the layer and its parent folders. Check their opacity.
+world-model-transform = Use a valid position, angle and scale for this layer.
+world-model-shape = Choose a shape or building.
+
+## World Space inspector
+world-panel-new = New plane
+world-panel-new-help = Draw on a blank layer with your usual 2D tools.
+world-panel-object = Add 3D...
+world-panel-object-help = Choose a building or a simple 3D shape.
+world-panel-attach = Add layer...
+world-panel-attach-help = Bring a raster drawing or an imported 3D model into this world.
+world-panel-empty = No unlocked raster or 3D layers are available.
+world-panel-key = Key Camera
+world-panel-key-help = Save the current view at the playhead. Set a second key to animate the camera.
+world-panel-home = Home
+world-panel-home-help = Return to the front view without moving any layers.
+world-panel-planes = All drawing planes
+world-panel-fixed = Fixed
+world-panel-facing = Face camera
+world-panel-mode-help = Fixed keeps each drawing at its own angle. Face camera turns every drawing toward you and preserves the saved angles.
+world-panel-layers = World layers
+world-panel-edit = Edit source
+world-panel-edit-plane = Paint on the flat drawing. Select the World Space layer to see it in the scene.
+world-panel-edit-model = Open the model on its own 3D layer.
+world-panel-detach = Detach
+world-panel-detach-help = Remove this layer from the world and keep it in the picture.
+world-panel-depth = Depth Z
+world-panel-reset = Reset placement
+world-panel-reset-help = Center this layer and restore its original scale and angles.
+
+world-look = Look
+world-fly = Fly
+world-flight-distance = Flight distance
+world-look-hint = Drag to look around from the current position.
+world-fly-hint = Drag up to fly forward or down to move back. Use Pan to move sideways.
+
+world-incomplete-selection = Keep the World Space camera and all its layers together. Detach a layer to work on it separately, or use Merge Visible to New Layer for a flat copy.
+world-needs-flat-layer = Detach the source layer from World Space first, or use Merge Visible to New Layer for a flat copy.
+
+world-guide = Scene guide
+world-guide-help = Show the other objects faintly where they line up with your drawing in the camera. This guide stays out of exports.
+
+world-bake-frame = This selection includes an animated World Space layer. Use Merge Visible to New Layer at the desired frame to keep your animation.
+
+world-layered-export = This format cannot preserve World Space layers. Save a .sue project to keep the camera and its layers. Export the shot as a PNG or an image sequence.

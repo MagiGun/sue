@@ -1,5 +1,7 @@
 //! The movie clock advances even while the same exposure is on screen.
 
+mod world;
+
 use super::{Frames, MovieForm, Range, Steps, encode_movie, scaled, write_movie};
 use crate::{anim, doc};
 use sue_core::{Arena, Color, EntityId, PCMFloat1D, ReversibleTransaction, SueFile, Time};

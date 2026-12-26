@@ -2141,6 +2141,10 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        if crate::three::world::is_world(&cx.world.arena, id) {
+            sue_wm::icons::paint(ui.painter(), rect, WmIcon::Film, theme.text);
+            return;
+        }
         let key = texture_key(id, 0x7448_554d_4253);
         let arena = &cx.world.arena;
         let entity = arena.get_by_id(id).ok();

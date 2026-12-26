@@ -24,6 +24,12 @@ pub struct FrameView {
     /// The 3D layers with a live camera at this frame. Render the model
     /// through this camera before applying any 2D layer or folder motion.
     pub views_3d: Vec<(EntityId, crate::three::View3D)>,
+    /// The source being edited face-on in this canvas only.
+    pub world_edit: Option<EntityId>,
+    /// Project the rest of the scene onto the editing plane as a light guide.
+    pub world_guide: bool,
+    /// Live object placement. Release commits a single document change.
+    pub world_place: Option<(EntityId, crate::three::Placement)>,
     /// Layers and folders moved, turned or scaled by their keyframes at
     /// this frame: what each canvas point sees on them (an affine map, as
     /// for cameras).

@@ -907,3 +907,179 @@ fn change_image_resolution_resamples_through_the_shared_resampler() {
     assert_eq!((after.width(), after.height()), (15, 10));
     assert_eq!(after.bytes().unwrap(), expected.as_slice());
 }
+
+#[test]
+fn partial_world_merges_and_conversions_cannot_replace_art_with_blank_pixels() {
+    use crate::three::world;
+
+    let (mut arena, picture, mut history, first) = picture_of(36, 24);
+    let (make, camera) = world::create(&arena, picture, Some(first)).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let (make, plane) = world::add_plane(&arena, picture, camera).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    fill(&mut arena, plane, [200, 10, 0, 255]);
+    let (make, model) = world::add_object(&arena, picture, camera, 0).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let (make, overlay) = add_raster_layer(
+        &arena,
+        picture,
+        Some(camera),
+        "Ink".into(),
+        Some([1, 2, 3, 120]),
+    )
+    .unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let original = state(&arena);
+    for id in [overlay, camera, model, plane] {
+        assert!(merge_down(&arena, picture, id).is_err());
+        assert!(transfer_down(&arena, picture, id).is_err());
+    }
+    for id in [camera, model] {
+        assert!(rasterize(&arena, picture, id).is_err());
+    }
+    for id in [camera, model, plane] {
+        assert!(vectorize(&arena, picture, id).is_err());
+        assert!(lines_and_tones(&arena, picture, id, &LinesAndTones::default()).is_err());
+    }
+    assert!(merge_layers(&arena, picture, &[plane, model]).is_err());
+    assert!(merge_layers(&arena, picture, &[camera, plane]).is_err());
+    assert_eq!(state(&arena), original);
+    for id in [camera, model, plane] {
+        let (make, _) = new_mask(&arena, id, |_, _| 0.5).unwrap();
+        history.apply(&mut arena, make).unwrap();
+        assert_eq!(apply_mask(&arena, id).is_ok(), id == plane);
+    }
+
+    // Picking a folder also picks all of its descendants.
+    let (make, folder) = new_folder(&arena, picture, Some(plane), true);
+    history.apply(&mut arena, make).unwrap();
+    let (make, outer) = new_folder(&arena, picture, Some(folder), true);
+    history.apply(&mut arena, make).unwrap();
+    assert!(rasterize(&arena, picture, outer).is_err());
+    assert!(merge_down(&arena, picture, outer).is_err());
+    assert!(merge_layers(&arena, picture, &[outer]).is_err());
+    history
+        .apply(&mut arena, set(outer, picture::VISIBLE, false))
+        .unwrap();
+    assert!(merge_visible_here(&arena, picture).is_err());
+}
+
+#[test]
+fn whole_world_bakes_keep_the_projected_pixels_and_undo_restores_the_sources() {
+    use crate::three::{self, world};
+
+    let (mut arena, picture, mut history, first) = picture_of(36, 24);
+    let (make, folder) = new_folder(&arena, picture, Some(first), false);
+    history.apply(&mut arena, make).unwrap();
+    let (make, camera) = world::create(&arena, picture, Some(folder)).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let (make, plane) = world::add_plane(&arena, picture, camera).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let ink = [200, 10, 0, 255];
+    fill(&mut arena, plane, ink);
+    let placement = three::Placement {
+        position: [1., 0., 0.],
+        ..Default::default()
+    };
+    let move_plane = world::place(&arena, camera, plane, &placement).unwrap();
+    history.apply(&mut arena, move_plane).unwrap();
+    let (make, object) = world::add_object(&arena, picture, camera, 0).unwrap();
+    history.apply(&mut arena, make).unwrap();
+    let model = three::model_of(&arena, object).unwrap();
+    let shown = |arena: &Arena| render(arena, picture, [0, 0, 36, 24], RenderOptions::default());
+    let projected = shown(&arena);
+    assert_eq!(&projected[..4], &[255; 4]);
+    assert_eq!(&projected[35 * 4..36 * 4], &ink);
+    let (copy, flat) = merge_visible(&arena, picture, false).unwrap();
+    undo_pair(&mut arena, &mut history, copy);
+    assert_eq!(
+        raster(&arena, flat).unwrap().bytes().unwrap(),
+        projected.as_slice()
+    );
+    assert_eq!(world::members(&arena, picture, camera), [plane, object]);
+    history.undo(&mut arena).unwrap();
+    for (edit, _) in [
+        merge_visible(&arena, picture, true).unwrap(),
+        merge_visible_here(&arena, picture).unwrap(),
+        rasterize(&arena, picture, folder).unwrap(),
+        merge_layers(&arena, picture, &[folder]).unwrap(),
+        merge_down(&arena, picture, folder).unwrap(),
+    ] {
+        undo_pair(&mut arena, &mut history, edit);
+        assert_eq!(shown(&arena), projected);
+        assert!(arena.get_by_id(model).is_err());
+        history.undo(&mut arena).unwrap();
+        assert_eq!(three::model_of(&arena, object), Some(model));
+        assert_eq!(world::owner(&arena, plane), Some(camera));
+        assert_eq!(shown(&arena), projected);
+    }
+
+    // A hidden camera's visible sources stay in the picture and remain linked.
+    history
+        .apply(&mut arena, set(camera, picture::VISIBLE, false))
+        .unwrap();
+    let (merged, _) = merge_visible_here(&arena, picture).unwrap();
+    undo_pair(&mut arena, &mut history, merged);
+    assert_eq!(world::members(&arena, picture, camera), [plane, object]);
+    assert_eq!(three::model_of(&arena, object), Some(model));
+    history.undo(&mut arena).unwrap();
+    history
+        .apply(&mut arena, set(camera, picture::VISIBLE, true))
+        .unwrap();
+    assert_eq!(shown(&arena), projected);
+}
+
+#[test]
+fn keyed_world_merge_uses_the_shot_instead_of_the_stored_view() {
+    use crate::anim::{self, motion};
+    use crate::three::world;
+    let (mut arena, picture, mut history, first) = picture_of(36, 24);
+    let (add, camera) = world::create(&arena, picture, Some(first)).unwrap();
+    history.apply(&mut arena, add).unwrap();
+    let (add, plane) = world::add_plane(&arena, picture, camera).unwrap();
+    history.apply(&mut arena, add).unwrap();
+    fill(&mut arena, plane, [48, 113, 189, 255]);
+    let timeline = anim::setup::create_timeline(
+        &arena,
+        picture,
+        24,
+        24,
+        &anim::setup::Settings::named("Shot"),
+    );
+    history.apply(&mut arena, timeline).unwrap();
+    let rate = anim::timeline(&arena, picture).unwrap().rate;
+    for (frame, x) in [(0, 0.), (8, 1.)] {
+        let mut view = world::home();
+        view.pan[0] = x;
+        let key = motion::key_camera(
+            &arena,
+            camera,
+            sue_core::Time::from_frames(frame, rate),
+            &view,
+            motion::Ease::Linear,
+        );
+        history.apply(&mut arena, key).unwrap();
+    }
+    let render_at = |i| {
+        let view = anim::frame_view(&arena, picture, i, None, Some(false)).unwrap();
+        crate::composite::render_view(
+            &arena,
+            picture,
+            [0, 0, 36, 24],
+            RenderOptions::default(),
+            Some(&view),
+        )
+    };
+    let wanted = render_at(8);
+    assert_ne!(render_at(0), wanted);
+    assert!(merge_visible(&arena, picture, true).is_err());
+    assert!(merge_visible_here(&arena, picture).is_err());
+    for flatten in [false, true] {
+        let (mut edit, id) = merge_visible_at(&arena, picture, 8, flatten).unwrap();
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(raster(&arena, id).unwrap().bytes().unwrap(), wanted);
+        assert_eq!(world::is_world(&arena, camera), !flatten);
+        edit.revert(&mut arena).unwrap();
+        assert_eq!(world::owner(&arena, plane), Some(camera));
+    }
+}

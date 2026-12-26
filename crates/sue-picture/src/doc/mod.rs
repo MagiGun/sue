@@ -41,7 +41,8 @@ pub use kinds::{
 pub use layers::{
     CORRECTION, CORRECTION_FILTER, REFERENCE, TEXT, add_layer_pixels, add_layers_pixels, add_paper,
     add_raster_layer, add_raster_layer_at, add_vector_layer, add_vector_lines, delete, duplicate,
-    is_reference, landed, merge_down, merge_layers, merge_visible, new_correction, transfer_down,
+    is_reference, landed, merge_down, merge_layers, merge_visible, merge_visible_at,
+    merge_visible_here, new_correction, transfer_down,
 };
 pub use lines_tones::{LinesAndTones, lines_and_tones};
 pub use masks::{
@@ -54,8 +55,8 @@ pub use palette::{
     PALETTE_COLOR, PALETTE_COLORS, named_palette_color, palette_color, set_palette_color,
 };
 pub use picked::{
-    delete_layers, duplicate_layers, folder_insert, merge_picked, move_layers, outermost,
-    rasterize_any, rasterizes, set_layers, with_members,
+    check_world_selection, delete_layers, duplicate_layers, folder_insert, merge_picked,
+    move_layers, outermost, rasterize_any, rasterizes, set_layers, with_members,
 };
 
 use sue_core::txn::{Batch, RasterEdit, RasterPatch, Relate, SetProperty, SpawnEntity};

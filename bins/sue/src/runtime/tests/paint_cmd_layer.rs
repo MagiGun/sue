@@ -111,6 +111,21 @@ const CASES: &[Case] = &[
         1,
     ),
     case("layer.new.3d", &[], 0),
+    case("layer.new.world", &[], 1),
+    case(
+        "layer.world.attach",
+        &["layer.new.world", "layer.new.raster_top"],
+        1,
+    ),
+    case(
+        "layer.world.return",
+        &[
+            "layer.new.world",
+            "layer.new.raster_top",
+            "layer.world.attach",
+        ],
+        0,
+    ),
     case("layer.new.figure", &[], 1),
     case("layer.new.hand", &[], 1),
     case("layer.new.head", &[], 1),

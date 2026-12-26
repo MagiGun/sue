@@ -94,7 +94,7 @@ impl<'a> Source<'a> {
     /// A 3D layer has a camera inside the layer as well as its placement
     /// on the canvas. Camera folders keep their own 2D channel set.
     fn channels(self) -> &'static [&'static str] {
-        const LAYER_3D: [&str; 14] = {
+        const LAYER_3D: [&str; 15] = {
             let [x, y, scale, angle, cx, cy, opacity] = motion::VALUES;
             [
                 three::YAW,
@@ -111,12 +111,15 @@ impl<'a> Source<'a> {
                 cx,
                 cy,
                 opacity,
+                three::TRAVEL,
             ]
         };
         if self.camera {
             &camera::VALUES
-        } else if self.entity.class() == three::CLASS {
+        } else if three::world::is_camera(self.entity) {
             &LAYER_3D
+        } else if self.entity.class() == three::CLASS {
+            &LAYER_3D[..14]
         } else {
             &motion::VALUES
         }
@@ -210,6 +213,7 @@ impl<'a> Source<'a> {
             three::DISTANCE => f64::from(view().distance),
             three::FOV => f64::from(view().fov),
             three::MANGA => f64::from(view().manga),
+            three::TRAVEL => f64::from(view().travel),
             motion::CENTER_X => f64::from(self.size[0]) / 2.0,
             motion::CENTER_Y => f64::from(self.size[1]) / 2.0,
             motion::SCALE => 1.0,

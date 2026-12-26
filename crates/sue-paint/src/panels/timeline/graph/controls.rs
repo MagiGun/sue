@@ -75,6 +75,7 @@ impl Graph {
                     three::DISTANCE => tr!("distance"),
                     three::FOV => tr!("perspective"),
                     three::MANGA => tr!("manga-perspective"),
+                    three::TRAVEL => tr!("world-flight-distance"),
                     motion::POSITION_X | camera::X => tr!("position-x"),
                     motion::POSITION_Y | camera::Y => tr!("position-y"),
                     motion::SCALE | camera::SCALE => tr!("scale"),

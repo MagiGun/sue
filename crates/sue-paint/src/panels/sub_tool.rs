@@ -697,9 +697,10 @@ impl SuePaint {
         // when a long list of face or body controls is scrolled.
         let three = tool == crate::tools::Tool::Operation
             && transforming.is_none()
-            && self
-                .layer()
-                .is_some_and(|layer| crate::three::is_3d(&cx.world.arena, layer));
+            && self.layer().is_some_and(|layer| {
+                crate::three::is_3d(&cx.world.arena, layer)
+                    && !crate::three::world::is_world(&cx.world.arena, layer)
+            });
         let reset_scroll = three && self.extras.figure_controls.toolbar(&mut inner, theme);
         // A brush scrolled down to its tip settings should not open Fill
         // halfway through its reference options. Remember each sub tool
@@ -725,6 +726,9 @@ impl SuePaint {
         }
         if let Some(command) = command {
             self.run(command, cx);
+        }
+        if let Some(action) = self.extras.world.pending.take() {
+            self.world_action(cx, action);
         }
         if let Some(command) = self.pending_command.take() {
             self.run(command, cx);

@@ -323,7 +323,12 @@ pub(crate) fn put_keys(
 pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
     let mut values = transform_values(pose);
     if let Some(camera) = camera3d::current_values(arena, layer, time) {
-        values.extend(camera);
+        let flight = crate::three::world::is_world(arena, layer);
+        values.extend(
+            camera
+                .into_iter()
+                .filter(|(name, _)| flight || *name != crate::three::TRAVEL),
+        );
     }
     key(arena, layer, time, &values, ease)
 }

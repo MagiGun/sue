@@ -166,7 +166,8 @@ impl SuePaint {
                     paper: true,
                     drafts: false,
                 };
-                let Some(flat) = composite::flatten(&cx.world.arena, picture, options) else {
+                let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options)
+                else {
                     cx.fail(tr!("this-picture-has-no-size"));
                     return;
                 };
@@ -441,7 +442,7 @@ impl SuePaint {
             paper: true,
             drafts: false,
         };
-        let Some(flat) = composite::flatten(&cx.world.arena, picture, options) else {
+        let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options) else {
             cx.fail(tr!("this-picture-has-no-size"));
             return;
         };
@@ -1120,7 +1121,7 @@ impl SuePaint {
         let mut written = 0;
         for picture in pictures {
             let arena = &cx.world.arena;
-            let Some(flat) = composite::flatten(arena, picture, options) else {
+            let Some(flat) = self.flatten_picture_export(arena, picture, options) else {
                 continue;
             };
             let name = arena

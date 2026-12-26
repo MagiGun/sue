@@ -7,7 +7,16 @@ use sue_core::txn::SetProperty;
 use sue_core::{Arena, EntityId, Time};
 use sue_model::Animation;
 
-pub(super) const CHANNELS: [&str; 7] = [YAW, PITCH, PAN_X, PAN_Y, DISTANCE, FOV, MANGA];
+pub(super) const CHANNELS: [&str; 8] = [
+    YAW,
+    PITCH,
+    PAN_X,
+    PAN_Y,
+    DISTANCE,
+    FOV,
+    MANGA,
+    three::TRAVEL,
+];
 type Values = [(&'static str, f64); CHANNELS.len()];
 
 fn fields(view: View3D) -> [f32; CHANNELS.len()] {
@@ -20,6 +29,7 @@ fn fields(view: View3D) -> [f32; CHANNELS.len()] {
         view.distance,
         view.fov,
         view.manga,
+        view.travel,
     ]
 }
 
@@ -33,6 +43,7 @@ fn bounded(mut view: View3D) -> Option<View3D> {
     view.distance = view.distance.max(0.5);
     view.fov = view.fov.clamp(5.0, 150.0);
     view.manga = view.manga.clamp(0.0, 1.0);
+    view.travel = view.travel.clamp(-500., 500.);
     Some(view)
 }
 
@@ -57,7 +68,7 @@ pub fn camera_at(arena: &Arena, layer: EntityId, time: Time) -> Option<View3D> {
     if samples.iter().all(Option::is_none) {
         return None;
     }
-    let [yaw, pitch, x, y, distance, fov, manga] = samples;
+    let [yaw, pitch, x, y, distance, fov, manga, travel] = samples;
     let base = View3D::of(entity);
     bounded(View3D {
         yaw: yaw.unwrap_or(base.yaw),
@@ -66,6 +77,7 @@ pub fn camera_at(arena: &Arena, layer: EntityId, time: Time) -> Option<View3D> {
         distance: distance.unwrap_or(base.distance),
         fov: fov.unwrap_or(base.fov),
         manga: manga.unwrap_or(base.manga),
+        travel: travel.unwrap_or(base.travel),
         ..base
     })
 }
@@ -103,6 +115,9 @@ pub fn key_camera(arena: &Arena, layer: EntityId, time: Time, view: &View3D, eas
     };
     let mut tracks = graph::Tracks::new(arena, layer);
     for (i, (name, value)) in target.into_iter().enumerate() {
+        if name == three::TRAVEL && !three::world::is_camera(entity) {
+            continue;
+        }
         tracks.update(name, |data| {
             if let Some(start) = &start {
                 data.put(Time::ZERO, start[i].1, ease);

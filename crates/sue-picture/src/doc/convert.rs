@@ -717,6 +717,7 @@ pub fn vectorize(
     if crate::vector::is_vector(arena, layer) {
         return Err(tr!("layer-vector-layer-already"));
     }
+    super::picked::standalone_pixels(arena, layer)?;
     let entity = arena.get_by_id(layer).map_err(|error| error.to_string())?;
     let source = raster(arena, layer).ok_or(tr!("only-raster-layers-convert-vector"))?;
     let bytes = source

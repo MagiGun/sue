@@ -400,3 +400,43 @@ pub(super) fn models(tour: &mut Tour<'_>) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn world_space(tour: &mut Tour<'_>) -> Result<(), String> {
+    let folder = std::env::var_os("SUE_WORLD_TRIAL").ok_or("Missing SUE_WORLD_TRIAL")?;
+    let path = std::path::Path::new(&folder).join("Snow Pass.sue");
+    let file = std::fs::read(&path).map_err(|e| e.to_string())?;
+    tour.camera.size = [1440, 900];
+    tour.runtime.open_project(&path, &file)?;
+    super::open_paint(tour);
+    tour.settle();
+    super::paint_at_rest(tour);
+    tour.paint_command("layer.world.return");
+    tour.paint_command("view.fit");
+    tour.runtime.shell.clear_notices();
+    tour.shoot_entering("world-canvas", 12)?;
+    let button =
+        super::paint_3d::drawn_at(&frame(tour), "New plane").ok_or("New plane is not visible")?;
+    tour.camera.click(button.center());
+    tour.shoot_entering("world-drawing", 10)?;
+    let back = super::paint_3d::drawn_at(&frame(tour), "Back to World Space")
+        .ok_or("No return button on the drawing")?;
+    tour.camera.click(back.center());
+    tour.settle();
+    tour.paint_command("edit.undo");
+    tour.settle();
+    tour.set("display.interface", RiceValue::Text("tablet".to_owned()));
+    tour.set(
+        sue_paint::simple::MODE_KEY,
+        RiceValue::Text("studio".to_owned()),
+    );
+    tour.camera.size = [1180, 820];
+    tour.paint_command("view.fit");
+    tour.shoot_entering("world-tablet", 10)?;
+    tour.set("display.interface", RiceValue::Text("phone".to_owned()));
+    tour.camera.size = [390, 844];
+    tour.paint_go(&["sheet/close"]);
+    tour.paint_command("view.fit");
+    tour.shoot_entering("world-phone", 12)?;
+    tour.paint_command("layer.world.return");
+    tour.shoot_entering("world-phone-tools", 10)
+}

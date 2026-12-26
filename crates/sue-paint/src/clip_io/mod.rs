@@ -114,7 +114,7 @@ pub fn composite_of(mode: BlendMode) -> i64 {
 /// `picture` as a `.clip`, and what became of each layer.
 ///
 /// # Errors
-/// When the picture has no size, or is too large for Clip Studio.
+/// When the picture has no size, contains a World Space camera or is too large for Clip Studio.
 pub fn encode_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, Report), String> {
     let (doc, report) = document(arena, picture)?;
     Ok((sue_io::clip::write(&doc)?, report))
@@ -123,7 +123,7 @@ pub fn encode_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, 
 /// `picture` as a `.clip`.
 ///
 /// # Errors
-/// When the picture has no size, or is too large for Clip Studio.
+/// When the picture has no size, contains a World Space camera or is too large for Clip Studio.
 pub fn encode(arena: &Arena, picture: EntityId) -> Result<Vec<u8>, String> {
     encode_with_report(arena, picture).map(|(bytes, _)| bytes)
 }

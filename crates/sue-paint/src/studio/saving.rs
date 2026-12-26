@@ -24,7 +24,7 @@ use sue_wm::ui::{Answer, Dialog as UiDialog, Tone, confirm};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest, Theme};
 
 use super::SuePaint;
-use crate::composite::{self, RenderOptions};
+use crate::composite::RenderOptions;
 use crate::doc;
 
 /// The destination explicitly chosen for a canvas.
@@ -521,7 +521,7 @@ impl SuePaint {
             paper: true,
             drafts: false,
         };
-        let Some(flat) = composite::flatten(&cx.world.arena, picture, options) else {
+        let Some(flat) = self.flatten_picture_export(&cx.world.arena, picture, options) else {
             cx.fail(tr!("this-picture-has-no-size"));
             return;
         };

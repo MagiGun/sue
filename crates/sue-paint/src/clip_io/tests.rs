@@ -230,6 +230,30 @@ fn a_picture_through_a_clip_comes_back_with_the_same_composite_and_layers() {
 }
 
 #[test]
+fn an_opened_clip_cannot_be_saved_with_a_world_camera() {
+    let bytes = write(&testkit::raster_subset(80, 60, 7)).unwrap();
+    let (mut arena, picture, _) = opened(&bytes);
+    let (create, camera) = crate::three::world::create(&arena, picture, None).unwrap();
+    let mut history = sue_core::UndoStack::new();
+    history.apply(&mut arena, create).unwrap();
+    let (add, plane) = crate::three::world::add_plane(&arena, picture, camera).unwrap();
+    history.apply(&mut arena, add).unwrap();
+
+    assert_eq!(
+        encode_with_report(&arena, picture).unwrap_err(),
+        tr!("world-layered-export")
+    );
+    assert_eq!(crate::three::world::owner(&arena, plane), Some(camera));
+    assert!(history.undo(&mut arena).unwrap());
+    assert_eq!(
+        encode(&arena, picture).unwrap_err(),
+        tr!("world-layered-export")
+    );
+    assert!(history.undo(&mut arena).unwrap());
+    assert!(encode(&arena, picture).is_ok());
+}
+
+#[test]
 fn an_untouched_imported_document_exports_to_the_same_document() {
     for (name, mut doc) in testkit::documents() {
         let bytes = write(&doc).unwrap();

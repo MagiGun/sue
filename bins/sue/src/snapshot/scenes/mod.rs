@@ -85,6 +85,9 @@ pub(super) fn run(tour: &mut Tour<'_>) -> Result<(), String> {
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-3d") {
         return gauntlet_3d::run(tour);
     }
+    if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-world") {
+        return gauntlet_3d::world_space(tour);
+    }
     if std::env::var("SUE_SNAPSHOT_ONLY").as_deref() == Ok("gauntlet-place") {
         return place::run(tour);
     }

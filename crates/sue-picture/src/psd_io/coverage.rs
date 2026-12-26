@@ -55,6 +55,28 @@ fn sample() -> Psd {
 }
 
 #[test]
+fn photoshop_refuses_a_hidden_world_inside_a_folder_in_both_sizes() {
+    let (mut arena, picture) = blank();
+    let (mut folder_edit, folder) = doc::new_folder(&arena, picture, None, false);
+    folder_edit.apply(&mut arena).unwrap();
+    let (mut create, camera) = crate::three::world::create(&arena, picture, Some(folder)).unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut add, _) = crate::three::world::add_plane(&arena, picture, camera).unwrap();
+    add.apply(&mut arena).unwrap();
+    doc::set(camera, picture::VISIBLE, false)
+        .apply(&mut arena)
+        .unwrap();
+
+    assert!(to_psd(&arena, picture).is_none());
+    for big in [false, true] {
+        assert_eq!(
+            encode(&arena, picture, big).unwrap_err(),
+            tr!("world-layered-export")
+        );
+    }
+}
+
+#[test]
 fn photoshop_paint_keeps_off_page_ink_group_blend_locks_and_independent_masks() {
     let document = sample();
     let (mut arena, picture) = blank();

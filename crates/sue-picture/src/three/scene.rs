@@ -15,7 +15,7 @@ use crate::doc::{self, Edit};
 #[cfg(test)]
 mod tests;
 
-mod depth;
+pub(super) mod depth;
 pub use depth::{ScenePlan, SceneSnapshot};
 
 /// The picture's 3D layers in stacking order, top first.
@@ -224,6 +224,7 @@ impl Match {
                 fov: source.fov,
                 pan: source.pan,
                 manga: source.manga,
+                travel: source.travel,
                 ..target
             },
             Self::Lighting => View3D {

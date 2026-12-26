@@ -42,6 +42,7 @@ mod rulers;
 mod saving;
 pub(crate) mod swatches;
 mod three;
+mod world;
 
 /// Fingers on the canvas since the first came down: whether, when they
 /// lift, it was a tap of two (undo) or three (redo) fingers.

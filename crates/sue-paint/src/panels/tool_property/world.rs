@@ -1,0 +1,547 @@
+//! World Space keeps its camera layer active while the artist places a
+//! drawing or a model. Edit source opens the member's own layer.
+
+use egui::{Response, Ui, vec2};
+use sue_core::{Arena, EntityId};
+use sue_model::picture;
+use sue_wm::Theme;
+use sue_wm::icons::Icon;
+use sue_wm::ui::{self, Density, Space, Tip};
+
+use super::three::{Slid, slide};
+use crate::studio::SuePaint;
+use crate::three::{self, Placement, world};
+
+/// Run by the studio after the panel releases its borrow of the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Action {
+    AddPlane,
+    AddObject(usize),
+    Attach(EntityId),
+    Edit(EntityId),
+    Detach(EntityId),
+    Place(EntityId, Placement),
+    Facing(bool),
+    Key,
+    Home,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct WorldTools {
+    pub(crate) selected: Option<EntityId>,
+    pub(crate) hide_guide: bool,
+    pub(crate) pending: Option<Action>,
+    draft: Option<(EntityId, Placement)>,
+    menu: Option<egui::Id>,
+}
+
+impl SuePaint {
+    pub(crate) fn world_properties(
+        &mut self,
+        ui: &mut Ui,
+        world: EntityId,
+        arena: &Arena,
+        theme: &Theme,
+    ) {
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        let tools = &mut self.extras.world;
+        let facing = world::facing(arena, world);
+        let locked = |id| {
+            std::iter::once(id)
+                .chain(crate::doc::folders_around(arena, id))
+                .any(|id| arena.get_by_id(id).is_ok_and(picture::is_locked))
+        };
+        ui.push_id(("world", world), |ui| {
+            ui::section(ui, theme, &tr!("world-model-name"), |ui| {
+                ui.add_enabled_ui(!locked(world), |ui| {
+                    tools.creation(ui, theme, arena, picture, world);
+                    let [key, home] = buttons(
+                        ui,
+                        theme,
+                        [
+                            (
+                                "key",
+                                Icon::KeyframeAdd,
+                                tr!("world-panel-key"),
+                                tr!("world-panel-key-help"),
+                            ),
+                            (
+                                "home",
+                                Icon::Home,
+                                tr!("world-panel-home"),
+                                tr!("world-panel-home-help"),
+                            ),
+                        ],
+                    );
+                    if key.clicked() {
+                        tools.pending = Some(Action::Key);
+                    }
+                    if home.clicked() {
+                        tools.pending = Some(Action::Home);
+                    }
+                    tools.plane_mode(ui, theme, facing);
+                });
+            });
+            let mut members = world::members(arena, picture, world);
+            members.reverse();
+            if members.is_empty() {
+                tools.selected = None;
+                tools.draft = None;
+                return;
+            }
+            ui.add_space(theme.space(Space::P8));
+            ui::section(ui, theme, &tr!("world-panel-layers"), |ui| {
+                let id = tools.pick_member(ui, theme, arena, &members);
+                let Ok(entity) = arena.get_by_id(id) else {
+                    return;
+                };
+                let model = three::is_3d(arena, id);
+                if locked(world) || locked(id) {
+                    tools.draft = None;
+                    ui.label(super::small_text(theme)(&tr!("script-locked")));
+                    return;
+                }
+                let help = if model {
+                    tr!("world-panel-edit-model")
+                } else {
+                    tr!("world-panel-edit-plane")
+                };
+                let [edit, detach] = buttons(
+                    ui,
+                    theme,
+                    [
+                        (
+                            "edit",
+                            if model { Icon::Cube } else { Icon::Draw },
+                            tr!("world-panel-edit"),
+                            help,
+                        ),
+                        (
+                            "detach",
+                            Icon::LayerTransferDown,
+                            tr!("world-panel-detach"),
+                            tr!("world-panel-detach-help"),
+                        ),
+                    ],
+                );
+                if edit.clicked() {
+                    tools.pending = Some(Action::Edit(id));
+                }
+                if detach.clicked() {
+                    tools.pending = Some(Action::Detach(id));
+                }
+                ui.push_id(id, |ui| {
+                    tools.placement(ui, theme, id, Placement::of(entity), model || !facing);
+                });
+            });
+        });
+        ui.add_space(theme.space(Space::P8));
+    }
+}
+
+impl WorldTools {
+    /// The compositor can draw each intermediate placement without
+    /// turning the motion of the slider into a string of undo steps.
+    pub(crate) fn preview(&self) -> Option<(EntityId, Placement)> {
+        self.draft.filter(|(id, _)| Some(*id) == self.selected)
+    }
+
+    fn creation(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        arena: &Arena,
+        picture: EntityId,
+        world: EntityId,
+    ) {
+        let [new] = buttons(
+            ui,
+            theme,
+            [(
+                "new",
+                Icon::Draw,
+                tr!("world-panel-new"),
+                tr!("world-panel-new-help"),
+            )],
+        );
+        if new.clicked() {
+            self.pending = Some(Action::AddPlane);
+        }
+        let [object, layer] = buttons(
+            ui,
+            theme,
+            [
+                (
+                    "object",
+                    Icon::Cube,
+                    tr!("world-panel-object"),
+                    tr!("world-panel-object-help"),
+                ),
+                (
+                    "layer",
+                    Icon::Layers,
+                    tr!("world-panel-attach"),
+                    tr!("world-panel-attach-help"),
+                ),
+            ],
+        );
+        self.choices(object, theme, |ui| {
+            let buildings = [tr!("world-model-house"), tr!("world-model-tower")];
+            let kinds = buildings
+                .into_iter()
+                .enumerate()
+                .map(|(i, name)| (three::SHAPES.len() + i, name))
+                .chain(
+                    three::SHAPES
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| (i, crate::localize(name))),
+                );
+            for (kind, name) in kinds {
+                if ui::list_row(kind, &name).show(ui, theme).response.clicked() {
+                    return Some(Action::AddObject(kind));
+                }
+            }
+            None
+        });
+        self.choices(layer, theme, |ui| {
+            let mut empty = true;
+            for id in picture::layers(arena, picture).into_iter().rev() {
+                if !world::can_attach(arena, picture, world, id) {
+                    continue;
+                }
+                let Ok(entity) = arena.get_by_id(id) else {
+                    continue;
+                };
+                empty = false;
+                let icon = if three::is_3d(arena, id) {
+                    Icon::Cube
+                } else {
+                    Icon::Draw
+                };
+                if ui::list_row(id, entity.name())
+                    .icon(icon)
+                    .show(ui, theme)
+                    .response
+                    .clicked()
+                {
+                    return Some(Action::Attach(id));
+                }
+            }
+            if empty {
+                ui.label(tr!("world-panel-empty"));
+            }
+            ui.label(super::small_text(theme)(&tr!(
+                "file-import-3d-data-brings-models"
+            )));
+            None
+        });
+    }
+
+    /// Opening a list never adds anything. Only activating a row does.
+    fn choices(
+        &mut self,
+        button: Response,
+        theme: &Theme,
+        rows: impl FnOnce(&mut Ui) -> Option<Action>,
+    ) {
+        let id = button.id.with("choices");
+        if button.clicked() {
+            self.menu = (self.menu != Some(id)).then_some(id);
+        }
+        if self.menu != Some(id) {
+            return;
+        }
+        let mut open = button.enabled();
+        let picked = ui::popover(&button.ctx, id, button.rect, &mut open, theme, |ui| {
+            let screen = ui.ctx().content_rect();
+            ui.set_width((theme.space(Space::P48) * 5.).min(screen.width() * 0.85));
+            ui::ScrollView::vertical(id)
+                .max_height(screen.height() * 0.55)
+                .auto_shrink(false, true)
+                .show(ui, theme, rows)
+                .inner
+        })
+        .flatten();
+        if !open || picked.is_some() {
+            self.menu = None;
+        }
+        if let Some(action) = picked {
+            self.pending = Some(action);
+        }
+    }
+
+    fn plane_mode(&mut self, ui: &mut Ui, theme: &Theme, facing: bool) {
+        let title = tr!("world-panel-planes");
+        ui::heading(ui, &title, theme);
+        let names = [tr!("world-panel-fixed"), tr!("world-panel-facing")];
+        let mut chosen = usize::from(facing);
+        let strip = ui::segmented("mode", &names, Some(chosen));
+        let size = strip.size(ui.painter(), theme, Density::of(ui));
+        let response = if size.x <= ui.available_width() {
+            let rect = ui.allocate_space(vec2(ui.available_width(), size.y)).1;
+            let answer = strip.show_at(ui, rect, theme);
+            chosen = answer.picked.unwrap_or(chosen);
+            answer.response
+        } else {
+            ui::input::dropdown_wheel_on_focus(ui, |ui| {
+                ui::dropdown("mode-list", &mut chosen, &names)
+                    .label(&title)
+                    .width(ui.available_width())
+                    .show(ui, theme)
+            })
+        };
+        let _ = ui::tooltip(
+            response,
+            &Tip::new(&title).help(&tr!("world-panel-mode-help")),
+            theme,
+        );
+        if chosen != usize::from(facing) {
+            self.pending = Some(Action::Facing(chosen == 1));
+        }
+    }
+
+    fn pick_member(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        arena: &Arena,
+        members: &[EntityId],
+    ) -> EntityId {
+        let mut chosen = members
+            .iter()
+            .position(|id| Some(*id) == self.selected)
+            .unwrap_or(0);
+        let names: Vec<_> = members
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| {
+                let name = arena.get_by_id(id).map_or("", sue_core::Entity::name);
+                tr!("scene-layer-name", number = i + 1, name = name)
+            })
+            .collect();
+        let title = tr!("world-panel-layers");
+        let response = ui::input::dropdown_wheel_on_focus(ui, |ui| {
+            ui::dropdown("member", &mut chosen, &names)
+                .label(&title)
+                .width(ui.available_width())
+                .show(ui, theme)
+        });
+        let _ = ui::tooltip(response, &Tip::new(&title).help(&names[chosen]), theme);
+        let id = members[chosen];
+        if self.selected != Some(id) {
+            self.draft = None;
+            self.selected = Some(id);
+        }
+        id
+    }
+
+    fn placement(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        id: EntityId,
+        original: Placement,
+        rotate: bool,
+    ) {
+        let mut at = self.preview().map_or(original, |(_, at)| at);
+        let mut slid = Slid::default();
+        for (axis, name) in [
+            tr!("position-x"),
+            tr!("position-y"),
+            tr!("world-panel-depth"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            slid |= slide(
+                ui,
+                theme,
+                ("position", axis),
+                name,
+                &mut at.position[axis],
+                -10.0..=10.0,
+                "",
+                2,
+            );
+        }
+        let mut percent = at.scale * 100.;
+        let range = Placement::SCALES;
+        let scale = slide(
+            ui,
+            theme,
+            "scale",
+            &tr!("scale"),
+            &mut percent,
+            *range.start() * 100.0..=*range.end() * 100.0,
+            &tr!("percent"),
+            1,
+        );
+        if scale.changed {
+            at.scale = percent / 100.;
+        }
+        slid |= scale;
+        if rotate {
+            for (axis, name) in [tr!("turn-round"), tr!("turn-lean"), tr!("turn-tilt")]
+                .iter()
+                .enumerate()
+            {
+                slid |= slide(
+                    ui,
+                    theme,
+                    ("turn", axis),
+                    name,
+                    &mut at.turn[axis],
+                    -180.0..=180.0,
+                    &tr!("deg"),
+                    1,
+                );
+            }
+        }
+        let [reset] = buttons(
+            ui,
+            theme,
+            [(
+                "reset",
+                Icon::Reset,
+                tr!("world-panel-reset"),
+                tr!("world-panel-reset-help"),
+            )],
+        );
+        if reset.clicked() {
+            at = Placement::default();
+        }
+        let released = slid.released || !ui.input(|i| i.pointer.any_down());
+        self.update_placement(id, original, at, released);
+    }
+
+    fn update_placement(
+        &mut self,
+        id: EntityId,
+        original: Placement,
+        at: Placement,
+        released: bool,
+    ) {
+        self.draft = (at != original && self.pending.is_none()).then_some((id, at));
+        if released && let Some((id, at)) = self.draft.take() {
+            self.pending = Some(Action::Place(id, at));
+        }
+    }
+}
+
+/// Keep button labels visible by omitting icons first, then stacking
+/// the buttons on slim docks or at touch sizes.
+fn buttons<const N: usize>(
+    ui: &mut Ui,
+    theme: &Theme,
+    specs: [(&str, Icon, String, String); N],
+) -> [Response; N] {
+    let density = Density::of(ui);
+    let room = ui.available_width();
+    let cell = (room - ui.spacing().item_spacing.x * N.saturating_sub(1) as f32) / N as f32;
+    let across = specs.iter().all(|(salt, _, title, _)| {
+        ui::button(*salt, title)
+            .size(ui.painter(), theme, density)
+            .x
+            <= cell
+    });
+    let width = if across { cell } else { room };
+    let icons = specs.iter().all(|(salt, icon, title, _)| {
+        ui::button(*salt, title)
+            .icon(*icon)
+            .size(ui.painter(), theme, density)
+            .x
+            <= width
+    });
+    let draw = |ui: &mut Ui| {
+        specs.map(|(salt, icon, title, help)| {
+            let mut button = ui::button(salt, &title);
+            if icons {
+                button = button.icon(icon);
+            }
+            let rect = ui.allocate_space(vec2(width, density.control_height())).1;
+            ui::tooltip(
+                button.show_at(ui, rect, theme),
+                &Tip::new(&title).help(&help),
+                theme,
+            )
+        })
+    };
+    if across && N > 1 {
+        ui.horizontal(draw).inner
+    } else {
+        draw(ui)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_previews_one_layer_and_commits_only_the_final_placement() {
+        let layer = EntityId::new();
+        let mut tools = WorldTools {
+            selected: Some(layer),
+            ..WorldTools::default()
+        };
+        let base = Placement::default();
+        let mut at = base;
+        at.position[2] = -1.;
+        tools.update_placement(layer, base, at, false);
+        assert_eq!(tools.preview(), Some((layer, at)));
+        assert_eq!(tools.pending, None);
+        tools.selected = Some(EntityId::new());
+        assert_eq!(tools.preview(), None);
+        tools.selected = Some(layer);
+        tools.update_placement(layer, base, base, true);
+        assert_eq!(tools.preview(), None);
+        assert_eq!(tools.pending, None);
+        tools.update_placement(layer, base, at, false);
+        at.position[2] = -2.;
+        tools.update_placement(layer, base, at, true);
+        assert_eq!(tools.preview(), None);
+        assert_eq!(tools.pending, Some(Action::Place(layer, at)));
+    }
+
+    #[test]
+    fn narrow_camera_buttons_fit_and_keep_touch_targets() {
+        let context = egui::Context::default();
+        let mut rice = sue_rice::RiceSchema::new();
+        sue_wm::register_rice(&mut rice).unwrap();
+        let theme = Theme::from_rice(&rice);
+        theme.apply(&context, None, None);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(144., 220.),
+            )),
+            ..Default::default()
+        };
+        let output = context.run_ui(input, |ui| {
+            Density::Touch.scope(ui, |ui| {
+                let [key, home] = buttons(
+                    ui,
+                    &theme,
+                    [
+                        (
+                            "key",
+                            Icon::KeyframeAdd,
+                            tr!("world-panel-key"),
+                            String::new(),
+                        ),
+                        ("home", Icon::Home, tr!("world-panel-home"), String::new()),
+                    ],
+                );
+                for rect in [key.rect, home.rect] {
+                    assert!(rect.left() >= 0. && rect.right() <= 144.);
+                    assert!(rect.height() >= Density::Touch.min_hit());
+                }
+                assert!(!key.rect.intersects(home.rect));
+            });
+        });
+        output.drop_without_applying_deltas();
+    }
+}

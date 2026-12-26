@@ -4844,3 +4844,26 @@ For short bodies the mesh expands across each arm segment. Skin weights
 blend the displacements around the elbow. Neck depth follows the neck
 weights. Wrist correction spreads strong bends over the outer contour
 without changing topology.
+
+### World Space for painted scenes
+
+A 3D layer marked view3d.world owns the shot. A sue.paint.world relation
+links each source to the camera by ID. Placement belongs to the source
+layer, so the shared model and its pose remain independent. Camera keys
+extend the existing layer motion channels with travel. The render uses
+one shared projection with three world units visible vertically at home.
+
+CameraRasters retains the projected shot through the same source
+revision checks used for preview. Drawing planes use inverse perspective
+sampling and premultiplied filtering at grazing angles. Model passes
+keep at most 2.5 million intermediate pixels each and aim for a combined
+12 million pixel budget. Per-pixel depth sorting preserves translucent
+hits and keeps layer order for ties.
+
+Only a canvas FrameView requests source isolation and the optional
+guide. To align it, the inverse plane mapping sends a drawing position
+back to the camera and samples other members there. Local layer color
+and tone are applied before projection. Effects that need neighboring
+pixels belong on the composited shot. Complete-world merges render
+the scene first. Partial destructive operations leave the sources
+available for editing.

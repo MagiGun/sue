@@ -35,6 +35,7 @@ pub(super) fn sources(arena: &Arena, layer: EntityId, mut visit: impl FnMut(Enti
 struct Kept {
     camera: View3D,
     source: u64,
+    frame: Option<Box<FrameView>>,
     pixels: RasterTile2D,
 }
 
@@ -51,19 +52,24 @@ impl CameraRasters {
         view: Option<&FrameView>,
     ) -> Vec<Layer<'a>> {
         let mut layers = gather_stack(arena, picture, options, view);
-        if let Some(view) = view.filter(|view| !view.views_3d.is_empty()) {
-            let mut previous = std::mem::take(self);
-            self.apply(arena, view, &mut layers, &mut previous);
-        } else {
-            self.0.clear();
-        }
+        let mut previous = std::mem::take(self);
+        self.apply(
+            arena,
+            picture,
+            view,
+            options.drafts,
+            &mut layers,
+            &mut previous,
+        );
         layers
     }
 
     fn apply(
         &mut self,
         arena: &Arena,
-        view: &FrameView,
+        picture: EntityId,
+        view: Option<&FrameView>,
+        drafts: bool,
         layers: &mut [Layer<'_>],
         previous: &mut Self,
     ) {
@@ -72,20 +78,23 @@ impl CameraRasters {
                 continue;
             }
             if let Source::Group(members) = &mut layer.source {
-                self.apply(arena, view, members, previous);
+                self.apply(arena, picture, view, drafts, members, previous);
                 continue;
             }
             let (Some(id), Source::Raster { raster, .. }) = (layer.id, &mut layer.source) else {
                 continue;
             };
-            let Some(camera) = view.view_3d(id) else {
+            let world = three::world::is_world(arena, id);
+            let keyed = view.and_then(|v| v.view_3d(id));
+            if !world && keyed.is_none() {
                 continue;
-            };
+            }
             let Ok(entity) = arena.get_by_id(id) else {
                 continue;
             };
+            let camera = keyed.unwrap_or_else(|| View3D::of(entity));
             if entity.class() != three::CLASS
-                || (camera == View3D::of(entity) && raster.format() == PixelFormat::Rgba8)
+                || (!world && camera == View3D::of(entity) && raster.format() == PixelFormat::Rgba8)
             {
                 continue;
             }
@@ -94,18 +103,53 @@ impl CameraRasters {
             size.hash(&mut stamp);
             raster.tile_revisions().hash(&mut stamp);
             sources(arena, id, |id, revision| (id, revision).hash(&mut stamp));
+            if world {
+                entity.revision().hash(&mut stamp);
+                drafts.hash(&mut stamp);
+                for member in three::world::members(arena, picture, id) {
+                    member.hash(&mut stamp);
+                    // The guide omits the working plane. Painting new pixels
+                    // on it must not force another 3D scene render.
+                    if view.is_some_and(|v| v.world_guide && v.world_edit == Some(member))
+                        && let Ok(plane) = arena.get_by_id(member)
+                    {
+                        for (_, n) in three::Placement::of(plane).values() {
+                            n.to_bits().hash(&mut stamp);
+                        }
+                        continue;
+                    }
+                    for related in std::iter::once(member)
+                        .chain(crate::doc::mask_of(arena, member))
+                        .chain(crate::doc::folders_around(arena, member))
+                    {
+                        super::preview::source_revision(arena, related).hash(&mut stamp);
+                    }
+                    if let Some(art) = crate::doc::raster(arena, member) {
+                        art.tile_revisions().hash(&mut stamp);
+                    }
+                    sources(arena, member, |id, revision| {
+                        (id, revision).hash(&mut stamp)
+                    });
+                }
+            }
             let source = stamp.finish();
-            let kept = previous
-                .0
-                .remove(&id)
-                .filter(|old| old.camera == camera && old.source == source);
+            let kept = previous.0.remove(&id).filter(|old| {
+                old.camera == camera
+                    && old.source == source
+                    && (!world || old.frame.as_deref() == view)
+            });
             let current = if let Some(kept) = kept {
                 kept
-            } else if let Some(pixels) = draw(arena, id, &camera, size) {
+            } else if let Some(pixels) = if world {
+                three::world::render(arena, picture, id, &camera, size, view, drafts)
+            } else {
+                draw(arena, id, &camera, size)
+            } {
                 Kept {
                     camera,
                     source,
                     pixels,
+                    frame: view.filter(|_| world).map(|v| Box::new(v.clone())),
                 }
             } else {
                 // Missing model data still leaves the layer's saved image.

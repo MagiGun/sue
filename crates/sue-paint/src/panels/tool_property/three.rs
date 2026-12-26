@@ -529,101 +529,108 @@ impl SuePaint {
         let model =
             crate::three::model_of(arena, layer).and_then(|model| arena.get_by_id(model).ok());
         let figure = model.filter(|model| crate::figure::is_figure(model));
-        ui.horizontal_wrapped(|ui| {
-            if figure.is_some() {
-                self.three_command_button(ui, theme, "figure.library", &tr!("pose-lib-title"));
-            }
-            self.three_command_button(ui, theme, "figure.views", &tr!("views-3d-title"));
-            if let Some(model) = figure
-                && crate::dialogs::poses::accepts_motion(&crate::figure::Body::of(model))
-            {
-                self.three_command_button(ui, theme, "figure.motion", &tr!("pose-lib-clip"));
-            }
-        });
+        let world = crate::three::world::is_world(arena, layer);
+        if !world {
+            ui.horizontal_wrapped(|ui| {
+                if figure.is_some() {
+                    self.three_command_button(ui, theme, "figure.library", &tr!("pose-lib-title"));
+                }
+                self.three_command_button(ui, theme, "figure.views", &tr!("views-3d-title"));
+                if let Some(model) = figure
+                    && crate::dialogs::poses::accepts_motion(&crate::figure::Body::of(model))
+                {
+                    self.three_command_button(ui, theme, "figure.motion", &tr!("pose-lib-clip"));
+                }
+            });
+        }
         let body = figure.map(crate::figure::Body::of);
         let mut shaped = body;
         let mut look = None;
         let place_now = model.map(crate::three::Placement::of);
         let mut place = place_now;
         let camera = self.pose_controls.camera(layer).is_some() || self.surface_tool.move_objects;
-        self.extras
-            .figure_controls
-            .begin(layer, self.figure_joint, camera);
-        for group in Group::ALL {
-            if !self
-                .extras
+        if world {
+            slid |= self.camera_rows(ui, theme, layer, &mut view);
+        } else {
+            self.extras
                 .figure_controls
-                .header(ui, theme, group, body.as_ref(), model)
-            {
-                continue;
-            }
-            match group {
-                Group::Pose => {
-                    if let (Some(body), Some(model)) = (body.as_ref(), figure) {
-                        self.figure_properties(
-                            ui,
-                            layer,
-                            &crate::figure::Pose::of(model),
-                            body,
-                            arena,
-                            theme,
-                        );
-                    }
+                .begin(layer, self.figure_joint, camera);
+            for group in Group::ALL {
+                if !self
+                    .extras
+                    .figure_controls
+                    .header(ui, theme, group, body.as_ref(), model)
+                {
+                    continue;
                 }
-                Group::Body => {
-                    if let Some(shaped) = shaped.as_mut() {
-                        self.model_rows(ui, theme, shaped);
-                        if shaped.kind == crate::figure::Kind::Body {
-                            slid |= self.body_rows(ui, theme, shaped);
+                match group {
+                    Group::Pose => {
+                        if let (Some(body), Some(model)) = (body.as_ref(), figure) {
+                            self.figure_properties(
+                                ui,
+                                layer,
+                                &crate::figure::Pose::of(model),
+                                body,
+                                arena,
+                                theme,
+                            );
                         }
                     }
-                }
-                Group::Camera => {
-                    if self.scene_rows(ui, layer, arena, theme) {
-                        return;
+                    Group::Body => {
+                        if let Some(shaped) = shaped.as_mut() {
+                            self.model_rows(ui, theme, shaped);
+                            if shaped.kind == crate::figure::Kind::Body {
+                                slid |= self.body_rows(ui, theme, shaped);
+                            }
+                        }
                     }
-                    slid |= self.camera_rows(ui, theme, layer, &mut view);
-                    if let Some(place) = place.as_mut() {
-                        slid |= self.object_rows(ui, theme, &view, place);
+                    Group::Camera => {
+                        if self.scene_rows(ui, layer, arena, theme) {
+                            return;
+                        }
+                        slid |= self.camera_rows(ui, theme, layer, &mut view);
+                        if let Some(place) = place.as_mut() {
+                            slid |= self.object_rows(ui, theme, &view, place);
+                        }
                     }
-                }
-                Group::Lighting => slid |= light_rows(ui, theme, &mut view),
-                Group::Effects => {
-                    slid |= outline_rows(ui, theme, &mut view);
-                    self.three_command_button(
-                        ui,
-                        theme,
-                        "figure.lines_tones",
-                        &tr!("lt-3d-settings"),
-                    );
-                }
-                Group::Parts => {
-                    if let Some(shaped) = shaped.as_mut() {
-                        slid |= self.part_rows(ui, theme, shaped);
-                    }
-                }
-                Group::Face => {
-                    if let Some(shaped) = shaped.as_mut() {
-                        slid |= self.face_rows(ui, theme, shaped);
-                    }
-                }
-                Group::Materials => {
-                    if let Some(model) = model {
-                        let (set, moved) = self.look_rows(ui, theme, model, view.style != 1);
-                        look = set;
-                        slid |= moved;
+                    Group::Lighting => slid |= light_rows(ui, theme, &mut view),
+                    Group::Effects => {
+                        slid |= outline_rows(ui, theme, &mut view);
                         self.three_command_button(
                             ui,
                             theme,
-                            "file.export.textures",
-                            &tr!("model-textures-menu"),
+                            "figure.lines_tones",
+                            &tr!("lt-3d-settings"),
                         );
                     }
+                    Group::Parts => {
+                        if let Some(shaped) = shaped.as_mut() {
+                            slid |= self.part_rows(ui, theme, shaped);
+                        }
+                    }
+                    Group::Face => {
+                        if let Some(shaped) = shaped.as_mut() {
+                            slid |= self.face_rows(ui, theme, shaped);
+                        }
+                    }
+                    Group::Materials => {
+                        if let Some(model) = model {
+                            let (set, moved) = self.look_rows(ui, theme, model, view.style != 1);
+                            look = set;
+                            slid |= moved;
+                            self.three_command_button(
+                                ui,
+                                theme,
+                                "file.export.textures",
+                                &tr!("model-textures-menu"),
+                            );
+                        }
+                    }
                 }
+                ui.add_space(gap);
             }
-            ui.add_space(gap);
+            self.extras.figure_controls.show_empty(ui);
         }
-        self.extras.figure_controls.show_empty(ui);
         let shape = body.zip(shaped);
         // Folding a section during a drag must still finish the edit.
         if self.pose_before.is_some() && !held(ui) {

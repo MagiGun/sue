@@ -124,10 +124,16 @@ impl SuePaint {
     /// layers its keyframes move or fade), while the timeline is on;
     /// `None` for a still picture.
     pub(crate) fn frame_view(&self, arena: &Arena) -> Option<FrameView> {
-        let doc = self.doc().filter(|_| self.timeline_on)?;
+        let doc = self.doc()?;
+        if !self.timeline_on {
+            return self.static_world_view(arena);
+        }
         // A 2D camera crops the picture, while a 3D camera changes the
         // painted silhouette that picks, drops and fill references see.
-        crate::anim::frame_view(arena, doc.picture, doc.frame, None, Some(false))
+        let mut view = crate::anim::frame_view(arena, doc.picture, doc.frame, None, Some(false))
+            .or_else(|| self.static_world_view(arena))?;
+        (view.world_edit, view.world_place) = self.world_canvas_state(arena);
+        Some(view)
     }
 
     /// What Fill and Auto Select look at, as straight RGBA8 picture

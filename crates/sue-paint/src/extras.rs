@@ -93,6 +93,7 @@ pub(crate) fn write_sections<'a>(items: impl Iterator<Item = (&'a str, Vec<Strin
 #[derive(Debug, Default)]
 pub(crate) struct Extras {
     /// Filtering and favorites in the 3D Tool Property palette.
+    pub world: crate::panels::tool_property::world::WorldTools,
     pub figure_controls: crate::panels::figure_controls::Sections,
     /// What the Information palette shows.
     pub info: crate::panels::InfoOptions,

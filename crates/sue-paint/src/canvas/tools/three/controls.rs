@@ -71,6 +71,8 @@ enum Action {
     Orbit,
     Pan,
     Dolly,
+    Look,
+    Fly,
     Reset,
     Cycle,
     Focus,
@@ -85,6 +87,14 @@ enum Control {
     Camera(camera::Change),
 }
 
+const WORLD_CAMERA: [Action; 6] = [
+    Action::Orbit,
+    Action::Pan,
+    Action::Dolly,
+    Action::Look,
+    Action::Fly,
+    Action::Reset,
+];
 const CAMERA: [Action; 4] = [Action::Orbit, Action::Pan, Action::Dolly, Action::Reset];
 
 impl Action {
@@ -93,6 +103,8 @@ impl Action {
             Self::Orbit => Some(0),
             Self::Pan => Some(1),
             Self::Dolly => Some(2),
+            Self::Look => Some(3),
+            Self::Fly => Some(4),
             _ => None,
         }
     }
@@ -106,6 +118,8 @@ impl Action {
             Self::Orbit => "figure.orbit",
             Self::Pan => "figure.pan",
             Self::Dolly => "figure.dolly",
+            Self::Look => "world.look",
+            Self::Fly => "world.fly",
             Self::Reset => "figure.camera-reset",
             Self::Cycle => "figure.cycle",
             Self::Focus => "figure.focus-hand",
@@ -125,6 +139,8 @@ impl Action {
             Self::Orbit => (Icon::ToolRotateView, tr!("drag-orbit"), camera == Some(0)),
             Self::Pan => (Icon::ToolHand, tr!("drag-pan"), camera == Some(1)),
             Self::Dolly => (Icon::ToolZoom, tr!("drag-zoom"), camera == Some(2)),
+            Self::Look => (Icon::ToolRotateView, tr!("world-look"), camera == Some(3)),
+            Self::Fly => (Icon::Cube, tr!("world-fly"), camera == Some(4)),
             Self::Reset => (Icon::Reset, tr!("reset"), false),
             Self::Cycle => (Icon::Layers, tr!("pose-pick-next"), false),
             Self::Focus => (Icon::ZoomIn, tr!("pose-focus-hand"), false),
@@ -218,12 +234,14 @@ impl SuePaint {
             None
         };
         let Some(sight) = sight else {
-            if touch || !show || self.hide > 0.8 {
+            let world = crate::three::world::is_world(arena, layer);
+            if (touch && !world) || (!touch && !show) || self.hide > 0.8 {
                 return false;
             }
             let selected = object.then_some(camera.unwrap_or(0));
             if self.gesture.is_none() {
-                match toolbar(ui, area, &CAMERA, selected, false, None, theme) {
+                let actions: &[Action] = if world { &WORLD_CAMERA } else { &CAMERA };
+                match toolbar(ui, area, actions, selected, false, None, theme) {
                     Some(Control::Camera(change)) => {
                         self.apply_camera_control(layer, change, size, cx)
                     }
@@ -391,7 +409,9 @@ impl SuePaint {
             Action::Views => self.open_3d_views(cx),
             Action::Camera | Action::Orbit => self.pose_controls.camera = Some((layer, 0)),
             Action::Pan => self.pose_controls.camera = Some((layer, 1)),
-            Action::Dolly => self.pose_controls.camera = Some((layer, 2)),
+            Action::Dolly | Action::Look | Action::Fly => {
+                self.pose_controls.camera = action.mode().map(|mode| (layer, mode))
+            }
             Action::Reset => self.apply_camera_control(layer, camera::Change::Reset, size, cx),
             Action::Cycle => self.figure_joint = next,
             Action::Focus | Action::Restore => {
@@ -498,6 +518,8 @@ fn camera_caption(mode: u8) -> String {
     let mode = match mode {
         1 => tr!("drag-pan"),
         2 => tr!("drag-zoom"),
+        3 => tr!("world-look"),
+        4 => tr!("world-fly"),
         _ => tr!("drag-orbit"),
     };
     tr!("pose-camera-active", mode = mode.as_str())
@@ -554,7 +576,7 @@ fn toolbar(
         .map(|&action| {
             let (icon, label, selected) = action.appearance(camera, pinned);
             let width = if matches!(action, Action::Pose | Action::Camera | Action::Pin)
-                || CAMERA.contains(&action)
+                || WORLD_CAMERA.contains(&action)
             {
                 ui::button(action.id(), &label)
                     .size(ui.painter(), theme, density)
@@ -566,6 +588,14 @@ fn toolbar(
             (action, icon, label, selected, width)
         })
         .collect::<Vec<_>>();
+    // On a phone, keep the six camera actions in two balanced rows.
+    let half = items.len().div_ceil(2);
+    let total: f32 = items.iter().map(|item| item.4).sum();
+    let wrap = actions == WORLD_CAMERA
+        && total > room.width()
+        && items
+            .chunks(half)
+            .all(|row| row.iter().map(|item| item.4).sum::<f32>() <= room.width());
     let layout = |compact: bool| {
         let mut at = room.min;
         let mut bounds = Rect::NOTHING;
@@ -576,7 +606,7 @@ fn toolbar(
             } else {
                 width
             };
-            if at.x + width > room.right() {
+            if at.x + width > room.right() || (!compact && wrap && buttons.len() == half) {
                 at.x = room.left();
                 at.y += side;
             }
@@ -601,12 +631,14 @@ fn toolbar(
     sue_wm::cover::cover(ui.ctx(), ui.layer_id(), bar);
     let mut picked = None;
     for ((action, icon, label, selected, _), rect) in items.into_iter().zip(buttons) {
-        if matches!(action, Action::Focus | Action::Restore) || CAMERA.contains(&action) {
+        if matches!(action, Action::Focus | Action::Restore) || WORLD_CAMERA.contains(&action) {
             crate::launchers::note_mark(ui.ctx(), action.id(), rect.center());
         }
         let id = ("sue-figure-control", action);
         let keys = match action {
-            Action::Orbit | Action::Pan | Action::Dolly => tr!("pose-camera-keys"),
+            Action::Orbit | Action::Pan | Action::Dolly | Action::Look | Action::Fly => {
+                tr!("pose-camera-keys")
+            }
             _ => String::new(),
         };
         let button = if rect.width() > side {
@@ -616,6 +648,8 @@ fn toolbar(
                 Action::Orbit => tr!("pose-camera-orbit"),
                 Action::Pan => tr!("pose-camera-pan"),
                 Action::Dolly => tr!("pose-camera-zoom"),
+                Action::Look => tr!("world-look-hint"),
+                Action::Fly => tr!("world-fly-hint"),
                 Action::Reset => tr!("pose-camera-reset"),
                 _ => label.clone(),
             };

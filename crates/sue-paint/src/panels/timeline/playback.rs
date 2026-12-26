@@ -195,9 +195,10 @@ impl SuePaint {
         }
         let Some((picture, sequence, length)) = timeline.filter(|_| self.timeline_on) else {
             self.cel_peek = None;
+            let still = self.static_world_view(&cx.world.arena);
             if let Some(doc) = self.doc_mut() {
                 doc.playing = None;
-                doc.compositor.set_view(None);
+                doc.compositor.set_view(still);
             }
             self.anim_ui.sound.reset(cx);
             self.anim_ui.peaks.clear();
@@ -344,6 +345,8 @@ impl SuePaint {
             .map(|(layer, _)| layer)
             .or(self.gpu_preview);
         let camera_preview = self.preview_camera_3d(arena);
+        let (world_edit, world_place) = self.world_canvas_state(arena);
+        let world_guide = self.show_world_guide(arena, world_edit);
         if let Some(doc) = self.doc_mut() {
             let playing = doc.playing.is_some();
             let shown = peeked.unwrap_or(doc.frame);
@@ -353,6 +356,11 @@ impl SuePaint {
             let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(false))
                 .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
             view.cameras = cameras_at(shown);
+            if !playing && peeked.is_none() {
+                view.world_edit = world_edit;
+                view.world_guide = world_guide;
+                view.world_place = world_place;
+            }
             // The live 3D preview already uses the camera at the playhead.
             // Do not draw over the drag with the last committed key.
             if let Some((layer, camera)) = camera_preview {

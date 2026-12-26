@@ -66,6 +66,7 @@ pub fn lines_and_tones(
     if !settings.lines && !settings.tones {
         return Err(tr!("pick-raster-layer-convert-lines-tones"));
     }
+    super::picked::standalone_pixels(arena, layer)?;
     let size = size_of(arena, picture)?;
     let tile = raster(arena, layer).ok_or(tr!("pick-raster-layer-convert-lines-tones"))?;
     let at = arena

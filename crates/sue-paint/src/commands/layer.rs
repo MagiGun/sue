@@ -1052,8 +1052,19 @@ fn ungroup(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
-/// Deletes the raster layers that are empty, or (`hidden`) the hidden
-/// ones; one layer always stays.
+/// The camera's transparent raster stands for the whole scene. Even a
+/// blank drawing plane may already have a place in it.
+fn empty_layer(arena: &Arena, id: EntityId) -> bool {
+    !crate::three::world::is_world(arena, id)
+        && crate::three::world::owner(arena, id).is_none()
+        && doc::raster(arena, id).is_some_and(|raster| {
+            raster
+                .bytes()
+                .is_some_and(|bytes| bytes.iter().skip(3).step_by(4).all(|a| *a == 0))
+        })
+}
+
+/// Deletes empty or hidden raster layers, always keeping at least one.
 fn delete_some(paint: &mut SuePaint, cx: &mut AppletContext<'_>, hidden: bool) {
     let Some(picture) = paint.picture() else {
         return;
@@ -1067,11 +1078,7 @@ fn delete_some(paint: &mut SuePaint, cx: &mut AppletContext<'_>, hidden: bool) {
             if hidden {
                 !info.style.visible
             } else {
-                doc::raster(arena, info.id).is_some_and(|raster| {
-                    raster
-                        .bytes()
-                        .is_some_and(|bytes| bytes.iter().skip(3).step_by(4).all(|a| *a == 0))
-                })
+                empty_layer(arena, info.id)
             }
         })
         .map(|info| info.id)
@@ -1080,18 +1087,23 @@ fn delete_some(paint: &mut SuePaint, cx: &mut AppletContext<'_>, hidden: bool) {
         cx.notify(tr!("no-such-layers"));
         return;
     }
-    if gone.len() >= stack.len() {
-        cx.fail(tr!("picture-keeps-least-one-layer"));
+    if hidden && let Err(error) = doc::check_world_selection(arena, picture, &gone) {
+        cx.fail(error);
         return;
     }
-    let mut edit = doc::Edit::new(if hidden {
+    let removed = match doc::delete_layers(arena, picture, &gone) {
+        Ok(edit) => edit,
+        Err(error) => {
+            cx.fail(error);
+            return;
+        }
+    };
+    let edit = doc::Edit::new(if hidden {
         tr!("hidden-layers")
     } else {
         tr!("empty-layers")
-    });
-    for id in gone {
-        edit = edit.then(sue_core::txn::DespawnEntity::new(id));
-    }
+    })
+    .then(removed);
     if SuePaint::apply(cx, edit)
         && let Some(doc) = paint.doc_mut()
     {
@@ -1138,17 +1150,8 @@ fn merge_visible_here(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
     let Some(picture) = paint.picture() else {
         return;
     };
-    let arena = &cx.world.arena;
-    match doc::merge_visible(arena, picture, false) {
-        Ok((merged, id)) => {
-            let mut edit = doc::Edit::new(tr!("merge-visible-layers")).then(merged);
-            for info in doc::layers(arena, picture) {
-                if info.style.visible && !doc::is_folder(arena, info.id) {
-                    edit = edit.then(sue_core::txn::DespawnEntity::new(info.id));
-                }
-            }
-            apply_and_pick(paint, cx, edit, id);
-        }
+    match doc::merge_visible_here(&cx.world.arena, picture) {
+        Ok((edit, id)) => apply_and_pick(paint, cx, edit, id),
         Err(error) => cx.fail(error),
     }
 }
@@ -1168,7 +1171,18 @@ fn transfer_down(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
 /// layer merged into one.
 fn merge_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, flatten: bool) {
     if let Some(picture) = paint.picture() {
-        match doc::merge_visible(&cx.world.arena, picture, flatten) {
+        let arena = &cx.world.arena;
+        let result = if let Some(doc) = paint.doc()
+            && crate::anim::timeline(arena, picture).is_some()
+            && sue_model::picture::layers(arena, picture)
+                .into_iter()
+                .any(|id| crate::three::world::is_world(arena, id))
+        {
+            doc::merge_visible_at(arena, picture, doc.frame, flatten)
+        } else {
+            doc::merge_visible(arena, picture, flatten)
+        };
+        match result {
             Ok((edit, id)) => apply_and_pick(paint, cx, edit, id),
             Err(error) => cx.fail(error),
         }
@@ -1292,6 +1306,28 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("layer.new.paper", "paper-2", new_paper)
         .icon("layer-paper")
         .state(new_paper_state),
+    c("layer.new.world", "world-model-name", |paint, cx, _| {
+        paint.new_world(cx)
+    })
+    .icon("cube"),
+    c("layer.world.attach", "world-attach", |paint, cx, _| {
+        paint.attach_to_world(cx)
+    })
+    .state(|paint, facts, _| {
+        when(
+            paint
+                .picture()
+                .zip(paint.world_for_selection(facts.arena))
+                .zip(paint.layer())
+                .is_some_and(|((picture, world), member)| {
+                    crate::three::world::can_attach(facts.arena, picture, world, member)
+                }),
+        )
+    }),
+    c("layer.world.return", "world-return", |paint, cx, _| {
+        paint.enter_world(cx)
+    })
+    .state(|paint, facts, _| when(paint.world_for_selection(facts.arena).is_some())),
     c("layer.new.3d", "n-3d-layer", new_3d).icon("cube"),
     c("layer.new.figure", "n-3d-drawing-figure", new_figure).icon("material-pose"),
     c("layer.new.hand", "n-3d-hand", new_hand).icon("material-pose"),
@@ -1601,6 +1637,29 @@ mod tests {
     use super::{COMMANDS, on_canvas};
     use crate::select::{Op, Selection};
     use sue_wm::Flags;
+
+    #[test]
+    fn delete_empty_keeps_the_live_camera_and_blank_world_planes() {
+        use crate::{doc, three::world};
+        use sue_core::{Arena, ReversibleTransaction};
+
+        let mut arena = Arena::new();
+        let (mut make, picture) = doc::create(&doc::NewPicture {
+            width: 12,
+            height: 8,
+            ..Default::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let blank = doc::layers(&arena, picture).last().unwrap().id;
+        let (mut make, camera) = world::create(&arena, picture, None).unwrap();
+        make.apply(&mut arena).unwrap();
+        let (mut make, plane) = world::add_plane(&arena, picture, camera).unwrap();
+        make.apply(&mut arena).unwrap();
+        assert!(super::empty_layer(&arena, blank));
+        assert!(!super::empty_layer(&arena, plane));
+        assert!(!super::empty_layer(&arena, camera));
+    }
 
     #[test]
     fn select_overlapping_area_keeps_what_the_layer_covers() {

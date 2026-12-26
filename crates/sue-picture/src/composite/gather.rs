@@ -516,6 +516,18 @@ fn gather_layer<'a>(
     entity: &'a sue_core::Entity,
     how: &Gathering<'_>,
 ) -> Option<Layer<'a>> {
+    // A member is sampled by its world camera, never also as a flat
+    // layer. Only the editing canvas swaps a scene for its source art.
+    let editing = how.view.and_then(|v| v.world_edit);
+    if editing != Some(entity.id()) && crate::three::world::owner(arena, entity.id()).is_some()
+        || editing.is_some_and(|member| {
+            !how.view.is_some_and(|v| v.world_guide)
+                && crate::three::world::is_world(arena, entity.id())
+                && crate::three::world::owner(arena, member) == Some(entity.id())
+        })
+    {
+        return None;
+    }
     let mut style = LayerStyle::of(entity);
     if let Some(opacity) = how.view.and_then(|view| view.opacity_of(entity.id())) {
         style.opacity = opacity;

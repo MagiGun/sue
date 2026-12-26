@@ -290,7 +290,11 @@ impl ScenePlan {
 /// the nearest original surface sample's depth, without growing from
 /// already extended pixels. Reuse the completed lighting channel for
 /// this pass. A floor shadow alone stays behind every object.
-fn outline_depth(mut buffers: three::Buffers, color: &RasterTile2D, view: &View3D) -> Vec<f32> {
+pub(in crate::three) fn outline_depth(
+    mut buffers: three::Buffers,
+    color: &RasterTile2D,
+    view: &View3D,
+) -> Vec<f32> {
     if view.style == 0 || view.line_width <= 1. || view.line_opacity <= 0. {
         return buffers.depth;
     }
