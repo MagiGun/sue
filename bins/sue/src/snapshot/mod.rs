@@ -12,6 +12,8 @@
 //! names, so `compare` can set any two runs side by side.
 
 pub mod compare;
+// The local stdio host stages native files. Browser drops use the web store.
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "../mcp/mod.rs"]
 pub mod mcp;
 mod scenes;

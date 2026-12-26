@@ -739,7 +739,17 @@ fn trv_8_edit_layers_with_active_keyframes_draws_where_the_layer_shows() {
             from + (to - from) * (index as f32 / 24.0),
         )]);
     }
-    assert!(dark(&mut paint), "shown under the pen while it is drawn");
+    // PaintDriver advances simulated frames without waiting for a real
+    // brush worker. Keep the pen down until the preview is visible, with
+    // a bounded wait. A stroke published only on release must still fail.
+    let visible_while_drawing = (0..4).any(|_| {
+        std::thread::yield_now();
+        dark(&mut paint)
+    });
+    assert!(
+        visible_while_drawing,
+        "shown under the pen while it is drawn"
+    );
     paint.step(vec![button(to, false)]);
     paint.settle(4);
     assert!(dark(&mut paint), "shown under the pen once it is in");

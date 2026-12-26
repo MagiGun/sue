@@ -1479,11 +1479,13 @@ impl Runtime {
     }
 
     /// Cancel a scripted file choice without satisfying another request.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn cancel_pick(&mut self) -> bool {
         self.pending_pick.take().is_some()
     }
 
     /// The file dialog a headless run could not show, if any.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     #[must_use]
     pub fn pending_pick(&self) -> Option<&FilePick> {
         self.pending_pick.as_ref()
