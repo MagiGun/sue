@@ -24,6 +24,8 @@ pub struct FrameView {
     /// The 3D layers with a live camera at this frame. Render the model
     /// through this camera before applying any 2D layer or folder motion.
     pub views_3d: Vec<(EntityId, crate::three::View3D)>,
+    /// World Space sources at their keyed placements for this frame.
+    pub world_placements: Vec<(EntityId, crate::three::Placement)>,
     /// The source being edited face-on in this canvas only.
     pub world_edit: Option<EntityId>,
     /// Project the rest of the scene onto the editing plane as a light guide.
@@ -63,6 +65,17 @@ pub fn compose(outer: [f32; 6], inner: [f32; 6]) -> [f32; 6] {
 }
 
 impl FrameView {
+    /// A live placement gesture takes priority over this member's keys.
+    /// With neither, draw the source at its saved placement.
+    #[must_use]
+    pub fn world_placement(&self, id: EntityId) -> Option<crate::three::Placement> {
+        self.world_place
+            .iter()
+            .chain(&self.world_placements)
+            .find(|(layer, _)| *layer == id)
+            .map(|(_, at)| *at)
+    }
+
     /// The camera for a 3D layer, including a preview appended by a tool.
     #[must_use]
     pub fn view_3d(&self, id: EntityId) -> Option<crate::three::View3D> {

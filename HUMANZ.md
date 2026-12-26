@@ -4922,3 +4922,20 @@ bytes reuse the existing path. Separate frame exports publish staged
 files under unused names via hard links on compatible desktop volumes.
 The stream fallback uses exclusive creation and drops each staging
 name before writing the next frame. Cleanup only removes empty folders.
+
+### World Space from the camera and the timeline
+
+A placement gesture samples the composited camera and source at the
+playhead. The drag uses picked depth and inverse camera motion, keeps
+a single draft, then records one edit. Placement keys use the existing
+layer animation and graph channels. The camera and object tracks stay
+separate. Per-plane overrides are optional. Absent overrides inherit
+the original project setting.
+
+Rendering, picking and projected brush packets share a camera model.
+Projection holds a stroke map until release. Raster previews come from
+the same live brush worker as flat editing. The renderer skips invisible
+passes with conservative tile coverage, keeping a fallback for warped
+sources. Its last shot depends on the relevant layers and folder motion.
+Run the ignored world_many_planes_timing test to compare the optimized
+and full paths for pixel equality and measure both on the same scene.

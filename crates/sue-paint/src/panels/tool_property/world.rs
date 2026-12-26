@@ -19,6 +19,13 @@ pub(crate) enum Action {
     AddObject(usize),
     Attach(EntityId),
     Edit(EntityId),
+    Draw(EntityId),
+    Frame(EntityId),
+    Back,
+    Arrange(Mode),
+    PlaneFacing(EntityId, Option<bool>),
+    Align(EntityId),
+    KeyMember(EntityId),
     Detach(EntityId),
     Place(EntityId, Placement),
     Facing(bool),
@@ -26,8 +33,42 @@ pub(crate) enum Action {
     Home,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Move,
+    Depth,
+    Turn,
+    Scale,
+}
+
+impl Mode {
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Move => tr!("world-arrange-move"),
+            Self::Depth => tr!("world-arrange-depth"),
+            Self::Turn => tr!("world-arrange-turn"),
+            Self::Scale => tr!("world-arrange-scale"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Previous {
+    pub(crate) world: EntityId,
+    pub(crate) frame: u32,
+    pub(crate) key: Option<sue_core::Time>,
+    pub(crate) camera: three::View3D,
+    pub(crate) window: crate::view::View,
+    pub(crate) flat: Option<EntityId>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct WorldTools {
+    pub(crate) mode: Mode,
+    pub(crate) back: Option<Previous>,
+    pub(crate) projected: Option<EntityId>,
+    pub(crate) ink_map: Option<(EntityId, world::render::Drawing)>,
     pub(crate) selected: Option<EntityId>,
     pub(crate) hide_guide: bool,
     pub(crate) pending: Option<Action>,
@@ -46,6 +87,9 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
+        let time = self.timeline_time_3d(arena);
+        let key = self.camera_time_3d(arena, world);
+        let frame = self.doc().map_or(0, |d| d.frame);
         let tools = &mut self.extras.world;
         let facing = world::facing(arena, world);
         let locked = |id| {
@@ -103,6 +147,105 @@ impl SuePaint {
                     ui.label(super::small_text(theme)(&tr!("script-locked")));
                     return;
                 }
+                if !model {
+                    let [draw, fit] = buttons(
+                        ui,
+                        theme,
+                        [
+                            (
+                                "proj",
+                                Icon::Draw,
+                                tr!("world-draw-here"),
+                                tr!("world-draw-here-help"),
+                            ),
+                            (
+                                "fit",
+                                Icon::Reset,
+                                tr!("world-fit-plane"),
+                                tr!("world-fit-plane-help"),
+                            ),
+                        ],
+                    );
+                    if draw.clicked() {
+                        tools.pending = Some(Action::Draw(id));
+                    }
+                    if fit.clicked() {
+                        tools.pending = Some(Action::Frame(id));
+                    }
+                    if tools
+                        .back
+                        .is_some_and(|p| p.world == world && p.frame == frame && p.key == key)
+                        && buttons(
+                            ui,
+                            theme,
+                            [(
+                                "back",
+                                Icon::Home,
+                                tr!("world-last-view"),
+                                tr!("world-last-view-help"),
+                            )],
+                        )[0]
+                        .clicked()
+                    {
+                        tools.pending = Some(Action::Back);
+                    }
+                }
+                let active = time.is_some() && crate::anim::motion::keyframes_on(entity);
+                let key_label = if active {
+                    tr!("world-update-key")
+                } else {
+                    tr!("world-key-member")
+                };
+                if buttons(
+                    ui,
+                    theme,
+                    [(
+                        "key-member",
+                        Icon::KeyframeAdd,
+                        key_label,
+                        tr!("world-key-member-help"),
+                    )],
+                )[0]
+                .clicked()
+                {
+                    tools.pending = Some(Action::KeyMember(id));
+                }
+                if !model {
+                    let modes = [None, Some(false), Some(true)];
+                    let labels = [
+                        tr!("world-follow-default"),
+                        tr!("world-original-angle"),
+                        tr!("world-always-face"),
+                    ];
+                    let original = world::plane_facing(arena, id);
+                    let mut chosen = modes
+                        .iter()
+                        .position(|&v| v == original)
+                        .unwrap_or_default();
+                    ui::input::dropdown_wheel_on_focus(ui, |ui| {
+                        ui::dropdown("face-plane", &mut chosen, &labels)
+                            .label(&tr!("world-one-plane"))
+                            .width(ui.available_width())
+                            .show(ui, theme)
+                    });
+                    if modes[chosen] != original {
+                        tools.pending = Some(Action::PlaneFacing(id, modes[chosen]));
+                    }
+                    if buttons(
+                        ui,
+                        theme,
+                        [(
+                            "align-plane",
+                            Icon::ToolRotateView,
+                            tr!("world-align-now"),
+                            tr!("world-align-now-help"),
+                        )],
+                    )[0]
+                    .clicked()
+                    {
+                        tools.pending = Some(Action::Align(id));
+                    }
+                }
                 let help = if model {
                     tr!("world-panel-edit-model")
                 } else {
@@ -133,7 +276,16 @@ impl SuePaint {
                     tools.pending = Some(Action::Detach(id));
                 }
                 ui.push_id(id, |ui| {
-                    tools.placement(ui, theme, id, Placement::of(entity), model || !facing);
+                    let at = time
+                        .and_then(|t| crate::anim::motion::placement_at(arena, id, t))
+                        .unwrap_or_else(|| Placement::of(entity));
+                    tools.placement(
+                        ui,
+                        theme,
+                        id,
+                        at,
+                        model || !world::faces_camera(arena, world, id),
+                    );
                 });
             });
         });
@@ -241,7 +393,7 @@ impl WorldTools {
     }
 
     /// Opening a list never adds anything. Only activating a row does.
-    fn choices(
+    pub(crate) fn choices(
         &mut self,
         button: Response,
         theme: &Theme,
@@ -356,13 +508,14 @@ impl WorldTools {
         .iter()
         .enumerate()
         {
+            let span = original.position[axis].abs().ceil().max(10.);
             slid |= slide(
                 ui,
                 theme,
                 ("position", axis),
                 name,
                 &mut at.position[axis],
-                -10.0..=10.0,
+                -span..=span,
                 "",
                 2,
             );
@@ -388,13 +541,14 @@ impl WorldTools {
                 .iter()
                 .enumerate()
             {
+                let span = (original.turn[axis].abs() + 180.).max(360.);
                 slid |= slide(
                     ui,
                     theme,
                     ("turn", axis),
                     name,
                     &mut at.turn[axis],
-                    -180.0..=180.0,
+                    -span..=span,
                     &tr!("deg"),
                     1,
                 );

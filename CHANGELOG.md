@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Start a World Space shot, select and place its drawings and models
+  directly in the viewport, and animate them on layer tracks. Frame a
+  plane and paint through the live camera or switch to flat editing.
+
 - Phone and tablet camera controls for shapes and imported models
   keep the current paint tool. Interrupted drags restore the view.
 - Models added to Materials retain resolved textures and mesh data.

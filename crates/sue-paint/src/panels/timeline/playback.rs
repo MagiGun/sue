@@ -344,8 +344,14 @@ impl SuePaint {
             .quick_shown
             .map(|(layer, _)| layer)
             .or(self.gpu_preview);
-        let camera_preview = self.preview_camera_3d(arena);
         let (world_edit, world_place) = self.world_canvas_state(arena);
+        let camera_preview = self.preview_camera_3d(arena).or_else(|| {
+            if peeked.is_some() || self.doc().is_some_and(|d| d.playing.is_some()) {
+                None
+            } else {
+                self.world_preview_camera(arena, world_place)
+            }
+        });
         let world_guide = self.show_world_guide(arena, world_edit);
         if let Some(doc) = self.doc_mut() {
             let playing = doc.playing.is_some();

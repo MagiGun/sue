@@ -4,6 +4,7 @@
 //! layer (the camera folder's use the same), one curve a value
 //! ([`POSITION_X`] to [`OPACITY`]), each key with its own [`Ease`].
 //! A 3D layer can also animate its [camera](camera_at) on the same track.
+//! A World Space source can animate its [placement](placement_at).
 //!
 //! The keys count only while the layer's [`KEYFRAMES`] flag is on, so
 //! turning keyframes off keeps them for later, as Clip Studio Paint does.
@@ -18,6 +19,11 @@ mod camera3d;
 pub use camera3d::{camera_at, key_camera};
 pub mod graph;
 pub mod pins;
+mod placement;
+pub use placement::{
+    PLACEMENT_VALUES, key_placement, key_placement_value, move_placement_keys, placement_at,
+    placement_keyed,
+};
 pub mod presets;
 pub(super) mod range;
 
@@ -240,7 +246,7 @@ pub type Poses = (Vec<(EntityId, [f32; 6])>, Vec<(EntityId, f32)>);
 /// maps and opacities a frame view shows them with.
 #[must_use]
 pub fn poses(arena: &Arena, picture: EntityId, time: Time, size: [u32; 2]) -> Poses {
-    collect_poses(arena, picture, time, size, None, None)
+    collect_poses(arena, picture, time, size, None)
 }
 
 pub(super) fn collect_poses(
@@ -248,8 +254,7 @@ pub(super) fn collect_poses(
     picture: EntityId,
     time: Time,
     size: [u32; 2],
-    mut pins: Option<&mut Vec<(EntityId, crate::composite::PinWarp)>>,
-    mut views_3d: Option<&mut Vec<(EntityId, crate::three::View3D)>>,
+    mut frame: Option<&mut crate::composite::FrameView>,
 ) -> Poses {
     let mut moves = Vec::new();
     let mut opacities = Vec::new();
@@ -257,21 +262,24 @@ pub(super) fn collect_poses(
         let Some(pose) = pose(arena, info.id, time, size) else {
             continue;
         };
-        if let Some(views) = views_3d.as_mut()
-            && let Some(view) = camera_at(arena, info.id, time)
-        {
-            views.push((info.id, view));
+        if let Some(frame) = frame.as_mut() {
+            if let Some(view) = camera_at(arena, info.id, time) {
+                frame.views_3d.push((info.id, view));
+            }
+            if !frame.hidden.contains(&info.id)
+                && let Some(at) = placement_at(arena, info.id, time)
+            {
+                frame.world_placements.push((info.id, at));
+            }
+            if let Some(bend) = pins::sample(arena, info.id, time) {
+                frame.pins.push((info.id, bend));
+            }
         }
         if !pose.is_still() {
             moves.push((info.id, pose.map()));
         }
         if let Some(opacity) = pose.opacity {
             opacities.push((info.id, opacity));
-        }
-        if let Some(pins) = pins.as_mut()
-            && let Some(bend) = pins::sample(arena, info.id, time)
-        {
-            pins.push((info.id, bend));
         }
     }
     (moves, opacities)
@@ -317,10 +325,17 @@ pub(crate) fn put_keys(
     tracks.finish(arena, layer, label)
 }
 
-/// Key the layer pose and, for a 3D layer, the camera visible at this
-/// frame. Both sets of curves go into one animation component write.
+/// Add Keyframe on a World Space member records its visible placement.
+/// Other layers key the layer pose and, for a 3D layer, its camera.
 #[must_use]
 pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
+    if crate::three::world::owner(arena, layer).is_some()
+        && let Ok(entity) = arena.get_by_id(layer)
+    {
+        let at =
+            placement_at(arena, layer, time).unwrap_or_else(|| crate::three::Placement::of(entity));
+        return key_placement(arena, layer, time, &at, ease);
+    }
     let mut values = transform_values(pose);
     if let Some(camera) = camera3d::current_values(arena, layer, time) {
         let flight = crate::three::world::is_world(arena, layer);
@@ -510,6 +525,10 @@ pub fn copy_keys(
 /// Refuse a whole paste if any of its keys would be unusable here.
 pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> bool {
     pins::accepts(arena, layer, keys)
+        && (!keys
+            .iter()
+            .any(|key| PLACEMENT_VALUES.contains(&key.channel.as_str()))
+            || crate::three::world::owner(arena, layer).is_some())
         && (crate::three::is_3d(arena, layer)
             || !keys
                 .iter()

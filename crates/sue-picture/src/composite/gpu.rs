@@ -1263,7 +1263,11 @@ impl GpuCompositor {
         if !same {
             // What the old stroke showed and the new one shows, in its
             // layer's pixels: baked layers holding them are baked again.
-            for stroke in [&self.live, &live].into_iter().flatten() {
+            for stroke in [&self.live, &live]
+                .into_iter()
+                .flatten()
+                .filter(|stroke| stroke.projected_revision().is_none())
+            {
                 if let Some(bounds) = stroke.bounds() {
                     self.live_pending.push((stroke.layer(), bounds));
                 }
@@ -1370,8 +1374,12 @@ impl GpuCompositor {
             self.forget();
             self.device = gpu.device();
         }
-        let mut layers = self.camera_rasters.gather(arena, picture, options, view);
-        if let Some(live) = &self.live {
+        let mut layers =
+            self.camera_rasters
+                .gather(arena, picture, options, view, self.live.as_deref());
+        if let Some(live) = &self.live
+            && live.projected_revision().is_none()
+        {
             attach_live(&mut layers, live);
         }
         self.wrap_filtered(&mut layers);

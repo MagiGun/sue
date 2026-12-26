@@ -102,13 +102,8 @@ pub fn key_camera(arena: &Arena, layer: EntityId, time: Time, view: &View3D, eas
     if entity.class() != three::CLASS {
         return Edit::new(label);
     }
-    let first = time > Time::ZERO
-        && !entity.ext::<Animation>().is_some_and(|anim| {
-            CHANNELS
-                .iter()
-                .any(|name| anim.channel(name).is_some_and(|c| !c.keys().is_empty()))
-        });
-    let start = if first {
+    // The graph may already contain a key on only one axis.
+    let start = if time > Time::ZERO {
         values(View3D::of(entity))
     } else {
         None
@@ -119,7 +114,9 @@ pub fn key_camera(arena: &Arena, layer: EntityId, time: Time, view: &View3D, eas
             continue;
         }
         tracks.update(name, |data| {
-            if let Some(start) = &start {
+            if data.curve.keys().is_empty()
+                && let Some(start) = &start
+            {
                 data.put(Time::ZERO, start[i].1, ease);
             }
             let interpolation = data
@@ -351,6 +348,29 @@ mod tests {
             motion::key_times(&arena, layer),
             [at(0), at(8), at(10), at(18)]
         );
+    }
+
+    #[test]
+    fn partial_camera_curve_does_not_pull_later_framing_into_the_start() {
+        let (mut arena, _, layer, _) = scene();
+        let base = View3D::of(arena.get_by_id(layer).unwrap());
+        motion::key(&arena, layer, at(0), &[(three::YAW, 24.)], Ease::Smooth)
+            .apply(&mut arena)
+            .unwrap();
+        let end = View3D {
+            yaw: 90.,
+            pan: [2., -1.],
+            distance: 4.,
+            ..base
+        };
+        key_camera(&arena, layer, at(8), &end, Ease::Smooth)
+            .apply(&mut arena)
+            .unwrap();
+        let start = camera_at(&arena, layer, at(0)).unwrap();
+        assert_eq!(start.pan, base.pan);
+        assert_eq!(start.distance, base.distance);
+        assert_eq!(start.yaw, 24.);
+        assert_eq!(camera_at(&arena, layer, at(8)), Some(end));
     }
 
     #[test]

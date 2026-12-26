@@ -7,10 +7,11 @@ use crate::three::{cross, dot};
 /// The three linear functions u/z, v/z and 1/z. Computing them once per
 /// drawing avoids splitting a plane into triangles or losing the whole
 /// drawing when a corner crosses the camera.
+#[derive(Clone, Debug)]
 pub(super) struct Projection {
-    x: [f32; 3],
-    y: [f32; 3],
-    origin: [f32; 3],
+    pub(super) x: [f32; 3],
+    pub(super) y: [f32; 3],
+    pub(super) origin: [f32; 3],
 }
 
 impl Projection {
@@ -110,7 +111,11 @@ impl Projection {
             if !(u > -0.5 && v > -0.5 && u < w as f32 + 0.5 && v < h as f32 + 0.5) {
                 return None;
             }
-            let color = if u.fract() == 0.5 && v.fract() == 0.5 {
+            let color = if let Some(live) = &layer.live
+                && live.near([u, v])
+            {
+                live.sample(bytes, w, h, [u, v])
+            } else if u.fract() == 0.5 && v.fract() == 0.5 {
                 bytes.as_chunks::<4>().0[v as usize * w as usize + u as usize]
             } else {
                 warp::sample(bytes, w, h, u, v)
@@ -179,5 +184,46 @@ impl Projection {
             rgb: rgb.map(|c| c / alpha),
             alpha: alpha / (nx * ny) as f32,
         })
+    }
+}
+
+pub(super) struct Live<'a> {
+    pub(super) ink: &'a dyn super::LiveStroke,
+    pub(super) bounds: [i64; 4],
+}
+
+impl Live<'_> {
+    fn near(&self, [u, v]: [f32; 2]) -> bool {
+        let [l, t, r, b] = self.bounds.map(|n| n as f32);
+        u > l - 0.5 && u < r + 0.5 && v > t - 0.5 && v < b + 0.5
+    }
+
+    // Compose the pending edit on the original texels. A tiny local
+    // neighborhood lets the normal premultiplied sampler do the filtering.
+    fn sample(&self, bytes: &[u8], w: u32, h: u32, [u, v]: [f32; 2]) -> [u8; 4] {
+        let [l, t, r, b] = self.bounds;
+        let pixel = |x: i64, y: i64| {
+            if x < 0 || x >= i64::from(w) || y < 0 || y >= i64::from(h) {
+                return [0; 4];
+            }
+            let color = bytes.as_chunks::<4>().0[y as usize * w as usize + x as usize];
+            if x < l || y < t || x >= r || y >= b {
+                return color;
+            }
+            self.ink
+                .over(x, y, color.map(|n| f32::from(n) / 255.))
+                .map(|n| (n.clamp(0., 1.) * 255.).round() as u8)
+        };
+        let [x, y] = [u, v].map(|p| (p - 0.5).floor() as i64);
+        if u.fract() == 0.5 && v.fract() == 0.5 {
+            return pixel(x, y);
+        }
+        let texels = [
+            pixel(x, y),
+            pixel(x + 1, y),
+            pixel(x, y + 1),
+            pixel(x + 1, y + 1),
+        ];
+        warp::sample(texels.as_flattened(), 2, 2, u - x as f32, v - y as f32)
     }
 }

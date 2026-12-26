@@ -1003,7 +1003,8 @@ impl Runtime {
         self.autosave_seen = self.engine.world.arena.revision().wrapping_add(1);
         self.autosave();
         self.wait_jobs();
-        let kept = self.kept_at.is_some();
+        // A failed journal write may leave an older revision on disk.
+        let kept = self.kept_at == Some(self.engine.world.arena.revision());
         self.work.start_over();
         self.kept_at = None;
         self.kept = None;
@@ -1742,7 +1743,25 @@ impl Runtime {
     /// Why the project could not be read; nothing changes then.
     pub fn open_project(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         let file = SueFile::from_bytes(bytes).map_err(|error| error.to_string())?;
+        // A drop can arrive during an edit, even on top of a preview.
+        if self.applets.holds_preview() {
+            return Err(tr!("project-open-preview"));
+        }
+        self.settle_applets();
         let replaced = self.set_aside();
+        // No recovery folder, autosave disabled, or the last write failed.
+        // Keep the live project and its history until the user can save it.
+        let arena = &self.engine.world.arena;
+        if !replaced
+            && self.saved_at != Some(arena.revision())
+            && (self.project.is_some()
+                || self
+                    .applets
+                    .iter()
+                    .any(|(_, applet)| !applet.unsaved(arena).is_empty()))
+        {
+            return Err(tr!("project-open-unsaved"));
+        }
         self.typing.flush(&mut self.engine.history);
         self.transport
             .set_playing(false, self.engine.audio.as_deref_mut());

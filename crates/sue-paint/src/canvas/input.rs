@@ -267,6 +267,11 @@ impl SuePaint {
         {
             readout.since = time;
         }
+        if matches!(self.gesture, Some(Gesture::World(_)))
+            && (blocked || ctx.input(|i| i.key_pressed(Key::Escape)))
+        {
+            self.gesture = None;
+        }
         // Esc while picking colors puts back the color from before the
         // press; the button's release then does nothing more.
         if let Some(Gesture::Pick { before, clear, .. }) = self.gesture
@@ -450,6 +455,9 @@ impl SuePaint {
                         }
                         _ => {}
                     }
+                }
+                Event::PointerGone if matches!(self.gesture, Some(Gesture::World(_))) => {
+                    self.gesture = None;
                 }
                 Event::PointerMoved(pos) => {
                     self.clock.0 += f64::from(self.clock.1);

@@ -3,13 +3,13 @@
 //! redraw or GPU upload even while a different layer moves.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use sue_core::{Arena, EntityId, PixelFormat, REF, RasterTile2D};
 
 use super::gather::{Layer, Source, gather_stack};
-use super::{FrameView, RenderOptions};
+use super::{FrameView, LiveStroke, RenderOptions};
 use crate::three::{self, View3D};
 
 #[cfg(test)]
@@ -43,6 +43,57 @@ struct Kept {
 #[derive(Debug, Default)]
 pub(super) struct CameraRasters(HashMap<EntityId, Kept>);
 
+struct Frame<'a> {
+    view: Option<&'a FrameView>,
+    drafts: bool,
+    ink: Option<(EntityId, u64, &'a dyn LiveStroke)>,
+}
+
+/// A held camera must stay cheap while other characters and cameras move.
+/// Only the masks, members and folders of this shot affect its source pixels.
+/// The lens itself is compared separately.
+fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
+    let include = |id: &EntityId| ids.contains(id);
+    let world_edit = view.world_edit.filter(include);
+    FrameView {
+        hidden: view.hidden.intersection(ids).copied().collect(),
+        moves: view
+            .moves
+            .iter()
+            .filter(|(id, _)| include(id))
+            .copied()
+            .collect(),
+        cameras: view
+            .cameras
+            .iter()
+            .filter(|(id, _)| include(id))
+            .copied()
+            .collect(),
+        pins: view
+            .pins
+            .iter()
+            .filter(|(id, _)| include(id))
+            .cloned()
+            .collect(),
+        opacities: view
+            .opacities
+            .iter()
+            .filter(|(id, _)| include(id))
+            .copied()
+            .collect(),
+        world_placements: view
+            .world_placements
+            .iter()
+            .filter(|(id, _)| include(id))
+            .copied()
+            .collect(),
+        world_place: view.world_place.filter(|(id, _)| include(id)),
+        world_edit,
+        world_guide: world_edit.is_some() && view.world_guide,
+        ..FrameView::default()
+    }
+}
+
 impl CameraRasters {
     pub(super) fn gather<'a>(
         &mut self,
@@ -50,14 +101,23 @@ impl CameraRasters {
         picture: EntityId,
         options: RenderOptions,
         view: Option<&FrameView>,
+        live: Option<&dyn LiveStroke>,
     ) -> Vec<Layer<'a>> {
         let mut layers = gather_stack(arena, picture, options, view);
         let mut previous = std::mem::take(self);
+        let ink = live.and_then(|stroke| {
+            let version = stroke.projected_revision()?;
+            let world = three::world::owner(arena, stroke.layer())?;
+            Some((world, version, stroke))
+        });
         self.apply(
             arena,
             picture,
-            view,
-            options.drafts,
+            &Frame {
+                view,
+                drafts: options.drafts,
+                ink,
+            },
             &mut layers,
             &mut previous,
         );
@@ -68,17 +128,17 @@ impl CameraRasters {
         &mut self,
         arena: &Arena,
         picture: EntityId,
-        view: Option<&FrameView>,
-        drafts: bool,
+        frame: &Frame<'_>,
         layers: &mut [Layer<'_>],
         previous: &mut Self,
     ) {
+        let Frame { view, drafts, ink } = *frame;
         for layer in layers {
             if !layer.style.visible {
                 continue;
             }
             if let Source::Group(members) = &mut layer.source {
-                self.apply(arena, picture, view, drafts, members, previous);
+                self.apply(arena, picture, frame, members, previous);
                 continue;
             }
             let (Some(id), Source::Raster { raster, .. }) = (layer.id, &mut layer.source) else {
@@ -92,7 +152,7 @@ impl CameraRasters {
             let Ok(entity) = arena.get_by_id(id) else {
                 continue;
             };
-            let camera = keyed.unwrap_or_else(|| View3D::of(entity));
+            let mut camera = keyed.unwrap_or_else(|| View3D::of(entity));
             if entity.class() != three::CLASS
                 || (!world && camera == View3D::of(entity) && raster.format() == PixelFormat::Rgba8)
             {
@@ -100,19 +160,30 @@ impl CameraRasters {
             }
             let size = [raster.width(), raster.height()];
             let mut stamp = DefaultHasher::new();
+            let painting = ink.filter(|(owner, _, _)| *owner == id);
+            if let Some((_, version, _)) = painting {
+                // The worker's pixels need not have entered the arena yet.
+                version.hash(&mut stamp);
+                camera.fast = true;
+            }
             size.hash(&mut stamp);
             raster.tile_revisions().hash(&mut stamp);
             sources(arena, id, |id, revision| (id, revision).hash(&mut stamp));
+            let mut affected = HashSet::new();
             if world {
                 entity.revision().hash(&mut stamp);
                 drafts.hash(&mut stamp);
                 for member in three::world::members(arena, picture, id) {
                     member.hash(&mut stamp);
+                    if view.is_some() {
+                        affected.insert(member);
+                    }
                     // The guide omits the working plane. Painting new pixels
                     // on it must not force another 3D scene render.
                     if view.is_some_and(|v| v.world_guide && v.world_edit == Some(member))
                         && let Ok(plane) = arena.get_by_id(member)
                     {
+                        three::world::faces_camera(arena, id, member).hash(&mut stamp);
                         for (_, n) in three::Placement::of(plane).values() {
                             n.to_bits().hash(&mut stamp);
                         }
@@ -122,6 +193,9 @@ impl CameraRasters {
                         .chain(crate::doc::mask_of(arena, member))
                         .chain(crate::doc::folders_around(arena, member))
                     {
+                        if view.is_some() {
+                            affected.insert(related);
+                        }
                         super::preview::source_revision(arena, related).hash(&mut stamp);
                     }
                     if let Some(art) = crate::doc::raster(arena, member) {
@@ -133,15 +207,25 @@ impl CameraRasters {
                 }
             }
             let source = stamp.finish();
+            let sample = view.filter(|_| world).map(|v| shot_frame(v, &affected));
             let kept = previous.0.remove(&id).filter(|old| {
                 old.camera == camera
                     && old.source == source
-                    && (!world || old.frame.as_deref() == view)
+                    && old.frame.as_deref() == sample.as_ref()
             });
             let current = if let Some(kept) = kept {
                 kept
             } else if let Some(pixels) = if world {
-                three::world::render(arena, picture, id, &camera, size, view, drafts)
+                three::world::render::render_live(
+                    arena,
+                    picture,
+                    id,
+                    &camera,
+                    size,
+                    view,
+                    drafts,
+                    painting.map(|(_, _, live)| live),
+                )
             } else {
                 draw(arena, id, &camera, size)
             } {
@@ -149,7 +233,7 @@ impl CameraRasters {
                     camera,
                     source,
                     pixels,
-                    frame: view.filter(|_| world).map(|v| Box::new(v.clone())),
+                    frame: sample.map(Box::new),
                 }
             } else {
                 // Missing model data still leaves the layer's saved image.

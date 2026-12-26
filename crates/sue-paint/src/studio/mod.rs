@@ -287,6 +287,8 @@ impl Readout {
 /// What a press on the canvas started.
 #[derive(Debug)]
 pub(crate) enum Gesture {
+    /// A World Space placement is a preview until the pointer lifts.
+    World(Box<world::Arrange>),
     /// A brush stroke, on the brush engine (`canvas/engine.rs`).
     Engine(Box<crate::canvas::engine::EngineStroke>),
     /// The eraser on a vector layer: its pixels and lines from before, the

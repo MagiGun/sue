@@ -46,7 +46,7 @@ pub const CELS: &str = "sue.paint.cels";
 /// A picture's timeline length in frames (`Int`).
 pub const LENGTH: &str = "anim.length";
 /// A key that shows nothing (a clip property).
-const BLANK: &str = "anim.blank";
+pub(crate) const BLANK: &str = "anim.blank";
 /// The kind of track that plays a window of an audio entity per clip.
 pub const AUDIO: &str = "sue.paint.audio";
 /// The rate the timeline's sound is mixed at.

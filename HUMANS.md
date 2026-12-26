@@ -2140,3 +2140,24 @@ as a layer or restore the file before adding it to Materials.
 On Windows Ink and the web, a pen coming down while a finger is on
 the canvas takes over the stroke. Lift the pen and start a fresh
 gesture with two fingers to move the view.
+
+### World Space from the camera and the timeline
+
+Open World Space in Sue START for a 1280 × 720 camera, a drawing plane
+and a four-second timeline at 24 fps. You can also drop a .sue project on Sue.
+
+Select a drawing or model in the shot. Use Move, Depth, Turn or Scale and
+drag it. A drag is one undo step. The camera controls still work above the
+shot. On smaller screens look under More. In Tool Property choose Follow
+camera to keep one drawing facing the lens, Original angle to restore its
+authored orientation, or Match view once to set a new fixed angle.
+
+Frame plane brings the whole sheet into view. Previous view returns to the
+earlier camera and canvas zoom on the same frame. Draw here projects brush
+marks onto the selected sheet in perspective. Flat view opens the original
+drawing for other tools. Back to World Space returns to arranging the shot.
+
+Key layer records the current placement. Advance the playhead and move
+the member to add another key. Key Camera works independently. Framing
+a plane while camera keys are on also records the shot at the playhead.
+Use the timeline graph for individual channels and easing.

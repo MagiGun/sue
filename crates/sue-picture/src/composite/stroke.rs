@@ -14,14 +14,34 @@ use super::{Compositor, LiveStroke, share_pool, workers};
 #[derive(Debug, Clone)]
 pub struct BrushLive {
     layer: EntityId,
-    view: std::sync::Arc<sue_brush::worker::LiveView>,
+    view: Option<std::sync::Arc<sue_brush::worker::LiveView>>,
+    projection: Option<u64>,
 }
 
 impl BrushLive {
     /// The stroke `view` shows, painted on `layer`.
     #[must_use]
     pub fn new(layer: EntityId, view: std::sync::Arc<sue_brush::worker::LiveView>) -> Self {
-        Self { layer, view }
+        Self {
+            layer,
+            view: Some(view),
+            projection: None,
+        }
+    }
+
+    /// Publish one batch to the owning camera. A brush laid directly
+    /// into the source (a mask or a selection, for example) supplies no
+    /// view: the camera already sees that ink in the layer.
+    #[must_use]
+    pub fn projected(
+        layer: EntityId,
+        view: Option<std::sync::Arc<sue_brush::worker::LiveView>>,
+    ) -> Self {
+        Self {
+            layer,
+            view,
+            projection: Some(super::next_version()),
+        }
     }
 }
 
@@ -31,7 +51,7 @@ impl LiveStroke for BrushLive {
     }
 
     fn bounds(&self) -> Option<[i64; 4]> {
-        self.view.bounds().map(|rect| {
+        self.view.as_ref()?.bounds().map(|rect| {
             [
                 i64::from(rect.x0),
                 i64::from(rect.y0),
@@ -42,11 +62,17 @@ impl LiveStroke for BrushLive {
     }
 
     fn over(&self, x: i64, y: i64, under: [f32; 4]) -> [f32; 4] {
-        self.view.over(x, y, under)
+        self.view
+            .as_ref()
+            .map_or(under, |view| view.over(x, y, under))
     }
 
     fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
-        Some(&self.view)
+        self.view.as_deref()
+    }
+
+    fn projected_revision(&self) -> Option<u64> {
+        self.projection
     }
 }
 

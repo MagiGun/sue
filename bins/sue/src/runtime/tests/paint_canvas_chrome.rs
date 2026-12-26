@@ -1024,6 +1024,164 @@ fn start_drop_opens_one_new_canvas_and_keeps_the_one_already_open() {
 }
 
 #[test]
+fn world_space_first_save_asks_then_a_native_drop_restores_the_scene() {
+    use sue_paint::{anim, three::world};
+
+    let mut author = PaintDriver::new("world-first-save");
+    let first = current(&author);
+    let previous = author.root.join("previous.sue");
+    author.runtime.save_project_to(&previous).unwrap();
+    let original = std::fs::read(&previous).unwrap();
+    author.command("file.start_page");
+    author.settle(4);
+    author.runtime.request(
+        ShellRequest::Create {
+            applet: paint_id(),
+            key: "world".to_owned(),
+        },
+        &mut NoTextures,
+        author.now,
+    );
+    author.settle(8);
+    let scene = current(&author);
+    assert_ne!(scene, first);
+    let arena = &author.runtime.engine.world.arena;
+    assert!(arena.get_by_id(first).is_ok());
+    let layers = sue_model::picture::layers(arena, scene);
+    let camera = layers
+        .iter()
+        .copied()
+        .find(|&id| world::is_world(arena, id))
+        .unwrap();
+    let members = world::members(arena, scene, camera);
+    assert_eq!(members.len(), 1);
+    let camera_controls = |driver: &mut PaintDriver| {
+        super::paint_3d::step_named(driver, Vec::new())
+            .iter()
+            .any(|(label, _)| label == "New plane")
+            || driver.rect_of("New plane").is_some()
+    };
+    assert!(camera_controls(&mut author));
+
+    let path = author.root.join("scene.SUE");
+    author.step(vec![key(egui::Key::S, egui::Modifiers::COMMAND)]);
+    author.settle(4);
+    let pick = author
+        .runtime
+        .pending_pick()
+        .expect("choose the scene's native file");
+    assert_eq!(pick.extensions, ["sue"]);
+    assert_eq!(pick.project_document, Some(scene));
+    assert!(
+        author
+            .runtime
+            .answer_pick(&path, &mut NoTextures, author.now)
+    );
+    assert_eq!(author.runtime.project(), Some(path.as_path()));
+    assert_eq!(std::fs::read(&previous).unwrap(), original);
+
+    // With no recovery store a drop cannot silently replace dirty art.
+    let mut reader = PaintDriver::new("world-native-drop");
+    let other = current(&reader);
+    reader.command("layer.new");
+    reader.settle(6);
+    let before = sue_model::picture::layers(&reader.runtime.engine.world.arena, other);
+    let depth = reader.runtime.engine.history.depth();
+    let canvas = pictures_drawn(&main_frame(&mut reader, Vec::new(), &[]))[0];
+    let drop_on_canvas = |driver: &mut PaintDriver, file: &PathBuf| {
+        main_frame(
+            driver,
+            vec![egui::Event::PointerMoved(canvas.center())],
+            &[],
+        );
+        main_frame(driver, Vec::new(), std::slice::from_ref(file));
+        driver.settle(6);
+    };
+    drop_on_canvas(&mut reader, &path);
+    assert!(
+        reader
+            .runtime
+            .shell
+            .message()
+            .is_some_and(|(_, error)| error)
+    );
+    assert_eq!(current(&reader), other);
+    assert_eq!(reader.runtime.engine.history.depth(), depth);
+    assert_eq!(
+        sue_model::picture::layers(&reader.runtime.engine.world.arena, other),
+        before
+    );
+
+    reader
+        .runtime
+        .save_project_to(&reader.root.join("other.sue"))
+        .unwrap();
+    let fake = picture_file(&reader.root, "wrong.sue");
+    drop_on_canvas(&mut reader, &fake);
+    assert_eq!(current(&reader), other);
+    assert_eq!(
+        sue_model::picture::layers(&reader.runtime.engine.world.arena, other),
+        before
+    );
+    drop_on_canvas(&mut reader, &path);
+    assert_eq!(current(&reader), scene);
+    assert_eq!(reader.runtime.project(), Some(path.as_path()));
+    let arena = &reader.runtime.engine.world.arena;
+    assert!(arena.get_by_id(other).is_err());
+    assert!(arena.get_by_id(first).is_ok());
+    assert_eq!(sue_model::picture::layers(arena, scene), layers);
+    assert_eq!(world::members(arena, scene, camera), members);
+    assert_eq!(anim::length(arena, scene), 96);
+    assert!(
+        reader
+            .runtime
+            .applets
+            .get(&paint_id())
+            .unwrap()
+            .unsaved(arena)
+            .is_empty()
+    );
+    assert!(camera_controls(&mut reader));
+}
+
+#[test]
+fn world_space_start_drop_keeps_current_edits_in_recovery() {
+    let mut author = PaintDriver::new("world-drop-start-source");
+    author.command("layer.new.world");
+    author.settle(4);
+    let scene = current(&author);
+    let path = author.root.join("scene.sue");
+    author.runtime.save_project_to(&path).unwrap();
+
+    let (runtime, root) = runtime("world-drop-start");
+    let mut reader = PaintDriver::with(runtime.remembering(true), root);
+    reader.command("layer.new");
+    reader.settle(4);
+    let other = current(&reader);
+    let before = sue_model::picture::layers(&reader.runtime.engine.world.arena, other);
+    reader.command("file.start_page");
+    reader.settle(4);
+    assert!(reader.runtime.shell.hub_open());
+    main_frame(&mut reader, Vec::new(), &[path]);
+    reader.settle(6);
+    assert_eq!(current(&reader), scene);
+    let arena = &reader.runtime.engine.world.arena;
+    assert!(
+        sue_model::picture::layers(arena, scene)
+            .into_iter()
+            .any(|id| sue_paint::three::world::is_world(arena, id))
+    );
+    let kept = reader
+        .runtime
+        .work()
+        .unsaved()
+        .next()
+        .expect("previous work");
+    let recovered = kept.load().unwrap().arena(&sue_model::registry()).unwrap();
+    assert_eq!(sue_model::picture::layers(&recovered, other), before);
+}
+
+#[test]
 fn start_launch_checkbox_is_a_setting_and_its_undo_leaves_painting_alone() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = PaintDriver::new("start-launch-option");

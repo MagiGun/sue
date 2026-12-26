@@ -4,9 +4,16 @@ use sue_paint::three::{self, world};
 
 fn click(paint: &mut PaintDriver, name: &str) {
     let controls = step_named(paint, Vec::new());
+    let canvas = paint
+        .ctx
+        .read_response(egui::Id::unique("sue-paint-canvas"))
+        .map(|r| r.rect);
+    // A scrolled inspector may also advertise the action below its clip.
+    // Prefer the stage control when it is present.
     let at = controls
         .iter()
-        .find(|(n, _)| n == name)
+        .filter(|(n, r)| n == name && (0.0..900.).contains(&r.center().y))
+        .max_by_key(|(_, r)| canvas.is_some_and(|c| c.contains(r.center())))
         .map(|(_, r)| *r)
         .or_else(|| paint.rect_of(name))
         .unwrap_or_else(|| {
@@ -118,4 +125,183 @@ fn world_space_house_and_face_camera_are_reversible() {
     paint.settle(3);
     assert!(world::members(&paint.runtime.engine.world.arena, pic, id).is_empty());
     assert!(drawing(&paint) == blank);
+}
+
+fn stage_center(paint: &PaintDriver) -> egui::Pos2 {
+    paint
+        .ctx
+        .read_response(egui::Id::unique("sue-paint-canvas"))
+        .unwrap()
+        .rect
+        .center()
+}
+
+fn arrange_plane(tag: &str) -> (PaintDriver, sue_core::EntityId, sue_core::EntityId) {
+    let mut paint = PaintDriver::new(tag);
+    paint.command("layer.new.world");
+    paint.settle(7);
+    let world = camera(&paint);
+    click(&mut paint, "New plane");
+    let plane = world::members(&paint.runtime.engine.world.arena, picture(&paint), world)[0];
+    click(&mut paint, "Back to World Space");
+    paint.settle(6);
+    (paint, world, plane)
+}
+
+fn at(paint: &PaintDriver, member: sue_core::EntityId) -> three::Placement {
+    three::Placement::of(paint.runtime.engine.world.arena.get_by_id(member).unwrap())
+}
+
+#[test]
+fn world_space_pick_drag_turn_frame_and_restore_keep_the_source() {
+    let (mut d, world, plane) = arrange_plane("stage-drag");
+    let source = pixels(&d, plane);
+    let start = at(&d, plane);
+    let center = stage_center(&d);
+    let before = arena_bytes(&d);
+    let undo = d.runtime.engine.history.depth();
+    d.drag(
+        center,
+        center + vec2(60., 22.),
+        egui::PointerButton::Primary,
+    );
+    d.settle(5);
+    let moved = at(&d, plane);
+    assert!(
+        moved.position[0] > start.position[0] && moved.position[1] < start.position[1],
+        "{moved:?}"
+    );
+    assert_eq!(d.runtime.engine.history.depth(), undo + 1);
+    d.command("edit.undo");
+    d.settle(4);
+    assert!(arena_bytes(&d) == before);
+    click(&mut d, "Turn");
+    d.drag(
+        center,
+        center + vec2(70., 20.),
+        egui::PointerButton::Primary,
+    );
+    d.settle(5);
+    let turned = at(&d, plane);
+    assert!(turned.turn[0].abs() > 20.);
+    let camera =
+        |d: &PaintDriver| three::View3D::of(d.runtime.engine.world.arena.get_by_id(world).unwrap());
+    let shot = camera(&d);
+    click(&mut d, "Frame plane");
+    d.settle(4);
+    assert_ne!(camera(&d), shot);
+    let controls = step_named(&mut d, Vec::new());
+    let options: Vec<_> = controls
+        .iter()
+        .filter(|(n, _)| n == "Previous view")
+        .collect();
+    let before = d.runtime.engine.history.depth();
+    click(&mut d, "Previous view");
+    d.settle(4);
+    assert_eq!(
+        d.runtime.engine.history.depth(),
+        before + 1,
+        "Previous view targets: {options:?}"
+    );
+    assert_eq!(camera(&d), shot);
+    assert_eq!(at(&d, plane), turned);
+    assert!(pixels(&d, plane) == source);
+}
+
+#[test]
+fn world_space_projected_ink_lands_on_the_translated_plane() {
+    let (mut d, _, plane) = arrange_plane("stage-pen");
+    let center = stage_center(&d);
+    d.drag(
+        center,
+        center + vec2(110., 0.),
+        egui::PointerButton::Primary,
+    );
+    d.settle(5);
+    click(&mut d, "Draw here");
+    d.settle(5);
+    let undo = d.runtime.engine.history.depth();
+    let center = stage_center(&d);
+    let start = arena_bytes(&d);
+    d.drag(
+        center - vec2(20., 6.),
+        center + vec2(20., 6.),
+        egui::PointerButton::Primary,
+    );
+    d.settle(6);
+    assert_eq!(d.runtime.engine.history.depth(), undo + 1);
+    let tile = sue_paint::doc::raster(&d.runtime.engine.world.arena, plane).unwrap();
+    let width = tile.width() as usize;
+    let ink = tile
+        .bytes()
+        .unwrap()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p[3] > 0)
+        .map(|(index, _)| index % width)
+        .collect::<Vec<_>>();
+    assert!(
+        !ink.is_empty() && ink.iter().all(|&x| x + 25 < width / 2),
+        "stroke landed at flat screen coordinates"
+    );
+    let after = arena_bytes(&d);
+    d.command("edit.undo");
+    d.settle(5);
+    assert!(arena_bytes(&d) == start);
+    d.command("edit.redo");
+    d.settle(5);
+    assert!(arena_bytes(&d) == after);
+    click(&mut d, "Flat view");
+    click(&mut d, "Back to World Space");
+    assert!(arena_bytes(&d) == after);
+}
+
+#[test]
+fn world_space_key_layer_and_drag_at_a_later_frame_are_separate_from_camera_keys() {
+    use sue_core::Time;
+    use sue_paint::anim::{self, motion};
+    let (mut d, world, plane) = arrange_plane("stage-key");
+    d.command("anim.timeline.new");
+    d.settle(3);
+    crate::runtime::tests::paint_anim::press(&mut d, egui::Key::Enter);
+    d.settle(6);
+    let pic = picture(&d);
+    let rate = anim::timeline(&d.runtime.engine.world.arena, pic)
+        .unwrap()
+        .rate;
+    click(&mut d, "Key layer");
+    d.settle(4);
+    let original = at(&d, plane);
+    let sample = |d: &PaintDriver, i| {
+        motion::placement_at(
+            &d.runtime.engine.world.arena,
+            plane,
+            Time::from_frames(i, rate),
+        )
+        .expect("world placement")
+    };
+    assert_eq!(sample(&d, 0), original);
+    for _ in 0..8 {
+        d.command("anim.next");
+    }
+    d.settle(4);
+    let center = stage_center(&d);
+    let depth = d.runtime.engine.history.depth();
+    d.drag(center, center + vec2(50., 0.), egui::PointerButton::Primary);
+    d.settle(5);
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(at(&d, plane), original);
+    let last = sample(&d, 8).position[0];
+    let mid = sample(&d, 4).position[0];
+    assert!(
+        mid > 0. && mid < last,
+        "keyed translation at frames 5 and 9 was {mid} and {last}"
+    );
+    assert_eq!(sample(&d, 0), original);
+    assert!(motion::camera_at(&d.runtime.engine.world.arena, world, Time::ZERO).is_none());
+    d.command("edit.undo");
+    d.settle(4);
+    assert_eq!(sample(&d, 8), original);
 }

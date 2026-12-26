@@ -201,6 +201,7 @@ impl SuePaint {
             )),
         };
         let response = ui.interact(viewport, salt, Sense::click_and_drag());
+        self.prepare_world_input(&cx.world.arena);
         self.canvas_input(ui, viewport, &response, size, cx);
         if let Some(doc) = self.doc() {
             window::track_view(doc, viewport, doc.view, size);
@@ -224,6 +225,7 @@ impl SuePaint {
         self.light_table_launcher(ui, viewport, size, cx, theme);
         self.placement_ui(ui, viewport, size, cx, theme);
         self.pose_drop_ui(ui, &response, size, cx, theme);
+        self.world_strip(ui, viewport, size, cx, theme);
         self.world_return_ui(ui, viewport, cx, theme);
         if self.ruler_bar {
             self.ruler_bars(ui, viewport, size, theme);

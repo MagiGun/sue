@@ -19,6 +19,65 @@ use super::{
 };
 use crate::dialogs::{Dialog, NewDialog, PressureDialog};
 use crate::doc::{self, NewPicture};
+use crate::three::world;
+
+const WORLD_SIZE: [u32; 2] = [1280, 720];
+
+impl SuePaint {
+    /// START can run before Paint has ever drawn a frame. Load the saved
+    /// workspace first so it cannot hide the camera controls on first use.
+    fn world_workspace(&mut self, cx: &AppletContext<'_>, timeline: bool) {
+        use crate::dock::Palette;
+
+        self.load_extras(cx);
+        let form = cx.view.form_factor;
+        if self.laid_for != Some(form) {
+            self.lay_out_for(form);
+        }
+        if form == sue_platform::FormFactor::Desktop {
+            if timeline {
+                self.show_palette(Palette::Timeline);
+            }
+        } else {
+            // Simple Mode and compact Studio Mode share this sheet.
+            self.sheet = Some(crate::phone::Sheet::Desktop(Palette::ToolProperty));
+        }
+    }
+
+    /// A drawing plane ready for the pen, with a camera and four seconds
+    /// of tracks. Always start with a fresh picture, even from a busy START.
+    fn start_world(&mut self, cx: &mut AppletContext<'_>) {
+        use crate::panels::timeline::forms::TimelineForm;
+        use crate::panels::tool_property::world::Action;
+
+        let [width, height] = WORLD_SIZE;
+        let spec = NewPicture {
+            name: tr!("world-model-name"),
+            width,
+            height,
+            ..NewPicture::default()
+        };
+        let before = self.picture();
+        self.make_picture(cx, &spec);
+        let Some(picture) = self.picture().filter(|id| Some(*id) != before) else {
+            return;
+        };
+        let Some(plane) = self.layer() else { return };
+        self.world_workspace(cx, true);
+        self.run("layer.new.world", cx);
+        if !self
+            .layer()
+            .is_some_and(|id| world::is_world(cx.arena(), id))
+        {
+            return;
+        }
+        self.world_action(cx, Action::Attach(plane));
+        let mut form = TimelineForm::new_timeline(cx.arena(), picture);
+        form.length = form.fps * 4;
+        form.end = form.length;
+        self.timeline_form_ok(cx, &form);
+    }
+}
 
 impl SueApplet for SuePaint {
     fn manifest(&self) -> AppletManifest {
@@ -445,6 +504,12 @@ impl SueApplet for SuePaint {
             // A layered picture opens as it is.
             let first = self.picture().is_none();
             self.activate(&cx.world.arena, entity);
+            // A project's default raster may be a World Space plane. Start
+            // in the saved scene instead of showing that plane in isolation.
+            if first && self.world_for_selection(cx.arena()).is_some() {
+                self.world_workspace(cx, crate::anim::timeline(cx.arena(), entity).is_some());
+                self.enter_world(cx);
+            }
             if first
                 && self.story_here(&cx.world.arena).is_some()
                 && cx
@@ -585,6 +650,9 @@ impl SueApplet for SuePaint {
             sue_wm::FileTemplate::new(tr!("picture"), tr!("animation"), "animation");
         animation.canvas = Some([1920, 1080]);
         templates.insert(3.min(templates.len()), animation);
+        let mut world = sue_wm::FileTemplate::new(tr!("picture"), tr!("world-model-name"), "world");
+        world.canvas = Some(WORLD_SIZE);
+        templates.insert(1.min(templates.len()), world);
         templates.push(sue_wm::FileTemplate::new(
             tr!("picture"),
             tr!("custom-ellipsis"),
@@ -598,6 +666,8 @@ impl SueApplet for SuePaint {
             if !crate::starter::open(self, cx) {
                 return;
             }
+        } else if key == "world" {
+            crate::launchers::one_step(cx, tr!("world-model-name"), |cx| self.start_world(cx));
         } else if key == "animation" {
             let mut dialog = NewDialog::new(&NewPicture::default());
             dialog.choose(crate::dialogs::Project::Animation);

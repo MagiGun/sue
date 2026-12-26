@@ -23,7 +23,7 @@ use view::View;
 #[derive(Default)]
 pub(crate) struct Graph {
     pub(crate) open: bool,
-    target: Option<(EntityId, EntityId, Rate, u32)>,
+    target: Option<(EntityId, EntityId, Rate, u32, Option<EntityId>)>,
     last_frame: Option<u32>,
     channel: usize,
     view: Option<View>,
@@ -86,13 +86,15 @@ struct Source<'a> {
     frame: u32,
     size: [u32; 2],
     camera: bool,
+    world: Option<EntityId>,
     locked: bool,
     channel: usize,
 }
 
 impl<'a> Source<'a> {
     /// A 3D layer has a camera inside the layer as well as its placement
-    /// on the canvas. Camera folders keep their own 2D channel set.
+    /// on the canvas. In a world the camera lives on a separate layer,
+    /// and a member shows its world placement alongside its 2D motion.
     fn channels(self) -> &'static [&'static str] {
         const LAYER_3D: [&str; 15] = {
             let [x, y, scale, angle, cx, cy, opacity] = motion::VALUES;
@@ -114,8 +116,17 @@ impl<'a> Source<'a> {
                 three::TRAVEL,
             ]
         };
+        const MEMBER: [&str; 14] = {
+            let [x, y, z, yaw, pitch, roll, scale] = motion::PLACEMENT_VALUES;
+            let [u, v, zoom, angle, cx, cy, opacity] = motion::VALUES;
+            [
+                x, y, z, yaw, pitch, roll, scale, u, v, zoom, angle, cx, cy, opacity,
+            ]
+        };
         if self.camera {
             &camera::VALUES
+        } else if self.world.is_some() {
+            &MEMBER
         } else if three::world::is_camera(self.entity) {
             &LAYER_3D
         } else if self.entity.class() == three::CLASS {
@@ -151,9 +162,12 @@ impl<'a> Source<'a> {
 
     fn multiplier(self) -> f64 {
         match self.name() {
-            motion::SCALE | camera::SCALE | motion::OPACITY | camera::OPACITY | three::MANGA => {
-                100.0
-            }
+            motion::SCALE
+            | camera::SCALE
+            | motion::OPACITY
+            | camera::OPACITY
+            | three::MANGA
+            | three::OBJECT_SCALE => 100.0,
             camera::ANGLE => 1.0_f64.to_degrees(),
             _ => 1.0,
         }
@@ -161,9 +175,26 @@ impl<'a> Source<'a> {
 
     fn suffix(self) -> &'static str {
         match self.name() {
-            motion::SCALE | camera::SCALE | motion::OPACITY | camera::OPACITY | three::MANGA => "%",
-            camera::ANGLE | motion::ROTATION | three::YAW | three::PITCH | three::FOV => "°",
-            three::PAN_X | three::PAN_Y | three::DISTANCE => "",
+            motion::SCALE
+            | camera::SCALE
+            | motion::OPACITY
+            | camera::OPACITY
+            | three::MANGA
+            | three::OBJECT_SCALE => "%",
+            camera::ANGLE
+            | motion::ROTATION
+            | three::YAW
+            | three::PITCH
+            | three::FOV
+            | three::OBJECT_YAW
+            | three::OBJECT_PITCH
+            | three::OBJECT_ROLL => "°",
+            three::PAN_X
+            | three::PAN_Y
+            | three::DISTANCE
+            | three::OBJECT_X
+            | three::OBJECT_Y
+            | three::OBJECT_Z => "",
             _ => "px",
         }
     }
@@ -174,6 +205,10 @@ impl<'a> Source<'a> {
             three::PITCH => value.clamp(-89.0, 89.0),
             three::DISTANCE => value.max(0.5),
             three::FOV => value.clamp(5.0, 150.0),
+            three::OBJECT_SCALE => value.clamp(
+                f64::from(*three::Placement::SCALES.start()),
+                f64::from(*three::Placement::SCALES.end()),
+            ),
             camera::SCALE => value.max(0.01),
             motion::SCALE => value.max(0.001),
             _ => value,
@@ -182,7 +217,12 @@ impl<'a> Source<'a> {
 
     fn step(self) -> f64 {
         match self.name() {
-            three::PAN_X | three::PAN_Y | three::DISTANCE => 0.1,
+            three::PAN_X
+            | three::PAN_Y
+            | three::DISTANCE
+            | three::OBJECT_X
+            | three::OBJECT_Y
+            | three::OBJECT_Z => 0.1,
             _ => 1.0,
         }
     }
@@ -203,6 +243,9 @@ impl<'a> Source<'a> {
         if self.camera {
             return camera::values(self.arena, self.entity.id(), Some(time), self.size)
                 [self.channel];
+        }
+        if self.world.is_some() && self.channel < motion::PLACEMENT_VALUES.len() {
+            return three::Placement::of(self.entity).values()[self.channel].1;
         }
         let view = || three::View3D::of(self.entity);
         match self.name() {
@@ -294,6 +337,15 @@ impl<'a> Source<'a> {
                     value,
                     Ease::Smooth,
                 )
+            } else if motion::PLACEMENT_VALUES.contains(&self.name()) {
+                motion::key_placement_value(
+                    self.arena,
+                    self.entity.id(),
+                    time,
+                    self.name(),
+                    value,
+                    Ease::Smooth,
+                )?
             } else {
                 motion::key(
                     self.arena,
@@ -451,7 +503,11 @@ impl SuePaint {
         };
         let frame = self.doc().map_or(0, |doc| doc.frame);
         let layer = entity.id();
+        let world = three::world::owner(arena, layer);
         let locked = picture::is_locked(entity)
+            || world.is_some_and(|id| !three::scene::editable(arena, id))
+            || anim::track_for_layer(arena, sequence, layer)
+                .is_some_and(|index| sequence.tracks[index].locked)
             || anim::setup::track_of_layer(sequence, layer)
                 .is_some_and(|index| sequence.tracks[index].locked)
             || doc::folders_around(arena, layer)
@@ -470,10 +526,11 @@ impl SuePaint {
                 .and_then(picture::size)
                 .unwrap_or([0, 0]),
             camera: camera::is_camera(arena, layer),
+            world,
             locked,
             channel: graph.channel,
         };
-        let target = (picture, layer, sequence.rate, source.length);
+        let target = (picture, layer, sequence.rate, source.length, source.world);
         if graph.target != Some(target)
             || source.channel >= source.channels().len()
             || (graph.last_frame.is_none() && source.keys().is_empty())

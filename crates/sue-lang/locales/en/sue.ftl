@@ -109,3 +109,6 @@ image-drop-title = Download dropped image?
 image-drop-question = The browser provided a link. Download the image from { $domain } without signing in?
 image-drop-download = Download
 image-drop-failed = Could not download this image. Try copying and pasting it or dropping a saved file.
+
+project-open-preview = Finish or cancel the current preview before opening a project.
+project-open-unsaved = Sue could not keep a recovery copy. Save the current work before opening a project.

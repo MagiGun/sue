@@ -2,6 +2,8 @@ use super::*;
 use crate::three::world;
 use sue_core::{Entity, ReversibleTransaction};
 
+mod coverage;
+
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
 
@@ -143,6 +145,20 @@ fn equal_depth_uses_layer_order_masks_frame_opacity_and_visibility() {
     let still = s.draw(world::home(), None);
     assert_eq!(pixel(&still, 7, 5), BLUE);
     assert_eq!(pixel(&still, 8, 5), RED);
+    let at = |x, frame: Option<&FrameView>| {
+        pick(
+            &s.arena,
+            s.picture,
+            s.world,
+            &world::home(),
+            [x, 5.5],
+            frame,
+            true,
+        )
+        .unwrap()
+    };
+    assert_eq!(at(7.5, None).id, bottom);
+    assert_eq!(at(8.5, None).id, top);
     let mut frame = FrameView {
         opacities: vec![(top, 0.5)],
         ..FrameView::default()
@@ -152,6 +168,7 @@ fn equal_depth_uses_layer_order_masks_frame_opacity_and_visibility() {
         [128, 0, 128, 255]
     );
     frame.hidden.insert(top);
+    assert_eq!(at(8.5, Some(&frame)).id, bottom);
     assert_eq!(pixel(&s.draw(world::home(), Some(&frame)), 8, 5), BLUE);
     s.arena
         .get_by_id_mut(bottom)
@@ -186,6 +203,23 @@ fn a_tilted_drawing_crosses_a_cube_in_the_same_frame() {
         },
     );
     let both = s.draw(world::home(), None);
+    let hit = |x| {
+        pick(
+            &s.arena,
+            s.picture,
+            s.world,
+            &world::home(),
+            [x, 48.5],
+            None,
+            true,
+        )
+        .unwrap()
+    };
+    assert_eq!(hit(40.5).id, art);
+    assert_eq!(hit(55.5).id, cube);
+    assert!(!hit(55.5).blank);
+    assert!(hit(55.5).depth.is_finite());
+    assert_eq!(hit(71.5).id, art);
     assert_eq!(
         pixel(&both, 40, 48),
         RED,
@@ -437,4 +471,126 @@ fn world_space_guide_aligns_with_a_turned_plane_and_stays_out_of_output() {
         assert!(before == scene.draw(view, None));
         assert_eq!(pixel(&before, 64, 48), RED);
     }
+}
+
+#[test]
+fn pick_through_clear_texels_then_fall_back_to_the_nearest_sheet() {
+    let mut s = Scene::new([48; 2]);
+    let back = s.plane(BLUE);
+    let front = s.plane([255, 31, 72, 0]);
+    s.place(
+        front,
+        Placement {
+            position: [0., 0., 1.],
+            scale: 0.3,
+            ..Default::default()
+        },
+    );
+    let hit =
+        |p, f: Option<&FrameView>| pick(&s.arena, s.picture, s.world, &world::home(), p, f, true);
+    let visible = hit([24.5; 2], None).unwrap();
+    assert_eq!(visible.id, back);
+    assert!(!visible.blank);
+    let mut frame = FrameView::default();
+    frame.hidden.insert(back);
+    let blank = hit([24.5; 2], Some(&frame)).unwrap();
+    assert_eq!(blank.id, front);
+    assert!(blank.blank && blank.depth < visible.depth);
+    assert!(hit([3.5; 2], Some(&frame)).is_none());
+    assert!(hit([f32::NAN; 2], None).is_none());
+}
+
+#[test]
+fn drawing_uses_member_motion_world_offset_and_the_live_placement_before_keys() {
+    let mut s = Scene::new([96; 2]);
+    let id = s.plane(RED);
+    for (layer, offset) in [(s.world, 3_i64), (id, 5)] {
+        s.arena
+            .get_by_id_mut(layer)
+            .unwrap()
+            .properties_mut()
+            .set(picture::X, offset);
+    }
+    let mut frame = FrameView {
+        moves: vec![
+            (id, [1., 0., 0., 1., -2., 0.]),
+            (s.world, [1., 0., 0., 1., -7., 0.]),
+        ],
+        pins: vec![(
+            id,
+            crate::composite::PinWarp::new(
+                s.size,
+                vec![warp::Pin::at([20., 20.]).dragged([21., 20.])],
+            )
+            .unwrap(),
+        )],
+        world_placements: vec![(
+            id,
+            Placement {
+                position: [0.5, 0., 0.],
+                ..Default::default()
+            },
+        )],
+        ..FrameView::default()
+    };
+    let map =
+        |frame: &FrameView| drawing(&s.arena, s.world, id, &world::home(), Some(frame)).unwrap();
+    let keyed = map(&frame);
+    assert!((keyed.center().unwrap()[0] - (48. + 5. + 2. + 1. + 16. + 3. + 7.)).abs() < 0.005);
+    frame.world_place = Some((
+        id,
+        Placement {
+            position: [0.25, 0., 0.],
+            ..Default::default()
+        },
+    ));
+    let live = map(&frame);
+    assert!((live.center().unwrap()[0] - keyed.center().unwrap()[0] + 8.).abs() < 0.005);
+    let p = live.to_canvas([26.5, 32.5]).unwrap();
+    let q = live.to_plane(p).unwrap();
+    assert!((q[0] - 26.5).abs().max((q[1] - 32.5).abs()) < 0.005);
+    assert!(live.corners().is_some());
+    assert!(live.to_plane([3., 30.]).is_none());
+    assert!(live.to_plane([f32::INFINITY, 30.]).is_none());
+    for target in [id, s.world] {
+        let hidden = frame.clone().hiding([target]);
+        assert!(drawing(&s.arena, s.world, id, &world::home(), Some(&hidden)).is_none());
+        let mut faded = frame.clone();
+        faded.opacities.push((target, 0.));
+        assert!(drawing(&s.arena, s.world, id, &world::home(), Some(&faded)).is_none());
+    }
+}
+
+#[test]
+fn guide_following_key_and_drag_matches_the_stored_placement() {
+    let mut s = Scene::new([96; 2]);
+    let back = s.plane(BLUE);
+    let id = s.plane(RED);
+    s.place(
+        back,
+        Placement {
+            scale: 0.5,
+            ..Default::default()
+        },
+    );
+    let mut frame = FrameView {
+        world_guide: true,
+        world_edit: Some(id),
+        ..Default::default()
+    };
+    let still = s.draw(world::home(), Some(&frame));
+    let moved = Placement {
+        position: [0.4, 0., 0.],
+        turn: [17., -7., 0.],
+        scale: 1.,
+    };
+    frame.world_placements.push((id, moved));
+    let keyed = s.draw(world::home(), Some(&frame));
+    assert!(still != keyed);
+    frame.world_place = Some((id, Placement::default()));
+    assert!(still == s.draw(world::home(), Some(&frame)));
+    frame.world_place = None;
+    frame.world_placements.clear();
+    s.place(id, moved);
+    assert!(keyed == s.draw(world::home(), Some(&frame)));
 }

@@ -10,6 +10,7 @@ fn source(arena: &Arena, layer: EntityId) -> Source<'_> {
         frame: 3,
         size: [64, 64],
         camera: false,
+        world: three::world::owner(arena, layer),
         locked: false,
         channel: 0,
     }
@@ -110,4 +111,87 @@ fn graph_camera_values_use_degrees_model_units_and_percent_alongside_2d_keys() {
         .channels(),
         &camera::VALUES
     );
+}
+
+#[test]
+fn a_world_member_edits_one_axis_at_a_time_with_its_own_units_and_baseline() {
+    let mut arena = Arena::new();
+    let (mut create, picture) = doc::create(&doc::NewPicture {
+        width: 32,
+        height: 32,
+        ..Default::default()
+    })
+    .unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, camera) = three::world::create(&arena, picture, None).unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, plane) = three::world::add_plane(&arena, picture, camera).unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, model) = three::world::add_object(&arena, picture, camera, 0).unwrap();
+    create.apply(&mut arena).unwrap();
+    let base = three::Placement {
+        position: [1., 2., -3.],
+        turn: [45., 30., 15.],
+        scale: 1.5,
+    };
+    for layer in [plane, model] {
+        three::world::place(&arena, camera, layer, &base)
+            .unwrap()
+            .apply(&mut arena)
+            .unwrap();
+        let field = channel(&arena, layer, three::OBJECT_Z);
+        assert_eq!(&field.channels()[..7], &motion::PLACEMENT_VALUES);
+        assert_eq!(&field.channels()[7..], &motion::VALUES);
+        assert_eq!(field.current(), -3.);
+        assert_eq!(field.suffix(), "");
+        assert_eq!(field.step(), 0.1);
+        let mut action = Action::default();
+        let pick = field.add([4., 1.], &mut action).unwrap();
+        action.edit.unwrap().apply(&mut arena).unwrap();
+        let field = channel(&arena, layer, three::OBJECT_Z);
+        assert_eq!(field.first_keyed(), field.channel);
+        assert_eq!(field.keys().len(), 2);
+        assert_eq!(field.keys()[0].value, -3.);
+        let drag = field.propose(pick, [8., 7.]).unwrap();
+        let mut action = Action::default();
+        Graph::default().commit(field, drag, &mut action);
+        action.edit.unwrap().apply(&mut arena).unwrap();
+        let time = source(&arena, layer).time(8);
+        for (name, suffix, value) in [
+            (three::OBJECT_X, "", -1.),
+            (three::OBJECT_Y, "", 0.25),
+            (three::OBJECT_YAW, "°", 540.),
+            (three::OBJECT_PITCH, "°", -175.),
+            (three::OBJECT_ROLL, "°", 181.),
+            (three::OBJECT_SCALE, "%", 350.),
+        ] {
+            let field = channel(&arena, layer, name);
+            assert_eq!(field.suffix(), suffix);
+            let mut action = Action::default();
+            field.add([8., value], &mut action).unwrap();
+            action.edit.unwrap().apply(&mut arena).unwrap();
+        }
+        assert_eq!(motion::placement_at(&arena, layer, Time::ZERO), Some(base));
+        assert_eq!(
+            motion::placement_at(&arena, layer, time),
+            Some(three::Placement {
+                position: [-1., 0.25, 7.],
+                turn: [540., -175., 181.],
+                scale: 3.5,
+            })
+        );
+        assert_eq!(motion::camera_at(&arena, layer, time), None);
+        let scale = channel(&arena, layer, three::OBJECT_SCALE);
+        assert_eq!(
+            scale.bounded(100.),
+            f64::from(*three::Placement::SCALES.end())
+        );
+        assert_eq!(
+            scale.bounded(0.),
+            f64::from(*three::Placement::SCALES.start())
+        );
+    }
+    let camera = source(&arena, camera);
+    assert!(camera.channels().contains(&three::TRAVEL));
+    assert!(!camera.channels().contains(&three::OBJECT_Z));
 }

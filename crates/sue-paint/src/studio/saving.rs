@@ -309,6 +309,16 @@ impl SuePaint {
                     });
                 }
             }
+            // A new scene needs a native destination of its own. Save As
+            // keeps the previously open project intact and preserves the
+            // world even if the preferred picture format is CLIP.
+            None if !self.saved_at.contains_key(&picture)
+                && sue_model::picture::layers(cx.arena(), picture)
+                    .into_iter()
+                    .any(|id| crate::three::world::is_world(cx.arena(), id)) =>
+            {
+                cx.request(ShellRequest::Command("file.save_as".to_owned()));
+            }
             None if crate::clip_io::saves_clip(cx) => match self.clip_paths.get(&picture) {
                 Some(path) => {
                     let path = path.clone();

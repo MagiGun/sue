@@ -669,7 +669,7 @@ pub(super) fn gather_view<'a>(
     options: RenderOptions,
     view: Option<&FrameView>,
 ) -> Vec<Layer<'a>> {
-    super::scene::CameraRasters::default().gather(arena, picture, options, view)
+    super::scene::CameraRasters::default().gather(arena, picture, options, view, None)
 }
 
 /// The layers of `picture`, bottom first, ready to composite: each folder
@@ -749,6 +749,7 @@ impl Compositor {
             self.picture,
             RenderOptions::default(),
             self.view.as_ref(),
+            self.live.as_deref(),
         )
     }
 
@@ -759,7 +760,9 @@ impl Compositor {
     pub(super) fn attach(&mut self, arena: &Arena, layers: &mut [Layer<'_>], find: bool) {
         let mut all = Vec::new();
         every_layer(layers, &mut all);
-        if let Some(live) = &self.live {
+        if let Some(live) = &self.live
+            && live.projected_revision().is_none()
+        {
             for layer in &mut all {
                 if layer.id == Some(live.layer()) {
                     layer.live = Some(live.clone());

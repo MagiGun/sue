@@ -10,13 +10,18 @@ use sue_model::{Geometry, PrimKind, class};
 use super::{CLASS, Camera, Placement, Quick, SHAPES, View3D};
 use crate::doc::{self, Edit};
 
+mod geometry;
 pub mod render;
+pub use geometry::{
+    face_viewer, fit_at_frame, fit_plane, move_at_depth, move_in_view, plane_in_view,
+};
 pub use render::render;
 #[cfg(test)]
 mod tests;
 
 const WORLD: &str = "view3d.world";
 const FACING: &str = "view3d.face_planes";
+const PLANE_FACING: &str = "view3d.face_camera";
 const CAMERA: &str = "sue.paint.world";
 
 /// Whether this is a World Space camera layer.
@@ -59,13 +64,42 @@ pub fn members(arena: &Arena, picture: EntityId, world: EntityId) -> Vec<EntityI
         .collect()
 }
 
-/// Whether every drawing faces the camera. The stored turns stay intact.
+/// Whether drawings face the camera by default. The stored turns stay intact.
 #[must_use]
 pub fn facing(arena: &Arena, world: EntityId) -> bool {
     is_world(arena, world)
         && arena
             .get_by_id(world)
             .is_ok_and(|layer| layer.property(FACING).and_then(Value::as_bool) == Some(true))
+}
+
+fn is_plane(arena: &Arena, layer: &Entity) -> bool {
+    matches!(layer.class(), class::LAYER | class::IMAGE)
+        || crate::anim::is_animation_folder(arena, layer.id())
+}
+
+/// The drawing's own facing choice, or `None` to follow its camera's setting.
+#[must_use]
+pub fn plane_facing(arena: &Arena, id: EntityId) -> Option<bool> {
+    let layer = arena
+        .get_by_id(id)
+        .ok()
+        .filter(|layer| is_plane(arena, layer))?;
+    layer.property(PLANE_FACING)?.as_bool()
+}
+
+/// Whether this member should be drawn parallel to the camera's image plane.
+/// Model layers always keep their own rotations.
+#[must_use]
+pub fn faces_camera(arena: &Arena, world: EntityId, id: EntityId) -> bool {
+    arena.get_by_id(id).is_ok_and(|layer| {
+        is_plane(arena, layer)
+            && owner(arena, id) == Some(world)
+            && layer
+                .property(PLANE_FACING)
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| facing(arena, world))
+    })
 }
 
 /// Front view. At depth zero, the canvas covers exactly three world units
@@ -264,7 +298,7 @@ pub fn place(
     Ok(edit)
 }
 
-/// Face all drawing planes toward this camera or resume their stored turns.
+/// Set the default for drawing planes without their own facing choice.
 ///
 /// # Errors
 /// The camera must be available, visible and unlocked.
@@ -277,6 +311,36 @@ pub fn set_facing(arena: &Arena, world: EntityId, enabled: bool) -> Result<Edit,
         tr!("world-model-fix")
     };
     Ok(Edit::new(label).then(SetProperty::new(world, FACING, enabled)))
+}
+
+fn check_plane(arena: &Arena, world: EntityId, id: EntityId) -> Result<(), String> {
+    check_member(arena, world, id, true)?;
+    if !arena
+        .get_by_id(id)
+        .is_ok_and(|layer| is_plane(arena, layer))
+    {
+        return Err(tr!("world-model-pick-plane"));
+    }
+    Ok(())
+}
+
+/// Choose camera-facing (`Some(true)`), authored rotation (`Some(false)`)
+/// or the world default (`None`) without writing any placement or pose key.
+///
+/// # Errors
+/// The source must be a visible, editable drawing in this world.
+pub fn set_plane_facing(
+    arena: &Arena,
+    world: EntityId,
+    id: EntityId,
+    enabled: Option<bool>,
+) -> Result<Edit, String> {
+    check_plane(arena, world, id)?;
+    let change = match enabled {
+        Some(value) => SetProperty::new(id, PLANE_FACING, value),
+        None => SetProperty::remove(id, PLANE_FACING),
+    };
+    Ok(Edit::new(tr!("world-model-plane-facing")).then(change))
 }
 
 // Add each new source directly below its camera in the same folder. Later
@@ -293,7 +357,7 @@ fn spawn(arena: &Arena, picture: EntityId, world: EntityId, layer: Entity) -> Sp
     spawn
 }
 
-/// Add a blank, canvas-sized raster at the origin for normal paint tools.
+/// Add a blank, canvas-sized raster in front of the stored camera.
 ///
 /// # Errors
 /// A missing picture, protected camera or unavailable raster.
@@ -302,12 +366,38 @@ pub fn add_plane(
     picture: EntityId,
     world: EntityId,
 ) -> Result<(Edit, EntityId), String> {
+    let view = arena
+        .get_by_id(world)
+        .map(View3D::of)
+        .map_err(|_| tr!("world-model-pick"))?;
+    add_plane_in_view(arena, picture, world, &view)
+}
+
+/// Add a blank drawing aligned with the current shot, including a keyed view.
+///
+/// # Errors
+/// A missing picture, protected camera, invalid view or unavailable raster.
+pub fn add_plane_in_view(
+    arena: &Arena,
+    picture: EntityId,
+    world: EntityId,
+    view: &View3D,
+) -> Result<(Edit, EntityId), String> {
     check_world(arena, picture, world)?;
+    let at = plane_in_view(view);
+    if !geometry::valid_view(view) || !at.values().iter().all(|(_, value)| value.is_finite()) {
+        return Err(tr!("world-model-transform"));
+    }
     let [width, height] = canvas(arena, picture)?;
     let raster = RasterTile2D::blank(width, height, PixelFormat::Rgba8)
         .map_err(|error| error.to_string())?;
     let name = layer_name(arena, picture, tr!("world-model-plane"));
-    let layer = Entity::new(&name, raster).with_class(class::LAYER);
+    let mut layer = Entity::new(&name, raster).with_class(class::LAYER);
+    if !at.is_identity() {
+        for (key, value) in at.values() {
+            layer = layer.with_property(key, value);
+        }
+    }
     let id = layer.id();
     Ok((
         Edit::new(tr!("new", name = name)).then(spawn(arena, picture, world, layer)),
@@ -335,7 +425,9 @@ fn preview(shape: &Geometry, size: [u32; 2]) -> Option<RasterTile2D> {
 // then into the distance, without moving any previous object or camera.
 fn initial(view: &View3D, size: [u32; 2], index: usize, kind: usize) -> Placement {
     let lens = Camera::new(view, size, ([0.; 3], 2.));
-    let center = lens.unproject(size.map(|v| v as f32 * 0.5), [0.; 3]);
+    let center = [0, 1, 2].map(|i| {
+        -lens.right[i] * view.pan[0] + lens.up[i] * view.pan[1] + lens.forward[i] * view.travel
+    });
     let width = lens.size[0] * view.lens().1 / lens.focal;
     let across = [0., 1., -1.][index % 3] * (width * 0.31).min(1.35);
     let away = (index / 3) as f32 * 1.4;
@@ -358,6 +450,23 @@ pub fn add_object(
     world: EntityId,
     kind: usize,
 ) -> Result<(Edit, EntityId), String> {
+    let camera = arena
+        .get_by_id(world)
+        .map_err(|_| tr!("world-model-pick"))?;
+    add_object_in_view(arena, picture, world, kind, &View3D::of(camera))
+}
+
+/// Add an object using the displayed lens, including camera animation.
+///
+/// # Errors
+/// Unknown kind, missing picture, protected camera or failed preview.
+pub fn add_object_in_view(
+    arena: &Arena,
+    picture: EntityId,
+    world: EntityId,
+    kind: usize,
+    view: &View3D,
+) -> Result<(Edit, EntityId), String> {
     check_world(arena, picture, world)?;
     let size = canvas(arena, picture)?;
     let (base, shape) = match kind {
@@ -373,10 +482,7 @@ pub fn add_object(
         .into_iter()
         .filter(|&id| super::is_3d(arena, id))
         .count();
-    let camera = arena
-        .get_by_id(world)
-        .map_err(|_| tr!("world-model-pick"))?;
-    let at = initial(&View3D::of(camera), size, index, kind);
+    let at = initial(view, size, index, kind);
     let raster = preview(&shape, size).ok_or_else(|| tr!("cannot-draw-the-model"))?;
     let model = Entity::empty(&name, class::MODEL).with_ext(shape);
     let model_id = model.id();

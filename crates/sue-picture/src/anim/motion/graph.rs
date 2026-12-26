@@ -368,6 +368,25 @@ impl Tracks {
         self.animation.remove_channel(name);
         self.manual.remove(name);
     }
+
+    /// Move the original curves and their manual markers together without
+    /// running the automatic tangent calculation on either set of tracks.
+    pub(super) fn transfer(&mut self, names: &[&str], to: &mut Self) {
+        for &name in names {
+            if let Some(curve) = self.animation.remove_channel(name) {
+                *to.animation.channel_mut(name) = curve;
+                if let Some(markers) = self.manual.remove(name) {
+                    to.manual.insert(name.to_owned(), markers);
+                }
+            }
+        }
+    }
+
+    pub(super) fn has_keys(&self) -> bool {
+        self.animation
+            .channels()
+            .any(|(_, curve)| !curve.keys().is_empty())
+    }
 }
 
 #[cfg(test)]

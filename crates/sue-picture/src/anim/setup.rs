@@ -11,7 +11,9 @@
 //! them.
 
 use sue_core::txn::{SetExtension, SetProperty, SpawnEntity};
-use sue_core::{Arena, Entity, EntityId, Rate, Relation, Time, Value};
+use sue_core::{
+    Arena, Entity, EntityId, Rate, Relation, ReversibleTransaction, Time, TxnError, Value,
+};
 use sue_model::{Clip, Sequence, Track};
 
 use super::{CELS, Edit, LENGTH, MIX_RATE, TRACK_FOLDER, length, timeline};
@@ -209,20 +211,10 @@ impl Settings {
     }
 }
 
-/// The edit that gives `picture` a timeline as Clip Studio Paint's New
-/// timeline does: `length` frames at `fps`, no animation folder made,
-/// and every layer and folder a track with a clip over all of it (an
-/// animation folder its cel track, a camera folder its camera track).
-/// When the picture has a timeline already, that one is kept aside and
-/// stays one pick away ([`timelines`]).
+/// The initial tracks of a new timeline, including existing cel folders
+/// and cameras. A tool can finish the sequence before attaching it.
 #[must_use]
-pub fn create_timeline(
-    arena: &Arena,
-    picture: EntityId,
-    fps: u32,
-    length: u32,
-    settings: &Settings,
-) -> Edit {
+pub fn new_sequence(arena: &Arena, picture: EntityId, fps: u32, length: u32) -> Sequence {
     let length = length.max(1);
     let rate = Rate::new(fps.max(1), 1);
     let mut sequence = Sequence::new(rate, MIX_RATE);
@@ -248,6 +240,21 @@ pub fn create_timeline(
                 .push(layer_track(&info.name, info.id, rate, length));
         }
     }
+    sequence
+}
+
+/// Give each layer and folder a track over the whole timeline, including
+/// cel and camera tracks. The previous timeline is kept in [`timelines`].
+#[must_use]
+pub fn create_timeline(
+    arena: &Arena,
+    picture: EntityId,
+    fps: u32,
+    length: u32,
+    settings: &Settings,
+) -> Edit {
+    let length = length.max(1);
+    let sequence = new_sequence(arena, picture, fps, length);
     let mut edit = Edit::new(tr!("new-timeline"));
     if let Some(aside) = kept_aside(arena, picture) {
         // The new one goes last in the picker.
@@ -697,8 +704,9 @@ impl OutputFrame {
 /// How the layers of `picture` show at `frame` of its timeline, all in
 /// one: the cels each animation folder shows (a folder cel as a whole),
 /// onion skin with `onion`, the layers outside their clips hidden, the
-/// layer keyframes including 3D cameras, and the 2D cameras when
-/// Render 2D camera is on (or `cameras` asks for them). Fill and Auto
+/// layer keyframes including 3D cameras and World Space placements,
+/// and the 2D cameras when Render 2D camera is on (or `cameras` asks
+/// for them). Fill and Auto
 /// Select take this view, so they see the frame as it shows. `None`
 /// without a timeline.
 #[must_use]
@@ -740,17 +748,12 @@ pub(super) fn frame_on(
         view.opacities
             .extend(crate::camera::opacities(arena, picture, time));
     }
-    let (moves, opacities) = super::motion::collect_poses(
-        arena,
-        picture,
-        time,
-        size,
-        Some(&mut view.pins),
-        Some(&mut view.views_3d),
-    );
+    let mut view = super::cels::whole_folders(arena, picture, view);
+    let (moves, opacities) =
+        super::motion::collect_poses(arena, picture, time, size, Some(&mut view));
     view.moves = moves;
     view.opacities.extend(opacities);
-    super::cels::whole_folders(arena, picture, view)
+    view
 }
 
 /// The edit that names `picture`'s timeline `name` (Change settings, the
@@ -758,6 +761,78 @@ pub(super) fn frame_on(
 #[must_use]
 pub fn rename_timeline(picture: EntityId, name: &str) -> Edit {
     Edit::new(tr!("change-settings")).then(SetProperty::new(picture, NAME, name.to_owned()))
+}
+
+/// Add the new layer's row to an existing timeline in the same undo step
+/// as its creation. The layer name and containing folders are available
+/// only after the spawn. A cel already belongs to its folder's row.
+#[must_use]
+pub fn with_layer_track(arena: &Arena, picture: EntityId, layer: EntityId, edit: Edit) -> Edit {
+    if timeline(arena, picture).is_some_and(|s| track_of_layer(s, layer).is_none()) {
+        edit.then(AddedTrack {
+            picture,
+            layer,
+            added: false,
+        })
+    } else {
+        edit
+    }
+}
+
+struct AddedTrack {
+    picture: EntityId,
+    layer: EntityId,
+    added: bool,
+}
+
+impl AddedTrack {
+    fn sequence<'a>(&self, arena: &'a mut Arena) -> Result<&'a mut Sequence, TxnError> {
+        arena
+            .get_by_id_mut(self.picture)?
+            .ext_mut::<Sequence>()
+            .ok_or_else(|| TxnError::new(tr!("this-canvas-has-no-timeline")))
+    }
+}
+
+impl ReversibleTransaction<Arena> for AddedTrack {
+    fn label(&self) -> String {
+        tr!("new-timeline")
+    }
+
+    fn apply(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
+        if sue_model::picture::picture_of(arena, self.layer) != Some(self.picture) {
+            return Err(TxnError::new(tr!("layer-not-picture")));
+        }
+        if !standalone_layer(arena, self.layer)
+            || timeline(arena, self.picture)
+                .is_some_and(|s| track_of_layer(s, self.layer).is_some())
+        {
+            return Ok(());
+        }
+        let name = arena.get_by_id(self.layer)?.name().to_owned();
+        let frames = length(arena, self.picture);
+        let make = if crate::camera::is_camera(arena, self.layer) {
+            camera_track
+        } else {
+            layer_track
+        };
+        let seq = self.sequence(arena)?;
+        seq.tracks.push(make(&name, self.layer, seq.rate, frames));
+        self.added = true;
+        Ok(())
+    }
+
+    fn revert(&mut self, arena: &mut Arena) -> Result<(), TxnError> {
+        if self.added {
+            let seq = self.sequence(arena)?;
+            if track_of_layer(seq, self.layer) != Some(seq.tracks.len().saturating_sub(1)) {
+                return Err(TxnError::new(tr!("layer-not-picture")));
+            }
+            seq.tracks.pop();
+            self.added = false;
+        }
+        Ok(())
+    }
 }
 
 /// The edit that gives every layer and folder of `picture` that has no

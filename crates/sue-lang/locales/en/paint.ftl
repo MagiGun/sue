@@ -5422,3 +5422,37 @@ model-paint-camera-hint = Drag a camera button to change the view. Drag on the m
 
 model-registration-failed = Sue added the 3D layer. Saving { $name } as a reusable material failed. { $error }
 model-registration-sidecar = Sue could not include { $file }. Check that the file is readable and beside the model, then import again.
+
+world-arrange-move = Move
+world-arrange-depth = Depth
+world-arrange-turn = Turn
+world-arrange-scale = Scale
+world-draw-here = Draw here
+world-draw-here-help = Draw on this plane from the current camera angle. Use Flat view for other editing tools.
+world-fit-plane = Frame plane
+world-fit-plane-help = Look straight at the whole plane. If camera keys are enabled, this records the view at the playhead.
+world-last-view = Previous view
+world-last-view-help = Return to the camera view used before framing the plane.
+world-follow-default = Use world setting
+world-original-angle = Original angle
+world-always-face = Follow camera
+world-one-plane = This plane
+world-align-now = Match view once
+world-align-now-help = Set the plane's angle from the current view. Later camera turns will leave the plane in place.
+world-key-member = Key layer
+world-update-key = Key layer · Auto
+world-key-member-help = Key position, angle and size at this frame. Further moves record keys while keyframes are enabled on this layer.
+world-flat = Flat view
+world-ink-outside = The plane is outside the view. Try Frame plane or Flat view.
+world-use-flat = Choose Flat view for this tool.
+world-timeline-off = Enable the timeline to key this layer.
+world-arrange-help = Drag a drawing or model to adjust it. Drag empty space to orbit.
+world-lock-member = Unlock this layer and its folder to move it.
+world-use-fixed = Choose Original angle before turning a plane that follows the camera.
+
+world-model-pick-plane = Select a drawing plane that belongs to this camera.
+world-model-plane-facing = Change Drawing Plane Orientation
+world-more = More
+world-depth-help = Drag up to pull the layer nearer or down to push it away.
+world-turn-help = Drag sideways to turn the layer and vertically to tilt it.
+world-scale-help = Drag up to enlarge the layer or down to shrink it.

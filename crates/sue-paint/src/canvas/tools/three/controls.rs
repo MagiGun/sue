@@ -97,6 +97,10 @@ impl StripPress {
 }
 
 impl PoseControls {
+    pub(crate) fn arrange_world(&mut self) {
+        self.camera = None;
+    }
+
     pub(crate) fn camera(&self, layer: EntityId) -> Option<u8> {
         self.camera
             .filter(|(id, _)| *id == layer)
@@ -383,7 +387,11 @@ impl SuePaint {
             if (!touch && !show) || self.hide > 0.8 {
                 return false;
             }
-            let selected = object.then_some(camera.unwrap_or(0));
+            let selected = if world {
+                camera
+            } else {
+                object.then_some(camera.unwrap_or(0))
+            };
             let control = if touch && !world {
                 if !self.touch.actions.is_some_and(|b| b.is(Kind::Camera)) {
                     return false;

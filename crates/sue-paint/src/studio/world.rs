@@ -2,11 +2,17 @@
 //! To paint, select the original layer. The canvas isolates that source
 //! without changing anything that another view or an export can see.
 
-use super::SuePaint;
+mod stage;
+mod strip;
+
+use super::{Gesture, SuePaint};
+use crate::anim::{motion, setup};
 use crate::panels::tool_property::world::Action;
+use crate::three::Placement;
 use crate::three::world;
 use crate::tools::Tool;
 use egui::{Rect, Ui};
+pub(crate) use stage::Arrange;
 use sue_core::{Arena, EntityId};
 use sue_wm::ui::{self, Density, Space};
 use sue_wm::{AppletContext, Theme};
@@ -62,7 +68,15 @@ impl SuePaint {
         let Some(layer) = self.layer() else {
             return (None, None);
         };
-        let edit = crate::three::world::owner(arena, layer).map(|_| layer);
+        let edit = world::owner(arena, layer)
+            .filter(|_| self.extras.world.projected != Some(layer))
+            .map(|_| layer);
+        if let Some(Gesture::World(drag)) = &self.gesture
+            && drag.world == layer
+            && drag.at != drag.base
+        {
+            return (None, Some((drag.member, drag.at)));
+        }
         let draft = self
             .extras
             .world
@@ -80,13 +94,32 @@ impl SuePaint {
         if world_edit.is_none() && world_place.is_none() {
             return None;
         }
+        let views_3d = self
+            .world_preview_camera(arena, world_place)
+            .into_iter()
+            .collect();
         Some(crate::composite::FrameView {
+            views_3d,
             world_edit,
             world_guide: self.show_world_guide(arena, world_edit),
             world_place,
             ..Default::default()
         })
     }
+    pub(crate) fn world_preview_camera(
+        &self,
+        arena: &Arena,
+        draft: Option<(EntityId, Placement)>,
+    ) -> Option<(EntityId, crate::three::View3D)> {
+        let id = world::owner(arena, draft?.0)?;
+        let view = self.view3d_now(arena, id)?;
+        let size = crate::doc::raster(arena, id)?;
+        Some((
+            id,
+            crate::three::Quick::view(&view, [size.width(), size.height()]),
+        ))
+    }
+
     pub(crate) fn world_for_selection(&self, arena: &Arena) -> Option<EntityId> {
         let picture = self.picture()?;
         if let Some(layer) = self.layer() {
@@ -109,6 +142,9 @@ impl SuePaint {
     fn focus_world(&mut self, arena: &Arena, world: EntityId, member: Option<EntityId>) {
         self.pick_layers(arena, &[world], crate::select::Op::Replace);
         self.extras.world.selected = member;
+        self.extras.world.projected = None;
+        self.extras.world.ink_map = None;
+        self.pose_controls.arrange_world();
         self.surface_tool.move_objects = false;
         self.surface_tool.paint = false;
         self.figure_joint = None;
@@ -133,7 +169,10 @@ impl SuePaint {
         };
         match world::create(&cx.world.arena, pic, self.layer()) {
             Ok((edit, world)) => {
-                if Self::apply(cx, edit) {
+                if Self::apply(
+                    cx,
+                    setup::with_layer_track(&cx.world.arena, pic, world, edit),
+                ) {
                     self.focus_world(&cx.world.arena, world, None);
                 }
             }
@@ -142,6 +181,8 @@ impl SuePaint {
     }
 
     fn edit_source(&mut self, arena: &Arena, member: EntityId) {
+        self.extras.world.projected = None;
+        self.extras.world.ink_map = None;
         self.extras.world.selected = Some(member);
         self.pick_layers(arena, &[member], crate::select::Op::Replace);
         self.figure_joint = None;
@@ -171,13 +212,19 @@ impl SuePaint {
         let change = match action {
             Action::AddPlane | Action::AddObject(_) => {
                 let plane = matches!(action, Action::AddPlane);
+                let lens = self.view3d_now(arena, id).unwrap_or_else(world::home);
                 let added = match action {
-                    Action::AddObject(kind) => world::add_object(arena, pic, id, kind),
-                    _ => world::add_plane(arena, pic, id),
+                    Action::AddObject(kind) => {
+                        world::add_object_in_view(arena, pic, id, kind, &lens)
+                    }
+                    _ => world::add_plane_in_view(arena, pic, id, &lens),
                 };
                 match added {
                     Ok((edit, member)) => {
-                        if Self::apply(cx, edit) {
+                        if Self::apply(
+                            cx,
+                            setup::with_layer_track(&cx.world.arena, pic, member, edit),
+                        ) {
                             if plane {
                                 self.edit_source(&cx.world.arena, member);
                             } else {
@@ -192,7 +239,10 @@ impl SuePaint {
             Action::Attach(member) => {
                 match world::attach(arena, pic, id, member) {
                     Ok(edit) => {
-                        if Self::apply(cx, edit) {
+                        if Self::apply(
+                            cx,
+                            setup::with_layer_track(&cx.world.arena, pic, member, edit),
+                        ) {
                             self.focus_world(&cx.world.arena, id, Some(member));
                         }
                     }
@@ -206,14 +256,119 @@ impl SuePaint {
                 }
                 return;
             }
-            Action::Place(member, at) => world::place(arena, id, member, &at),
+            Action::Draw(member) => {
+                if world::owner(arena, member) == Some(id) && !crate::three::is_3d(arena, member) {
+                    self.edit_source(arena, member);
+                    self.extras.world.projected = Some(member);
+                    self.prepare_world_input(arena);
+                }
+                return;
+            }
+            Action::Frame(member) => {
+                let Some(base) = self.view3d_now(arena, id) else {
+                    return;
+                };
+                let Some(at) = self.world_at(arena, member) else {
+                    return;
+                };
+                match world::fit_at_frame(
+                    arena,
+                    id,
+                    member,
+                    &base,
+                    at,
+                    self.stage_frame(arena).as_ref(),
+                ) {
+                    Ok(view) => {
+                        if let Some(doc) = self.doc() {
+                            let flat = self.layer().filter(|&layer| {
+                                layer == member && self.extras.world.projected.is_none()
+                            });
+                            self.extras.world.back =
+                                Some(crate::panels::tool_property::world::Previous {
+                                    world: id,
+                                    frame: doc.frame,
+                                    key: self.camera_time_3d(arena, id),
+                                    camera: base,
+                                    window: doc.view,
+                                    flat,
+                                });
+                            if let Some(layer) = flat {
+                                self.extras.world.projected = Some(layer);
+                            }
+                        }
+                        if view != base {
+                            self.commit_world_view(cx, id, view);
+                        }
+                        self.fit_world_window(&cx.world.arena);
+                    }
+                    Err(error) => cx.fail(error),
+                }
+                return;
+            }
+            Action::Back => {
+                let frame = self.doc().map_or(0, |d| d.frame);
+                let key = self.camera_time_3d(arena, id);
+                if let Some(prev) = self
+                    .extras
+                    .world
+                    .back
+                    .take()
+                    .filter(|p| p.world == id && p.frame == frame && p.key == key)
+                {
+                    if self.view3d_now(arena, id) != Some(prev.camera) {
+                        self.commit_world_view(cx, id, prev.camera);
+                    }
+                    if let Some(doc) = self.doc_mut() {
+                        doc.view = prev.window;
+                    }
+                    if prev.flat.is_some() && prev.flat == self.layer() {
+                        self.extras.world.projected = None;
+                        self.extras.world.ink_map = None;
+                    }
+                }
+                return;
+            }
+            Action::PlaneFacing(member, mode) => world::set_plane_facing(arena, id, member, mode),
+            Action::Align(member) => {
+                let (Some(view), Some(at)) =
+                    (self.view3d_now(arena, id), self.world_at(arena, member))
+                else {
+                    return;
+                };
+                let aligned = world::face_viewer(&view, at);
+                self.place_world(cx, id, member, aligned, false, true);
+                return;
+            }
+            Action::Arrange(mode) => {
+                self.pose_controls.arrange_world();
+                self.extras.world.mode = mode;
+                return;
+            }
+            Action::KeyMember(member) => {
+                if crate::anim::timeline(arena, pic).is_none() {
+                    self.run("anim.timeline.new", cx);
+                } else if let Some(at) = self.world_at(arena, member) {
+                    self.place_world(cx, id, member, at, true, false);
+                }
+                return;
+            }
+            Action::Place(member, at) => {
+                self.place_world(cx, id, member, at, false, false);
+                return;
+            }
             Action::Detach(member) => world::detach(arena, id, member),
             Action::Facing(on) => world::set_facing(arena, id, on),
             Action::Key => {
                 if crate::anim::timeline(arena, pic).is_none() {
                     self.run("anim.timeline.new", cx);
+                } else if let (Some(time), Some(view)) =
+                    (self.timeline_time_3d(arena), self.view3d_now(arena, id))
+                {
+                    let edit = motion::key_camera(arena, id, time, &view, motion::Ease::Smooth);
+                    Self::apply(cx, setup::with_layer_track(arena, pic, id, edit));
                 } else {
-                    self.key_layer_here(cx);
+                    cx.notify(tr!("world-timeline-off"));
                 }
                 return;
             }
@@ -234,6 +389,62 @@ impl SuePaint {
                 Self::apply(cx, edit);
             }
             Err(e) => cx.fail(e),
+        }
+    }
+
+    fn fit_world_window(&mut self, arena: &Arena) {
+        let viewport = self.viewport;
+        if let Some(doc) = self.doc_mut()
+            && let Some(size) = arena
+                .get_by_id(doc.picture)
+                .ok()
+                .and_then(sue_model::picture::size)
+        {
+            doc.view.fit(viewport, size);
+        }
+    }
+
+    fn world_at(&self, arena: &Arena, member: EntityId) -> Option<Placement> {
+        self.timeline_time_3d(arena)
+            .and_then(|time| motion::placement_at(arena, member, time))
+            .or_else(|| arena.get_by_id(member).ok().map(Placement::of))
+    }
+
+    fn place_world(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        world: EntityId,
+        member: EntityId,
+        at: Placement,
+        key: bool,
+        align: bool,
+    ) {
+        let arena = &cx.world.arena;
+        let mut edit = match world::place(arena, world, member, &at) {
+            Ok(edit) => edit,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
+        };
+        let keyed = key || arena.get_by_id(member).is_ok_and(motion::keyframes_on);
+        if keyed && let Some(time) = self.timeline_time_3d(arena) {
+            edit = motion::key_placement(arena, member, time, &at, motion::Ease::Smooth);
+        } else if key {
+            cx.notify(tr!("world-timeline-off"));
+            return;
+        }
+        if align && world::faces_camera(arena, world, member) {
+            match world::set_plane_facing(arena, world, member, Some(false)) {
+                Ok(fixed) => edit = edit.then(fixed),
+                Err(e) => {
+                    cx.fail(e);
+                    return;
+                }
+            }
+        }
+        if let Some(pic) = self.picture() {
+            Self::apply(cx, setup::with_layer_track(arena, pic, member, edit));
         }
     }
 
@@ -296,10 +507,9 @@ impl SuePaint {
         }
         let rect = Rect::from_min_size(room.right_top() - egui::Vec2::X * size.x, size);
         crate::launchers::note(ui.ctx(), rect);
-        if self
-            .layer()
-            .is_some_and(|id| !crate::three::is_3d(&cx.world.arena, id))
-        {
+        if self.layer().is_some_and(|id| {
+            self.extras.world.projected != Some(id) && !crate::three::is_3d(&cx.world.arena, id)
+        }) {
             let name = tr!("world-guide");
             let hint = tr!("world-guide-help");
             let guide =

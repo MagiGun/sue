@@ -3,7 +3,7 @@
 
 use sue_core::{Arena, Entity, RasterTile2D};
 
-use super::{FRAME, Hit, Placement, View3D, three, warp};
+use super::{Camera, FRAME, Hit, Placement, View3D, three, warp};
 use crate::three::{Shape, Surface, dot, paint, scene, surface};
 
 // Limit working channels to one 2.5 megapixel grid at a time. Across
@@ -28,6 +28,10 @@ pub(super) struct Model {
 }
 
 impl Model {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a model and its camera, optionally sampled at one point"
+    )]
     pub(super) fn draw(
         arena: &Arena,
         layer: &Entity,
@@ -35,6 +39,8 @@ impl Model {
         camera: &View3D,
         size: [u32; 2],
         shrink: u32,
+        probe: Option<[f32; 2]>,
+        cull: bool,
     ) -> Option<Self> {
         let model = arena.get_by_id(three::model_of(arena, layer.id())?).ok()?;
         let own = View3D::of(layer);
@@ -61,6 +67,8 @@ impl Model {
         } else {
             three::shape_of(model, &local)?
         };
+        let visible =
+            |positions: &[[f32; 3]]| !cull || view.floor || overlaps(positions, &view, size, probe);
         let buffers = match shape {
             Shape::Flat(mesh, _) => {
                 let mesh = if at.is_identity() {
@@ -68,10 +76,16 @@ impl Model {
                 } else {
                     at.mesh(&mesh)
                 };
+                if !visible(mesh.positions()) {
+                    return None;
+                }
                 three::render_framed(&mesh, &view, size, Some(FRAME))
             }
             Shape::Surface(mut surface, _) => {
                 place_surface(&mut surface, at);
+                if !visible(&surface.positions) {
+                    return None;
+                }
                 surface::render_coated(&surface, &view, size, FRAME, coats.as_ref())
             }
         };
@@ -82,6 +96,11 @@ impl Model {
             depth,
             step: shrink as f32,
         })
+    }
+
+    pub(super) fn coverage(&self) -> Option<[f32; 4]> {
+        let [x, y, r, b] = super::coverage::bounds(&self.color)?.map(|n| n as f32);
+        Some([x - 1., y - 1., r + 1., b + 1.].map(|n| n * self.step))
     }
 
     pub(super) fn at(&self, point: [f32; 2], opacity: f32) -> Option<Hit> {
@@ -112,6 +131,43 @@ impl Model {
         }
         Hit::new(z, color, opacity)
     }
+}
+
+// Reject a model only when every vertex is outside the same edge.
+// Include filtering and the entire stroke width. Floor shadows can
+// reach across the canvas, so those models bypass this test.
+fn overlaps(
+    positions: &[[f32; 3]],
+    view: &View3D,
+    size: [u32; 2],
+    probe: Option<[f32; 2]>,
+) -> bool {
+    let camera = Camera::new(view, size, FRAME);
+    let [w, h] = view.grid(size).map(|n| n as f32);
+    let [l, t, r, b] = if let Some(p) = probe {
+        let [x, y] = p.map(|n| n / view.shrink as f32);
+        if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
+            return false;
+        }
+        [x, y, x, y]
+    } else {
+        [0., 0., w, h]
+    };
+    let pad = view.line_width.ceil().max(0.) + 5.;
+    let mut outside = [true; 4];
+    for &position in positions {
+        let Some([x, y]) = camera.project(position) else {
+            return true;
+        };
+        outside[0] &= x < l - pad;
+        outside[1] &= y < t - pad;
+        outside[2] &= x > r + pad;
+        outside[3] &= y > b + pad;
+        if !outside.contains(&true) {
+            return true;
+        }
+    }
+    false
 }
 
 // World placement follows the object's own pose, scale and local placement.

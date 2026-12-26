@@ -145,6 +145,12 @@ pub trait LiveStroke: Send + Sync + std::fmt::Debug {
     fn brush_view(&self) -> Option<&sue_brush::worker::LiveView> {
         None
     }
+
+    /// A fresh stamp for each published batch of a World Space brush.
+    /// The owning camera samples that batch when rendering the plane.
+    fn projected_revision(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// Composites the rectangle `[x0, y0, x1, y1]` of `picture` as straight
@@ -345,6 +351,21 @@ impl Compositor {
     /// merged into the layer, or given up). What the old and the new
     /// stroke cover is composited again at once.
     pub fn set_live(&mut self, arena: &Arena, live: Option<std::sync::Arc<dyn LiveStroke>>) {
+        if self
+            .live
+            .iter()
+            .chain(live.iter())
+            .any(|stroke| stroke.projected_revision().is_some())
+        {
+            // A reduced camera pass can affect the whole scene even
+            // when the source tile is off screen. Reuse that pass
+            // between batches, then return to exact pixels even on cancel.
+            self.live = live;
+            self.view_changed = true;
+            self.focus = None;
+            self.sync(arena);
+            return;
+        }
         let mut rects = Vec::new();
         for stroke in self.live.iter().chain(live.iter()) {
             if let Some(rect) = self.live_rect(arena, stroke.as_ref()) {

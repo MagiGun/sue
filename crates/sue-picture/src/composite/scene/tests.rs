@@ -198,3 +198,124 @@ fn gpu_camera_pages_change_only_when_the_camera_moves() {
         screen.release(gpu);
     });
 }
+
+#[test]
+fn projected_brush_batches_show_only_through_the_camera_and_clear_on_cancel_or_undo() {
+    use crate::three::world;
+    use std::sync::Arc;
+    use sue_brush::input::{Device, Kind, Sample, Settings};
+    use sue_brush::worker::{Brush, Stroke};
+
+    let mut arena = Arena::new();
+    let (mut create, picture) = doc::create(&doc::NewPicture {
+        width: SIZE[0],
+        height: SIZE[1],
+        paper: Some(sue_core::Color::srgb8(255, 255, 255)),
+        ..Default::default()
+    })
+    .unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, camera) = world::create(&arena, picture, None).unwrap();
+    create.apply(&mut arena).unwrap();
+    let (mut create, member) = world::add_plane(&arena, picture, camera).unwrap();
+    create.apply(&mut arena).unwrap();
+    let at = three::Placement {
+        position: [0.75, 0., 0.],
+        ..Default::default()
+    };
+    world::place(&arena, camera, member, &at)
+        .unwrap()
+        .apply(&mut arena)
+        .unwrap();
+    let mut screen = Compositor::new(picture);
+    screen.sync(&arena);
+    let clean = screen.display().0.to_vec();
+    let mut preset = sue_model::BrushPreset::new("Pen");
+    preset.set(sue_model::brush::param::SIZE, 9.);
+    let brush = Brush::new(preset, [1., 0., 0.]);
+    let mut stroke = Stroke::new(&brush, Settings::new(Device::MOUSE), 1);
+    let point = [30.5, 32.5];
+    let mut samples = [
+        Sample::new(Kind::Down, point, 0.).pressing(1.),
+        Sample::new(Kind::Up, point, 0.1),
+    ]
+    .into();
+    stroke.update(&mut samples, None, None).unwrap();
+    let preview = || -> Arc<dyn LiveStroke> {
+        Arc::new(composite::BrushLive::projected(member, Some(stroke.live())))
+    };
+    let ink = preview();
+    screen.set_live(&arena, Some(ink.clone()));
+    assert!(screen.camera_rasters.0[&camera].camera.fast);
+    // At this lens and size the plane moved 24 pixels to the right.
+    assert_eq!(screen.pixel(54, 32), Some([255, 0, 0, 255]));
+    assert_eq!(screen.pixel(30, 32), Some([255; 4]));
+    assert!(!screen.sync(&arena));
+    assert!(composite::render(&arena, picture, RECT, RenderOptions::default()) == clean);
+    let projected = screen.display().0.to_vec();
+    screen.set_live(&arena, None);
+    assert!(screen.display().0 == clean);
+    assert!(!screen.camera_rasters.0[&camera].camera.fast);
+    gpu_tests::with_own_canvas(|gpu| {
+        let mut display = GpuCompositor::new(1);
+        for batch in [Some(ink), None] {
+            let expected = if batch.is_some() { &projected } else { &clean };
+            display.set_live(batch);
+            let options = RenderOptions::default();
+            display.render(gpu, &arena, picture, options, None).unwrap();
+            assert_eq!(
+                gpu_tests::differences(&gpu.read(1, RECT).unwrap(), expected).1,
+                0
+            );
+            assert!(
+                display
+                    .render(gpu, &arena, picture, options, None)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        display.release(gpu);
+    });
+    screen.set_live(&arena, Some(preview()));
+    let mut edit = stroke
+        .commit(
+            doc::raster_mut(&mut arena, member).unwrap(),
+            [0, 0],
+            member,
+            "Ink",
+        )
+        .unwrap();
+    stroke.live().end();
+    // A direct-lay preview samples the changed raster once, without
+    // using any of the worker's coverage.
+    screen.set_live(
+        &arena,
+        Some(Arc::new(composite::BrushLive::projected(member, None))),
+    );
+    assert!(screen.display().0 == projected);
+    screen.set_live(&arena, None);
+    assert!(screen.display().0 == projected);
+    edit.revert(&mut arena).unwrap();
+    screen.sync(&arena);
+    assert!(screen.display().0 == clean);
+    edit.apply(&mut arena).unwrap();
+    screen.sync(&arena);
+    assert!(screen.display().0 == projected);
+}
+
+#[test]
+fn world_cache_sample_ignores_unrelated_tracks_but_detects_its_own() {
+    let (_, _, member) = scene();
+    let (_, _, other) = scene();
+    let relevant = HashSet::from([member]);
+    let mut frame = FrameView::default();
+    let initial = shot_frame(&frame, &relevant);
+    frame
+        .world_placements
+        .push((other, three::Placement::default()));
+    frame.moves.push((other, [1., 0., 0., 1., 22., 0.]));
+    frame.hidden.insert(other);
+    assert_eq!(initial, shot_frame(&frame, &relevant));
+    frame.hidden.insert(member);
+    assert_ne!(initial, shot_frame(&frame, &relevant));
+}

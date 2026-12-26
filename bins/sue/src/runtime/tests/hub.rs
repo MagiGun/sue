@@ -903,6 +903,74 @@ fn draw_resumes_the_exact_current_canvas_and_sample_opens_editable_layers() {
 }
 
 #[test]
+fn world_space_start_opens_a_camera_plane_and_tracks_in_one_click() {
+    use sue_paint::{anim, three::world};
+
+    for (form, size) in [
+        ("desktop", vec2(1366., 768.)),
+        ("phone", vec2(390., 844.)),
+        ("tablet", vec2(768., 1024.)),
+    ] {
+        let ctx = egui::Context::default();
+        let start = Instant::now();
+        let (mut runtime, root, _) = on_start(&format!("world-start-{form}"), size, false);
+        runtime
+            .engine
+            .history
+            .apply(
+                &mut runtime.engine.world,
+                sue_wm::RiceEdit(sue_rice::SetRiceValue::new(
+                    sue_wm::INTERFACE_KEY,
+                    sue_rice::RiceValue::Text(form.to_owned()),
+                )),
+            )
+            .unwrap();
+        frames(&mut runtime, &ctx, size, start, |_| Vec::new());
+        let world_button = runtime
+            .shell
+            .start_templates()
+            .iter()
+            .find(|(key, _)| key == "world")
+            .unwrap()
+            .1;
+        assert!(
+            runtime.shell.page_rect().contains_rect(world_button),
+            "{form}: {world_button:?}"
+        );
+        frames(
+            &mut runtime,
+            &ctx,
+            size,
+            start,
+            click_at(world_button.center()),
+        );
+        let paint = AppletId::new(sue_paint::ID).unwrap();
+        assert_eq!(runtime.shell.page(), Some(&paint), "{form}");
+        let picture = runtime.applets.get(&paint).unwrap().focus().unwrap();
+        let arena = &runtime.engine.world.arena;
+        assert_eq!(
+            sue_model::picture::size(arena.get_by_id(picture).unwrap()),
+            Some([1280, 720])
+        );
+        let camera = sue_model::picture::layers(arena, picture)
+            .into_iter()
+            .find(|&id| world::is_world(arena, id))
+            .expect("an editable World Space camera");
+        let planes = world::members(arena, picture, camera);
+        assert_eq!(planes.len(), 1);
+        assert!(sue_paint::doc::raster(arena, planes[0]).is_some());
+        let timeline = anim::timeline(arena, picture).unwrap();
+        assert_eq!(timeline.rate, sue_core::Rate::new(24, 1));
+        assert_eq!(anim::length(arena, picture), 96);
+        for layer in [camera, planes[0]] {
+            assert!(anim::setup::track_of_layer(timeline, layer).is_some());
+        }
+        assert!(runtime.project().is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[test]
 fn start_search_filters_by_folder_and_enter_opens_the_right_picture() {
     let ctx = egui::Context::default();
     let size = vec2(1440., 900.);
@@ -997,8 +1065,9 @@ fn start_buttons_do_not_overlap_the_templates_at_phone_or_tablet_width() {
             );
         }
         let choices = runtime.shell.start_templates();
-        assert_eq!(choices.len(), 8);
+        assert_eq!(choices.len(), 9);
         assert!(choices.iter().any(|(id, _)| id == "animation"));
+        assert!(choices.iter().any(|(id, _)| id == "world"));
         for (i, (_, rect)) in choices.iter().enumerate() {
             assert!(
                 rect.height() >= 44. && rect.right() <= size.x,

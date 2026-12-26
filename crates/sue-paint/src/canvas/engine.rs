@@ -61,6 +61,9 @@ use crate::studio::{Gesture, Shaping, SuePaint};
 use crate::tools::{SubTool, Tool};
 use crate::vector::LineBrush;
 
+mod plane;
+use plane::Plane;
+
 /// How many of the pen's samples wait at most for a stroke to begin.
 const PENDING: usize = 4096;
 
@@ -169,6 +172,9 @@ pub(crate) struct EngineStroke {
     target: EntityId,
     /// Where the stroke's pixel `(0, 0)` is in the picture.
     offset: [i64; 2],
+    /// A world drawing maps from the canvas to the source before any
+    /// ruler or correction sees the pen. Kept fixed until release.
+    plane: Option<Plane>,
     /// Laid straight into the rasters (see the module), or `None` when
     /// the compositor shows it until the lift.
     lay: Option<Lay>,
@@ -475,6 +481,42 @@ impl EngineStroke {
             .collect()
     }
 
+    fn input_offset(&self) -> [i64; 2] {
+        if self.plane.is_some() {
+            [0; 2]
+        } else {
+            self.offset
+        }
+    }
+
+    /// Only actual input goes through the camera. Rest samples, shape
+    /// corrections and action recordings already use native pixels.
+    fn input(&mut self, mut sample: Sample) {
+        if self.lifted {
+            return;
+        }
+        if let Some(plane) = &mut self.plane {
+            let (mapped, clipped) = plane.map(sample);
+            sample = mapped;
+            if clipped {
+                self.suppress_flick();
+            }
+        }
+        self.feed(sample);
+    }
+
+    fn suppress_flick(&mut self) {
+        self.brush.preset.input.flick = false;
+        for copy in &mut self.copies {
+            copy.worker.suppress_flick();
+        }
+        if let Some(keep) = self.keep.as_mut() {
+            let brush = Arc::make_mut(&mut keep.brush);
+            brush.preset.input.flick = false;
+            keep.recorder.set_brush_hash(brush.hash());
+        }
+    }
+
     /// Gives `sample` to every copy (on a vector layer, as its recorder
     /// keeps it, so the line paints again to the same bytes).
     fn send(&mut self, sample: Sample) {
@@ -558,15 +600,7 @@ impl EngineStroke {
             // Only the lift carries the line forward. Suppress it before
             // the workers see Up, including a job queued behind a slow
             // paint stroke. Use the same brush on replay and correction.
-            self.brush.preset.input.flick = false;
-            for copy in &mut self.copies {
-                copy.worker.suppress_flick();
-            }
-            if let Some(keep) = self.keep.as_mut() {
-                let brush = Arc::make_mut(&mut keep.brush);
-                brush.preset.input.flick = false;
-                keep.recorder.set_brush_hash(brush.hash());
-            }
+            self.suppress_flick();
         }
         let end = at;
         if self.line || at != self.last.pos {
@@ -960,7 +994,26 @@ impl SuePaint {
         // A layer that keyframes or a keyed folder move takes the stroke
         // where it shows (Edit Layers with Active Keyframes on, or a cel in
         // a keyed folder).
-        self.stroke_warp = self.keyed_warp(&cx.world.arena);
+        // Drawing already includes the animated layer and its folders.
+        let projection = if let Some(member) = self.extras.world.projected {
+            let Some((layer, drawing)) = &self.extras.world.ink_map else {
+                return false;
+            };
+            if *layer != member
+                || !crate::three::world::owner(&cx.world.arena, member)
+                    .is_some_and(|world| crate::three::scene::editable(&cx.world.arena, world))
+            {
+                return false;
+            }
+            Some((member, drawing))
+        } else {
+            None
+        };
+        self.stroke_warp = if projection.is_none() {
+            self.keyed_warp(&cx.world.arena)
+        } else {
+            None
+        };
         let Some(doc) = self.docs.get(self.active) else {
             return false;
         };
@@ -1000,7 +1053,27 @@ impl SuePaint {
             cx.fail(tr!("layer-takes-no-strokes", name = info.name));
             return false;
         }
-        let zoom = doc.view.zoom;
+        // Prefer the pen's own landing to a mouse event emulating it.
+        let down = self.pen_stream.iter().rposition(|sample| {
+            sample.kind == PenKind::Down
+                && Pos2::new(sample.pos[0], sample.pos[1]).distance(pos) <= NEAR
+        });
+        let plane = if let Some((layer, drawing)) = projection {
+            if layer != info.id || vector || doc.mask_edit || doc.quick_mask.is_some() {
+                return false;
+            }
+            let at = down.map_or(pos, |index| Pos2::from(self.pen_stream[index].pos));
+            let start = doc.view.to_picture(viewport, size, at);
+            let Some(plane) = Plane::start(drawing, offset, [start.x, start.y]) else {
+                return false;
+            };
+            Some(plane)
+        } else {
+            None
+        };
+        let zoom = plane
+            .as_ref()
+            .map_or(doc.view.zoom, |p| p.zoom(doc.view.zoom));
         let main = if mask.is_some() {
             [1.0; 3]
         } else {
@@ -1008,7 +1081,9 @@ impl SuePaint {
         };
         let other = crate::color::unit(if self.sub_active { self.main } else { self.sub });
         let eraser = line_brush.preset.erase;
-        let local = self.layer_point(pos, viewport, size, offset);
+        let input_offset = if plane.is_some() { [0; 2] } else { offset };
+        let start = self.layer_point(pos, viewport, size, input_offset);
+        let local = plane.as_ref().map_or(start, Plane::local);
         // The picture's rulers, in the stroke's pixels.
         let rulers = if doc.show_rulers {
             crate::rulers::Rulers::seen(arena, doc.picture, doc.layer)
@@ -1076,7 +1151,13 @@ impl SuePaint {
                     .preset
                     .extra
                     .retain(|(key, _)| key != sue_brush::paint::field::ALL_LAYERS);
-                erasable_layers(arena, doc.picture, info.id, offset)
+                // Other planes and ordinary layers have different maps.
+                // Never erase those rasters at this source's coordinates.
+                if plane.is_some() {
+                    Vec::new()
+                } else {
+                    erasable_layers(arena, doc.picture, info.id, offset)
+                }
             } else {
                 Vec::new()
             }
@@ -1149,10 +1230,6 @@ impl SuePaint {
         };
         // The press is the stream's latest touch down near it, with the
         // samples after it; else the pointer's events are the samples.
-        let down = self.pen_stream.iter().rposition(|sample| {
-            sample.kind == PenKind::Down
-                && Pos2::new(sample.pos[0], sample.pos[1]).distance(pos) <= NEAR
-        });
         let mut settings = Settings::new(Device::Pen);
         settings.scale = zoom;
         let mut first = Vec::new();
@@ -1166,7 +1243,7 @@ impl SuePaint {
                     stream[at..]
                         .iter()
                         .filter(|sample| sample.source == source)
-                        .map(|sample| self.engine_sample(sample, viewport, size, offset)),
+                        .map(|sample| self.engine_sample(sample, viewport, size, input_offset)),
                 );
                 Some(source)
             }
@@ -1174,7 +1251,7 @@ impl SuePaint {
                 // The pointer's own events: a touch that said how hard it
                 // pressed (through the pen pressure curve already), else a
                 // mouse, which presses evenly.
-                let mut down = Sample::new(Kind::Down, local, self.clock.0);
+                let mut down = Sample::new(Kind::Down, start, self.clock.0);
                 match self.pressure {
                     Some(pressure) => down.pressure = Some(pressure),
                     None => settings.device = Device::MOUSE,
@@ -1217,6 +1294,7 @@ impl SuePaint {
             layer: info.id,
             target,
             offset,
+            plane,
             lay,
             label: crate::localize(&sub.name),
             eraser,
@@ -1245,9 +1323,10 @@ impl SuePaint {
             reach: None,
         };
         for sample in first {
-            stroke.feed(sample);
+            stroke.input(sample);
         }
-        if stroke.lay.is_none()
+        if stroke.plane.is_none()
+            && stroke.lay.is_none()
             && let Some(doc) = self.docs.get_mut(self.active)
         {
             let shown: Arc<dyn crate::composite::LiveStroke> = Arc::new(
@@ -1276,11 +1355,11 @@ impl SuePaint {
         if stroke.source.is_some() || stroke.lifted {
             return;
         }
-        let at = self.layer_point(pos, viewport, size, stroke.offset);
+        let at = self.layer_point(pos, viewport, size, stroke.input_offset());
         let mut sample = Sample::new(Kind::Move, at, time);
         sample.pressure = pressure;
         if let Some(Gesture::Engine(stroke)) = &mut self.gesture {
-            stroke.feed(sample);
+            stroke.input(sample);
         }
     }
 
@@ -1289,7 +1368,7 @@ impl SuePaint {
         let Some(Gesture::Engine(stroke)) = &self.gesture else {
             return;
         };
-        let (Some(source), offset) = (stroke.source, stroke.offset) else {
+        let (Some(source), offset) = (stroke.source, stroke.input_offset()) else {
             return;
         };
         let stream = std::mem::take(&mut self.pen_stream);
@@ -1302,7 +1381,7 @@ impl SuePaint {
             return;
         };
         for sample in samples {
-            stroke.feed(sample);
+            stroke.input(sample);
         }
     }
 
@@ -1359,11 +1438,29 @@ impl SuePaint {
             let lives = stroke.lives();
             let rects = match stroke.lay.as_mut() {
                 Some(lay) => lay.lay(&mut cx.world.arena, &dirty, &lives, offset),
+                None if stroke.plane.is_some() => Vec::new(),
                 None => tile_rects(dirty.iter().map(|key| key.origin()), offset),
             };
             if let Some(doc) = self.docs.get_mut(self.active) {
-                doc.compositor
-                    .refresh_view(&cx.world.arena, &rects, Some(layer), visible, step);
+                if stroke.plane.is_some() {
+                    // Publish once per changed batch. Direct lay already
+                    // changed the source, so it needs only a fresh camera
+                    // pass. Never paint the same coverage a second time.
+                    if !settled {
+                        let view = stroke.lay.is_none().then(|| Arc::clone(&lives[0]));
+                        let preview = crate::composite::BrushLive::projected(layer, view);
+                        doc.compositor
+                            .set_live(&cx.world.arena, Some(Arc::new(preview)));
+                    }
+                } else {
+                    doc.compositor.refresh_view(
+                        &cx.world.arena,
+                        &rects,
+                        Some(layer),
+                        visible,
+                        step,
+                    );
+                }
             }
         }
         if settled && let Some(Gesture::Engine(stroke)) = self.gesture.take() {
@@ -1396,6 +1493,10 @@ impl SuePaint {
         let Some(Gesture::Engine(mut stroke)) = self.gesture.take() else {
             return;
         };
+        if !stroke.lifted && stroke.plane.is_some() && stroke.source.is_none() {
+            let at = self.layer_point(pos, viewport, size, [0; 2]);
+            stroke.input(Sample::new(Kind::Up, at, self.clock.0));
+        }
         if !stroke.lifted {
             // A lift says only where the line ends: where the pen was
             // last seen, or for pointer events where the button went.
@@ -1460,7 +1561,9 @@ impl SuePaint {
         let mut rects = Vec::new();
         if let Some(lay) = stroke.lay.as_mut() {
             rects = lay.restore(&mut cx.world.arena, stroke.offset);
-        } else if let Some(doc) = self.docs.get_mut(self.active) {
+        } else if stroke.plane.is_none()
+            && let Some(doc) = self.docs.get_mut(self.active)
+        {
             // Let go while it still says what it covered, so that is shown
             // again from the layer.
             doc.compositor.set_live(&cx.world.arena, None);
@@ -1498,7 +1601,11 @@ impl SuePaint {
         for sample in samples {
             stroke.send(sample);
         }
-        if let Some(doc) = self.docs.get_mut(self.active) {
+        // The next batch replaces the projected preview. No intermediate
+        // full-resolution pass or flat source overlay during correction.
+        if stroke.plane.is_none()
+            && let Some(doc) = self.docs.get_mut(self.active)
+        {
             if plain {
                 let shown: Arc<dyn crate::composite::LiveStroke> =
                     Arc::new(crate::composite::BrushLive::new(
@@ -1546,7 +1653,16 @@ impl SuePaint {
             Rect::from_min_max(Pos2::ZERO, Pos2::new(size[0] as f32, size[1] as f32))
         };
         let view = doc.view;
-        let at = view.to_screen(viewport, size, Pos2::new(first[0], first[1]));
+        // Recordings are already in source picture pixels. Project only
+        // the initial press, which goes through normal hit testing.
+        let mut start = [first[0], first[1]];
+        if let Some((_, drawing)) = &self.extras.world.ink_map {
+            let Some(projected) = drawing.to_canvas(start) else {
+                return;
+            };
+            start = projected;
+        }
+        let at = view.to_screen(viewport, size, Pos2::from(start));
         let sub = self.toolbox.current().clone();
         // No pen of the moment takes part: the stroke is the recording's.
         let stream = std::mem::take(&mut self.pen_stream);
@@ -1597,6 +1713,7 @@ impl SuePaint {
             layer,
             target,
             offset,
+            plane,
             lay,
             label,
             eraser,
@@ -1669,7 +1786,12 @@ impl SuePaint {
         }
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor.set_live(&cx.world.arena, None);
-            if rects.is_empty() {
+            if plane.is_some() {
+                // A tap may have landed before its first live frame.
+                // The camera can see pixels with negative source offsets,
+                // even when the ordinary dirty rectangles are empty.
+                doc.compositor.sync(&cx.world.arena);
+            } else if rects.is_empty() {
                 doc.compositor.accept(&cx.world.arena, layer);
             } else {
                 doc.compositor
@@ -1729,7 +1851,9 @@ impl SuePaint {
         // again from the layer.
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor.set_live(&cx.world.arena, None);
-            if let Some(rects) = rects.filter(|rects| !rects.is_empty()) {
+            if stroke.plane.is_some() {
+                doc.compositor.sync(&cx.world.arena);
+            } else if let Some(rects) = rects.filter(|rects| !rects.is_empty()) {
                 doc.compositor.refresh_view(
                     &cx.world.arena,
                     &rects,
