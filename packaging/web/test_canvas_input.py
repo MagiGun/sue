@@ -44,20 +44,38 @@ def check(tab, base):
     assert ink(450) >= 100, "no visible line after first drag"
 
     session = tab.context.new_cdp_session(tab)
-    for kind, x in [
-        ("mouseMoved", 510), ("mousePressed", 510),
-        ("mouseMoved", 550), ("mouseMoved", 600),
-        ("mouseMoved", 650), ("mouseMoved", 690), ("mouseReleased", 690),
-    ]:
-        down = kind == "mousePressed" or (kind == "mouseMoved" and x > 510)
-        session.send("Input.dispatchMouseEvent", dict(
-            type=kind, x=x, y=340, button="none" if kind == "mouseMoved" else "left",
-            buttons=1 if down else 0, pointerType="pen", force=0.72 if down else 0,
-            clickCount=0 if kind == "mouseMoved" else 1,
-        ))
-        tab.wait_for_timeout(90)
-    tab.wait_for_timeout(700)
-    assert ink(340) >= 80, "no visible pen stroke"
+    def finger(phase, x=470):
+        points = [] if phase == "touchEnd" else [dict(x=x, y=540, id=19, force=0.4)]
+        session.send("Input.dispatchTouchEvent", dict(type=phase, touchPoints=points))
+        tab.wait_for_timeout(110)
+
+    def pen_line(y, lift_palm=False):
+        for kind, x in [
+            ("mouseMoved", 490), ("mousePressed", 490),
+            ("mouseMoved", 550), ("mouseMoved", 600),
+            ("mouseMoved", 650), ("mouseMoved", 690), ("mouseReleased", 690),
+        ]:
+            down = kind == "mousePressed" or (kind == "mouseMoved" and x > 490)
+            session.send("Input.dispatchMouseEvent", dict(
+                type=kind, x=x, y=y, button="none" if kind == "mouseMoved" else "left",
+                buttons=1 if down else 0, pointerType="pen", force=0.72 if down else 0,
+                clickCount=0 if kind == "mouseMoved" else 1,
+            ))
+            if lift_palm and x == 550:
+                finger("touchEnd")
+            tab.wait_for_timeout(90)
+        tab.wait_for_timeout(700)
+        return ink(y)
+
+    assert pen_line(340) >= 80, "no visible pen stroke"
+    # A stroke that begins while a finger is resting on the canvas must
+    # replace its provisional mark and survive the finger's late lift.
+    finger("touchStart")
+    finger("touchMove", 580)
+    stylus = pen_line(230, lift_palm=True)
+    palm = ink(540)
+    print(f"Dark pixels in test areas, palm {palm}, stylus {stylus}")
+    assert palm == 0 and stylus >= 80, "a palm interfered with the stylus"
     # Send each batch as a real DOM event, with a simulated digitizer.
     # Record accesses to tiltX, which winit's cursor route doesn't read.
     canvas.evaluate("""canvas => {

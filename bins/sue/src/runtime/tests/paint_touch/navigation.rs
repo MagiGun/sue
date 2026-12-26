@@ -209,3 +209,58 @@ fn the_latched_alt_key_borrows_the_eyedropper_on_the_actual_canvas_press() {
     d.finger(66, center, center + vec2(36., 8.));
     assert_eq!(d.runtime.engine.history.depth(), depth + 1);
 }
+
+#[test]
+fn an_eraser_press_that_replaces_a_palm_erases_then_a_finger_draws() {
+    use sue_platform::stylus::{self, PenKind, PenSample, PenSource};
+    let mut paint = PaintDriver::new("palm-to-eraser");
+    let mid = paint_middle(&paint.runtime);
+    let from = mid - vec2(70., 0.);
+    let to = mid + vec2(70., 0.);
+    let alpha = |d: &PaintDriver| {
+        layer_bytes(&d.runtime)
+            .0
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| u64::from(p[3]))
+            .sum::<u64>()
+    };
+    let force = Some(0.9);
+    stroke(&mut paint, 71, force, from, to);
+    let ink = alpha(&paint);
+    assert!(ink > 0);
+    let rest = mid + vec2(95., 72.);
+    stylus::mark_touch_for_test(72, false);
+    stylus::mark_touch_for_test(73, true);
+    paint.step(touch_down(72, rest, force));
+    paint.step(touch_move(72, rest + vec2(12., 0.), force));
+    let sample = |kind: PenKind, pos: Pos2, time: f64| {
+        let mut p = PenSample::at(PenSource::Touch, [pos.x, pos.y], time);
+        p.eraser = true;
+        p.kind = kind;
+        p.pressure = force;
+        stylus::push_for_test(p).unwrap();
+    };
+    sample(PenKind::Down, from, 0.1);
+    paint.step(vec![
+        touch(72, Cancel, rest, None),
+        egui::Event::PointerGone,
+        touch(73, Start, from, force),
+    ]);
+    for i in 1..=10 {
+        let at = from + (to - from) * (i as f32 / 10.);
+        sample(PenKind::Move, at, 0.1 + f64::from(i) * 0.01);
+        paint.step(vec![touch(73, egui::TouchPhase::Move, at, force)]);
+    }
+    sample(PenKind::Up, to, 0.21);
+    paint.step(vec![touch(73, End, to, None)]);
+    paint.settle(10);
+    let erased = alpha(&paint);
+    assert!(erased < ink, "the first inverted stroke must remove ink");
+    let offset = vec2(0., 45.);
+    stylus::mark_touch_for_test(74, false);
+    stroke(&mut paint, 74, force, from + offset, to + offset);
+    stylus::forget_for_test();
+    assert!(alpha(&paint) > erased, "the finger inherited an eraser");
+}

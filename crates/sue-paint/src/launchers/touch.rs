@@ -18,6 +18,7 @@ pub(crate) enum Kind {
     Object,
     Light,
     Figure,
+    Camera,
     Place,
     Transform,
     Pins,
@@ -115,6 +116,18 @@ impl Band {
     /// actions and the edit sessions. Never give the same press to two
     /// buttons, even if the first one changes the current tool.
     pub(crate) fn show(&mut self, ui: &mut Ui, slots: &[Slot], theme: &Theme) -> Option<String> {
+        self.show_with_handles(ui, slots, theme, |_, _, _| {})
+    }
+
+    /// A visible action can also act as a drag handle. Hidden actions
+    /// and the More button only accept taps.
+    pub(crate) fn show_with_handles(
+        &mut self,
+        ui: &mut Ui,
+        slots: &[Slot],
+        theme: &Theme,
+        mut handle: impl FnMut(&Ui, usize, &egui::Response),
+    ) -> Option<String> {
         let items: Vec<_> = slots
             .iter()
             .filter_map(|slot| match slot {
@@ -156,7 +169,11 @@ impl Band {
             } else {
                 button_ui
             };
-            if button_ui.show_at(ui, at, theme).clicked() && button.enabled {
+            let response = button_ui.show_at(ui, at, theme);
+            if index < visible && response.enabled() {
+                handle(ui, index, &response);
+            }
+            if response.clicked() && button.enabled {
                 if index == visible {
                     self.more = true;
                 } else {
@@ -171,7 +188,7 @@ impl Band {
             let title = match self.kind {
                 Kind::Selection => tr!("selection"),
                 Kind::Text => tr!("text"),
-                Kind::Object => tr!("object"),
+                Kind::Object | Kind::Camera => tr!("object"),
                 Kind::Light => tr!("light-table"),
                 Kind::Figure => tr!("pose-touch-actions"),
                 Kind::Place => tr!("touch-image-actions"),
@@ -307,8 +324,8 @@ impl SuePaint {
             return (self.text_launcher && crate::lettering::area_of(layer).is_some())
                 .then_some(Kind::Text);
         }
-        if self.touch_figure(&cx.world.arena) {
-            return Some(Kind::Figure);
+        if let Some(kind) = self.touch_3d_kind(&cx.world.arena) {
+            return Some(kind);
         }
         (self.object_launcher
             && tool == Tool::Operation

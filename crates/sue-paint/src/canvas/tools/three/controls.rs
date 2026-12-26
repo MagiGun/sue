@@ -11,6 +11,7 @@ use super::FigureSight;
 use super::camera;
 use super::rig::Hit;
 use crate::figure;
+use crate::launchers::{Button, Slot, touch::Kind};
 use crate::studio::{Gesture, SuePaint};
 use crate::tools::{PICKS_3D, Tool};
 use crate::view::{View, ZOOM_RANGE};
@@ -18,6 +19,7 @@ use crate::view::{View, ZOOM_RANGE};
 pub(crate) struct PoseControls {
     pub(crate) show_camera_bar: bool,
     camera: Option<(EntityId, u8)>,
+    strip_press: Option<StripPress>,
     // Each open tab has a unique canvas key, even for a second view
     // of the same picture. No return position crosses tab boundaries.
     previous: std::collections::HashMap<u64, View>,
@@ -29,9 +31,68 @@ impl Default for PoseControls {
         Self {
             show_camera_bar: true,
             camera: None,
+            strip_press: None,
             previous: Default::default(),
             parts: None,
         }
+    }
+}
+
+/// A handle below the canvas never enters the canvas contact list.
+/// Keep its own contact so a different finger lifting cannot cancel it.
+#[derive(Clone, Copy)]
+struct StripPress {
+    origin: Pos2,
+    contact: Option<(egui::TouchDeviceId, egui::TouchId)>,
+}
+
+impl StripPress {
+    fn read(input: &egui::InputState, strip: Rect) -> Option<Self> {
+        let origin = input
+            .pointer
+            .press_origin()
+            .filter(|p| strip.contains(*p))?;
+        let contact = input.events.iter().find_map(|event| match event {
+            egui::Event::Touch {
+                device_id,
+                id,
+                phase: egui::TouchPhase::Start,
+                pos,
+                ..
+            } if *pos == origin => Some((*device_id, *id)),
+            _ => None,
+        });
+        let press = Self { origin, contact };
+        (!press.lost(input, true)).then_some(press)
+    }
+
+    fn lost(self, input: &egui::InputState, starting: bool) -> bool {
+        // A normal touch lift can also send PointerGone, after release.
+        // A cancellation can send it alone, before a late pen release.
+        let mut released = false;
+        for event in &input.events {
+            match event {
+                egui::Event::Touch {
+                    device_id,
+                    id,
+                    phase: egui::TouchPhase::Cancel,
+                    ..
+                } if self.contact == Some((*device_id, *id)) => return true,
+                egui::Event::PointerGone if !released => return true,
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    ..
+                } if !released => {
+                    if *pressed && !starting {
+                        return true;
+                    }
+                    released = !*pressed;
+                }
+                _ => {}
+            }
+        }
+        !released && !input.pointer.primary_down()
     }
 }
 
@@ -161,9 +222,31 @@ impl Action {
 }
 
 impl SuePaint {
-    /// Reserve a fixed row before fitting the picture. No touch on
-    /// a posing action can then become the start of a camera gesture.
-    pub(crate) fn touch_figure(&self, arena: &sue_core::Arena) -> bool {
+    /// Run before the canvas sees this frame's moves and releases. A
+    /// cancelled preview must never become the next pen's undo step.
+    pub(crate) fn check_camera_strip(
+        &mut self,
+        ui: &Ui,
+        interrupted: bool,
+        cx: &mut AppletContext<'_>,
+    ) {
+        let Some(press) = self.pose_controls.strip_press else {
+            return;
+        };
+        let lost = interrupted || ui.input(|input| press.lost(input, false));
+        if lost || ui.input(|input| input.pointer.primary_released()) {
+            self.pose_controls.strip_press = None;
+        }
+        if lost
+            && matches!(self.gesture, Some(Gesture::Orbit { start, grab: None, .. }) if start == press.origin)
+        {
+            self.cancel_drag_3d(cx);
+        }
+    }
+
+    /// Reserve a fixed row before fitting the picture. In particular,
+    /// a drag starting on a camera handle can never paint the model.
+    pub(crate) fn touch_3d_kind(&self, arena: &sue_core::Arena) -> Option<Kind> {
         if self.toolbox.tool() != Tool::Operation
             || self.toolbox.current().mode != 0
             || self.toolbox.current().objects & PICKS_3D == 0
@@ -171,16 +254,78 @@ impl SuePaint {
             || self.surface_tool.move_objects
             || self.transform.is_some()
         {
-            return false;
+            return None;
         }
-        let Some(layer) = self.layer() else {
-            return false;
+        let layer = self.layer()?;
+        if !crate::three::scene::editable(arena, layer) {
+            return None;
+        }
+        // World Space has its own six controls and no model of its own.
+        let model = crate::three::model_of(arena, layer)?;
+        let painting = self.surface_tool.paint && self.surface_tool.model == Some(model);
+        if !painting && arena.get_by_id(model).is_ok_and(figure::is_figure) {
+            Some(Kind::Figure)
+        } else {
+            Some(Kind::Camera)
+        }
+    }
+
+    /// A drag borrows the camera just for its duration. A tap selects
+    /// an action, including one reached through More on a narrow screen.
+    fn touch_3d_bar(
+        &mut self,
+        ui: &mut Ui,
+        theme: &Theme,
+        cx: &mut AppletContext<'_>,
+        actions: &[Action],
+        camera: Option<u8>,
+        pinned: bool,
+    ) -> Option<Control> {
+        let mut slots = actions
+            .iter()
+            .map(|action| {
+                let (icon, name, on) = action.appearance(camera, pinned);
+                Slot::Button(Button::own(action.id(), icon, name).lit(on))
+            })
+            .collect::<Vec<_>>();
+        if self.object_launcher && self.touch.actions?.is(Kind::Camera) {
+            slots.extend(self.object_action_slots(cx));
+        }
+        if self.gesture.is_some() {
+            for slot in &mut slots {
+                if let Slot::Button(button) = slot {
+                    button.enabled = false;
+                }
+            }
+        }
+        let band = self.touch.actions.as_mut()?;
+        if ui.input(|i| i.pointer.primary_pressed()) && self.gesture.is_none() {
+            self.pose_controls.strip_press = ui.input(|i| StripPress::read(i, band.rect));
+        }
+        let mut change = None;
+        let clicked = band.show_with_handles(ui, &slots, theme, |ui, index, response| {
+            if let Some(mode) = actions.get(index).and_then(|a| a.mode())
+                && let Some(input) = camera::input(ui, mode, response)
+                && (!matches!(input, camera::Change::Drag { .. })
+                    || self.pose_controls.strip_press.is_some())
+            {
+                change = Some(input);
+            }
+        });
+        if let Some(change) = change {
+            return Some(Control::Camera(change));
+        }
+        let clicked = clicked?;
+        let Some(id) = clicked.strip_prefix("launcher.") else {
+            self.run(&clicked, cx);
+            return None;
         };
-        let Some(model) = figure::of_layer(arena, layer) else {
-            return false;
-        };
-        crate::three::scene::editable(arena, layer)
-            && !(self.surface_tool.paint && self.surface_tool.model == Some(model))
+        let action = actions.iter().copied().find(|a| a.id() == id)?;
+        Some(if action == Action::Reset {
+            Control::Camera(camera::Change::Reset)
+        } else {
+            Control::Pick(action)
+        })
     }
 
     /// Returns true if the figure controls replace the generic raster
@@ -235,28 +380,38 @@ impl SuePaint {
         };
         let Some(sight) = sight else {
             let world = crate::three::world::is_world(arena, layer);
-            if (touch && !world) || (!touch && !show) || self.hide > 0.8 {
+            if (!touch && !show) || self.hide > 0.8 {
                 return false;
             }
             let selected = object.then_some(camera.unwrap_or(0));
-            if self.gesture.is_none() {
-                let actions: &[Action] = if world { &WORLD_CAMERA } else { &CAMERA };
-                match toolbar(ui, area, actions, selected, false, None, theme) {
-                    Some(Control::Camera(change)) => {
-                        self.apply_camera_control(layer, change, size, cx)
-                    }
-                    Some(Control::Pick(action)) if object => {
-                        self.pose_controls.camera = action.mode().map(|mode| (layer, mode));
-                    }
-                    _ => {}
+            let control = if touch && !world {
+                if !self.touch.actions.is_some_and(|b| b.is(Kind::Camera)) {
+                    return false;
                 }
-            } else if let Some(Gesture::Orbit {
+                self.touch_3d_bar(ui, theme, cx, &CAMERA, selected, false)
+            } else if self.gesture.is_none() {
+                let actions: &[Action] = if world { &WORLD_CAMERA } else { &CAMERA };
+                toolbar(ui, area, actions, selected, false, None, theme)
+            } else {
+                None
+            };
+            match control {
+                Some(Control::Camera(change)) => self.apply_camera_control(layer, change, size, cx),
+                Some(Control::Pick(action)) if object => {
+                    self.pose_controls.camera = action.mode().map(|mode| (layer, mode));
+                }
+                Some(Control::Pick(_)) if touch && !world => {
+                    cx.notify(tr!("model-paint-camera-hint"));
+                }
+                _ => {}
+            }
+            if let Some(Gesture::Orbit {
                 mode, grab: None, ..
             }) = self.gesture
             {
                 draw_caption(ui, area, &camera_caption(mode), theme);
             }
-            return object;
+            return object || (touch && !world);
         };
         if !sight.editable {
             return true;
@@ -359,31 +514,14 @@ impl SuePaint {
             }
         }
         let selected = if touch {
-            use crate::launchers::{Button, Slot, touch::Kind};
-            let Some(band) = self.touch.actions.as_mut().filter(|b| b.is(Kind::Figure)) else {
+            if !self.touch.actions.is_some_and(|b| b.is(Kind::Figure)) {
                 return true;
-            };
+            }
             if camera.is_none() {
                 commands.push(Action::Library);
             }
             commands.push(Action::Views);
-            let slots = commands
-                .iter()
-                .map(|action| {
-                    let (icon, name, on) = action.appearance(camera, pinned);
-                    let mut button = Button::own(action.id(), icon, name).lit(on);
-                    button.enabled = self.gesture.is_none();
-                    Slot::Button(button)
-                })
-                .collect::<Vec<_>>();
-            band.show(ui, &slots, theme).and_then(|id| {
-                let action = id.strip_prefix("launcher.")?;
-                commands
-                    .iter()
-                    .copied()
-                    .find(|a| a.id() == action)
-                    .map(Control::Pick)
-            })
+            self.touch_3d_bar(ui, theme, cx, &commands, camera, pinned)
         } else {
             toolbar(
                 ui,

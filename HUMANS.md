@@ -2125,3 +2125,18 @@ A browser may close the page without showing a warning.
 A new browser tab should take your first brush stroke immediately.
 If an animation dialog flags a filename or another setting, it stays
 open for correction. You can still cancel it.
+
+### Pen handoff, portable model materials and touch camera controls
+
+When painting on a 3D object on a phone or tablet, drag Orbit, Pan
+or Zoom in the strip below the canvas. Release and paint again.
+Reset returns to the original camera. Use More for other object actions.
+
+A model added to Materials keeps its resolved companion files, so you
+can move the original folder. Two different imports with the same name
+get separate entries. If a referenced file is missing, open the model
+as a layer or restore the file before adding it to Materials.
+
+On Windows Ink and the web, a pen coming down while a finger is on
+the canvas takes over the stroke. Lift the pen and start a fresh
+gesture with two fingers to move the view.

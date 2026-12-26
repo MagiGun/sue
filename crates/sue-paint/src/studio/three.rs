@@ -301,13 +301,21 @@ impl SuePaint {
         let name = path
             .file_stem()
             .map_or_else(|| tr!("model"), |stem| stem.to_string_lossy().into_owned());
-        match crate::materials::model_file(path) {
-            Ok(model) => {
-                self.add_3d_layer(cx, &name, model);
-                if let Some(folder) = crate::materials::location(cx)
-                    && crate::materials::register_model(&folder, path).is_ok()
+        match crate::materials::model_with_source(path) {
+            Ok((model, source)) => {
+                let id = model.id();
+                if self.add_3d_layer(cx, &name, model)
+                    && let Some(folder) = crate::materials::location(cx)
+                    && let Ok(imported) = cx.world.arena.get_by_id(id)
                 {
-                    self.hub.materials_changed();
+                    match crate::materials::register_imported_model(&folder, source, imported) {
+                        Ok(_) => self.hub.materials_changed(),
+                        Err(error) => cx.fail(tr!(
+                            "model-registration-failed",
+                            name = name,
+                            error = crate::why(&error)
+                        )),
+                    }
                 }
             }
             Err(error) => cx.fail(tr!(

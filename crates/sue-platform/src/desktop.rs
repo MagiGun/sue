@@ -40,6 +40,8 @@ use crate::{
 
 #[cfg(any(target_os = "android", test))]
 mod android_input;
+#[cfg(any(target_os = "windows", target_arch = "wasm32", test))]
+mod pen_contacts;
 #[cfg(target_os = "windows")]
 mod windows_drop;
 
@@ -341,6 +343,8 @@ pub struct DesktopHost {
     pen: crate::stylus::Router,
     #[cfg(target_os = "android")]
     android_contacts: android_input::Contacts,
+    #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
+    pen_contacts: pen_contacts::Contacts,
     /// A Windows Ink pen's packets, each with its own pressure.
     #[cfg(target_os = "windows")]
     ink: crate::ink_pen::InkHistory,
@@ -700,6 +704,8 @@ impl DesktopHost {
             pen: crate::stylus::Router::default(),
             #[cfg(target_os = "android")]
             android_contacts: android_input::Contacts::default(),
+            #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
+            pen_contacts: pen_contacts::Contacts::default(),
             #[cfg(target_os = "windows")]
             ink: crate::ink_pen::InkHistory::default(),
             #[cfg(target_os = "windows")]
@@ -937,9 +943,13 @@ impl DesktopHost {
     /// sample stream, as egui will see it (in its points), with the time
     /// it arrived: a mouse and a touch are sources of the stream too, and
     /// a pen whose packets do not say where it is in the window is placed
-    /// along the pointer's path.
-    fn route_pointer(&mut self, event: &OsWindowEvent) {
+    /// along the pointer's path. A suppressed palm must also skip egui.
+    fn route_pointer(&mut self, event: &OsWindowEvent) -> bool {
         use winit::event::{ElementState, Force, MouseButton, TouchPhase};
+        #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
+        if matches!(event, OsWindowEvent::Focused(false)) {
+            self.cancel_pen_contacts();
+        }
         let relevant = matches!(
             event,
             OsWindowEvent::CursorMoved { .. }
@@ -948,7 +958,7 @@ impl DesktopHost {
                 | OsWindowEvent::Touch(_)
         );
         if !relevant {
-            return;
+            return true;
         }
         let now = crate::time::since_start().as_secs_f64();
         let scale = egui_winit::pixels_per_point(&self.ctx, &self.window);
@@ -1004,13 +1014,12 @@ impl DesktopHost {
                 // message stands for several packets.
                 #[cfg(target_os = "windows")]
                 let history = sue_winpen::pen_history(touch.id as u32);
-                // A touch with Windows Ink pen packets is the pen; one
-                // without is a finger.
                 #[cfg(target_os = "windows")]
-                if phase == egui::TouchPhase::Start {
-                    let pen = !history.is_empty();
-                    crate::stylus::real(|stream| stream.mark_touch(touch.id, pen));
-                }
+                let identified = !history.is_empty();
+                // The browser delivers pens separately as mouse events.
+                // Finger contacts can carry nonzero pressure too.
+                #[cfg(target_arch = "wasm32")]
+                let identified = false;
                 #[cfg(target_os = "windows")]
                 if let Ok(origin) = self.window.inner_position()
                     && let Some(packet) = self.ink.take(
@@ -1029,11 +1038,16 @@ impl DesktopHost {
                     sample.eraser = packet.eraser;
                     sample.time = packet.time;
                 }
+                #[cfg(any(target_os = "windows", target_arch = "wasm32"))]
+                if !self.route_contact(*touch, identified, sample.time) {
+                    return false;
+                }
                 let pen = &mut self.pen;
                 crate::stylus::real(|stream| pen.touch_sample(stream, touch.id, phase, sample));
             }
             _ => {}
         }
+        true
     }
 
     /// Builds, paints and presents one frame.
@@ -2282,7 +2296,13 @@ impl<A: DesktopApp> ApplicationHandler<Wake> for Runner<A> {
         let Some(event) = host.android_event(event) else {
             return;
         };
-        host.route_pointer(&event);
+        #[cfg(target_arch = "wasm32")]
+        let Some(event) = host.browser_input(event) else {
+            return;
+        };
+        if !host.route_pointer(&event) {
+            return;
+        }
         #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
         if let OsWindowEvent::ModifiersChanged(change) = &event {
             host.modifiers_held = change.state();

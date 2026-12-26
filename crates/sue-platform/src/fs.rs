@@ -628,6 +628,43 @@ pub fn remove_dir_all(path: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+/// Remove a directory only while it is empty. Never recursively
+/// delete a directory created by a job during cancellation.
+///
+/// # Errors
+/// If the directory is not empty, missing, or cannot be removed.
+pub fn remove_empty_dir(path: &Path) -> io::Result<()> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if !crate::list_dir(path, true)?.is_empty() {
+            return Err(io::ErrorKind::DirectoryNotEmpty.into());
+        }
+        crate::web::store::remove_dir_all(path)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fs::remove_dir(path)
+}
+
+/// Publish a complete local staging file under a new name beside it.
+/// A link exposes the complete file without allocating a second copy.
+/// On volumes without links, stream one file to an exclusive handle.
+/// The caller should unlink the staging name after each success.
+///
+/// # Errors
+/// If the name is taken or the staged file cannot be published.
+pub fn publish_new(staged: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    match fs::hard_link(staged, target) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Err(error),
+        Err(_) => {}
+    }
+    write_new_with(target, |out| {
+        io::copy(&mut open(staged)?, out)?;
+        Ok(())
+    })
+}
+
 /// Moves the file at `from` to `to`, replacing it.
 ///
 /// # Errors
@@ -721,6 +758,16 @@ mod tests {
         let error = write_new(&path, b"other").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(read(&path).unwrap(), b"original");
+        let staged = dir.join("frame.part");
+        write_new(&staged, b"frame").unwrap();
+        assert!(remove_empty_dir(&dir).is_err());
+        assert!(publish_new(&staged, &path).is_err());
+        assert_eq!(read(&path).unwrap(), b"original");
+        let ready = dir.join("frame.png");
+        publish_new(&staged, &ready).unwrap();
+        remove_file(staged).unwrap();
+        assert_eq!(read(&ready).unwrap(), b"frame");
+        remove_file(ready).unwrap();
         let failed = dir.join("failed.clip");
         let result = write_new_with(&failed, |out| {
             out.write_all(b"partial")?;

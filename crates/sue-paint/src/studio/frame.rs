@@ -215,7 +215,10 @@ impl SuePaint {
         });
         let present = cx.view.page.as_ref().map(AppletId::as_str) == Some(ID);
         let shown = cx.view.reveal > 0.0;
-        if resized || blurred || !present || !shown || self.new_canvas.category.is_some() {
+        let interrupted =
+            resized || blurred || !present || !shown || self.new_canvas.category.is_some();
+        self.check_camera_strip(ui, interrupted, cx);
+        if interrupted {
             self.interrupt_canvas_contacts(cx);
             self.dock.cancel_drag();
             if blurred || !present {

@@ -5417,3 +5417,8 @@ animation-zip-format = Animation pictures (ZIP)
 animation-zip-limit = The ZIP file would be too large. Export fewer pictures or reduce their size.
 sequence-invalid-prefix = Choose a file name prefix without folder separators or reserved characters.
 animation-file-exists = { $name } already exists. Choose a different name or folder.
+
+model-paint-camera-hint = Drag a camera button to change the view. Drag on the model to paint.
+
+model-registration-failed = Sue added the 3D layer. Saving { $name } as a reusable material failed. { $error }
+model-registration-sidecar = Sue could not include { $file }. Check that the file is readable and beside the model, then import again.

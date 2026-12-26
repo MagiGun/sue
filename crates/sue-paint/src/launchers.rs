@@ -1084,8 +1084,18 @@ impl SuePaint {
         };
         let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
             .map(|[x, y]| view.to_screen(viewport, size, pos2(x, y)));
+        let slots = self.object_action_slots(cx);
+        if let (Some(command), _) =
+            self.action_bar(touch::Kind::Object, ui, viewport, &corners, &slots, theme)
+        {
+            self.run(&command, cx);
+        }
+    }
+
+    /// A touch camera bar keeps the same object commands after its handles.
+    pub(crate) fn object_action_slots(&self, cx: &AppletContext<'_>) -> Vec<Slot> {
         let facts = Facts::of(cx);
-        let slots: Vec<Slot> = [
+        [
             "edit.transform.scale",
             "edit.flip_h",
             "edit.flip_v",
@@ -1095,12 +1105,7 @@ impl SuePaint {
         .iter()
         .filter_map(|command| self.launcher_button(command, &facts, cx))
         .map(Slot::Button)
-        .collect();
-        if let (Some(command), _) =
-            self.action_bar(touch::Kind::Object, ui, viewport, &corners, &slots, theme)
-        {
-            self.run(&command, cx);
-        }
+        .collect()
     }
 }
 

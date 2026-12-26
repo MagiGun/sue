@@ -66,7 +66,7 @@ const PENDING: usize = 4096;
 
 /// How far from the press a stream sample may be to be the press, in
 /// screen points.
-const NEAR: f32 = 24.0;
+pub(super) const NEAR: f32 = 24.0;
 
 /// A pen may first report its pressure after landing. The input pipeline
 /// holds those early samples for the first reading. A force-free finger
@@ -855,10 +855,10 @@ pub(crate) const SMART_HOLD_SECONDS: &str = "sue_paint.smart_shape_hold_seconds"
 impl SuePaint {
     /// Takes this frame's pen samples from the stream and keeps those
     /// since the latest touch down, for a stroke that starts with it (at
-    /// most [`PENDING`], the newest). `true` when a pen said how hard it
-    /// pressed.
-    pub(super) fn engine_take_samples(&mut self) -> bool {
-        let mut pressed = false;
+    /// most [`PENDING`], the newest). Keep the tool end of each press
+    /// separate from subsequent hover, cancellation and lift packets.
+    pub(super) fn engine_take_samples(&mut self) -> Vec<(Pos2, bool)> {
+        let mut presses = Vec::new();
         for sample in sue_platform::stylus::take_pen_samples() {
             // (A stroke that has lifted and is only settling is no
             // stroke under way.)
@@ -866,13 +866,15 @@ impl SuePaint {
             if sample.kind == PenKind::Down && !drawing {
                 self.pen_stream.clear();
             }
-            pressed |= sample.source.is_pen() && sample.pressure.is_some();
+            if sample.kind == PenKind::Down {
+                presses.push((Pos2::new(sample.pos[0], sample.pos[1]), sample.eraser));
+            }
             if self.pen_stream.len() >= PENDING {
                 self.pen_stream.drain(..PENDING / 2);
             }
             self.pen_stream.push(sample);
         }
-        pressed
+        presses
     }
 
     /// Where screen point `pos` is in pixels that sit at `offset` in the

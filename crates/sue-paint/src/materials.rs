@@ -326,23 +326,89 @@ fn scan_objects(folder: Option<&Path>) -> Vec<Material> {
     found
 }
 
-/// Keeps the 3D model file at `path` in Sue Paint's `folder` as a 3D
-/// object material, to use again; returns its file there. A file that
-/// is there already (the same name) is left as it is.
+/// Registers the model with its resolved buffers and textures. Repeated
+/// imports reuse the same material. A different model with the same
+/// name gets a numbered file so the original remains available.
 ///
 /// # Errors
-/// If it will not copy.
+/// If the model cannot be imported or its material cannot be written.
 pub fn register_model(folder: &Path, path: &Path) -> Result<PathBuf, String> {
-    let dir = folder.join("models");
-    let name = path.file_name().ok_or_else(|| tr!("file-has-no-model"))?;
-    let kept = dir.join(name);
-    if kept.exists() || path.parent() == Some(dir.as_path()) {
-        return Ok(kept);
+    let (model, source) = model_with_source(path)?;
+    register_imported_model(folder, source, &model)
+}
+
+/// Files a normal layer import could leave out must not be looked up
+/// again in the library, where a namesake could belong to another model.
+pub(crate) struct ModelSource<'a> {
+    path: &'a Path,
+    unresolved: Option<String>,
+}
+
+/// The importer has already packed external files into the model. Use
+/// the same bytes as the new layer even if the source is no longer open.
+pub(crate) fn register_imported_model(
+    folder: &Path,
+    source: ModelSource<'_>,
+    model: &Entity,
+) -> Result<PathBuf, String> {
+    if let Some(file) = source.unresolved {
+        return Err(tr!("model-registration-sidecar", file = file));
     }
-    sue_platform::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let bytes = sue_platform::fs::read(path).map_err(|error| error.to_string())?;
-    sue_platform::write_atomic(&kept, &bytes).map_err(|error| error.to_string())?;
-    Ok(kept)
+    let path = source.path;
+    let (bytes, format) = crate::model3d::file_of(model).ok_or_else(|| tr!("file-has-no-model"))?;
+    let name = path.file_name().ok_or_else(|| tr!("file-has-no-model"))?;
+    let mut kept = folder.join("models").join(name);
+    // VRM is a self-contained GLB. Preserve its extension so reopening
+    // still uses the avatar reader and its checks.
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(format) || ext.eq_ignore_ascii_case("vrm"))
+    {
+        kept.set_extension(format);
+    }
+    let stem = kept
+        .file_stem()
+        .ok_or_else(|| tr!("file-has-no-model"))?
+        .to_os_string();
+    let extension = kept
+        .extension()
+        .ok_or_else(|| tr!("file-has-no-model"))?
+        .to_os_string();
+    let mut number = 1;
+    loop {
+        match sue_platform::fs::write_new(&kept, bytes) {
+            Ok(()) => return Ok(kept),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                if same_model_file(&kept, bytes) {
+                    return Ok(kept);
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+        number += 1;
+        let mut next = stem.clone();
+        next.push(format!(" ({number})."));
+        next.push(&extension);
+        kept.set_file_name(next);
+    }
+}
+
+fn same_model_file(path: &Path, bytes: &[u8]) -> bool {
+    use std::io::Read as _;
+
+    if !sue_platform::fs::metadata(path)
+        .is_ok_and(|file| file.is_file() && file.len() == bytes.len() as u64)
+    {
+        return false;
+    }
+    let Ok(mut file) = sue_platform::fs::open(path) else {
+        return false;
+    };
+    let mut buffer = [0; 8192];
+    bytes.chunks(buffer.len()).all(|chunk| {
+        let part = &mut buffer[..chunk.len()];
+        file.read_exact(part).is_ok() && part == chunk
+    })
 }
 
 /// The model in the 3D file at `path` (glTF, GLB, OBJ, VRM or static FBX), named after
@@ -351,6 +417,10 @@ pub fn register_model(folder: &Path, path: &Path) -> Result<PathBuf, String> {
 /// # Errors
 /// If the file cannot be read as a model.
 pub fn model_file(path: &Path) -> Result<Entity, String> {
+    model_with_source(path).map(|(model, _)| model)
+}
+
+pub(crate) fn model_with_source(path: &Path) -> Result<(Entity, ModelSource<'_>), String> {
     let name = path
         .file_stem()
         .map_or_else(|| tr!("model"), |stem| stem.to_string_lossy().into_owned());
@@ -359,17 +429,31 @@ pub fn model_file(path: &Path) -> Result<Entity, String> {
         .map(|extension| extension.to_string_lossy().into_owned())
         .unwrap_or_default();
     let bytes = sue_platform::fs::read(path).map_err(|error| error.to_string())?;
-    // A .gltf may keep its buffers in files beside it.
+    // Missing textures need not prevent a layer import. Remember the
+    // first one for registration, including paths outside this folder.
+    let missing = std::cell::OnceCell::new();
+    let library = std::cell::OnceCell::new();
     let beside = |file: &str| {
-        let file = Path::new(file);
-        // Only a plain file name beside the model, never a path out of
-        // its folder.
-        if file.components().count() != 1 {
-            return None;
+        if extension.eq_ignore_ascii_case("obj") {
+            library.get_or_init(|| file.to_owned());
         }
-        sue_platform::fs::read(path.parent()?.join(file)).ok()
+        let data = sue_platform::fs::local_sibling(path, file)
+            .ok()
+            .and_then(|sibling| sue_platform::fs::read(sibling).ok());
+        if data.is_none() {
+            missing.get_or_init(|| file.to_owned());
+        }
+        data
     };
-    crate::model3d::import(bytes, &name, &extension, &beside)
+    let model = crate::model3d::import(bytes, &name, &extension, &beside)?;
+    // An OBJ that requested a library but fell back to plain geometry
+    // still has the original mtllib instruction in its retained bytes.
+    let unresolved = if matches!(crate::model3d::file_of(&model), Some((_, "obj"))) {
+        library.into_inner()
+    } else {
+        missing.into_inner()
+    };
+    Ok((model, ModelSource { path, unresolved }))
 }
 
 /// The files ending in `.<extension>` in `dir` of `folder` as materials of
@@ -1256,6 +1340,9 @@ pub fn add_file(folder: &Path, kind: &str, from: &Path) -> Result<PathBuf, Strin
     sue_platform::write_atomic(&to, &bytes).map_err(|error| error.to_string())?;
     Ok(to)
 }
+
+#[cfg(test)]
+mod model_tests;
 
 #[cfg(test)]
 mod tests {

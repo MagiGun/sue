@@ -246,7 +246,7 @@ pub(crate) struct Router {
     /// The last per-event reading had a pressure: whoever follows it by
     /// events is told when the pen has gone.
     stale: bool,
-    /// The touch that stands for the pointer (the first to land).
+    /// The first touch to land, unless an identified pen takes over.
     touch: Option<u64>,
     /// Where the last packet said the pen was on its device.
     device: Option<[f64; 2]>,
@@ -294,8 +294,7 @@ impl Router {
     }
 
     /// A touch event of the window: a finger, or a pen whose force comes
-    /// with it. The first touch to land is the one that draws, as it is
-    /// the one that moves the pointer; the others belong to gestures.
+    /// with it. Other fingers belong to gestures.
     #[cfg(test)]
     pub(crate) fn touch(
         &mut self,
@@ -321,21 +320,29 @@ impl Router {
         phase: egui::TouchPhase,
         mut sample: PenSample,
     ) {
-        let pos = sample.pos;
+        let identified = stream.touch_kind(id) == Some(true);
         match phase {
             egui::TouchPhase::Start => {
-                if self.touch.is_some() {
+                if stream.touches(PenSource::Browser) {
                     return;
                 }
+                if let Some(current) = self.touch {
+                    if !identified || stream.touch_kind(current) == Some(true) {
+                        return;
+                    }
+                    self.cancel_touch(stream, sample.time);
+                }
                 self.touch = Some(id);
-                self.pos = Some(pos);
+                // A finger's position is never the start of a pen's
+                // mouse path, even if both land in the same frame.
+                self.start = None;
+                self.pos = None;
                 sample.kind = PenKind::Down;
             }
             egui::TouchPhase::Move => {
                 if self.touch != Some(id) {
                     return;
                 }
-                self.pos = Some(pos);
             }
             egui::TouchPhase::End | egui::TouchPhase::Cancel => {
                 if self.touch != Some(id) {
@@ -348,6 +355,24 @@ impl Router {
             }
         }
         stream.push(sample);
+    }
+
+    /// Close the old contact at its own last position, before the next
+    /// Down. A palm and an Ink pen share a single Touch stream.
+    pub(crate) fn cancel_touch(&mut self, stream: &mut Stream, time: f64) {
+        if self.touch.take().is_some() {
+            stream.push_unplaced(PenSource::Touch, time, None, (None, false));
+            self.start = None;
+            self.device = None;
+        }
+    }
+
+    /// A capturing DOM listener sees the packet before winit delivers
+    /// the corresponding cursor and button events. Leave it in the
+    /// queue for placement along that path.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn browser_reading(&self) -> Option<Reading> {
+        READINGS.lock().ok()?.last().copied()
     }
 
     /// A frame begins: everything since the last one goes to the real
@@ -395,6 +420,15 @@ impl Router {
     /// A frame with packets: each is a sample along the pointer's path,
     /// and each pointer event gets the reading of the packet made there.
     fn with_pen(&mut self, stream: &mut Stream, readings: &[Reading], pointers: &[Pointer]) {
+        // Only the browser positively identifies a separate pen in
+        // this path. WinTab can be the very pen heard as an Ink touch.
+        if self.touch.is_some()
+            && let Some(down) = readings
+                .iter()
+                .find(|reading| reading.source == PenSource::Browser && reading.pressure.is_some())
+        {
+            self.cancel_touch(stream, down.time);
+        }
         let mut points: Vec<[f32; 2]> = self.start.into_iter().collect();
         let first = points.len();
         points.extend(pointers.iter().map(|pointer| pointer.pos));
@@ -698,6 +732,101 @@ mod tests {
         // The older readers know nothing of a touch.
         assert_eq!(stream.pressure(), None);
         assert_eq!(stream.pen(), None);
+    }
+
+    #[test]
+    fn ink_takes_the_pointer_from_a_palm_without_losing_its_first_packet() {
+        use egui::TouchPhase::{End, Move, Start};
+        let mut router = Router::default();
+        let mut stream = Stream::new();
+        stream.mark_touch(1, false);
+        router.touch(&mut stream, 1, Start, [110., 210.], Some(0.5), 1.);
+        router.touch(&mut stream, 1, Move, [111., 211.], Some(0.5), 1.01);
+        stream.mark_touch(2, true);
+        let ink = PenSample {
+            pressure: Some(0.12),
+            tilt: Some([0.25, -0.1]),
+            twist: Some(132.),
+            eraser: true,
+            ..PenSample::at(PenSource::Touch, [25., 30.], 1.02)
+        };
+        router.touch_sample(&mut stream, 2, Start, ink);
+        assert!(stream.tool().1);
+        // The old palm, a new finger and duplicate WinTab packets
+        // cannot move or lift the pen.
+        router.touch(&mut stream, 1, End, [112., 212.], None, 1.03);
+        router.touch(&mut stream, 3, Start, [98., 200.], Some(0.6), 1.04);
+        router.flush(&mut stream, &[reading(1.04, Some(0.5))]);
+        router.touch(&mut stream, 2, Move, [26., 30.], Some(0.65), 1.05);
+        router.touch(&mut stream, 2, End, [27., 30.], None, 1.06);
+        router.touch(&mut stream, 4, Start, [8., 9.], None, 1.07);
+        let samples = stream.take();
+        assert_sound(&samples);
+        use PenKind::{Down, Up};
+        assert_eq!(
+            kinds(&samples),
+            [Down, PenKind::Move, Up, Down, PenKind::Move, Up, Down]
+        );
+        assert_eq!(samples[2].pos, [111., 211.]);
+        assert_eq!(samples[3], PenSample { kind: Down, ..ink });
+        assert_eq!(samples[4].pressure, Some(0.65));
+        assert_eq!(samples[6].pos, [8., 9.]);
+    }
+
+    #[test]
+    fn browser_pen_takes_over_only_on_contact_and_keeps_its_own_path() {
+        use egui::TouchPhase::{End, Move, Start};
+        let mut router = Router::default();
+        let mut stream = Stream::new();
+        stream.mark_touch(1, false);
+        router.touch(&mut stream, 1, Start, [500., 700.], Some(0.5), 1.);
+        router.flush(&mut stream, &[]);
+        router.moved([2., 3.], 1.1);
+        let hover = Reading::of_browser_pen(1.1, false, 0., [0, 0], 0, [2, 3]);
+        router.flush(&mut stream, &[hover]);
+        router.touch(&mut stream, 1, Move, [501., 701.], Some(0.5), 1.2);
+        router.moved([10., 20.], 1.3);
+        router.button(true, true, 1.3);
+        router.moved([15., 20.], 1.4);
+        let mut down = Reading::of_browser_pen(1.3, true, 0., [45, -45], 10, [10, 20]);
+        down.eraser = true;
+        let next = Reading {
+            time: 1.4,
+            pressure: Some(0.75),
+            at: Some([15., 20.]),
+            ..down
+        };
+        router.flush(&mut stream, &[down, next]);
+        router.touch(&mut stream, 1, End, [502., 702.], None, 1.41);
+        router.touch(&mut stream, 2, Start, [600., 800.], None, 1.42);
+        router.button(true, false, 1.5);
+        router.flush(
+            &mut stream,
+            &[Reading {
+                time: 1.5,
+                pressure: None,
+                ..next
+            }],
+        );
+        // No pen hold-off for a new, genuine touch.
+        router.touch(&mut stream, 3, Start, [30., 40.], None, 1.5);
+        let samples = stream.take();
+        assert_sound(&samples);
+        use PenKind::{Down, Up};
+        assert_eq!(
+            kinds(&samples),
+            [Down, PenKind::Move, Up, Down, PenKind::Move, Up, Down]
+        );
+        assert_eq!(samples[2].pos, [501., 701.]);
+        assert_eq!(samples[3].source, PenSource::Browser);
+        assert_eq!(samples[3].pos, [10., 20.]);
+        assert_eq!(samples[3].pressure, Some(0.));
+        assert_eq!(samples[3].tilt, Some([0.5, -0.5]));
+        assert_eq!(samples[3].twist, Some(10.));
+        assert!(samples[3].eraser);
+        assert_eq!(samples[4].pos, [15., 20.]);
+        assert_eq!(samples[4].pressure, Some(0.75));
+        assert_eq!(samples[6].pos, [30., 40.]);
     }
 
     #[test]

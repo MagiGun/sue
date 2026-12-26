@@ -396,6 +396,12 @@ impl Stream {
                 self.held[at],
                 (sample.kind != PenKind::Up).then_some((sample.tilt, sample.eraser)),
             );
+        } else if sample.kind == PenKind::Down {
+            // A touch can be an inverted Windows Ink or Android stylus.
+            // A fresh mouse or finger press must regain its drawing tool.
+            self.eraser = sample.eraser;
+        } else if sample.source == PenSource::Touch && sample.kind == PenKind::Up {
+            self.eraser = false;
         }
         if self.queue.len() >= STREAM_KEPT {
             self.queue.pop_front();
@@ -957,6 +963,25 @@ mod tests {
         assert_eq!(stream.tool(), (Some([0.25, -1.0]), true));
         stream.push(PenSample::at(PenSource::XInput, [1.0, 1.0], 0.0));
         assert_eq!(stream.tool(), (None, false));
+    }
+
+    #[test]
+    fn a_touch_eraser_is_scoped_to_its_contact() {
+        let mut stream = Stream::new();
+        let mut touch = PenSample::at(PenSource::Touch, [10., 10.], 1.);
+        touch.eraser = true;
+        stream.push_state(touch, true).unwrap();
+        assert!(stream.tool().1);
+        stream.push_state(touch, false).unwrap();
+        assert!(!stream.tool().1);
+        let mut pen = PenSample::at(PenSource::Browser, [10., 10.], 2.);
+        pen.eraser = true;
+        stream.push_state(pen, true).unwrap();
+        stream.push_state(pen, false).unwrap();
+        stream
+            .push_state(PenSample::at(PenSource::Mouse, [20., 20.], 3.), true)
+            .unwrap();
+        assert!(!stream.tool().1);
     }
 
     #[test]

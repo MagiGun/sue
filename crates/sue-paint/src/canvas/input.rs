@@ -241,11 +241,12 @@ impl SuePaint {
         // The pressure pad reads its own packets. Leave an existing
         // canvas gesture its last samples if a shortcut opened the pad.
         let calibrating = matches!(self.dialog, Some(crate::dialogs::Dialog::Pressure(_)));
-        if calibrating && self.gesture.is_none() {
+        let mut presses = if calibrating && self.gesture.is_none() {
             self.pen_stream.clear();
+            Vec::new()
         } else {
-            self.engine_take_samples();
-        }
+            self.engine_take_samples()
+        };
         // The pen turned over to its eraser end picks the Eraser, and back
         // the tool before; only between strokes, so a stroke under way
         // finishes with the tool it began with.
@@ -393,6 +394,20 @@ impl SuePaint {
                         || covered(pos)
                     {
                         continue;
+                    }
+                    // A palm can be cancelled and a pen take over within
+                    // one frame. Follow that press now, after cancellation,
+                    // even when the pen has already lifted by frame end.
+                    if button == PointerButton::Primary && !calibrating {
+                        let eraser = presses
+                            .iter()
+                            .position(|(at, _)| at.distance(pos) <= super::engine::NEAR)
+                            .map_or_else(sue_platform::stylus::eraser, |index| {
+                                presses.remove(index).1
+                            });
+                        if self.eraser_end.follow(eraser, false, &mut self.toolbox) {
+                            ctx.request_repaint();
+                        }
                     }
                     // A stroke is a drag, so the usual click-based change
                     // of keyboard focus need not run. Delete now belongs

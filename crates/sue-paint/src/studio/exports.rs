@@ -278,7 +278,7 @@ impl Staged {
 
     /// Publish without replacing any files added after the names were
     /// chosen. Drop cleans up the temporary names on success or failure.
-    pub(crate) fn finish_new(self, path: &Path, steps: Steps<'_>) -> Result<usize, String> {
+    pub(crate) fn finish_new(mut self, path: &Path, steps: Steps<'_>) -> Result<usize, String> {
         before_writing(path, steps)?;
         if let Some((_, taken)) = self
             .files
@@ -287,17 +287,18 @@ impl Staged {
         {
             return Err(tr!("animation-file-exists", name = taken.display()));
         }
-        for (temp, target) in &self.files {
-            // The encoder has already released the image. Publish it in
-            // chunks without bringing a whole large frame back into memory.
-            sue_platform::fs::write_new_with(target, |out| {
-                let mut input = sue_platform::fs::open(temp)?;
-                std::io::copy(&mut input, out)?;
-                Ok(())
-            })
-            .map_err(|error| cannot(&error.to_string()))?;
+        let count = self.files.len();
+        self.files.reverse();
+        while let Some((temp, target)) = self.files.last() {
+            sue_platform::fs::publish_new(temp, target)
+                .map_err(|error| cannot(&error.to_string()))?;
+            // Retire each name before publishing the next, even on a
+            // filesystem that must fall back to copying a frame.
+            sue_platform::fs::remove_file(temp).map_err(|error| cannot(&error.to_string()))?;
+            self.files.pop();
         }
-        Ok(self.files.len())
+        self.folders.clear();
+        Ok(count)
     }
 
     /// How many files it holds.
@@ -337,11 +338,7 @@ impl Drop for Staged {
         // The deepest first; a folder something else put a file in
         // meanwhile stays.
         for folder in self.folders.drain(..).rev() {
-            let empty =
-                sue_platform::list_dir(&folder, true).is_ok_and(|entries| entries.is_empty());
-            if empty {
-                let _ = sue_platform::fs::remove_dir_all(&folder);
-            }
+            let _ = sue_platform::fs::remove_empty_dir(&folder);
         }
     }
 }

@@ -13,6 +13,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Phone and tablet camera controls for shapes and imported models
+  keep the current paint tool. Interrupted drags restore the view.
+- Models added to Materials retain resolved textures and mesh data.
+  Missing files are identified before registering the material.
+- Browser pens and Windows Ink can take over from a resting hand.
+  An inverted pen can erase without leaving the next finger on Eraser.
+- Separate frame exports avoid a second full copy on disks with
+  hard links and retire temporary frames individually on other disks.
+
 - Image Sequence and Export Animation Cels can save an archive.
   Mobile and web deliver one ZIP to the chosen destination. Separate
   sequences protect existing frames and validate filename prefixes.

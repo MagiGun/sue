@@ -1444,7 +1444,18 @@ pub fn import(
     }
     // Kept as one file with its buffers and pictures inside, whatever
     // it came as.
-    let kept = if bytes.starts_with(b"glTF") && gltf.beside.iter().all(Option::is_none) {
+    // Even a binary glTF can name an external buffer in its JSON chunk.
+    let external_buffer = gltf.json["buffers"].as_array().is_some_and(|buffers| {
+        buffers.iter().any(|buffer| {
+            buffer["uri"]
+                .as_str()
+                .is_some_and(|uri| !uri.starts_with("data:"))
+        })
+    });
+    let kept = if bytes.starts_with(b"glTF")
+        && !external_buffer
+        && gltf.beside.iter().all(Option::is_none)
+    {
         bytes
     } else {
         gltf.to_glb()

@@ -161,6 +161,71 @@ fn camera_toolbar_can_be_hidden_and_restored_without_changing_the_layer() {
 }
 
 #[test]
+fn tablet_3d_camera_drag_keeps_surface_paint_and_the_next_stroke() {
+    let (mut paint, layer) = imported_square("tablet-camera-paint");
+    let model = model(&paint, layer).id();
+    click_control(&mut paint, "Paint on model");
+    let stroke = |paint: &mut PaintDriver, y| {
+        let from = on_screen(paint, layer, [-0.15, y, 0.]);
+        let to = on_screen(paint, layer, [0.15, y, 0.]);
+        paint.drag(from, to, egui::PointerButton::Primary);
+    };
+    stroke(&mut paint, 0.5);
+    let texture = three::paint::texture_of(&paint.runtime.engine.world.arena, model, 0).unwrap();
+    let ink = pixels(&paint, texture);
+    let camera =
+        |p: &PaintDriver| three::View3D::of(p.runtime.engine.world.arena.get_by_id(layer).unwrap());
+    let home = camera(&paint);
+    paint
+        .runtime
+        .engine
+        .world
+        .rice
+        .set(
+            sue_wm::INTERFACE_KEY,
+            sue_rice::RiceValue::Text("tablet".to_owned()),
+        )
+        .unwrap();
+    paint.settle(12);
+    let handle = sue_paint::shown_buttons(&paint.ctx)
+        .into_iter()
+        .find(|(id, _)| id == "launcher.figure.orbit")
+        .expect("camera available during a surface stroke session")
+        .1
+        .center();
+    let before = arena_bytes(&paint);
+    click_at(&mut paint, handle);
+    assert!(arena_bytes(&paint) == before, "a tap never writes ink");
+    one_step(
+        &mut paint,
+        layer,
+        "orbit a painted model",
+        |p| {
+            p.drag(
+                handle,
+                handle + vec2(41., -38.),
+                egui::PointerButton::Primary,
+            );
+        },
+        |p| {
+            assert_ne!(camera(p).yaw, home.yaw);
+            assert!(pixels(p, texture) == ink);
+        },
+    );
+    let turned = camera(&paint);
+    one_step(
+        &mut paint,
+        layer,
+        "continue painting after orbit",
+        |p| stroke(p, 0.7),
+        |p| {
+            assert_eq!(camera(p), turned);
+            assert!(pixels(p, texture) != ink);
+        },
+    );
+}
+
+#[test]
 fn camera_buttons_work_with_a_paint_tool_and_cancel_an_interrupted_drag() {
     let mut paint = PaintDriver::new("pose-camera-cancel");
     let layer = new_3d(&mut paint, "layer.new.hand");

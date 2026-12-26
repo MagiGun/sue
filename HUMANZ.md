@@ -4907,3 +4907,18 @@ can gain focus while the GPU is still opening, before egui exists.
 The Chromium input check measures ink from the first mouse and pen
 drags without forcing a focus change. An invalid animation form now
 keeps its dialog open even if the shared footer reports OK or Enter.
+
+### Pen handoff, portable model materials and touch camera controls
+
+A confirmed stylus can revoke earlier touch contacts before dispatch
+to both egui and the sample stream. The canvas pairs the tip or eraser
+with each press so a cancellation in the same batch cannot leave the
+old tool active. The touch camera strip tracks the initiating contact
+and checks cancellation before routing the next canvas event.
+
+The Materials library registers the resolved model bytes and checks
+for unresolved companion resources before writing a new file. Identical
+bytes reuse the existing path. Separate frame exports publish staged
+files under unused names via hard links on compatible desktop volumes.
+The stream fallback uses exclusive creation and drops each staging
+name before writing the next frame. Cleanup only removes empty folders.
