@@ -59,8 +59,11 @@ pub(crate) fn patches(
                 let upper = joints[parent].bone;
                 0.82 * dot(upper, upper).sqrt()
             }
-            // Fade out where the thumb leaves the wrist.
-            Form::Wrist => (thickness * 2.).min(reach * 0.45),
+            // A wide, short palm needs room for the whole wrist ring
+            // inside the falloff. Still stop well before the knuckles.
+            Form::Wrist => (reach * 0.45)
+                .clamp(1.6 * thickness, 2. * thickness)
+                .min(0.6 * reach),
             Form::Knuckle => (thickness * 2.4).min(reach * 0.93),
         };
         let palm = joints[parent].parent.is_none()
@@ -228,11 +231,38 @@ impl Patch {
         }
         let outside = unit(bend);
         let push = factor * thickness * (1. - half_cos) * smoothstep(0.01, 0.06, dot(bend, bend));
+        // On a deep wrist bend the coarse rings leave a corner when
+        // pushed out equally. Ease the outside toward a rounded profile
+        // along the bisector of the forearm and palm. Keep shallow bends
+        // and twists unchanged, and never pull the outer skin inward.
+        let curve = if matches!(self.form, Form::Wrist) && push > 0. && dot(before, down) < 0.5 {
+            let tangent = unit([0, 1, 2].map(|k| before[k] + down[k]));
+            let peak = self
+                .skin
+                .iter()
+                .map(|s| dot(sub3(points[s.index as usize], center), outside))
+                .fold(0., f32::max);
+            // Only redistribute the lift if the peak would already
+            // protrude past the modeled thickness.
+            let round = smoothstep(0.5, 0.1, dot(before, down))
+                * smoothstep(thickness - push, thickness, peak);
+            Some((tangent, round))
+        } else {
+            None
+        };
         for sample in &self.skin {
             let point = &mut points[sample.index as usize];
             let delta = sub3(*point, center);
-            let facing = dot(delta, outside) / dot(delta, delta).sqrt().max(1e-8);
-            let amount = sample.weight * push * smoothstep(0., 0.7, facing);
+            let depth = dot(delta, outside);
+            let facing = depth / dot(delta, delta).sqrt().max(1e-8);
+            let mut lift = push;
+            if let Some((tangent, round)) = curve {
+                let along = dot(delta, tangent);
+                let profile = thickness + push - along * along / (4. * thickness);
+                let fill = (profile - depth).clamp(0., 1.6 * push);
+                lift += (fill - push) * round * smoothstep(0.45, 0.85, facing);
+            }
+            let amount = sample.weight * lift * smoothstep(0., 0.7, facing);
             *point = [0, 1, 2].map(|k| point[k] + outside[k] * amount);
         }
     }
@@ -309,6 +339,52 @@ mod tests {
                     }
                 }
                 assert_eq!(rounded > 0, bend != 0., "wrist {wrist} bend {bend}");
+            }
+        }
+    }
+
+    #[test]
+    fn deeply_bent_wrists_spread_the_outer_contour_over_several_vertices() {
+        // Sweep the profile normal across the bend. A sharp corner
+        // leaves the same point outermost over a large range of angles.
+        for build in crate::figure::Build::ALL {
+            for heads in [2., Body::HEADS] {
+                let body = Body {
+                    build,
+                    heads,
+                    ..Body::default()
+                };
+                let shaped = human::shaped(&body);
+                for [_, _, wrist] in at::ARMS {
+                    let patch = shaped.patches.iter().find(|p| p.joint == wrist).unwrap();
+                    for angle in [-85., 85.] {
+                        let mut pose = Pose::rest();
+                        pose.0[wrist][0] = angle;
+                        let placed = human::posed(&pose, &shaped, &body);
+                        let points = skin::skinned(&shaped, &pose, &placed, 1.);
+                        let center = placed[wrist].0;
+                        let mut previous = None;
+                        let mut run = 0;
+                        for offset in -35..=35 {
+                            let (sin, cos) = (angle / 2. + offset as f32).to_radians().sin_cos();
+                            let normal = [0., -sin * angle.signum(), cos * angle.signum()];
+                            let depth =
+                                |s: &Sample| dot(sub3(points[s.index as usize], center), normal);
+                            let tip = patch
+                                .skin
+                                .iter()
+                                .max_by(|a, b| depth(a).total_cmp(&depth(b)))
+                                .unwrap()
+                                .index;
+                            run = if previous == Some(tip) { run + 1 } else { 1 };
+                            assert!(
+                                run <= 26,
+                                "{build:?} {heads} heads, wrist {wrist} at {angle}: {run} degrees"
+                            );
+                            previous = Some(tip);
+                        }
+                    }
+                }
             }
         }
     }

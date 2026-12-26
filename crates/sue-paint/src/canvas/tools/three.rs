@@ -378,7 +378,7 @@ impl SuePaint {
         // have moved it.
         let mut body = sight.body;
         body.place.position = stood.map(|value| value.unwrap_or(0.0));
-        let keep = self.figure_limits;
+        let keep = body.limits_enabled(self.figure_limits);
         let pinned: Vec<usize> = cx
             .world
             .arena
@@ -400,16 +400,13 @@ impl SuePaint {
             (12..=14, Some(local)) => {
                 let by =
                     ((local[0] - grip[0]) * like[0] + (local[1] - grip[1]) * like[1]) * like[2];
-                pose.0[joint] = crate::figure::turned(base.0[joint], usize::from(how - 12), by);
-                if keep {
-                    pose = crate::figure::limited(&pose, &body);
-                }
+                let turn = crate::figure::turned(base.0[joint], usize::from(how - 12), by);
+                pose.set_turn(&body, joint, turn, keep);
             }
             (1, _) => {
-                pose.0[joint][1] = base.0[joint][1] + dx * 0.6;
-                if keep {
-                    pose = crate::figure::limited(&pose, &body);
-                }
+                let mut turn = base.0[joint];
+                turn[1] += dx * 0.6;
+                pose.set_turn(&body, joint, turn, keep);
             }
             (2, Some(local)) => {
                 // Where the carried point is taken: as far across the
@@ -473,11 +470,8 @@ impl SuePaint {
                 } else if by < -180.0 {
                     by += 360.0;
                 }
-                pose.0[joint] =
-                    crate::figure::turned(base.0[joint], usize::from(how - 3), by * like[2]);
-                if keep {
-                    pose = crate::figure::limited(&pose, &body);
-                }
+                let turn = crate::figure::turned(base.0[joint], usize::from(how - 3), by * like[2]);
+                pose.set_turn(&body, joint, turn, keep);
             }
             _ => {
                 // The whole figure (its root): bent and swung.
@@ -485,9 +479,10 @@ impl SuePaint {
                     .view3d_now(&cx.world.arena, layer)
                     .is_some_and(|view| view.yaw.to_radians().cos() < 0.0);
                 let side = if behind { -1.0 } else { 1.0 };
-                let turn = &mut pose.0[joint];
+                let mut turn = base.0[joint];
                 turn[0] = (base.0[joint][0] + dy * 0.5).clamp(-180.0, 180.0);
                 turn[2] = (base.0[joint][2] + dx * 0.5 * side).clamp(-180.0, 180.0);
+                pose.set_turn(&body, joint, turn, keep);
             }
         }
         // The dragged wrist or ankle can be repositioned or twisted

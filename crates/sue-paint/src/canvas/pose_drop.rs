@@ -8,7 +8,7 @@ use egui::{
     Align2, ColorImage, Context, CursorIcon, DragAndDrop, Painter, Pos2, Rect, Response,
     StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
-use sue_core::{Arena, EntityId};
+use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::picture::{self, LayerStyle};
 use sue_wm::ui::{Density, Radius, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
@@ -36,6 +36,9 @@ enum Choice {
 #[derive(PartialEq)]
 struct Proposal {
     layer: Option<EntityId>,
+    // Moving a key changes the evaluated camera. Reposing the target can
+    // change its outline even when the incoming pose and camera stay put.
+    target_revisions: Option<[u64; 2]>,
     pose: Pose,
     body: Body,
     camera: three::View3D,
@@ -49,6 +52,44 @@ struct Preview {
 }
 
 impl Proposal {
+    fn cached_preview<'a>(
+        self,
+        cache: &'a mut Option<Preview>,
+        ctx: &Context,
+        arena: &Arena,
+    ) -> Option<&'a Preview> {
+        if cache.as_ref().is_none_or(|p| p.proposal != self) {
+            *cache = self.preview(ctx, arena);
+        }
+        cache.as_ref()
+    }
+
+    fn bounds(&self, tile: &RasterTile2D, shrink: u32) -> Option<Rect> {
+        let bounds = crate::warp::bounds(tile.bytes()?, tile.width(), tile.height())?;
+        let point = |x: u32, y: u32| {
+            pos2(
+                (x * shrink).min(self.size[0]) as f32,
+                (y * shrink).min(self.size[1]) as f32,
+            )
+        };
+        let [x0, y0, x1, y1] = bounds;
+        Some(Rect::from_min_max(point(x0, y0), point(x1, y1)))
+    }
+
+    fn target_bounds(&self, arena: &Arena, camera: &three::View3D) -> Option<Rect> {
+        let layer = self.layer?;
+        let saved = doc::raster(arena, layer)?;
+        if saved.format() == PixelFormat::Rgba8
+            && self.camera == three::View3D::of(arena.get_by_id(layer).ok()?)
+        {
+            return self.bounds(saved, 1);
+        }
+        // The saved pixels show the static camera. Render the existing
+        // pose on the ghost's small grid for the current frame instead.
+        let buffers = three::buffers_of(arena, layer, camera, self.size)?;
+        self.bounds(&three::draw(&buffers, camera)?, camera.shrink)
+    }
+
     fn preview(self, ctx: &Context, arena: &Arena) -> Option<Preview> {
         // Keep the camera framing, including the model's placement, but
         // draw at most 384 x 384. Never allocate a document-sized preview.
@@ -70,20 +111,12 @@ impl Proposal {
         // Frame the original target, even when the new pose has a very
         // different silhouette. Frame the preview itself for a new layer.
         let bounds = self
-            .layer
-            .and_then(|layer| doc::raster(arena, layer))
-            .and_then(|raster| {
-                crate::warp::bounds(raster.bytes()?, raster.width(), raster.height())
-            })
-            .or_else(|| {
-                crate::warp::bounds(pixels, tile.width(), tile.height())
-                    .map(|rect| rect.map(|v| v * shrink))
-            })?;
-        let [x0, y0, x1, y1] = bounds.map(|v| v as f32);
+            .target_bounds(arena, &camera)
+            .or_else(|| self.bounds(&tile, shrink))?;
         Some(Preview {
             proposal: self,
             texture,
-            bounds: Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)),
+            bounds,
         })
     }
 
@@ -190,6 +223,7 @@ impl Drag {
             let raster = doc::raster(arena, layer)?;
             return Some(Proposal {
                 layer: Some(layer),
+                target_revisions: Some([arena.get_by_id(layer).ok()?.revision(), model.revision()]),
                 pose: paint.fitted_material_pose(arena, layer, &self.source)?,
                 body: Body::of(model),
                 camera: paint.view3d_now(arena, layer)?,
@@ -219,6 +253,7 @@ impl Drag {
         }
         Some(Proposal {
             layer: None,
+            target_revisions: None,
             pose: self.source.pose.clone(),
             body: Body {
                 kind: self.source.kind,
@@ -404,10 +439,7 @@ impl SuePaint {
                 (tr!("pose-drop-add"), Some(drag.name.as_str()))
             };
             let mut cache = drag.preview.lock().unwrap_or_else(PoisonError::into_inner);
-            if cache.as_ref().is_none_or(|p| p.proposal != proposal) {
-                *cache = proposal.preview(ui.ctx(), arena);
-            }
-            if let Some(preview) = cache.as_ref() {
+            if let Some(preview) = proposal.cached_preview(&mut cache, ui.ctx(), arena) {
                 preview.paint(self, arena, &painter, size, theme);
             }
             feedback
@@ -528,4 +560,87 @@ fn badge(painter: &Painter, at: Pos2, text: &str, detail: Option<&str>, theme: &
         );
     }
     painter.galley(rect.min + pad, galley, theme.text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{anim, materials};
+    use sue_core::{Rate, ReversibleTransaction, Time};
+
+    #[test]
+    fn pose_drop_outline_follows_the_keyed_target_and_reuses_a_held_preview() {
+        let mut arena = Arena::new();
+        let size = [576, 224];
+        let (mut create, picture) = doc::create(&doc::NewPicture {
+            width: size[0],
+            height: size[1],
+            ..Default::default()
+        })
+        .unwrap();
+        create.apply(&mut arena).unwrap();
+        let model = figure::new_model("Figure");
+        let (mut add, layer) = three::new_layer(&arena, picture, None, "Figure", model).unwrap();
+        add.apply(&mut arena).unwrap();
+        anim::new_timeline(&arena, picture, 12, 24)
+            .apply(&mut arena)
+            .unwrap();
+        let panned = three::View3D {
+            pan: [1.9, 0.],
+            ..three::View3D::of(arena.get_by_id(layer).unwrap())
+        };
+        anim::motion::key_camera(
+            &arena,
+            layer,
+            Time::from_frames(8, Rate::new(12, 1)),
+            &panned,
+            anim::motion::Ease::Linear,
+        )
+        .apply(&mut arena)
+        .unwrap();
+        let mut paint = SuePaint::default();
+        paint.sync_docs(&arena);
+        paint.timeline_on = true;
+        paint.doc_mut().unwrap().layer = Some(layer);
+        let material = materials::MaterialKinds::builtin()
+            .scan(None)
+            .into_iter()
+            .find(|m| m.name == "T-pose")
+            .unwrap();
+        let drag = Drag {
+            picture,
+            entry: EntityId::from_u128(1),
+            source: materials::pose_material(&material).unwrap(),
+            name: material.name,
+            preview: Mutex::default(),
+        };
+        let ctx = Context::default();
+        let hover = |paint: &SuePaint, arena: &Arena| {
+            let proposal = drag
+                .proposal(paint, arena, size, Pos2::ZERO, 1, Choice::Selected)
+                .unwrap();
+            let mut cache = drag.preview.lock().unwrap();
+            let preview = proposal.cached_preview(&mut cache, &ctx, arena).unwrap();
+            assert_eq!(preview.texture.size(), [288, 112]);
+            (preview.texture.id(), preview.bounds)
+        };
+        let revision = arena.revision();
+        let saved = hover(&paint, &arena);
+        paint.doc_mut().unwrap().frame = 8;
+        let keyed = hover(&paint, &arena);
+        assert_ne!(saved.0, keyed.0);
+        assert!(keyed.1.left() > saved.1.right());
+        assert_eq!(hover(&paint, &arena), keyed);
+        assert_eq!(arena.revision(), revision);
+
+        // The incoming T-pose stays the same, but the target now has
+        // both arms out too. Recompute its frame even at the same key.
+        figure::set_pose(&arena, layer, &drag.source.pose, "T-pose")
+            .unwrap()
+            .apply(&mut arena)
+            .unwrap();
+        let changed = hover(&paint, &arena);
+        assert_ne!(keyed.0, changed.0);
+        assert!(changed.1.width() > keyed.1.width());
+    }
 }

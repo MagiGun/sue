@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Short figure shapes keep the chosen arm lengths when widened. Deep
+  wrist bends have a rounder outer edge. Turning a single joint no longer
+  clamps unrelated angles. Pose targets follow the animated camera.
+
 - Image Sequence can include overflow or crop to the output frame.
   The Paper option leaves a visible paper layer out of transparent PNGs.
   Each frame of a hold gets its own file without recomputing identical

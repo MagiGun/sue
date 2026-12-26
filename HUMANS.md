@@ -2046,3 +2046,16 @@ the midpoint by 20 px. Save all settings as default keeps that choice.
 Try Pencil on a transparent layer with 100% opacity. The center shows
 more of the paper on both mouse and pen strokes. Existing custom tips
 and pressure settings are preserved.
+
+### Joint limits and short figures
+
+Changing head count below six makes a wider stylized body. Use the arm
+length controls to adjust reach separately. To test a pose drop on a
+camera move, go to a panned key and hover the pose over the figure.
+The outline should follow the visible body and the preview should
+follow the same camera.
+
+Turning a ring changes that joint without correcting other joints you
+posed before enabling limits. A pinned chain can still move several
+joints. Imported rigs use their own joint limit setting for numeric
+turns and canvas gestures.

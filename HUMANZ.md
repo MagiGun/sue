@@ -4831,3 +4831,16 @@ retain their own settings.
 Curve captures the bend mode on the first drag. Preview and committed
 stroke share one quadratic. The default through-point rule preserves old
 presets. Only the factory Pencil's texture settings changed.
+
+### Joint limits and short figures
+
+Body::limits_enabled and Pose::set_turn keep numeric and direct angle
+edits consistent. Solvers for pinned joints and fingertips keep their
+chain behavior. A pose preview includes both source revisions and the
+evaluated camera in its cache key. The target silhouette uses a bounded
+render when the saved camera differs from the key.
+
+For short bodies the mesh expands across each arm segment. Skin weights
+blend the displacements around the elbow. Neck depth follows the neck
+weights. Wrist correction spreads strong bends over the outer contour
+without changing topology.

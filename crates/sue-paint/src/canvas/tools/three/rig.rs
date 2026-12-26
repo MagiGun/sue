@@ -235,10 +235,12 @@ impl Rig {
             bones,
             chosen,
             angles: chosen.and_then(|id| pose.0.get(id).copied()),
-            // Body fingers use hand-space bounds, not the body-space
-            // angles shown in the inspector. Never label them unrestricted.
+            // Body fingers use hand-space bounds. Imported rigs have
+            // generic stops only when explicitly enabled on the model.
             ranges: chosen
-                .filter(|&id| hand(id).is_none() && body.kind != figure::Kind::Imported)
+                .filter(|&id| {
+                    hand(id).is_none() && (body.kind != figure::Kind::Imported || body.limits)
+                })
                 .map(|id| figure::limits(body, id)),
             zoom,
             touch,
@@ -466,6 +468,32 @@ mod tests {
         }
         let finger = Rig::new(&model, Some(21), 1., true, Rect::EVERYTHING);
         assert!(finger.ranges.is_none());
+    }
+
+    #[test]
+    fn an_imported_ring_shows_only_the_stops_enabled_on_its_model() {
+        let _language = sue_lang::scope(sue_lang::ENGLISH);
+        let bytes = crate::model3d::sample::post_gltf();
+        let imported = crate::model3d::import(bytes, "Post", "gltf", &|_| None).unwrap();
+        let mut sight = body();
+        sight.body = figure::Body::of(&imported);
+        sight.pose = figure::Pose::of(&imported);
+        sight.lens = crate::three::Camera::new(
+            &crate::three::figure_view(sight.body.kind),
+            [768, 1024],
+            sight.body.frame(),
+        );
+        let x = Some(Hit::Ring(0, [0.; 3]));
+        let free = Rig::new(&sight, Some(1), 1., false, Rect::EVERYTHING);
+        assert!(free.ranges.is_none());
+        let label = free.caption(x, sight.body.limits_enabled(true)).unwrap();
+        assert!(!label.contains("-120"), "{label}");
+        sight.body.limits = true;
+        let stopped = Rig::new(&sight, Some(1), 1., false, Rect::EVERYTHING);
+        let label = stopped
+            .caption(x, sight.body.limits_enabled(false))
+            .unwrap();
+        assert!(label.contains("-120"), "{label}");
     }
 
     #[test]

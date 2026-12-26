@@ -135,11 +135,7 @@ impl Library {
             body,
             base: Pose::of(entity),
             pins: figure::pins_of(entity),
-            keep: if body.kind == Kind::Imported {
-                body.limits
-            } else {
-                paint.figure_limits
-            },
+            keep: body.limits_enabled(paint.figure_limits),
             groups,
             group,
             entries,

@@ -259,9 +259,21 @@ fn p81_a_dragged_hand_takes_its_arm_along_and_a_ring_turns_one_joint() {
             assert!((now - to).length() < 14.0, "{now:?} for {to:?}");
         },
     );
+    // A pose made with limits off can have a swing beyond another
+    // joint's stops. Turning the left arm must preserve the right elbow.
+    let (mut posed, _, _) = sight(&paint, layer);
+    posed.0[9][2] = 5.;
+    let engine = &mut paint.runtime.engine;
+    let edit = sue_paint::figure::set_pose(&engine.world.arena, layer, &posed, "Pose").unwrap();
+    engine
+        .history
+        .apply(&mut engine.world, sue_wm::ArenaEdit(edit))
+        .unwrap();
+    paint.settle(4);
     // The dragged part is picked, so its rotation rings show; the first
     // ring (the joint's own x) turned by a drag along it.
     let (pose, body, _) = sight(&paint, layer);
+    assert_eq!(pose.0[9][2], 5.);
     let placed = sue_paint::figure::solve(&pose, &body);
     let picked = (5..=7)
         .find(|joint| {
@@ -288,7 +300,7 @@ fn p81_a_dragged_hand_takes_its_arm_along_and_a_ring_turns_one_joint() {
         let (after, _, _) = sight(&paint, layer);
         if after.0[joint] != pose.0[joint] {
             assert_eq!(paint.runtime.engine.history.depth(), depth + 1, "one step");
-            for other in (0..17).filter(|other| *other != joint) {
+            for other in (0..pose.0.len()).filter(|other| *other != joint) {
                 assert_eq!(after.0[other], pose.0[other], "only joint {joint} turned");
             }
             let kept = arena_bytes(&paint);

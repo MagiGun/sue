@@ -498,6 +498,46 @@ fn follows(skin: &[(u16, f32); 4], of: &[usize]) -> f32 {
 /// ratio.
 const HEAD_GROUP: [usize; 4] = [at::HEAD, at::JAW, at::EYES[0], at::EYES[1]];
 
+/// How to add girth without adding reach. The mesh is modeled arms out,
+/// so stretching it sideways also lengthens both arms. Move each arm out
+/// with its shoulder and widen it across its own bones. Both axes pass
+/// through the elbow, where the skin blends the two displacements.
+fn width_offsets(
+    joints: &[[[f32; 3]; 2]],
+    pivot: [f32; 3],
+) -> impl Fn([f32; 3], usize) -> [f32; 3] + use<> {
+    let mut arms = [None; JOINTS.len() + HELPERS.len()];
+    let across = move |p: [f32; 3]| [p[0], 0., p[2] - pivot[2]];
+    for (side, [upper, fore, hand]) in at::ARMS.into_iter().enumerate() {
+        let [shoulder, elbow] = joints[upper];
+        let axis = |v| (across(shoulder), elbow, unit_or(v, [0., -1., 0.]));
+        arms[upper] = Some(axis(sub(elbow, shoulder)));
+        // Carry the palm and all five fingers with the forearm.
+        let lower = Some(axis(sub(joints[hand][0], elbow)));
+        arms[fore] = lower;
+        arms[hand] = lower;
+        let first = at::FINGERS[side];
+        arms[first..first + 15].fill(lower);
+    }
+    let neck = joints[at::NECK][0];
+    move |p: [f32; 3], joint: usize| {
+        if let Some((shift, elbow, axis)) = arms[joint] {
+            let from = sub(p, elbow);
+            let radial = sub(from, scale(axis, dot(from, axis)));
+            add(shift, scale(radial, 0.75))
+        } else if joint == at::NECK {
+            // Give the throat more depth under the oversized jaw,
+            // tapering out with the neck's own skin weights.
+            let [x, _, z] = sub(p, neck);
+            add(across(p), scale([x, 0., z], 1.25))
+        } else if HEAD_GROUP.contains(&joint) {
+            [0.; 3]
+        } else {
+            across(p)
+        }
+    }
+}
+
 /// Sizes the head so the body stands `heads` heads tall, then stands
 /// the body on the ground `tall` high.
 fn proportioned(
@@ -533,29 +573,45 @@ fn proportioned(
         // The part below the pivot is fixed. The rest of the height
         // and the head both grow by the same factor. Even an ordinary
         // head needs more than five times its size at a ratio of two.
-        let by = (whole - above) / (head * heads - above).max(1e-3);
+        // Reserve a little space below the jaw on the shortest bodies.
+        // Count that space in the trunk before solving for the skull
+        // size, so a two-head figure stays exactly two heads tall.
+        let clearance = whole * 0.054 * smoothstep(0., 1., (4. - heads) * 0.5);
+        let by = (whole - above + clearance) / (head * heads - above).max(1e-3);
         // Give the short builds a wider stance and fuller limbs. At
         // two heads tall, reducing the entire body uniformly would make
         // the neck and shoulders nearly vanish. Taper this correction to
         // zero at six heads, leaving the skull and its features alone.
         let fullness = 0.72 * smoothstep(0., 1., (heads.recip() - 1. / 6.) * 3.);
-        let grow = |p: [f32; 3], share: f32| {
+        let width = (fullness > 0.).then(|| width_offsets(joints, pivot));
+        let grow = |p: [f32; 3], share: f32, weights: &[(u16, f32)]| {
             let mut offset = sub(p, pivot);
             offset[1] -= anchor * (p[1] - chin).min(0.);
             let mut q = add(p, scale(offset, share * (by - 1.0)));
-            q[0] += p[0] * fullness * (1. - share);
-            q[2] += (p[2] - pivot[2]) * fullness * (1. - share);
+            q[1] += share * clearance;
+            if let Some(width) = &width {
+                for &(joint, weight) in weights {
+                    if weight > 0. {
+                        q = add(q, scale(width(p, usize::from(joint)), fullness * weight));
+                    }
+                }
+            }
             q
         };
         for (p, skin) in points.iter_mut().zip(skin) {
-            *p = grow(*p, follows(skin, &HEAD_GROUP));
+            *p = grow(*p, follows(skin, &HEAD_GROUP), skin);
         }
         for (index, joint) in joints.iter_mut().enumerate() {
             let weight = if HEAD_GROUP.contains(&index) { 1. } else { 0. };
-            *joint = [grow(joint[0], weight), grow(joint[1], weight)];
+            *joint = joint.map(|p| grow(p, weight, &[(index as u16, 1.)]));
+        }
+        if width.is_some() {
+            for (side, [upper, _, _]) in at::ARMS.into_iter().enumerate() {
+                joints[at::SHOULDER_CAPS[side]] = joints[upper];
+            }
         }
         joints[at::NECK][1] = joints[at::HEAD][0];
-        top = pivot[1] + above * by;
+        top = pivot[1] + above * by + clearance;
     }
     let by = tall / (top - low).max(1e-3);
     let stand = |p: [f32; 3]| [p[0] * by, (p[1] - low) * by, p[2] * by];

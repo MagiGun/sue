@@ -1167,11 +1167,7 @@ impl SuePaint {
                 .figure_joint
                 .filter(|joint| *joint < joints.len() && *joint < pose.0.len())
             {
-                let keep = if body.kind == crate::figure::Kind::Imported {
-                    body.limits
-                } else {
-                    self.figure_limits
-                };
+                let keep = body.limits_enabled(self.figure_limits);
                 let limits = if keep {
                     crate::figure::limits(body, joint)
                 } else {
@@ -1752,10 +1748,7 @@ fn with_joint(
     keep: bool,
 ) -> crate::figure::Pose {
     let mut next = pose.clone();
-    next.0[joint] = turn;
-    if keep {
-        next.0[joint] = crate::figure::limited(&next, body).0[joint];
-    }
+    next.set_turn(body, joint, turn, keep);
     next
 }
 

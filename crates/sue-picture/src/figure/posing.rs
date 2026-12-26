@@ -21,6 +21,19 @@ pub type Limits = [[f32; 2]; 3];
 
 const FREE: Limits = [[-180.0, 180.0]; 3];
 
+impl Body {
+    /// Imported models opt in to Sue's generic stops individually.
+    /// The tool preference applies to the built-in figures.
+    #[must_use]
+    pub fn limits_enabled(&self, figure_limits: bool) -> bool {
+        if self.kind == Kind::Imported {
+            self.limits
+        } else {
+            figure_limits
+        }
+    }
+}
+
 /// A hand's limits, in [`HAND`]'s order (see the module's Hand joints
 /// table).
 const HAND_LIMITS: [Limits; 16] = {
@@ -137,6 +150,33 @@ fn clamped(turn: [f32; 3], limits: &Limits) -> [f32; 3] {
         }
         value.clamp(lo, hi)
     })
+}
+
+impl Pose {
+    /// Apply a turn to one existing joint. Switching limits on must not
+    /// disturb other joints previously posed beyond their stops.
+    pub fn set_turn(&mut self, body: &Body, joint: usize, turn: [f32; 3], keep: bool) {
+        let Some(current) = self.0.get_mut(joint) else {
+            return;
+        };
+        *current = turn;
+        if keep {
+            self.limit_joint(body, joint);
+        }
+    }
+
+    fn limit_joint(&mut self, body: &Body, joint: usize) {
+        self.0[joint] = if body.kind == Kind::Body
+            && at::FINGERS
+                .iter()
+                .any(|&first| (first..first + 15).contains(&joint))
+        {
+            // These angles need the hand-space conversion in limited.
+            limited(self, body).0[joint]
+        } else {
+            clamped(self.0[joint], &limits(body, joint))
+        };
+    }
 }
 
 /// `pose` with every joint kept within its limits.
@@ -364,10 +404,12 @@ pub fn aimed_at(pose: &Pose, body: &Body, joint: usize, target: [f32; 3], keep: 
         return out;
     };
     let turned = mul(&between(now, toward), &frame);
-    out.0[joint] = degrees(&mul(&transpose(&parent), &turned));
-    if keep {
-        out = limited(&out, body);
-    }
+    out.set_turn(
+        body,
+        joint,
+        degrees(&mul(&transpose(&parent), &turned)),
+        keep,
+    );
     out
 }
 
@@ -427,7 +469,9 @@ pub fn leaned(pose: &Pose, body: &Body, joint: usize, target: [f32; 3], keep: bo
         out.0[joint] = degrees(&mul(&transpose(&parent), &turned));
     }
     if keep {
-        out = limited(&out, body);
+        for joint in [at::SPINE, at::CHEST] {
+            out.limit_joint(body, joint);
+        }
     }
     out
 }
@@ -828,6 +872,65 @@ mod tests {
             },
         );
         assert!(far(placed[13].0, step) < 0.03);
+    }
+
+    #[test]
+    fn imported_joint_stops_follow_the_model_even_when_the_tool_disagrees() {
+        let mut body = Body::default();
+        assert!(body.limits_enabled(true));
+        assert!(!body.limits_enabled(false));
+        body.kind = Kind::Imported;
+        body.limits = false;
+        let mut pose = Pose(vec![[0.; 3], [155.; 3]]);
+        let turn = [145., -110., 150.];
+        assert_eq!(limits(&body, 0), FREE);
+        assert!(!body.limits_enabled(true));
+        pose.set_turn(&body, 0, turn, body.limits_enabled(true));
+        assert_eq!(pose.0[0], turn);
+        body.limits = true;
+        assert!(body.limits_enabled(false));
+        pose.set_turn(&body, 0, turn, body.limits_enabled(false));
+        assert_eq!(pose.0[0], [120., -90., 120.]);
+        assert_eq!(pose.0[1], [155.; 3]);
+    }
+
+    #[test]
+    fn aiming_and_leaning_preserve_unrelated_turns_outside_the_stops() {
+        let body = Body::default();
+        let mut pose = body.standing();
+        pose.0[9] = [30., 12., 10.];
+        let placed = solve(&pose, &body);
+        let [x, y, z] = placed[at::NECK].0;
+        let lean = leaned(&pose, &body, at::CHEST, [x + 0.1, y, z + 0.1], true);
+        assert_ne!(lean.0[at::SPINE], pose.0[at::SPINE]);
+        let [x, y, z] = placed[5].0;
+        let aim = dragged(&pose, &body, 5, [x + 0.2, y - 0.2, z + 0.1], true);
+        assert_ne!(aim.0[5], pose.0[5]);
+        for (joint, turn) in pose.0.iter().enumerate() {
+            if joint != 5 {
+                assert_eq!(&aim.0[joint], turn);
+            }
+            if !matches!(joint, at::SPINE | at::CHEST) {
+                assert_eq!(&lean.0[joint], turn);
+            }
+        }
+    }
+
+    #[test]
+    fn turning_one_finger_uses_hand_axes_and_leaves_the_other_digits_alone() {
+        let body = Body::default();
+        for first in at::FINGERS {
+            let mut pose = body.standing();
+            let joint = first + 1;
+            pose.0[first + 4] = [60., 40., -30.];
+            let turn = [40., 60., 30.];
+            let mut expected = pose.clone();
+            expected.0[joint] = turn;
+            expected.0[joint] = limited(&expected, &body).0[joint];
+            assert_ne!(expected.0[joint], turn);
+            pose.set_turn(&body, joint, turn, true);
+            assert_eq!(pose, expected);
+        }
     }
 
     #[test]

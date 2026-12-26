@@ -287,7 +287,7 @@ impl SuePaint {
             if hover.is_some() && self.gesture.is_none() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
-            caption = rig.caption(active, self.figure_limits);
+            caption = rig.caption(active, sight.body.limits_enabled(self.figure_limits));
         }
         if self.hide > 0.8 {
             return true;
@@ -433,7 +433,8 @@ impl SuePaint {
         limb: [usize; 3],
         by: f32,
     ) {
-        let changed = figure::swiveled(&sight.pose, &sight.body, limb, by, self.figure_limits);
+        let keep = sight.body.limits_enabled(self.figure_limits);
+        let changed = figure::swiveled(&sight.pose, &sight.body, limb, by, keep);
         if changed != sight.pose
             && let Some(edit) =
                 figure::set_pose(&cx.world.arena, layer, &changed, &tr!("pose-swivel"))
