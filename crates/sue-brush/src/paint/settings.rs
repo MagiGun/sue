@@ -103,6 +103,10 @@ pub mod field {
     pub const TEXTURE_EMPHASIZE: &str = "paint.texture_emphasize";
     /// The texture is laid on every dab: a flag.
     pub const TEXTURE_PER_DAB: &str = "paint.texture_per_dab";
+    /// Relate the texture scale to the selected brush diameter.
+    pub const TEXTURE_FOLLOW_SIZE: &str = "paint.texture_follow_size";
+    /// Use the recorded stroke seed to vary the texture.
+    pub const TEXTURE_VARY: &str = "paint.texture_vary";
     /// The dual brush is on: a flag.
     pub const DUAL: &str = "paint.dual";
     /// How the second tip meets the first: [`super::DualMode`].
@@ -592,6 +596,8 @@ impl Behaviours {
                     mode,
                     emphasize: on(field::TEXTURE_EMPHASIZE),
                     per_dab: on(field::TEXTURE_PER_DAB),
+                    follow_size: on(field::TEXTURE_FOLLOW_SIZE),
+                    vary_stroke: on(field::TEXTURE_VARY),
                 },
             });
         }
@@ -707,6 +713,8 @@ impl Behaviours {
             put(field::TEXTURE_INVERT, flag(s.invert));
             put(field::TEXTURE_EMPHASIZE, flag(s.emphasize));
             put(field::TEXTURE_PER_DAB, flag(s.per_dab));
+            put(field::TEXTURE_FOLLOW_SIZE, flag(s.follow_size));
+            put(field::TEXTURE_VARY, flag(s.vary_stroke));
             if let PaperChoice::Builtin(name) = &texture.paper {
                 put(field::TEXTURE_PAPER, name.as_bytes().to_vec());
             }
@@ -797,6 +805,8 @@ mod tests {
                     mode: TextureMode::Height,
                     emphasize: true,
                     per_dab: true,
+                    follow_size: true,
+                    vary_stroke: true,
                 },
             }),
             dual: Some(DualBrush {

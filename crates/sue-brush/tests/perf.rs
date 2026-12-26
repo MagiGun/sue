@@ -60,6 +60,22 @@ impl Heavy {
         heavy
     }
 
+    /// Restore the fixed-paper Pastel used by the 0.0.81 byte fixtures.
+    /// Leave the factory defaults intact for timing and live worker tests.
+    fn historical_brush(&self) -> Brush {
+        use sue_brush::paint::field;
+        let mut brush = self.brush();
+        if self.preset.id == "sue.pencil.pastel" {
+            brush.preset.extra.retain(|(key, _)| {
+                !matches!(
+                    key.as_str(),
+                    field::TEXTURE_FOLLOW_SIZE | field::TEXTURE_VARY
+                )
+            });
+        }
+        brush
+    }
+
     /// What the worker paints with: the brush and its paper.
     fn brush(&self) -> Brush {
         let behaviours = Behaviours::from_preset(&self.preset);
@@ -524,7 +540,7 @@ fn heavy_brushes_lay_the_bytes_they_always_did() {
     let (base, brushes, samples) = small(0.2, 1.5);
     let print = std::env::var("SUE_PERF_HASHES").is_ok();
     for heavy in brushes {
-        let brush = heavy.brush();
+        let brush = heavy.historical_brush();
         let mut reference = base.clone();
         slow(&brush, &samples, &mut reference);
         let hash = fnv(reference.bytes().expect("bytes"));
@@ -548,6 +564,38 @@ fn heavy_brushes_lay_the_bytes_they_always_did() {
                 "{}: the worker on {threads} threads lays other bytes than the slow way",
                 heavy.name
             );
+        }
+    }
+}
+
+#[test]
+fn fresh_pastel_grain_is_identical_on_one_and_four_workers() {
+    let (base, brushes, samples) = small(0.10, 0.3);
+    for heavy in brushes
+        .into_iter()
+        .filter(|b| b.preset.id == "sue.pencil.pastel")
+    {
+        let mut fixed = base.clone();
+        slow(&heavy.historical_brush(), &samples, &mut fixed);
+        for per_dab in [false, true] {
+            let mut brush = heavy.brush();
+            let mut paint = Behaviours::from_preset(&brush.preset);
+            let settings = &mut paint.texture.as_mut().unwrap().settings;
+            assert!(settings.follow_size && settings.vary_stroke);
+            settings.per_dab = per_dab;
+            paint.write_to(&mut brush.preset);
+            let mut reference = base.clone();
+            slow(&brush, &samples, &mut reference);
+            assert!(reference.bytes() != fixed.bytes(), "{}", heavy.name);
+            for threads in [1, 4] {
+                let mut raster = base.clone();
+                quick(&brush, &samples, &mut raster, threads);
+                assert!(
+                    raster.bytes() == reference.bytes(),
+                    "{} on {threads} workers, per dab {per_dab}",
+                    heavy.name
+                );
+            }
         }
     }
 }
@@ -576,7 +624,7 @@ fn full_size_brushes_lay_the_same_bytes_the_slow_way() {
         .unwrap_or(1.0);
     let (base, brushes, samples) = small(1.0, seconds);
     for heavy in brushes {
-        let brush = heavy.brush();
+        let brush = heavy.historical_brush();
         let mut reference = base.clone();
         slow(&brush, &samples, &mut reference);
         let mut raster = base.clone();

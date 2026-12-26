@@ -1265,6 +1265,7 @@ fn aspects() -> Vec<Aspect> {
                     },
                     emphasize: row.on("TextureStressDensity"),
                     per_dab: row.on("TextureForPlot"),
+                    ..TextureSettings::default()
                 };
                 with_behaviours(preset, |b| {
                     b.texture = Some(TextureChoice {

@@ -92,6 +92,8 @@ pub(crate) fn write_sections<'a>(items: impl Iterator<Item = (&'a str, Vec<Strin
 /// palettes keep besides the older fields of `SuePaint`.
 #[derive(Debug, Default)]
 pub(crate) struct Extras {
+    /// Distinguish new marks even when the host reports the same time for both.
+    pub stroke_serial: u64,
     /// Filtering and favorites in the 3D Tool Property palette.
     pub world: crate::panels::tool_property::world::WorldTools,
     pub figure_controls: crate::panels::figure_controls::Sections,

@@ -185,6 +185,8 @@ impl Category {
 const DETAIL_ONLY: &[&str] = &[
     "texture-paper",
     "texture-scale",
+    "texture-follow-size",
+    "texture-vary",
     "texture-rotation",
     "texture-brightness",
     "texture-contrast",

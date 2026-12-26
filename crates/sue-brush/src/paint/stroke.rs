@@ -30,7 +30,7 @@ use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, b
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey};
 use crate::input::{Pipeline, StrokePoint};
 use crate::raster::{Disc, PixelRect, Ribbon, RibbonPoint, TipImage};
-use crate::texture::{Paper, Texture, TextureSettings};
+use crate::texture::{Paper, StrokeTexture, Texture};
 
 /// The colors a stroke paints with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,7 +123,7 @@ pub struct PaintStroke {
     dual_pictures: Arc<[TipImage]>,
     /// The width of a hard round rim's antialiasing.
     edge: f32,
-    texture: Option<(Arc<Paper>, TextureSettings)>,
+    texture: Option<StrokeTexture>,
     overflow: Option<Arc<Region>>,
     /// Committed points not yet planned, kept while corners are rounded
     /// (sharp angles off), with the points before them they read.
@@ -159,6 +159,18 @@ impl PaintStroke {
         colors: Colors,
         seed: u64,
         extra_keys: &[String],
+    ) -> Self {
+        Self::new_scaled(preset, behaviours, resources, colors, seed, extra_keys, 1.0)
+    }
+
+    pub(crate) fn new_scaled(
+        preset: &BrushPreset,
+        behaviours: &Behaviours,
+        resources: Resources,
+        colors: Colors,
+        seed: u64,
+        extra_keys: &[String],
+        scale: f32,
     ) -> Self {
         let jitter = Jitter::new(preset.color, seed, colors.main, colors.sub);
         // Old recordings only carry a mask, even on presets whose color
@@ -282,7 +294,16 @@ impl PaintStroke {
         });
         let edge = edge_of(preset.antialias);
         let texture = match (&behaviours.texture, resources.paper) {
-            (Some(choice), Some(paper)) => Some((paper, choice.settings)),
+            (Some(choice), Some(paper)) => {
+                let mut diameter = super::settings::registry()
+                    .value(preset, sue_model::brush::param::SIZE)
+                    .filter(|size| size.is_finite() && *size > 0.0)
+                    .unwrap_or(10.0);
+                if preset.size_on_screen && scale.is_finite() && scale > 0.0 {
+                    diameter /= scale;
+                }
+                Some(StrokeTexture::new(paper, choice, diameter, seed))
+            }
             _ => None,
         };
         Self {
@@ -415,8 +436,8 @@ impl PaintStroke {
         let texture = self
             .texture
             .as_ref()
-            .filter(|(_, settings)| settings.per_dab)
-            .map(|(paper, settings)| Texture::new(paper, *settings));
+            .filter(|t| t.per_dab())
+            .map(StrokeTexture::texture);
         let texture = texture.as_ref();
         let tips = Tips {
             pictures: &self.pictures,
@@ -434,11 +455,7 @@ impl PaintStroke {
                         let shared = SharedTips {
                             pictures: Arc::clone(&self.pictures),
                             edge: self.edge,
-                            texture: self
-                                .texture
-                                .as_ref()
-                                .filter(|(_, settings)| settings.per_dab)
-                                .cloned(),
+                            texture: self.texture.as_ref().filter(|t| t.per_dab()).cloned(),
                         };
                         if let Err(error) = stamp_coverage_shared(
                             &mut painter,
@@ -469,11 +486,7 @@ impl PaintStroke {
                             let shared = SharedTips {
                                 pictures: Arc::clone(&self.pictures),
                                 edge: self.edge,
-                                texture: self
-                                    .texture
-                                    .as_ref()
-                                    .filter(|(_, settings)| settings.per_dab)
-                                    .cloned(),
+                                texture: self.texture.as_ref().filter(|t| t.per_dab()).cloned(),
                             };
                             if let Err(error) = canvas.stamp_shared(backdrop, dabs, &shared, pool) {
                                 self.failed = Some(error);
@@ -676,8 +689,8 @@ impl PaintStroke {
         let texture = self
             .texture
             .as_ref()
-            .filter(|(_, settings)| settings.per_dab)
-            .map(|(paper, settings)| Texture::new(paper, *settings));
+            .filter(|t| t.per_dab())
+            .map(StrokeTexture::texture);
         if let Target::Wet(canvas) = &mut self.target {
             canvas.preview(backdrop, &dabs, &tips, texture.as_ref());
         }
@@ -796,8 +809,8 @@ impl PaintStroke {
             texture: self
                 .texture
                 .as_ref()
-                .filter(|(_, settings)| !settings.per_dab)
-                .map(|(paper, settings)| Texture::new(paper, *settings)),
+                .filter(|t| !t.per_dab())
+                .map(StrokeTexture::texture),
             overflow: self.overflow.as_deref(),
             watercolor: self
                 .behaviours
@@ -820,8 +833,8 @@ impl PaintStroke {
     fn paper(&self) -> Option<Texture<'_>> {
         self.texture
             .as_ref()
-            .filter(|(_, settings)| !settings.per_dab)
-            .map(|(paper, settings)| Texture::new(paper, *settings))
+            .filter(|t| !t.per_dab())
+            .map(StrokeTexture::texture)
     }
 
     /// For a mixing stroke, layer pixel `(x, y)` as the live view shows

@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pencil, Mechanical pencil, Charcoal, Crayon, Pastel and Chalk
+  adapt their grain to the selected diameter. A fresh stroke varies
+  the deposit. Sub Tool Detail offers separate controls for both
+  behaviors. Tool Property previews reflect broad grain even when
+  the sample tip reaches the height of its row.
+
 - Arrange painted planes, 3D figures, imported models, buildings and
   shapes behind one camera. See the scene as a faint guide while drawing.
   Orbit, look, fly and key the camera, then composite the result in Paint.

@@ -86,13 +86,14 @@ pub fn painted(
     }
     let registry = crate::paint::registry();
     let mut pipeline = Pipeline::new(preset, &registry, stroke.settings());
-    let mut paint = PaintStroke::new(
+    let mut paint = PaintStroke::new_scaled(
         preset,
         &Behaviours::from_preset(preset),
         resources,
         stroke.colors,
         stroke.seed,
         pipeline.extra_keys(),
+        stroke.scale,
     );
     for sample in &stroke.samples {
         let sample = copy.map_or(*sample, |copy| through(sample, copy));

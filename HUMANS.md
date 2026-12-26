@@ -2096,3 +2096,14 @@ PSD, PSB and CLIP cannot retain these camera links. Sue stops the
 conversion if a World Space layer is present. Use PNG or Image Sequence
 for a rendered shot. To convert the rest of the picture to layers,
 work on a copy with the world flattened.
+
+### Pencil grain and repeat strokes
+
+Under Sketch, try Pencil at 3, 12 and 96 px. Undo a stroke and draw
+it again to get a different grain pattern. Redo brings back the
+original pattern. In Sub Tool Detail, open Texture. Use Scale with
+brush size for finer texture on a small tip and coarser texture on a
+large tip. Vary each stroke changes the deposit at each press. Turn
+both off for fixed paper and set Scale ratio by hand. Saved presets
+and imported brushes retain their own settings, so enable these
+options there if you want the same behavior.

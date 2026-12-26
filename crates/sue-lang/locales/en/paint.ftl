@@ -5405,3 +5405,8 @@ world-guide-help = Show the other objects faintly where they line up with your d
 world-bake-frame = This selection includes an animated World Space layer. Use Merge Visible to New Layer at the desired frame to keep your animation.
 
 world-layered-export = This format cannot preserve World Space layers. Save a .sue project to keep the camera and its layers. Export the shot as a PNG or an image sequence.
+
+texture-follow-size = Scale with brush size
+texture-follow-size-hint = Make grain finer for small tips and coarser for broad tips. Scale ratio still adjusts the result.
+texture-vary = Vary each stroke
+texture-vary-hint = Pick a fresh texture position on each press. Turn this off for fixed paper.

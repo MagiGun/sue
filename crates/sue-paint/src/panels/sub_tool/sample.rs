@@ -118,6 +118,18 @@ impl Sample {
         } else {
             SuePaint::list_sample(sub, size, scale)
         };
+        // The stroke has to fit inside the preview row. Keep the grain
+        // at the artist's selected size even after the tip hits that cap.
+        if across && sub.tip.size != draw.tip.size && sub.tip.grain > 0.0 {
+            let mut b = crate::canvas::engine::behaviours_of(sub);
+            if let Some(t) = &mut b.texture
+                && t.settings.follow_size
+            {
+                t.settings.scale = t.settings.scale_at(sub.tip.size);
+                t.settings.follow_size = false;
+                draw.behaviours = Some(b);
+            }
+        }
         if erasing {
             draw.tip.keep_colors = false;
             draw.tip.mix = 0.0;
@@ -193,6 +205,22 @@ mod tests {
     use super::*;
     use crate::brush::register_shape;
     use crate::tools::{Tool, Toolbox};
+
+    #[test]
+    fn grain_in_tool_property_tracks_the_brush_beyond_the_sample_height() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let mut pencil = SubTool::builtin(Tool::Pencil, "Pencil").unwrap();
+        let mut cache = StrokeSamples::default();
+        let preview = Preview::Ink([[0; 3], [255; 3]]);
+        let mut sample = |size: f32| {
+            pencil.tip.size = size;
+            cache.get(&pencil, [200, 40], 1.0, preview).unwrap().key
+        };
+        let medium = sample(24.0);
+        let broad = sample(125.0);
+        assert_ne!(medium, broad);
+        assert_eq!(sample(24.0), medium);
+    }
 
     #[test]
     fn stamp_previews_retain_color_and_follow_replaced_images_and_ink_mode() {

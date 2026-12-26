@@ -3,6 +3,8 @@
 use super::*;
 use sue_platform::stylus::{self, PenSource};
 
+mod pencil;
+
 #[test]
 fn sue_paint_smart_shape_straightens_a_held_stroke() {
     let (mut runtime, root) = runtime("paint-smart");

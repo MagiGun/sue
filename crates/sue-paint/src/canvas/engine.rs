@@ -1181,7 +1181,14 @@ impl SuePaint {
                 None
             }
         };
-        settings.seed = self.clock.0.to_bits();
+        // A frame can contain several presses. Record the seed once before
+        // branching into live rendering, correction, symmetry and replay.
+        self.extras.stroke_serial = self.extras.stroke_serial.wrapping_add(1);
+        settings.seed = self.clock.0.to_bits()
+            ^ self
+                .extras
+                .stroke_serial
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let keep = vector.then(|| Keep {
             brush: Arc::clone(&line_brush),
             tip: sub.tip,

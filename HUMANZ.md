@@ -4867,3 +4867,20 @@ and tone are applied before projection. Effects that need neighboring
 pixels belong on the composited shot. Complete-world merges render
 the scene first. Partial destructive operations leave the sources
 available for editing.
+
+### Pencil grain and repeat strokes
+
+The shared brush engine derives one paper placement from the selected
+layer-space diameter and recorded seed before dab planning. Screen-sized
+tips use the zoom recorded for the stroke. Two optional preset fields
+control scaling and variation. Both default to off for older strokes.
+On Sue's grain, the shifted deposit combines with a finer paper pattern.
+Picture textures use an offset without blending in another copy. A
+press counter distinguishes marks started during the same frame.
+
+The pencil tests in sue-paint compare blank-canvas passes at seven
+widths, check continuity and pressure, and replay the original pixels.
+Set SUE_PENCIL_SHEETS and run the ignored pencil_scale_and_repeat_sheets
+test for comparison images. The 0.0.81 Pastel fixtures retain their
+original paper settings and byte hashes. The current preset is checked
+separately with one and four workers.

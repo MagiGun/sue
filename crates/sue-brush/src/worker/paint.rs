@@ -148,13 +148,14 @@ impl Painter {
             .into_iter()
             .map(|transform| {
                 let pipeline = Pipeline::new(preset, &registry, settings);
-                let paint = PaintStroke::new(
+                let paint = PaintStroke::new_scaled(
                     preset,
                     &behaviours,
                     resources.clone(),
                     colors,
                     settings.seed,
                     pipeline.extra_keys(),
+                    settings.scale,
                 );
                 Copy {
                     transform,

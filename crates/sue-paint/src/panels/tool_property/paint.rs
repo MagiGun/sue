@@ -464,6 +464,22 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         ) {
             s.scale = scale / 100.0;
         }
+        rows.check(
+            ui,
+            "texture-follow-size",
+            Category::Texture,
+            &tr!("texture-follow-size"),
+            Some(&tr!("texture-follow-size-hint")),
+            &mut s.follow_size,
+        );
+        rows.check(
+            ui,
+            "texture-vary",
+            Category::Texture,
+            &tr!("texture-vary"),
+            Some(&tr!("texture-vary-hint")),
+            &mut s.vary_stroke,
+        );
         rows.slider(
             ui,
             "texture-rotation",

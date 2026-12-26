@@ -894,9 +894,11 @@ fn every_brush_sheet() {
 
 #[test]
 fn a_deliberate_stop_cancels_run_out_and_keeps_the_vector_replay_exact() {
+    // The cleanup G-pen deliberately has Flick off. Exercise the
+    // release-speed decision on a factory brush that offers run-out.
     let mut driver = PaintDriver::new("paint-flick-stop");
     driver.command("view.actual");
-    driver.command("subtool.pen.G-pen");
+    driver.command("subtool.pen.Mapping_pen");
     driver.command("layer.new.vector");
     driver.settle(4);
     let mut time = 50.0;
@@ -926,7 +928,7 @@ fn a_deliberate_stop_cancels_run_out_and_keeps_the_vector_replay_exact() {
         driver.settle(3);
         time += 0.5;
     }
-    eprintln!("G-pen rightmost half-coverage column, fast / 34 ms stop / fast: {tips:?}");
+    eprintln!("Mapping pen half-coverage column, fast / 34 ms stop / fast: {tips:?}");
     assert!(
         tips[0] > tips[1] + 12,
         "a deliberate stop must not flick: {tips:?}"

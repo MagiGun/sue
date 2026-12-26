@@ -51,7 +51,17 @@ fn paint_with_pressure(
     seed: u64,
     pressure: Option<f32>,
 ) {
-    let mut settings = Settings::new(if pressure.is_some() {
+    paint_samples(brush, raster, stroke, seed, |_| pressure);
+}
+
+fn paint_samples(
+    brush: &LineBrush,
+    raster: &mut RasterTile2D,
+    stroke: &[[f32; 2]],
+    seed: u64,
+    pressure: impl Fn(usize) -> Option<f32>,
+) {
+    let mut settings = Settings::new(if pressure(0).is_some() {
         Device::Pen
     } else {
         Device::MOUSE
@@ -65,7 +75,7 @@ fn paint_with_pressure(
     for (i, &at) in stroke.iter().enumerate() {
         let kind = if i == 0 { Kind::Down } else { Kind::Move };
         packets.take(Sample {
-            pressure,
+            pressure: pressure(i),
             ..Sample::new(kind, at, i as f64 * 0.008)
         });
     }
@@ -168,8 +178,44 @@ fn pencil_edges_break_up_and_crossings_gain_less_density() {
     let edge: Vec<_> = (40..216).map(|x| alpha(&b, x, 137)).collect();
     assert!(edge.iter().any(|&a| a < 30));
     assert!(edge.iter().any(|&a| a > 80));
-    let extra = gain(&lead, b);
+    // With variation disabled we should still see precisely the old
+    // fixed-paper behavior, even with a different stroke seed.
+    let mut fixed = SubTool::builtin(Tool::Pencil, "Pencil").unwrap();
+    let mut behaviour = behaviours_of(&fixed);
+    behaviour.texture.as_mut().unwrap().settings.vary_stroke = false;
+    fixed.behaviours = Some(behaviour);
+    let fixed = matched(fixed);
+    let mut paper = blank();
+    paint(&fixed, &mut paper, &stroke, 11);
+    let extra = gain(&fixed, paper);
     assert!(extra < 15.0 && extra < gain(&old, a));
+
+    // Fresh graphite should fill some of the remaining gaps on a second
+    // pass without covering the whole paper. Compare multiple crossings,
+    // since a single 12 px patch may land on a light or a dark cluster.
+    let crossings = |brush: &LineBrush| {
+        let mut increase = 0.0;
+        for i in 0..12 {
+            let x = 40 + 16 * i;
+            let mut tile = blank();
+            paint(brush, &mut tile, &stroke, 11 + u64::from(i));
+            let sum = |tile: &RasterTile2D| {
+                (122..134)
+                    .flat_map(|y| (x - 6..x + 6).map(move |x| f32::from(alpha(tile, x, y))))
+                    .sum::<f32>()
+            };
+            let before = sum(&tile);
+            let cross: Vec<_> = stroke.iter().map(|p| [x as f32, p[0]]).collect();
+            paint(brush, &mut tile, &cross, 29 + u64::from(i));
+            increase += sum(&tile) - before;
+        }
+        increase / (12.0 * 144.0)
+    };
+    let stable = crossings(&fixed);
+    let fresh = crossings(&lead);
+    let original = crossings(&old);
+    eprintln!("mean crossing gain fixed {stable:.1}, varying {fresh:.1}, original {original:.1}");
+    assert!(stable + 5.0 < fresh && fresh < original && fresh < 43.0);
 
     // A small lead still makes a readable mark after mip filtering.
     let mut small = SubTool::builtin(Tool::Pencil, "Pencil").unwrap();
@@ -289,8 +335,36 @@ fn pencil_imported_mouse_sheet() {
     let shape = crate::brush::shape(sub.tip.shape).unwrap();
     assert!(shape.cover.contains(&0.0));
     assert!(shape.cover.iter().any(|&a| a > 0.5));
+    let mut custom = sub.clone();
     let line = matched(sub);
     assert_eq!(line.resources().pictures.len(), 1);
     assert!(line.resources().paper.is_some());
     sheet(&line, "imported.png");
+
+    // The imported picture keeps its original placement until the
+    // artist opts in. The selection survives a native preset save.
+    let texture = custom
+        .behaviours
+        .as_mut()
+        .unwrap()
+        .texture
+        .as_mut()
+        .unwrap();
+    assert!(!texture.settings.follow_size && !texture.settings.vary_stroke);
+    texture.settings.follow_size = true;
+    texture.settings.vary_stroke = true;
+    let native = crate::brush_rows::to_preset(&custom).unwrap();
+    let restored = crate::brush_rows::from_preset(Tool::Decoration, &native);
+    let line = matched(restored);
+    assert_eq!(line.resources().pictures.len(), 1);
+    assert!(line.resources().paper.is_some());
+    let settings = sue_brush::paint::Behaviours::from_preset(&line.preset)
+        .texture
+        .unwrap()
+        .settings;
+    assert!(settings.follow_size && settings.vary_stroke);
+    assert!(settings.scale_at(6.0) < settings.scale_at(60.0));
+    sheet(&line, "imported-varied.png");
 }
+
+mod grain;

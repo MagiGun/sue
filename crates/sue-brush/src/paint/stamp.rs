@@ -9,7 +9,7 @@ use sue_core::JobPool;
 use super::plan::Planned;
 use crate::buffer::Painter;
 use crate::raster::{Dab, DabShape, Disc, PixelRect, RoundTip, Shape, TipImage, Turn};
-use crate::texture::{Paper, Texture, TextureSettings};
+use crate::texture::{StrokeTexture, Texture};
 
 /// What dabs are stamped with, owned, so a dab's coverage can be worked
 /// out on several threads: the tip's pictures, the width of a hard
@@ -21,7 +21,7 @@ pub struct SharedTips {
     /// The width of a hard round rim's antialiasing.
     pub edge: f32,
     /// The paper laid dab by dab, if any.
-    pub texture: Option<(Arc<Paper>, TextureSettings)>,
+    pub texture: Option<StrokeTexture>,
 }
 
 /// A dab with fewer pixels than this is worked out on one thread:
@@ -59,10 +59,7 @@ pub(crate) fn cover_shared(
     let rows = (rect.y1 - rect.y0) as usize;
     let per = rows.div_ceil(runs.max(1));
     let stamped = |tips: &SharedTips, rows: std::ops::Range<i32>, out: &mut [f32]| {
-        let texture = tips
-            .texture
-            .as_ref()
-            .map(|(paper, settings)| Texture::new(paper, *settings));
+        let texture = tips.texture.as_ref().map(StrokeTexture::texture);
         let borrowed = Tips {
             pictures: &tips.pictures,
             edge: tips.edge,
@@ -80,10 +77,7 @@ pub(crate) fn cover_shared(
             let (from, to) = (run * per, ((run + 1) * per).min(rows));
             let (planned, tips) = (*planned, tips.clone());
             let job = pool.spawn("brush dab", move |_| {
-                let texture = tips
-                    .texture
-                    .as_ref()
-                    .map(|(paper, settings)| Texture::new(paper, *settings));
+                let texture = tips.texture.as_ref().map(StrokeTexture::texture);
                 let borrowed = Tips {
                     pictures: &tips.pictures,
                     edge: tips.edge,
@@ -127,10 +121,7 @@ pub fn stamp_coverage_shared(
     pool: &JobPool,
     cover: &mut Vec<f32>,
 ) -> Result<(), String> {
-    let texture = tips
-        .texture
-        .as_ref()
-        .map(|(paper, settings)| Texture::new(paper, *settings));
+    let texture = tips.texture.as_ref().map(StrokeTexture::texture);
     let borrowed = Tips {
         pictures: &tips.pictures,
         edge: tips.edge,

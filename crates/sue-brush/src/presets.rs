@@ -540,8 +540,12 @@ fn make_builtin() -> Vec<BrushPreset> {
     use TextureMode::{Height, Multiply, Subtract};
     let pen = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pen", size);
     let marker = |id: &str, name: &str, size: f32| Make::csp(id, name, "Marker", size);
-    let pencil = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pencil", size);
-    let pastel = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pastel", size);
+    let lead = |make: Make| {
+        make.flag(paint_field::TEXTURE_FOLLOW_SIZE)
+            .flag(paint_field::TEXTURE_VARY)
+    };
+    let pencil = |id: &str, name: &str, size: f32| lead(Make::csp(id, name, "Pencil", size));
+    let pastel = |id: &str, name: &str, size: f32| lead(Make::csp(id, name, "Pastel", size));
     let watercolor = |id: &str, name: &str, size: f32| Make::csp(id, name, "Watercolor", size);
     let thick = |id: &str, name: &str, size: f32| Make::csp(id, name, "Thick paint", size);
     let ink = |id: &str, name: &str, size: f32| Make::csp(id, name, "Ink", size);
@@ -630,7 +634,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .no_size_pressure()
             .stabilization(10),
-        // Graphite catches on the same raised fibres at crossings.
+        // Each pass leaves a fresh deposit over some shared paper tooth.
         // Take maximum coverage within a stroke, then apply the tooth
         // once. A little turn breaks up parallel rows of identical dabs.
         // Leave more valleys open even at full pressure. The remaining
@@ -653,6 +657,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .grain(0.7)
             .paper("grain", Subtract, 1.0)
+            .set(paint_key::TEXTURE_CONTRAST, 0.20)
             .pressure_min(0.6)
             .opacity_pressure_min(0.25)
             .stabilization(10),
@@ -692,7 +697,8 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .grain(1.0)
             .paper("grain", Height, 1.0)
-            .set(paint_key::TEXTURE_BRIGHTNESS, 0.05)
+            // Leave some chalk dust visible at full pressure too.
+            .set(paint_key::TEXTURE_BRIGHTNESS, -0.135)
             .pressure_min(0.7)
             .opacity_pressure_min(0.5)
             .stabilization(10),
@@ -1296,7 +1302,8 @@ mod tests {
             "sue.pencil.pastel",
             "sue.pencil.chalk",
         ] {
-            assert!(behaviours(id).texture.is_some(), "{id}: paper grain");
+            let s = behaviours(id).texture.expect("paper grain").settings;
+            assert!(s.follow_size && s.vary_stroke, "{id}");
         }
         // Watercolor pools at its edge and is transparent.
         for id in ["sue.brush.round_watercolor", "sue.brush.flat_watercolor"] {

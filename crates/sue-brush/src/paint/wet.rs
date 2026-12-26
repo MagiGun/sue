@@ -42,7 +42,7 @@ pub use super::stamp::SharedTips;
 use super::stamp::{Pigment, Stamp, Tips, WORTH_SHARING, cover_shared};
 use crate::buffer::{AREA, MergeError, TILE, TileKey};
 use crate::raster::{PixelRect, Shape};
-use crate::texture::Texture;
+use crate::texture::{StrokeTexture, Texture};
 
 mod artist;
 mod load;
@@ -1071,10 +1071,7 @@ impl WetCanvas {
         tips: &SharedTips,
         pool: &JobPool,
     ) -> Result<(), String> {
-        let texture = tips
-            .texture
-            .as_ref()
-            .map(|(paper, settings)| Texture::new(paper, *settings));
+        let texture = tips.texture.as_ref().map(StrokeTexture::texture);
         let borrowed = Tips {
             pictures: &tips.pictures,
             edge: tips.edge,

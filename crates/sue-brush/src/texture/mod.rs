@@ -9,8 +9,9 @@
 //! emphasized density, by each dab or by the whole stroke). A
 //! [`Texture`] is the two together, ready to read at any layer pixel.
 //!
-//! The paper is fixed to the layer, not to the stroke: two strokes over
-//! the same place show the same tooth, as on real paper.
+//! Fixed paper stays registered across strokes. A brush can instead
+//! scale the grain with its selected diameter or vary the deposit per
+//! press. Placement stays constant across dabs, tiles and replay.
 //!
 //! Nothing here reads the platform's `sin`, `cos` or `powf`
 //! (`paint::math`), so a textured stroke replays to the same pixels.
@@ -98,6 +99,10 @@ pub struct TextureSettings {
     /// Laid on every dab before dabs add up, rather than once on the
     /// whole stroke: a build-up brush then fills the paper gradually.
     pub per_dab: bool,
+    /// Adjust the authored scale with the selected diameter in layer pixels.
+    pub follow_size: bool,
+    /// Choose a texture position once, from the recorded stroke seed.
+    pub vary_stroke: bool,
 }
 
 impl Default for TextureSettings {
@@ -112,6 +117,100 @@ impl Default for TextureSettings {
             mode: TextureMode::Multiply,
             emphasize: false,
             per_dab: false,
+            follow_size: false,
+            vary_stroke: false,
+        }
+    }
+}
+
+impl TextureSettings {
+    /// Effective texel scale for a brush whose selected size is `diameter`
+    /// layer pixels. Grow more slowly than the tip so broad strokes still
+    /// have fine detail. The original graphite sample is at 22.5 px.
+    #[must_use]
+    pub fn scale_at(&self, diameter: f32) -> f32 {
+        if self.follow_size && diameter.is_finite() && diameter > 0.0 {
+            let ratio = (diameter / 22.5).min(20.0);
+            self.scale * crate::math::pow(0.16 + 0.84 * ratio, 0.64)
+        } else {
+            self.scale
+        }
+    }
+}
+
+/// Two frequencies of Sue's grain. The coarse deposit grows with the
+/// lead. Keep the fine paper at most a fraction of a pixel per texel
+/// so that large areas retain the tooth of the sheet.
+#[derive(Clone, Copy, Debug)]
+struct Grain {
+    mean: f32,
+    fine: f32,
+    broad: f32,
+    narrow: f32,
+}
+
+impl Grain {
+    fn new(paper: &Paper, scale: f32, diameter: f32) -> Self {
+        Self {
+            mean: paper.mean(),
+            fine: (scale * 2.8).max(1.38),
+            broad: smoothstep(0.44, 1.12, scale),
+            narrow: 1.0 - smoothstep(2.5, 8.0, diameter),
+        }
+    }
+}
+
+/// Prepared once at press. Workers and predictions share the same
+/// paper and texture coordinates, including on a re-planned tail.
+#[derive(Clone, Debug)]
+pub struct StrokeTexture {
+    paper: std::sync::Arc<Paper>,
+    settings: TextureSettings,
+    origin: [f32; 2],
+    grain: Option<Grain>,
+}
+
+impl StrokeTexture {
+    /// Lay the selected paper at the start of one recorded stroke.
+    #[must_use]
+    pub fn new(
+        paper: std::sync::Arc<Paper>,
+        choice: &crate::paint::TextureChoice,
+        diameter: f32,
+        seed: u64,
+    ) -> Self {
+        let mut settings = choice.settings;
+        let grain =
+            matches!(&choice.paper, crate::paint::PaperChoice::Builtin(name) if name == "grain");
+        settings.scale = settings.scale_at(diameter);
+        let origin = if settings.vary_stroke {
+            use crate::math::chance;
+            [
+                chance(seed, 0, 0x6772_6169_6e78) * paper.width() as f32,
+                chance(seed, 0, 0x6772_6169_6e79) * paper.height() as f32,
+            ]
+        } else {
+            [0.0; 2]
+        };
+        let grain =
+            (grain && settings.vary_stroke).then(|| Grain::new(&paper, settings.scale, diameter));
+        Self {
+            paper,
+            settings,
+            origin,
+            grain,
+        }
+    }
+
+    pub(crate) fn per_dab(&self) -> bool {
+        self.settings.per_dab
+    }
+
+    pub(crate) fn texture(&self) -> Texture<'_> {
+        Texture {
+            origin: self.origin,
+            grain: self.grain,
+            ..Texture::new(&self.paper, self.settings)
         }
     }
 }
@@ -125,6 +224,8 @@ pub struct Texture<'a> {
     cos: f32,
     sin: f32,
     inverse_scale: f32,
+    origin: [f32; 2],
+    grain: Option<Grain>,
     gain: f32,
 }
 
@@ -156,6 +257,8 @@ impl<'a> Texture<'a> {
             cos,
             sin,
             inverse_scale: 1.0 / scale,
+            origin: [0.0; 2],
+            grain: None,
             gain,
         }
     }
@@ -174,7 +277,22 @@ impl<'a> Texture<'a> {
         let (x, y) = (p[0], p[1]);
         let u = (self.cos * x + self.sin * y) * self.inverse_scale;
         let v = (-self.sin * x + self.cos * y) * self.inverse_scale;
-        let mut t = self.paper.sample(u, v, self.inverse_scale);
+        let x = u + self.origin[0];
+        let y = v + self.origin[1];
+        let mut t = if let Some(Grain { mean, fine, .. }) = self.grain {
+            // Keep a fine, shared tooth under the varying graphite.
+            // Mixing two frequencies breaks up tile repeats. Center
+            // both on the real paper mean, with weights whose squares
+            // sum to one, so mixing doesn't wash out or fill the grain.
+            // Limit magnification of single, unfiltered noise texels.
+            let deposit = self.paper.sample(x, y, self.inverse_scale.max(1.30));
+            let tooth = self
+                .paper
+                .sample(-v * fine, u * fine, self.inverse_scale * fine);
+            mean + 0.74 * (deposit - mean) + 0.67 * (tooth - mean)
+        } else {
+            self.paper.sample(x, y, self.inverse_scale)
+        };
         if self.settings.invert {
             t = 1.0 - t;
         }
@@ -220,9 +338,27 @@ impl<'a> Texture<'a> {
                 // twelfth of the range is the soft edge of each bump).
                 // Where it reaches, it lays darker than the stroke's mean
                 // (a grain of graphite is dark).
+                // A valley can swallow an entire fine line. Keep a
+                // continuous core under leads only a few pixels wide.
+                if self.settings.follow_size
+                    && let Some(grain) = self.grain
+                {
+                    s *= 1.0 - 0.45 * grain.narrow;
+                }
                 let depth = c * (1.0 - 0.45 * s);
-                let reached = smoothstep(-0.12, 0.0, t - (1.0 - depth));
-                let crisp = reached * (0.5 + 0.5 * c);
+                let height = t - (1.0 - depth);
+                let crisp = if let Some(grain) = self.grain {
+                    // A broad lead leaves softer midtones. Preserve a
+                    // graded deposit between the dark grains instead of
+                    // enlarging stark black and white patches.
+                    let radius = 0.10 + 0.16 * grain.broad;
+                    let reached = smoothstep(-radius, radius, height + 0.06);
+                    let sharp = reached * (0.5 + 0.5 * c);
+                    let film = c * (t + 0.25 * grain.broad * (1.0 - t));
+                    sharp + (film - sharp) * (0.10 + 0.34 * grain.broad)
+                } else {
+                    smoothstep(-0.12, 0.0, height) * (0.5 + 0.5 * c)
+                };
                 c + (crisp - c) * s
             }
             TextureMode::Darken => c + (c.min(t) - c) * s,
