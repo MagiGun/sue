@@ -13,6 +13,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Image Sequence and Export Animation Cels can save an archive.
+  Mobile and web deliver one ZIP to the chosen destination. Separate
+  sequences protect existing frames and validate filename prefixes.
+- Browser drops remember the original drawing and position during a
+  download. Pen input reads intermediate pressure and tilt samples.
+  Sue accepts the first stroke when the browser focused the canvas
+  during startup and requests a warning before leaving unsaved work.
+  Invalid animation settings keep the form open for corrections.
+
 - Pencil, Mechanical pencil, Charcoal, Crayon, Pastel and Chalk
   adapt their grain to the selected diameter. A fresh stroke varies
   the deposit. Sub Tool Detail offers separate controls for both

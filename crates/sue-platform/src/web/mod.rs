@@ -4,7 +4,10 @@
 //! runs on the page's one thread; nothing needs wasm threads, which a
 //! static host such as GitHub Pages cannot enable.
 
+mod leave;
 pub(crate) mod page;
+mod pen;
 pub(crate) mod store;
 
+pub use leave::protect_unsaved;
 pub use page::{drop_position, failed, random_seed};

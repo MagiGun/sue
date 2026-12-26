@@ -22,6 +22,7 @@ use web_sys::{
     HtmlInputElement, KeyboardEvent, Url,
 };
 
+use crate::fs::image_drop::browser::Drops;
 use crate::os::{PickNews, Picking};
 use crate::web::store;
 
@@ -38,8 +39,8 @@ struct Page {
     written: BTreeSet<PathBuf>,
     /// Files the save dialog chose, by their staged path.
     handles: HashMap<PathBuf, JsValue>,
-    /// Complete drops in CSS pixels. Reading large files can take many frames.
-    dropped: VecDeque<(egui::Pos2, Vec<PathBuf>)>,
+    /// The displayed views, outstanding preparations and completed file reads.
+    dropped: Drops,
     /// Point of the drop delivered this frame, in the layout's coordinates.
     drop_position: Option<egui::Pos2>,
     /// Clipboard events for egui.
@@ -115,6 +116,14 @@ fn text(error: &JsValue) -> String {
 
 fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
+}
+
+/// Seed the window's input state once. After startup the ordinary
+/// focus events handle both leaving the tab and returning to it.
+pub(crate) fn canvas_focused() -> bool {
+    document().is_some_and(|doc| {
+        doc.has_focus().unwrap_or(false) && doc.active_element().is_some_and(|el| el.id() == "sue")
+    })
 }
 
 /// Called for every file written: staged files go back at delivery.
@@ -490,18 +499,23 @@ pub fn drop_position() -> Option<egui::Pos2> {
     with(|page| page.drop_position)
 }
 
+pub(crate) fn track_view(
+    rect: egui::Rect,
+    remember: impl Fn(&egui::Context, u64, egui::Pos2) + 'static,
+) {
+    with(|page| page.dropped.track(rect, remember));
+}
+
 /// Deliver exactly one batch per frame. Never move the pointer or interrupt
 /// a pen stroke just because a file read finished in the background.
 pub(crate) fn take_input(ctx: &egui::Context) -> (Vec<egui::Event>, Vec<PathBuf>) {
     let (events, dropped, more) = with(|page| {
-        let batch = page.dropped.pop_front();
-        page.drop_position = batch
-            .as_ref()
-            .map(|(pos, _)| *pos / ctx.zoom_factor().max(0.01));
+        let (point, paths) = page.dropped.frame(ctx);
+        page.drop_position = point;
         (
             std::mem::take(&mut page.events),
-            batch.map_or_else(Vec::new, |(_, paths)| paths),
-            !page.dropped.is_empty(),
+            paths,
+            page.dropped.has_more(),
         )
     });
     if more {
@@ -584,17 +598,7 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
             if pointer.pointer_type() != "pen" {
                 return;
             }
-            let touching = !lifts && pointer.buttons() & 1 != 0;
-            let now = crate::time::since_start().as_secs_f64();
-            let time = clock.borrow_mut().seconds_of(pointer.time_stamp(), now);
-            crate::stylus::queue_reading(crate::stylus::Reading::of_browser_pen(
-                time,
-                touching,
-                pointer.pressure(),
-                [pointer.tilt_x(), pointer.tilt_y()],
-                pointer.twist(),
-                [pointer.client_x(), pointer.client_y()],
-            ));
+            super::pen::read(&mut clock.borrow_mut(), pointer, lifts);
         });
     }
     let Some(document) = window.document() else {
@@ -665,6 +669,19 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
             }
         }
     });
+    // image-drop.js sends a ticket in the event's detail before any
+    // async work, including a blocked link's paste or file recovery.
+    listen(&document, "sue-drop-start", false, |event| {
+        if let Some(event) = event.dyn_ref::<DragEvent>() {
+            let at = egui::pos2(event.client_x() as f32, event.client_y() as f32);
+            with(|page| page.dropped.start(event.detail(), at));
+        }
+    });
+    listen(&document, "sue-drop-cancel", false, |event| {
+        if let Some(event) = event.dyn_ref::<DragEvent>() {
+            with(|page| page.dropped.cancel(event.detail()));
+        }
+    });
     listen(&document, "drop", false, |event| {
         let Some(event) = event.dyn_ref::<DragEvent>() else {
             return;
@@ -672,6 +689,12 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
         event.prevent_default();
         let dropped = files(event.data_transfer().and_then(|data| data.files()));
         let at = egui::pos2(event.client_x() as f32, event.client_y() as f32);
+        let ticket = if event.is_trusted() {
+            0
+        } else {
+            event.detail()
+        };
+        let release = with(|page| page.dropped.receive(ticket, at));
         spawn_local(async move {
             let mut batch = Vec::new();
             for file in dropped {
@@ -689,9 +712,7 @@ pub(crate) fn connect(waker: impl Fn() + 'static, let_through: impl Fn(bool) + '
                     }),
                 }
             }
-            if !batch.is_empty() {
-                with(|page| page.dropped.push_back((at, batch)));
-            }
+            with(|page| page.dropped.ready(release, batch));
             wake();
         });
     });

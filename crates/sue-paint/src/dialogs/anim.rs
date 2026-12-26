@@ -220,9 +220,9 @@ impl AnimDialog {
         let rows: f32 = match self {
             Self::Timeline(_) => 11.5,
             Self::Movie(_) => 10.5,
-            Self::Sequence(_) => 13.0,
+            Self::Sequence(_) => 14.0,
             Self::Animated(_) => 9.0,
-            Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 10.0),
+            Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 11.0),
             Self::AudioClip(_) => 14.0,
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
@@ -336,6 +336,14 @@ fn seconds(ui: &mut Ui, salt: &str, value: &mut f64, most: f64, theme: &Theme) {
 fn tick(ui: &mut Ui, salt: &str, label: &str, on: &mut bool, theme: &Theme) {
     if wm_ui::checkbox(salt, label, *on).show(ui, theme).clicked() {
         *on = !*on;
+    }
+}
+
+fn archive_option(ui: &mut Ui, archive: &mut bool, theme: &Theme) {
+    if crate::panels::timeline::forms::archive_required() {
+        help(ui, &tr!("animation-zip-delivery"), theme);
+    } else {
+        tick(ui, "anim-zip", &tr!("animation-zip-option"), archive, theme);
     }
 }
 
@@ -465,8 +473,8 @@ fn timeline_form_ui(ui: &mut Ui, form: &mut TimelineForm, theme: &Theme) -> Outc
         help(ui, &tr!("a-timeline-needs-a-name"), theme);
     }
     ok_cancel(ui, &mut outcome);
-    if outcome == Outcome::Ok && form.name.trim().is_empty() {
-        outcome = Outcome::Open;
+    if form.name.trim().is_empty() {
+        outcome = Outcome::Invalid;
     }
     outcome
 }
@@ -571,8 +579,8 @@ fn movie_ui(ui: &mut Ui, form: &mut MovieForm, theme: &Theme) -> Outcome {
         help(ui, &tr!("mp4-needs-the-media-feature-pack"), theme);
     }
     ok_cancel(ui, &mut outcome);
-    if outcome == Outcome::Ok && settings.check(format).is_err() {
-        outcome = Outcome::Open;
+    if settings.check(format).is_err() {
+        outcome = Outcome::Invalid;
     }
     outcome
 }
@@ -611,6 +619,7 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
         grid.row(&tr!("file-format"), |ui| {
             wm_ui::dropdown("anim-sequence-format", &mut form.format, &formats).show(ui, theme);
         });
+        grid.row("", |ui| archive_option(ui, &mut form.archive, theme));
         if form.output.is_some() {
             grid.row(&tr!("cel-export-area"), |ui| {
                 let choices = [tr!("cel-export-entire-canvas"), tr!("output-frame-label")];
@@ -652,15 +661,20 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
     if !form.paper && matches!(form.extension(), "jpg" | "jpeg" | "ppm") {
         help(ui, &tr!("sequence-no-alpha"), theme);
     }
-    help(
-        ui,
-        &tr!(
+    let valid = form.valid_prefix();
+    let note = if valid {
+        tr!(
             "first-file-will-be",
             name = form.file_name(&tr!("animation"), form.first_number, form.extension())
-        ),
-        theme,
-    );
+        )
+    } else {
+        tr!("sequence-invalid-prefix")
+    };
+    help(ui, &note, theme);
     ok_cancel(ui, &mut outcome);
+    if !valid {
+        return Outcome::Invalid;
+    }
     outcome
 }
 
@@ -746,6 +760,7 @@ fn cels_ui(ui: &mut Ui, form: &mut CelsForm, theme: &Theme) -> Outcome {
         grid.row(&tr!("file-format"), |ui| {
             wm_ui::dropdown("anim-cels-format", &mut form.format, &formats).show(ui, theme);
         });
+        grid.row("", |ui| archive_option(ui, &mut form.archive, theme));
         if let Some(output) = form.output {
             grid.row(&tr!("cel-export-area"), |ui| {
                 let outer = if output.overflow.is_some() {
@@ -825,8 +840,8 @@ fn audio_clip_ui(
     );
     let valid = form.lip_controls(ui, theme, arena);
     ok_cancel(ui, &mut outcome);
-    if outcome == Outcome::Ok && (left <= 0.0 || !valid) {
-        outcome = Outcome::Open;
+    if left <= 0.0 || !valid {
+        outcome = Outcome::Invalid;
     }
     outcome
 }

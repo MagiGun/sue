@@ -151,6 +151,11 @@ impl SuePaint {
     /// system clipboard. Pasting inside Sue Paint reads its own copy, so
     /// nothing is lost when the system clipboard cannot be reached.
     pub(crate) fn share_clipboard(&self) {
+        // The internal clipboard already owns these pixels. Only the
+        // desktop publisher needs a second allocation for the OS job.
+        if !sue_platform::HAS_IMAGE_CLIPBOARD {
+            return;
+        }
         let Some(raster) = self.clipboard.as_ref().map(|copied| &copied.raster) else {
             return;
         };

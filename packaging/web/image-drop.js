@@ -23,21 +23,43 @@
     "application/pdf": "pdf", "text/plain": "txt"
   };
   const prepared = new WeakSet();
-  let request;
-  let retryAt;
+  const notices = new Set();
+  let serial = 0, showing, choosing;
+  // The Rust side captures the visible view now, before the first await.
+  // Each synthetic drop carries this ticket even when recovered by hand.
+  function signal(type, point) {
+    document.dispatchEvent(new DragEvent(type, {
+      detail: point.ticket, clientX: point.x, clientY: point.y
+    }));
+  }
+  function begin(x, y) {
+    const point = {x, y, ticket: ++serial};
+    signal("sue-drop-start", point);
+    return point;
+  }
+  function refresh() {
+    showing = Array.from(notices).find(point => point.error) || notices.values().next().value;
+    notice.hidden = !showing;
+    if (!showing) return;
+    choose.hidden = !showing.error;
+    status.textContent = showing.error || "Importing dropped file…";
+  }
   function dismiss() {
-    request?.abort();
-    request = retryAt = null;
-    notice.hidden = true;
+    if (!showing) return;
+    showing.cancelled = true;
+    showing.job?.abort();
+    signal("sue-drop-cancel", showing);
+    notices.delete(showing);
+    refresh();
   }
   close.addEventListener("click", () => { dismiss(); canvas.focus(); });
   document.addEventListener("keydown", e => {
     if (!notice.hidden && e.key === "Escape") dismiss();
   });
-  function message(text) {
-    choose.hidden = !retryAt;
-    status.textContent = text;
-    notice.hidden = false;
+  function message(point, text) {
+    point.error = text;
+    notices.add(point);
+    refresh();
   }
   function source(data) {
     const markup = data.getData("text/html");
@@ -71,21 +93,27 @@
     }
     return null;
   }
-  choose.addEventListener("click", () => local.click());
+  choose.addEventListener("click", () => {
+    choosing = showing;
+    local.click();
+  });
   local.addEventListener("change", () => {
-    if (retryAt && local.files.length) handOff(Array.from(local.files), retryAt);
+    if (choosing && !choosing.cancelled && local.files.length) handOff(Array.from(local.files), choosing);
+    choosing = null;
     local.value = "";
   });
   function handOff(files, point) {
     const data = new DataTransfer();
     for (const file of files) data.items.add(file);
     const event = new DragEvent("drop", {
-      dataTransfer: data, clientX: point.x, clientY: point.y,
+      dataTransfer: data, clientX: point.x, clientY: point.y, detail: point.ticket,
       bubbles: true, cancelable: true
     });
     prepared.add(event);
     canvas.focus();
     canvas.dispatchEvent(event);
+    notices.delete(point);
+    refresh();
   }
   async function read(response, type) {
     if (Number(response.headers.get("content-length")) > limit) throw new RangeError();
@@ -157,10 +185,9 @@
     return new File([blob], base, {type});
   }
   async function load({url, picture}, point) {
-    dismiss();
-    const job = request = new AbortController();
+    const job = point.job = new AbortController();
     const timer = setTimeout(() => job.abort(), 25000);
-    message("Importing dropped file…");
+    message(point);
     try {
       const response = await fetch(url, {
         signal: job.signal, credentials: "omit", referrerPolicy: "no-referrer"
@@ -175,13 +202,11 @@
       }
       try { name = decodeURIComponent(name); } catch { /* keep literal name */ }
       const file = await prepare(await read(response, type), name, picture);
-      if (job !== request || job.signal.aborted) throw new Error("Stopped");
+      if (job.signal.aborted) throw new Error("Stopped");
       handOff([file], point);
-      dismiss();
     } catch (err) {
-      if (job !== request) return;
-      retryAt = point;
-      message(err instanceof RangeError ? "This file is too large for a web link. Save it and drop the local file." :
+      if (point.cancelled) return;
+      message(point, err instanceof RangeError ? "This file is too large for a web link. Save it and drop the local file." :
         "Couldn’t read this link. Copy the image on the other page and paste here, or drop the saved file.");
     } finally {
       clearTimeout(timer);
@@ -190,9 +215,9 @@
   document.addEventListener("drop", e => {
     if (!e.dataTransfer || document.getElementById("loading")) return;
     const data = e.dataTransfer;
-    if (prepared.has(e)) { dismiss(); return; }
+    if (prepared.has(e)) return;
     if (data.files.length) {
-      dismiss();
+      if (showing?.error) dismiss();
       // File data wins over HTML. Some browsers supply named blobs with
       // no extension. Preserve order and keep the whole batch together.
       const files = Array.from(data.files);
@@ -200,22 +225,19 @@
       if (files.some(needsName)) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        const point = {x: e.clientX, y: e.clientY};
+        const point = begin(e.clientX, e.clientY);
         Promise.all(files.map(f => needsName(f) ? prepare(f, f.name).catch(() => f) : f))
-          .then(batch => handOff(batch, point));
+          .then(batch => handOff(batch, point))
+          .catch(() => message(point, "Couldn’t import the dropped file. Try choosing the saved file."));
       }
       return;
     }
     e.preventDefault();
     e.stopImmediatePropagation();
-    const point = {x: e.clientX, y: e.clientY};
+    const point = begin(e.clientX, e.clientY);
     const item = source(data);
     if (item) load(item, point);
-    else {
-      dismiss();
-      retryAt = point;
-      message("No usable file came through. Paste a copied image here or drop a saved file.");
-    }
+    else message(point, "No usable file came through. Paste a copied image here or drop a saved file.");
   }, true);
   document.addEventListener("paste", e => {
     if (document.getElementById("loading")) return;
@@ -223,12 +245,12 @@
     if (!file) return;
     e.preventDefault();
     // Let the Rust clipboard listener clear the pending keyboard paste.
-    const point = retryAt || {x: innerWidth / 2, y: innerHeight / 2};
-    dismiss();
+    const point = showing?.error ? showing : begin(innerWidth / 2, innerHeight / 2);
+    notices.delete(point);
+    refresh();
     prepare(file, file.name, true).then(f => handOff([f], point))
       .catch(() => {
-        retryAt = point;
-        message("Couldn’t import the copied image. Try choosing the saved file.");
+        message(point, "Couldn’t import the copied image. Try choosing the saved file.");
       });
   }, true);
 })();

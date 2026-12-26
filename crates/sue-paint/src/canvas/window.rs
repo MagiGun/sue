@@ -21,7 +21,7 @@ use sue_platform::fs::image_drop;
 use sue_wm::{AppletContext, ShellRequest, Theme};
 
 use super::Column;
-use crate::studio::{SuePaint, me_id};
+use crate::studio::{Doc, SuePaint, me_id};
 
 /// The network request can outlive a tab switch, pan or zoom. Pin its
 /// original document and coordinates, never a mutable tab index.
@@ -48,11 +48,39 @@ impl Destination {
     }
     fn resolve(ui: &Ui, paint: &SuePaint) -> Option<(usize, egui::Pos2)> {
         let dest = Self::get(ui.ctx(), image_drop::request_id(ui.ctx())?)?;
-        let index = paint
-            .docs
+        dest.target(&paint.docs)
+    }
+    fn target(self, docs: &[Doc]) -> Option<(usize, egui::Pos2)> {
+        let index = docs
             .iter()
-            .position(|doc| doc.gpu_key == dest.view && doc.picture == dest.picture)?;
-        Some((index, dest.at))
+            .position(|doc| doc.gpu_key == self.view && doc.picture == self.picture)?;
+        Some((index, self.at))
+    }
+}
+
+/// A browser drop can begin between frames. Keep the transform that
+/// drew this view, without keeping the document or any of its pixels.
+fn capture_view(
+    doc: &Doc,
+    viewport: Rect,
+    view: crate::view::View,
+    size: [u32; 2],
+) -> impl Fn(&egui::Context, u64, egui::Pos2) + 'static + use<> {
+    let (key, picture) = (doc.gpu_key, doc.picture);
+    move |ctx, request, point| {
+        Destination {
+            request,
+            view: key,
+            picture,
+            at: view.to_picture(viewport, size, point),
+        }
+        .remember(ctx);
+    }
+}
+
+pub(super) fn track_view(doc: &Doc, viewport: Rect, view: crate::view::View, size: [u32; 2]) {
+    if image_drop::TRACK_VIEWS {
+        image_drop::track_view(viewport, capture_view(doc, viewport, view, size));
     }
 }
 
@@ -479,13 +507,7 @@ impl SuePaint {
                 && let Some(at) = drop_position(ui).filter(|p| viewport.contains(*p))
                 && let Some(doc) = self.docs.get(index)
             {
-                Destination {
-                    request,
-                    view: doc.gpu_key,
-                    picture: doc.picture,
-                    at: view.to_picture(viewport, size, at),
-                }
-                .remember(ui.ctx());
+                capture_view(doc, viewport, view, size)(ui.ctx(), request, at);
             }
             return;
         }
@@ -553,6 +575,42 @@ fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::{view_name, window_of};
+
+    #[test]
+    fn delayed_drop_uses_the_released_view_after_switch_pan_and_close() {
+        let ctx = egui::Context::default();
+        let picture = sue_core::EntityId::new();
+        let mut docs = vec![
+            super::Doc::new(picture),
+            super::Doc::new(sue_core::EntityId::new()),
+        ];
+        let viewport = egui::Rect::from_min_size(egui::pos2(20., 60.), egui::vec2(500., 400.));
+        let size = [200, 160];
+        let point = egui::pos2(44., 78.);
+        docs[0].view.zoom = 2.;
+        docs[0].view.flip_h = true;
+        docs[0].view.rotation = 90.;
+        let screen = docs[0].view.to_screen(viewport, size, point);
+        let first = super::capture_view(&docs[0], viewport, docs[0].view, size);
+        docs.swap(0, 1);
+        docs[1].view.pan = egui::vec2(60., -75.);
+        docs[1].view.zoom = 0.5;
+        let second = super::capture_view(&docs[0], viewport, docs[0].view, size);
+        // Another batch finishes first, at the same screen point.
+        second(&ctx, 2, screen);
+        let newer = super::Destination::get(&ctx, 2).unwrap();
+        assert_eq!(newer.target(&docs).unwrap().0, 0);
+        first(&ctx, 1, screen);
+        let original = super::Destination::get(&ctx, 1).unwrap();
+        let (index, landed) = original.target(&docs).unwrap();
+        assert_eq!(index, 1);
+        assert!(landed.distance(point) < 0.001);
+        docs.pop();
+        assert_eq!(original.target(&docs), None);
+        // Reopening the same picture is another view. Use a new tab.
+        docs.push(super::Doc::new(picture));
+        assert_eq!(original.target(&docs), None);
+    }
 
     #[test]
     fn download_lands_at_the_original_point_only_for_the_matching_request() {

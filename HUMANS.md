@@ -2107,3 +2107,21 @@ large tip. Vary each stroke changes the deposit at each press. Turn
 both off for fixed paper and set Scale ratio by hand. Saved presets
 and imported brushes retain their own settings, so enable these
 options there if you want the same behavior.
+
+### Safer animation export and browser drawing
+
+Use Export Animation and choose Image Sequence or Export Animation
+Cels. On desktop, choose ZIP to keep the files together. The browser
+and native mobile pickers deliver a single ZIP automatically. The
+browser archive limit is 128 MiB. Break long shots into smaller frame
+ranges if needed. Separate sequence files on desktop require unused
+names. Change the prefix or choose another directory if a frame exists.
+
+In the browser you can switch drawings while a drop loads. A completed
+image goes to the original picture position. If its view was closed,
+the image opens separately. Save a project copy before closing a tab.
+A browser may close the page without showing a warning.
+
+A new browser tab should take your first brush stroke immediately.
+If an animation dialog flags a filename or another setting, it stays
+open for correction. You can still cancel it.

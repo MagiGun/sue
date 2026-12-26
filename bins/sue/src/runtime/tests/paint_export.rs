@@ -6,6 +6,77 @@
 
 use super::*;
 
+/// The same picker route used for mobile documents and browser downloads.
+/// No image goes beside the archive, even for nested folders of cels.
+#[test]
+fn animation_exports_deliver_one_zip_with_the_chosen_picture_names() {
+    let (host, root) = runtime("paint-animation-archive");
+    last_canvas(&root, 320, 240);
+    let mut paint = PaintDriver::with(host, root);
+    super::paint_anim::walk(&mut paint);
+    let folder = paint.root.join("archives");
+    std::fs::create_dir(&folder).unwrap();
+    for (command, purpose, file) in [
+        ("file.export.sequence", "anim-sequence", "Frames.zip"),
+        ("file.export.cels", "anim-cels", "Cels.zip"),
+    ] {
+        paint.command(command);
+        paint.settle(4);
+        if purpose == "anim-sequence" {
+            super::paint_anim::fill(&mut paint, "First number", "0");
+        } else {
+            paint.click_text("Cel name");
+            paint.click_text("Animation folder name + number");
+        }
+        paint.click_text("Save as ZIP");
+        paint.click_text("OK");
+        let pick = paint.runtime.pending_pick().expect("a single file");
+        assert_eq!(pick.purpose, purpose);
+        assert!(!pick.folders);
+        assert_eq!(pick.extensions, ["zip"]);
+        assert!(pick.save_as.as_ref().unwrap().ends_with(".zip"));
+        let path = folder.join(file);
+        answer(&mut paint, &path);
+        paint.finish_exports();
+        let images = sue_io::zip::read_zip(&std::fs::read(&path).unwrap()).unwrap();
+        if purpose == "anim-sequence" {
+            assert!(images.len() >= 4);
+            assert_eq!(images[0].0, "Frames-0000.png");
+            assert_eq!(images[3].0, "Frames-0003.png");
+            assert_eq!(images[0].1, images[1].1, "a hold has its own file");
+            assert_ne!(images[0].1, images[3].1, "the new cel shows");
+        } else {
+            assert_eq!(images.len(), 2);
+            let (track, _) = images[0].0.split_once('/').unwrap();
+            assert_eq!(images[0].0, format!("{track}/{track}-0001.png"));
+            assert_eq!(images[1].0, format!("{track}/{track}-0002.png"));
+        }
+        assert!(sue_io::decode_png(&images[0].1).is_ok());
+    }
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
+}
+
+#[test]
+fn a_sequence_refuses_a_folder_prefix_and_respects_existing_numbered_files() {
+    let mut paint = PaintDriver::new("paint-sequence-names");
+    super::paint_anim::walk(&mut paint);
+    paint.command("file.export.sequence");
+    paint.settle(4);
+    super::paint_anim::fill(&mut paint, "File name prefix", "../other/");
+    paint.click_text("OK");
+    assert!(paint.runtime.pending_pick().is_none());
+    super::paint_anim::fill(&mut paint, "File name prefix", "Walk-");
+    paint.click_text("OK");
+    let folder = paint.root.join("frames");
+    std::fs::create_dir(&folder).unwrap();
+    let existing = folder.join("Walk-0002.png");
+    std::fs::write(&existing, b"original").unwrap();
+    answer(&mut paint, &folder.join("Take.png"));
+    paint.finish_exports();
+    assert_eq!(std::fs::read(existing).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+}
+
 /// Every file under `dir` whose extension is `extension` (every file
 /// for an empty one), sorted.
 fn files_in(dir: &Path, extension: &str) -> Vec<PathBuf> {

@@ -3,7 +3,7 @@
 //! dialogs of `dialogs/anim.rs`), then where the file goes; what the
 //! settings dialog kept waits on the studio until the file is picked.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sue_core::{EntityId, PixelFormat, RasterTile2D};
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
@@ -16,6 +16,7 @@ use crate::studio::SuePaint;
 use crate::studio::exports::{Done, Staged, Steps, What, write_whole};
 
 mod cels;
+mod files;
 #[cfg(test)]
 mod movie_tests;
 
@@ -469,15 +470,27 @@ impl SuePaint {
         self.pick_export(cx, "anim-movie", types, format.extension());
     }
 
+    fn pick_animation_zip(&self, cx: &mut AppletContext<'_>, purpose: &str) {
+        let types = vec![FileType::new(&tr!("animation-zip-format"), &["zip"])];
+        self.pick_export(cx, purpose, types, "zip");
+    }
+
     /// The sequence's settings were kept: where do the pictures go?
     pub(crate) fn ask_sequence_file(&mut self, cx: &mut AppletContext<'_>, form: SequenceForm) {
-        let extension = form.extension();
-        let types = sue_io::PICTURE_SAVE_TYPES
-            .get(form.format)
-            .map(|(what, extensions)| vec![FileType::new(what, extensions)])
-            .unwrap_or_default();
+        if !form.valid_prefix() {
+            cx.fail(tr!("sequence-invalid-prefix"));
+            return;
+        }
+        if form.archive {
+            self.pick_animation_zip(cx, "anim-sequence");
+        } else {
+            let types = sue_io::PICTURE_SAVE_TYPES
+                .get(form.format)
+                .map(|(what, extensions)| vec![FileType::new(what, extensions)])
+                .unwrap_or_default();
+            self.pick_export(cx, "anim-sequence", types, form.extension());
+        }
         self.anim_ui.pending.sequence = Some(form);
-        self.pick_export(cx, "anim-sequence", types, extension);
     }
 
     /// The animated picture's settings were kept: where does it go?
@@ -618,34 +631,37 @@ impl SuePaint {
         let Some(frames) = self.export_frames(&cx.world.arena, form.range, form.camera) else {
             return;
         };
-        let extension = path.extension().map_or_else(
+        let extension = path.extension().filter(|_| !form.archive).map_or_else(
             || form.extension().to_owned(),
             |ext| ext.to_string_lossy().to_ascii_lowercase(),
         );
         let stem = path
             .file_stem()
             .map_or_else(|| tr!("frame"), |stem| stem.to_string_lossy().into_owned());
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let targets: Vec<PathBuf> = (0..frames.len())
-            .map(|index| {
-                let number = form.first_number.saturating_add(index as u32);
-                dir.join(form.file_name(&stem, number, &extension))
-            })
-            .collect();
-        let Some(first) = targets.first().cloned() else {
+        let dir = path
+            .parent()
+            .filter(|_| !form.archive)
+            .unwrap_or_else(|| Path::new(""));
+        let mut targets = Vec::with_capacity(frames.len());
+        for index in 0..frames.len() {
+            let number = form.first_number.saturating_add(index as u32);
+            let name = form.file_name(&stem, number, &extension);
+            if !super::forms::valid_component(&name) {
+                cx.fail(tr!("sequence-invalid-prefix"));
+                return;
+            }
+            targets.push(dir.join(name));
+        }
+        let pictures = files::Pictures {
+            archive: form.archive.then(|| path.to_owned()),
+            targets,
+        };
+        let Some(first) = pictures.first() else {
             return;
         };
-        let held = first.clone();
         self.run_export(cx, What::Sequence, &first, move |steps| {
-            let mut staged = Staged::default();
-            frames.write_sequence(&form, &extension, steps, |index, bytes| {
-                staged.write(&targets[index], bytes)
-            })?;
-            let files = staged.finish(&held, steps)?;
-            Ok(Done {
-                frames: files,
-                bytes: 0,
-                files,
+            pictures.write(steps, |send| {
+                frames.write_sequence(&form, &extension, steps, send)
             })
         });
     }

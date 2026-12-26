@@ -5,6 +5,23 @@
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod browser;
+
+/// The browser can start reading a file between frames. Its targets
+/// need the view that was actually shown at the time of release.
+pub const TRACK_VIEWS: bool = cfg!(target_arch = "wasm32");
+
+/// Register the displayed view for drops until the next frame. The
+/// callback replays the captured view on delivery, before the app reads
+/// the files. Keep only coordinates and stable IDs in the callback.
+pub fn track_view(rect: egui::Rect, remember: impl Fn(&egui::Context, u64, egui::Pos2) + 'static) {
+    #[cfg(target_arch = "wasm32")]
+    crate::web::page::track_view(rect, remember);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = (rect, remember);
+}
+
 /// Borrow the encoded bytes of a virtual drop on the UI thread.
 #[must_use]
 pub fn bytes(path: &Path) -> Option<Arc<Vec<u8>>> {
@@ -126,7 +143,7 @@ pub fn is_download(ctx: &egui::Context) -> bool {
     landing(ctx).is_some_and(|event| event.downloaded)
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(target_os = "windows", target_arch = "wasm32", test))]
 pub(crate) fn set_position(
     ctx: &egui::Context,
     viewport: egui::ViewportId,

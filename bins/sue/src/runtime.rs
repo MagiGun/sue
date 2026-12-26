@@ -474,6 +474,15 @@ impl Runtime {
         }
         self.hub_was_open = hub;
         self.schedule_autosave(now);
+        #[cfg(target_arch = "wasm32")]
+        sue_platform::web::protect_unsaved(
+            !self.quit
+                && (self.applets.holds_preview()
+                    || self
+                        .applets
+                        .iter()
+                        .any(|(_, applet)| !applet.unsaved(&self.engine.world.arena).is_empty())),
+        );
         if !ui.ctx().input(|input| input.pointer.any_down())
             && let Some(Err(error)) = self.persist()
         {

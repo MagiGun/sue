@@ -5410,3 +5410,10 @@ texture-follow-size = Scale with brush size
 texture-follow-size-hint = Make grain finer for small tips and coarser for broad tips. Scale ratio still adjusts the result.
 texture-vary = Vary each stroke
 texture-vary-hint = Pick a fresh texture position on each press. Turn this off for fixed paper.
+
+animation-zip-option = Save as ZIP
+animation-zip-delivery = All pictures will be saved in one ZIP file.
+animation-zip-format = Animation pictures (ZIP)
+animation-zip-limit = The ZIP file would be too large. Export fewer pictures or reduce their size.
+sequence-invalid-prefix = Choose a file name prefix without folder separators or reserved characters.
+animation-file-exists = { $name } already exists. Choose a different name or folder.

@@ -169,9 +169,13 @@ def bridge_cases(browser, root):
     results = page.evaluate(r"""async () => {
         const canvas = document.querySelector("#sue");
         const handoffs = [];
+        const starts = [];
+        const cancelled = [];
+        document.addEventListener("sue-drop-start", e => starts.push([e.detail, e.clientX, e.clientY]));
+        document.addEventListener("sue-drop-cancel", e => cancelled.push(e.detail));
         document.addEventListener("drop", e => {
             const files = Array.from(e.dataTransfer.files);
-            handoffs.push({names:files.map(f => f.name), x:e.clientX, y:e.clientY, files});
+            handoffs.push({ticket:e.detail, names:files.map(f => f.name), x:e.clientX, y:e.clientY, files});
         });
         let fetched;
         let mime;
@@ -226,6 +230,36 @@ def bridge_cases(browser, root):
         svg.setData("text/html", '<a href="https://art.invalid/channel"><svg viewBox="0 0 16 16" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></a>');
         const icon = (await drop(svg)).files[0];
         if (icon.type !== "image/png" || !(await icon.arrayBuffer()).byteLength) throw new Error("Missing icon");
+        // Keep both downloads alive. Complete them in reverse order, using
+        // the same filename with different bytes and release coordinates.
+        const pending = [];
+        window.fetch = (url, options) => new Promise(resolve => pending.push({resolve, options}));
+        const previous = handoffs.length;
+        const tickets = [];
+        for (const x of [125, 252]) {
+            const data = new DataTransfer();
+            data.setData("text/uri-list", "https://art.invalid/drawing.png");
+            canvas.dispatchEvent(new DragEvent("drop", {
+                clientX:x, clientY:400, dataTransfer:data, bubbles:true, cancelable:true
+            }));
+            const [ticket, left, top] = starts.at(-1);
+            if (!ticket || left !== x || top !== 400) throw new Error("Missing release marker");
+            tickets.push(ticket);
+        }
+        if (tickets[0] === tickets[1] || pending.length !== 2 || pending[0].options.signal.aborted) {
+            throw new Error("One download superseded the other");
+        }
+        for (const index of [1, 0]) {
+            const n = handoffs.length;
+            pending[index].resolve(new Response(String(index), {headers:{"Content-Type":"image/png"}}));
+            for (let i = 0; i < 100 && handoffs.length === n; ++i) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            const file = handoffs[n];
+            if (file?.ticket !== tickets[index] || file.names.join() !== "drawing.png" ||
+                await file.files[0].text() !== String(index)) throw new Error("Misdirected batch");
+        }
+        if (handoffs.length !== previous + 2) throw new Error("Duplicate batch");
         const blocked = new DataTransfer();
         blocked.setData("text/plain", "file:///unavailable");
         fetched = null;
@@ -234,6 +268,8 @@ def bridge_cases(browser, root):
         if (fetched || box.width <= 0 || box.left < 0 || box.right > innerWidth || box.bottom > innerHeight) {
             throw new Error("Blocked URL recovery at phone width");
         }
+        document.getElementById("dismiss-drop").click();
+        if (cancelled.at(-1) !== starts.at(-1)[0]) throw new Error("Dismissal left a stale ticket");
         return extensions.length;
     }""")
     page.close()

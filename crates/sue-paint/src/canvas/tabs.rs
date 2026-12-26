@@ -300,6 +300,7 @@ impl SuePaint {
             if let Some(size) = size.filter(|size| *size == shown) {
                 let mut view = doc.view;
                 view.fit(rect, size);
+                super::window::track_view(doc, rect, view, size);
                 let corners = view.corners(rect, size);
                 let compositor = &doc.compositor;
                 if let Some(texture) = gpu_texture.or_else(|| {

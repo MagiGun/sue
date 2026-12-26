@@ -280,10 +280,22 @@ impl Staged {
     /// chosen. Drop cleans up the temporary names on success or failure.
     pub(crate) fn finish_new(self, path: &Path, steps: Steps<'_>) -> Result<usize, String> {
         before_writing(path, steps)?;
+        if let Some((_, taken)) = self
+            .files
+            .iter()
+            .find(|(_, target)| sue_platform::fs::exists(target))
+        {
+            return Err(tr!("animation-file-exists", name = taken.display()));
+        }
         for (temp, target) in &self.files {
-            let bytes = sue_platform::fs::read(temp).map_err(|error| cannot(&error.to_string()))?;
-            sue_platform::fs::write_new(target, &bytes)
-                .map_err(|error| cannot(&error.to_string()))?;
+            // The encoder has already released the image. Publish it in
+            // chunks without bringing a whole large frame back into memory.
+            sue_platform::fs::write_new_with(target, |out| {
+                let mut input = sue_platform::fs::open(temp)?;
+                std::io::copy(&mut input, out)?;
+                Ok(())
+            })
+            .map_err(|error| cannot(&error.to_string()))?;
         }
         Ok(self.files.len())
     }

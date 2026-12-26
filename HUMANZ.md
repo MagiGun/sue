@@ -4884,3 +4884,26 @@ Set SUE_PENCIL_SHEETS and run the ignored pencil_scale_and_repeat_sheets
 test for comparison images. The 0.0.81 Pastel fixtures retain their
 original paper settings and byte hashes. The current preset is checked
 separately with one and four workers.
+
+### Safer animation export and browser drawing
+
+Frame and cel delivery share the Pictures writer. The archive writer
+drains each image to the selected atomic output, including nested cel
+names. In the browser the platform keeps a complete file in memory, so
+archive size checks include headers and the central directory. Native
+ZIPs use ZIP32 limits. A separate-file batch checks final names both
+before encoding and before exclusive creation.
+
+The browser matches asynchronous drops to per-batch capture IDs.
+Each view records its transform and picture identity without retaining
+pixels. Browser pen moves use coalesced samples when available and the
+original event as fallback. The navigation listener is active only
+while an applet has unsaved work or an edit preview. The trial server
+remembers a loopback port outside the served site to keep browser
+storage available across restarts.
+
+At startup the web host reads the document's focus once. The canvas
+can gain focus while the GPU is still opening, before egui exists.
+The Chromium input check measures ink from the first mouse and pen
+drags without forcing a focus change. An invalid animation form now
+keeps its dialog open even if the shared footer reports OK or Enter.

@@ -211,9 +211,20 @@ impl MovieForm {
     }
 }
 
+/// A browser download or native mobile document picker hands back one
+/// chosen file. Sibling paths and nested folders may stay in the cache.
+pub(crate) fn archive_required() -> bool {
+    single_file_picker(sue_platform::OsFamily::current())
+}
+
+fn single_file_picker(os: sue_platform::OsFamily) -> bool {
+    os.is_mobile() || os == sue_platform::OsFamily::Web
+}
+
 /// File, Export Animation, Image Sequence.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SequenceForm {
+    pub archive: bool,
     /// What each file's name starts with; empty takes the name typed in
     /// the save dialog.
     pub prefix: String,
@@ -240,6 +251,7 @@ pub(crate) struct SequenceForm {
 impl Default for SequenceForm {
     fn default() -> Self {
         Self {
+            archive: archive_required(),
             prefix: String::new(),
             first_number: 1,
             digits: 4,
@@ -255,6 +267,11 @@ impl Default for SequenceForm {
 }
 
 impl SequenceForm {
+    /// A prefix is part of a single filename on every platform.
+    pub(crate) fn valid_prefix(&self) -> bool {
+        valid_component(&self.prefix)
+    }
+
     /// The file name of the picture numbered `number`, with `stem` when
     /// no prefix was given.
     #[must_use]
@@ -347,6 +364,7 @@ impl AnimatedForm {
 /// Export Animation Cels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CelsForm {
+    pub archive: bool,
     /// The canvas the settings were opened for.
     pub picture: EntityId,
     pub output: Option<anim::setup::OutputFrame>,
@@ -363,6 +381,7 @@ pub(crate) struct CelsForm {
 impl CelsForm {
     pub fn new(arena: &Arena, picture: EntityId) -> Self {
         Self {
+            archive: archive_required(),
             picture,
             output: anim::setup::OutputFrame::of(arena, picture),
             crop: false,
@@ -379,6 +398,14 @@ impl CelsForm {
             .copied()
             .unwrap_or("png")
     }
+}
+
+/// Reject path separators and reserved characters even on systems where
+/// they would be legal. A ZIP may be extracted on another system.
+pub(super) fn valid_component(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|ch| ch.is_control() || r#"\/:*?"<>|"#.contains(ch))
 }
 
 /// Audio Clip Settings: what changes about one audio clip's sound.
@@ -532,6 +559,24 @@ mod tests {
         assert_eq!(Range::Frames(3, 5).frames(24, (0, 23)), 2..5);
         assert_eq!(Range::Frames(30, 40).frames(24, (0, 23)), 23..24);
         assert_eq!(Range::Frames(5, 2).frames(24, (0, 23)), 4..5);
+    }
+
+    #[test]
+    fn staged_pickers_get_one_archive_and_a_prefix_never_selects_a_folder() {
+        use sue_platform::OsFamily;
+        for os in [OsFamily::Web, OsFamily::Android, OsFamily::Ios] {
+            assert!(single_file_picker(os));
+        }
+        for os in [OsFamily::Windows, OsFamily::MacOs, OsFamily::Linux] {
+            assert!(!single_file_picker(os));
+        }
+        let mut form = SequenceForm::default();
+        for bad in ["../other/", r"..\other\", "/root", "C:other", "a\nb", "x*"] {
+            form.prefix = bad.into();
+            assert!(!form.valid_prefix(), "{bad:?}");
+        }
+        form.prefix = "歩行 2_".into();
+        assert!(form.valid_prefix());
     }
 
     #[test]

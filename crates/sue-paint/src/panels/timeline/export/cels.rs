@@ -8,7 +8,9 @@ use sue_core::{Arena, EntityId, RasterTile2D};
 use sue_platform::fs;
 use sue_wm::{AppletContext, FilePick, FileType, ShellRequest};
 
-use super::{AnimDialog, CelsForm, Dialog, Done, RenderOptions, Staged, SuePaint, What, cropped};
+use super::{
+    AnimDialog, CelsForm, Dialog, RenderOptions, SuePaint, What, cropped, files::Pictures,
+};
 use crate::{anim, composite, doc};
 
 /// User-supplied names stay within one directory entry.
@@ -33,7 +35,13 @@ fn plain(text: &str) -> String {
 
 /// Reserve distinct names after sanitizing, also on case-insensitive
 /// volumes. Use a fresh subfolder on every run, never a pre-existing link.
-fn available(dir: &Path, stem: &str, suffix: &str, used: &mut HashSet<String>) -> PathBuf {
+fn available(
+    dir: &Path,
+    stem: &str,
+    suffix: &str,
+    used: &mut HashSet<String>,
+    archive: bool,
+) -> PathBuf {
     let mut n = 1;
     loop {
         let name = if n == 1 {
@@ -42,7 +50,7 @@ fn available(dir: &Path, stem: &str, suffix: &str, used: &mut HashSet<String>) -
             format!("{stem} ({n}){suffix}")
         };
         let path = dir.join(&name);
-        if used.insert(name.to_lowercase()) && !fs::exists(&path) {
+        if used.insert(name.to_lowercase()) && (archive || !fs::exists(&path)) {
             return path;
         }
         n += 1;
@@ -123,7 +131,9 @@ impl SuePaint {
             return;
         }
         // Only ask for a filename when it will actually be used.
-        if form.per_folder || form.numbered {
+        if form.archive {
+            self.pick_animation_zip(cx, "anim-cels");
+        } else if form.per_folder || form.numbered {
             cx.request(ShellRequest::PickFile(
                 FilePick::open(
                     Some(crate::studio::me_id()),
@@ -161,7 +171,9 @@ impl SuePaint {
             cx.fail(sue_lang::text("wm", "that-is-gone"));
             return;
         }
-        let (dir, extension) = if folder_pick {
+        let (dir, extension) = if form.archive {
+            (Path::new(""), form.extension().to_owned())
+        } else if folder_pick {
             (path, form.extension().to_owned())
         } else {
             (
@@ -177,13 +189,17 @@ impl SuePaint {
             .map_or_else(|| tr!("cel"), |name| name.to_string_lossy().into_owned());
         let rect = form.output.filter(|_| form.crop).map(|frame| frame.rect());
         let mut cels = Vec::new();
+        let mut pictures = Pictures {
+            archive: form.archive.then(|| path.to_owned()),
+            targets: Vec::new(),
+        };
         let mut folders = HashSet::new();
         let mut files = HashSet::new();
         for (folder, ids) in self.cels_by_folder(arena) {
             let folder = plain(&folder);
             let into = if form.per_folder {
                 files.clear();
-                available(dir, &folder, "", &mut folders)
+                available(dir, &folder, "", &mut folders, form.archive)
             } else {
                 dir.to_owned()
             };
@@ -199,44 +215,44 @@ impl SuePaint {
                 } else {
                     format!("{stem}-{folder}-{}", plain(entity.name()))
                 };
-                cels.push((
-                    cel,
-                    available(&into, &name, &format!(".{extension}"), &mut files),
+                cels.push(cel);
+                pictures.targets.push(available(
+                    &into,
+                    &name,
+                    &format!(".{extension}"),
+                    &mut files,
+                    form.archive,
                 ));
             }
         }
-        let Some((_, first)) = cels.first().cloned() else {
+        let Some(first) = pictures.first() else {
             cx.fail(tr!("cel-export-empty"));
             return;
         };
         let arena = arena.clone();
-        let held = first.clone();
         self.run_export(cx, What::Cels, &first, move |steps| {
-            let mut staged = Staged::default();
-            for (index, (cel, target)) in cels.iter().enumerate() {
-                steps.go_on()?;
-                steps.part(index, cels.len(), 0.95);
-                let tile = render(&arena, picture, *cel, rect)
-                    .ok_or_else(|| tr!("cel-export-failed", name = target.display()))?;
-                if let Some(into) = target.parent() {
-                    staged.folder(into)?;
+            pictures.write(steps, |send| {
+                for (index, cel) in cels.iter().enumerate() {
+                    let target = &pictures.targets[index];
+                    steps.go_on()?;
+                    steps.part(index, cels.len(), 0.95);
+                    let tile = render(&arena, picture, *cel, rect)
+                        .ok_or_else(|| tr!("cel-export-failed", name = target.display()))?;
+                    let bytes = sue_io::encode_as(&tile, &extension, 92, 7).map_err(|error| {
+                        tr!(
+                            "cannot-export-2",
+                            name = target.display(),
+                            error = crate::why(&error)
+                        )
+                    })?;
+                    send(index, &bytes)?;
                 }
-                let bytes = sue_io::encode_as(&tile, &extension, 92, 7).map_err(|error| {
-                    tr!(
-                        "cannot-export-2",
-                        name = target.display(),
-                        error = crate::why(&error)
-                    )
-                })?;
-                staged.write_new(target, &bytes)?;
-            }
-            let files = staged.finish_new(&held, steps)?;
-            Ok(Done {
-                files,
-                ..Done::default()
+                Ok(())
             })
         });
-        self.last_dir = Some(dir.to_owned());
+        if !form.archive {
+            self.last_dir = Some(dir.to_owned());
+        }
     }
 }
 
@@ -244,6 +260,7 @@ impl SuePaint {
 mod tests {
     use super::*;
     use crate::anim::setup::{OutputFrame, Overflow};
+    use crate::studio::exports::Staged;
     use sue_core::{Color, ReversibleTransaction};
 
     #[test]
@@ -302,8 +319,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("sue-cel-test-{}", EntityId::new()));
         std::fs::create_dir(&root).unwrap();
         let mut used = HashSet::new();
-        let one = available(&root, &plain("A/B"), ".png", &mut used);
-        let two = available(&root, &plain("a:b"), ".png", &mut used);
+        let one = available(&root, &plain("A/B"), ".png", &mut used, false);
+        let two = available(&root, &plain("a:b"), ".png", &mut used, false);
         assert_eq!(one, root.join("A_B.png"));
         assert_eq!(two, root.join("a_b (2).png"));
         let mut staged = Staged::default();

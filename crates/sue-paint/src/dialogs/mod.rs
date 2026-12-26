@@ -202,6 +202,9 @@ pub(crate) enum Dialog {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Open,
+    /// The body has shown a validation error. The host's OK and Enter
+    /// must leave the form in place, while Cancel still dismisses it.
+    Invalid,
     Cancel,
     Ok,
 }
@@ -660,6 +663,7 @@ impl SuePaint {
         });
         let mut outcome = shown.inner;
         match shown.answer {
+            Some(Answer::Accept) if outcome == Outcome::Invalid => {}
             Some(Answer::Accept) => outcome = Outcome::Ok,
             Some(Answer::Cancel) => outcome = Outcome::Cancel,
             Some(Answer::Extra) => {
@@ -686,7 +690,7 @@ impl SuePaint {
             )));
         }
         match outcome {
-            Outcome::Open => self.keep_open(ctx, cx, dialog),
+            Outcome::Open | Outcome::Invalid => self.keep_open(ctx, cx, dialog),
             Outcome::Ok => self.dialog_ok(cx, dialog),
             Outcome::Cancel => self.dialog_cancel(cx, dialog),
         }

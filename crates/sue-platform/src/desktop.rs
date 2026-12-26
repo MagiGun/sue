@@ -610,6 +610,9 @@ impl DesktopHost {
         let egui = {
             let mut egui = egui;
             egui.set_clipboard_shortcuts(false);
+            // The canvas may have received focus before the GPU and egui
+            // were ready. Focusing it again won't send a second event.
+            egui.egui_input_mut().focused = crate::web::page::canvas_focused();
             egui
         };
 

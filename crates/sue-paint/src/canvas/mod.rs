@@ -202,6 +202,9 @@ impl SuePaint {
         };
         let response = ui.interact(viewport, salt, Sense::click_and_drag());
         self.canvas_input(ui, viewport, &response, size, cx);
+        if let Some(doc) = self.doc() {
+            window::track_view(doc, viewport, doc.view, size);
+        }
         self.draw_picture(ui, viewport, size, cx, theme);
         self.tone_overlay(ui, viewport, size, cx);
         self.page_frames(ui, viewport, size, cx, theme);
