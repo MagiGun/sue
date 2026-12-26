@@ -28,6 +28,7 @@ mod layer_ops_tests;
 mod painted;
 mod preview;
 mod rows;
+mod scene;
 mod stroke;
 mod tiles;
 #[cfg(test)]
@@ -171,6 +172,7 @@ pub struct Compositor {
     linked_sources: Vec<(EntityId, u64)>,
     version: u64,
     view: Option<FrameView>,
+    camera_rasters: scene::CameraRasters,
     /// The rectangles repainted lately, by the version each made, so a
     /// texture can take just what changed (see [`Self::changed_since`]).
     changes: std::collections::VecDeque<(u64, Vec<[u32; 4]>)>,
@@ -261,6 +263,7 @@ impl Compositor {
             linked_sources: Vec::new(),
             version,
             view: None,
+            camera_rasters: scene::CameraRasters::default(),
             changes: std::collections::VecDeque::new(),
             forgotten: version,
             focus: None,
@@ -292,6 +295,7 @@ impl Compositor {
     /// pixels with [`shown_pixel`] instead.
     pub fn park(&mut self) {
         self.parked = true;
+        self.camera_rasters = scene::CameraRasters::default();
         self.focus = None;
     }
 
@@ -450,9 +454,18 @@ impl Compositor {
 
     fn signature(&mut self, arena: &Arena) -> Vec<(EntityId, u64)> {
         self.linked_sources.clear();
-        preview::with_sources(arena, self.picture, |id, revision| {
+        let mut seen = preview::with_sources(arena, self.picture, |id, revision| {
             self.linked_sources.push((id, revision));
-        })
+        });
+        if let Some(view) = &self.view {
+            for &(layer, _) in &view.views_3d {
+                scene::sources(arena, layer, |id, revision| {
+                    self.linked_sources.push((id, revision));
+                    seen.push((id, revision));
+                });
+            }
+        }
+        seen
     }
 
     /// Whether linked artwork in this view needs a refresh. Includes

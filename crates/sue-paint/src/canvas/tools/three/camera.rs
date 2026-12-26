@@ -79,15 +79,7 @@ pub(super) fn moved(base: View3D, mode: u8, delta: Vec2) -> View3D {
 /// fields copied by scene::Match::Camera, to the new layer's defaults.
 fn reset(base: View3D, kind: Option<crate::figure::Kind>) -> View3D {
     let home = kind.map(crate::three::figure_view).unwrap_or_default();
-    View3D {
-        yaw: home.yaw,
-        pitch: home.pitch,
-        distance: home.distance,
-        pan: home.pan,
-        fov: home.fov,
-        manga: home.manga,
-        ..base
-    }
+    crate::three::scene::Match::Camera.apply(home, base)
 }
 
 impl SuePaint {
@@ -98,11 +90,11 @@ impl SuePaint {
         mode: u8,
         cx: &AppletContext<'_>,
     ) {
-        if let Ok(entity) = cx.world.arena.get_by_id(layer) {
+        if let Some(base) = self.view3d_now(&cx.world.arena, layer) {
             self.gesture = Some(Gesture::Orbit {
                 layer,
                 start,
-                base: View3D::of(entity),
+                base,
                 before: Vec::new(),
                 mode,
                 grab: None,
@@ -121,10 +113,9 @@ impl SuePaint {
             return;
         }
         let arena = &cx.world.arena;
-        let Ok(entity) = arena.get_by_id(layer) else {
+        let Some(base) = self.view3d_now(arena, layer) else {
             return;
         };
-        let base = View3D::of(entity);
         let (view, label) = match change {
             Change::Drag { mode, start, now } => {
                 self.start_camera_drag(layer, start, mode, cx);
@@ -139,9 +130,22 @@ impl SuePaint {
                 (reset(base, kind), tr!("pose-camera-reset"))
             }
         };
-        if view != base
-            && let Some(edit) = crate::three::set_view(arena, layer, &view, &label)
-        {
+        if view == base {
+            return;
+        }
+        let edit = if let Some(time) = self.camera_time_3d(arena, layer) {
+            use crate::anim::motion;
+            Some(crate::doc::Edit::new(&label).then(motion::key_camera(
+                arena,
+                layer,
+                time,
+                &view,
+                motion::Ease::Smooth,
+            )))
+        } else {
+            crate::three::set_view(arena, layer, &view, &label)
+        };
+        if let Some(edit) = edit {
             self.pose_controls.parts = None;
             Self::apply(cx, edit);
         }

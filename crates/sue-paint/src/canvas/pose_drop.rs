@@ -192,7 +192,7 @@ impl Drag {
                 layer: Some(layer),
                 pose: paint.fitted_material_pose(arena, layer, &self.source)?,
                 body: Body::of(model),
-                camera: three::View3D::of(arena.get_by_id(layer).ok()?),
+                camera: paint.view3d_now(arena, layer)?,
                 size: [raster.width(), raster.height()],
             });
         }

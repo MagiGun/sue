@@ -4,13 +4,15 @@
 use std::path::Path;
 
 use sue_core::txn::{ReplaceComponent, SetProperty};
-use sue_core::{EntityId, Value};
+use sue_core::{Arena, EntityId, Time, Value};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
 use super::SuePaint;
+use crate::anim::motion;
 use crate::doc;
 use crate::filters::Filter;
+use crate::three::{View3D, scene::Match};
 
 /// The selected material follows its model only. Switching models resets
 /// selection without touching the document or recording an undo step.
@@ -377,6 +379,47 @@ impl SuePaint {
         Self::apply(cx, edit);
     }
 
+    /// A disabled timeline edits the static layer even if it has saved keys.
+    pub(crate) fn timeline_time_3d(&self, arena: &Arena) -> Option<Time> {
+        if !self.timeline_on {
+            return None;
+        }
+        let doc = self.doc()?;
+        let sequence = crate::anim::timeline(arena, doc.picture)?;
+        Some(Time::from_frames(i64::from(doc.frame), sequence.rate))
+    }
+
+    pub(crate) fn camera_time_3d(&self, arena: &Arena, layer: EntityId) -> Option<Time> {
+        self.timeline_time_3d(arena)
+            .filter(|_| arena.get_by_id(layer).is_ok_and(motion::keyframes_on))
+    }
+
+    /// The lens shared by the controls, joint projection and live previews.
+    /// During a keyed drag the new camera exists only in the draft.
+    pub(crate) fn view3d_now(&self, arena: &Arena, layer: EntityId) -> Option<View3D> {
+        if let Some(draft) = &self.three_draft
+            && draft.layer == layer
+            && let Some((_, view)) = draft.camera
+        {
+            return Some(view);
+        }
+        self.timeline_time_3d(arena)
+            .and_then(|time| motion::camera_at(arena, layer, time))
+            .or_else(|| arena.get_by_id(layer).ok().map(View3D::of))
+    }
+
+    /// The compositor can show a timed drag directly, without borrowing
+    /// the layer's pixels or compositing a second, older camera over it.
+    pub(crate) fn preview_camera_3d(&self, arena: &Arena) -> Option<(EntityId, View3D)> {
+        let draft = self.three_draft.as_ref()?;
+        let (_, view) = draft.camera?;
+        let tile = doc::raster(arena, draft.layer)?;
+        Some((
+            draft.layer,
+            crate::three::Quick::view(&view, [tile.width(), tile.height()]),
+        ))
+    }
+
     /// Shows 3D layer `layer` as `view` sees it, in place, with the object
     /// placement and body shape Tool Property asked for this frame (while
     /// it is being changed; [`Self::finish_view3d`] records it). The first
@@ -396,7 +439,8 @@ impl SuePaint {
         let place = self.pending_place.take().filter(|(id, _)| *id == layer);
         let shape = self.pending_shape.take().filter(|(id, _)| *id == layer);
         let look = self.pending_look.take().filter(|(id, _)| *id == layer);
-        if let Some(model) = model
+        if (place.is_some() || shape.is_some() || look.is_some())
+            && let Some(model) = model
             && let Ok(entity) = cx.world.arena.get_by_id_mut(model)
         {
             let properties = entity.properties_mut();
@@ -415,6 +459,13 @@ impl SuePaint {
                     properties.set(key, value);
                 }
             }
+        }
+        if let Some(draft) = self.three_draft.as_mut()
+            && let Some((_, shown)) = draft.camera.as_mut()
+        {
+            *shown = *view;
+            draft.shown = shown_now(&cx.world.arena, layer, draft.model);
+            return;
         }
         if let Ok(entity) = cx.world.arena.get_by_id_mut(layer) {
             let properties = entity.properties_mut();
@@ -446,11 +497,11 @@ impl SuePaint {
         {
             return;
         }
-        let (Some(raster), Ok(entity)) = (doc::raster(arena, layer), arena.get_by_id(layer)) else {
+        let (Some(raster), Some(view)) = (doc::raster(arena, layer), self.view3d_now(arena, layer))
+        else {
             return;
         };
         let size = [raster.width(), raster.height()];
-        let view = crate::three::View3D::of(entity);
         self.begin_draft(arena, layer);
         let (Some(draft), Ok(entity)) = (
             self.three_draft.as_mut(),
@@ -476,7 +527,9 @@ impl SuePaint {
             }
         }
         draft.shown = shown_now(&cx.world.arena, layer, Some(model));
-        self.show_quick(cx, layer, &view, size);
+        if draft.camera.is_none() {
+            self.show_quick(cx, layer, &view, size);
+        }
     }
 
     /// Draws 3D layer `layer` as `view` sees it quickly, into its pixels,
@@ -593,7 +646,13 @@ impl SuePaint {
                 .filter(|(id, _, _)| *id == layer)
                 .map(|(_, _, before)| before),
         };
+        let camera = self.camera_time_3d(arena, layer).and_then(|time| {
+            let view = motion::camera_at(arena, layer, time)
+                .or_else(|| arena.get_by_id(layer).ok().map(View3D::of))?;
+            Some((time, view))
+        });
         let pixels = doc::raster(arena, layer)
+            .filter(|_| camera.is_none())
             .and_then(|raster| raster.bytes())
             .filter(|bytes| {
                 self.three_draft.is_some() || held.is_none_or(|before| before.len() != bytes.len())
@@ -602,6 +661,7 @@ impl SuePaint {
         self.three_draft = Some(Draft3d {
             layer,
             model,
+            camera,
             layer_props: snapshot(arena, layer, &view_keys()),
             model_props: model
                 .map(|model| snapshot(arena, model, &MODEL_KEYS))
@@ -637,13 +697,7 @@ impl SuePaint {
             return;
         };
         let size = [raster.width(), raster.height()];
-        let Some(view) = cx
-            .world
-            .arena
-            .get_by_id(layer)
-            .ok()
-            .map(crate::three::View3D::of)
-        else {
+        let Some(view) = self.view3d_now(&cx.world.arena, layer) else {
             return;
         };
         self.show_quick(cx, layer, &view, size);
@@ -748,9 +802,6 @@ impl SuePaint {
         let Some(view) = arena.get_by_id(layer).ok().map(crate::three::View3D::of) else {
             return;
         };
-        let drawn = crate::three::buffers_of(arena, layer, &view, size)
-            .and_then(|buffers| crate::three::draw(&buffers, &view));
-        let layer_now = snapshot(arena, layer, &view_keys());
         let model_now = draft
             .model
             .map(|model| snapshot(arena, model, &MODEL_KEYS))
@@ -763,34 +814,44 @@ impl SuePaint {
                 .filter_map(|((key, now), _)| now.map(|now| (key, now)))
                 .collect::<Vec<_>>()
         };
-        // A camera dragged back to its original view may have written
-        // default properties that were implicit before the drag.
-        let layer_changed = if view == base {
-            Vec::new()
+        // A timed preview leaves the stored view alone. Keep any edits
+        // to the light or drawing style, with the original static lens.
+        let (view, layer_changed) = if let Some((_, shown)) = draft.camera {
+            let still = Match::Camera.apply(view, shown);
+            let edits = view
+                .values()
+                .into_iter()
+                .zip(still.values())
+                .filter(|((_, old), (_, new))| old != new)
+                .map(|(_, next)| next)
+                .collect::<Vec<_>>();
+            (still, edits)
+        } else if view == base {
+            // A camera dragged back may have written implicit defaults.
+            (view, Vec::new())
         } else {
-            changed(&draft.layer_props, layer_now)
+            (
+                view,
+                changed(&draft.layer_props, snapshot(arena, layer, &view_keys())),
+            )
         };
         let model_changed = changed(&draft.model_props, model_now);
-        // Back as it was.
-        restore(&mut cx.world.arena, layer, &draft.layer_props);
-        if let Some(model) = draft.model {
-            restore(&mut cx.world.arena, model, &draft.model_props);
-        }
-        let before = draft.pixels.as_deref().unwrap_or(before);
-        if let Some(into) =
-            doc::raster_mut(&mut cx.world.arena, layer).and_then(sue_core::RasterTile2D::bytes_mut)
-            && into.len() == before.len()
-        {
-            into.copy_from_slice(before);
-        }
-        if let Some(doc) = self.doc_mut() {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-        }
-        let (Some(drawn), false) = (drawn, layer_changed.is_empty() && model_changed.is_empty())
-        else {
-            return;
+        let camera = draft
+            .camera
+            .filter(|(_, shown)| Match::Camera.apply(*shown, base) != base);
+        // Only a change to the underlying layer needs a new static raster.
+        let redraw = !layer_changed.is_empty() || !model_changed.is_empty();
+        let drawn = if redraw {
+            crate::three::buffers_of(arena, layer, &view, size)
+                .and_then(|buffers| crate::three::draw(&buffers, &view))
+        } else {
+            None
         };
+        // Back as it was.
+        self.restore_draft(cx, &draft, before);
+        if drawn.is_none() && (redraw || camera.is_none()) {
+            return;
+        }
         let shaped = model_changed.iter().any(|(key, _)| BODY_KEYS.contains(key));
         let looks = model_changed.iter().any(|(key, _)| LOOK_KEYS.contains(key));
         let label = if shaped {
@@ -811,7 +872,19 @@ impl SuePaint {
                 edit = edit.then(SetProperty::new(model, key, value));
             }
         }
-        Self::apply(cx, edit.then(ReplaceComponent::new(layer, drawn, &label)));
+        if let Some(drawn) = drawn {
+            edit = edit.then(ReplaceComponent::new(layer, drawn, &label));
+        }
+        if let Some((time, view)) = camera {
+            edit = edit.then(motion::key_camera(
+                &cx.world.arena,
+                layer,
+                time,
+                &view,
+                motion::Ease::Smooth,
+            ));
+        }
+        Self::apply(cx, edit);
     }
 
     /// [`Self::finish_view3d`] without a draft: back to `base` and
@@ -1021,6 +1094,18 @@ impl SuePaint {
         self.put_back_pixels(cx, layer, before);
     }
 
+    fn restore_draft(&mut self, cx: &mut AppletContext<'_>, draft: &Draft3d, before: &[u8]) {
+        if let Some(model) = draft.model
+            && draft.shown.1 != draft.model_props
+        {
+            restore(&mut cx.world.arena, model, &draft.model_props);
+        }
+        if draft.camera.is_none() {
+            restore(&mut cx.world.arena, draft.layer, &draft.layer_props);
+            self.put_back_pixels(cx, draft.layer, draft.pixels.as_deref().unwrap_or(before));
+        }
+    }
+
     /// A 3D layer's view, and its model's placement and body shape, back
     /// as they were before a drag (exactly, from the draft when one was
     /// kept, else to `base`), with its pixels from then.
@@ -1032,13 +1117,7 @@ impl SuePaint {
         before: &[u8],
     ) {
         match self.three_draft.take().filter(|draft| draft.layer == layer) {
-            Some(draft) => {
-                restore(&mut cx.world.arena, layer, &draft.layer_props);
-                if let Some(model) = draft.model {
-                    restore(&mut cx.world.arena, model, &draft.model_props);
-                }
-                self.put_back_pixels(cx, layer, draft.pixels.as_deref().unwrap_or(before));
-            }
+            Some(draft) => self.restore_draft(cx, &draft, before),
             None if before.is_empty() => {}
             None => {
                 let now = cx
@@ -1093,7 +1172,13 @@ impl SuePaint {
         let Some(doc) = self.doc().filter(|doc| !doc.picked.is_empty()) else {
             return;
         };
-        match crate::three::scene::match_view(arena, source, &doc.picked, group) {
+        match crate::three::scene::match_view_at(
+            arena,
+            source,
+            &doc.picked,
+            group,
+            self.timeline_time_3d(arena),
+        ) {
             Ok(Some(edit)) => {
                 Self::apply(cx, edit);
             }
@@ -1307,6 +1392,8 @@ impl SuePaint {
 pub(crate) struct Draft3d {
     layer: EntityId,
     model: Option<EntityId>,
+    /// Playhead and live view when the layer's camera is animated.
+    camera: Option<(Time, View3D)>,
     layer_props: Vec<(&'static str, Option<Value>)>,
     model_props: Vec<(&'static str, Option<Value>)>,
     /// Only present for a replacement draft or a caller without an
@@ -1475,6 +1562,59 @@ fn stand_back(entity: &mut sue_core::Entity, stood: [Option<f32>; 3]) {
 mod tests {
     use super::*;
     use sue_core::ReversibleTransaction;
+
+    #[test]
+    fn a_keyed_camera_preview_uses_the_timeline_rate_and_never_borrows_static_pixels() {
+        let mut arena = Arena::new();
+        let (mut make, picture) = doc::create(&doc::NewPicture {
+            width: 80,
+            height: 60,
+            ..doc::NewPicture::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let model = sue_core::Entity::empty("Cube", sue_model::class::MODEL)
+            .with_ext(crate::three::shape(0));
+        let (mut add, layer) =
+            crate::three::new_layer(&arena, picture, None, "Cube", model).unwrap();
+        add.apply(&mut arena).unwrap();
+        crate::anim::new_timeline(&arena, picture, 12, 24)
+            .apply(&mut arena)
+            .unwrap();
+        let mut paint = SuePaint {
+            timeline_on: true,
+            ..SuePaint::default()
+        };
+        paint.sync_docs(&arena);
+        paint.doc_mut().unwrap().frame = 9;
+        assert!(paint.camera_time_3d(&arena, layer).is_none());
+        let time = Time::from_frames(9, sue_core::Rate::new(12, 1));
+        let still = View3D::of(arena.get_by_id(layer).unwrap());
+        let keyed = View3D { yaw: 90., ..still };
+        motion::key_camera(&arena, layer, time, &keyed, motion::Ease::Linear)
+            .apply(&mut arena)
+            .unwrap();
+        assert_eq!(paint.camera_time_3d(&arena, layer), Some(time));
+        assert_eq!(paint.view3d_now(&arena, layer), Some(keyed));
+        paint.begin_draft(&arena, layer);
+        let draft = paint.three_draft.as_mut().unwrap();
+        assert!(draft.pixels.is_none());
+        let shown = View3D {
+            pitch: -15.,
+            ..keyed
+        };
+        draft.camera.as_mut().unwrap().1 = shown;
+        assert_eq!(paint.view3d_now(&arena, layer), Some(shown));
+        assert_eq!(
+            paint.preview_camera_3d(&arena),
+            Some((layer, crate::three::Quick::view(&shown, [80, 60])))
+        );
+        paint.three_draft = None;
+        assert_eq!(paint.view3d_now(&arena, layer), Some(keyed));
+        paint.timeline_on = false;
+        assert_eq!(paint.view3d_now(&arena, layer), Some(still));
+        assert!(paint.camera_time_3d(&arena, layer).is_none());
+    }
 
     #[test]
     fn a_camera_drag_keeps_one_copy_until_an_outside_change() {

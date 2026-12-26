@@ -4800,3 +4800,22 @@ describing the ordered skeleton. Reading a legacy file uses the stored
 rotation count. The release path and the preview check compatibility
 before changing the selected model. Short builds gain torso and limb
 width below six heads, with the same adjustment on joint endpoints.
+
+### Animating a 3D view
+
+The existing Animation component stores seven 3D camera channels on
+the layer. Add Keyframe to Layer writes them together with the 2D
+motion channels. Camera gestures commit only their camera changes,
+anchoring the starting view at frame zero for a first timed move.
+
+FrameView carries evaluated 3D cameras. The compositor gathers the
+corresponding raster before applying masks, effects and 2D transforms.
+The screen cache retains the last view and watches model and texture
+changes. Comparing frame views for movie reuse includes camera state.
+A live draft can supply a lower-resolution view before release. Static
+rasters and camera properties remain available with animation disabled.
+
+Graph controls use the same channel names and respect track locks.
+The 2D transform handles call key_transform so they do not insert an
+extra camera sample. Picture clips in Sue Video use the same frame
+evaluation, with per-picture model and texture revisions in the cache.

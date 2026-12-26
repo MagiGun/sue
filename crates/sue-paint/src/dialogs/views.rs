@@ -29,6 +29,7 @@ struct Target {
     picture: EntityId,
     revision: u64,
     original: View3D,
+    time: Option<sue_core::Time>,
     size: [u32; 2],
 }
 
@@ -41,6 +42,7 @@ impl Target {
             picture: picture::picture_of(arena, layer)?,
             revision: arena.revision(),
             original: View3D::of(arena.get_by_id(layer).ok()?),
+            time: None,
             size: [tile.width(), tile.height()],
         })
     }
@@ -211,10 +213,14 @@ impl Inspector {
 impl SuePaint {
     pub(crate) fn open_3d_views(&mut self, cx: &mut AppletContext<'_>) {
         let arena = &cx.world.arena;
-        let Some(target) = self.layer().and_then(|layer| Target::of(arena, layer)) else {
+        let Some(mut target) = self.layer().and_then(|layer| Target::of(arena, layer)) else {
             cx.fail(tr!("pick-a-3d-layer"));
             return;
         };
+        target.time = self.camera_time_3d(arena, target.layer);
+        if let Some(view) = self.view3d_now(arena, target.layer) {
+            target.original = view;
+        }
         let Ok(model) = arena.get_by_id(target.model) else {
             cx.fail(tr!("pick-a-3d-layer"));
             return;
@@ -250,6 +256,20 @@ impl SuePaint {
             return;
         }
         let view = inspector.panes[inspector.chosen].view;
+        if let Some(time) = inspector.target.time
+            && inspector.can_apply()
+        {
+            use crate::anim::motion;
+            let key = motion::key_camera(
+                &cx.world.arena,
+                inspector.target.layer,
+                time,
+                &view,
+                motion::Ease::Smooth,
+            );
+            Self::apply(cx, doc::Edit::new(tr!("views-3d-use")).then(key));
+            return;
+        }
         if let Some(drawn) = inspector.result.take() {
             if let Some(edit) = inspector.target.edit(view, drawn) {
                 Self::apply(cx, edit);

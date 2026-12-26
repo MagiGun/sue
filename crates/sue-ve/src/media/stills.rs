@@ -116,12 +116,12 @@ impl Stills {
     /// already asked for are not asked again.
     pub fn want(&mut self, source: EntityId, jobs: Vec<Job>) {
         self.start();
-        let wanted: HashSet<i64> = jobs.iter().map(|job| job.index).collect();
+        let wanted: HashSet<_> = jobs.iter().map(|job| (job.revision, job.index)).collect();
         let (lock, wake) = &*self.queue;
         let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
         let mut dropped = Vec::new();
         queue.jobs.retain(|job| {
-            let keep = job.source != source || wanted.contains(&job.index);
+            let keep = job.source != source || wanted.contains(&(job.revision, job.index));
             if !keep {
                 dropped.push((job.source, job.revision, job.index));
             }
@@ -288,6 +288,11 @@ mod tests {
         stills.want(source, (0..10).map(|index| job(source, index)).collect());
         stills.want(source, vec![job(source, 7)]);
         assert!(stills.is_pending(source, 1, 7) && !stills.is_pending(source, 1, 3));
+        // A new camera edit can request the same frame from a new snapshot.
+        let mut edited = job(source, 7);
+        edited.revision = 2;
+        stills.want(source, vec![edited]);
+        assert!(stills.is_pending(source, 2, 7) && !stills.is_pending(source, 1, 7));
         {
             let (lock, wake) = &*gate;
             *lock.lock().unwrap() = true;

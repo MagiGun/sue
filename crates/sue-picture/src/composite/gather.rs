@@ -2,6 +2,7 @@
 //! (pixels, paper or a correction) and how (its style, mask, camera and
 //! effects), and which tiles of the picture it has anything in.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use sue_core::{Arena, ComponentKind, EntityId, PixelFormat, RasterTile2D};
@@ -51,7 +52,7 @@ pub(super) enum Source<'a> {
     /// A correction layer: it changes the picture below it.
     Correction(Correction),
     Raster {
-        raster: &'a RasterTile2D,
+        raster: Cow<'a, RasterTile2D>,
         offset: [i64; 2],
     },
     /// A folder that is not Through: its members composited on their own,
@@ -92,7 +93,7 @@ pub(super) fn material<'a>(arena: &'a Arena, entity: &sue_core::Entity) -> Optio
             .all(|x| x.fract() == 0.0 && x.abs() <= i32::MAX as f32)
     {
         Some(Source::Raster {
-            raster: image,
+            raster: Cow::Borrowed(image),
             offset: corner.map(|value| value as i64),
         })
     } else {
@@ -543,7 +544,7 @@ fn gather_layer<'a>(
     }
     let source = match LayerKind::of(entity) {
         LayerKind::Raster => Source::Raster {
-            raster: entity.component(ComponentKind::RasterTile2D)?.as_raster()?,
+            raster: Cow::Borrowed(entity.component(ComponentKind::RasterTile2D)?.as_raster()?),
             offset: style.offset,
         },
         LayerKind::Paper => {
@@ -649,11 +650,21 @@ fn gather_group<'a>(
     })
 }
 
+/// A one-off composite, with each visible 3D camera drawn once.
+pub(super) fn gather_view<'a>(
+    arena: &'a Arena,
+    picture: EntityId,
+    options: RenderOptions,
+    view: Option<&FrameView>,
+) -> Vec<Layer<'a>> {
+    super::scene::CameraRasters::default().gather(arena, picture, options, view)
+}
+
 /// The layers of `picture`, bottom first, ready to composite: each folder
 /// that is not Through becomes one layer holding its members (see
 /// [`Source::Group`]), and a Through folder's layers stay in the stack
 /// the folder is in, passed its visibility, opacity and mask.
-pub(super) fn gather_view<'a>(
+pub(super) fn gather_stack<'a>(
     arena: &'a Arena,
     picture: EntityId,
     options: RenderOptions,
@@ -720,6 +731,15 @@ pub(super) fn gather_view<'a>(
 }
 
 impl Compositor {
+    pub(super) fn screen_layers<'a>(&mut self, arena: &'a Arena) -> Vec<Layer<'a>> {
+        self.camera_rasters.gather(
+            arena,
+            self.picture,
+            RenderOptions::default(),
+            self.view.as_ref(),
+        )
+    }
+
     /// Gives `layers` the occupancy kept for their current pixels. With
     /// `find`, layers without one get it worked out (on every core), as a
     /// full composite does; a stroke's refresh does not, so the layer being
@@ -736,7 +756,7 @@ impl Compositor {
         }
         let size = self.size;
         let mut missing = Vec::new();
-        for (index, layer) in all.iter_mut().enumerate() {
+        for layer in &mut all {
             let (Some(id), Source::Raster { raster, offset }) = (layer.id, &layer.source) else {
                 continue;
             };
@@ -751,7 +771,9 @@ impl Compositor {
                 Some((seen, at, tiles)) if *seen == revision && at == offset => {
                     layer.occupancy = Some(tiles.clone());
                 }
-                _ if find => missing.push((index, id, revision, *raster, *offset)),
+                _ if find => {
+                    missing.push((&mut layer.occupancy, id, revision, raster.as_ref(), *offset))
+                }
                 _ => {}
             }
         }
@@ -762,10 +784,10 @@ impl Compositor {
         let found: Vec<Option<Occupancy>> = split(&rasters, |(raster, offset)| {
             Occupancy::of(raster, *offset, size)
         });
-        for ((index, id, revision, _, offset), tiles) in missing.into_iter().zip(found) {
+        for ((occupancy, id, revision, _, offset), tiles) in missing.into_iter().zip(found) {
             if let Some(tiles) = tiles {
                 let tiles = std::sync::Arc::new(tiles);
-                all[index].occupancy = Some(tiles.clone());
+                *occupancy = Some(tiles.clone());
                 self.occupancy.insert(id, (revision, offset, tiles));
             }
         }

@@ -256,7 +256,7 @@ fn check_targets(
                 || (to.kind == Kind::Cels && row.target.layer != to.layer)
                 || to
                     .layer
-                    .is_some_and(|id| !motion::pins::accepts(arena, id, &row.keys))
+                    .is_some_and(|id| !motion::accepts(arena, id, &row.keys))
                 || row.runs.iter().any(|(_, clip)| {
                     clip.properties.get(BLANK).and_then(Value::as_bool) != Some(true)
                         && (arena.get_by_id(clip.source).is_err()

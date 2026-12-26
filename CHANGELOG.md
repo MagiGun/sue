@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Animate a 3D layer's own camera from its layer track. Record orbit,
+  pan, distance and lens changes, then scrub or export the movement.
+
 - Search the 3D Tool Property sections and star the ones you use.
   Preview pose drops before applying them, turn a joint in tenths of a
   degree, or drag labeled camera controls directly on the canvas.

@@ -209,6 +209,12 @@ impl SuePaint {
         // ruler), from the frame it started on.
         let range = anim::setup::Settings::of(&cx.world.arena, picture).range(length);
         let mut cursor = None;
+        // Keep the projection and the destination key at the press frame.
+        if self.dragging_3d()
+            && let Some(doc) = self.doc_mut()
+        {
+            doc.playing = None;
+        }
         if let Some(doc) = self.doc_mut()
             && let Some((started, from)) = doc.playing
         {
@@ -333,6 +339,11 @@ impl SuePaint {
             .and_then(|cel| Some((cel, anim::cel_folder(arena, cel)?)))
             .zip(picture)
             .map(|((cel, folder), picture)| (cel, anim::cels(arena, picture, folder)));
+        let preview = self
+            .quick_shown
+            .map(|(layer, _)| layer)
+            .or(self.gpu_preview);
+        let camera_preview = self.preview_camera_3d(arena);
         if let Some(doc) = self.doc_mut() {
             let playing = doc.playing.is_some();
             let shown = peeked.unwrap_or(doc.frame);
@@ -342,6 +353,14 @@ impl SuePaint {
             let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(false))
                 .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
             view.cameras = cameras_at(shown);
+            // The live 3D preview already uses the camera at the playhead.
+            // Do not draw over the drag with the last committed key.
+            if let Some((layer, camera)) = camera_preview {
+                view.views_3d.retain(|(id, _)| *id != layer);
+                view.views_3d.push((layer, camera));
+            } else if let Some(layer) = preview {
+                view.views_3d.retain(|(id, _)| *id != layer);
+            }
             if !playing && let Some((cel, cels)) = &edited_only {
                 for other in cels {
                     if other == cel {

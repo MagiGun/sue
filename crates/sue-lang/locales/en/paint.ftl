@@ -5333,3 +5333,6 @@ property-3d-reset-joint = Reset joint
 property-3d-locked = { $name } (locked)
 
 pose-imported-rig-required = Select an imported model with matching joints to use this pose.
+
+graph-camera-pan-x = Camera pan X
+graph-camera-pan-y = Camera pan Y

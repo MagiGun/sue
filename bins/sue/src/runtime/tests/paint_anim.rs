@@ -2485,8 +2485,37 @@ fn camera_orbit_on_a_keyed_3d_layer_undo_restores_the_view() {
     paint.settle(6);
     let turned = frame(&paint, 1);
     assert!(turned.bytes() != last.bytes(), "orbit changes the view");
+    let earlier = frame(&paint, 0);
+    assert!(
+        earlier.bytes() == first.bytes(),
+        "orbiting the second key must preserve frame one"
+    );
+    assert!(earlier.bytes() != turned.bytes());
+    paint.command("anim.first");
+    paint.settle(4);
+    assert!(frame(&paint, 0).bytes() == first.bytes());
+    paint.command("anim.next");
+    paint.settle(4);
+    assert!(frame(&paint, 1).bytes() == turned.bytes());
     paint.command("edit.undo");
     paint.settle(4);
     assert!(frame(&paint, 0).bytes() == first.bytes());
     assert!(frame(&paint, 1).bytes() == last.bytes());
+    paint.command("edit.redo");
+    paint.settle(4);
+    assert!(frame(&paint, 0).bytes() == first.bytes());
+    assert!(frame(&paint, 1).bytes() == turned.bytes());
+    let mut saved = sue_core::SueFile::new();
+    saved.set_arena(&paint.runtime.engine.world.arena);
+    let loaded = sue_core::SueFile::from_bytes(&saved.to_bytes())
+        .unwrap()
+        .arena(&sue_model::registry())
+        .unwrap();
+    for (index, expected) in [(0, first), (1, turned)] {
+        let view = sue_paint::anim::frame_view(&loaded, picture, index, None, Some(true)).unwrap();
+        let tile =
+            sue_paint::composite::flatten_view(&loaded, picture, Default::default(), Some(&view))
+                .unwrap();
+        assert!(tile.bytes() == expected.bytes(), "key {index} after reopen");
+    }
 }

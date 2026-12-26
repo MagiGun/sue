@@ -37,7 +37,7 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 use sue_model::{BlendMode, picture};
 use sue_platform::{CanvasGpu, CanvasGpuError, PAGE, Page, PageKind, Tile};
 
-use super::gather::{Correction, Layer, Source, gather_view, prepare};
+use super::gather::{Correction, Layer, Source, gather_stack, prepare};
 use super::rows;
 use super::{FrameView, LiveStroke, RenderOptions};
 
@@ -310,6 +310,7 @@ fn layout_key(layers: &[Layer<'_>], hasher: &mut impl Hasher) {
 /// canvas of its own.
 pub struct GpuCompositor {
     canvas: u64,
+    camera_rasters: super::scene::CameraRasters,
     /// Over the transparency checkerboard and opaque, as the screen
     /// shows it, rather than straight RGBA.
     shown: bool,
@@ -377,7 +378,7 @@ pub fn cpu_only_layers(
     options: RenderOptions,
     view: Option<&FrameView>,
 ) -> Vec<(EntityId, &'static str)> {
-    let layers = gather_view(arena, picture, options, view);
+    let layers = gather_stack(arena, picture, options, view);
     layers
         .iter()
         .filter_map(|layer| {
@@ -1199,6 +1200,7 @@ impl GpuCompositor {
     pub fn new(canvas: u64) -> Self {
         Self {
             canvas,
+            camera_rasters: super::scene::CameraRasters::default(),
             shown: false,
             slots: HashMap::new(),
             frame: 0,
@@ -1368,7 +1370,7 @@ impl GpuCompositor {
             self.forget();
             self.device = gpu.device();
         }
-        let mut layers = gather_view(arena, picture, options, view);
+        let mut layers = self.camera_rasters.gather(arena, picture, options, view);
         if let Some(live) = &self.live {
             attach_live(&mut layers, live);
         }
@@ -1629,6 +1631,7 @@ impl GpuCompositor {
 
     /// Gives every page back (and forgets what the canvas holds).
     pub fn release(&mut self, gpu: &mut dyn CanvasGpu) {
+        self.camera_rasters = super::scene::CameraRasters::default();
         self.plans.clear();
         self.live_pages.release(gpu);
         self.preview.release(gpu);
@@ -2534,7 +2537,7 @@ fn animated_pins_invalidate_baked_pages_without_a_raster_change() {
     .unwrap();
     let mut layer = Layer::new(
         Source::Raster {
-            raster: &raster,
+            raster: std::borrow::Cow::Borrowed(&raster),
             offset: [0, 0],
         },
         picture::LayerStyle::default(),

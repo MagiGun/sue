@@ -62,20 +62,31 @@ impl Graph {
             ),
             gap,
         };
-        let names = [
-            tr!("position-x"),
-            tr!("position-y"),
-            tr!("scale"),
-            tr!("rotation"),
-            tr!("center-of-rotation-x"),
-            tr!("center-of-rotation-y"),
-            tr!("opacity"),
-        ];
-        let names: Vec<String> = names
-            .into_iter()
-            .enumerate()
-            .map(|(channel, name)| {
-                let count = (Source { channel, ..*source }).keys().len();
+        let animation = source.entity.ext::<Animation>();
+        let names: Vec<String> = source
+            .channels()
+            .iter()
+            .map(|&key| {
+                let name = match key {
+                    three::YAW => tr!("camera-angle"),
+                    three::PITCH => tr!("camera-height"),
+                    three::PAN_X => tr!("graph-camera-pan-x"),
+                    three::PAN_Y => tr!("graph-camera-pan-y"),
+                    three::DISTANCE => tr!("distance"),
+                    three::FOV => tr!("perspective"),
+                    three::MANGA => tr!("manga-perspective"),
+                    motion::POSITION_X | camera::X => tr!("position-x"),
+                    motion::POSITION_Y | camera::Y => tr!("position-y"),
+                    motion::SCALE | camera::SCALE => tr!("scale"),
+                    motion::ROTATION | camera::ANGLE => tr!("rotation"),
+                    motion::CENTER_X | camera::PIVOT_X => tr!("center-of-rotation-x"),
+                    motion::CENTER_Y | camera::PIVOT_Y => tr!("center-of-rotation-y"),
+                    motion::OPACITY | camera::OPACITY => tr!("opacity"),
+                    _ => key.to_owned(),
+                };
+                let count = animation
+                    .and_then(|a| a.channel(key))
+                    .map_or(0, |curve| curve.keys().len());
                 if count == 0 {
                     name
                 } else {
@@ -305,7 +316,7 @@ impl Graph {
             .speed(if axis == 0 {
                 if key { 0.25 } else { 0.025 }
             } else {
-                0.1
+                0.1 * source.step()
             })
             .decimals(if axis == 0 && key { 0 } else { 3 })
             .step(if axis == 0 && key { 1.0 } else { 0.01 })

@@ -519,12 +519,11 @@ impl SuePaint {
         arena: &sue_core::Arena,
         theme: &Theme,
     ) {
-        let Ok(entity) = arena.get_by_id(layer) else {
+        let Some(now) = self.view3d_now(arena, layer) else {
             return;
         };
         let gap = theme.space(Space::P8);
         ui.spacing_mut().item_spacing.y = theme.space(Space::P4);
-        let now = crate::three::View3D::of(entity);
         let mut view = now;
         let mut slid = Slid::default();
         let model =
@@ -664,6 +663,7 @@ impl SuePaint {
                 .is_none_or(|(id, _, _)| *id != layer)
             {
                 let before = crate::doc::raster(arena, layer)
+                    .filter(|_| self.camera_time_3d(arena, layer).is_none())
                     .and_then(|raster| raster.bytes())
                     .map(<[u8]>::to_vec)
                     .unwrap_or_default();
@@ -918,7 +918,7 @@ impl SuePaint {
             );
             // As the canvas drags them (canvas/drag.rs, Gesture::Orbit).
             if turn.delta != Vec2::ZERO {
-                view.yaw = wrap(view.yaw - turn.delta.x * 0.4);
+                view.yaw -= turn.delta.x * 0.4;
                 view.pitch = (view.pitch + turn.delta.y * 0.4).clamp(-89.0, 89.0);
                 slid.changed = true;
             }
@@ -959,16 +959,22 @@ impl SuePaint {
                 slid.changed = true;
                 slid.released = true;
             }
-            slid |= slide(
+            // The dial wraps but the animation curve must retain full turns.
+            let mut angle = wrap(view.yaw);
+            let turn = slide(
                 ui,
                 theme,
                 "sue-paint-3d-yaw",
                 &tr!("camera-angle"),
-                &mut view.yaw,
+                &mut angle,
                 -180.0..=180.0,
                 &tr!("deg"),
                 0,
             );
+            if turn.changed {
+                view.yaw += wrap(angle - view.yaw);
+            }
+            slid |= turn;
             slid |= slide(
                 ui,
                 theme,

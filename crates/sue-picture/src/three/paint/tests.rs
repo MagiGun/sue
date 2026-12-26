@@ -66,6 +66,40 @@ fn paint(arena: &mut Arena, layer: EntityId, brush: Brush) -> Edit {
 }
 
 #[test]
+fn timed_surface_strokes_project_through_the_key_and_redraw_the_static_view() {
+    use crate::anim::motion;
+    let (mut arena, layer, model) = square(false);
+    let still = View3D::of(arena.get_by_id(layer).unwrap());
+    let shown = View3D {
+        pan: [0.6, 0.],
+        ..still
+    };
+    let time = sue_core::Time::from_frames(3, sue_core::Rate::new(12, 1));
+    motion::key_camera(&arena, layer, time, &shown, motion::Ease::Linear)
+        .apply(&mut arena)
+        .unwrap();
+    let before = snapshot(&arena);
+    let camera = three::Camera::new(&shown, [128, 128], ([0.; 3], 2.));
+    let [x, y] = camera.project([0.; 3]).unwrap();
+    let mut edit = Stroke::start_at(&arena, layer, 0, green(), point(x, y), Some(time))
+        .unwrap()
+        .finish(&arena)
+        .unwrap()
+        .unwrap();
+    edit.apply(&mut arena).unwrap();
+    let texture = texture_of(&arena, model, 0).unwrap();
+    assert_eq!(
+        center(doc::raster(&arena, texture).unwrap()),
+        [0, 255, 0, 255]
+    );
+    let buffers = three::buffers_of(&arena, layer, &still, [128, 128]).unwrap();
+    let drawn = three::draw(&buffers, &still).unwrap();
+    assert!(doc::raster(&arena, layer).unwrap().bytes() == drawn.bytes());
+    edit.revert(&mut arena).unwrap();
+    assert!(snapshot(&arena) == before);
+}
+
+#[test]
 fn painting_and_erasing_undo_exactly_without_writing_the_original_model() {
     let (mut arena, layer, model) = square(false);
     let source = file_of(arena.get_by_id(model).unwrap()).unwrap().0.to_vec();

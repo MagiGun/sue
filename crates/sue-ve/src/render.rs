@@ -690,7 +690,8 @@ pub fn picture(arena: &Arena, id: EntityId, source_time: Time, max: u32) -> Opti
             let frame = source_time
                 .frame(sequence.rate)
                 .clamp(0, i64::from(length) - 1) as u32;
-            let view = sue_picture::anim::view(sequence, frame, None);
+            // Camera and layer animation live on the picture's layers.
+            let view = sue_picture::anim::frame_view(arena, id, frame, None, None)?;
             (
                 sue_picture::composite::flatten_view(arena, id, options, Some(&view))?,
                 i64::from(frame),

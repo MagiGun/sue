@@ -225,7 +225,7 @@ impl Graph {
         {
             let step = if modifiers.shift { 0.1 } else { 1.0 };
             point[0] += f64::from(dx) * if pick.side.is_some() { 0.1 * step } else { 1.0 };
-            point[1] += f64::from(dy) * step;
+            point[1] += f64::from(dy) * step * source.step();
             if let Some(drag) = source.propose(pick, point) {
                 self.commit(source, drag, action);
             }

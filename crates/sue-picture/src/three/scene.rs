@@ -5,10 +5,11 @@
 use std::collections::BTreeSet;
 
 use sue_core::txn::{DespawnEntity, Relate, ReplaceComponent, SetProperty, SpawnEntity};
-use sue_core::{Arena, EntityId, REF, Relation};
+use sue_core::{Arena, EntityId, REF, Relation, Time};
 use sue_model::picture::{self, LayerStyle};
 
 use super::{Camera, Placement, Shape, View3D, cross, dot, is_3d, model_of, paint, sub};
+use crate::anim::motion;
 use crate::doc::{self, Edit};
 
 #[cfg(test)]
@@ -61,6 +62,17 @@ impl Grab {
     /// offsets are checked again before touching the mesh.
     #[must_use]
     pub fn at(arena: &Arena, candidates: &[EntityId], pixel: [f32; 2]) -> Option<Self> {
+        Self::at_time(arena, candidates, pixel, None)
+    }
+
+    /// Pick with the same camera that rendered each candidate at the playhead.
+    #[must_use]
+    pub fn at_time(
+        arena: &Arena,
+        candidates: &[EntityId],
+        pixel: [f32; 2],
+        time: Option<Time>,
+    ) -> Option<Self> {
         if pixel.iter().any(|v| !v.is_finite() || v.abs() > 1.0e7) {
             return None;
         }
@@ -72,7 +84,10 @@ impl Grab {
             let target = arena.get_by_id(layer).ok()?;
             let offset = LayerStyle::of(target).offset;
             let tile = doc::raster(arena, layer)?;
-            if doc::cover(tile, x.checked_sub(offset[0])?, y.checked_sub(offset[1])?) <= 0.
+            let camera = time.and_then(|time| motion::camera_at(arena, layer, time));
+            // A keyed camera can expose triangles outside the stored silhouette.
+            if (camera.is_none()
+                && doc::cover(tile, x.checked_sub(offset[0])?, y.checked_sub(offset[1])?) <= 0.)
                 || doc::shown_at(arena, layer, x, y) <= 0.
                 || doc::folders_around(arena, layer)
                     .iter()
@@ -91,7 +106,8 @@ impl Grab {
                 ),
                 Shape::Flat(mesh, frame) => (mesh.positions(), mesh.indices(), *frame),
             };
-            let camera = Camera::new(&View3D::of(target), [tile.width(), tile.height()], frame);
+            let view = camera.unwrap_or_else(|| View3D::of(target));
+            let camera = Camera::new(&view, [tile.width(), tile.height()], frame);
             let offset = offset.map(|v| v as f32);
             let start = [0, 1].map(|k| pixel[k] - offset[k]);
             let point = contact(&camera, positions, indices, start)?;
@@ -197,7 +213,9 @@ pub enum Match {
 }
 
 impl Match {
-    fn apply(self, source: View3D, target: View3D) -> View3D {
+    /// Copy only the selected settings, preserving the rest of the target.
+    #[must_use]
+    pub fn apply(self, source: View3D, target: View3D) -> View3D {
         match self {
             Self::Camera => View3D {
                 yaw: source.yaw,
@@ -236,12 +254,33 @@ pub fn match_view(
     targets: &[EntityId],
     group: Match,
 ) -> Result<Option<Edit>, String> {
+    match_view_at(arena, source, targets, group, None)
+}
+
+/// Match at the playhead. Camera changes on keyframed targets go into
+/// the timeline. Lighting edits always redraw the stored view.
+///
+/// # Errors
+/// A missing source or failed render cancels the entire operation.
+pub fn match_view_at(
+    arena: &Arena,
+    source: EntityId,
+    targets: &[EntityId],
+    group: Match,
+    time: Option<Time>,
+) -> Result<Option<Edit>, String> {
     let missing = || tr!("pick-a-3d-layer");
     let picture = picture::picture_of(arena, source).ok_or_else(missing)?;
     if !is_3d(arena, source) || model_of(arena, source).is_none() {
         return Err(missing());
     }
-    let view = View3D::of(arena.get_by_id(source).ok().ok_or_else(missing)?);
+    let time = time.filter(|_| group == Match::Camera);
+    let view_at = |id| {
+        time.and_then(|time| motion::camera_at(arena, id, time))
+            .or_else(|| arena.get_by_id(id).ok().map(View3D::of))
+            .ok_or_else(missing)
+    };
+    let view = view_at(source)?;
     let label = match group {
         Match::Camera => tr!("scene-copy-camera"),
         Match::Lighting => tr!("scene-copy-light"),
@@ -257,9 +296,22 @@ pub fn match_view(
         {
             continue;
         }
-        let old = View3D::of(arena.get_by_id(id).ok().ok_or_else(missing)?);
+        let old = view_at(id)?;
         let new = group.apply(view, old);
         if old == new {
+            continue;
+        }
+        if let Some(time) = time
+            && arena.get_by_id(id).is_ok_and(motion::keyframes_on)
+        {
+            edit = edit.then(motion::key_camera(
+                arena,
+                id,
+                time,
+                &new,
+                motion::Ease::Smooth,
+            ));
+            changed = true;
             continue;
         }
         let tile = doc::raster(arena, id).ok_or_else(missing)?;

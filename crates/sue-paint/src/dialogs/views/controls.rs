@@ -66,7 +66,7 @@ impl Pane {
             self.view.pan[0] += delta.x * unit;
             self.view.pan[1] += delta.y * unit;
         } else {
-            let yaw = (self.view.yaw - delta.x * 0.5 + 180.).rem_euclid(360.) - 180.;
+            let yaw = self.view.yaw - delta.x * 0.5;
             self.view = source.turn(self.view, yaw, self.view.pitch + delta.y * 0.5);
         }
     }

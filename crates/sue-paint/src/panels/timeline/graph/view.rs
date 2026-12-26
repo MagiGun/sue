@@ -88,10 +88,10 @@ impl View {
         let (bottom, top) = if keys.len() < 2 && source.suffix() == "%" {
             (0.0_f64.min(bottom), 100.0_f64.max(top))
         } else if (top - bottom).abs() < 1e-8 {
-            let margin = if source.suffix() == "px" {
-                f64::from(source.size[0].max(source.size[1])) * 0.05
-            } else {
-                20.0
+            let margin = match source.suffix() {
+                "px" => f64::from(source.size[0].max(source.size[1])) * 0.05,
+                "" => 1.0,
+                _ => 20.0,
             };
             (bottom - margin.max(1.0), top + margin.max(1.0))
         } else {

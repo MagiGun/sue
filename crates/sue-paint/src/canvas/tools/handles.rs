@@ -95,7 +95,11 @@ impl SuePaint {
         }
         let layer = self.layer()?;
         let entity = arena.get_by_id(layer).ok()?;
-        if !crate::anim::motion::keyframes_on(entity) || crate::camera::is_camera(arena, layer) {
+        if !crate::anim::motion::keyframes_on(entity)
+            || crate::camera::is_camera(arena, layer)
+            || (self.toolbox.current().objects & crate::tools::PICKS_3D != 0
+                && crate::three::is_3d(arena, layer))
+        {
             return None;
         }
         let picture = self.picture()?;
@@ -232,7 +236,7 @@ impl SuePaint {
         }
         let ease = crate::anim::motion::ease_at(arena, *layer, time)
             .unwrap_or(crate::anim::motion::Ease::Linear);
-        let mut edit = crate::anim::motion::key_pose(arena, *layer, time, &pose, ease);
+        let mut edit = crate::anim::motion::key_transform(arena, *layer, time, &pose, ease);
         if sue_core::ReversibleTransaction::apply(&mut edit, arena).is_ok() {
             *preview = Some(Box::new(edit));
         }

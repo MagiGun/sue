@@ -3,6 +3,7 @@
 //! fades along the timeline. The keys are the shared [`Animation`] on the
 //! layer (the camera folder's use the same), one curve a value
 //! ([`POSITION_X`] to [`OPACITY`]), each key with its own [`Ease`].
+//! A 3D layer can also animate its [camera](camera_at) on the same track.
 //!
 //! The keys count only while the layer's [`KEYFRAMES`] flag is on, so
 //! turning keyframes off keeps them for later, as Clip Studio Paint does.
@@ -13,6 +14,8 @@ use sue_model::{Animation, Curve, Interpolation, Key};
 
 use super::Edit;
 
+mod camera3d;
+pub use camera3d::{camera_at, key_camera};
 pub mod graph;
 pub mod pins;
 pub mod presets;
@@ -36,7 +39,7 @@ pub const CENTER_Y: &str = "layer.center.y";
 /// The layer's opacity, 0 to 1.
 pub const OPACITY: &str = "layer.opacity";
 
-/// Every value a layer keyframe can hold, in the order the timeline
+/// The 2D values a layer keyframe can hold, in the order the timeline
 /// shows them (Position, Scale ratio, Rotate, Center of rotation,
 /// Opacity).
 pub const VALUES: [&str; 7] = [
@@ -237,7 +240,7 @@ pub type Poses = (Vec<(EntityId, [f32; 6])>, Vec<(EntityId, f32)>);
 /// maps and opacities a frame view shows them with.
 #[must_use]
 pub fn poses(arena: &Arena, picture: EntityId, time: Time, size: [u32; 2]) -> Poses {
-    collect_poses(arena, picture, time, size, None)
+    collect_poses(arena, picture, time, size, None, None)
 }
 
 pub(super) fn collect_poses(
@@ -246,6 +249,7 @@ pub(super) fn collect_poses(
     time: Time,
     size: [u32; 2],
     mut pins: Option<&mut Vec<(EntityId, crate::composite::PinWarp)>>,
+    mut views_3d: Option<&mut Vec<(EntityId, crate::three::View3D)>>,
 ) -> Poses {
     let mut moves = Vec::new();
     let mut opacities = Vec::new();
@@ -253,6 +257,11 @@ pub(super) fn collect_poses(
         let Some(pose) = pose(arena, info.id, time, size) else {
             continue;
         };
+        if let Some(views) = views_3d.as_mut()
+            && let Some(view) = camera_at(arena, info.id, time)
+        {
+            views.push((info.id, view));
+        }
         if !pose.is_still() {
             moves.push((info.id, pose.map()));
         }
@@ -308,9 +317,24 @@ pub(crate) fn put_keys(
     tracks.finish(arena, layer, label)
 }
 
-/// The edit that keys every value of `layer` at `time` as `pose` stands.
+/// Key the layer pose and, for a 3D layer, the camera visible at this
+/// frame. Both sets of curves go into one animation component write.
 #[must_use]
 pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
+    let mut values = transform_values(pose);
+    if let Some(camera) = camera3d::current_values(arena, layer, time) {
+        values.extend(camera);
+    }
+    key(arena, layer, time, &values, ease)
+}
+
+/// A drag of the 2D handles must not insert keys in a 3D camera's path.
+#[must_use]
+pub fn key_transform(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
+    key(arena, layer, time, &transform_values(pose), ease)
+}
+
+fn transform_values(pose: &Pose) -> Vec<(&'static str, f64)> {
     let mut values = vec![
         (POSITION_X, f64::from(pose.position[0])),
         (POSITION_Y, f64::from(pose.position[1])),
@@ -322,7 +346,7 @@ pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: E
     if let Some(opacity) = pose.opacity {
         values.push((OPACITY, f64::from(opacity)));
     }
-    key(arena, layer, time, &values, ease)
+    values
 }
 
 /// The times `layer` has keyframes at, on any value.
@@ -478,6 +502,15 @@ pub fn copy_keys(
     out
 }
 
+/// Refuse a whole paste if any of its keys would be unusable here.
+pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> bool {
+    pins::accepts(arena, layer, keys)
+        && (crate::three::is_3d(arena, layer)
+            || !keys
+                .iter()
+                .any(|key| camera3d::CHANNELS.contains(&key.channel.as_str())))
+}
+
 /// The edit that lays `keys` on `layer` from frame `at` at `rate`,
 /// replacing keys there (Paste Frames on its track); `None` when there are
 /// none.
@@ -489,7 +522,7 @@ pub fn paste_keys(
     at: u32,
     keys: &[CopiedKey],
 ) -> Option<Edit> {
-    if keys.is_empty() || !pins::accepts(arena, layer, keys) {
+    if keys.is_empty() || !accepts(arena, layer, keys) {
         return None;
     }
     let mut tracks = graph::Tracks::new(arena, layer);

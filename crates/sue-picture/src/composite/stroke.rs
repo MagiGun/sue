@@ -4,9 +4,9 @@
 
 use sue_core::{Arena, EntityId};
 
-use super::gather::{Layer, Source, gather_view, prepare};
+use super::gather::{Layer, Source, prepare};
 use super::rows::{Stack, composite_span, fold, fold_plain, pixel, rows, shown, to_byte, unit};
-use super::{Compositor, LiveStroke, RenderOptions, share_pool, workers};
+use super::{Compositor, LiveStroke, share_pool, workers};
 
 /// A stroke of the brush worker (`sue_brush::worker`) shown over its
 /// layer: the compositor reads the coverage the worker has laid so far
@@ -424,12 +424,7 @@ impl Compositor {
             .fold(rects[0], |[a, b, c, d], [x0, y0, x1, y1]| {
                 [a.min(*x0), b.min(*y0), c.max(*x1), d.max(*y1)]
             });
-        let mut layers = gather_view(
-            arena,
-            self.picture,
-            RenderOptions::default(),
-            self.view.as_ref(),
-        );
+        let mut layers = self.screen_layers(arena);
         prepare(&mut layers, bounds);
         self.attach(arena, &mut layers, false);
         let focus = self.kept_focus(arena, &layers, painted, &signature, &[]);
@@ -710,12 +705,7 @@ impl Compositor {
             .fold(rects[0], |[a, b, c, d], [x0, y0, x1, y1]| {
                 [a.min(*x0), b.min(*y0), c.max(*x1), d.max(*y1)]
             });
-        let mut layers = gather_view(
-            arena,
-            self.picture,
-            RenderOptions::default(),
-            self.view.as_ref(),
-        );
+        let mut layers = self.screen_layers(arena);
         prepare(&mut layers, bounds);
         self.attach(arena, &mut layers, false);
         let stride = width as usize * 4;

@@ -14,9 +14,9 @@ use sue_core::clock::Instant;
 
 use sue_core::{Arena, RasterTile2D};
 
-use super::gather::{Layer, Occupancy, Source, gather_view, prepare};
+use super::gather::{Layer, Occupancy, Source, prepare};
 use super::rows::{fold_picked, fold_plain_picked, pick_rows, picks, picks_plain, shown};
-use super::{Compositor, RenderOptions, next_version, workers};
+use super::{Compositor, next_version, workers};
 
 /// Side of a tile of the screen image (an [`Occupancy`] tile).
 pub(super) const TILE: u32 = 64;
@@ -555,12 +555,7 @@ impl Compositor {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let mut layers = gather_view(
-            arena,
-            self.picture,
-            RenderOptions::default(),
-            self.view.as_ref(),
-        );
+        let mut layers = self.screen_layers(arena);
         prepare(&mut layers, [x0, y0, x1, y1]);
         // A whole picture finds what each layer covers; a piece reuses it.
         let whole = [x0, y0, x1, y1] == [0, 0, self.size[0], self.size[1]];
@@ -642,12 +637,7 @@ impl Compositor {
         let seen = self.signature(arena);
         if size == self.size && seen == self.seen && !self.view_changed {
             if !self.waiting.is_empty() {
-                let mut layers = gather_view(
-                    arena,
-                    self.picture,
-                    RenderOptions::default(),
-                    self.view.as_ref(),
-                );
+                let mut layers = self.screen_layers(arena);
                 self.attach(arena, &mut layers, false);
                 return self.settle(layers, limit, Why::Rest);
             }
@@ -662,12 +652,7 @@ impl Compositor {
             if stale && self.live.is_none() && self.pending.is_empty() && size != [0, 0] {
                 self.calm = self.calm.saturating_add(1);
                 if self.calm >= 2 {
-                    let mut layers = gather_view(
-                        arena,
-                        self.picture,
-                        RenderOptions::default(),
-                        self.view.as_ref(),
-                    );
+                    let mut layers = self.screen_layers(arena);
                     self.attach(arena, &mut layers, true);
                     self.looks = Some(super::Looks {
                         hashes: tile_hashes(arena, &layers, size),
@@ -710,12 +695,7 @@ impl Compositor {
             self.tiles.clear();
         }
         self.size = size;
-        let mut layers = gather_view(
-            arena,
-            self.picture,
-            RenderOptions::default(),
-            self.view.as_ref(),
-        );
+        let mut layers = self.screen_layers(arena);
         self.attach(arena, &mut layers, true);
         let hashes = tile_hashes(arena, &layers, size);
         // A change of the layers (not of the canvas's size): only the

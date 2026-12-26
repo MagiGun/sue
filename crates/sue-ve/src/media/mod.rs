@@ -5,11 +5,14 @@
 
 pub mod frames;
 pub mod import;
+#[cfg(test)]
+mod picture_tests;
 pub mod sound;
 pub mod stills;
 pub mod thumbs;
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use sue_core::{Arena, EntityId, Time};
@@ -101,6 +104,38 @@ pub fn ticks(time: Time) -> i64 {
 /// size it was drawn for, and the pixels.
 type Generated = (u64, i64, (u32, u32), Arc<VideoFrame>);
 
+/// A change anywhere in the arena prompts a check. Only a change to
+/// this picture's inputs replaces its worker snapshot and cached frames.
+struct PictureSnapshot {
+    checked: u64,
+    stamp: u64,
+    arena: Arc<Arena>,
+}
+
+fn picture_stamp(arena: &Arena, picture: EntityId) -> u64 {
+    use sue_picture::three;
+    let mut stamp = DefaultHasher::new();
+    for (layer, revision) in sue_picture::composite::signature(arena, picture) {
+        (layer, revision).hash(&mut stamp);
+        // A keyed camera redraws the model, including painted textures
+        // that can change independently of the layer's saved pixels.
+        if three::is_3d(arena, layer)
+            && let Some(model) = three::model_of(arena, layer)
+            && let Ok(entity) = arena.get_by_id(model)
+        {
+            (model, entity.revision()).hash(&mut stamp);
+            for id in arena.relations().targets(model, sue_core::REF) {
+                if let Ok(texture) = arena.get_by_id(id)
+                    && texture.class() == three::paint::CLASS
+                {
+                    (id, texture.revision()).hash(&mut stamp);
+                }
+            }
+        }
+    }
+    stamp.finish()
+}
+
 /// Everything the studio has decoded or is decoding.
 pub struct MediaHub {
     /// Decoded movie frames.
@@ -116,11 +151,11 @@ pub struct MediaHub {
     /// Frames of image sequences and Sue Paint pictures, drawn by
     /// workers into [`Self::cache`].
     pub stills: stills::Stills,
-    /// The revision and size each drawn source's cached frames are of.
-    drawn_as: HashMap<EntityId, (u64, (u32, u32))>,
+    /// Revision including the requested picture size, also sent to workers.
+    drawn_as: HashMap<EntityId, u64>,
     /// The arena as a picture was when its frames were asked for: what
     /// the workers composite it from (a clone copies no pixels).
-    snapshots: HashMap<EntityId, (u64, Arc<Arena>)>,
+    snapshots: HashMap<EntityId, PictureSnapshot>,
     /// Decode on the graphics card.
     pub hardware: bool,
     /// Play proxies where a movie has one.
@@ -322,6 +357,26 @@ impl MediaHub {
         }
     }
 
+    fn picture_revision(&mut self, arena: &Arena, id: EntityId, size: (u32, u32)) -> u64 {
+        let snapshot = self.snapshots.entry(id).or_insert_with(|| PictureSnapshot {
+            checked: arena.revision(),
+            stamp: picture_stamp(arena, id),
+            arena: Arc::new(arena.clone()),
+        });
+        if snapshot.checked != arena.revision() {
+            let stamp = picture_stamp(arena, id);
+            if snapshot.stamp != stamp {
+                snapshot.arena = Arc::new(arena.clone());
+                snapshot.stamp = stamp;
+            }
+            snapshot.checked = arena.revision();
+        }
+        // A late frame made for a previous monitor size is stale too.
+        let mut key = DefaultHasher::new();
+        (snapshot.stamp, size).hash(&mut key);
+        key.finish()
+    }
+
     /// The frame of an image sequence or a Sue Paint picture (or its
     /// animation) at `source_time`: from the cache when a worker drew it,
     /// else the nearest frame drawn while the workers draw it (with the
@@ -336,7 +391,6 @@ impl MediaHub {
         need: Need,
     ) -> Option<Found> {
         let entity = arena.get_by_id(id).ok()?;
-        let revision = entity.revision();
         let (index, last) = match kind {
             SourceKind::ImageSequence => {
                 let rate = model::rate_of(entity)?;
@@ -354,14 +408,14 @@ impl MediaHub {
                 _ => (0, 0),
             },
         };
-        let size = if *kind == SourceKind::Picture {
-            frame
+        let revision = if *kind == SourceKind::Picture {
+            self.picture_revision(arena, id, frame)
         } else {
-            (0, 0)
+            entity.revision()
         };
-        if self.drawn_as.get(&id) != Some(&(revision, size)) {
+        if self.drawn_as.get(&id) != Some(&revision) {
             frames::lock(&self.cache).forget(id);
-            self.drawn_as.insert(id, (revision, size));
+            self.drawn_as.insert(id, revision);
         }
         let ahead = match need {
             Need::Ahead(count) => i64::from(count),
@@ -389,21 +443,14 @@ impl MediaHub {
                     })
                     .collect(),
                 _ => {
-                    let snapshot = match self.snapshots.get(&id) {
-                        Some((seen, snapshot)) if *seen == revision => Arc::clone(snapshot),
-                        _ => {
-                            let snapshot = Arc::new(arena.clone());
-                            self.snapshots.insert(id, (revision, Arc::clone(&snapshot)));
-                            snapshot
-                        }
-                    };
+                    let snapshot = &self.snapshots.get(&id)?.arena;
                     let rate = sue_picture::anim::timeline(arena, id)
                         .map_or(sue_core::Rate::FPS_24, |sequence| sequence.rate);
                     let max = frame.0.max(frame.1).max(256);
                     wanted
                         .iter()
                         .map(|at| {
-                            let snapshot = Arc::clone(&snapshot);
+                            let snapshot = Arc::clone(snapshot);
                             let at = *at;
                             stills::Job {
                                 source: id,
@@ -440,10 +487,7 @@ impl MediaHub {
         if !drawn.is_empty() {
             let mut cache = frames::lock(&self.cache);
             for (source, revision, _, picture) in drawn {
-                let current = self
-                    .drawn_as
-                    .get(&source)
-                    .is_some_and(|(seen, _)| *seen == revision);
+                let current = self.drawn_as.get(&source) == Some(&revision);
                 if let (true, Some(picture)) = (current, picture) {
                     cache.put(source, DRAWN, picture);
                     changed = true;

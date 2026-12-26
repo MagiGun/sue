@@ -62,8 +62,12 @@ impl SuePaint {
                     ..Default::default()
                 },
             );
-            if let Some(grab) = crate::three::scene::Grab::at(arena, &candidates, pixel)
-                && let Ok(entity) = arena.get_by_id(grab.layer())
+            if let Some(grab) = crate::three::scene::Grab::at_time(
+                arena,
+                &candidates,
+                pixel,
+                self.timeline_time_3d(arena),
+            ) && let Some(base) = self.view3d_now(arena, grab.layer())
             {
                 let layer = grab.layer();
                 self.pick_layers(arena, &[layer], crate::select::Op::Replace);
@@ -71,7 +75,7 @@ impl SuePaint {
                 self.gesture = Some(Gesture::Orbit {
                     layer,
                     start: pos,
-                    base: crate::three::View3D::of(entity),
+                    base,
                     // A click only selects. Defer the raster copy to the first motion.
                     before: Vec::new(),
                     mode: 0,
@@ -104,12 +108,13 @@ impl SuePaint {
                 erase: self.transparent || self.surface_tool.brush.erase,
                 ..self.surface_tool.brush
             };
-            if let Some(stroke) = crate::three::paint::Stroke::start(
+            if let Some(stroke) = crate::three::paint::Stroke::start_at(
                 &cx.world.arena,
                 layer,
                 self.surface_tool.slot,
                 brush,
                 point,
+                self.timeline_time_3d(&cx.world.arena),
             ) {
                 self.gesture = Some(Gesture::Surface {
                     stroke: Box::new(stroke),
@@ -234,6 +239,8 @@ impl SuePaint {
     /// Before the first real motion only. Tapping a joint or the canvas
     /// and minor pen jitter neither create history nor copy the raster.
     fn begin_3d_motion(&mut self, pos: Pos2, cx: &AppletContext<'_>) -> bool {
+        let timed = matches!(&self.gesture, Some(Gesture::Orbit { layer, .. })
+            if self.camera_time_3d(&cx.world.arena, *layer).is_some());
         let (layer, start, before) = match &mut self.gesture {
             Some(
                 Gesture::Pose {
@@ -251,7 +258,7 @@ impl SuePaint {
             ) => (*layer, *start, before),
             _ => return false,
         };
-        if !before.is_empty() {
+        if !before.is_empty() || (timed && self.three_draft.is_some()) {
             return true;
         }
         let threshold = if cx.view.form_factor == sue_platform::FormFactor::Desktop {
@@ -262,10 +269,12 @@ impl SuePaint {
         if pos.distance(start) < threshold {
             return false;
         }
-        let Some(bytes) = doc::raster(&cx.world.arena, layer).and_then(|r| r.bytes()) else {
-            return false;
-        };
-        before.extend_from_slice(bytes);
+        if !timed {
+            let Some(bytes) = doc::raster(&cx.world.arena, layer).and_then(|r| r.bytes()) else {
+                return false;
+            };
+            before.extend_from_slice(bytes);
+        }
         self.pose_controls.parts = None;
         true
     }
@@ -418,12 +427,7 @@ impl SuePaint {
                 // pointer went along the arrow, or where the pointer
                 // takes the hips, as far from the camera as they were.
                 let lens = crate::three::Camera::new(
-                    &cx.world
-                        .arena
-                        .get_by_id(layer)
-                        .ok()
-                        .map(crate::three::View3D::of)
-                        .unwrap_or_default(),
+                    &self.view3d_now(&cx.world.arena, layer).unwrap_or_default(),
                     self.figure_canvas(&cx.world.arena, layer),
                     body.frame(),
                 );
@@ -477,12 +481,8 @@ impl SuePaint {
             }
             _ => {
                 // The whole figure (its root): bent and swung.
-                let behind = cx
-                    .world
-                    .arena
-                    .get_by_id(layer)
-                    .ok()
-                    .map(crate::three::View3D::of)
+                let behind = self
+                    .view3d_now(&cx.world.arena, layer)
                     .is_some_and(|view| view.yaw.to_radians().cos() < 0.0);
                 let side = if behind { -1.0 } else { 1.0 };
                 let turn = &mut pose.0[joint];
@@ -522,7 +522,7 @@ impl SuePaint {
             crate::figure::Pose::of(entity),
             crate::figure::Body::of(entity),
         );
-        let view = crate::three::View3D::of(arena.get_by_id(layer).ok()?);
+        let view = self.view3d_now(arena, layer)?;
         let raster = doc::raster(arena, layer)?;
         let lens =
             crate::three::Camera::new(&view, [raster.width(), raster.height()], body.frame());

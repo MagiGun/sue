@@ -2010,3 +2010,21 @@ For a pose registered from an imported skeleton, select the same rig
 before dragging or pasting it. The pose file contains rotations. You
 still need the original model. New poses check the joint names and
 hierarchy. Older pose files can only check the number of joints.
+
+### Animating a 3D view
+
+Start a timeline, select a 3D layer and use Add Keyframe to Layer for
+the opening view. Go to a later frame and drag Orbit, Pan or Zoom.
+Sue records the new camera there. Scrub between the keys. Use Switch
+Keyframe Interpolation for the transition. Undo a camera drag to return
+to the previous animation. Disable keyframes on the layer to work with
+its static view again.
+
+Keys record the viewing angles, pan, distance, field of view and manga
+perspective. The same model, pose and lighting are shared across the
+shot. A 2D Camera Folder can still reframe the picture after rendering.
+
+In the Graph Editor, select the 3D layer and choose a camera channel
+to edit its curve. Horizontal camera turns can continue past 180 degrees.
+Reframing a held key keeps its hold. Sue Video also shows camera motion
+when it uses a Paint picture as a clip.

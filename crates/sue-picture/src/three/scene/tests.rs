@@ -39,6 +39,42 @@ fn copy(arena: &mut Arena, picture: EntityId, layer: EntityId) -> EntityId {
 }
 
 #[test]
+fn camera_matching_and_grabs_follow_the_playhead_without_moving_the_still_camera() {
+    let model = Entity::empty("Cube", sue_model::class::MODEL).with_ext(three::shape(0));
+    let (mut arena, picture, source) = scene(model);
+    let target = copy(&mut arena, picture, source);
+    let still = View3D::of(arena.get_by_id(target).unwrap());
+    let side = View3D { yaw: 90., ..still };
+    let time = Time::from_frames(8, sue_core::Rate::new(12, 1));
+    motion::key_camera(&arena, source, time, &side, motion::Ease::Linear)
+        .apply(&mut arena)
+        .unwrap();
+    motion::enable_keyframes(target, true)
+        .apply(&mut arena)
+        .unwrap();
+    let before = snapshot(&arena);
+    let tile = doc::raster(&arena, target).unwrap().clone();
+    let mut edit = match_view_at(&arena, source, &[target], Match::Camera, Some(time))
+        .unwrap()
+        .unwrap();
+    edit.apply(&mut arena).unwrap();
+    assert_eq!(motion::camera_at(&arena, target, time), Some(side));
+    assert_eq!(View3D::of(arena.get_by_id(target).unwrap()), still);
+    assert!(doc::raster(&arena, target).unwrap().bytes() == tile.bytes());
+    assert!(
+        match_view_at(&arena, source, &[target], Match::Camera, Some(time))
+            .unwrap()
+            .is_none()
+    );
+    let grab = Grab::at_time(&arena, &[target], [64., 64.], Some(time)).unwrap();
+    let moved = grab.moved([80., 64.]);
+    assert!(moved.position[0].abs() < 0.001);
+    assert!(moved.position[2].abs() > 0.01);
+    edit.revert(&mut arena).unwrap();
+    assert!(snapshot(&arena) == before);
+}
+
+#[test]
 fn a_grab_follows_the_pressed_surface_point_on_an_offset_layer_with_manga_perspective() {
     let model = Entity::empty("Cube", sue_model::class::MODEL).with_ext(three::shape(0));
     let (mut arena, picture, back) = scene(model);

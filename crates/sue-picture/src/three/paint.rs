@@ -274,6 +274,7 @@ impl Point {
 pub struct Stroke {
     layer: EntityId,
     model: EntityId,
+    time: Option<sue_core::Time>,
     slot: usize,
     revision: [u64; 2],
     brush: Brush,
@@ -292,6 +293,19 @@ impl Stroke {
         brush: Brush,
         point: Point,
     ) -> Option<Self> {
+        Self::start_at(arena, layer, slot, brush, point, None)
+    }
+
+    /// Keep the playhead time for projecting this stroke onto the model.
+    #[must_use]
+    pub fn start_at(
+        arena: &Arena,
+        layer: EntityId,
+        slot: usize,
+        brush: Brush,
+        point: Point,
+        time: Option<sue_core::Time>,
+    ) -> Option<Self> {
         let model = arena.get_by_id(super::model_of(arena, layer)?).ok()?;
         let target = arena.get_by_id(layer).ok()?;
         if !super::is_3d(arena, layer)
@@ -308,6 +322,7 @@ impl Stroke {
         let mut stroke = Self {
             layer,
             model: model.id(),
+            time,
             slot,
             revision: [target.revision(), model.revision()],
             brush: Brush {
@@ -384,7 +399,13 @@ impl Stroke {
         let materials = Materials::of(model).ok_or_else(missing)?;
         let (surface, frame) =
             placed(model, &materials, &Placement::of(model)).ok_or_else(missing)?;
-        let camera = super::Camera::new(&view, size, frame);
+        // Project through the displayed camera. The texture belongs to the
+        // whole model, so its stored raster still uses the static camera.
+        let shown = self
+            .time
+            .and_then(|time| crate::anim::motion::camera_at(arena, self.layer, time))
+            .unwrap_or(view);
+        let camera = super::Camera::new(&shown, size, frame);
         let Some(field) = project::mask(&self, &materials, &surface, &camera, size)? else {
             return Ok(None);
         };

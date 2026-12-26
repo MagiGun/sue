@@ -210,3 +210,94 @@ fn movie_36_frames_1080p_24fps() {
         done.bytes
     );
 }
+
+fn orbit_scene(size: [u32; 2]) -> Frames {
+    let mut arena = Arena::new();
+    let (mut canvas, picture) = doc::create(&doc::NewPicture {
+        width: size[0],
+        height: size[1],
+        paper: Some(Color::srgb8(245, 241, 232)),
+        ..doc::NewPicture::default()
+    })
+    .unwrap();
+    canvas.apply(&mut arena).unwrap();
+    let model =
+        sue_core::Entity::empty("Cube", sue_model::class::MODEL).with_ext(crate::three::shape(0));
+    let (mut add, layer) =
+        crate::three::new_layer(&arena, picture, None, "Turntable", model).unwrap();
+    add.apply(&mut arena).unwrap();
+    anim::new_timeline(&arena, picture, 24, 36)
+        .apply(&mut arena)
+        .unwrap();
+    let rate = anim::timeline(&arena, picture).unwrap().rate;
+    for (frame, yaw, pitch) in [(0, -38., 6.), (18, 27., 32.)] {
+        anim::motion::key(
+            &arena,
+            layer,
+            Time::from_frames(frame, rate),
+            &[(crate::three::YAW, yaw), (crate::three::PITCH, pitch)],
+            anim::motion::Ease::Smooth,
+        )
+        .apply(&mut arena)
+        .unwrap();
+    }
+    movie(arena, picture)
+}
+
+#[test]
+fn movie_changes_with_a_3d_orbit_and_reuses_only_the_final_hold() {
+    let frames = orbit_scene([112, 84]);
+    let mut sent = Vec::new();
+    encode_movie(
+        &frames,
+        MovieSettings::new(112, 84, 24),
+        None,
+        Steps::NOW,
+        |pixels, _| {
+            sent.push(pixels.clone());
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(sent.len(), 36);
+    assert!(sent[0] != sent[9] && sent[9] != sent[18] && sent[18] != sent[0]);
+    assert!(sent[18..].iter().all(|tile| tile == &sent[18]));
+    assert!(std::ptr::eq(
+        sent[18].bytes().unwrap(),
+        sent[35].bytes().unwrap()
+    ));
+    for i in [0, 9, 18, 35] {
+        assert!(sent[i] == frames.render(i).unwrap());
+    }
+}
+
+#[test]
+#[ignore = "writes a camera animation example to SUE_CAMERA_TRIAL"]
+fn write_orbit_trial() {
+    let Some(folder) = std::env::var_os("SUE_CAMERA_TRIAL") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    let size = [640, 480];
+    let frames = orbit_scene(size);
+    let mut file = SueFile::new();
+    file.set_arena(&frames.arena);
+    std::fs::write(dir.join("Turntable.sue"), file.to_bytes()).unwrap();
+    let form = MovieForm {
+        formats: sue_platform::movie::formats(),
+        format: 0,
+        size,
+        source: size,
+        keep_shape: true,
+        fps: 24,
+        quality: sue_io::MovieQuality::Normal,
+        camera: true,
+        sound: false,
+        has_sound: false,
+        range: Range::Frames(1, 36),
+    };
+    let target = dir.join(format!("Turntable.{}", form.chosen().extension()));
+    let done = write_movie(&target, &frames, &form, Steps::NOW).unwrap();
+    assert_eq!(done.frames, 36);
+}

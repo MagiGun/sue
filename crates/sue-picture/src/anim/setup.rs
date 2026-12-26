@@ -697,9 +697,10 @@ impl OutputFrame {
 /// How the layers of `picture` show at `frame` of its timeline, all in
 /// one: the cels each animation folder shows (a folder cel as a whole),
 /// onion skin with `onion`, the layers outside their clips hidden, the
-/// layer keyframes, and the 2D cameras when Render 2D camera is on (or
-/// `cameras` asks for them). Fill and Auto Select take this view, so they
-/// see the frame as it shows. `None` without a timeline.
+/// layer keyframes including 3D cameras, and the 2D cameras when
+/// Render 2D camera is on (or `cameras` asks for them). Fill and Auto
+/// Select take this view, so they see the frame as it shows. `None`
+/// without a timeline.
 #[must_use]
 pub fn frame_view(
     arena: &Arena,
@@ -739,8 +740,14 @@ pub(super) fn frame_on(
         view.opacities
             .extend(crate::camera::opacities(arena, picture, time));
     }
-    let (moves, opacities) =
-        super::motion::collect_poses(arena, picture, time, size, Some(&mut view.pins));
+    let (moves, opacities) = super::motion::collect_poses(
+        arena,
+        picture,
+        time,
+        size,
+        Some(&mut view.pins),
+        Some(&mut view.views_3d),
+    );
     view.moves = moves;
     view.opacities.extend(opacities);
     super::cels::whole_folders(arena, picture, view)

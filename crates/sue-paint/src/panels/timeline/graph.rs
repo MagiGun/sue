@@ -3,6 +3,8 @@
 
 mod controls;
 mod input;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use egui::{Align2, Pos2, Rect, Ui, pos2, vec2};
@@ -15,7 +17,7 @@ use super::Edit;
 use crate::anim::motion::graph::{self, Drag, Side};
 use crate::anim::motion::{self, Ease};
 use crate::studio::SuePaint;
-use crate::{anim, camera, doc};
+use crate::{anim, camera, doc, three};
 use view::View;
 
 #[derive(Default)]
@@ -89,12 +91,51 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn name(self) -> &'static str {
-        (if self.camera {
-            camera::VALUES
+    /// A 3D layer has a camera inside the layer as well as its placement
+    /// on the canvas. Camera folders keep their own 2D channel set.
+    fn channels(self) -> &'static [&'static str] {
+        const LAYER_3D: [&str; 14] = {
+            let [x, y, scale, angle, cx, cy, opacity] = motion::VALUES;
+            [
+                three::YAW,
+                three::PITCH,
+                three::PAN_X,
+                three::PAN_Y,
+                three::DISTANCE,
+                three::FOV,
+                three::MANGA,
+                x,
+                y,
+                scale,
+                angle,
+                cx,
+                cy,
+                opacity,
+            ]
+        };
+        if self.camera {
+            &camera::VALUES
+        } else if self.entity.class() == three::CLASS {
+            &LAYER_3D
         } else {
-            motion::VALUES
-        })[self.channel]
+            &motion::VALUES
+        }
+    }
+
+    fn first_keyed(self) -> usize {
+        let animation = self.entity.ext::<Animation>();
+        self.channels()
+            .iter()
+            .position(|name| {
+                animation
+                    .and_then(|a| a.channel(name))
+                    .is_some_and(|curve| !curve.keys().is_empty())
+            })
+            .unwrap_or(0)
+    }
+
+    fn name(self) -> &'static str {
+        self.channels()[self.channel]
     }
 
     fn curve(self) -> Option<&'a Curve> {
@@ -107,7 +148,9 @@ impl<'a> Source<'a> {
 
     fn multiplier(self) -> f64 {
         match self.name() {
-            motion::SCALE | camera::SCALE | motion::OPACITY | camera::OPACITY => 100.0,
+            motion::SCALE | camera::SCALE | motion::OPACITY | camera::OPACITY | three::MANGA => {
+                100.0
+            }
             camera::ANGLE => 1.0_f64.to_degrees(),
             _ => 1.0,
         }
@@ -115,18 +158,29 @@ impl<'a> Source<'a> {
 
     fn suffix(self) -> &'static str {
         match self.name() {
-            motion::SCALE | camera::SCALE | motion::OPACITY | camera::OPACITY => "%",
-            camera::ANGLE | motion::ROTATION => "°",
+            motion::SCALE | camera::SCALE | motion::OPACITY | camera::OPACITY | three::MANGA => "%",
+            camera::ANGLE | motion::ROTATION | three::YAW | three::PITCH | three::FOV => "°",
+            three::PAN_X | three::PAN_Y | three::DISTANCE => "",
             _ => "px",
         }
     }
 
     fn bounded(self, value: f64) -> f64 {
         match self.name() {
-            motion::OPACITY | camera::OPACITY => value.clamp(0.0, 1.0),
+            motion::OPACITY | camera::OPACITY | three::MANGA => value.clamp(0.0, 1.0),
+            three::PITCH => value.clamp(-89.0, 89.0),
+            three::DISTANCE => value.max(0.5),
+            three::FOV => value.clamp(5.0, 150.0),
             camera::SCALE => value.max(0.01),
             motion::SCALE => value.max(0.001),
             _ => value,
+        }
+    }
+
+    fn step(self) -> f64 {
+        match self.name() {
+            three::PAN_X | three::PAN_Y | three::DISTANCE => 0.1,
+            _ => 1.0,
         }
     }
 
@@ -147,7 +201,15 @@ impl<'a> Source<'a> {
             return camera::values(self.arena, self.entity.id(), Some(time), self.size)
                 [self.channel];
         }
+        let view = || three::View3D::of(self.entity);
         match self.name() {
+            three::YAW => f64::from(view().yaw),
+            three::PITCH => f64::from(view().pitch),
+            three::PAN_X => f64::from(view().pan[0]),
+            three::PAN_Y => f64::from(view().pan[1]),
+            three::DISTANCE => f64::from(view().distance),
+            three::FOV => f64::from(view().fov),
+            three::MANGA => f64::from(view().manga),
             motion::CENTER_X => f64::from(self.size[0]) / 2.0,
             motion::CENTER_Y => f64::from(self.size[1]) / 2.0,
             motion::SCALE => 1.0,
@@ -386,6 +448,8 @@ impl SuePaint {
         let frame = self.doc().map_or(0, |doc| doc.frame);
         let layer = entity.id();
         let locked = picture::is_locked(entity)
+            || anim::setup::track_of_layer(sequence, layer)
+                .is_some_and(|index| sequence.tracks[index].locked)
             || doc::folders_around(arena, layer)
                 .into_iter()
                 .any(|folder| arena.get_by_id(folder).is_ok_and(picture::is_locked));
@@ -406,11 +470,12 @@ impl SuePaint {
             channel: graph.channel,
         };
         let target = (picture, layer, sequence.rate, source.length);
-        if graph.target != Some(target) {
+        if graph.target != Some(target)
+            || source.channel >= source.channels().len()
+            || (graph.last_frame.is_none() && source.keys().is_empty())
+        {
             graph.target = Some(target);
-            source.channel = (0..motion::VALUES.len())
-                .find(|&channel| !(Source { channel, ..source }).keys().is_empty())
-                .unwrap_or(0);
+            source.channel = source.first_keyed();
             graph.choose(source);
         }
         let action = graph.show(ui, area, source, theme);

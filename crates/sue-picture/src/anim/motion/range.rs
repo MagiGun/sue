@@ -15,11 +15,15 @@ pub(in crate::anim) fn channels(arena: &Arena, layer: EntityId) -> Vec<String> {
             .map(str::to_owned)
             .collect()
     } else {
-        VALUES
+        let mut names: Vec<_> = VALUES
             .into_iter()
             .map(str::to_owned)
             .chain(pins::channels(arena, layer))
-            .collect()
+            .collect();
+        if crate::three::is_3d(arena, layer) {
+            names.extend(camera3d::CHANNELS.map(str::to_owned));
+        }
+        names
     }
 }
 

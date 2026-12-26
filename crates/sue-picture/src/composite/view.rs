@@ -21,6 +21,9 @@ pub struct FrameView {
     /// Camera folders and what each canvas point sees through them (an
     /// affine map, `camera::Camera::map`).
     pub cameras: Vec<(EntityId, [f32; 6])>,
+    /// The 3D layers with a live camera at this frame. Render the model
+    /// through this camera before applying any 2D layer or folder motion.
+    pub views_3d: Vec<(EntityId, crate::three::View3D)>,
     /// Layers and folders moved, turned or scaled by their keyframes at
     /// this frame: what each canvas point sees on them (an affine map, as
     /// for cameras).
@@ -54,6 +57,16 @@ pub fn compose(outer: [f32; 6], inner: [f32; 6]) -> [f32; 6] {
 }
 
 impl FrameView {
+    /// The camera for a 3D layer, including a preview appended by a tool.
+    #[must_use]
+    pub fn view_3d(&self, id: EntityId) -> Option<crate::three::View3D> {
+        self.views_3d
+            .iter()
+            .rev()
+            .find(|(layer, _)| *layer == id)
+            .map(|(_, view)| *view)
+    }
+
     /// The opacity the keyframes give `id` at this frame, if they set one.
     #[must_use]
     pub fn opacity_of(&self, id: EntityId) -> Option<f32> {

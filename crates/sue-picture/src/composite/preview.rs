@@ -199,7 +199,7 @@ pub fn thumbnail(arena: &Arena, layer: EntityId, max: [u32; 2]) -> Option<(Vec<u
             let size = picture_size.unwrap_or([raster.width(), raster.height()]);
             (
                 Source::Raster {
-                    raster,
+                    raster: std::borrow::Cow::Borrowed(raster),
                     offset: LayerStyle::of(entity).offset,
                 },
                 size,

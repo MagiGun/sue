@@ -124,7 +124,9 @@ impl SuePaint {
         ) else {
             return;
         };
-        let view = crate::three::View3D::of(entity);
+        let Some(view) = self.view3d_now(arena, layer) else {
+            return;
+        };
         let Some(mut perspective) = view.perspective_ruler(
             [raster.width(), raster.height()],
             &crate::three::Placement::of(model),
