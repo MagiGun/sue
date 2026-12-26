@@ -301,3 +301,148 @@ fn write_orbit_trial() {
     let done = write_movie(&target, &frames, &form, Steps::NOW).unwrap();
     assert_eq!(done.frames, 36);
 }
+
+#[test]
+fn sequence_area_and_paper_are_independent_and_leave_movie_defaults_alone() {
+    let mut arena = Arena::new();
+    let (mut create, picture) = doc::create(&doc::NewPicture {
+        width: 24,
+        height: 18,
+        paper: Some(Color::srgb8(52, 84, 122)),
+        ..doc::NewPicture::default()
+    })
+    .unwrap();
+    create.apply(&mut arena).unwrap();
+    anim::new_timeline(&arena, picture, 24, 36)
+        .apply(&mut arena)
+        .unwrap();
+    let folder = anim::track_folder(&anim::timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+    let (mut edit, layer) = anim::new_cel(&arena, picture, folder, 0).unwrap();
+    edit.apply(&mut arena).unwrap();
+    let pixels = doc::raster_mut(&mut arena, layer)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()
+        .as_chunks_mut::<4>()
+        .0;
+    pixels[0] = [211, 12, 15, 255];
+    pixels[3 * 24 + 4] = [23, 171, 85, 255];
+    let mut frames = movie(arena, picture);
+    frames.output = Some([4, 3, 16, 12]);
+    let mut form = super::SequenceForm::default();
+    let original = frames.render(0).unwrap();
+    assert!(form.crop && form.paper);
+    for (crop, paper) in [(true, false), (false, false), (false, true), (true, true)] {
+        form.crop = crop;
+        form.paper = paper;
+        let mut data = Vec::new();
+        let mut written = 0;
+        frames
+            .write_sequence(&form, "png", Steps::NOW, |i, bytes| {
+                if i == 17 {
+                    data.extend_from_slice(bytes);
+                }
+                written += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(written, 36);
+        let actual = sue_io::decode_png(&data).unwrap().tile;
+        let pixels = actual.bytes().unwrap().as_chunks::<4>().0;
+        assert_eq!(
+            [actual.width(), actual.height()],
+            if crop { [16, 12] } else { [24, 18] }
+        );
+        assert_eq!(
+            pixels[0],
+            if crop {
+                [23, 171, 85, 255]
+            } else {
+                [211, 12, 15, 255]
+            }
+        );
+        assert_eq!(pixels[1][3], if paper { 255 } else { 0 });
+        if paper {
+            assert_eq!(pixels[1], [52, 84, 122, 255]);
+        }
+    }
+    assert!(frames.render(0).unwrap() == original);
+}
+
+#[test]
+fn sequence_writes_held_frames_and_switches_at_a_new_exposure() {
+    let (frames, _) = two_holds(32, 18);
+    let form = super::SequenceForm {
+        scale: 50,
+        first_number: 0,
+        ..Default::default()
+    };
+    let mut written = 0;
+    frames
+        .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+            assert_eq!(index, written);
+            let tile = sue_io::decode_png(bytes).unwrap().tile;
+            assert_eq!([tile.width(), tile.height()], [16, 9]);
+            assert_eq!(tile.bytes().unwrap()[0], if index < 18 { 0 } else { 255 });
+            written += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(written, 36);
+}
+
+#[test]
+#[ignore = "read-only full-canvas image sequence check using SUE_MOVIE_BENCH_PROJECT"]
+fn transparent_sequence_trial() {
+    let Some(path) = std::env::var_os("SUE_MOVIE_BENCH_PROJECT") else {
+        return;
+    };
+    let file = SueFile::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let arena = file.arena(&sue_model::registry()).unwrap();
+    let picture = arena
+        .iter()
+        .map(|(_, e)| e.id())
+        .filter(|id| sue_model::picture::is_picture(arena.get_by_id(*id).unwrap()))
+        .filter(|id| anim::timeline(&arena, *id).is_some())
+        .max_by_key(|id| anim::timeline(&arena, *id).unwrap().tracks.len())
+        .unwrap();
+    let frames = movie(arena, picture);
+    let form = super::SequenceForm {
+        first_number: 0,
+        prefix: "Timeline 1_".into(),
+        crop: false,
+        paper: false,
+        ..Default::default()
+    };
+    let mut count = 0;
+    let mut prev = Vec::new();
+    let mut computed = 0;
+    let canvas = sue_model::picture::size(frames.arena.get_by_id(picture).unwrap()).unwrap();
+    let start = Instant::now();
+    frames
+        .write_sequence(&form, "png", Steps::NOW, |index, bytes| {
+            if bytes != prev {
+                let tile = sue_io::decode_png(bytes).unwrap().tile;
+                assert_eq!([tile.width(), tile.height()], canvas);
+                let pixels = tile.bytes().unwrap().as_chunks::<4>().0;
+                assert!(pixels.iter().any(|c| c[3] == 0));
+                if index == 0 {
+                    assert!(pixels.iter().any(|c| c[3] > 0));
+                }
+                computed += 1;
+                prev.clear();
+                prev.extend_from_slice(bytes);
+            }
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(count, 36);
+    eprintln!(
+        "Sequence {count} frames, {computed} changes, canvas {canvas:?}, output {:?}, elapsed {:?}, {} through {}",
+        frames.output,
+        start.elapsed(),
+        form.file_name("", 0, "png"),
+        form.file_name("", 35, "png")
+    );
+}

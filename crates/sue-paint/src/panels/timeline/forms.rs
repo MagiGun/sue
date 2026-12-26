@@ -227,6 +227,12 @@ pub(crate) struct SequenceForm {
     pub range: Range,
     /// The size each picture is written at, in percent.
     pub scale: u32,
+    /// The output frame, if this canvas has one.
+    pub output: Option<anim::setup::OutputFrame>,
+    /// Crop the sequence to the output rectangle, excluding overflow.
+    pub crop: bool,
+    /// Honor a visible Paper layer in this export.
+    pub paper: bool,
     /// Seen through the 2D camera folders.
     pub camera: bool,
 }
@@ -240,6 +246,9 @@ impl Default for SequenceForm {
             format: 0,
             range: Range::All,
             scale: 100,
+            output: None,
+            crop: true,
+            paper: true,
             camera: true,
         }
     }

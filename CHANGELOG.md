@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Image Sequence can include overflow or crop to the output frame.
+  The Paper option leaves a visible paper layer out of transparent PNGs.
+  Each frame of a hold gets its own file without recomputing identical
+  images. Curve has a Gentle bend setting. The Pencil shows more paper
+  through the center of broad strokes.
+
 - Animate a 3D layer's own camera from its layer track. Record orbit,
   pan, distance and lens changes, then scrub or export the movement.
 

@@ -375,23 +375,32 @@ impl SquareToQuad {
     }
 }
 
-/// The Curve from `from` to `to` bent so it passes through `through`
-/// (a quadratic whose middle is there).
-pub(crate) fn bent(from: [f32; 2], to: [f32; 2], through: [f32; 2]) -> Vec<[f32; 2]> {
-    let pull = [
-        2.0 * through[0] - (from[0] + to[0]) / 2.0,
-        2.0 * through[1] - (from[1] + to[1]) / 2.0,
-    ];
-    (0..=48)
-        .map(|step| {
-            let t = step as f32 / 48.0;
-            let s = 1.0 - t;
+impl Bend {
+    /// The preview and the finished line use the setting held at the
+    /// start of the drag. A quadratic's midpoint is halfway from the
+    /// chord's center to its control point. Double the pull to put
+    /// that midpoint exactly at the click in the default mode.
+    pub(crate) fn line(&self, click: [f32; 2]) -> Vec<[f32; 2]> {
+        let (from, to) = (self.from, self.to);
+        let pull = if self.sub.curve_control_point {
+            click
+        } else {
             [
-                s * s * from[0] + 2.0 * s * t * pull[0] + t * t * to[0],
-                s * s * from[1] + 2.0 * s * t * pull[1] + t * t * to[1],
+                2.0 * click[0] - (from[0] + to[0]) / 2.0,
+                2.0 * click[1] - (from[1] + to[1]) / 2.0,
             ]
-        })
-        .collect()
+        };
+        (0..=48)
+            .map(|step| {
+                let t = step as f32 / 48.0;
+                let s = 1.0 - t;
+                [
+                    s * s * from[0] + 2.0 * s * t * pull[0] + t * t * to[0],
+                    s * s * from[1] + 2.0 * s * t * pull[1] + t * t * to[1],
+                ]
+            })
+            .collect()
+    }
 }
 
 /// The Bezier Curve through `anchors`, each leaving along its handle in
@@ -539,13 +548,12 @@ impl Preview<'_> {
 
     /// The Curve waiting to be bent, bent to the pointer.
     pub(crate) fn bend(&self, bend: &Bend) {
-        let through = self.pointer.unwrap_or([
+        let pointer = self.pointer.unwrap_or([
             (bend.from[0] + bend.to[0]) / 2.0,
             (bend.from[1] + bend.to[1]) / 2.0,
         ]);
-        self.line(&bent(bend.from, bend.to, through), false);
-        // The two ends, and the point the line will pass through.
-        for end in [bend.from, bend.to, through] {
+        self.line(&bend.line(pointer), false);
+        for end in [bend.from, bend.to, pointer] {
             self.ring(end);
         }
     }
@@ -881,9 +889,32 @@ mod tests {
 
     #[test]
     fn a_bent_curve_passes_through_the_click() {
-        let line = bent([0.0, 0.0], [100.0, 0.0], [50.0, 40.0]);
+        let bend = Bend {
+            picture: sue_core::EntityId::new(),
+            from: [0.0, 0.0],
+            to: [100.0, 0.0],
+            sub: sub(CURVE),
+        };
+        let line = bend.line([50.0, 40.0]);
         assert!(near(line[0], [0.0, 0.0]) && near(line[48], [100.0, 0.0]));
         assert!(near(line[24], [50.0, 40.0]), "{:?}", line[24]);
+    }
+
+    #[test]
+    fn gentle_bend_uses_the_click_as_the_quadratic_control_point() {
+        let bend = Bend {
+            picture: sue_core::EntityId::new(),
+            from: [10.0, 20.0],
+            to: [110.0, 60.0],
+            sub: SubTool {
+                curve_control_point: true,
+                ..sub(CURVE)
+            },
+        };
+        let line = bend.line([20.0, -40.0]);
+        assert!(near(line[0], bend.from) && near(line[48], bend.to));
+        assert!(near(line[24], [40.0, 0.0]));
+        assert!(near(line[12], [20.0, 0.0]));
     }
 
     #[test]

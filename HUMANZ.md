@@ -4819,3 +4819,15 @@ Graph controls use the same channel names and respect track locks.
 The 2D transform handles call key_transform so they do not insert an
 extra camera sample. Picture clips in Sue Video use the same frame
 evaluation, with per-picture model and texture revisions in the cache.
+
+### Image sequences, pencil texture and Curve
+
+SequenceForm holds the Paper and crop choices. Frames renders an immutable
+snapshot. Its image-sequence loop compares the entire FrameView, including
+camera and motion channels, before reusing the last encoded image. Each
+frame still uses a distinct staged write. Movie and animated image output
+retain their own settings.
+
+Curve captures the bend mode on the first drag. Preview and committed
+stroke share one quadratic. The default through-point rule preserves old
+presets. Only the factory Pencil's texture settings changed.

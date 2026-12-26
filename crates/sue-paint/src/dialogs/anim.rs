@@ -220,7 +220,7 @@ impl AnimDialog {
         let rows: f32 = match self {
             Self::Timeline(_) => 11.5,
             Self::Movie(_) => 10.5,
-            Self::Sequence(_) => 11.0,
+            Self::Sequence(_) => 13.0,
             Self::Animated(_) => 9.0,
             Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 10.0),
             Self::AudioClip(_) => 14.0,
@@ -611,6 +611,23 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
         grid.row(&tr!("file-format"), |ui| {
             wm_ui::dropdown("anim-sequence-format", &mut form.format, &formats).show(ui, theme);
         });
+        if form.output.is_some() {
+            grid.row(&tr!("cel-export-area"), |ui| {
+                let choices = [tr!("cel-export-entire-canvas"), tr!("output-frame-label")];
+                let mut selected = usize::from(form.crop);
+                wm_ui::dropdown("anim-sequence-area", &mut selected, &choices).show(ui, theme);
+                form.crop = selected == 1;
+            });
+        }
+        grid.row("", |ui| {
+            tick(
+                ui,
+                "anim-sequence-paper",
+                &tr!("sequence-paper"),
+                &mut form.paper,
+                theme,
+            );
+        });
         grid.row(&tr!("scale"), |ui| {
             whole(
                 ui,
@@ -632,6 +649,9 @@ fn sequence_ui(ui: &mut Ui, form: &mut SequenceForm, theme: &Theme) -> Outcome {
         });
         range_rows(grid, &mut form.range, theme);
     });
+    if !form.paper && matches!(form.extension(), "jpg" | "jpeg" | "ppm") {
+        help(ui, &tr!("sequence-no-alpha"), theme);
+    }
     help(
         ui,
         &tr!(

@@ -2028,3 +2028,21 @@ In the Graph Editor, select the 3D layer and choose a camera channel
 to edit its curve. Horizontal camera turns can continue past 180 degrees.
 Reframing a held key keeps its hold. Sue Video also shows camera motion
 when it uses a Paint picture as a clip.
+
+### Image sequences, pencil texture and Curve
+
+Choose File > Export Animation > Image Sequence. If the canvas has an
+output frame, choose Entire canvas to keep artwork beyond that frame.
+Leave Include visible Paper layer checked for the existing appearance.
+Clear it for transparent backgrounds, then choose PNG. A painted white
+layer still appears in the export. Enter 0 as the first number if the
+receiving program expects filenames starting at zero.
+
+With Figure > Curve, drag the two endpoints and move the pointer to set
+the bend. By default the stroke runs through the point you click. With
+Gentle bend on, a click 40 px from the middle of a straight line raises
+the midpoint by 20 px. Save all settings as default keeps that choice.
+
+Try Pencil on a transparent layer with 100% opacity. The center shows
+more of the paper on both mouse and pen strokes. Existing custom tips
+and pressure settings are preserved.

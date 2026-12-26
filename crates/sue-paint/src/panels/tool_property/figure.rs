@@ -5,11 +5,21 @@
 use egui::Ui;
 
 use super::{Category, Rows};
-use crate::tools::{POLYGON, SATURATED_LINES, SPEED_LINES, SubTool};
+use crate::tools::{CURVE, POLYGON, SATURATED_LINES, SPEED_LINES, SubTool};
 
 /// The Figure sub tool's own rows.
 pub(super) fn figure_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
     match sub.mode {
+        CURVE => {
+            rows.check(
+                ui,
+                "figure-curve-control",
+                Category::Operation,
+                &tr!("curve-gentle-bend"),
+                Some(&tr!("curve-gentle-bend-hint")),
+                &mut sub.curve_control_point,
+            );
+        }
         SATURATED_LINES | SPEED_LINES => effect_rows(ui, rows, sub),
         1 | 2 | 3 | 4 | POLYGON => box_rows(ui, rows, sub),
         _ => {}

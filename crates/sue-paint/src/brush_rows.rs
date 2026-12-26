@@ -38,6 +38,8 @@ mod field {
     pub const TIPS: &str = "sue_paint.tips";
     /// The sub tool's mode.
     pub const MODE: &str = "sue_paint.mode";
+    /// The Figure tool's Curve uses the click as a control point.
+    pub const CURVE_CONTROL: &str = "sue_paint.curve_control_point";
 }
 
 /// The shape numbers of the pictures `sub`'s tip lays, in order (empty
@@ -138,6 +140,9 @@ pub(crate) fn to_preset(sub: &SubTool) -> Option<BrushPreset> {
     put(&mut preset, field::TIP, sub.tip.to_text().into_bytes());
     put(&mut preset, field::TIPS, names.join("\n").into_bytes());
     put(&mut preset, field::MODE, vec![sub.mode]);
+    if sub.tool == Tool::Figure && sub.mode == crate::tools::CURVE && sub.curve_control_point {
+        put(&mut preset, field::CURVE_CONTROL, vec![1]);
+    }
     sub.brush_rows.write_to(&mut preset);
     Some(preset)
 }
@@ -154,6 +159,9 @@ pub(crate) fn from_preset(tool: Tool, preset: &BrushPreset) -> SubTool {
     };
     if let Some(mode) = preset.extra(field::MODE).and_then(|bytes| bytes.first()) {
         sub.mode = *mode;
+    }
+    if tool == Tool::Figure && sub.mode == crate::tools::CURVE {
+        sub.curve_control_point = matches!(preset.extra(field::CURVE_CONTROL), Some([1]));
     }
     let mut rows = BrushRows::read_from(preset);
     let names: Vec<u32> = text(preset, field::TIPS)
@@ -666,6 +674,19 @@ mod tests {
         b.spray = Some(sue_brush::paint::Spray::default());
         sub.behaviours = Some(b);
         sub
+    }
+
+    #[test]
+    fn curve_defaults_keep_the_bend_mode_and_allow_switching_it_off() {
+        let mut sub = SubTool::builtin(Tool::Figure, "Curve").unwrap();
+        assert!(!sub.curve_control_point);
+        for gentle in [true, false] {
+            sub.curve_control_point = gentle;
+            let bytes = to_preset(&sub).unwrap().to_bytes();
+            sub = from_preset(Tool::Figure, &BrushPreset::from_bytes(&bytes).unwrap());
+            assert_eq!(sub.mode, crate::tools::CURVE);
+            assert_eq!(sub.curve_control_point, gentle);
+        }
     }
 
     #[test]

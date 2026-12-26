@@ -5336,3 +5336,10 @@ pose-imported-rig-required = Select an imported model with matching joints to us
 
 graph-camera-pan-x = Camera pan X
 graph-camera-pan-y = Camera pan Y
+
+sequence-paper = Include visible Paper layer
+sequence-frame-failed = Cannot render frame { $value }. No sequence was saved.
+sequence-no-alpha = This format saves transparent areas as white. Choose PNG to keep transparency.
+
+curve-gentle-bend = Gentle bend
+curve-gentle-bend-hint = Use the click as a control point. The curve bends halfway toward it. Turn off to draw through the click.

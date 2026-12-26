@@ -41,7 +41,21 @@ fn pencil(previous: bool) -> LineBrush {
 }
 
 fn paint(brush: &LineBrush, raster: &mut RasterTile2D, stroke: &[[f32; 2]], seed: u64) {
-    let mut settings = Settings::new(Device::MOUSE);
+    paint_with_pressure(brush, raster, stroke, seed, None);
+}
+
+fn paint_with_pressure(
+    brush: &LineBrush,
+    raster: &mut RasterTile2D,
+    stroke: &[[f32; 2]],
+    seed: u64,
+    pressure: Option<f32>,
+) {
+    let mut settings = Settings::new(if pressure.is_some() {
+        Device::Pen
+    } else {
+        Device::MOUSE
+    });
     settings.seed = seed;
     let colors = Colors {
         main: [0.0; 3],
@@ -50,7 +64,10 @@ fn paint(brush: &LineBrush, raster: &mut RasterTile2D, stroke: &[[f32; 2]], seed
     let mut packets = Recorder::new(ENGINE, brush.hash(), &settings, colors, Vec::new());
     for (i, &at) in stroke.iter().enumerate() {
         let kind = if i == 0 { Kind::Down } else { Kind::Move };
-        packets.take(Sample::new(kind, at, i as f64 * 0.008));
+        packets.take(Sample {
+            pressure,
+            ..Sample::new(kind, at, i as f64 * 0.008)
+        });
     }
     packets.take(Sample::new(
         Kind::Up,
@@ -70,6 +87,49 @@ fn paint(brush: &LineBrush, raster: &mut RasterTile2D, stroke: &[[f32; 2]], seed
 
 fn alpha(raster: &RasterTile2D, x: u32, y: u32) -> u8 {
     raster.bytes().unwrap()[((y * raster.width() + x) * 4 + 3) as usize]
+}
+
+#[test]
+fn pencil_shows_paper_through_the_center_and_tracks_pen_pressure() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let lead = pencil(false);
+    // The sheet's first long stroke, including the same paper coordinates
+    // and seed. Sample well inside both edges, away from the end caps.
+    let stroke: Vec<_> = (0..=216).map(|i| [80.0 + 4.0 * i as f32, 166.0]).collect();
+    let body = |pressure| {
+        let mut tile = RasterTile2D::new(1024, 192, PixelFormat::Rgba8).unwrap();
+        paint_with_pressure(&lead, &mut tile, &stroke, 1243, pressure);
+        let mut sum = 0_u32;
+        let mut open = 0;
+        let mut dark = 0;
+        let mut count = 0;
+        for y in 161..171 {
+            for x in 120..905 {
+                let a = alpha(&tile, x, y);
+                sum += u32::from(a);
+                open += i32::from(a < 64);
+                dark += i32::from(a > 224);
+                count += 1;
+            }
+        }
+        let mean = sum as f32 / count as f32;
+        eprintln!(
+            "{pressure:?}: center alpha {mean:.1} / 255, {open} open, {dark} dark of {count}"
+        );
+        if pressure.is_none() {
+            // Both the paper and the lead must show. A flat gray stripe
+            // could meet the mean alone.
+            assert!((165.0..205.0).contains(&mean));
+            assert!(open * 7 > count && dark * 2 > count);
+        }
+        mean
+    };
+    let mouse = body(None);
+    let light = body(Some(0.2));
+    let medium = body(Some(0.55));
+    let firm = body(Some(1.0));
+    assert!(light > 5.0 && light + 20.0 < medium && medium + 40.0 < firm);
+    assert!((mouse - firm).abs() < 5.0);
 }
 
 #[test]
@@ -108,7 +168,8 @@ fn pencil_edges_break_up_and_crossings_gain_less_density() {
     let edge: Vec<_> = (40..216).map(|x| alpha(&b, x, 137)).collect();
     assert!(edge.iter().any(|&a| a < 30));
     assert!(edge.iter().any(|&a| a > 80));
-    assert!(gain(&lead, b) < gain(&old, a));
+    let extra = gain(&lead, b);
+    assert!(extra < 15.0 && extra < gain(&old, a));
 
     // A small lead still makes a readable mark after mip filtering.
     let mut small = SubTool::builtin(Tool::Pencil, "Pencil").unwrap();

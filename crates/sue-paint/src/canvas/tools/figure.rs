@@ -11,7 +11,7 @@ use sue_wm::AppletContext;
 use super::Press;
 use super::corners::clicks_corners;
 use crate::canvas::shape::{
-    BEZIER_CLICK, Bend, Guides, bent, corner_line, filled, line_constrained, outline,
+    BEZIER_CLICK, Bend, Guides, corner_line, filled, line_constrained, outline,
 };
 use crate::manga;
 use crate::studio::{Gesture, SuePaint};
@@ -42,10 +42,7 @@ impl SuePaint {
             && let Some(bend) = self.figure_draft.bend.take()
             && self.picture() == Some(bend.picture)
         {
-            // The click that sets a Curve's bend: the line passes
-            // through it.
-            let line = bent(bend.from, bend.to, [p.x, p.y]);
-            self.stroke_line(line, &bend.sub, cx);
+            self.stroke_line(bend.line([p.x, p.y]), &bend.sub, cx);
             return;
         }
         if matches!(sub.mode, SATURATED_LINES | SPEED_LINES) {

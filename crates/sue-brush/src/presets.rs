@@ -633,16 +633,18 @@ fn make_builtin() -> Vec<BrushPreset> {
         // Graphite catches on the same raised fibres at crossings.
         // Take maximum coverage within a stroke, then apply the tooth
         // once. A little turn breaks up parallel rows of identical dabs.
+        // Leave more valleys open even at full pressure. The remaining
+        // 9% of plain coverage keeps a fine, filtered tip legible.
         pencil("sue.pencil.pencil", "Pencil", 10.0)
             .shape(GRAPHITE)
             .spacing(0.115)
             .turn_jitter(0.14)
             .aa(Weak)
-            .grain(0.8)
+            .grain(0.91)
             .paper("grain", Height, 0.48)
             .paper_angle(23.0)
-            .set(paint_key::TEXTURE_BRIGHTNESS, -0.30)
-            .set(paint_key::TEXTURE_CONTRAST, 0.16)
+            .set(paint_key::TEXTURE_BRIGHTNESS, -0.49)
+            .set(paint_key::TEXTURE_CONTRAST, 0.70)
             .pressure_min(0.5)
             .opacity_pressure_min(0.2)
             .stabilization(10),

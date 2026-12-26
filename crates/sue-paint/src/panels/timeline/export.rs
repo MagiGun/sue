@@ -131,12 +131,61 @@ impl Frames {
     }
 
     fn flatten(&self, view: &composite::FrameView) -> Option<RasterTile2D> {
+        self.flatten_area(view, self.output, true)
+    }
+
+    // The crop, format and Paper choice are constant for this snapshot.
+    // Reuse one encoded image only while every visual input is unchanged.
+    // Each exposure still gets its own file, number and cancellation check.
+    fn write_sequence(
+        &self,
+        form: &SequenceForm,
+        extension: &str,
+        steps: Steps<'_>,
+        mut write: impl FnMut(usize, &[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let area = if form.crop { self.output } else { None };
+        let scale = u64::from(form.scale.clamp(1, 400));
+        let mut previous = None;
+        let mut bytes = Vec::new();
+        for index in 0..self.len() {
+            steps.go_on()?;
+            steps.part(index, self.len(), 0.95);
+            let failed = || tr!("sequence-frame-failed", value = index + 1);
+            let view = self.view(index).ok_or_else(failed)?;
+            if previous.as_ref() != Some(&view) {
+                let frame = self
+                    .flatten_area(&view, area, form.paper)
+                    .ok_or_else(failed)?;
+                let size = [frame.width(), frame.height()]
+                    .map(|n| (u64::from(n) * scale / 100).max(1) as u32);
+                let frame = scaled(frame, size);
+                bytes = sue_io::encode_as(&frame, extension, 90, 7).map_err(|error| {
+                    tr!(
+                        "cannot-export-frame",
+                        value = index + 1,
+                        error = crate::why(&error)
+                    )
+                })?;
+                previous = Some(view);
+            }
+            write(index, &bytes)?;
+        }
+        Ok(())
+    }
+
+    fn flatten_area(
+        &self,
+        view: &composite::FrameView,
+        area: Option<[i64; 4]>,
+        paper: bool,
+    ) -> Option<RasterTile2D> {
         let options = RenderOptions {
-            paper: true,
+            paper,
             drafts: false,
         };
         let tile = composite::flatten_view(&self.arena, self.picture, options, Some(view))?;
-        match self.output {
+        match area {
             Some(rect) => cropped(&tile, rect),
             None => Some(tile),
         }
@@ -379,6 +428,7 @@ impl SuePaint {
         } else {
             let mut form = self.anim_ui.pending.sequence.clone().unwrap_or_default();
             form.range = range;
+            form.output = anim::setup::OutputFrame::of(arena, picture);
             AnimDialog::Sequence(form)
         };
         self.dialog = Some(Dialog::Anim(Box::new(dialog)));
@@ -585,30 +635,12 @@ impl SuePaint {
         let Some(first) = targets.first().cloned() else {
             return;
         };
-        let scale = form.scale.max(1);
         let held = first.clone();
         self.run_export(cx, What::Sequence, &first, move |steps| {
             let mut staged = Staged::default();
-            for (index, target) in targets.iter().enumerate() {
-                steps.go_on()?;
-                steps.part(index, targets.len(), 0.95);
-                let Some(frame) = frames.render(index) else {
-                    continue;
-                };
-                let size = [
-                    (u64::from(frame.width()) * u64::from(scale) / 100).max(1) as u32,
-                    (u64::from(frame.height()) * u64::from(scale) / 100).max(1) as u32,
-                ];
-                let frame = scaled(frame, size);
-                let bytes = sue_io::encode_as(&frame, &extension, 90, 7).map_err(|error| {
-                    tr!(
-                        "cannot-export-frame",
-                        value = index + 1,
-                        error = crate::why(&error)
-                    )
-                })?;
-                staged.write(target, &bytes)?;
-            }
+            frames.write_sequence(&form, &extension, steps, |index, bytes| {
+                staged.write(&targets[index], bytes)
+            })?;
             let files = staged.finish(&held, steps)?;
             Ok(Done {
                 frames: files,

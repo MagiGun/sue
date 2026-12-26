@@ -232,6 +232,46 @@ fn sue_paint_curve_is_dragged_then_bent_then_clicked() {
 }
 
 #[test]
+fn sue_paint_gentle_bend_previews_and_draws_half_the_pull() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut paint = PaintDriver::new("paint-figure-gentle-bend");
+    figure(&mut paint, "Curve");
+    paint.click_text("Tool Property");
+    paint.click_text("Gentle bend");
+    let middle = paint_middle(&paint.runtime);
+    let from = middle - vec2(120.0, 0.0);
+    let to = middle + vec2(120.0, 0.0);
+    let control = middle + vec2(0.0, 90.0);
+    drag_held(&mut paint, from, to, Modifiers::NONE);
+    let lines = step_lines(
+        &mut paint,
+        vec![egui::Event::PointerMoved(control)],
+        Modifiers::NONE,
+    );
+    let preview = lines
+        .iter()
+        .find(|line| {
+            line.len() > 10
+                && line[0].distance(from) < 3.0
+                && line.last().unwrap().distance(to) < 3.0
+        })
+        .expect("curve preview between the dragged endpoints");
+    let apex = preview[preview.len() / 2];
+    assert!(apex.distance(middle + vec2(0.0, 45.0)) < 3.0, "{apex:?}");
+    assert!(ink(&paint).is_empty());
+    click(&mut paint, control);
+    let drawn = ink(&paint);
+    assert!(!drawn.is_empty());
+    // Compare the rise relative to the width, independent of canvas zoom.
+    let [left, top, right, bottom] = bounds(&drawn);
+    let rise = (bottom - top) as f32 / (right - left) as f32;
+    assert!(
+        (rise - (apex.y - from.y) / (to.x - from.x)).abs() < 0.04,
+        "{rise}"
+    );
+}
+
+#[test]
 fn sue_paint_continuous_bezier_and_polygon_draw() {
     // A25V-14, FGV-35, FG-23: Direct draw has Continuous Curve, Bezier
     // Curve and Polygon; Lasso fill is not among them.

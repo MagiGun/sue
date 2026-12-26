@@ -1000,6 +1000,9 @@ pub struct SubTool {
     /// The Figure tool's rectangles, ellipses and polygons: draw the
     /// outline, fill the inside, or both (Line/Fill, `FIGURE_*`).
     pub line_fill: u8,
+    /// Use the Curve click as a quadratic control point for a gentler
+    /// bend. By default the curve passes through the click.
+    pub curve_control_point: bool,
     /// The Figure tool's saturated and speed lines: how they are laid.
     pub effect: crate::manga::EffectStyle,
     /// A ruler is laid on the layer being edited, else on a new layer of
@@ -1161,6 +1164,7 @@ impl SubTool {
             edge: true,
             text_style: 0,
             line_fill: FIGURE_LINE,
+            curve_control_point: false,
             effect: crate::manga::EffectStyle::default(),
             at_editing_layer: true,
             ruler_scale: 0.0,
