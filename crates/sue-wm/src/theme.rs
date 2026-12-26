@@ -53,7 +53,7 @@ pub struct Theme {
     /// Hairline thickness in points (1; [`Theme::hairline`] draws one
     /// physical pixel whatever this says).
     pub border_width: f32,
-    /// Rounding of controls (3; prefer [`Radius`]).
+    /// Rounding of controls (0; prefer [`Radius`]).
     pub control_radius: f32,
     /// Width of the category list in Settings.
     pub settings_sidebar_width: f32,
@@ -290,6 +290,7 @@ impl Theme {
         previous: Option<&Self>,
     ) {
         let visuals = self.visuals(caret_blink);
+        let touch = crate::widgets::is_touch(ctx);
         crate::ui::watch_focus(ctx);
         crate::ui::follow_pixels(ctx);
         ctx.all_styles_mut(move |style| {
@@ -307,8 +308,20 @@ impl Theme {
             .into();
             let margin = |space: Space| egui::Margin::same(space.pt() as i8);
             let spacing = &mut style.spacing;
-            spacing.item_spacing = egui::vec2(Space::P8.pt(), Space::P4.pt());
-            spacing.button_padding = egui::vec2(BUTTON_PADDING, Space::P4.pt());
+            let gap = if touch {
+                egui::vec2(Density::Touch.gap(), Density::Regular.gap())
+            } else {
+                egui::vec2(Density::Regular.gap(), Density::Compact.gap())
+            };
+            spacing.item_spacing = gap;
+            spacing.button_padding = egui::vec2(
+                if touch {
+                    BUTTON_PADDING
+                } else {
+                    Space::P8.pt()
+                },
+                gap.y,
+            );
             spacing.window_margin = margin(Space::P8);
             spacing.menu_margin = margin(Space::P4);
             spacing.interact_size.y = Density::Regular.control_height();
@@ -486,7 +499,7 @@ mod tests {
         let mut rice = RiceSchema::new();
         crate::register_rice(&mut rice).unwrap();
         let theme = Theme::from_rice(&rice);
-        assert_eq!(theme.control_radius, 3.0);
+        assert_eq!(theme.control_radius, 0.0);
         let visuals = theme.visuals(None);
         let widgets = &visuals.widgets;
         for widget in [
@@ -496,7 +509,7 @@ mod tests {
             &widgets.active,
             &widgets.open,
         ] {
-            assert_eq!(widget.corner_radius, CornerRadius::same(3));
+            assert_eq!(widget.corner_radius, CornerRadius::ZERO);
         }
         assert_eq!(visuals.window_corner_radius, CornerRadius::same(5));
         assert_eq!(visuals.menu_corner_radius, CornerRadius::same(5));
@@ -521,8 +534,8 @@ mod tests {
         assert_eq!(ctx.global_style().interaction.tooltip_delay, 0.5);
         // The spacing and the text styles come from the tokens.
         let style = ctx.global_style();
-        assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 4.0));
-        assert_eq!(style.spacing.button_padding, egui::vec2(12.0, 4.0));
+        assert_eq!(style.spacing.item_spacing, egui::vec2(4.0, 2.0));
+        assert_eq!(style.spacing.button_padding, egui::vec2(8.0, 2.0));
         assert_eq!(style.spacing.window_margin, egui::Margin::same(8));
         assert_eq!(style.spacing.menu_margin, egui::Margin::same(4));
         assert_eq!(style.spacing.interact_size.y, 28.0);

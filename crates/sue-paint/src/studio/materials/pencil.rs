@@ -1,0 +1,228 @@
+//! Mouse comparisons through Paint's sub tool, tip library and stroke
+//! replay. The PNG sheets are opt-in so normal tests never write files.
+
+use crate::{
+    canvas::engine::{behaviours_of, brush_of},
+    tools::{SubTool, Tool},
+    vector::LineBrush,
+};
+use sue_brush::{
+    input::{Device, Kind, Sample, Settings},
+    paint::Colors,
+    replay::{self, ENGINE, Recorder},
+    texture::{TextureMode, TextureSettings},
+};
+use sue_core::{PixelFormat, RasterTile2D};
+
+fn matched(mut sub: SubTool) -> LineBrush {
+    sub.tip.size = 22.5;
+    sub.tip.opacity = 1.0;
+    brush_of(&sub, false, false).unwrap()
+}
+
+fn pencil(previous: bool) -> LineBrush {
+    let mut sub = SubTool::builtin(Tool::Pencil, "Pencil").unwrap();
+    if previous {
+        // Reproduce the factory Pencil at fa1d7a17. Both versions use
+        // full tool opacity, overriding the old 90% starting value.
+        sub.tip.shape = 0;
+        sub.tip.turn_jitter = 0.0;
+        sub.tip.grain = 0.8;
+        sub.tip.spacing = 0.06;
+        let mut paint = behaviours_of(&sub);
+        paint.texture.as_mut().unwrap().settings = TextureSettings {
+            mode: TextureMode::Subtract,
+            strength: sub.tip.grain,
+            ..TextureSettings::default()
+        };
+        sub.behaviours = Some(paint);
+    }
+    matched(sub)
+}
+
+fn paint(brush: &LineBrush, raster: &mut RasterTile2D, stroke: &[[f32; 2]], seed: u64) {
+    let mut settings = Settings::new(Device::MOUSE);
+    settings.seed = seed;
+    let colors = Colors {
+        main: [0.0; 3],
+        sub: [1.0; 3],
+    };
+    let mut packets = Recorder::new(ENGINE, brush.hash(), &settings, colors, Vec::new());
+    for (i, &at) in stroke.iter().enumerate() {
+        let kind = if i == 0 { Kind::Down } else { Kind::Move };
+        packets.take(Sample::new(kind, at, i as f64 * 0.008));
+    }
+    packets.take(Sample::new(
+        Kind::Up,
+        *stroke.last().unwrap(),
+        stroke.len() as f64 * 0.008,
+    ));
+    replay::paint(
+        &packets.finish(),
+        &brush.preset,
+        brush.resources(),
+        raster,
+        [0, 0],
+        false,
+    )
+    .unwrap();
+}
+
+fn alpha(raster: &RasterTile2D, x: u32, y: u32) -> u8 {
+    raster.bytes().unwrap()[((y * raster.width() + x) * 4 + 3) as usize]
+}
+
+#[test]
+fn pencil_edges_break_up_and_crossings_gain_less_density() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let stroke: Vec<_> = (0..=56).map(|x| [16.0 + x as f32 * 4.0, 128.0]).collect();
+    let cross: Vec<_> = stroke.iter().map(|p| [p[1], p[0]]).collect();
+    let blank = || RasterTile2D::new(256, 256, PixelFormat::Rgba8).unwrap();
+    let center = |tile: &RasterTile2D| {
+        let mut total = 0;
+        for y in 122..134 {
+            for x in 122..134 {
+                total += u32::from(alpha(tile, x, y));
+            }
+        }
+        total as f32 / 144.0
+    };
+    let gain = |brush: &LineBrush, mut tile: RasterTile2D| {
+        let before = center(&tile);
+        paint(brush, &mut tile, &cross, 29);
+        let increase = center(&tile) - before;
+        eprintln!("center alpha {before:.1}, crossing adds {increase:.1} / 255");
+        assert!(before > 70.0);
+        increase
+    };
+    let old = pencil(true);
+    let lead = pencil(false);
+    assert!(old.resources().pictures.is_empty());
+    assert_eq!(lead.resources().pictures.len(), 1);
+    assert!(!lead.preset.build_up);
+    let (mut a, mut b, mut repeat) = (blank(), blank(), blank());
+    paint(&old, &mut a, &stroke, 11);
+    paint(&lead, &mut b, &stroke, 11);
+    paint(&lead, &mut repeat, &stroke, 11);
+    assert_eq!(b.bytes().unwrap(), repeat.bytes().unwrap());
+    let edge: Vec<_> = (40..216).map(|x| alpha(&b, x, 137)).collect();
+    assert!(edge.iter().any(|&a| a < 30));
+    assert!(edge.iter().any(|&a| a > 80));
+    assert!(gain(&lead, b) < gain(&old, a));
+
+    // A small lead still makes a readable mark after mip filtering.
+    let mut small = SubTool::builtin(Tool::Pencil, "Pencil").unwrap();
+    small.tip.size = 3.0;
+    let mut tile = blank();
+    paint(
+        &brush_of(&small, false, false).unwrap(),
+        &mut tile,
+        &stroke,
+        11,
+    );
+    let visible = (40..216)
+        .filter(|&x| alpha(&tile, x, 127).max(alpha(&tile, x, 128)) > 20)
+        .count();
+    assert!(visible > 130, "{visible} visible columns");
+}
+
+#[test]
+fn short_cleanup_marks_stop_at_the_mouse_and_saved_controls_win() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut pen = SubTool::builtin(Tool::Pen, "G-pen").unwrap();
+    pen.tip.size = 2.0;
+    pen.tip.aa = crate::brush::AntiAlias::None;
+    let line = brush_of(&pen, false, false).unwrap();
+    let mut tile = RasterTile2D::new(64, 32, PixelFormat::Rgba8).unwrap();
+    let path = [[12.0, 16.0], [19.0, 16.0], [26.0, 16.0], [33.0, 16.0]];
+    paint(&line, &mut tile, &path, 7);
+    assert!(alpha(&tile, 22, 16) > 0);
+    assert!((35..64).all(|x| (0..32).all(|y| alpha(&tile, x, y) == 0)));
+
+    pen.stabilization = 19;
+    pen.smart_shape = true;
+    pen.adjust_by_speed = true;
+    pen.flick = true;
+    let saved = crate::brush_rows::to_preset(&pen).unwrap();
+    let restored = crate::brush_rows::from_preset(Tool::Pen, &saved);
+    assert_eq!(restored.stabilization, 19);
+    assert!(restored.smart_shape && restored.adjust_by_speed && restored.flick);
+}
+
+fn sheet(brush: &LineBrush, name: &str) {
+    let mut tile = RasterTile2D::new(1024, 1024, PixelFormat::Rgba8).unwrap();
+    let mut strokes = Vec::new();
+    for x in 0..9 {
+        strokes.push(vec![[96.0 + x as f32 * 104.0, 80.0]]);
+    }
+    for row in 0..3 {
+        strokes.push(
+            (0..=216)
+                .map(|i| {
+                    let x = 80.0 + 4.0 * i as f32;
+                    let wave = (x * 0.015).sin() * (row as f32 * 32.0);
+                    [x, 166.0 + 120.0 * row as f32 + wave]
+                })
+                .collect(),
+        );
+    }
+    for i in 0..6 {
+        for sign in [-1.0, 1.0] {
+            strokes.push(
+                (0..=88)
+                    .map(|j| {
+                        let t = j as f32 / 88.0;
+                        [
+                            220.0 + i as f32 * 116.0 + sign * 140.0 * (2.0 * t - 1.0),
+                            540.0 + 244.0 * t,
+                        ]
+                    })
+                    .collect(),
+            );
+        }
+    }
+    strokes.push(
+        (0..=440)
+            .map(|i| {
+                let t = i as f32 * std::f32::consts::TAU / 440.0;
+                [512.0 + 430.0 * t.sin(), 900.0 + 68.0 * (4.0 * t).sin()]
+            })
+            .collect(),
+    );
+    for (i, stroke) in strokes.iter().enumerate() {
+        paint(brush, &mut tile, stroke, 1234 + i as u64);
+    }
+    assert!(tile.bytes().unwrap().chunks_exact(4).any(|p| p[3] != 0));
+    let png = sue_io::encode_png_rgba(1024, 1024, tile.bytes().unwrap()).unwrap();
+    let directory = std::path::PathBuf::from(std::env::var_os("SUE_PENCIL_SHEETS").unwrap());
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join(name), png).unwrap();
+}
+
+#[test]
+#[ignore = "set SUE_PENCIL_SHEETS to an output directory for visual comparison"]
+fn pencil_mouse_sheets() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    sheet(&pencil(false), "A.png");
+    sheet(&pencil(true), "B.png");
+}
+
+#[test]
+#[ignore = "set SUE_PENCIL_SUT to the tutorial pencil and SUE_PENCIL_SHEETS to an output directory"]
+fn pencil_imported_mouse_sheet() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let file = std::fs::read(std::env::var_os("SUE_PENCIL_SUT").unwrap()).unwrap();
+    let source = sue_io::brushes::read("pencil.sut", &file)
+        .unwrap()
+        .remove(0);
+    eprintln!("Imported tip and paper status {:?}", source.status);
+    assert!(!source.status.missing);
+    let (sub, _) = super::downloaded_sub_tool(Tool::Decoration, &source, None).unwrap();
+    let shape = crate::brush::shape(sub.tip.shape).unwrap();
+    assert!(shape.cover.contains(&0.0));
+    assert!(shape.cover.iter().any(|&a| a > 0.5));
+    let line = matched(sub);
+    assert_eq!(line.resources().pictures.len(), 1);
+    assert!(line.resources().paper.is_some());
+    sheet(&line, "imported.png");
+}

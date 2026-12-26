@@ -373,7 +373,7 @@ pub(super) fn skin(kind: ButtonKind, on: bool, theme: &Theme, visual: Visual) ->
             fill: if visual.pressed {
                 theme.fill_pressed()
             } else {
-                theme.fill_hover().gamma_multiply(hover)
+                theme.fill_hover().gamma_multiply(0.75 * hover)
             },
             stroke: Stroke::NONE,
             ink: theme.text,
@@ -444,7 +444,7 @@ fn paint_body(painter: &Painter, rect: Rect, radius: f32, skin: &Skin, _visual: 
 /// [`BUTTON_PADDING`](super::BUTTON_PADDING) in Regular.
 fn side_padding(theme: &Theme, density: Density) -> f32 {
     theme.space(match density {
-        Density::Compact => Space::P8,
+        Density::Compact => Space::P4,
         Density::Regular => Space::P12,
         Density::Touch => Space::P16,
     })
@@ -585,7 +585,7 @@ impl<'a> Button<'a> {
     fn lead_width(&self, theme: &Theme, density: Density) -> f32 {
         match self.lead() {
             Some(_) if self.label.is_empty() => density.icon(),
-            Some(_) => density.icon() + theme.space(Space::P8),
+            Some(_) => density.icon() + density.gap().max(theme.space(Space::P4)),
             None => 0.0,
         }
     }
@@ -1311,13 +1311,9 @@ pub(super) fn paint_inner_ring(
         ink.gamma_multiply(opacity.min(1.0)),
     );
     let gap = INNER_RING_GAP;
-    // Where the part meets its neighbour it has no corner of its own,
-    // but a ring with a sharp corner there reads as a mistake: it is
-    // rounded as the small radius, like every other corner of the ring.
-    let least = theme.radius(Radius::Sm);
+    // The inner ring follows the outline, including square corners.
     let inner = |radius: u8| {
         nested_radius(f32::from(radius), gap)
-            .max(least)
             .round()
             .clamp(0.0, 255.0) as u8
     };
@@ -2030,6 +2026,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn toolbar_hover_is_square_and_quieter_than_a_press() {
+        let mut bench = Bench::new();
+        let show =
+            |ui: &mut Ui, theme: &Theme| icon_button("star", Icon::Star, "Star").show(ui, theme);
+        let (idle, _) = bench.frame(Density::Compact, Vec::new(), show);
+        let (hovered, output) = bench.frame(
+            Density::Compact,
+            vec![egui::Event::PointerMoved(idle.rect.center())],
+            show,
+        );
+        assert!(hovered.hovered());
+        assert_eq!(hovered.rect, idle.rect);
+        let fill = bench.theme.fill_hover().gamma_multiply(0.75);
+        assert!(output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Rect(shape)
+                if shape.fill == fill && shape.corner_radius == CornerRadius::ZERO)
+        }));
     }
 
     #[test]

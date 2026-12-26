@@ -14,9 +14,11 @@ const ROWS: [[&str; 7]; 3] = [
         "layer.new.vector",
         "layer.new.folder",
         "layer.duplicate",
-        "layer.transfer_down",
         "layer.merge_down",
         "layer.delete",
+        // In the header on a full palette. Keep it in the overflow
+        // list too when the palette is narrow.
+        "palette.color",
     ],
     [
         "layer.toggle.lock",
@@ -25,7 +27,7 @@ const ROWS: [[&str; 7]; 3] = [
         "layer.toggle.reference",
         "layer.toggle.draft",
         "layer.toggle.layer_color",
-        "palette.color",
+        "layer.transfer_down",
     ],
     [
         "layer.mask.outside",
@@ -50,7 +52,7 @@ const QUICK: [&str; 13] = [
     "layer.mask.outside",
     "layer.toggle.lock_alpha",
     "palette.search",
-    "palette.color",
+    "layer.transfer_down",
     "palette.ruler",
 ];
 
@@ -68,7 +70,7 @@ struct Bar {
 }
 
 impl Bar {
-    fn new(area: Rect, side: f32, gap: f32, title: f32, row: f32) -> Self {
+    fn new(area: Rect, side: f32, gap: f32, title: f32, types: [f32; 2], row: f32) -> Self {
         let slots = Vec::with_capacity(21);
         let mut bar = Self {
             slots,
@@ -83,23 +85,38 @@ impl Bar {
         } else {
             1
         };
-        let columns = if full { 7 } else { across.min(7) };
-        let available = area.width() - (columns - 1) as f32 * gap;
-        let extra = if columns == 7 && available >= side * 6. + title + 2. * gap {
-            2. * gap
-        } else {
-            0.
-        };
-        let labeled = full && extra > 0.;
-        let lead = if labeled { title } else { 0. };
-        let others = if labeled { 6 } else { columns };
-        let width = ((available - lead - extra) / others as f32).max(0.);
         let height = if area.height() >= (side + 2. * gap) * lines as f32 + row {
             side + gap
         } else {
             side
         };
         for (line, group) in ROWS.iter().enumerate().take(lines) {
+            let columns = if full && line == 0 { 6 } else { across.min(7) };
+            let available = area.width() - (columns - 1) as f32 * gap;
+            // Name both layer types. Drop the glyphs before dropping
+            // the words, and never shrink an icon below its hit size.
+            let pair = if full && line == 0 {
+                types
+                    .into_iter()
+                    .find(|width| available >= side * 4.0 + width * 2.0)
+            } else {
+                None
+            };
+            let (lead_count, lead) = if let Some(width) = pair {
+                (2, width)
+            } else if full && available >= side * (columns - 1) as f32 + title {
+                (1, title)
+            } else {
+                (0, 0.0)
+            };
+            let rest = (columns - lead_count) as f32;
+            let spare = available - lead * lead_count as f32;
+            let extra = if full && spare >= rest * side + gap * 2.0 {
+                gap * 2.0
+            } else {
+                0.0
+            };
+            let width = ((spare - extra) / rest).max(0.0);
             let mut x = area.left();
             let y = area.top() + line as f32 * (height + gap);
             let split = [3, 3, 4][line];
@@ -116,13 +133,13 @@ impl Bar {
                 if divider {
                     x += extra;
                 }
-                let first = labeled && column == 0;
-                let w = if first { lead } else { width };
+                let labeled = column < lead_count;
+                let w = if labeled { lead } else { width };
                 let rect = Rect::from_min_size(pos2(x, y), vec2(w, height));
                 bar.slots.push(Slot {
                     command,
                     rect,
-                    lead: first.then_some(line),
+                    lead: labeled.then_some(if column == 0 { line } else { 3 }),
                     divider,
                 });
                 x += w + gap;
@@ -152,7 +169,12 @@ impl SuePaint {
             pos2(body.left() + edge, top),
             pos2(body.right() - edge, body.bottom()),
         );
-        let labels = [tr!("layer-bar-new"), tr!("layer-bar-lock"), tr!("mask")];
+        let labels = [
+            tr!("layer-bar-raster"),
+            tr!("layer-bar-lock"),
+            tr!("mask"),
+            tr!("vector"),
+        ];
         let title = labels
             .iter()
             .map(|text| {
@@ -162,7 +184,15 @@ impl SuePaint {
                     .x
             })
             .fold(0.0_f32, f32::max);
-        let bar = Bar::new(area, m.button, m.gap, title, m.row);
+        let text_width = [&labels[0], &labels[3]]
+            .into_iter()
+            .map(|text| {
+                button("layer-type-width", text)
+                    .size(ui.painter(), theme, Density::Compact)
+                    .x
+            })
+            .fold(0.0_f32, f32::max);
+        let bar = Bar::new(area, m.button, m.gap, title, [title, text_width], m.row);
         let mut clicked = None;
         self.layer_palette.buttons.clear();
         self.layer_palette.drop_targets.clear();
@@ -296,14 +326,20 @@ mod tests {
         for width in [76., 110., 144., 180., 202., 248., 296., 450.] {
             for height in [70., 104., 134., 300.] {
                 let area = Rect::from_min_size(pos2(0., 0.), vec2(width, height));
-                let bar = Bar::new(area, 24., 2., 68., 40.);
+                let bar = Bar::new(area, 24., 2., 80., [80., 56.], 40.);
                 let all = ROWS
                     .into_iter()
                     .flatten()
                     .filter(|id| bar.visible(id))
                     .count();
                 assert_eq!(bar.slots.len(), all + usize::from(bar.visible(MORE)));
-                assert!(all == 21 || bar.visible(MORE));
+                assert!(all == 20 || bar.visible(MORE));
+                assert!(!bar.visible("palette.color"), "the header owns the swatch");
+                if width >= 248. && height >= 134. {
+                    assert_eq!(bar.slots[0].lead, Some(0));
+                    assert_eq!(bar.slots[1].lead, Some(3));
+                    assert_eq!(bar.slots[1].command, "layer.new.vector");
+                }
                 assert!(bar.bottom <= height - 36., "width={width}, height={height}");
                 assert!(bar.visible("layer.new"));
                 assert!(bar.visible("layer.new.folder"));

@@ -6,7 +6,12 @@ use sue_picture::tools::Tool;
 fn sub_tools_take_their_preset_settings() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let pen = Tool::Pen.sub_tools();
-    assert_eq!((pen[0].stabilization, pen[0].flick), (10, true));
+    let g = &pen[0];
+    assert_eq!((g.name.as_str(), g.stabilization), ("G-pen", 0));
+    assert!(!g.adjust_by_speed && !g.flick && !g.smart_shape);
+    assert!(g.tip.taper_end > 0.0);
+    let mapping = &pen[2];
+    assert_eq!((mapping.stabilization, mapping.flick), (10, true));
     let dot = &pen[9];
     assert_eq!((dot.name.as_str(), dot.stabilization), ("Dot pen", 5));
     assert!(dot.adjust_by_speed && dot.smart_shape);

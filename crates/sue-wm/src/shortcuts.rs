@@ -414,6 +414,13 @@ fn press_of(chord: &Keybind) -> Option<(bool, bool, bool, egui::Key)> {
     })
 }
 
+/// Whether one press runs either spelling of a shortcut. Keep unsupported
+/// keys searchable by their own spelling without conflating them.
+#[must_use]
+pub fn same_press(a: &Keybind, b: &Keybind) -> bool {
+    a == b || press_of(a).is_some_and(|press| Some(press) == press_of(b))
+}
+
 /// The chords more than one of `rows` (a command and its chords) hold, in
 /// the order the chords first appear.
 #[must_use]

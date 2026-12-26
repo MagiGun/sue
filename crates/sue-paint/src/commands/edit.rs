@@ -101,11 +101,11 @@ fn redo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     step_history(cx, true);
 }
 
-/// Cut and Copy both take Sue Paint's own copy and then hand the same
-/// pixels to the system clipboard; `false` when nothing was copied.
+/// Cut and Copy both take Sue Paint's own copy. Only interactive copies
+/// outside auto actions also publish it to the system clipboard.
 fn copy_for_everyone(paint: &mut SuePaint, cx: &mut AppletContext<'_>) -> bool {
     let copied = paint.copy(cx);
-    if copied {
+    if copied && cx.view.interactive && !paint.auto.replaying && paint.auto.recording.is_none() {
         paint.share_clipboard();
     }
     copied
@@ -119,7 +119,15 @@ fn cut(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 
 fn copy(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if copy_for_everyone(paint, cx) {
-        cx.notify(tr!("copied"));
+        if paint
+            .clipboard
+            .as_ref()
+            .is_some_and(|clip| clip.is_transparent())
+        {
+            cx.notify(tr!("copied-transparent-pixels"));
+        } else {
+            cx.notify(tr!("copied"));
+        }
     }
 }
 

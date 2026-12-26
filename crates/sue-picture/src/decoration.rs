@@ -8,6 +8,8 @@
 //! jitter, and turning with the line. The shapes are drawn here from their
 //! geometry, so they are Sue's own and crisp at any size.
 
+mod graphite;
+
 use std::f32::consts::{PI, TAU};
 
 use crate::brush::{TipShape, register_shape};
@@ -65,6 +67,10 @@ fn coverage(inside: Inside) -> Vec<f32> {
 /// time it is asked for.
 #[must_use]
 pub fn shape(name: &str) -> u32 {
+    if name == sue_brush::presets::GRAPHITE {
+        static LEAD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        return *LEAD.get_or_init(|| register_shape(graphite::tip()));
+    }
     static IDS: std::sync::OnceLock<Vec<(&'static str, u32)>> = std::sync::OnceLock::new();
     let ids = IDS.get_or_init(|| {
         SHAPES

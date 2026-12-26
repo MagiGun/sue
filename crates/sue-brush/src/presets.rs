@@ -21,6 +21,10 @@ use sue_model::brush::{
     Texture, TextureMode as ModelTextureMode, TextureSource, TipSource, input, param,
 };
 
+/// The material name shared with the picture engine's generated point.
+/// Qualify it so a downloaded brush called Graphite stays independent.
+pub const GRAPHITE: &str = "Sue graphite point";
+
 /// The tools whose sub tools are brushes, by the key their presets' ids
 /// carry, in the tool palette's order. The Blend tool's blenders are
 /// brushes of the engine too (they paint nothing of their own).
@@ -109,6 +113,7 @@ struct Make {
     /// Which of Sue's papers the grain is, how it meets the stroke, and
     /// how large it is laid (`None`: the plain grain, multiplied, at 1).
     paper: Option<(&'static str, TextureMode, f32)>,
+    paper_angle: f32,
     /// What the mixing carries of its own paint, how far it drags what
     /// it picked up, how much it softens (`None`: fully loaded, no drag,
     /// no softening, as 0.0.75 mixed).
@@ -148,6 +153,7 @@ impl Make {
             size_pressure: (true, 0.15),
             opacity_pressure: false,
             paper: None,
+            paper_angle: 0.0,
             wet: None,
             density_pressure: None,
             watercolor: None,
@@ -208,6 +214,12 @@ impl Make {
 
     fn grain(mut self, value: f32) -> Self {
         self.grain = value;
+        self
+    }
+
+    /// Keep the paper fixed to the canvas but turn its fibres away from the axes.
+    fn paper_angle(mut self, degrees: f32) -> Self {
+        self.paper_angle = degrees;
         self
     }
 
@@ -348,6 +360,16 @@ impl Make {
         self
     }
 
+    /// Respond directly on short cleanup strokes. The pressure curve
+    /// and speed taper are independent of correction and flick extension.
+    fn direct(mut self) -> Self {
+        self.preset.input.stabilization = 0;
+        self.preset.input.by_speed = false;
+        self.preset.input.flick = false;
+        self.preset.input.smart_shape = false;
+        self
+    }
+
     fn flick(mut self) -> Self {
         self.preset.input.flick = true;
         self
@@ -397,6 +419,7 @@ impl Make {
             let mut texture = Texture::new(TextureSource::Grain);
             if let Some((name, mode, scale)) = self.paper {
                 texture.scale = scale;
+                texture.rotation = self.paper_angle;
                 texture.mode = match mode {
                     TextureMode::Subtract | TextureMode::Height => ModelTextureMode::Subtract,
                     _ => ModelTextureMode::Multiply,
@@ -549,14 +572,9 @@ fn make_builtin() -> Vec<BrushPreset> {
     let scattered = |make: Make| make.scatter(1.0).size_jitter(0.55).turn_jitter(1.0);
 
     vec![
-        // The Pen tool: Clip Studio Paint's pen sub tools in its order,
-        // with its default settings (size, opacity, hardness, density,
-        // anti-aliasing, stabilization, and starting and ending by
-        // speed, so a slow line keeps its size from the first point).
-        pen("sue.pen.g_pen", "G-pen", 10.0)
-            .tapered()
-            .stabilization(10)
-            .flick(),
+        // The Pen tool in Clip Studio Paint's order. Only the G-pen
+        // starts without correction, for small cleanup marks.
+        pen("sue.pen.g_pen", "G-pen", 10.0).tapered().direct(),
         pen("sue.pen.grainy_g_pen", "Grainy G-pen", 10.0)
             .pressure_min(0.05)
             .grain(0.3)
@@ -612,15 +630,19 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .no_size_pressure()
             .stabilization(10),
-        // The Sketch tool (once the Pencil tool), with Clip Studio
-        // Paint's default settings; its paper textures are Sue's grain.
-        // Graphite: the paper's valleys hold back what the lead lays,
-        // a light touch catching only its high spots.
+        // Graphite catches on the same raised fibres at crossings.
+        // Take maximum coverage within a stroke, then apply the tooth
+        // once. A little turn breaks up parallel rows of identical dabs.
         pencil("sue.pencil.pencil", "Pencil", 10.0)
-            .opacity(0.9)
+            .shape(GRAPHITE)
+            .spacing(0.115)
+            .turn_jitter(0.14)
             .aa(Weak)
             .grain(0.8)
-            .paper("grain", Subtract, 1.0)
+            .paper("grain", Height, 0.48)
+            .paper_angle(23.0)
+            .set(paint_key::TEXTURE_BRIGHTNESS, -0.30)
+            .set(paint_key::TEXTURE_CONTRAST, 0.16)
             .pressure_min(0.5)
             .opacity_pressure_min(0.2)
             .stabilization(10),

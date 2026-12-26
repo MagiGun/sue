@@ -183,6 +183,38 @@ impl Metrics {
     }
 }
 
+/// Keep a separate, directly editable number even in narrow palettes.
+/// The track gives up its space before the field or the blend list does.
+struct Header {
+    color: Option<Rect>,
+    blend: Rect,
+    track: Option<Rect>,
+    number: Rect,
+}
+
+fn header(area: Rect, density: Density, gap: f32) -> Header {
+    let swatch = density.icon() * 2.0 + gap * 2.0;
+    let least = density.min_hit();
+    let field = density.number_box();
+    let span = |left, right| Rect::from_min_max(pos2(left, area.top()), pos2(right, area.bottom()));
+    let color = (area.width() >= swatch + field * 2.0 + gap * 2.0)
+        .then(|| span(area.left(), area.left() + swatch));
+    let start = color.map_or(area.left(), |rect| rect.right() + gap);
+    let field_width = field.min((area.right() - start - gap - least).max(least));
+    let number = span(area.right() - field_width, area.right());
+    let end = number.left() - gap;
+    let room = end - start;
+    let blend_width = (room * 0.58).max(field);
+    let track = (room >= blend_width + gap + least).then(|| span(start + blend_width + gap, end));
+    let blend = span(start, track.map_or(end, |rect| rect.left() - gap));
+    Header {
+        color,
+        blend,
+        track,
+        number,
+    }
+}
+
 /// The icon of the shared set named `name`, or a plain one.
 fn wm_icon(name: &str) -> WmIcon {
     WmIcon::from_name(name).unwrap_or(WmIcon::Layers)
@@ -220,11 +252,18 @@ fn palette_button(
             Some(on) => sue_wm::ui::toggle_button(id, label, on),
             None => sue_wm::ui::button(id, label),
         };
-        control
+        // Both creation buttons keep their type names at laptop widths.
+        // Their icons come back as soon as they also fit.
+        let with_icon = sue_wm::ui::button("layer-width", label)
             .icon(icon)
-            .ghost()
-            .enabled(enabled)
-            .show_at(ui, rect, theme)
+            .size(ui.painter(), theme, Density::of(ui))
+            .x;
+        let control = if with_icon <= rect.width() {
+            control.icon(icon)
+        } else {
+            control
+        };
+        control.ghost().enabled(enabled).show_at(ui, rect, theme)
     } else {
         let mut button = sue_wm::ui::icon_button(id, icon, "")
             .enabled(enabled)
@@ -343,7 +382,55 @@ impl SuePaint {
         }
     }
 
-    /// The blend mode and opacity of the current layer, in `area`.
+    /// Palette color is a label for the layer and its timeline track.
+    /// Show the current color on the button itself, beside the arrow.
+    fn palette_color_button(&mut self, ui: &Ui, rect: Rect, cx: &AppletContext<'_>, theme: &Theme) {
+        let name = tr!("change-palette-color");
+        let enabled = self.layer().is_some();
+        let open = self.layer_palette.color_menu;
+        let response = sue_wm::ui::toggle_button("layer-color-dropdown", "", open)
+            .enabled(enabled)
+            .show_at(ui, rect, theme);
+        response
+            .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, open, &name));
+        let side = Density::of(ui).icon();
+        let gap = theme.space(Space::P4);
+        let arrow = Rect::from_center_size(
+            pos2(rect.right() - gap - side / 2.0, rect.center().y),
+            egui::Vec2::splat(side),
+        );
+        sue_wm::icons::paint(ui.painter(), arrow, WmIcon::ChevronDown, theme.text);
+        let swatch = Rect::from_center_size(
+            pos2((rect.left() + arrow.left()) / 2.0, rect.center().y),
+            egui::Vec2::splat(side),
+        );
+        let color = self
+            .layer()
+            .and_then(|id| doc::palette_color(&cx.world.arena, id));
+        if let Some(color) = color {
+            let [r, g, b] = crate::color::bytes(color.to_space(sue_core::ColorSpace::Srgb).rgb);
+            ui.painter()
+                .rect_filled(swatch, theme.radius(Radius::Xs), Color32::from_rgb(r, g, b));
+        } else {
+            ui.painter().line_segment(
+                [swatch.left_bottom(), swatch.right_top()],
+                Stroke::new(sue_wm::ui::hairline_width(), theme.text_muted()),
+            );
+        }
+        ui.painter().rect_stroke(
+            swatch,
+            theme.radius(Radius::Xs),
+            Stroke::new(sue_wm::ui::hairline_width(), theme.text_muted()),
+            StrokeKind::Inside,
+        );
+        let help = tr!("layer-palette-color-hint");
+        if tooltip(response, &Tip::new(&name).help(&help), theme).clicked() {
+            self.layer_palette.color_menu = !open;
+        }
+    }
+
+    /// The palette color, blend mode and opacity of the current layer.
+    /// Leave the color menu in More when even the number hardly fits.
     fn blend_and_opacity(
         &mut self,
         ui: &mut Ui,
@@ -351,7 +438,7 @@ impl SuePaint {
         current: Option<&doc::LayerInfo>,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
-    ) {
+    ) -> Option<Rect> {
         let arena = &cx.world.arena;
         let folder = current.is_some_and(|info| doc::is_folder(arena, info.id));
         let modes: &[BlendMode] = if folder {
@@ -367,45 +454,74 @@ impl SuePaint {
         let mut chosen = modes.iter().position(|mode| *mode == blend).unwrap_or(0);
         let can_blend = current.is_some_and(|info| info.kind != LayerKind::Paper);
         let gap = theme.space(Space::P4);
-        let field = theme.space(Space::P48) + theme.space(Space::P16);
-        let split = area.left() + (area.width() * 0.45).max(field);
-        let blend_rect = Rect::from_min_max(area.min, pos2(split - gap, area.bottom()));
-        // One opacity control: the value bar, dragged anywhere and typed
-        // into its number (D5).
-        let bar_rect = Rect::from_min_max(pos2(split, area.top()), area.max);
+        let density = if area.height() >= Density::Touch.control_height() {
+            Density::Touch
+        } else {
+            Density::Compact
+        };
+        let controls = header(area, density, gap);
         let mut opacity = current.map_or(100.0, |info| f64::from(info.style.opacity) * 100.0);
-        let (changed, bar) = Density::Compact.scope(ui, |ui| {
+        let (changed, number, slider) = density.scope(ui, |ui| {
+            if let Some(color) = controls.color {
+                self.palette_color_button(ui, color, cx, theme);
+            }
             let label = tr!("blending-mode");
             let changed = sue_wm::ui::dropdown("sue-paint-blend", &mut chosen, &names)
                 .label(&label)
                 .enabled(can_blend)
-                .show_at(ui, blend_rect, theme)
+                .show_at(ui, controls.blend, theme)
                 .changed();
-            let opacity_name = tr!("opacity");
-            let bar = sue_wm::ui::slider("sue-paint-layer-opacity", &mut opacity, 0.0..=100.0)
-                .name(&opacity_name)
-                .decimals(0)
-                .suffix(&tr!("lt-percent"))
-                .default_value(100.0)
-                .enabled(current.is_some())
-                .show_at(ui, bar_rect, theme);
-            (changed, bar)
+            let name = tr!("opacity");
+            let number = sue_wm::ui::number_field(
+                ("layer-opacity-percent", current.map(|info| info.id)),
+                &mut opacity,
+            )
+            .label(&name)
+            .range(0.0..=100.0)
+            .step(1.0)
+            .decimals(0)
+            .suffix(&tr!("lt-percent"))
+            .default_value(100.0)
+            .enabled(current.is_some())
+            .show_at(ui, controls.number, theme);
+            let help = tr!("layer-opacity-type-hint");
+            let number = tooltip(number, &Tip::new(&name).help(&help), theme);
+            let slider = controls.track.map(|track| {
+                sue_wm::ui::slider("sue-paint-layer-opacity", &mut opacity, 0.0..=100.0)
+                    .field(false)
+                    .name(&name)
+                    .decimals(0)
+                    .default_value(100.0)
+                    .enabled(current.is_some())
+                    .show_at(ui, track, theme)
+            });
+            (changed, number, slider)
         });
         let Some(info) = current else {
-            return;
+            return controls.color;
         };
         // The wheel over the list steps it, and each step shows on the
         // canvas at once (the dropdown changes as it is stepped).
         if changed && let Some(mode) = modes.get(chosen) {
             Self::apply(cx, doc::set(info.id, picture::BLEND, mode.name()));
         }
+        let response = slider
+            .as_ref()
+            .filter(|bar| {
+                bar.changed()
+                    || bar.drag_stopped()
+                    || bar.clicked()
+                    || (bar.lost_focus() && !number.changed())
+            })
+            .unwrap_or(&number);
         self.live_property(
             cx,
-            &bar,
+            response,
             info.id,
             picture::OPACITY,
             Value::Float(opacity / 100.0),
         );
+        controls.color
     }
 
     pub(crate) fn layer_panel(
@@ -458,16 +574,20 @@ impl SuePaint {
             body.min + egui::Vec2::splat(edge),
             egui::Vec2::new(body.width() - edge * 2.0, control),
         );
-        self.blend_and_opacity(ui, top, current.as_ref(), cx, theme);
+        let color = self.blend_and_opacity(ui, top, current.as_ref(), cx, theme);
         let (clicked, below) = Density::Compact.scope(ui, |ui| {
             self.palette_buttons(ui, body, top.bottom() + metrics.gap * 2.0, cx, theme)
         });
-        let anchor = self
-            .layer_palette
-            .buttons
-            .iter()
-            .find(|(_, command)| *command == "palette.color")
-            .map(|(rect, _)| *rect);
+        if let Some(anchor) = color {
+            self.layer_palette.buttons.push((anchor, "palette.color"));
+        }
+        let anchor = color.or_else(|| {
+            self.layer_palette
+                .buttons
+                .iter()
+                .find(|(_, command)| *command == "palette.color")
+                .map(|(rect, _)| *rect)
+        });
         if let Some(command) = clicked {
             self.palette_command(command, cx);
             return;
@@ -547,6 +667,18 @@ impl SuePaint {
         if !self.layer_palette.color_menu {
             return;
         }
+        // The press opening the swatch is outside the popover. Let the
+        // popover start listening for outside clicks on the next frame.
+        if ui.input(|input| {
+            input.pointer.any_click()
+                && input
+                    .pointer
+                    .latest_pos()
+                    .is_some_and(|p| anchor.contains(p))
+        }) {
+            ui.ctx().request_repaint();
+            return;
+        }
         let mut open = true;
         let mut chosen = None;
         let current = self
@@ -559,7 +691,12 @@ impl SuePaint {
             &mut open,
             theme,
             |ui| {
-                let density = Density::Compact;
+                let density = if anchor.height() >= Density::Touch.control_height() {
+                    Density::Touch
+                } else {
+                    Density::Compact
+                };
+                ui.spacing_mut().item_spacing.y = theme.space(Space::P2);
                 let width = theme.space(Space::P8) * 20.0;
                 let options = std::iter::once(("none", None)).chain(
                     doc::PALETTE_COLORS
@@ -2078,6 +2215,45 @@ impl SuePaint {
             };
             ui.painter().rect_filled(badge, 2.0, theme.void);
             sue_wm::icons::paint(ui.painter(), badge.shrink(1.0), WmIcon::Link, color);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layer_header_preserves_the_number_and_touch_targets_as_space_runs_out() {
+        for density in [Density::Compact, Density::Touch] {
+            let least = density.min_hit();
+            for width in [132.0, 174.0, 208.0, 236.0, 284.0, 360.0, 560.0] {
+                let area =
+                    Rect::from_min_size(Pos2::ZERO, egui::vec2(width, density.control_height()));
+                let layout = header(area, density, 4.0);
+                let mut right = area.left();
+                for rect in [
+                    layout.color,
+                    Some(layout.blend),
+                    layout.track,
+                    Some(layout.number),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    assert!(rect.left() >= right, "{density:?} {width}: {rect:?}");
+                    assert!(rect.width() >= least && rect.height() >= least);
+                    right = rect.right();
+                }
+                assert_eq!(right, area.right());
+                assert!(layout.number.width() >= density.number_box());
+                if width >= 236.0 {
+                    assert!(layout.color.is_some());
+                }
+                if width >= 360.0 {
+                    assert!(layout.track.is_some());
+                }
+            }
         }
     }
 }

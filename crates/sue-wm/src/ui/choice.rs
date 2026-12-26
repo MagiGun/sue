@@ -482,6 +482,13 @@ pub struct Segmented<'a, T> {
     enabled: bool,
     full_width: bool,
     icons_only: bool,
+    samples: Option<Samples<'a>>,
+}
+
+#[derive(Clone, Debug)]
+struct Samples<'a> {
+    name: &'a str,
+    paint: fn(&Painter, Rect, usize, Color32),
 }
 
 /// What a [`Segmented`] answers with.
@@ -508,10 +515,20 @@ pub fn segmented<T: AsRef<str>>(
         enabled: true,
         full_width: false,
         icons_only: false,
+        samples: None,
     }
 }
 
 impl<'a, T: AsRef<str>> Segmented<'a, T> {
+    /// Show a sample of each setting in place of text or icons. The
+    /// options still name the individual choices for tooltips and
+    /// assistive technology. The group is announced as `name`.
+    /// The callback gets the sample square, option index and ink color.
+    pub fn samples(mut self, name: &'a str, paint: fn(&Painter, Rect, usize, Color32)) -> Self {
+        self.samples = Some(Samples { name, paint });
+        self
+    }
+
     /// Gives the options icons, in their order.
     pub fn icons(mut self, icons: &'a [Icon]) -> Self {
         self.icons = icons;
@@ -538,7 +555,7 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
     }
 
     fn label(&self, index: usize) -> &str {
-        if self.icons_only && self.icons.get(index).is_some() {
+        if self.samples.is_some() || (self.icons_only && self.icons.get(index).is_some()) {
             ""
         } else {
             self.options[index].as_ref()
@@ -561,6 +578,9 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
 
     /// The width a cell takes when nothing stretches it.
     fn cell_width(&self, index: usize, painter: &Painter, theme: &Theme, density: Density) -> f32 {
+        if self.samples.is_some() {
+            return density.icon_button();
+        }
         let label = self.label(index);
         let mut width = Self::cell_padding(theme, density) * 2.0;
         if self.icons.get(index).is_some() {
@@ -649,7 +669,10 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
         let enabled = self.enabled && ui.is_enabled();
         let id = control_id(ui, self.salt);
         let response = ui.interact(rect, id, egui::Sense::hover());
-        response.widget_info(|| WidgetInfo::new(Role::RadioGroup));
+        response.widget_info(|| match &self.samples {
+            Some(samples) => WidgetInfo::labeled(Role::RadioGroup, enabled, samples.name),
+            None => WidgetInfo::new(Role::RadioGroup),
+        });
         let cells = self.cells(rect, ui.painter(), theme, density);
         let mut picked = None;
         let members: Vec<Response> = cells
@@ -774,6 +797,31 @@ impl<'a, T: AsRef<str>> Segmented<'a, T> {
             } else {
                 mix(theme.text_muted_on(track), theme.text, visual.hover)
             };
+            if let Some(samples) = &self.samples {
+                let side = density
+                    .icon()
+                    .min((cell.width().min(cell.height()) - theme.space(Space::P4)).max(0.0));
+                let square = Rect::from_center_size(cell.center(), Vec2::splat(side));
+                (samples.paint)(painter, square, index, ink);
+                // An outline keeps the selected sample distinct in monochrome.
+                if on {
+                    painter.rect_stroke(
+                        *cell,
+                        corner_of(index),
+                        Stroke::new(super::hairline_width(), ink),
+                        StrokeKind::Inside,
+                    );
+                }
+                paint_inner_ring(
+                    painter,
+                    *cell,
+                    corner_of(index),
+                    theme.focus(),
+                    visual.focus,
+                    theme,
+                );
+                continue;
+            }
             let label = self.label(index);
             let icon = self.icons.get(index).copied();
             let side = density.icon();
@@ -1368,6 +1416,9 @@ mod tests {
                 .bare()
                 .show(ui, theme);
             let _ = segmented("views", &["Pages", "Outline"], Some(1)).show(ui, theme);
+            let _ = segmented("samples", &["Left sample", "Right sample"], Some(1))
+                .samples("Direction", |_, _, _, _| {})
+                .show(ui, theme);
             let _ = segmented("marks", &["Favorites"], Some(0))
                 .icons(&[Icon::Star])
                 .icons_only()
@@ -1391,6 +1442,8 @@ mod tests {
         assert_ne!(node(&output, "All layers").2, Some(Toggled::False));
         assert_eq!(node(&output, "Portrait").0, NodeRole::RadioButton);
         assert_eq!(node(&output, "Landscape").2, Some(Toggled::True));
+        assert_eq!(node(&output, "Direction").0, NodeRole::RadioGroup);
+        assert_eq!(node(&output, "Right sample").2, Some(Toggled::True));
         // A switch is a checkbox.
         assert_eq!(node(&output, "Autosave").0, NodeRole::CheckBox);
         assert_eq!(node(&output, "Autosave").2, Some(Toggled::True));

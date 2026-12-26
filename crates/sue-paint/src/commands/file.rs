@@ -110,8 +110,8 @@ fn new_from_clipboard(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<
     };
     paint.make_picture(cx, &spec);
     paint.clipboard = Some(Clip {
-        raster: clip.raster.clone(),
         origin: [0, 0],
+        ..clip.clone()
     });
     paint.paste(cx, &tr!("pasted"));
     paint.clipboard = Some(clip);

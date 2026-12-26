@@ -7,7 +7,7 @@ use egui::Ui;
 use super::brush::{color_jitter, dynamic_row, starting_and_ending};
 use super::shape;
 use super::{Category, Rows};
-use crate::brush::{AntiAlias, Tip};
+use crate::brush::Tip;
 use crate::brush_rows::BrushWork;
 use crate::tools::{SubTool, Tool};
 
@@ -106,22 +106,7 @@ pub(super) fn paint_properties(
         100.0,
     );
 
-    let tip = &mut sub.tip;
-    let levels: Vec<String> = AntiAlias::ALL.iter().map(|level| level.label()).collect();
-    let mut level = AntiAlias::ALL
-        .iter()
-        .position(|found| *found == tip.aa)
-        .unwrap_or(0);
-    if rows.choice(
-        ui,
-        "anti-aliasing",
-        Category::AntiAliasing,
-        &tr!("anti-aliasing"),
-        &mut level,
-        &levels,
-    ) {
-        tip.aa = AntiAlias::ALL[level];
-    }
+    rows.anti_aliasing(ui, "anti-aliasing", &mut tip.aa);
     rows.slider_u32(
         ui,
         "stabilization",

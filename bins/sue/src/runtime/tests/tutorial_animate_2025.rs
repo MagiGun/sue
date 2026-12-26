@@ -702,6 +702,7 @@ fn step_010_011_012_a_template_pasted_from_another_canvas_goes_above_paper_and_i
         [source[2] - source[0], source[3] - source[1]],
         "the whole template"
     );
+    assert_eq!(sue_paint::doc::folder_of(arena(&paint), pasted), None);
     // Step 11: its row dragged onto Paper's row lands right above Paper,
     // outside the animation folder.
     let name = name_of(&paint, pasted);

@@ -414,7 +414,10 @@ fn step_00_11_50_fgv_6_palette_colors_in_parent_folder_and_on_canvas() {
         "the new layer is in the folder"
     );
     paint.click_text(&layer_name);
-    pen_stroke(&mut paint, 0.0);
+    // A solid swatch keeps the picker on fully covered pixels at every
+    // zoom, independent of the pen's edge and the dock width.
+    paint.command("edit.fill");
+    paint.settle(4);
     paint.command("layer.palette_color.red");
     paint.settle(4);
     let chip = format!("{} inside", label_of("layer.palette_color.red"));

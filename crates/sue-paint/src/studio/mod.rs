@@ -637,6 +637,7 @@ pub(crate) struct LiveProperty {
 pub(crate) struct Clip {
     pub raster: RasterTile2D,
     pub origin: [u32; 2],
+    pub cel: bool,
 }
 
 /// Sue Paint.
@@ -1512,6 +1513,8 @@ pub(crate) struct WarpSession {
     pub layer: EntityId,
     pub size: [u32; 2],
     pub before: Vec<u8>,
+    /// Only allocate a masked source if this layer has a selection.
+    pub selected: Option<Vec<u8>>,
     pub pins: Vec<crate::warp::Pin>,
     pub shown: Vec<crate::warp::Pin>,
     /// The layer's offset in the picture.
@@ -1520,6 +1523,7 @@ pub(crate) struct WarpSession {
     pub shown_settings: Option<crate::warp::PuppetSettings>,
     /// The original silhouette is invariant while a pin is dragged.
     pub silhouette: Option<crate::warp::PuppetMesh>,
+    pub binding: Option<crate::warp::PuppetBinding>,
     /// Pairs of source and bent triangles drive both preview and Apply.
     pub mesh: Vec<(crate::warp::Triangle, crate::warp::Triangle)>,
     /// Keep the original pixels on the canvas while previewing over them.

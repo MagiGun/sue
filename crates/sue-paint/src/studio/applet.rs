@@ -179,9 +179,27 @@ impl SueApplet for SuePaint {
         let mut page = crate::prefs::page(&self.manifest().title());
         // Each Auto Action can be given a key too.
         if let Some(keys) = page.keys.as_mut() {
-            keys.groups.push(self.auto_key_group());
+            keys.groups.push(self.auto.auto_key_group());
         }
         Some(page)
+    }
+
+    fn live_keymap(&self, catalog: &sue_wm::Catalog) -> Option<sue_wm::KeyMap> {
+        let mut keys = crate::prefs::keymap(&self.manifest().title());
+        let group = if self.auto.loaded {
+            self.auto.auto_key_group()
+        } else {
+            // Settings can open on Sue START before the palettes load.
+            let folder = catalog
+                .folders
+                .get("paint")
+                .map(std::path::PathBuf::as_path);
+            let mut saved = crate::extras::AutoActions::default();
+            saved.load(crate::extras::read(folder, crate::extras::AUTO_FILE).as_deref());
+            saved.auto_key_group()
+        };
+        keys.groups.push(group);
+        Some(keys)
     }
 
     fn setting_choices(&self) -> Vec<(String, Vec<Choice>)> {

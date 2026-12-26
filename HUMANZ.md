@@ -4765,3 +4765,16 @@ Surrounding cel preview owns its two number keys only while armed. It
 previews temporary frame views and releases on Escape or focus loss.
 Auto Action creation only selects and names an entry. Recording owns
 its own start and stop commands and can append to an existing entry.
+
+### Drawing controls and workspace preferences
+
+The shortcut editor keeps a sparse draft and submits changed bindings in
+one history transaction. The appearance preference resolves old automatic
+settings to 100 percent and keeps native display density separate.
+
+Windows clipboard access stays in sue-platform. Bitmap decoding belongs
+to sue-io and layer placement uses the existing document transaction.
+The selected brush mask supplies the tip cursor. Puppet Warp triangulates
+the coverage mask and propagates pin influence along the connected mesh.
+The same vertices drive the guide, preview and committed pixels. High
+coverage complexity can reduce the resolution of the generated mesh.

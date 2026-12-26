@@ -457,7 +457,7 @@ impl Shell {
     /// the slider that changes it is not scaled out from under the
     /// pointer; letting go applies it.
     fn apply_scale(&mut self, ctx: &egui::Context) {
-        let scale = crate::scale::zoom_for(ctx, self.config.ui_scale);
+        let scale = self.config.ui_scale.factor();
         if (ctx.zoom_factor() - scale).abs() < f32::EPSILON {
             return;
         }
@@ -876,7 +876,9 @@ impl Shell {
     pub fn ui(&mut self, root: &mut Ui, io: &mut ShellIo<'_>, now: Instant) {
         let _language = sue_lang::scope(&crate::sue_language(&io.world.rice));
         let ctx = root.ctx().clone();
-        crate::widgets::set_touch(&ctx, self.form_factor() != FormFactor::Desktop);
+        let touch = self.form_factor() != FormFactor::Desktop;
+        let touch_changed = crate::widgets::is_touch(&ctx) != touch;
+        crate::widgets::set_touch(&ctx, touch);
         crate::widgets::set_own_frames(&ctx, self.own_frame);
         // The window's title: `Sue`, or what the open studio has open.
         let title = self
@@ -903,7 +905,7 @@ impl Shell {
         };
         self.last_frame = Some(now);
 
-        if self.applied_theme.as_ref() != Some(&self.theme) {
+        if touch_changed || self.applied_theme.as_ref() != Some(&self.theme) {
             self.theme
                 .apply(&ctx, self.config.caret_blink, self.applied_theme.as_ref());
             ctx.options_mut(|options| {

@@ -1491,7 +1491,30 @@ impl SuePaint {
             crate::launchers::note_mark(ui.ctx(), "transform.pivot", screen(session.pivot_point()));
         }
         let modal = self.touch_popup() || self.sheet.is_some();
-        let action = self.transform_bar(ui, viewport, cx, theme);
+        let bar_room = if sue_wm::widgets::is_touch(ui.ctx()) {
+            viewport
+        } else {
+            let mut grips = corners.clone();
+            if let Some(mesh) = &session.mesh {
+                grips.extend(mesh.to.iter().map(|point| screen(*point)));
+            } else {
+                for edge in 0..4 {
+                    grips.push(corners[edge].lerp(corners[(edge + 1) % 4], 0.5));
+                }
+                grips.push(stalk_of(&quad.map(screen), crate::canvas::marks::STALK).1);
+                grips.push(screen(session.pivot_point()));
+            }
+            let prior = ui
+                .ctx()
+                .memory(|m| m.area_rect(Id::unique("sue-paint-transform-bar")));
+            let height = prior.map_or(68.0, |rect| rect.height()) + 2.0 * theme.space(Space::P4);
+            let mut room = viewport;
+            if self.transform_launcher && room.height() >= 340.0 && room.width() >= 340.0 {
+                room.max.y -= 44.0;
+            }
+            clear_bar_room(room, &grips, height, self.grab_reach)
+        };
+        let action = self.transform_bar(ui, bar_room, compact::needed(ui, viewport), cx, theme);
         // The Transform launcher, under the box.
         let mut action = action;
         if self.transform_launcher
@@ -1600,6 +1623,7 @@ impl SuePaint {
         &mut self,
         ui: &mut Ui,
         viewport: Rect,
+        compact_bar: bool,
         cx: &AppletContext<'_>,
         theme: &Theme,
     ) -> Option<BarAction> {
@@ -1620,7 +1644,7 @@ impl SuePaint {
             .shadow(theme.elevation(Elevation::Raised))
             .inner_margin(egui::Margin::same(theme.space(Space::P4).round() as i8));
         let touch = sue_wm::widgets::is_touch(ui.ctx());
-        let small = touch || compact::needed(ui, viewport);
+        let small = touch || compact_bar;
         let band = if touch {
             let band = self
                 .touch
@@ -2148,9 +2172,57 @@ enum BarAction {
     Ok,
 }
 
+/// Place the desktop toolbar where the user can still grab the box.
+/// Try the normal top edge first, then the lower edge, then the nearest
+/// clear band between handles on a nearly full-screen selection.
+fn clear_bar_room(viewport: Rect, points: &[Pos2], height: f32, padding: f32) -> Rect {
+    let last = viewport.bottom() - height;
+    if last <= viewport.top() {
+        return viewport;
+    }
+    let visible = |p: &Pos2| viewport.contains(*p);
+    let clear = |top: f32| {
+        points
+            .iter()
+            .copied()
+            .filter(visible)
+            .all(|p| p.y <= top - padding || p.y >= top + height + padding)
+    };
+    if clear(viewport.top()) {
+        return viewport;
+    }
+    let top = if clear(last) {
+        last
+    } else {
+        let mut rows: Vec<_> = points
+            .iter()
+            .copied()
+            .filter(visible)
+            .map(|p| p.y)
+            .collect();
+        rows.sort_by(f32::total_cmp);
+        rows.windows(2)
+            .find(|pair| pair[1] - pair[0] >= height + 2.0 * padding)
+            .map_or(viewport.top(), |pair| pair[0] + padding)
+    };
+    Rect::from_min_max(pos2(viewport.left(), top), viewport.max)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_bar_leaves_the_rotation_and_top_resize_handles_clear() {
+        let view = Rect::from_min_max(pos2(0., 0.), pos2(640., 480.));
+        let mut grips = vec![pos2(200., 14.), pos2(220., 55.)];
+        let room = clear_bar_room(view, &grips, 80., 10.);
+        assert_eq!(room.top(), 400.);
+        grips.push(pos2(250., 465.));
+        let room = clear_bar_room(view, &grips, 80., 10.);
+        assert!(room.top() >= 65. && room.top() + 80. <= 455.);
+        assert_eq!(clear_bar_room(view, &[pos2(100., 250.)], 80., 10.), view);
+    }
 
     fn session(mode: Mode) -> TransformSession {
         let mut session = TransformSession {

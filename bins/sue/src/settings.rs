@@ -65,6 +65,9 @@ fn label_of(entry: &RiceEntry) -> String {
 /// description that would only say the setting's name again reads empty
 /// in the language database (`{""}`), and Settings shows none.
 fn description_of(entry: &RiceEntry) -> Option<String> {
+    if entry.path() == sue_wm::scale::UI_SCALE_KEY {
+        return Some(tr!("fixed-interface-scale"));
+    }
     entry
         .description()
         .map(|english| {
@@ -91,6 +94,9 @@ fn named_choice(value: &str) -> bool {
 /// The name of choice `value` of the setting at `path`, in the language in
 /// use.
 fn choice_of(path: &str, value: &str) -> String {
+    if path == sue_wm::scale::UI_SCALE_KEY {
+        return format!("{value}%");
+    }
     if named_choice(value) {
         let key = format!("{}.{value}", rice_message(path));
         sue_lang::text_or("rice", &key, &choice_label(value))
@@ -211,11 +217,11 @@ fn tip_of(entry: &RiceEntry) -> (String, String) {
 /// Catches the next key press while Settings records a shortcut, before
 /// the frame starts: the studio under the Settings window never sees it,
 /// so recording R does not also pick the Rotate tool.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 struct Recorder(std::sync::Arc<std::sync::Mutex<Recording>>);
 
 /// What [`Recorder`] holds between frames.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Recording {
     /// A shortcut is being recorded: the next press is caught.
     armed: bool,
@@ -270,7 +276,15 @@ impl egui::plugin::Plugin for KeyRecorder {
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let mut state = self.0.state();
-        if !state.armed || state.caught.is_some() || ctx.cumulative_pass_nr() > state.pass + 1 {
+        if !state.armed {
+            return;
+        }
+        if ctx.cumulative_pass_nr() > state.pass + 1 {
+            state.armed = false;
+            state.caught = None;
+            return;
+        }
+        if state.caught.is_some() {
             return;
         }
         let pressed = input
@@ -302,6 +316,9 @@ pub struct Settings {
     /// The shortcut being recorded: its setting, and which chord (`None`
     /// adds one).
     recording: Option<(String, Option<usize>)>,
+    recorder: Recorder,
+    key_editor: keys::Editor,
+    last_pass: Option<u64>,
     texts: HashMap<String, String>,
     error: Option<String>,
     /// On a phone: a page is open (with a back arrow) instead of the list
@@ -524,6 +541,15 @@ impl Settings {
                 })
             }
             RiceParameter::EnumChoice { value, options } => {
+                // The file lists the fallback first. Show percentages in order.
+                let mut sorted;
+                let options = if entry.path() == sue_wm::scale::UI_SCALE_KEY {
+                    sorted = options.clone();
+                    sorted.sort_unstable_by_key(|value| value.parse::<u16>().unwrap_or_default());
+                    &sorted
+                } else {
+                    options
+                };
                 let labels: Vec<String> = options
                     .iter()
                     .map(|option| choice_of(entry.path(), option))
@@ -701,7 +727,7 @@ impl Settings {
             return edit;
         }
         let index = recording?;
-        self.record_chord(ui, value, index)
+        self.record_chord(value, index)
             .map(|next| Edit::Set(path, RiceValue::Keybind(next)))
     }
 
@@ -710,11 +736,10 @@ impl Settings {
     /// result.
     fn record_chord(
         &mut self,
-        ui: &Ui,
         current: &sue_rice::Keybinds,
         index: Option<usize>,
     ) -> Option<sue_rice::Keybinds> {
-        let (key, modifiers) = Recorder::of(ui.ctx()).take()?;
+        let (key, modifiers) = self.recorder.take()?;
         self.recording = None;
         if key == egui::Key::Escape && modifiers.is_none() {
             return None;
@@ -1027,19 +1052,36 @@ impl SueApplet for Settings {
     fn navigate(&mut self, target: &str) -> bool {
         // A deep link shows its page, not the last search.
         self.pending = Some(target.to_owned());
+        self.key_editor = keys::Editor::default();
+        self.recording = None;
         self.filter.clear();
         self.notice = None;
         true
     }
 
     fn captures_keys(&self) -> bool {
-        self.recording.is_some()
+        self.recording.is_some() && self.recorder.state().armed
     }
 
     fn window_ui(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
         let theme = cx.theme.clone();
         let pages = all_pages(cx.catalog, cx.rice());
-        Recorder::of(ui.ctx()).arm(self.recording.is_some(), ui.ctx().cumulative_pass_nr());
+        // Closing the sheet discards a rehearsal, even on reopening it
+        // without a deep link. Never resume a hidden key capture.
+        let pass = ui.ctx().cumulative_pass_nr();
+        if self
+            .last_pass
+            .replace(pass)
+            .is_some_and(|last| pass > last + 1)
+        {
+            self.key_editor = keys::Editor::default();
+            self.recording = None;
+            self.notice = None;
+        }
+        // A click away, including on the window close button, ends capture.
+        if ui.input(|input| input.pointer.any_pressed()) {
+            self.recording = None;
+        }
         self.words = pages
             .iter()
             .flat_map(|page| page.search.iter().cloned())
@@ -1064,6 +1106,8 @@ impl SueApplet for Settings {
             FormFactor::Tablet | FormFactor::Mobile => Density::Touch,
         };
         density.scope(ui, |ui| self.sheet_ui(ui, full, form, &pages, cx, &theme));
+        self.recorder = Recorder::of(ui.ctx());
+        self.recorder.arm(self.recording.is_some(), pass);
     }
 }
 
@@ -1086,9 +1130,16 @@ impl Settings {
         let narrow = full.width() < theme.space(Space::P48) * 14.0;
         if (form == FormFactor::Mobile && upright) || narrow {
             self.stacked = true;
+            // A wide sheet can start an edit without opening a stacked
+            // page. Keep its Apply and Cancel controls in reach on resize.
+            self.opened |= self.key_editor.dirty() || self.recording.is_some();
             let mut body = ui.new_child(egui::UiBuilder::new().max_rect(full.shrink(margin)));
             if self.opened || !self.filter.trim().is_empty() {
-                if back_row(&mut body, theme) {
+                if body
+                    .add_enabled_ui(!self.key_editor.dirty(), |ui| back_row(ui, theme))
+                    .inner
+                {
+                    self.recording = None;
                     self.opened = false;
                     self.filter.clear();
                 }
@@ -1129,6 +1180,10 @@ impl Settings {
             sidebar.min + vec2(pad, pad),
             egui::pos2(sidebar.right() - pad, sidebar.bottom()),
         )));
+        // Keep a draft out of the global filter's immediate-edit rows.
+        if self.key_editor.dirty() {
+            side.disable();
+        }
         self.filter_box(&mut side, theme);
         side.add_space(pad);
         side.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
@@ -1137,6 +1192,8 @@ impl Settings {
             ui.spacing_mut().item_spacing.y = egui::Vec2::ZERO.y;
             if let Some(index) = page_list(ui, pages, chosen, false, theme) {
                 self.page = index;
+                self.recording = None;
+                self.notice = None;
                 self.filter.clear();
             }
         });
@@ -1266,6 +1323,9 @@ impl Settings {
             .hint(&hint)
             .label(&name)
             .show(ui, theme);
+        if response.changed() {
+            self.recording = None;
+        }
         let help = tr!("filter-settings-hint");
         ui::tooltip(response, &Tip::new(&name).help(&help), theme);
     }
@@ -1278,6 +1338,14 @@ impl Settings {
     fn page_ui(&mut self, ui: &mut Ui, pages: &[SettingsPage], cx: &mut AppletContext<'_>) {
         let theme = cx.theme.clone();
         let needle = self.filter.trim().to_lowercase();
+        if needle.is_empty()
+            && pages
+                .get(self.page)
+                .is_some_and(|page| page.id == "keymaps")
+        {
+            self.shortcut_page(ui, cx);
+            return;
+        }
         let title = if needle.is_empty() {
             pages
                 .get(self.page)
@@ -1498,6 +1566,16 @@ mod tests {
     #[test]
     fn choices_read_like_words() {
         assert_eq!(choice_label("high-refresh"), "High refresh");
+    }
+
+    #[test]
+    fn scale_choices_show_percentages_and_no_automatic_mode() {
+        let _english = sue_lang::scope(sue_lang::ENGLISH);
+        let path = sue_wm::scale::UI_SCALE_KEY;
+        assert_eq!(choice_of(path, "75"), "75%");
+        let rice = every_setting();
+        let description = description_of(rice.entry(path).unwrap()).unwrap();
+        assert!(!description.to_lowercase().contains("auto"));
     }
 
     /// Every setting Sue declares, with its English name, description and

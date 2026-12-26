@@ -434,6 +434,26 @@ fn the_sue_menu_follows_the_context() {
 }
 
 #[test]
+fn reloading_a_saved_auto_scale_keeps_other_settings_edits() {
+    let (mut runtime, root) = runtime("reload-scale");
+    let path = runtime.engine.rice_path();
+    for (saved, expected, layout) in [("125", "125", "desktop"), ("auto", "100", "tablet")] {
+        let source = format!(
+            "[display]\nui_scale = \"{saved}\" # {{auto|100|125|150|175|200}}\ninterface = \"{layout}\" # {{auto|desktop|tablet|phone}}\n"
+        );
+        write_atomic(&path, source.as_bytes()).unwrap();
+        runtime.reload_rice();
+        assert_eq!(runtime.engine.config.ui_scale.as_rice(), expected);
+        assert_eq!(runtime.engine.config.interface, layout);
+    }
+    runtime.persist().unwrap().unwrap();
+    let rice = RiceSchema::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(rice.get_str(sue_wm::scale::UI_SCALE_KEY), Some("100"));
+    assert_eq!(rice.get_str(sue_wm::INTERFACE_KEY), Some("tablet"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_interface_setting_switches_start_and_sue_paint_and_stays() {
     let (host, root) = temp_host("layout");
     let ctx = egui::Context::default();

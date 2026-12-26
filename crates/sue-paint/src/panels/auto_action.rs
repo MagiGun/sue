@@ -922,14 +922,15 @@ impl SuePaint {
             self.play_auto_id(&id, cx);
         }
     }
+}
 
+impl AutoActions {
     /// The Keyboard Shortcuts group of the Auto Actions, so each can be
     /// given a key in Settings.
     pub(crate) fn auto_key_group(&self) -> sue_wm::KeyGroup {
         sue_wm::KeyGroup {
             title: tr!("auto-actions"),
             commands: self
-                .auto
                 .all_sets()
                 .into_iter()
                 .flat_map(|set| {
@@ -949,7 +950,9 @@ impl SuePaint {
                 .collect(),
         }
     }
+}
 
+impl SuePaint {
     /// The Auto Action palette.
     pub(crate) fn auto_tab(
         &mut self,

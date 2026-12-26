@@ -12,10 +12,14 @@ macro_rules! tr {
     ($($arg:tt)*) => { sue_lang::tr!("settings", $($arg)*) };
 }
 
-use egui::{Align, Layout, RichText, Ui};
+mod editor;
+pub(super) use editor::Editor;
+
+use egui::{RichText, Ui};
+use std::collections::{HashMap, HashSet};
 use sue_rice::{Keybind, Keybinds, RiceParameter, RiceSchema, RiceValue};
 use sue_wm::shortcuts::{self, Conflict, SparseKeys};
-use sue_wm::ui::Tip;
+use sue_wm::ui::{self, Space, Tip};
 use sue_wm::{AppletContext, KeyCommand, KeyGroup, KeyMap};
 
 use super::{Edit, Settings};
@@ -105,9 +109,10 @@ fn holder_of(name: &str) -> Holder {
 /// Each command of `map` once, with its chords as set now.
 fn rows_of(rice: &RiceSchema, map: &KeyMap) -> Vec<(String, Keybinds)> {
     let sparse = SparseKeys::read(rice, &map.section);
-    let mut rows: Vec<(String, Keybinds)> = Vec::new();
+    let mut rows = Vec::new();
+    let mut seen = HashSet::new();
     for command in map.commands() {
-        if rows.iter().any(|(known, _)| known == &command.command) {
+        if !seen.insert(&command.command) {
             continue;
         }
         let chords = shortcuts::chords_among(
@@ -157,7 +162,7 @@ pub(super) fn others(resolved: &Resolved, me: &str, chord: &Keybind) -> Vec<Hold
         .iter()
         .filter(|conflict| {
             conflict.commands.iter().any(|name| name == me)
-                && conflict_press(&conflict.chord) == conflict_press(chord)
+                && shortcuts::same_press(&conflict.chord, chord)
         })
         .flat_map(|conflict| conflict.commands.iter())
         .filter(|name| name.as_str() != me)
@@ -165,14 +170,12 @@ pub(super) fn others(resolved: &Resolved, me: &str, chord: &Keybind) -> Vec<Hold
         .collect()
 }
 
-/// A chord as presses tell them apart (Ctrl and Super are one).
-fn conflict_press(chord: &Keybind) -> (bool, bool, bool, String) {
-    (
-        chord.modifiers.ctrl || chord.modifiers.super_key,
-        chord.modifiers.alt,
-        chord.modifiers.shift,
-        format!("{:?}", chord.key),
-    )
+/// Search for the same press the dispatcher and conflict warnings use.
+fn has_press(chords: &Keybinds, key: &Keybind) -> bool {
+    chords
+        .chords()
+        .iter()
+        .any(|chord| shortcuts::same_press(chord, key))
 }
 
 /// What `holder` is called, in the language in use: a command of `map` by
@@ -220,7 +223,7 @@ pub(super) fn take_from(
         .find(|(name, _)| name == command)?;
     let mut left = Keybinds::default();
     for kept in chords.chords() {
-        if conflict_press(kept) != conflict_press(chord) {
+        if !shortcuts::same_press(kept, chord) {
             left.push(*kept);
         }
     }
@@ -235,16 +238,20 @@ pub(super) fn finds(needle: &str, group: &str, label: &str, name: &str, chords: 
         || label.to_lowercase().contains(needle)
         || name.to_lowercase().contains(needle)
         || group.to_lowercase().contains(needle)
-        || chords
-            .chords()
-            .iter()
-            .any(|chord| chord.to_string().to_lowercase() == needle)
+        || (!chords.is_empty() && needle.parse().is_ok_and(|key| has_press(chords, &key)))
+}
+
+/// The dedicated editor reads the proposed settings. Inline rows in
+/// the global search read the live ones. Both use the same controls.
+struct Table<'a> {
+    map: &'a KeyMap,
+    maps: &'a [KeyMap],
+    rice: &'a RiceSchema,
+    theme: &'a sue_wm::Theme,
+    dedicated: bool,
 }
 
 impl Settings {
-    /// The rows of key map `id`: a group per menu, each closed until
-    /// opened (open while searching), with a mark on its title while a
-    /// key in it is held twice.
     pub(super) fn keys_ui(
         &mut self,
         ui: &mut Ui,
@@ -252,155 +259,266 @@ impl Settings {
         needle: &str,
         cx: &mut AppletContext<'_>,
     ) {
-        let Some(map) = cx.catalog.keymap(id).cloned() else {
+        let Some(map) = cx.catalog.keymap(id) else {
             return;
         };
-        let theme = cx.theme.clone();
-        let maps = cx.catalog.keymaps.clone();
-        let resolved = resolve(cx.rice(), &map, &maps);
-        // A map of one group (Sue's own keys) is its rows under the
-        // page's heading, with no title of its own to open.
-        let folds = map.groups.len() > 1;
+        super::words(
+            ui,
+            &tr!("keys-inline"),
+            ui::TextRole::Caption,
+            true,
+            cx.theme,
+        );
+        let table = Table {
+            map,
+            maps: &cx.catalog.keymaps,
+            rice: cx.rice(),
+            theme: cx.theme,
+            dedicated: false,
+        };
+        if let (_, Some(edit)) = self.key_groups(ui, &table, needle) {
+            self.apply(cx, edit);
+        }
+    }
+
+    /// Expand matching categories on search. A user can still collapse an
+    /// individual group without losing the current search.
+    fn key_groups(&mut self, ui: &mut Ui, table: &Table<'_>, needle: &str) -> (bool, Option<Edit>) {
+        let Table {
+            map,
+            maps,
+            rice,
+            theme,
+            dedicated,
+        } = *table;
+        let resolved = resolve(rice, map, maps);
+        let chord = needle.parse::<Keybind>().ok();
+        let chords: HashMap<_, _> = resolved
+            .rows
+            .iter()
+            .map(|(key, chords)| (key.as_str(), chords))
+            .collect();
+        let mut found = false;
         let mut edit = None;
-        for group in &map.groups {
+        for (index, group) in map.groups.iter().enumerate() {
+            if dedicated && !self.key_editor.includes(map, index) {
+                continue;
+            }
             let shown: Vec<_> = group
                 .commands
                 .iter()
-                .filter(|command| {
-                    let chords = resolved
-                        .rows
-                        .iter()
-                        .find(|(name, _)| name == &command.command)
-                        .map(|(_, chords)| chords.clone())
-                        .unwrap_or_default();
-                    finds(
-                        needle,
-                        &group.title,
-                        &command.label,
-                        &command.command,
-                        &chords,
-                    )
+                .filter_map(|command| {
+                    let keys = *chords.get(command.command.as_str())?;
+                    let matches = if dedicated {
+                        self.key_editor.matches(needle, chord, map, command, keys)
+                    } else {
+                        finds(needle, &group.title, &command.label, &command.command, keys)
+                    };
+                    matches.then_some((command, keys))
                 })
                 .collect();
             if shown.is_empty() {
                 continue;
             }
+            found = true;
             let held_twice = shown
                 .iter()
-                .filter(|command| {
+                .filter(|(command, _)| {
                     resolved
                         .conflicts
                         .iter()
                         .any(|conflict| conflict.commands.contains(&command.command))
                 })
                 .count();
-            let key = format!("keys/{id}/{}", group.title);
-            let title = if held_twice == 0 {
-                group.title.clone()
+            let mut title = if dedicated {
+                editor::category_title(map, group)
             } else {
-                tr!(
-                    "keys-group-held-twice",
-                    group = group.title.as_str(),
-                    count = held_twice
-                )
+                group.title.clone()
             };
-            if folds && !self.fold(ui, &key, &title, needle.is_empty(), &theme) {
+            if held_twice != 0 {
+                title = tr!(
+                    "keys-group-held-twice",
+                    group = title.as_str(),
+                    count = held_twice
+                );
+            }
+            let key = (map.id.as_str(), index);
+            if dedicated {
+                if !self
+                    .key_editor
+                    .group(ui, key, &title, theme, &mut self.recording)
+                {
+                    continue;
+                }
+            } else if map.groups.len() > 1
+                && !self.fold(
+                    ui,
+                    &format!("keys/{}/{}", map.id, group.title),
+                    &title,
+                    needle.is_empty(),
+                    theme,
+                )
+            {
                 continue;
             }
-            for command in shown {
-                if let Some(next) = self.key_row(ui, &map, &maps, &resolved, command, cx) {
-                    edit = Some(next);
+            ui.push_id(key, |ui| {
+                for (command, keys) in shown {
+                    if let Some(next) = self.key_row(ui, table, &resolved, command, keys) {
+                        self.recording = None;
+                        if dedicated {
+                            self.key_editor.pin(map, command);
+                        }
+                        edit = Some(next);
+                    }
                 }
-            }
+            });
         }
-        if let Some(edit) = edit {
-            self.apply(cx, edit);
-        }
+        (found, edit)
     }
 
-    /// One command's row: its name, its keys as chips (a click changes
-    /// one, the cross takes it away, + adds one), and a line for each
-    /// key another command holds too.
     fn key_row(
         &mut self,
         ui: &mut Ui,
-        map: &KeyMap,
-        maps: &[KeyMap],
+        table: &Table<'_>,
         resolved: &Resolved,
         command: &KeyCommand,
-        cx: &AppletContext<'_>,
+        chords: &Keybinds,
     ) -> Option<Edit> {
-        let theme = cx.theme.clone();
-        let rice = cx.rice();
+        let Table {
+            map,
+            maps,
+            rice,
+            theme,
+            dedicated,
+        } = *table;
         let name = command.command.as_str();
-        let chords = resolved
-            .rows
-            .iter()
-            .find(|(known, _)| known == name)
-            .map(|(_, chords)| chords.clone())
-            .unwrap_or_default();
         let recording_id = format!("{}#{name}", map.section);
         let recording = self
             .recording
             .as_ref()
             .filter(|(known, _)| known == &recording_id)
             .map(|(_, index)| *index);
+        let set = |keys: &Keybinds| {
+            let (path, value) = shortcuts::bind(rice, &map.section, name, keys);
+            Edit::Set(path, value)
+        };
+        let remove = |index| {
+            let mut next = chords.clone();
+            next.remove(index);
+            set(&next)
+        };
         let mut edit = None;
+        let expanded = dedicated && self.key_editor.expanded(&recording_id);
         let width = ui.available_width();
-        ui.horizontal(|ui| {
-            ui.set_width(width);
-            ui.label(
-                RichText::new(&command.label)
-                    .size(theme.ui_size)
-                    .color(theme.text),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let adding = recording == Some(None);
-                if sue_wm::ui::icon_button(
-                    ("sue-key-add", name),
-                    sue_wm::icons::Icon::Plus,
-                    &tr!("add-another-shortcut-as-many-as"),
-                )
-                .selected(adding)
-                .show(ui, &theme)
-                .clicked()
-                {
-                    self.recording = Some((recording_id.clone(), None));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = theme.space(Space::P4);
+            if dedicated {
+                let row = ui::tree_row(("shortcut-command", name), &command.label)
+                    .depth(1)
+                    .expanded(expanded)
+                    .row(|row| {
+                        row.width(if width < theme.space(Space::P48) * 8.0 {
+                            width
+                        } else {
+                            width * 0.50
+                        })
+                    })
+                    .show(ui, theme);
+                let help = tr!("keys-details-hint");
+                let tip = Tip::new(&command.label).help(&help);
+                if ui::tooltip(row.response, &tip, theme).clicked() || row.toggled {
+                    self.key_editor.toggle(&recording_id);
+                    self.recording = None;
                 }
-                if adding {
-                    sue_wm::ui::chip(("sue-key-new", name), &tr!("press-keys-ellipsis"), true)
-                        .show(ui, &theme);
-                }
-                for (index, chord) in chords.chords().iter().enumerate().rev() {
-                    let on = recording == Some(Some(index));
-                    let text = if on {
-                        tr!("press-keys-ellipsis")
-                    } else {
-                        chord.to_string()
-                    };
-                    let take = tr!("take-this-shortcut-away");
-                    let chip = sue_wm::ui::chip(("sue-key", name, index), &text, on)
-                        .removable(&take)
-                        .show(ui, &theme);
-                    if chip.removed {
-                        let mut next = chords.clone();
-                        next.remove(index);
-                        let (path, value) = shortcuts::bind(rice, &map.section, name, &next);
-                        edit = Some(Edit::Set(path, value));
-                    } else {
-                        let help = tr!("click-then-press-shortcut-put-here");
-                        let shown = chord.to_string();
-                        let tip = Tip::new(&command.label).shortcut(&shown).help(&help);
-                        if sue_wm::ui::tooltip(chip.response, &tip, &theme).clicked() {
-                            self.recording = Some((recording_id.clone(), Some(index)));
-                        }
+            } else {
+                ui.label(
+                    RichText::new(&command.label)
+                        .size(theme.ui_size)
+                        .color(theme.text),
+                );
+            }
+            for (index, chord) in chords.chords().iter().enumerate() {
+                let on = recording == Some(Some(index));
+                let text = if on {
+                    tr!("press-keys-ellipsis")
+                } else {
+                    chord.to_string()
+                };
+                let take = tr!("take-this-shortcut-away");
+                let chip = ui::chip(("sue-key", name, index), &text, on)
+                    .removable(&take)
+                    .show(ui, theme);
+                if chip.removed {
+                    edit = Some(remove(index));
+                } else {
+                    let help = tr!("click-then-press-shortcut-put-here");
+                    let shown = chord.to_string();
+                    let tip = Tip::new(&command.label).shortcut(&shown).help(&help);
+                    if ui::tooltip(chip.response, &tip, theme).clicked() {
+                        self.recording = Some((recording_id.clone(), Some(index)));
                     }
                 }
-                if chords.is_empty() && recording.is_none() {
-                    ui.label(RichText::new(tr!("none")).color(theme.muted));
+            }
+            if chords.is_empty() && recording.is_none() {
+                ui.label(RichText::new(tr!("none")).color(theme.muted));
+            }
+            let help = tr!("add-another-shortcut-as-many-as");
+            if recording == Some(None) {
+                ui::chip(("sue-key-new", name), &tr!("press-keys-ellipsis"), true).show(ui, theme);
+            } else {
+                let add = if dedicated {
+                    ui::button(("sue-key-add", name), &tr!("keys-add"))
+                        .ghost()
+                        .hint(&help)
+                        .show(ui, theme)
+                } else {
+                    ui::icon_button(("sue-key-add", name), sue_wm::icons::Icon::Plus, &help)
+                        .show(ui, theme)
+                };
+                if add.clicked() {
+                    self.recording = Some((recording_id.clone(), None));
                 }
-            });
+            }
         });
+        if expanded {
+            for (index, chord) in chords.chords().iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(theme.space(Space::P32));
+                    ui.label(chord.to_string());
+                    if ui::button(("shortcut-edit", name, index), &tr!("keys-edit"))
+                        .hint(&tr!("click-then-press-shortcut-put-here"))
+                        .show(ui, theme)
+                        .clicked()
+                    {
+                        self.recording = Some((recording_id.clone(), Some(index)));
+                    }
+                    if ui::button(("shortcut-remove", name, index), &tr!("keys-remove"))
+                        .hint(&tr!("take-this-shortcut-away"))
+                        .show(ui, theme)
+                        .clicked()
+                    {
+                        edit = Some(remove(index));
+                    }
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(theme.space(Space::P32));
+                if ui::button(("shortcut-reset", name), &tr!("settings-reset"))
+                    .enabled(chords != &command.defaults)
+                    .hint(&tr!("keys-reset-hint"))
+                    .show(ui, theme)
+                    .clicked()
+                {
+                    edit = Some(set(&command.defaults));
+                }
+                let defaults = if command.defaults.is_empty() {
+                    tr!("none")
+                } else {
+                    command.defaults.to_string()
+                };
+                ui.label(RichText::new(tr!("keys-default", keys = defaults)).color(theme.muted));
+            });
+        }
         // A key held by another command too: say which, and offer to take
         // it from the other one.
         for chord in chords.chords() {
@@ -432,10 +550,10 @@ impl Settings {
                         other = who.as_str()
                     );
                     let help = tr!("keys-take-from-hint");
-                    if sue_wm::ui::button(("sue-key-take", name, who.as_str()), &offer)
+                    if sue_wm::ui::button(("sue-key-take", name, who.as_str(), chord), &offer)
                         .ghost()
                         .hint(&help)
-                        .show(ui, &theme)
+                        .show(ui, theme)
                         .clicked()
                     {
                         edit = take_from(rice, map, maps, &other, chord);
@@ -444,17 +562,16 @@ impl Settings {
             }
         }
         if edit.is_some() {
+            self.notice = None;
             return edit;
         }
         if let Some(index) = recording
-            && let Some(next) = self.record_chord(ui, &chords, index)
+            && let Some(next) = self.record_chord(chords, index)
         {
             let (path, value) = shortcuts::bind(rice, &map.section, name, &next);
             // Taken already: the information line says by what, at once.
-            if let Some(chord) = next
-                .chords()
-                .iter()
-                .find(|chord| index.is_none_or(|index| chords.chords().get(index) != Some(*chord)))
+            if !dedicated
+                && let Some(chord) = next.chords().iter().find(|chord| !chords.contains(chord))
             {
                 let mut after = rice.clone();
                 if after.set(&path, value.clone()).is_ok() {

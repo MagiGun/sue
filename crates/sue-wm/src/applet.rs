@@ -861,6 +861,12 @@ pub trait SueApplet: Send {
         None
     }
 
+    /// A replacement for the registered key map when Settings opens, for
+    /// applets whose available commands depend on what people have made.
+    fn live_keymap(&self, _catalog: &Catalog) -> Option<crate::KeyMap> {
+        None
+    }
+
     /// Live choices for its settings, as (rice path, choices) pairs: what a
     /// drop-down in Settings offers for that path, where a choice may be
     /// shown but not chosen ([`Choice::enabled`]).

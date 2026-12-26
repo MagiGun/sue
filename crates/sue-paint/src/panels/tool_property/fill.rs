@@ -8,7 +8,6 @@ use sue_wm::ui::{self, Density, Space, Tip};
 
 use super::select::select_ops;
 use super::{Category, Rows};
-use crate::brush::AntiAlias;
 use crate::fill::{Exclude, Refer, Target};
 use crate::gradient::{Edge, MIN_ASPECT, Shape};
 use crate::gradient_bar::{GradientLibrary, gradient_bar, stop_ui};
@@ -32,10 +31,9 @@ pub(crate) const CLOSE_TARGETS: [Target; 7] = [
     Target::NotWhiteOrClear,
 ];
 
-/// Fill and Auto Select, in Clip Studio Paint's order: Auto Select's
-/// selection mode (Close and fill's Target color), then Apply to
-/// connected pixels only, Close gap, Tolerance, Area scaling, Refer
-/// multiple with what it leaves out, Anti-aliasing, and Fill's opacity.
+/// Keep Close gap and Tolerance at the top of Refer Other Layers,
+/// even on short palettes. Auto Select and Close and fill put the
+/// selection mode or target color first.
 pub(super) fn fill_properties(
     ui: &mut Ui,
     rows: &mut Rows<'_>,
@@ -66,6 +64,7 @@ pub(super) fn fill_properties(
             sub.close_target = CLOSE_TARGETS[chosen];
         }
     }
+    area_rows(ui, rows, sub);
     rows.check(
         ui,
         "connected-only",
@@ -74,23 +73,8 @@ pub(super) fn fill_properties(
         Some(&tr!("apply-to-connected-pixels-only-hint")),
         &mut sub.connected_only,
     );
-    area_rows(ui, rows, sub);
+    rows.anti_aliasing(ui, "area-anti-aliasing", &mut sub.area_aa);
     refer_rows(ui, rows, sub);
-    let levels: Vec<String> = AntiAlias::ALL.iter().map(|level| level.label()).collect();
-    let mut level = AntiAlias::ALL
-        .iter()
-        .position(|found| *found == sub.area_aa)
-        .unwrap_or(0);
-    if rows.choice(
-        ui,
-        "area-anti-aliasing",
-        Category::AntiAliasing,
-        &tr!("anti-aliasing"),
-        &mut level,
-        &levels,
-    ) {
-        sub.area_aa = AntiAlias::ALL[level];
-    }
     if tool == Tool::Fill {
         rows.percent(
             ui,

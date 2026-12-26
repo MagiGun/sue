@@ -3849,6 +3849,7 @@ dependencies = [
  "arboard",
  "audio_thread_priority",
  "base64",
+ "clipboard-win",
  "cpal",
  "egui",
  "egui-wgpu",

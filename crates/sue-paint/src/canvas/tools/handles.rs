@@ -528,10 +528,13 @@ impl SuePaint {
                 PinHow::Turn { about }
             }
             None if settings.click_adds_pins && !modifiers.shift => {
+                warp.project(&settings);
+                let Some(mut pin) = crate::warp::pin_on_mesh(local, &warp.mesh) else {
+                    return;
+                };
                 for pin in &mut warp.pins {
                     pin.picked = false;
                 }
-                let mut pin = crate::warp::Pin::at(local);
                 pin.picked = true;
                 warp.pins.push(pin);
                 PinHow::Move

@@ -213,25 +213,30 @@ impl SuePaint {
         if !session.changed() {
             return false;
         }
-        let faces = &mut session.mesh;
+        let fixed = session.fixed_faces(settings.keep_original);
+        let faces = &session.mesh[fixed..];
         let extent = Frame::around(session.size, faces.iter().flat_map(|(_, to)| *to));
         match extent {
             Ok(frame) if frame == Frame::new(session.size) => return false,
             Ok(frame) => {
-                for (_, to) in faces.iter_mut() {
-                    *to = to.map(|p| frame.point(p));
-                }
                 let mut after = if settings.keep_original {
                     frame.pad(&session.before, session.size)
+                } else if session.selected.is_some() {
+                    let mut rest = vec![0; session.before.len()];
+                    session.fill_base(&mut rest, false);
+                    frame.pad(&rest, session.size)
                 } else {
                     vec![0; frame.size[0] as usize * frame.size[1] as usize * 4]
                 };
+                for (_, to) in &mut session.mesh[fixed..] {
+                    *to = to.map(|p| frame.point(p));
+                }
                 warp::draw_bend(
                     (&mut after, frame.size),
-                    (&session.before, session.size),
-                    faces,
+                    (session.source(), session.size),
+                    &session.mesh[fixed..],
                     settings.interpolation,
-                    settings.keep_original,
+                    true,
                 );
                 frame.commit(
                     cx,

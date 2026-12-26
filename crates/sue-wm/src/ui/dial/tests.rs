@@ -364,7 +364,7 @@ fn a_row_high_dial_has_no_middle_and_the_review_sheets_draw() {
             .show_at(ui, small, theme)
     });
     assert!(!response.middle, "no room for a middle button");
-    assert_eq!(dial_side(Density::Compact), 52.0);
+    assert_eq!(dial_side(Density::Compact), 50.0);
     assert_eq!(dial_side(Density::Touch), 96.0);
     for page in Sheet::ALL {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0));

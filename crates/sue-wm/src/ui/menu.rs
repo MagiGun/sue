@@ -124,6 +124,62 @@ struct Memo {
     pointer: Option<Pos2>,
     rects: Vec<Rect>,
     rest: Option<((usize, usize), f64)>,
+    crossing: Option<Crossing>,
+}
+
+/// When a pointer leaves a parent row diagonally, give it a short
+/// interval to reach the child, even if the pen slows or pauses.
+#[derive(Clone, Copy, Debug)]
+struct Crossing {
+    parent: (usize, usize),
+    from: Pos2,
+    until: f64,
+}
+
+impl Memo {
+    fn approaching(
+        &mut self,
+        parent: (usize, usize),
+        at: Pos2,
+        now: f64,
+        margin: f32,
+    ) -> Option<f32> {
+        let previous = self.pointer?;
+        let menu = *self.rects.get(parent.0)?;
+        let child = *self.rects.get(parent.0 + 1)?;
+        if !menu.contains(previous) {
+            return None;
+        }
+        let crossing = self
+            .crossing
+            .filter(|trip| trip.parent == parent)
+            .unwrap_or(Crossing {
+                parent,
+                from: previous,
+                until: now + 0.25,
+            });
+        // Interpolate the triangle from the departure point to the near
+        // edge of the child. It may open either left or right.
+        let edge = if child.center().x > menu.center().x {
+            child.left()
+        } else {
+            child.right()
+        };
+        let dx = edge - crossing.from.x;
+        let progress = (at.x - crossing.from.x) / dx;
+        if now >= crossing.until
+            || !(0.0 < progress && progress <= 1.0)
+            || (at.x - previous.x) * dx < 0.0
+        {
+            return None;
+        }
+        let edge_y = |y: f32| crossing.from.y + (y - crossing.from.y) * progress;
+        if at.y < edge_y(child.top()) - margin || at.y > edge_y(child.bottom()) + margin {
+            return None;
+        }
+        self.crossing = Some(crossing);
+        Some((crossing.until - now) as f32)
+    }
 }
 
 /// Where a menu of some level goes.
@@ -520,7 +576,7 @@ impl MenuState {
         }
 
         let memo_id = request.id.with(("sue-menu-memo", self.serial));
-        let before: Memo = ctx.data(|data| data.get_temp(memo_id)).unwrap_or_default();
+        let mut before: Memo = ctx.data(|data| data.get_temp(memo_id)).unwrap_or_default();
         let (at, velocity, any_click, now) = ctx.input(|input| {
             (
                 input.pointer.latest_pos(),
@@ -544,7 +600,16 @@ impl MenuState {
             if level > self.path.len() {
                 break;
             }
-            let drawn = self.popup(ctx, request, level, items, anchor, &pointer, &before, theme);
+            let drawn = self.popup(
+                ctx,
+                request,
+                level,
+                items,
+                anchor,
+                &pointer,
+                &mut before,
+                theme,
+            );
             rects.push(drawn.rect);
             if drawn.picked.is_some() {
                 picked = drawn.picked;
@@ -607,6 +672,7 @@ impl MenuState {
                     pointer: at,
                     rects,
                     rest,
+                    crossing: before.crossing,
                 },
             );
         });
@@ -633,7 +699,7 @@ impl MenuState {
         items: &[MenuItem],
         anchor: Anchor,
         pointer: &Pointer,
-        before: &Memo,
+        before: &mut Memo,
         theme: &Theme,
     ) -> Drawn {
         let font = theme.text_font(TextRole::Body);
@@ -892,16 +958,33 @@ impl MenuState {
                     if response.hovered() && pointer.acts {
                         // On its way to the open nested menu, the pointer
                         // crosses other rows without choosing them.
-                        let travelling = self.path.get(level).is_some_and(|open| *open != index)
+                        let crossing = self.path.get(level).copied().filter(|open| *open != index);
+                        let grace = if !touch
+                            && !response.clicked()
+                            && let (Some(open), Some(at)) = (crossing, pointer.at)
+                        {
+                            before.approaching(
+                                (level, open),
+                                at,
+                                ctx.input(|input| input.time),
+                                row_height * 0.5,
+                            )
+                        } else {
+                            None
+                        };
+                        let travelling = crossing.is_some()
                             && pointer.velocity.length() > TRAVEL_SPEED
                             && before.rects.get(level + 1).is_some_and(|nested| {
                                 pointer.at.is_some_and(|at| {
                                     nested.intersects_ray(at, pointer.velocity.normalized())
                                 })
                             });
-                        if travelling {
+                        if let Some(seconds) = grace {
+                            ctx.request_repaint_after_secs(seconds);
+                        } else if travelling {
                             ctx.request_repaint();
                         } else {
+                            before.crossing = None;
                             self.cursor = Some((level, index));
                             self.by_key = false;
                             if is_sub && item_state.enabled {
@@ -1491,6 +1574,56 @@ mod tests {
         rig.frames(&items, click(export, PointerButton::Primary));
         assert_eq!(rig.menu.path(), [1]);
         assert!(rig.shows("PNG"));
+    }
+
+    #[test]
+    fn a_brief_pause_on_a_diagonal_keeps_the_nested_menu_open_on_either_side() {
+        let items = vec![
+            MenuItem::sub("Color", rows(&["Red", "Orange", "Yellow", "Green", "Blue"])),
+            MenuItem::action("Delete", "delete"),
+        ];
+        for (width, left) in [(800.0, 20.0), (400.0, 250.0)] {
+            let mut rig = Rig::new(vec2(width, 400.0), pos2(left, 20.0));
+            rig.frames(&items, vec![Vec::new(); 2]);
+            let mut from = rig.rect_of("Color").unwrap().center();
+            if left > width / 2.0 {
+                from.x += 100.0;
+            }
+            rig.frame(&items, vec![Event::PointerMoved(from)]);
+            rig.frames(&items, vec![Vec::new(); 2]);
+            let blue = rig.rect_of("Blue").unwrap().center();
+            // The diagonal crosses Delete, where the hand pauses for 150 ms.
+            let over = from + (blue - from) * 0.25;
+            rig.frame(&items, vec![Event::PointerMoved(over)]);
+            rig.frames(&items, vec![Vec::new(); 3]);
+            assert_eq!(rig.menu.path(), [0]);
+            rig.frame(&items, vec![Event::PointerMoved(blue)]);
+            assert_eq!(
+                rig.frames(&items, click(blue, PointerButton::Primary)),
+                MenuEvent::Picked("blue".to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn a_pause_over_a_sibling_eventually_switches_the_row() {
+        let items = vec![
+            MenuItem::sub("Color", rows(&["Red", "Orange", "Yellow", "Green", "Blue"])),
+            MenuItem::action("Delete", "delete"),
+        ];
+        let mut rig = Rig::new(vec2(800.0, 400.0), pos2(20.0, 20.0));
+        rig.frames(&items, vec![Vec::new(); 2]);
+        let from = rig.rect_of("Color").unwrap().center();
+        rig.frame(&items, vec![Event::PointerMoved(from)]);
+        rig.frames(&items, vec![Vec::new(); 2]);
+        let blue = rig.rect_of("Blue").unwrap().center();
+        rig.frame(
+            &items,
+            vec![Event::PointerMoved(from + (blue - from) * 0.25)],
+        );
+        rig.frames(&items, vec![Vec::new(); 8]);
+        assert!(rig.menu.path().is_empty());
+        assert_eq!(rig.menu.cursor(), Some((0, 1)));
     }
 
     #[test]

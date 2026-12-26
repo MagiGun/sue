@@ -1,11 +1,20 @@
 //! Copy and paste, and pasting a material.
 
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::txn::SpawnEntity;
+use sue_core::{Arena, CHILD, Entity, EntityId, PixelFormat, RasterTile2D, Relation};
 use sue_model::picture;
 use sue_wm::AppletContext;
 
 use super::{Clip, SuePaint};
-use crate::doc;
+use crate::{anim, doc};
+
+impl Clip {
+    pub(crate) fn is_transparent(&self) -> bool {
+        self.raster
+            .bytes()
+            .is_some_and(|bytes| bytes.chunks_exact(4).all(|pixel| pixel[3] == 0))
+    }
+}
 
 impl SuePaint {
     /// Puts `material` on the canvas as a new layer above the current one,
@@ -130,6 +139,7 @@ impl SuePaint {
                 self.clipboard = Some(Clip {
                     raster,
                     origin: [x0, y0],
+                    cel: anim::cel_folder(arena, info.id).is_some(),
                 });
                 true
             }
@@ -177,7 +187,7 @@ impl SuePaint {
             };
             let entity = clipboard_layer(raster, size, &name);
             let id = entity.id();
-            let edit = doc::landed(&cx.world.arena, picture, self.layer(), entity);
+            let edit = pasted_layer(&cx.world.arena, picture, self.layer(), entity, false);
             if Self::apply(cx, edit)
                 && let Some(doc) = self.doc_mut()
             {
@@ -219,18 +229,48 @@ impl SuePaint {
         let Ok(raster) = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels) else {
             return;
         };
-        // In the picked folder, or right above the picked layer in its
-        // folder, as every new layer goes.
-        let Ok((spawn, id)) =
-            doc::add_layer_pixels(arena, picture, self.layer(), name.to_owned(), raster)
-        else {
-            return;
-        };
+        let layer = Entity::new(name, raster).with_class(sue_model::class::LAYER);
+        let id = layer.id();
+        let spawn = pasted_layer(arena, picture, self.layer(), layer, clip.cel);
         if Self::apply(cx, spawn)
             && let Some(doc) = self.doc_mut()
         {
             doc.layer = Some(id);
         }
+    }
+}
+
+// A direct child of an animation folder is invisible until assigned
+// to a frame. Keep copied cels there for duplication, but paste ordinary
+// artwork just above the track. A regular folder cel still accepts
+// layers inside it, as does any folder inside the cel.
+fn pasted_layer(
+    arena: &Arena,
+    picture: EntityId,
+    current: Option<EntityId>,
+    layer: Entity,
+    copied_cel: bool,
+) -> SpawnEntity {
+    let track = current.filter(|_| !copied_cel).and_then(|id| {
+        if doc::is_folder(arena, id) {
+            anim::is_animation_folder(arena, id).then_some(id)
+        } else {
+            anim::cel_folder(arena, id)
+        }
+    });
+    let Some(track) = track else {
+        return doc::landed(arena, picture, current, layer);
+    };
+    let id = layer.id();
+    let order = doc::keys_above(arena, picture, Some(track), 1)
+        .pop()
+        .unwrap_or_default();
+    let spawn =
+        SpawnEntity::new(layer).with_relation(Relation::new(picture, CHILD, id).ordered(order));
+    if let Some(outer) = doc::folder_of(arena, track) {
+        spawn.with_relation(Relation::new(outer, doc::MEMBER, id))
+    } else {
+        spawn
     }
 }
 
@@ -255,7 +295,81 @@ fn clipboard_layer(raster: RasterTile2D, page: [u32; 2], name: &str) -> sue_core
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sue_core::{Arena, UndoStack};
+    use sue_core::UndoStack;
+
+    #[test]
+    fn clipboard_warns_only_when_every_selected_pixel_is_transparent() {
+        let clip = |alpha| Clip {
+            raster: RasterTile2D::from_bytes(
+                2,
+                1,
+                PixelFormat::Rgba8,
+                vec![10, 20, 30, 0, 3, 4, 5, alpha],
+            )
+            .unwrap(),
+            origin: [7, 4],
+            cel: false,
+        };
+        assert!(clip(0).is_transparent());
+        assert!(!clip(1).is_transparent());
+    }
+
+    #[test]
+    fn clipboard_template_stays_visible_without_changing_cels_or_folder_cel_contents() {
+        let mut arena = Arena::new();
+        let mut history = UndoStack::new();
+        let (create, picture) = doc::create(&doc::NewPicture {
+            width: 4,
+            height: 4,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        history.apply(&mut arena, create).unwrap();
+        let timeline = anim::new_timeline(&arena, picture, 24, 4);
+        history.apply(&mut arena, timeline).unwrap();
+        let track =
+            anim::track_folder(&anim::timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+        let (create, cel) = anim::new_cel(&arena, picture, track, 0).unwrap();
+        history.apply(&mut arena, create).unwrap();
+        let paste = |arena: &Arena, current, copied_cel| {
+            let tile =
+                RasterTile2D::from_bytes(4, 4, PixelFormat::Rgba8, [20, 30, 40, 255].repeat(16))
+                    .unwrap();
+            let layer = clipboard_layer(tile, [4, 4], "Template");
+            let id = layer.id();
+            (
+                pasted_layer(arena, picture, Some(current), layer, copied_cel),
+                id,
+            )
+        };
+        for selected in [cel, track] {
+            let (edit, template) = paste(&arena, selected, false);
+            history.apply(&mut arena, edit).unwrap();
+            assert_eq!(doc::folder_of(&arena, template), None);
+            assert_eq!(doc::layers(&arena, picture).last().unwrap().id, template);
+            let sequence = anim::timeline(&arena, picture).unwrap();
+            assert_eq!(
+                anim::cel_at(&sequence.tracks[0], sequence.rate, 0),
+                Some(cel)
+            );
+            let view = anim::frame_view(&arena, picture, 0, None, None).unwrap();
+            assert!(!view.hidden.contains(&template));
+            history.undo(&mut arena).unwrap();
+            assert!(doc::raster(&arena, template).is_none());
+        }
+        let (edit, duplicate) = paste(&arena, cel, true);
+        history.apply(&mut arena, edit).unwrap();
+        assert_eq!(doc::folder_of(&arena, duplicate), Some(track));
+        let (group, folder) = doc::new_folder(&arena, picture, Some(cel), true);
+        history.apply(&mut arena, group).unwrap();
+        assert_eq!(anim::cel_folder(&arena, folder), Some(track));
+        for selected in [folder, cel] {
+            let (edit, template) = paste(&arena, selected, false);
+            history.apply(&mut arena, edit).unwrap();
+            assert_eq!(doc::folder_of(&arena, template), Some(folder));
+        }
+    }
 
     #[test]
     fn clipboard_bitmap_retains_alpha_and_overhang_and_undo() {

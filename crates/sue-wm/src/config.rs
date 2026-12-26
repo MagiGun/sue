@@ -47,8 +47,8 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         .labeled("Language"),
         declare(
             crate::scale::UI_SCALE_KEY,
-            choice("auto", &crate::scale::UI_SCALE_CHOICES),
-            "Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it)",
+            choice("100", &crate::scale::UI_SCALE_CHOICES),
+            "Interface scale in percent on top of the system scale (Ctrl+Alt+= and Ctrl+Alt+- step it)",
         )
         .labeled("Interface Scale"),
         declare(
@@ -187,7 +187,7 @@ pub struct WmConfig {
     pub caret_blink: Option<Duration>,
     /// How long a notice stays.
     pub message_duration: Duration,
-    /// `display.ui_scale`: Auto or a fixed percentage.
+    /// `display.ui_scale`: a fixed percentage of the system scale.
     pub ui_scale: crate::scale::UiScale,
     /// `display.interface`: `auto`, `desktop`, `tablet` or `phone`.
     pub interface: String,
@@ -270,10 +270,48 @@ mod tests {
     fn the_config_reads_every_declaration() {
         let config = WmConfig::from_rice(&schema()).unwrap();
         assert_eq!(config.metrics.bar_height, 28.0);
+        assert_eq!(config.ui_scale.as_rice(), "100");
         assert_eq!(
             config.keymap.command_palette.to_string(),
             "Ctrl+Enter or Tab"
         );
+    }
+
+    #[test]
+    fn saved_scale_reloads_at_100_for_auto_and_preserves_manual_choices() {
+        use crate::scale::{UI_SCALE_CHOICES, UI_SCALE_KEY};
+
+        let load = |source: &str| {
+            let mut rice = RiceSchema::parse(source).unwrap();
+            register_rice(&mut rice).unwrap();
+            rice
+        };
+        for saved in ["auto", "100", "125", "150", "175", "200"] {
+            let expected = if saved == "auto" { "100" } else { saved };
+            let source = format!(
+                "[display]\nui_scale = \"{saved}\" # {{auto|100|125|150|175|200}}\ninterface = \"tablet\" # {{auto|desktop|tablet|phone}}\n"
+            );
+            let rice = load(&source);
+            assert_eq!(rice.get_str(UI_SCALE_KEY), Some(expected));
+            let reopened = load(&rice.to_suerice());
+            assert_eq!(reopened.get_str("display.interface"), Some("tablet"));
+            assert_eq!(
+                WmConfig::from_rice(&reopened).unwrap().ui_scale.as_rice(),
+                expected
+            );
+        }
+
+        let mut rice = load(sue_rice::DEFAULT_RICE);
+        for choice in UI_SCALE_CHOICES {
+            rice.set(UI_SCALE_KEY, sue_rice::RiceValue::Text(choice.to_owned()))
+                .unwrap();
+            let reopened = load(&rice.to_suerice());
+            assert_eq!(reopened.get_str(UI_SCALE_KEY), Some(choice));
+            assert_eq!(
+                WmConfig::from_rice(&reopened).unwrap().ui_scale.as_rice(),
+                choice
+            );
+        }
     }
 
     #[test]

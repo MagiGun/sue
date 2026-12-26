@@ -5285,3 +5285,10 @@ close-save-changes = Save changes to { $name } before closing?
 onion-start-opacity = Start opacity
 onion-step-opacity = Opacity step
 cel-flip-cue = Hold 2 for previous cel, 1 for next. Release to return. Esc to exit.
+
+## Layer palette
+layer-bar-raster = Raster
+layer-palette-color-hint = Choose a label color for the selected layers and their timeline tracks.
+layer-opacity-type-hint = Type a percentage and press Enter. Esc cancels.
+
+copied-transparent-pixels = Copied only transparent pixels. Check the active layer and selection.

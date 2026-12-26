@@ -403,7 +403,7 @@ fn body_edge(theme: &Theme, look: Look) -> Stroke {
     Stroke::new(width, mix(rest, theme.border_active, look.active))
 }
 
-/// The radius of a field: [`Radius::Md`] (3).
+/// The shared control radius for fields.
 fn field_radius(theme: &Theme, _rect: Rect) -> f32 {
     theme.radius(Radius::Md)
 }

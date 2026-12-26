@@ -87,6 +87,46 @@ impl PinDrag {
 }
 
 impl WarpSession {
+    pub(crate) fn source(&self) -> &[u8] {
+        self.selected.as_deref().unwrap_or(&self.before)
+    }
+
+    /// With a selection, stationary faces stay in the base. Drawing the
+    /// lifted half of an opaque pixel over its other half would give it
+    /// only three quarters of its original opacity.
+    pub(crate) fn fixed_faces(&self, keep: bool) -> usize {
+        if !keep && self.selected.is_some() {
+            self.mesh.partition_point(|(from, to)| from == to)
+        } else {
+            0
+        }
+    }
+
+    /// Put back the pixels outside the selection, including the fraction
+    /// of each feathered pixel that was not lifted.
+    pub(crate) fn fill_base(&self, pixels: &mut [u8], keep: bool) {
+        if keep {
+            pixels.copy_from_slice(&self.before);
+        } else if let Some(piece) = &self.selected {
+            pixels.copy_from_slice(&self.before);
+            for (p, s) in pixels.chunks_exact_mut(4).zip(piece.chunks_exact(4)) {
+                p[3] -= s[3];
+                if p[3] == 0 && s[3] != 0 {
+                    p[..3].fill(0);
+                }
+            }
+            crate::warp::draw_bend(
+                (pixels, self.size),
+                (&self.before, self.size),
+                &self.mesh[..self.fixed_faces(false)],
+                Interpolation::Nearest,
+                false,
+            );
+        } else {
+            pixels.fill(0);
+        }
+    }
+
     pub(crate) fn changed(&self) -> bool {
         self.pins
             .iter()
@@ -115,8 +155,9 @@ impl WarpSession {
                 last.spacing != settings.spacing || last.expansion != settings.expansion
             })
         {
+            self.binding = None;
             self.silhouette = Some(crate::warp::PuppetMesh::build(
-                &self.before,
+                self.source(),
                 self.size[0],
                 self.size[1],
                 Self::step(self.size, settings.spacing),
@@ -124,7 +165,30 @@ impl WarpSession {
             ));
         }
         if let Some(mesh) = &self.silhouette {
-            self.mesh = mesh.bent(&self.pins, settings);
+            if self.binding.is_none()
+                || !self
+                    .pins
+                    .iter()
+                    .map(|p| p.from)
+                    .eq(self.shown.iter().map(|p| p.from))
+            {
+                self.binding = Some(mesh.bind(&self.pins));
+            }
+            if let Some(binding) = &self.binding {
+                let mut faces = binding.bent(&self.pins, settings);
+                if self.selected.is_some() && !settings.keep_original {
+                    // Preserve the draw order within each group. Reuse
+                    // the drag's base until a different region moves.
+                    faces.sort_by_key(|(from, to)| from != to);
+                    if self.bare == Some(false)
+                        && self.mesh[..self.fixed_faces(false)]
+                            != faces[..faces.partition_point(|(from, to)| from == to)]
+                    {
+                        self.bare = None;
+                    }
+                }
+                self.mesh = faces;
+            }
         }
         self.shown.clone_from(&self.pins);
         self.shown_settings = Some(*settings);
@@ -139,17 +203,14 @@ impl WarpSession {
     }
 
     pub(crate) fn bend(&self, settings: &PuppetSettings) -> Vec<u8> {
-        let mut pixels = if settings.keep_original {
-            self.before.clone()
-        } else {
-            vec![0; self.before.len()]
-        };
+        let mut pixels = vec![0; self.before.len()];
+        self.fill_base(&mut pixels, settings.keep_original);
         crate::warp::draw_bend(
             (&mut pixels, self.size),
-            (&self.before, self.size),
-            &self.mesh,
+            (self.source(), self.size),
+            &self.mesh[self.fixed_faces(settings.keep_original)..],
             settings.interpolation,
-            settings.keep_original,
+            true,
         );
         pixels
     }
@@ -181,7 +242,7 @@ impl SuePaint {
             .filter(|bytes| bytes.len() == warp.before.len())
         {
             if base == Some(false) {
-                bytes.fill(0);
+                warp.fill_base(bytes, false);
             } else {
                 bytes.copy_from_slice(pixels.as_deref().unwrap_or(&warp.before));
             }
@@ -214,40 +275,28 @@ impl SuePaint {
         let screen =
             |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0] + offset[0], p[1] + offset[1]));
         let painter = ui.painter().with_clip_rect(viewport);
-        if warp.bare.is_some() {
+        if let Some(keep) = warp.bare {
+            let fixed = warp.fixed_faces(keep);
             let surface = crate::transform_ui::Ghost::pinned(
                 &mut warp.ghost,
                 ui.ctx(),
-                (&warp.before, warp.size),
+                (warp.selected.as_deref().unwrap_or(&warp.before), warp.size),
                 self.transform_prefs.puppet.interpolation == Interpolation::Nearest,
                 &screen,
-                &warp.mesh,
+                &warp.mesh[fixed..],
             );
             painter.add(egui::Shape::mesh(surface));
         }
-        // At low zoom draw a coarser guide so it doesn't obscure the
-        // image. The smooth preview continues to use every triangle.
+        // Show exactly the faces used for the textured preview. Fade
+        // dense lines at low zoom without dropping the diagonal edges.
         if self.transform_prefs.puppet.show_mesh {
             let step = warp.silhouette.as_ref().map_or(8., |s| s.spacing as f32);
             let gap = screen([0., 0.]).distance(screen([step, 0.]));
-            let every = (12. / gap.max(0.1)).ceil().clamp(1., 256.) as u32;
-            for pair in warp.mesh.as_chunks::<2>().0 {
-                let (from, [a, b, c]) = pair[0];
-                let [_, _, d] = pair[1].1;
-                let [a, b, c, d] = [a, b, c, d].map(screen);
-                if !Rect::from_points(&[a, b, c, d]).intersects(viewport) {
-                    continue;
-                }
-                if every == 1 {
-                    super::marks::mesh(&painter, vec![a, b, c, d], theme);
-                } else {
-                    let line = egui::Stroke::new(theme.border_width.max(1.), theme.border);
-                    if ((from[0][0] / step) as u32).is_multiple_of(every) {
-                        painter.line_segment([a, d], line);
-                    }
-                    if ((from[0][1] / step) as u32).is_multiple_of(every) {
-                        painter.line_segment([a, b], line);
-                    }
+            let opacity = (gap / 22.).clamp(0.16, 0.72);
+            for &(_, face) in &warp.mesh {
+                let points = face.map(screen);
+                if Rect::from_points(&points).intersects(viewport) {
+                    super::marks::mesh(&painter, points.to_vec(), theme, opacity);
                 }
             }
         }
@@ -553,6 +602,124 @@ enum BarAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn puppet_selection_masks_the_mesh_preview_commit_and_history() {
+        use crate::canvas::fill::tests::{SIZE, picture, with_layers};
+        use crate::select::{Op, Selection};
+        let ink = picture(|x, y| (5..55).contains(&x) && (12..24).contains(&y));
+        with_layers(vec![(ink.clone(), false)], |paint, cx, layers| {
+            let mut mask = Selection::new(SIZE[0], SIZE[1]);
+            mask.rect([15, 12, 30, 24], Op::Replace);
+            paint.doc_mut().unwrap().selection = Some(mask);
+            paint.transform_prefs.puppet.expansion = 0.;
+            let pixels = |cx: &AppletContext<'_>| {
+                doc::raster(&cx.world.arena, layers[0])
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec()
+            };
+            let depth = cx.history.depth();
+            paint.start_warp(cx);
+            paint.warp_preview(cx);
+            let warp = paint.warp.as_mut().unwrap();
+            assert!(crate::warp::pin_on_mesh([8., 18.], &warp.mesh).is_none());
+            let pin = crate::warp::pin_on_mesh([20., 18.], &warp.mesh).unwrap();
+            warp.pins.push(pin.dragged([20., 6.]));
+            paint.warp_preview(cx);
+            let preview = pixels(cx);
+            assert_eq!(
+                preview,
+                picture(|x, y| {
+                    if (15..30).contains(&x) {
+                        y < 12
+                    } else {
+                        (5..55).contains(&x) && (12..24).contains(&y)
+                    }
+                })
+            );
+            assert_eq!(cx.history.depth(), depth);
+            paint.finish_warp(cx, true);
+            assert_eq!(pixels(cx), preview);
+            assert_eq!(cx.history.depth(), depth + 1);
+            assert!(cx.undo(false).unwrap());
+            assert_eq!(pixels(cx), ink);
+            assert!(cx.undo(true).unwrap());
+            assert_eq!(pixels(cx), preview);
+            assert!(cx.undo(false).unwrap());
+
+            // The same mask and stationary pixels survive a bend that
+            // grows the original raster at the left edge.
+            paint.start_warp(cx);
+            paint
+                .warp
+                .as_mut()
+                .unwrap()
+                .pins
+                .push(pin.dragged([0., 18.]));
+            paint.finish_warp(cx, true);
+            let grown = doc::raster(&cx.world.arena, layers[0]).unwrap();
+            assert_eq!(grown.width(), 85);
+            for x in 0..85 {
+                let alpha = grown.bytes().unwrap()[(16 * 85 + x) * 4 + 3];
+                assert_eq!(alpha > 0, x < 20 || (35..60).contains(&x));
+            }
+            assert!(cx.undo(false).unwrap());
+            assert_eq!(pixels(cx), ink);
+        });
+    }
+
+    #[test]
+    fn feathered_puppet_preserves_stationary_ink_and_splits_moving_ink() {
+        use crate::canvas::fill::tests::{SIZE, with_layers};
+        use crate::select::Selection;
+        let [w, h] = SIZE;
+        let mut ink = vec![0; (w * h * 4) as usize];
+        let mut mask = vec![0; (w * h) as usize];
+        for y in 8..24 {
+            for x in (12..20).chain(44..52) {
+                let i = (y * w + x) as usize;
+                let alpha = if y < 16 { 255 } else { 143 };
+                ink[i * 4..][..4].copy_from_slice(&[80, 35, 187, alpha]);
+                mask[i] = 128;
+            }
+        }
+        with_layers(vec![(ink.clone(), false)], |paint, cx, layers| {
+            paint.doc_mut().unwrap().selection = Selection::from_mask(w, h, mask);
+            paint.transform_prefs.puppet.expansion = 0.;
+            // An in-bounds bend and one that grows the raster on the left.
+            for (target, pad) in [(32, 0), (0, 4)] {
+                paint.start_warp(cx);
+                let pin = Pin::at([16., 16.]).dragged([target as f32, 16.]);
+                paint.warp.as_mut().unwrap().pins.push(pin);
+                paint.warp_preview(cx);
+                let check = |cx: &AppletContext<'_>, shift: u32, floating: bool| {
+                    let raster = doc::raster(&cx.world.arena, layers[0]).unwrap();
+                    assert_eq!(raster.width(), w + shift);
+                    let bytes = raster.bytes().unwrap();
+                    for (y, original, left, lifted) in [(10, 255, 127, 128), (20, 143, 71, 72)] {
+                        let pixel = |x: u32| {
+                            let i = ((y * raster.width() + x + shift) * 4) as usize;
+                            &bytes[i..i + 4]
+                        };
+                        assert_eq!(pixel(48), [80, 35, 187, original]);
+                        assert_eq!(pixel(16), [80, 35, 187, left]);
+                        if !floating {
+                            assert_eq!(pixel(target), [80, 35, 187, lifted]);
+                        }
+                    }
+                };
+                // Outside the layer the lifted part is a textured overlay.
+                check(cx, 0, pad > 0);
+                paint.finish_warp(cx, true);
+                check(cx, pad, false);
+                assert!(cx.undo(false).unwrap());
+                let restored = doc::raster(&cx.world.arena, layers[0]).unwrap();
+                assert_eq!(restored.bytes().unwrap(), ink.as_slice());
+            }
+        });
+    }
 
     #[test]
     fn large_photo_pin_mesh_has_a_bounded_interactive_cost() {

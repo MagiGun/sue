@@ -607,9 +607,44 @@ fn the_tool_palette_menu_deletes_brings_back_renames_and_hides_colors() {
 fn fill_and_auto_select_show_their_area_and_reference_rows() {
     let mut driver = PaintDriver::fresh("paint-tools-fill-rows");
     driver.settle(4);
+    // Leave a long pen panel well below its top before switching tools.
+    // The first fill settings should be in view without a scroll.
+    let property = sue_paint::palette_place(&driver.ctx, "tool_property").unwrap();
+    let opacity = driver
+        .texts
+        .iter()
+        .find(|(label, rect)| label == "Opacity" && property.contains(rect.center()))
+        .unwrap()
+        .1;
+    driver.step(vec![
+        egui::Event::PointerMoved(opacity.center()),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -280.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    driver.settle(12);
     driver.command("tool.fill");
     driver.settle(4);
     driver.click_text("Refer Other Layers");
+    let first = widget(&mut driver, "Close gap").unwrap();
+    let second = widget(&mut driver, "Tolerance").unwrap();
+    let header = widget(&mut driver, "Lock the settings of this sub tool").unwrap();
+    assert!(first.top() >= header.bottom() && second.top() >= first.bottom());
+    assert!(property.contains_rect(first) && property.contains_rect(second));
+    let strip = widget(&mut driver, "Anti-aliasing").unwrap();
+    let buttons = widgets(&mut driver, Vec::new());
+    for level in ["None", "Weak", "Medium", "Strong"] {
+        assert!(
+            buttons
+                .iter()
+                .any(|(name, rect)| { name == level && strip.contains(rect.center()) }),
+            "{level} on the Anti-aliasing row"
+        );
+    }
     for row in [
         "Apply to connected pixels only",
         "Close gap",

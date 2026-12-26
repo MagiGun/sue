@@ -1763,3 +1763,82 @@ fn narrow_layer_palette_has_named_controls_and_opens_the_color_picker() {
     driver.settle(4);
     assert!(driver.rect_of("Split Layer List").is_none());
 }
+
+#[test]
+fn layer_header_places_color_before_blend_and_accepts_exact_opacity() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = PaintDriver::new("paint-layer-header");
+    let color = driver.control("Change Palette Color").rect;
+    let blend = driver.control("Blending mode").rect;
+    assert!(color.right() <= blend.left() && color.y_range().contains(blend.center().y));
+    let fields = driver.look_with(Vec::new(), egui::Modifiers::NONE);
+    let mut opacity: Vec<_> = fields
+        .iter()
+        .filter(|told| {
+            told.name == "Opacity"
+                && told.rect.left() >= blend.right()
+                && told.rect.y_range().contains(blend.center().y)
+        })
+        .map(|told| told.rect)
+        .collect();
+    opacity.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    assert_eq!(
+        opacity.len(),
+        2,
+        "a track and a percentage field: {opacity:?}"
+    );
+    assert!(opacity[0].right() <= opacity[1].left());
+    let layer = *driver.stack().last().unwrap();
+    let type_percentage = |driver: &mut PaintDriver, text: &str, finish| {
+        driver.press(
+            opacity[1].center(),
+            egui::PointerButton::Primary,
+            egui::Modifiers::NONE,
+        );
+        driver.step(vec![egui::Event::Text(text.to_owned())]);
+        driver.step(vec![key(finish, egui::Modifiers::NONE)]);
+        driver.settle(3);
+    };
+    let depth = driver.runtime.engine.history.depth();
+    type_percentage(&mut driver, "74", egui::Key::Escape);
+    assert_eq!(driver.runtime.engine.history.depth(), depth);
+    undo_pair(&mut driver, |driver| {
+        type_percentage(driver, "20%", egui::Key::Enter);
+    });
+    let entity = driver.runtime.engine.world.arena.get_by_id(layer).unwrap();
+    let opacity = sue_model::picture::LayerStyle::of(entity).opacity;
+    assert!((opacity - 0.2).abs() < 0.0001, "typed 20%: {opacity}");
+    assert_eq!(driver.runtime.engine.history.depth(), depth + 1);
+}
+
+#[test]
+fn raster_and_vector_buttons_name_the_kind_they_create() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = PaintDriver::new("paint-layer-type-buttons");
+    for (label, control, vector) in [
+        ("Raster", "Raster Layer", false),
+        ("Vector", "Vector Layer", true),
+    ] {
+        let button = driver.control(control).rect;
+        assert!(
+            driver
+                .texts
+                .iter()
+                .any(|(text, rect)| text == label && button.contains(rect.center())),
+            "{control}: {:?}",
+            driver.texts
+        );
+        let before = driver.stack();
+        undo_pair(&mut driver, |driver| driver.click_control(control));
+        let made = driver
+            .stack()
+            .into_iter()
+            .find(|id| !before.contains(id))
+            .expect("one new layer");
+        let arena = &driver.runtime.engine.world.arena;
+        assert_eq!(sue_paint::vector::is_vector(arena, made), vector);
+        if !vector {
+            assert!(sue_paint::doc::raster(arena, made).is_some());
+        }
+    }
+}

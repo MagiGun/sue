@@ -2,7 +2,7 @@
 //! shapes as rigid as they can be, as Clip Studio Paint's Puppet warp does.
 //! Pins that stay put hold their part of the picture still.
 //!
-//! The bend is the rigid kind of moving least squares (Schaefer, McPhail
+//! The whole-layer bend uses rigid moving least squares (Schaefer, McPhail
 //! and Warren, "Image Deformation Using Moving Least Squares", 2006): every
 //! point moves by the rotation and translation that best carries the pins
 //! near it, nearer pins counting more. Pixels are found backwards, from
@@ -12,11 +12,15 @@
 //! [`warp`] bends the whole layer as one piece, as Mesh Transformation's
 //! points should. [`puppet`] is Puppet warp proper: it lays a triangle
 //! mesh on the layer's silhouette ([`PuppetMesh`]), and each separate
-//! part of the drawing bends only by the pins on it, so a dragged arm
-//! does not pull a figure standing beside it. Its pins also turn
+//! part of the drawing bends only by the pins on it. Distances follow
+//! mesh edges around gaps, with a local rotation fit among nearby pins.
+//! Dragging an arm leaves a separate figure in place. Pins also turn
 //! ([`Pin::angle`]) and are picked one by one or several at once.
 
-use std::collections::HashMap;
+#[cfg(test)]
+mod puppet_tests;
+mod silhouette;
+pub use silhouette::{PuppetBinding, PuppetMesh, pin_on_mesh};
 
 /// A pin: where it was put and where it has been dragged (layer pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,207 +166,6 @@ impl Default for PuppetSettings {
 /// A triangle, its corners in layer pixels.
 pub type Triangle = [[f32; 2]; 3];
 
-/// The triangle mesh Puppet warp bends: squares of the grid that hold
-/// part of the drawing (or lie within the expansion of it), two triangles
-/// each, sorted into parts that touch along an edge.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PuppetMesh {
-    /// The mesh's spacing, in pixels.
-    pub spacing: u32,
-    /// The grid squares held, as `(column, row)`.
-    cells: Vec<(u32, u32)>,
-    /// The part each square belongs to.
-    part: Vec<usize>,
-    /// How many separate parts there are.
-    parts: usize,
-}
-
-impl PuppetMesh {
-    /// The mesh over the pixels of `source` (RGBA8, `width` by `height`)
-    /// that are not clear, reaching `expansion` pixels past them, with
-    /// squares `spacing` pixels wide.
-    #[must_use]
-    pub fn build(source: &[u8], width: u32, height: u32, spacing: u32, expansion: f32) -> Self {
-        let spacing = spacing.max(2);
-        let (columns, rows) = (width.div_ceil(spacing), height.div_ceil(spacing));
-        let (w, h) = (width as usize, height as usize);
-        // For each column remember the last inked scanline plus one.
-        // When visiting a row of cells, every rectangle has the same
-        // y extent. Scan the columns once, remembering the last x in
-        // that band. This keeps the scratch space to one row of pixels.
-        let reach = (expansion.max(0.).ceil() as usize).min(w.max(h));
-        let step = spacing as usize;
-        let mut last = vec![0_usize; w];
-        let mut cells = Vec::new();
-        let mut read = 0;
-        for row in 0..rows {
-            let y = row as usize * step;
-            let top = y.saturating_sub(reach);
-            let bottom = y.saturating_add(step).saturating_add(reach).min(h);
-            while read < bottom {
-                let start = read * w * 4;
-                if let Some(line) = source.get(start..start + w * 4) {
-                    for (seen, pixel) in last.iter_mut().zip(line.as_chunks::<4>().0) {
-                        if pixel[3] != 0 {
-                            *seen = read + 1;
-                        }
-                    }
-                }
-                read += 1;
-            }
-            let mut edge = 0;
-            let mut next = 0;
-            for column in 0..columns {
-                let x = column as usize * step;
-                let right = x.saturating_add(step).saturating_add(reach).min(w);
-                while next < right {
-                    if last[next] > top {
-                        edge = next + 1;
-                    }
-                    next += 1;
-                }
-                if edge > x.saturating_sub(reach) {
-                    cells.push((column, row));
-                }
-            }
-        }
-        // Parts: squares that share an edge, found by joining sets.
-        let index_of: HashMap<(u32, u32), usize> = cells
-            .iter()
-            .enumerate()
-            .map(|(index, cell)| (*cell, index))
-            .collect();
-        let mut parent: Vec<usize> = (0..cells.len()).collect();
-        fn root(parent: &mut [usize], mut at: usize) -> usize {
-            while parent[at] != at {
-                parent[at] = parent[parent[at]];
-                at = parent[at];
-            }
-            at
-        }
-        for (index, (column, row)) in cells.iter().enumerate() {
-            for neighbor in [(column + 1, *row), (*column, row + 1)] {
-                if let Some(&other) = index_of.get(&neighbor) {
-                    let (a, b) = (root(&mut parent, index), root(&mut parent, other));
-                    parent[a] = b;
-                }
-            }
-        }
-        let mut names: HashMap<usize, usize> = HashMap::new();
-        let part: Vec<usize> = (0..cells.len())
-            .map(|index| {
-                let found = root(&mut parent, index);
-                let next = names.len();
-                *names.entry(found).or_insert(next)
-            })
-            .collect();
-        Self {
-            spacing,
-            cells,
-            part,
-            parts: names.len(),
-        }
-    }
-
-    /// How many separate parts the mesh has.
-    #[must_use]
-    pub fn parts(&self) -> usize {
-        self.parts
-    }
-
-    /// The mesh's triangles where they lie now, before any pin moves.
-    #[must_use]
-    pub fn triangles(&self) -> Vec<Triangle> {
-        self.cells
-            .iter()
-            .flat_map(|cell| self.cell_triangles(*cell))
-            .collect()
-    }
-
-    fn cell_triangles(&self, (column, row): (u32, u32)) -> [Triangle; 2] {
-        let s = self.spacing as f32;
-        let (x, y) = (column as f32 * s, row as f32 * s);
-        let (a, b, c, d) = ([x, y], [x + s, y], [x + s, y + s], [x, y + s]);
-        [[a, b, c], [a, c, d]]
-    }
-
-    /// The part a point lies in: the square under it, or the nearest
-    /// square within two squares.
-    #[must_use]
-    pub fn part_at(&self, point: [f32; 2]) -> Option<usize> {
-        let s = self.spacing as f32;
-        let mut best: Option<(f32, usize)> = None;
-        // Cells are ordered by row. Only rows intersecting the two-cell
-        // reach can participate, including the far boundary.
-        let first = self
-            .cells
-            .partition_point(|&(_, row)| (row as f32 + 3.) * s < point[1]);
-        for (index, (column, row)) in self.cells.iter().enumerate().skip(first) {
-            if (*row as f32 - 2.) * s > point[1] {
-                break;
-            }
-            let center = [(*column as f32 + 0.5) * s, (*row as f32 + 0.5) * s];
-            let (dx, dy) = (
-                ((point[0] - center[0]).abs() - s / 2.0).max(0.0),
-                ((point[1] - center[1]).abs() - s / 2.0).max(0.0),
-            );
-            let distance = dx.hypot(dy);
-            if distance <= 2.0 * s && best.is_none_or(|(found, _)| distance < found) {
-                best = Some((distance, self.part[index]));
-            }
-        }
-        best.map(|(_, part)| part)
-    }
-
-    /// Each triangle where it starts and where `pins` carry it: a part
-    /// bends only by the pins on it, and a part with none stays.
-    #[must_use]
-    pub fn bent(&self, pins: &[Pin], settings: &PuppetSettings) -> Vec<(Triangle, Triangle)> {
-        let reach = self.spacing as f32 * 2.0;
-        let mut pairs: Vec<Vec<([f32; 2], [f32; 2])>> = vec![Vec::new(); self.parts];
-        for pin in pins {
-            let Some(part) = self.part_at(pin.from) else {
-                continue;
-            };
-            pairs[part].push((pin.from, pin.to));
-            // A pin that holds or turns its part: two more points beside
-            // it, carried round by its angle.
-            if pin.angle != 0.0 || !settings.correct_pin_rotation {
-                let (sin, cos) = pin.angle.sin_cos();
-                for offset in [[reach, 0.0], [0.0, reach]] {
-                    let turned = [
-                        offset[0] * cos - offset[1] * sin,
-                        offset[0] * sin + offset[1] * cos,
-                    ];
-                    pairs[part].push((
-                        [pin.from[0] + offset[0], pin.from[1] + offset[1]],
-                        [pin.to[0] + turned[0], pin.to[1] + turned[1]],
-                    ));
-                }
-            }
-        }
-        let mut moved: HashMap<(usize, u32, u32), [f32; 2]> = HashMap::new();
-        let s = self.spacing;
-        let mut out = Vec::with_capacity(self.cells.len() * 2);
-        for (index, cell) in self.cells.iter().enumerate() {
-            let part = self.part[index];
-            for triangle in self.cell_triangles(*cell) {
-                let carried = triangle.map(|corner| {
-                    if pairs[part].len() <= 1 {
-                        return deform(corner, &pairs[part]);
-                    }
-                    let key = (part, corner[0] as u32 / s, corner[1] as u32 / s);
-                    *moved
-                        .entry(key)
-                        .or_insert_with(|| deform(corner, &pairs[part]))
-                });
-                out.push((triangle, carried));
-            }
-        }
-        out
-    }
-}
-
 /// Puppet warp: `source` (RGBA8, `width` by `height`) bent by `pins` on a
 /// triangle mesh of its silhouette, as `settings` say; the same size.
 #[must_use]
@@ -376,7 +179,7 @@ pub fn puppet(
     let still = pins
         .iter()
         .all(|pin| pin.from == pin.to && pin.angle == 0.0);
-    if (still && settings.correct_pin_rotation) || width == 0 || height == 0 {
+    if still || width == 0 || height == 0 {
         return source.to_vec();
     }
     let mesh = PuppetMesh::build(source, width, height, settings.spacing, settings.expansion);
@@ -385,17 +188,13 @@ pub fn puppet(
     } else {
         vec![0; source.len()]
     };
-    for (from, to) in mesh.bent(pins, settings) {
-        draw_triangle(
-            &mut out,
-            [width, height],
-            (source, [width, height]),
-            &from,
-            &to,
-            settings.interpolation,
-            settings.keep_original,
-        );
-    }
+    draw_bend(
+        (&mut out, [width, height]),
+        (source, [width, height]),
+        &mesh.bent(pins, settings),
+        settings.interpolation,
+        true,
+    );
     out
 }
 
@@ -425,19 +224,32 @@ fn draw_triangle(
         a[1].min(b[1]).min(c[1]).floor().max(0.0) as u32,
         (a[1].max(b[1]).max(c[1]).ceil() as i64).clamp(0, i64::from(height)) as u32,
     );
-    // A hair of slack so pixels on a shared edge are not lost.
-    let slack = -1e-4;
+    // The top-left rule assigns an edge to just one triangle, including
+    // when laying translucent ink over a selection or the original. Use
+    // the same origin on both sides to avoid roundoff cracks.
+    let edges = [(b, c), (c, a), (a, b)].map(|(a, b)| {
+        let forward = a[1] < b[1] || (a[1] == b[1] && a[0] > b[0]);
+        let (u, v) = if forward { (a, b) } else { (b, a) };
+        let include = forward != (area > 0.);
+        let sign = if include { -1. } else { 1. };
+        (u, (v[0] - u[0]) * sign, (v[1] - u[1]) * sign, include)
+    });
     for y in y0..y1 {
         for x in x0..x1 {
             let p = [x as f32 + 0.5, y as f32 + 0.5];
-            let l1 = ((p[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (p[1] - a[1])) / area;
-            let l2 = ((b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1])) / area;
-            let l0 = 1.0 - l1 - l2;
-            if l0 < slack || l1 < slack || l2 < slack {
+            let weights = edges.map(|(u, dx, dy, include)| {
+                let d = dx * (p[1] - u[1]) - dy * (p[0] - u[0]);
+                if d == 0. && !include { -1. } else { d }
+            });
+            if weights.iter().any(|&w| w < 0.) {
                 continue;
             }
-            let sx = l0 * from[0][0] + l1 * from[1][0] + l2 * from[2][0];
-            let sy = l0 * from[0][1] + l1 * from[1][1] + l2 * from[2][1];
+            let [_, l1, l2] = weights.map(|w| w / area.abs());
+            let source_at = |i: usize| {
+                let d = from[0][i] - a[i];
+                p[i] + d + l1 * (from[1][i] - b[i] - d) + l2 * (from[2][i] - c[i] - d)
+            };
+            let [sx, sy] = [0, 1].map(source_at);
             let pixel = match interpolation {
                 Interpolation::Smooth => sample(source, sw, sh, sx, sy),
                 Interpolation::Nearest => {
@@ -728,41 +540,6 @@ pub fn bounds(source: &[u8], width: u32, height: u32) -> Option<[u32; 4]> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rolling_silhouette_matches_full_rectangles_including_partial_cells() {
-        let (w, h) = (47_u32, 35_u32);
-        let mut rgba = vec![0; (w * h * 4) as usize];
-        for (x, y) in [
-            (0, 0),
-            (15, 9),
-            (17, 13),
-            (32, 5),
-            (46, 31),
-            (41, 34),
-            (5, 34),
-        ] {
-            rgba[((y * w + x) * 4 + 3) as usize] = 1;
-        }
-        for step in [2, 3, 8, 17, 50] {
-            for reach in [0, 1, 4, 13, 50] {
-                let mesh = PuppetMesh::build(&rgba, w, h, step, reach as f32);
-                let mut expected = Vec::new();
-                for row in 0..h.div_ceil(step) {
-                    for col in 0..w.div_ceil(step) {
-                        let x =
-                            (col * step).saturating_sub(reach)..((col + 1) * step + reach).min(w);
-                        let mut y =
-                            (row * step).saturating_sub(reach)..((row + 1) * step + reach).min(h);
-                        if y.any(|j| x.clone().any(|i| rgba[((j * w + i) * 4 + 3) as usize] != 0)) {
-                            expected.push((col, row));
-                        }
-                    }
-                }
-                assert_eq!(mesh.cells, expected, "spacing {step} reach {reach}");
-            }
-        }
-    }
-
     fn close(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3
     }
@@ -880,9 +657,12 @@ mod tests {
         let source = two_squares();
         let mesh = PuppetMesh::build(&source, 64, 64, 8, 0.0);
         assert_eq!(mesh.parts(), 2, "the two squares are apart");
-        // The red square fills one square of the grid, the blue one (off
-        // the grid) four; two triangles each.
-        assert_eq!(mesh.triangles().len(), 10);
+        let area: f32 = mesh
+            .triangles()
+            .into_iter()
+            .map(|[a, b, c]| ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5)
+            .sum();
+        assert_eq!(area, 128., "two 8 by 8 outlines regardless of alignment");
         assert!(mesh.part_at([12.0, 12.0]).is_some());
         assert_ne!(mesh.part_at([12.0, 12.0]), mesh.part_at([48.0, 48.0]));
         assert_eq!(mesh.part_at([28.0, 28.0]), None, "nothing drawn near");

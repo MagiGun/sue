@@ -202,3 +202,30 @@ unit-seconds = {" "}s
 unit-mib = {" "}MiB
 unit-hz = {" "}Hz
 unit-percent = {" "}%
+
+## Keyboard Shortcuts
+keys-inline = Changes here apply immediately. Open Keyboard Shortcuts to try changes first.
+keys-search = Search by action or key...
+keys-search-hint = Find a command by name or type a shortcut such as Ctrl+S.
+keys-all = All categories
+keys-category = Category
+keys-category-hint = Show commands in one menu or tool group.
+keys-only = Key only
+keys-only-hint = Match the exact shortcut without also searching action names.
+keys-add = Add
+keys-edit = Edit
+keys-remove = Remove
+keys-reset-hint = Restore this command's original shortcuts.
+keys-default = Default keys ({ $keys })
+keys-details-hint = Show the controls for each shortcut and the command's default keys.
+keys-apply = Apply
+keys-apply-hint = Save all shortcut changes together.
+keys-cancel = Cancel
+keys-cancel-hint = Discard the changes made since the last Apply.
+keys-instructions = Expand a command to edit, remove or reset its keys. Click a key to change it directly.
+keys-pending = Apply or cancel your changes before switching pages.
+keys-recording = Press a shortcut or press Esc to stop recording.
+keys-no-match = No shortcuts match. Try another action, key or category.
+keys-changed-externally = A shortcut changed outside the editor. Cancel to reload the current keys.
+
+fixed-interface-scale = Scales the interface relative to the system setting. Use Ctrl+Alt+= and Ctrl+Alt+- to step up or down.

@@ -177,3 +177,199 @@ fn advanced_groups_start_closed_and_open_on_a_click() {
     );
     paint.runtime.shell.close_window();
 }
+
+#[test]
+fn settings_on_start_lists_saved_actions_before_the_studio_opens() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let (mut runtime, root) = runtime("start-action-keys");
+    write_atomic(
+        &root.join("data/paint/auto_actions.txt"),
+        b"sue-auto-actions 1\nset Mine\n[Cleanup]\nid old-name\nstep layer.new\n",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    runtime.request(
+        ShellRequest::OpenSettings(Some("keymaps".into())),
+        &mut NoTextures,
+        now,
+    );
+    frames(&mut runtime, &ctx, vec2(1440.0, 900.0), now, |_| Vec::new());
+    assert!(runtime.shell.hub_open());
+    let map = runtime.engine.catalog.keymap(sue_paint::ID).unwrap();
+    assert_eq!(
+        map.find("auto.run.old-name").unwrap().label,
+        "Mine: Cleanup"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn shortcut_editor_lists_new_actions_and_keeps_their_keys_after_a_rename() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut paint = PaintDriver::fresh("action-keys");
+    let id = AppletId::new(sue_paint::ID).unwrap();
+    assert!(
+        paint
+            .runtime
+            .applets
+            .get_mut(&id)
+            .unwrap()
+            .navigate("extras/show/auto_action")
+    );
+    paint.settle(6);
+    paint.command("auto.new_set");
+    paint.command("auto.new");
+    paint.settle(6);
+    paint.step(vec![egui::Event::Text("Cleanup".into())]);
+    paint.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    paint.settle(6);
+    let custom = "sue_paint_keys.custom";
+    paint
+        .runtime
+        .engine
+        .world
+        .rice
+        .set(custom, sue_rice::RiceValue::Text("future.action=F8".into()))
+        .unwrap();
+    paint.settings("keymaps");
+    paint.click_text("Search by action or key...");
+    paint.step(vec![egui::Event::Text("cleanup".into())]);
+    paint.settle(6);
+    assert!(paint.shows("Set 2: Cleanup"), "{:?}", paint.texts);
+    paint.click_text("Add");
+    paint.step(vec![key(egui::Key::R, egui::Modifiers::NONE)]);
+    paint.settle(6);
+    paint.click_text("Take R from Rotate Tool");
+    paint.click_text("Apply");
+    let expected = "future.action=F8 auto.run.auto-action-1=R";
+    assert_eq!(
+        paint.runtime.engine.world.rice.get_str(custom),
+        Some(expected)
+    );
+    paint.runtime.shell.close_window();
+    paint.settle(6);
+    paint.command("auto.rename");
+    paint.settle(6);
+    paint.step(vec![egui::Event::Text("Finish".into())]);
+    paint.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    paint.settle(6);
+    paint.settings("keymaps");
+    paint.click_text("Search by action or key...");
+    paint.step(vec![egui::Event::Text("auto.run.auto-action-1".into())]);
+    paint.settle(6);
+    assert!(paint.shows("Set 2: Finish"), "{:?}", paint.texts);
+    assert!(paint.shows("R"));
+    assert_eq!(
+        paint.runtime.engine.world.rice.get_str(custom),
+        Some(expected)
+    );
+    paint.runtime.shell.close_window();
+}
+
+/// A shortcut-only search, a cancelled trial and a reassignment. The
+/// studio and the global Settings search only see the applied bindings.
+#[test]
+fn shortcut_editor_rehearses_conflicts_and_applies_only_on_request() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut paint = PaintDriver::new("shortcut-editor");
+    paint.command("file.shortcuts");
+    paint.settle(8);
+    paint.click_text("Search by action or key...");
+    paint.step(vec![egui::Event::Text("brush.bigger".into())]);
+    paint.settle(6);
+    assert!(paint.shows("Bigger Brush"), "{:?}", paint.texts);
+    assert!(!paint.shows("Rotate Tool"));
+    paint.click_text("Bigger Brush");
+    for label in ["Add", "Edit", "Remove", "Reset", "Apply", "Cancel"] {
+        assert!(paint.shows(label), "{label}: {:?}", paint.texts);
+    }
+    let live = |paint: &PaintDriver, command: &str| {
+        paint
+            .runtime
+            .engine
+            .world
+            .rice
+            .get_keybind(&format!("sue_paint_keys.{command}"))
+            .unwrap()
+            .to_string()
+    };
+    paint.click_text("Remove");
+    assert!(paint.shows("None"), "{:?}", paint.texts);
+    assert_eq!(live(&paint, "brush_bigger"), "]");
+    paint.click_text("Cancel");
+    assert!(paint.shows("]"));
+    paint.click_text("]");
+    paint.step(vec![key(egui::Key::R, egui::Modifiers::NONE)]);
+    paint.settle(6);
+    paint.click_text("Take R from Rotate Tool");
+    assert_eq!(live(&paint, "tool_rotate"), "R");
+    assert_eq!(live(&paint, "brush_bigger"), "]");
+    paint.click_text("Apply");
+    assert_eq!(live(&paint, "tool_rotate"), "");
+    assert_eq!(live(&paint, "brush_bigger"), "R");
+    paint.click_text("Reset");
+    paint.click_text("Apply");
+    assert_eq!(live(&paint, "brush_bigger"), "]");
+    assert_eq!(live(&paint, "tool_rotate"), "");
+    paint.runtime.shell.close_window();
+}
+
+#[test]
+fn narrowing_settings_keeps_the_shortcut_draft_and_cancel_in_reach() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut paint = PaintDriver::new("shortcut-resize");
+    // Enter from the sidebar without a link to the shortcuts page.
+    paint
+        .runtime
+        .request(ShellRequest::OpenSettings(None), &mut NoTextures, paint.now);
+    paint.settle(8);
+    paint.click_text("Keyboard Shortcuts");
+    paint.click_text("Search by action or key...");
+    paint.step(vec![egui::Event::Text("brush.bigger".into())]);
+    paint.settle(6);
+    paint.click_text("]");
+    paint.step(vec![key(egui::Key::R, egui::Modifiers::NONE)]);
+    paint.settle(6);
+    assert!(paint.shows("Take R from Rotate Tool"));
+
+    let mut narrow = |events| {
+        let mut raw = next_frame_input(&paint.ctx, events);
+        raw.screen_rect = Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0)));
+        paint.now += Duration::from_millis(16);
+        let output = paint
+            .ctx
+            .run_ui(raw, |ui| paint.runtime.ui(ui, &mut NoTextures, paint.now));
+        let texts = text_rects(&output);
+        output.drop_without_applying_deltas();
+        texts
+    };
+    for _ in 0..4 {
+        narrow(Vec::new());
+    }
+    let shown = narrow(Vec::new());
+    for label in ["All settings", "Apply", "Cancel", "Take R from Rotate Tool"] {
+        assert!(
+            shown.iter().any(|(text, _)| text == label),
+            "{label}: {shown:?}"
+        );
+    }
+    let cancel = shown
+        .iter()
+        .find(|(text, _)| text == "Cancel")
+        .unwrap()
+        .1
+        .center();
+    let mut click = click_at(cancel);
+    for frame in 0..4 {
+        narrow(click(frame));
+    }
+    let after = narrow(Vec::new());
+    assert!(after.iter().any(|(text, _)| text == "]"), "{after:?}");
+    assert!(
+        !after
+            .iter()
+            .any(|(text, _)| text == "Take R from Rotate Tool")
+    );
+    paint.runtime.shell.close_window();
+}

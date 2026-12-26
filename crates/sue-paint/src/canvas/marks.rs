@@ -186,10 +186,10 @@ pub(crate) fn faint(painter: &Painter, points: Vec<Pos2>, closed: bool, theme: &
 /// A line of a mesh laid over the picture (puppet warp's): one thin line
 /// in the theme's border color, quieter than a guide, so the drawing under
 /// it still reads.
-pub(crate) fn mesh(painter: &Painter, points: Vec<Pos2>, theme: &Theme) {
+pub(crate) fn mesh(painter: &Painter, points: Vec<Pos2>, theme: &Theme, opacity: f32) {
     painter.add(Shape::closed_line(
         points,
-        Stroke::new(thin(theme), theme.border),
+        Stroke::new(thin(theme), theme.border.gamma_multiply(opacity)),
     ));
 }
 

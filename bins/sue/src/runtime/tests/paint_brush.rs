@@ -63,9 +63,16 @@ fn sue_paint_smart_shape_straightens_a_held_stroke() {
         pressed,
         modifiers: plain,
     };
-    // A wavy stroke across the canvas with the pen, held still at its
-    // end or not.
-    step(&mut runtime, vec![key(egui::Key::P, plain)]);
+    // Use a pen with Smart Shape enabled for this hold gesture.
+    runtime.request(
+        ShellRequest::AppletCommand {
+            applet: paint.clone(),
+            command: "subtool.pen.Turnip_pen".to_owned(),
+        },
+        &mut NoTextures,
+        start,
+    );
+    step(&mut runtime, Vec::new());
     let middle = paint_middle(&runtime);
     let draw = |step: &mut dyn FnMut(&mut Runtime, Vec<egui::Event>),
                 runtime: &mut Runtime,
@@ -277,6 +284,7 @@ fn sue_paint_smart_shape_line_can_be_reshaped_before_the_pen_lifts() {
     // then pulled `pulls` times six points downward and lifted.
     let draw = |tag: &str, pulls: usize| -> Vec<(usize, usize)> {
         let mut paint = Paint::new(tag);
+        paint.command("subtool.pen.Turnip_pen");
         let finger = |phase, pos| egui::Event::Touch {
             device_id: egui::TouchDeviceId(1),
             id: egui::TouchId(1),

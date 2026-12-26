@@ -96,8 +96,9 @@ impl SuePaint {
             if response.changed() {
                 ui.data_mut(|data| data.insert_temp(filter, text.clone()));
             }
-        } else {
-            self.blend_and_opacity(ui, bar(0), current.as_ref(), cx, theme);
+        } else if let Some(color) = self.blend_and_opacity(ui, bar(0), current.as_ref(), cx, theme)
+        {
+            self.palette_color_menu(ui, color, cx, theme);
         }
         let mut command = None;
         let facts = Facts::of(cx);

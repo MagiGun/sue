@@ -130,6 +130,56 @@ pub fn decode_picture(bytes: &[u8], hint: Option<PictureFormat>) -> Result<Raste
     Ok(crate::DecodedRaster::decode_picture(bytes, hint)?.tile)
 }
 
+/// Decodes a packed Windows clipboard bitmap without a BMP file header.
+///
+/// # Errors
+/// If the bitmap is malformed, unsupported or exceeds the decoder's limits.
+pub fn decode_dib(mut bytes: Vec<u8>) -> Result<RasterTile2D, String> {
+    use image::ImageDecoder;
+
+    let Some(&size) = bytes.first_chunk::<4>() else {
+        return Err("Missing bitmap header".to_owned());
+    };
+    let size = u32::from_le_bytes(size) as usize;
+    let mut start = 0;
+    if matches!(size, 56 | 108 | 124) && bytes.len() >= size {
+        // BI_RGB normally has an unused fourth byte, often zero. Only
+        // treat that byte as alpha when the producer supplied a mask.
+        let bitfields = 3_u32.to_le_bytes();
+        if bytes[14..16] == 32_u16.to_le_bytes()
+            && bytes[16..20] == [0; 4]
+            && bytes[52..56] == 0xff00_0000_u32.to_le_bytes()
+        {
+            bytes[16..20].copy_from_slice(&bitfields);
+            if bytes[40..52] == [0; 12] {
+                bytes[40..44].copy_from_slice(&0x00ff_0000_u32.to_le_bytes());
+                bytes[44..48].copy_from_slice(&0x0000_ff00_u32.to_le_bytes());
+                bytes[48..52].copy_from_slice(&0x0000_00ff_u32.to_le_bytes());
+            }
+        }
+        if size > 56 && bytes[16..20] == bitfields {
+            // V4 and V5 carry masks *inside* the header. image 0.25 also
+            // skips 12 bytes after it in headerless mode. Present the
+            // same four masks as V3, leaving the pixel bytes in place.
+            start = size - 56;
+            bytes.copy_within(..56, start);
+            bytes[start..start + 4].copy_from_slice(&56_u32.to_le_bytes());
+        }
+    }
+    let decoder =
+        image::codecs::bmp::BmpDecoder::new_without_file_header(Cursor::new(&bytes[start..]))
+            .map_err(|error| error.to_string())?;
+    let (width, height) = decoder.dimensions();
+    image::Limits::default()
+        .reserve_buffer(width, height, image::ColorType::Rgba8)
+        .map_err(|error| error.to_string())?;
+    let pixels = DynamicImage::from_decoder(decoder)
+        .map_err(|error| error.to_string())?
+        .into_rgba8();
+    RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels.into_raw())
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) fn read_image(
     bytes: &[u8],
     hint: Option<PictureFormat>,
@@ -671,6 +721,52 @@ fn dithered(pixels: &mut [u8], width: usize, height: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dib(size: u32, height: i32, bits: u16, pixels: &[u8]) -> Vec<u8> {
+        let mut data = vec![0; size as usize];
+        data[..4].copy_from_slice(&size.to_le_bytes());
+        data[4..8].copy_from_slice(&1_i32.to_le_bytes());
+        data[8..12].copy_from_slice(&height.to_le_bytes());
+        data[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        data[14..16].copy_from_slice(&bits.to_le_bytes());
+        data.extend_from_slice(pixels);
+        data
+    }
+
+    #[test]
+    fn clipboard_dib_handles_bottom_up_padding_and_unused_fourth_bytes() {
+        let padded = dib(40, 2, 24, &[3, 2, 1, 0, 6, 5, 4, 0]);
+        assert_eq!(
+            decode_dib(padded).unwrap().bytes().unwrap(),
+            [4, 5, 6, 255, 1, 2, 3, 255]
+        );
+        let unused = dib(40, 1, 32, &[30, 20, 10, 0]);
+        assert_eq!(
+            decode_dib(unused).unwrap().bytes().unwrap(),
+            [10, 20, 30, 255]
+        );
+        assert!(decode_dib(dib(40, 2, 32, &[1, 2, 3, 4])).is_err());
+        assert!(decode_dib(vec![124, 0, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn clipboard_dib_embedded_masks_preserve_alpha_and_the_first_pixel() {
+        for size in [108, 124] {
+            let mut masked = dib(size, -2, 32, &[3, 2, 1, 0, 6, 5, 4, 128]);
+            masked[16..20].copy_from_slice(&3_u32.to_le_bytes());
+            masked[42] = 255;
+            masked[45] = 255;
+            masked[48] = 255;
+            masked[55] = 255;
+            assert_eq!(
+                decode_dib(masked).unwrap().bytes().unwrap(),
+                [1, 2, 3, 0, 4, 5, 6, 128]
+            );
+        }
+        let mut clear = dib(124, -1, 32, &[30, 20, 10, 0]);
+        clear[55] = 255;
+        assert_eq!(decode_dib(clear).unwrap().bytes().unwrap(), [10, 20, 30, 0]);
+    }
 
     #[test]
     fn dithering_keeps_the_palette_and_the_shade_and_leaves_clear_pixels_alone() {

@@ -1,7 +1,7 @@
 //! The property grid: the one row layout of every palette's settings.
 //!
 //! A row is [`Density::row`] high (24 in a palette) with
-//! [`Density::gap`] (4) between rows, and four columns:
+//! [`Density::gap`] (2) between rows, and four columns:
 //!
 //! ```text
 //! | label (96) | control (the rest) | value (64) | icon (24, optional) |
@@ -233,7 +233,7 @@ mod tests {
         let icon = row.icon.expect("an icon column");
         assert_eq!(icon.size(), vec2(24.0, 24.0));
         assert_eq!(icon.right(), 310.0);
-        assert_eq!(row.value.right(), icon.left() - 4.0);
+        assert_eq!(row.value.right(), icon.left() - 2.0);
     }
 
     #[test]

@@ -4,6 +4,8 @@
 
 use egui::{Color32, Pos2, Rect, Response, Shape, Stroke, Ui, Vec2, pos2};
 
+mod tip;
+
 use super::marks;
 use sue_wm::{AppletContext, Theme};
 
@@ -34,6 +36,7 @@ impl SuePaint {
             return;
         };
         let view = doc.view;
+        let mask = doc.mask_edit;
         let screen = |p: [f32; 2]| view.to_screen(viewport, size, pos2(p[0], p[1]));
         // Grids.
         let visible = {
@@ -611,8 +614,6 @@ impl SuePaint {
                 || (tool == Tool::CorrectLine && matches!(mode, 2 | 3 | 4 | 6)))
             && let Some(pointer) = self.pointer
         {
-            let radius =
-                (self.toolbox.current().tip.size * 0.5 * view.zoom).max(marks::speck_mid(theme));
             // Preferences, Cursor: the brush's outline, a crosshair or a dot.
             let shape = cx
                 .rice()
@@ -647,15 +648,16 @@ impl SuePaint {
                     );
                     painter.circle_filled(pointer, marks::speck_mid(theme), speck);
                 }
-                _ => {
-                    painter.circle_stroke(pointer, radius, dark);
-                    painter.circle_stroke(pointer, radius, light);
-                    painter.circle_filled(pointer, marks::speck(theme), speck);
+                _ => tip::Outline {
+                    sub: self.toolbox.current(),
+                    view,
+                    mask,
                 }
+                .paint(&painter, pointer, theme),
             }
         }
         let _ = cx;
-        self.brush_feedback(ui, &painter, viewport, view.zoom, theme);
+        self.brush_feedback(ui, &painter, viewport, view, mask, theme);
     }
 }
 
@@ -680,20 +682,19 @@ impl SuePaint {
         ui: &Ui,
         painter: &egui::Painter,
         viewport: Rect,
-        zoom: f32,
+        view: crate::view::View,
+        mask: bool,
         theme: &Theme,
     ) {
+        let outline = tip::Outline {
+            sub: self.toolbox.current(),
+            view,
+            mask,
+        };
         match self.gesture {
             Some(Gesture::BrushSize { anchor, .. }) => {
                 let size = self.toolbox.current().tip.size;
-                readout_at(
-                    painter,
-                    anchor,
-                    size * 0.5 * zoom,
-                    &size_text(size),
-                    viewport,
-                    theme,
-                );
+                readout_at(painter, anchor, &outline, &size_text(size), viewport, theme);
             }
             Some(Gesture::Pick { before, clear, .. }) => {
                 if let Some(pointer) = self.pointer {
@@ -730,7 +731,7 @@ impl SuePaint {
                     ReadoutOf::Size => size_text(tip.size),
                     ReadoutOf::Opacity | ReadoutOf::Turn => opacity_text(tip.opacity),
                 };
-                readout_at(painter, at, tip.size * 0.5 * zoom, &text, viewport, theme);
+                readout_at(painter, at, &outline, &text, viewport, theme);
             }
         }
     }
@@ -753,22 +754,19 @@ pub(super) fn opacity_text(opacity: f32) -> String {
     tr!("readout-percent", value = format!("{:.0}", opacity * 100.0))
 }
 
-/// A brush outline of `radius` points at `at` with `text` beside it on a
+/// A brush outline at `at` with `text` beside it on a
 /// plate, to its right (or its left where the right runs out of
 /// `viewport`), kept inside `viewport`.
 fn readout_at(
     painter: &egui::Painter,
     at: Pos2,
-    radius: f32,
+    outline: &tip::Outline<'_>,
     text: &str,
     viewport: Rect,
     theme: &Theme,
 ) {
-    let radius = radius.max(marks::speck_mid(theme));
-    let [dark, light] = marks::outline_strokes(theme);
-    painter.circle_stroke(at, radius, dark);
-    painter.circle_stroke(at, radius, light);
-    painter.circle_filled(at, marks::speck(theme), marks::outline_tones()[2]);
+    let radius = outline.radius(theme);
+    outline.paint(painter, at, theme);
     let galley = painter.layout_no_wrap(
         text.to_owned(),
         theme.text_font(sue_wm::ui::TextRole::Body),

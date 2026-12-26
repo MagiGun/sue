@@ -10,6 +10,7 @@
 mod brush;
 mod comic;
 mod correct;
+mod edges;
 mod effect;
 mod figure;
 mod figure3d;

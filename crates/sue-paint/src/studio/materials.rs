@@ -432,6 +432,9 @@ fn file_safe(name: &str) -> String {
 }
 
 #[cfg(test)]
+mod pencil;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

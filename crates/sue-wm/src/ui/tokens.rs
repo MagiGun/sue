@@ -16,10 +16,10 @@
 //!   The one smaller text is [`BRUSH_SIZE_NUMBER`] (11).
 //! - Space ([`Space`]): 2, 4, 8, 12, 16, 24, 32, 48. Nothing else.
 //! - Density ([`Density`]): Compact (palettes, docks, bars) controls and
-//!   rows 24, icon 16, icon button 24, gap 4, padding 8; Regular
-//!   (dialogs, Settings, menus, Sue START) 28, 16, 28, gap 8, padding 16;
+//!   rows 24, icon 16, icon button 24, gap 2, padding 4; Regular
+//!   (dialogs, Settings, menus, Sue START) 28, 16, 28, gap 4, padding 16;
 //!   Touch keeps finger sizes (44).
-//! - Radii ([`Radius`]): marks 2, controls 3, cards and floating surfaces
+//! - Radii ([`Radius`]): marks 2, controls 0, cards and floating surfaces
 //!   5, bars, panels and tabs 0. No pills.
 //! - Bars: [`MENU_BAR_HEIGHT`] 28, [`COMMAND_BAR_HEIGHT`] 32,
 //!   [`DOCK_TAB_STRIP_HEIGHT`] 26, [`CANVAS_TAB_STRIP_HEIGHT`] 28,
@@ -187,18 +187,16 @@ pub fn snap_line(points: f32) -> f32 {
     ((points * ppp).floor() + 0.5) / ppp
 }
 
-/// The corner radius steps. Controls are slightly rounded, floating
-/// surfaces and cards a little more, bars, panels and tabs not at all
-/// (draw those with no radius). There are no pills.
+/// Controls, bars, panels and tabs have square corners. Small marks and
+/// floating surfaces keep their own radii.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Radius {
     /// 2: marks inside controls: the checkbox, the slider's thumb,
     /// swatches.
     Xs,
-    /// 3: the same as [`Md`](Self::Md), for small controls inside strips
-    /// (chips, tab-like buttons, menu rows).
+    /// 0: small controls in strips, chips and menu rows.
     Sm,
-    /// 3: buttons, fields, icon buttons, tooltips.
+    /// 0: buttons, fields, icon buttons, tooltips.
     Md,
     /// 5: cards, notices and palettes that float.
     Lg,
@@ -207,7 +205,7 @@ pub enum Radius {
 }
 
 impl Radius {
-    /// Every step, smallest first.
+    /// Every radius role.
     pub const ALL: [Self; 5] = [Self::Xs, Self::Sm, Self::Md, Self::Lg, Self::Xl];
 
     /// The radius in points.
@@ -215,7 +213,7 @@ impl Radius {
     pub const fn pt(self) -> f32 {
         match self {
             Self::Xs => 2.0,
-            Self::Sm | Self::Md => 3.0,
+            Self::Sm | Self::Md => 0.0,
             Self::Lg | Self::Xl => 5.0,
         }
     }
@@ -233,11 +231,11 @@ pub fn nested_radius(outer: f32, gap: f32) -> f32 {
 /// steps, named by their size in points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Space {
-    /// 2.
+    /// 2: the gap of Compact density.
     P2,
-    /// 4: the gap of Compact density.
+    /// 4: the gap of Regular density, the padding of Compact.
     P4,
-    /// 8: the gap of Regular density, the padding of Compact.
+    /// 8: the gap of Touch density.
     P8,
     /// 12.
     P12,
@@ -285,9 +283,9 @@ impl Space {
 /// dropdowns and list rows of one density are all as tall.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Density {
-    /// Palettes, docks and bars: 24 high, gap 4, padding 8.
+    /// Palettes, docks and bars: 24 high, gap 2, padding 4.
     Compact,
-    /// Dialogs, Settings, menus and Sue START: 28 high, gap 8, padding
+    /// Dialogs, Settings, menus and Sue START: 28 high, gap 4, padding
     /// 16.
     #[default]
     Regular,
@@ -403,8 +401,9 @@ impl Density {
     #[must_use]
     pub const fn gap(self) -> f32 {
         match self {
-            Self::Compact => 4.0,
-            Self::Regular | Self::Touch => 8.0,
+            Self::Compact => Space::P2.pt(),
+            Self::Regular => Space::P4.pt(),
+            Self::Touch => Space::P8.pt(),
         }
     }
 
@@ -413,8 +412,8 @@ impl Density {
     #[must_use]
     pub const fn padding(self) -> f32 {
         match self {
-            Self::Compact => 8.0,
-            Self::Regular | Self::Touch => 16.0,
+            Self::Compact => Space::P4.pt(),
+            Self::Regular | Self::Touch => Space::P16.pt(),
         }
     }
 
@@ -1109,8 +1108,8 @@ mod tests {
     fn radii_are_small_and_there_are_no_pills() {
         let theme = default_theme();
         let radii: Vec<f32> = Radius::ALL.iter().map(|step| theme.radius(*step)).collect();
-        assert_eq!(radii, [2.0, 3.0, 3.0, 5.0, 5.0]);
-        assert_eq!(theme.corner(Radius::Md), CornerRadius::same(3));
+        assert_eq!(radii, [2.0, 0.0, 0.0, 5.0, 5.0]);
+        assert_eq!(theme.corner(Radius::Md), CornerRadius::ZERO);
         assert_eq!(theme.corner(Radius::Xl), CornerRadius::same(5));
         // Inner corners share the outer corner's center, down to 2.
         assert_eq!(nested_radius(14.0, 8.0), 6.0);
@@ -1238,11 +1237,11 @@ mod tests {
         };
         assert_eq!(
             sizes(Density::Compact),
-            [24.0, 24.0, 16.0, 24.0, 26.0, 24.0, 4.0, 8.0, 64.0]
+            [24.0, 24.0, 16.0, 24.0, 26.0, 24.0, 2.0, 4.0, 64.0]
         );
         assert_eq!(
             sizes(Density::Regular),
-            [28.0, 28.0, 16.0, 28.0, 28.0, 28.0, 8.0, 16.0, 80.0]
+            [28.0, 28.0, 16.0, 28.0, 28.0, 28.0, 4.0, 16.0, 80.0]
         );
         assert_eq!(
             sizes(Density::Touch),

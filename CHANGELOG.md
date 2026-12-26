@@ -13,6 +13,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Pencil has a textured tip and matching outline. Puppet Warp follows
+  the shape of selected ink with a triangle mesh.
+- Edit shortcuts by command or key, apply them together and reset one
+  binding at a time. Use fixed interface percentages starting at 75%.
+- Change layer color and enter opacity in the palette. Pick anti-aliasing
+  from edge samples. Paste additional bitmap formats on Windows.
+
 - A changed canvas asks before closing. A single view leaves more room
   for drawing. Start an animation directly from Sue START.
 - New Animation Cel advances past assigned drawings. Delete an assignment

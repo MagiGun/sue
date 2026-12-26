@@ -76,7 +76,7 @@ impl SuePaint {
 
     /// Starts puppet warp on the current layer.
     pub(crate) fn start_warp(&mut self, cx: &mut AppletContext<'_>) {
-        if self.warp.is_some() {
+        if self.warp.is_some() || self.transform.is_some() {
             return;
         }
         let info = match self.paintable(&cx.world.arena) {
@@ -93,15 +93,41 @@ impl SuePaint {
             return;
         };
         let size = [raster.width(), raster.height()];
+        let selected = self
+            .doc()
+            .and_then(|doc| doc.selection.as_ref())
+            .map(|selection| {
+                let mut piece = before.clone();
+                let [ox, oy] = info.style.offset;
+                for (i, pixel) in piece.chunks_exact_mut(4).enumerate() {
+                    let x = ox.saturating_add((i % size[0] as usize) as i64);
+                    let y = oy.saturating_add((i / size[0] as usize) as i64);
+                    let cover = match (u32::try_from(x), u32::try_from(y)) {
+                        (Ok(x), Ok(y)) => selection.at(x, y),
+                        _ => 0.,
+                    };
+                    pixel[3] = (f32::from(pixel[3]) * cover).round() as u8;
+                }
+                piece
+            });
+        if selected
+            .as_ref()
+            .is_some_and(|piece| piece.chunks_exact(4).all(|p| p[3] == 0))
+        {
+            cx.notify(tr!("nothing-to-transform-here"));
+            return;
+        }
         self.warp = Some(WarpSession {
             layer: info.id,
             size,
             before,
+            selected,
             pins: Vec::new(),
             shown: Vec::new(),
             offset: info.style.offset,
             shown_settings: None,
             silhouette: None,
+            binding: None,
             mesh: Vec::new(),
             bare: None,
             ghost: None,

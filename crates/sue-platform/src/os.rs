@@ -5,6 +5,14 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "windows", test))]
+mod clipboard;
+
+// Copy publishes on a worker. Until it finishes, an immediate paste
+// should use the new in-app copy instead of the previous OS bitmap.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+static COPYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Puts `text` on the system clipboard (`arboard`). Text fields copy and
 /// paste through egui on their own; this is for buttons such as "Copy path".
 ///
@@ -47,7 +55,16 @@ pub fn copy_image(width: u32, height: u32, rgba: Vec<u8>) {
         if columns == 0 || rows == 0 || needed != Some(rgba.len()) {
             return;
         }
+        struct Publishing;
+        impl Drop for Publishing {
+            fn drop(&mut self) {
+                COPYING.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            }
+        }
+        COPYING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let publishing = Publishing;
         let job = move || {
+            let _publishing = publishing;
             let picture = arboard::ImageData {
                 width: columns,
                 height: rows,
@@ -120,6 +137,19 @@ pub const HAS_IMAGE_CLIPBOARD: bool = cfg!(not(any(
 #[must_use]
 pub fn paste_image() -> Option<sue_core::RasterTile2D> {
     #[cfg(not(any(target_os = "android", target_os = "ios", target_arch = "wasm32")))]
+    if COPYING.load(std::sync::atomic::Ordering::Acquire) != 0 {
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        clipboard::windows_image()
+    }
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_arch = "wasm32",
+        target_os = "windows"
+    )))]
     {
         let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
         let width = u32::try_from(image.width).ok()?;

@@ -4,7 +4,6 @@
 use egui::Ui;
 
 use super::{Category, Rows};
-use crate::brush::AntiAlias;
 use crate::select::{Aspect, Op, SHRINK_SELECTION};
 use crate::tools::SubTool;
 
@@ -100,21 +99,7 @@ pub(super) fn select_properties(
             &mut sub.adjust_angle,
         );
     }
-    let levels: Vec<String> = AntiAlias::ALL.iter().map(|level| level.label()).collect();
-    let mut level = AntiAlias::ALL
-        .iter()
-        .position(|found| *found == sub.area_aa)
-        .unwrap_or(0);
-    if rows.choice(
-        ui,
-        "selection-anti-aliasing",
-        Category::AntiAliasing,
-        &tr!("anti-aliasing"),
-        &mut level,
-        &levels,
-    ) {
-        sub.area_aa = AntiAlias::ALL[level];
-    }
+    rows.anti_aliasing(ui, "selection-anti-aliasing", &mut sub.area_aa);
 }
 
 /// Aspect: any shape, a square (or circle), or a ratio of its own.

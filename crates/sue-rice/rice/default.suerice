@@ -17,7 +17,7 @@ autosave_seconds = 60          # [0..3600] Keep unsaved work this often, so Sue 
 open_at_launch = "start"       # {start|workspace} Open on Sue START or go straight to the workspace
 
 [display]
-ui_scale = "auto"              # {auto|100|125|150|175|200} Interface scale in percent on top of the system scale; auto follows the monitor's size (Ctrl+Alt+= and Ctrl+Alt+- step it)
+ui_scale = "100"               # {100|75|80|85|90|125|150|175|200} Interface scale in percent on top of the system scale (Ctrl+Alt+= and Ctrl+Alt+- step it)
 interface = "auto"             # {auto|desktop|tablet|phone} Layout: auto follows the device (touch layouts on tablets and phones); pick one to switch
 gpu_preference = "auto"        # {auto|integrated|discrete} GPU that draws the window; auto uses the display's GPU (applies after a restart)
 gpu_compositing = "auto"       # {auto|on|off} Composite pictures on the graphics card; auto does where a short measurement at start finds it clearly faster than the processor (Vulkan, Direct3D 12 or Metal, unless the device is low spec)

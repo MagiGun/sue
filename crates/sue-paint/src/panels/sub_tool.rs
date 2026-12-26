@@ -693,8 +693,16 @@ impl SuePaint {
                 self.stroke_preview_at(&mut inner, cx, theme, high);
             }
         }
+        // A brush scrolled down to its tip settings should not open Fill
+        // halfway through its reference options. Remember each sub tool
+        // separately. Transform settings have their own scroll position.
         let command = egui::ScrollArea::vertical()
-            .id_salt("sue-paint-props")
+            .id_salt((
+                "sue-paint-props",
+                tool.id(),
+                &self.toolbox.current().name,
+                transforming.is_some(),
+            ))
             .min_scrolled_height(0.0)
             .show(&mut inner, |ui| {
                 self.tool_properties(ui, tool, &cx.world.arena, theme)

@@ -1959,3 +1959,28 @@ Onion Skin Settings to reduce the strength of the guides.
 In Auto Action, press +, type a name and press Enter. Press Record when
 you are ready. Run your commands, for example Smoothing, and press Stop.
 Double-click the action to run the steps again.
+
+### Drawing controls and workspace preferences
+
+In Settings > Appearance the starting interface scale is 100% of your
+system size. Smaller percentages fit more on screen. Touch buttons keep
+a larger target. In Shortcut Settings, search by command or key and open
+a command to edit it. Resolve any conflicts, then choose Apply. Cancel
+backs out of all pending changes on this page.
+
+Click the swatch beside the layer blend mode to color a layer or folder.
+Type an exact percentage for opacity. In narrow palettes use More for
+commands that no longer fit. With Refer Other Layers, find Close gap and
+Tolerance near the top. The four edge samples choose anti-aliasing.
+
+Try the factory Pencil on a transparent canvas. The outline follows the
+tip, and crossing strokes build up more gently. The factory G-pen stops
+at the end of a short stroke. Saved brush choices still apply.
+
+An ordinary image pasted beside an animation cel lands above the track.
+A copied cel stays a cel. Paste inside a folder cel to add its contents.
+If the selected pixels are clear, check the active layer before copying.
+
+To bend a limb in Puppet Warp, pin the shoulder and elbow first. Add a
+wrist pin and drag it. A single pin moves a connected part. Increase
+expansion to join close strokes or set it to zero to preserve small gaps.

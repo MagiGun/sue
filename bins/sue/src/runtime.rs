@@ -120,6 +120,8 @@ pub struct Runtime {
     applied_revision: u64,
     saved_revision: u64,
     catalog_fingerprint: String,
+    /// The open Settings window has the running applets' shortcut lists.
+    live_keymaps: bool,
     /// The revision of where Sue Paint's canvas is composited, as the
     /// catalog shows it.
     canvas_status: u64,
@@ -229,6 +231,7 @@ impl Runtime {
             applied_revision: revision,
             saved_revision: revision,
             catalog_fingerprint: fingerprint,
+            live_keymaps: false,
             canvas_status: sue_paint::canvas_compositing_revision(),
             audio_config: None,
             next_feed: None,
@@ -461,8 +464,9 @@ impl Runtime {
         let canvas = sue_paint::canvas_compositing_revision();
         if canvas != self.canvas_status {
             self.canvas_status = canvas;
-            self.engine.rebuild_catalog();
+            self.rebuild_catalog();
         }
+        self.refresh_keymaps(ui.ctx());
         // Sue START's list is read again each time it opens.
         let hub = self.shell.hub_open();
         if hub && !self.hub_was_open {
@@ -535,6 +539,34 @@ impl Runtime {
         self.next_update_poll = self.updater.busy().then(|| now + update::POLL);
     }
 
+    fn rebuild_catalog(&mut self) {
+        self.engine.rebuild_catalog();
+        self.live_keymaps = false;
+    }
+
+    /// Registration uses fresh applets. Ask the live ones for their
+    /// current commands once per opening and after a catalog rebuild.
+    fn refresh_keymaps(&mut self, ctx: &egui::Context) {
+        if self.shell.window().map(AppletId::as_str) != Some(crate::settings::ID) {
+            self.live_keymaps = false;
+            return;
+        }
+        if self.live_keymaps {
+            return;
+        }
+        self.live_keymaps = true;
+        let catalog = &mut self.engine.catalog;
+        for (_, applet) in self.applets.iter() {
+            if let Some(map) = applet.live_keymap(catalog)
+                && let Some(slot) = catalog.keymaps.iter_mut().find(|known| known.id == map.id)
+                && *slot != map
+            {
+                *slot = map;
+                ctx.request_repaint();
+            }
+        }
+    }
+
     /// Re-applies config, profile and theme after any rice change (an edit,
     /// a live slider preview, an undo or a redo).
     fn refresh_rice(&mut self) {
@@ -559,7 +591,7 @@ impl Runtime {
         let fingerprint = catalog_fingerprint(&self.engine.world.rice);
         if fingerprint != self.catalog_fingerprint {
             self.catalog_fingerprint = fingerprint;
-            self.engine.rebuild_catalog();
+            self.rebuild_catalog();
         }
         // An open audio stream follows its settings.
         if self.engine.audio.is_some()
@@ -1864,7 +1896,7 @@ impl Runtime {
     fn open_audio(&mut self) {
         if !self.interactive {
             self.engine.audio_error = Some(tr!("there-no-audio-device-mode"));
-            self.engine.rebuild_catalog();
+            self.rebuild_catalog();
             return;
         }
         let config = self.engine.audio_config();
@@ -1895,7 +1927,7 @@ impl Runtime {
             }
         }
         self.audio_config = Some(config);
-        self.engine.rebuild_catalog();
+        self.rebuild_catalog();
     }
 
     /// Re-reads the rice file and applies what differs as one undoable step.
@@ -1923,7 +1955,15 @@ impl Runtime {
             .entries()
             .iter()
             .filter_map(|entry| {
-                let value = entry.parameter().value();
+                let mut value = entry.parameter().value();
+                // Reload reads the file's choices without registering the
+                // live ones. Resolve a saved "auto" as at startup before
+                // validating the whole batch of edits.
+                if entry.path() == sue_wm::scale::UI_SCALE_KEY
+                    && let sue_rice::RiceValue::Text(scale) = &mut value
+                {
+                    *scale = sue_wm::scale::UiScale::parse(scale).as_rice();
+                }
                 let current = self.engine.world.rice.get(entry.path())?;
                 (current != value).then(|| (entry.path().to_owned(), value))
             })

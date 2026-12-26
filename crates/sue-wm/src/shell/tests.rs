@@ -239,7 +239,13 @@ fn the_interface_setting_changes_what_every_studio_draws() {
     assert!(shell.sue_menu_labels(&["Interface"]).is_empty());
     shell.dismiss_overlays();
 
+    assert_eq!(rig.ctx.global_style().spacing.item_spacing, vec2(4.0, 2.0));
     set_interface(&mut rig, &mut shell, "phone");
+    assert_eq!(rig.ctx.global_style().spacing.item_spacing, vec2(8.0, 4.0));
+    assert_eq!(
+        rig.ctx.global_style().spacing.button_padding,
+        vec2(12.0, 4.0)
+    );
     assert_eq!(shell.form_factor(), FormFactor::Mobile);
     assert_eq!(shell.device_form_factor(), FormFactor::Desktop);
     assert_eq!(last(&seen), (FormFactor::Mobile, 1440.0));
@@ -247,6 +253,7 @@ fn the_interface_setting_changes_what_every_studio_draws() {
     assert_eq!(last(&seen), (FormFactor::Tablet, 1440.0));
     set_interface(&mut rig, &mut shell, "auto");
     assert_eq!(last(&seen), (FormFactor::Desktop, 1440.0));
+    assert_eq!(rig.ctx.global_style().spacing.item_spacing, vec2(4.0, 2.0));
 
     // A phone leaves Sue like any other app: no Quit there, while a
     // computer keeps it.
@@ -446,6 +453,37 @@ fn the_silver_of_start_reads_in_every_shipped_theme() {
             "{}",
             preset.id
         );
+    }
+}
+
+#[test]
+fn fixed_interface_scale_ignores_monitor_size_but_keeps_native_dpi() {
+    let mut rig = Rig::new(&Launchpad::new());
+    let ctx = rig.ctx.clone();
+    for (choice, zoom) in [(None, 1.0), (Some("75"), 0.75)] {
+        if let Some(choice) = choice {
+            rig.world
+                .rice
+                .set(
+                    crate::scale::UI_SCALE_KEY,
+                    RiceValue::Text(choice.to_owned()),
+                )
+                .unwrap();
+        }
+        let mut shell = start_shell(&rig);
+        for (height, native) in [(2160.0, 1.0), (1080.0, 2.0), (1440.0, 1.5)] {
+            // egui applies a requested zoom at the start of the next frame.
+            for _ in 0..2 {
+                let mut raw = egui::RawInput::default();
+                let viewport = raw.viewports.entry(raw.viewport_id).or_default();
+                viewport.monitor_size = Some(vec2(2560.0, height));
+                viewport.native_pixels_per_point = Some(native);
+                ctx.run_ui(raw, |ui| shell.apply_scale(ui.ctx()))
+                    .drop_without_applying_deltas();
+            }
+            assert!((ctx.zoom_factor() - zoom).abs() < f32::EPSILON);
+            assert!((ctx.pixels_per_point() - native * zoom).abs() < f32::EPSILON);
+        }
     }
 }
 
