@@ -266,6 +266,28 @@ impl Staged {
         Ok(())
     }
 
+    /// A generated cel name is never confirmed in a Save As dialog.
+    /// Reserve its temporary name exclusively too, in case two exports
+    /// are running in the same directory.
+    pub(crate) fn write_new(&mut self, target: &Path, bytes: &[u8]) -> Result<(), String> {
+        let temp = Self::temporary(target);
+        sue_platform::fs::write_new(&temp, bytes).map_err(|error| cannot(&error.to_string()))?;
+        self.files.push((temp, target.to_owned()));
+        Ok(())
+    }
+
+    /// Publish without replacing any files added after the names were
+    /// chosen. Drop cleans up the temporary names on success or failure.
+    pub(crate) fn finish_new(self, path: &Path, steps: Steps<'_>) -> Result<usize, String> {
+        before_writing(path, steps)?;
+        for (temp, target) in &self.files {
+            let bytes = sue_platform::fs::read(temp).map_err(|error| cannot(&error.to_string()))?;
+            sue_platform::fs::write_new(target, &bytes)
+                .map_err(|error| cannot(&error.to_string()))?;
+        }
+        Ok(self.files.len())
+    }
+
     /// How many files it holds.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {

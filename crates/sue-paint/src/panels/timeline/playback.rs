@@ -194,6 +194,7 @@ impl SuePaint {
             doc.track = track;
         }
         let Some((picture, sequence, length)) = timeline.filter(|_| self.timeline_on) else {
+            self.cel_peek = None;
             if let Some(doc) = self.doc_mut() {
                 doc.playing = None;
                 doc.compositor.set_view(None);
@@ -369,6 +370,14 @@ impl SuePaint {
         }
     }
 
+    /// When the number keys belong to the surrounding cel preview.
+    pub(crate) fn checking_cels(&self) -> bool {
+        matches!(
+            self.cel_peek,
+            Some(CelPeek::Surrounding { active: true, .. })
+        )
+    }
+
     /// The frame Check Cel Motion or Check Surrounding Cels by Key Input
     /// shows now in place of the playhead's, while it lasts; the look
     /// ends when the playhead moves or playback starts.
@@ -378,31 +387,59 @@ impl SuePaint {
         sequence: &Sequence,
         ctx: &egui::Context,
     ) -> Option<u32> {
-        let (frame, playing) = self
-            .doc()
-            .map_or((0, true), |doc| (doc.frame, doc.playing.is_some()));
-        let peek = self.cel_peek.as_ref()?;
-        if playing || peek.from != frame {
+        let doc = self.doc()?;
+        let origin = (doc.picture, doc.track, doc.frame);
+        if doc.playing.is_some() || !self.ready {
             self.cel_peek = None;
             return None;
         }
-        let shown = match peek.turn {
-            Some(at) => peek.frames.get(at).copied(),
-            None => {
-                let gone = now.saturating_duration_since(peek.started).as_secs_f64();
-                let step = (gone * anim::fps(sequence)) as usize;
-                let next = peek.frames.get(step).copied();
-                if next.is_some() {
+        match self.cel_peek.as_mut()? {
+            CelPeek::Motion {
+                from,
+                frames,
+                started,
+            } if *from == origin.2 => {
+                let gone = now.saturating_duration_since(*started).as_secs_f64();
+                if let Some(&frame) = frames.get((gone * anim::fps(sequence)) as usize) {
                     ctx.request_repaint();
+                    return Some(frame);
                 }
-                next
             }
-        };
-        if shown.is_none() {
-            self.cel_peek = None;
-            ctx.request_repaint();
+            CelPeek::Surrounding {
+                source,
+                previous,
+                next,
+                held,
+                active,
+            } if *source == origin
+                && self.dialog.is_none()
+                && !self.files.dialog_open()
+                && !ctx.text_edit_focused()
+                && ctx.input(|i| {
+                    i.focused
+                        && !i
+                            .events
+                            .iter()
+                            .any(|event| matches!(event, egui::Event::WindowFocused(false)))
+                }) =>
+            {
+                // This runs before the studio's normal shortcut handling.
+                // Keep consuming auto-repeat after Esc until the held
+                // keys lift, then give the number shortcuts back.
+                ctx.input_mut(|input| flip_keys(input, held, active));
+                if *active || !held.is_empty() {
+                    return match held.last() {
+                        Some(egui::Key::Num2) if *active => *previous,
+                        Some(egui::Key::Num1) if *active => *next,
+                        _ => None,
+                    };
+                }
+            }
+            _ => {}
         }
-        shown
+        self.cel_peek = None;
+        ctx.request_repaint();
+        None
     }
 
     /// Select and register file: the picture at `path` on the cel's light
@@ -450,20 +487,56 @@ impl SuePaint {
     }
 }
 
+/// Capture only plain number presses during a flip. The last key down
+/// wins, and lifting it reveals the one still held underneath.
+fn flip_keys(input: &mut egui::InputState, held: &mut Vec<egui::Key>, active: &mut bool) {
+    use egui::{Event, Key};
+    input.events.retain(|event| {
+        let Event::Key {
+            key,
+            modifiers,
+            pressed,
+            repeat,
+            ..
+        } = event
+        else {
+            return true;
+        };
+        if *key == Key::Escape && *pressed && *active {
+            *active = false;
+            return false;
+        }
+        if !matches!(key, Key::Num1 | Key::Num2)
+            || !(held.contains(key) || (*active && modifiers.is_none()))
+        {
+            return true;
+        }
+        if !*pressed {
+            held.retain(|down| down != key);
+        } else if !*repeat && !held.contains(key) {
+            held.push(*key);
+        }
+        false
+    });
+    held.retain(|key| input.key_down(*key));
+}
+
 /// A look at other frames while the playhead stays (Check Cel Motion by
 /// Key Input, Check Surrounding Cels by Key Input).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CelPeek {
-    /// The frame the playhead stands on: the look ends when it moves.
-    pub(crate) from: u32,
-    /// The frames shown in turn.
-    pub(crate) frames: Vec<u32>,
-    /// When the look began: Check Cel Motion plays `frames` at the
-    /// timeline's rate from then, once.
-    pub(crate) started: sue_platform::time::Instant,
-    /// Check Surrounding Cels: which of `frames` shows, until the next
-    /// press moves on (past the last, the playhead's own frame again).
-    pub(crate) turn: Option<usize>,
+pub(crate) enum CelPeek {
+    Motion {
+        from: u32,
+        frames: Vec<u32>,
+        started: sue_platform::time::Instant,
+    },
+    Surrounding {
+        source: (EntityId, usize, u32),
+        previous: Option<u32>,
+        next: Option<u32>,
+        held: Vec<egui::Key>,
+        active: bool,
+    },
 }
 
 impl CelPeek {
@@ -486,36 +559,39 @@ impl CelPeek {
         // The key of the cel shown, and two before it.
         let start = *before.iter().rev().nth(2).or_else(|| before.first())?;
         let frames: Vec<u32> = (start..frame).collect();
-        (!frames.is_empty()).then_some(Self {
+        (!frames.is_empty()).then_some(Self::Motion {
             from: frame,
             frames,
             started: now,
-            turn: None,
         })
     }
 
     /// Check Surrounding Cels by Key Input from `frame` of `track`: the
-    /// keys of the cels before and after the one shown, one a press.
-    /// `None` when there is neither.
+    /// previous and next drawing, skipping blank keys. The key of a
+    /// held drawing belongs to the current cel, never its predecessor.
     pub(crate) fn surrounding(
-        track: &sue_model::Track,
-        rate: sue_core::Rate,
+        sequence: &Sequence,
+        picture: EntityId,
+        track: usize,
         frame: u32,
-        now: sue_platform::time::Instant,
     ) -> Option<Self> {
-        let keys: Vec<u32> = anim::keys(track, rate)
-            .into_iter()
-            .map(|(at, _)| at)
-            .collect();
-        let here = keys.iter().rposition(|at| *at <= frame);
-        let previous = here.and_then(|at| at.checked_sub(1)).map(|at| keys[at]);
-        let next = keys.get(here.map_or(0, |at| at + 1)).copied();
-        let frames: Vec<u32> = previous.into_iter().chain(next).collect();
-        (!frames.is_empty()).then_some(Self {
-            from: frame,
-            frames,
-            started: now,
-            turn: Some(0),
+        let keys = anim::keys(sequence.tracks.get(track)?, sequence.rate);
+        let end = keys.partition_point(|(at, _)| *at <= frame);
+        let previous = keys[..end.saturating_sub(1)]
+            .iter()
+            .rev()
+            .find(|(_, cel)| cel.is_some())
+            .map(|(at, _)| *at);
+        let next = keys[end..]
+            .iter()
+            .find(|(_, cel)| cel.is_some())
+            .map(|(at, _)| *at);
+        (previous.is_some() || next.is_some()).then_some(Self::Surrounding {
+            source: (picture, track, frame),
+            previous,
+            next,
+            held: Vec::new(),
+            active: true,
         })
     }
 }

@@ -57,6 +57,7 @@ pub(super) fn scenes(tour: &mut Tour<'_>) -> Result<(), String> {
     // top: each step has its on box and its dialog box.
     tour.paint_command("auto.new_set");
     tour.paint_command("auto.new");
+    tour.paint_command("auto.record");
     tour.paint_command("view.fit_width");
     tour.paint_command("view.fit");
     tour.paint_command("auto.record");

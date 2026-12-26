@@ -68,16 +68,30 @@ impl SuePaint {
         // Simple Mode shows the canvas bare: no tabs, no status strip.
         let chrome = if self.bare { 0.0 } else { chrome_height(ui) };
         let slide = self.hide * chrome;
-        let tabs = Rect::from_min_max(
-            pos2(rect.left(), rect.top() - slide),
-            pos2(rect.right(), rect.top() - slide + chrome),
-        );
+        // With one view the title already names the picture. Keep the
+        // clean mark current even in Simple Mode and detached views.
+        for index in 0..self.docs.len() {
+            self.modified(index);
+        }
+        let show_tabs = !self.bare && self.docs.len() > 1;
+        let tabs = if show_tabs {
+            Rect::from_min_max(
+                pos2(rect.left(), rect.top() - slide),
+                pos2(rect.right(), rect.top() - slide + chrome),
+            )
+        } else {
+            Rect::NOTHING
+        };
         self.take_drops(ui, tabs, cx);
-        if !self.bare {
+        if show_tabs {
             self.tabs(ui, tabs, cx, theme);
             place::drop_hint(ui, tabs, true, theme);
         }
-        let below = Rect::from_min_max(pos2(rect.left(), tabs.bottom()), rect.max);
+        let below = if show_tabs {
+            Rect::from_min_max(pos2(rect.left(), tabs.bottom()), rect.max)
+        } else {
+            rect
+        };
         match self.column_doc() {
             Some(index) if index != self.active => {
                 // The current canvas is in a window of its own: the column

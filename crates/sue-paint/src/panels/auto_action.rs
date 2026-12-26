@@ -6,8 +6,9 @@
 //! is off cannot be played) and an arrow that unfolds its steps, each step
 //! with a check box of its own (a step that is off is skipped), and
 //! buttons at the bottom: Record (which turns into Stop while recording),
-//! Play, Preview, New and Delete. Its palette menu makes, deletes, imports and
-//! exports sets. Every action can be given a key (Settings, Keyboard
+//! Play, Preview, New and Delete. New selects an empty action for naming.
+//! Only Record starts capturing commands. The palette menu makes, deletes,
+//! imports and exports sets. Every action can be given a key (Settings, Keyboard
 //! Shortcuts, Auto Action): the key runs `auto.run.<id>`.
 //!
 //! Recording keeps every command flagged `RECORDABLE` that runs while it
@@ -529,6 +530,23 @@ impl AutoActions {
         }
     }
 
+    /// Finish typing before a button or a shortcut uses the action. Names
+    /// can change without changing the id that its shortcut plays.
+    fn finish_name(&mut self) -> bool {
+        let Some((index, typed)) = self.renaming.take() else {
+            return false;
+        };
+        let Some(action) = self.sets.get_mut(index) else {
+            return false;
+        };
+        let name = one_line(&typed);
+        if name.is_empty() || name == action.name {
+            return false;
+        }
+        action.name = name;
+        true
+    }
+
     /// An id for an action named `name` that no action of any set has.
     #[must_use]
     pub fn fresh_id(&self, name: &str) -> String {
@@ -699,6 +717,9 @@ impl SuePaint {
         if self.auto.sets.get(self.auto.selected).is_none() {
             self.auto_new(cx);
         }
+        if self.auto.finish_name() {
+            self.save_auto(cx);
+        }
         self.auto.recording = Some(self.auto.selected);
         if let Some(action) = self.auto.sets.get(self.auto.selected) {
             let id = action.id.clone();
@@ -708,18 +729,19 @@ impl SuePaint {
         }
     }
 
-    /// A new action, chosen and recording.
+    /// A new, idle action with its default name ready to type over.
     pub(crate) fn auto_new(&mut self, cx: &mut AppletContext<'_>) {
+        self.auto.finish_name();
         let name = tr!("auto-action", value = self.auto.sets.len() + 1);
         let id = self.auto.fresh_id(&name);
+        self.auto.selected = self.auto.sets.len();
+        self.auto.step = None;
+        self.auto.renaming = Some((self.auto.selected, name.clone()));
         self.auto.sets.push(AutoAction {
             name,
             id: id.clone(),
             ..AutoAction::default()
         });
-        self.auto.selected = self.auto.sets.len() - 1;
-        self.auto.step = None;
-        self.auto.recording = Some(self.auto.selected);
         self.auto.open.push(id);
         self.save_auto(cx);
     }
@@ -734,6 +756,7 @@ impl SuePaint {
                 }
             }
             None if selected < self.auto.sets.len() => {
+                self.auto.renaming = None;
                 self.auto.sets.remove(selected);
                 self.auto.selected = selected.saturating_sub(1);
                 // Recording goes on into the action it was recording
@@ -751,6 +774,7 @@ impl SuePaint {
 
     /// A copy of the chosen action under it.
     pub(crate) fn auto_duplicate(&mut self, cx: &mut AppletContext<'_>) {
+        self.auto.finish_name();
         let Some(mut copy) = self.auto.sets.get(self.auto.selected).cloned() else {
             return;
         };
@@ -948,8 +972,8 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let density = Density::of(ui);
-        let pad = theme.space(Space::P8);
-        let gap = theme.space(Space::P4);
+        let pad = density.padding().min(theme.space(Space::P8));
+        let gap = density.gap();
         let body = body.shrink(pad);
         let control = density.control_height();
         let button = density.icon_button();
@@ -1046,15 +1070,24 @@ impl SuePaint {
                             }
                             if renaming {
                                 if let Some((_, typed)) = auto.renaming.as_mut() {
-                                    let response =
-                                        sue_wm::ui::text_field("sue-paint-auto-rename", typed)
-                                            .show(ui, theme);
-                                    let lost = response.lost_focus();
-                                    if !lost {
+                                    let response = sue_wm::ui::text_field(
+                                        ("sue-paint-auto-rename", &action.id),
+                                        typed,
+                                    )
+                                    .label(&tr!("auto-rename"))
+                                    .show(ui, theme);
+                                    clicked = response.lost_focus();
+                                    if !clicked && !response.has_focus() {
+                                        response.scroll_to_me(Some(egui::Align::Center));
                                         response.request_focus();
-                                    }
-                                    if lost {
-                                        clicked = true;
+                                        if let Some(mut state) =
+                                            egui::TextEdit::load_state(ui.ctx(), response.id)
+                                        {
+                                            state.cursor.set_char_range(Some(
+                                                egui::text::CCursorRange::select_all_str(typed),
+                                            ));
+                                            state.store(ui.ctx(), response.id);
+                                        }
                                     }
                                 }
                                 return;
@@ -1081,14 +1114,10 @@ impl SuePaint {
                         },
                     );
                     if renaming && clicked {
-                        if let Some((at, typed)) = auto.renaming.take() {
-                            let typed = typed.trim().to_owned();
-                            if let Some(action) = auto.sets.get_mut(at)
-                                && !typed.is_empty()
-                            {
-                                action.name = typed;
-                                changed = true;
-                            }
+                        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                            auto.renaming = None;
+                        } else {
+                            changed |= auto.finish_name();
                         }
                         continue;
                     }
@@ -1203,20 +1232,48 @@ impl SuePaint {
         let place = |x: f32| Rect::from_min_size(pos2(x, row.top()), vec2(button, button));
         {
             let look = self.command_look("auto.record", Icon::RadioOn, cx);
-            let (icon, name) = if self.auto.recording.is_some() {
-                (Icon::Stop, tr!("stop"))
+            let recording = self.auto.recording.is_some();
+            let stop = tr!("stop");
+            let (icon, name) = if recording {
+                (Icon::Stop, &stop)
             } else {
-                (Icon::RadioOn, look.name.clone())
+                (Icon::RadioOn, &look.name)
             };
-            let response = sue_wm::ui::icon_button("sue-paint-auto-record", icon, &name)
-                .selected(self.auto.recording.is_some())
-                .enabled(look.enabled)
-                .shortcut(&look.keys)
-                .show_at(&buttons, place(x), theme);
+            // Keep the other buttons in place when Record becomes Stop.
+            // A narrow palette keeps the same accessible name and shortcut.
+            let id = "sue-paint-auto-record";
+            let label_width = [&look.name, &stop]
+                .into_iter()
+                .map(|label| {
+                    sue_wm::ui::button(id, label)
+                        .icon(icon)
+                        .size(buttons.painter(), theme, density)
+                        .x
+                })
+                .fold(button, f32::max);
+            let mut accent = theme.clone();
+            if !recording {
+                accent.text = theme.record_ink();
+            }
+            let response = if label_width + (button + gap) * 4.0 <= row.width() {
+                let rect = Rect::from_min_size(row.min, vec2(label_width, button));
+                sue_wm::ui::toggle_button(id, name, recording)
+                    .ghost()
+                    .icon(icon)
+                    .enabled(look.enabled)
+                    .shortcut(&look.keys)
+                    .show_at(&buttons, rect, &accent)
+            } else {
+                sue_wm::ui::icon_button(id, icon, name)
+                    .selected(recording)
+                    .enabled(look.enabled)
+                    .shortcut(&look.keys)
+                    .show_at(&buttons, place(x), &accent)
+            };
             if response.clicked() {
                 self.run("auto.record", cx);
             }
-            x += button + gap;
+            x = response.rect.right() + gap;
         }
         for (command, icon) in [
             ("auto.play", Icon::Play),

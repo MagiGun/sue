@@ -5268,3 +5268,20 @@ bar-touch-hint = Choose a button under Buttons. Tap an arrow to move it. Add ins
 pose-focus-hand = Focus hand
 pose-touch-focus = Focus
 pose-restore-view = Restore canvas view
+
+no-free-cel-frame = No free frame remains on this track. Insert a frame or extend the timeline.
+delete-cel-assignment = Delete Cel Assignment
+
+cel-export-name = Cel name
+cel-export-number = Animation folder name + number
+cel-export-area = Drawing area
+cel-export-entire-canvas = Entire canvas
+cel-export-empty = Assign a cel to the timeline before exporting animation cels.
+cel-export-failed = Could not render the cel for { $name }.
+
+close-without-save = Don't Save
+close-save-changes = Save changes to { $name } before closing?
+
+onion-start-opacity = Start opacity
+onion-step-opacity = Opacity step
+cel-flip-cue = Hold 2 for previous cel, 1 for next. Release to return. Esc to exit.

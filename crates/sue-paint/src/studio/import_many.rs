@@ -48,7 +48,7 @@ pub(crate) fn natural_order(a: &Path, b: &Path) -> Ordering {
     natural(&folded_name(a), &folded_name(b)).then_with(|| a.cmp(b))
 }
 
-fn natural(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     let digits = |from: &mut std::iter::Peekable<std::str::Chars<'_>>| {
         let mut run = String::new();

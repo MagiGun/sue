@@ -72,8 +72,8 @@ pub(super) fn onion_ui(ui: &mut Ui, onion: &mut crate::anim::Onion, theme: &Them
         }
         if let Some((start, step)) = onion.opacity.as_mut() {
             for (salt, name, value) in [
-                ("anim-onion-start", tr!("onion-first-opacity"), start),
-                ("anim-onion-step", tr!("onion-opacity-step"), step),
+                ("anim-onion-start", tr!("onion-start-opacity"), start),
+                ("anim-onion-step", tr!("onion-step-opacity"), step),
             ] {
                 grid.row(&name, |ui| {
                     let mut percent = (f64::from(*value) * 100.0).round();
@@ -222,7 +222,7 @@ impl AnimDialog {
             Self::Movie(_) => 10.5,
             Self::Sequence(_) => 11.0,
             Self::Animated(_) => 9.0,
-            Self::Cels(_) => 5.0,
+            Self::Cels(_) => return egui::Vec2::new(row * 19.0, row * 10.0),
             Self::AudioClip(_) => 14.0,
             Self::Label(_) | Self::StopTimelapse(..) => 4.0,
             Self::Insert(_) | Self::TrackNote(_) => 5.5,
@@ -712,14 +712,33 @@ fn animated_ui(ui: &mut Ui, form: &mut AnimatedForm, theme: &Theme) -> Outcome {
     outcome
 }
 
-/// Export Animation Cels: the format, and a folder per animation folder.
+/// Export Animation Cels: naming, format, drawing area and grouping.
 fn cels_ui(ui: &mut Ui, form: &mut CelsForm, theme: &Theme) -> Outcome {
     let mut outcome = Outcome::Open;
     let formats = picture_formats();
     wm_ui::form_grid(ui, "anim-cels-form", theme, |grid| {
+        grid.row(&tr!("file-name"), |ui| {
+            let choices = [tr!("cel-export-name"), tr!("cel-export-number")];
+            let mut selected = usize::from(form.numbered);
+            wm_ui::dropdown("anim-cels-name", &mut selected, &choices).show(ui, theme);
+            form.numbered = selected == 1;
+        });
         grid.row(&tr!("file-format"), |ui| {
             wm_ui::dropdown("anim-cels-format", &mut form.format, &formats).show(ui, theme);
         });
+        if let Some(output) = form.output {
+            grid.row(&tr!("cel-export-area"), |ui| {
+                let outer = if output.overflow.is_some() {
+                    tr!("overflow-frame")
+                } else {
+                    tr!("cel-export-entire-canvas")
+                };
+                let choices = [outer, tr!("output-frame-label")];
+                let mut selected = usize::from(form.crop);
+                wm_ui::dropdown("anim-cels-area", &mut selected, &choices).show(ui, theme);
+                form.crop = selected == 1;
+            });
+        }
         grid.row("", |ui| {
             tick(
                 ui,

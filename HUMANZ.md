@@ -4745,3 +4745,23 @@ operators, presets, jobs and models, and it guarantees that data made by one
 feature stays intact, linkable and undoable in all the others. When a feature
 needs something the backbone lacks, the change goes into the backbone (with
 the rules in [`AGENTS.md`](AGENTS.md)), not around it.
+
+### Closing work and timing drawings
+
+The picture ID holds the close question across file picking, conversion
+review and project saves. The first compositor version stays the reference
+for every view even when the strip is hidden. A successful save clears
+the modified mark. A later edit that survives the save keeps it dirty.
+
+Cel creation checks the track before issuing the layer and exposure
+transaction. Single-key deletion uses the existing assignment command.
+A moved layer can retain its independent clip timing while that track is
+dormant inside an animation cel. Export renders the cel into transparent
+pixels and uses exclusive writes for generated names. Movie export keeps
+one prepared image while consecutive frame views match. Each output
+frame still advances audio.
+
+Surrounding cel preview owns its two number keys only while armed. It
+previews temporary frame views and releases on Escape or focus loss.
+Auto Action creation only selects and names an entry. Recording owns
+its own start and stop commands and can append to an existing entry.

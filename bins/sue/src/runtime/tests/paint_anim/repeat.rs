@@ -39,8 +39,8 @@ fn sue_paint_repeat_selection_cancels_or_inserts_a_single_undoable_ping_pong_pas
     let step = (number("7").left() - number("1").left()) / 6.0;
     let first = Pos2::new(number("1").left() + step / 2.0, row.center().y + 4.0);
     paint.drag(
-        first,
         first + vec2(3.0 * step, 0.0),
+        first,
         egui::PointerButton::Primary,
     );
     let before = arena_bytes(&paint);

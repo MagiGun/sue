@@ -161,11 +161,7 @@ fn open_recent(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>)
 }
 
 fn close(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    if let Some(picture) = paint.picture() {
-        paint.closed.insert(picture);
-        paint.docs.retain(|doc| doc.picture != picture);
-        paint.active = paint.active.min(paint.docs.len().saturating_sub(1));
-    }
+    paint.request_close();
 }
 
 /// Save: the project, or the file the canvas was opened from (see
@@ -378,8 +374,8 @@ fn export_animation(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call
 }
 
 /// Export each animation cel as a picture: its settings first.
-fn export_cels(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
-    paint.ask_export_animation(cx, call.name);
+fn export_cels(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.ask_export_cels(cx);
 }
 
 /// Batch export: a story's pages, else every open canvas.

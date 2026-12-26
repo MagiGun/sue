@@ -22,6 +22,21 @@ pub(crate) fn icon(name: &str) -> Icon {
     Icon::from_name(name).unwrap_or(Icon::More)
 }
 
+/// Assignment menus count cels by name, including in-betweens and
+/// multi-digit numbers, whatever order the layers were stacked in.
+pub(super) fn cel_choices(
+    arena: &sue_core::Arena,
+    picture: sue_core::EntityId,
+    folder: sue_core::EntityId,
+) -> Vec<(sue_core::EntityId, &str)> {
+    let mut choices: Vec<_> = anim::cels(arena, picture, folder)
+        .into_iter()
+        .filter_map(|cel| Some((cel, arena.get_by_id(cel).ok()?.name())))
+        .collect();
+    choices.sort_by(|a, b| crate::studio::import_many::natural(a.1, b.1));
+    choices
+}
+
 impl SuePaint {
     /// The name a button of `command` shows on hover, with the keys of
     /// [`SuePaint::command_keys`] beside it.
@@ -322,24 +337,15 @@ impl SuePaint {
     }
 
     /// The cels of the current animation folder as menu items that show
-    /// one from the frame shown (newest first, as Specify Cels lists
-    /// them), then a blank.
+    /// one from the frame shown, then a blank.
     fn cel_items(&self, cx: &AppletContext<'_>) -> Vec<sue_wm::MenuItem> {
         use sue_wm::MenuItem;
         let mut items = Vec::new();
         if let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) {
             let track = self.doc().map_or(0, |doc| doc.track);
             if let Some(folder) = sequence.tracks.get(track).and_then(anim::track_folder) {
-                for cel in anim::cels(&cx.world.arena, picture, folder)
-                    .into_iter()
-                    .rev()
-                {
-                    if let Ok(entity) = cx.world.arena.get_by_id(cel) {
-                        items.push(MenuItem::action(
-                            entity.name().to_owned(),
-                            format!("anim.cel.show.{cel}"),
-                        ));
-                    }
+                for (cel, name) in cel_choices(&cx.world.arena, picture, folder) {
+                    items.push(MenuItem::action(name, format!("anim.cel.show.{cel}")));
                 }
             }
         }
@@ -366,22 +372,18 @@ impl SuePaint {
         };
         let arena = &cx.world.arena;
         let shown = anim::cel_at(&sequence.tracks[track], sequence.rate, frame);
-        let cels: Vec<(sue_core::EntityId, String)> = anim::cels(arena, picture, folder)
-            .into_iter()
-            .rev()
-            .filter_map(|cel| Some((cel, arena.get_by_id(cel).ok()?.name().to_owned())))
-            .collect();
+        let cels = cel_choices(arena, picture, folder);
         let mut picked = None;
         egui::Popup::menu(response).show(|ui| {
             if cels.is_empty() {
                 ui.label(tr!("this-folder-has-no-cels"));
             }
-            for (cel, name) in &cels {
+            for (cel, name) in cels {
                 if ui
-                    .add(egui::Button::selectable(shown == Some(*cel), name))
+                    .add(egui::Button::selectable(shown == Some(cel), name))
                     .clicked()
                 {
-                    picked = Some(Some(*cel));
+                    picked = Some(Some(cel));
                     ui.close();
                 }
             }

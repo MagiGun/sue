@@ -25,6 +25,9 @@ use crate::studio::SuePaint;
 pub(crate) enum Action {
     /// Go to `frame` on track `track` (a click on a cell).
     Go { track: usize, frame: u32 },
+    /// Pick the layer or folder that owns a transform mark, even if
+    /// the same row also exposes a drawing here.
+    GoKey { track: usize, frame: u32 },
     /// Show `cel` (or a blank, `None`) on `track` from `frame`.
     Assign {
         track: usize,
@@ -97,7 +100,7 @@ impl SuePaint {
             return;
         };
         match action {
-            Action::Go { track, frame } => {
+            Action::Go { track, frame } | Action::GoKey { track, frame } => {
                 if let Some(doc) = self.doc_mut() {
                     doc.track = track;
                 }
@@ -108,7 +111,7 @@ impl SuePaint {
                 let current = self.layer();
                 let target = sequence.tracks.get(track).and_then(|row| {
                     anim::cel_at(row, sequence.rate, frame)
-                        .filter(|_| row.kind == anim::CELS)
+                        .filter(|_| row.kind == anim::CELS && matches!(action, Action::Go { .. }))
                         .map(|cel| {
                             super::playback::drawn_in(&cx.world.arena, picture, cel, current)
                         })
@@ -178,16 +181,16 @@ impl SuePaint {
                 };
                 if Self::apply(cx, anim::set(picture, moved, &tr!("move-cels"))) {
                     self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
-                    self.go_to_frame(&cx.world.arena, i64::from(to));
+                    self.timeline_action(cx, Action::Go { track, frame: to });
                 }
             }
             Action::MoveKeyframe { layer, from, to } => {
-                let track = anim::setup::track_of_layer(&sequence, layer)
-                    .or_else(|| anim::track_of(&sequence, layer));
-                if !track
-                    .and_then(|index| sequence.tracks.get(index))
-                    .is_some_and(|row| range::editable(&cx.world.arena, row))
-                {
+                let Some(track) = anim::setup::track_of_layer(&sequence, layer)
+                    .or_else(|| anim::track_of(&sequence, layer))
+                else {
+                    return;
+                };
+                if !range::editable(&cx.world.arena, &sequence.tracks[track]) {
                     cx.fail(tr!("timeline-locked-rows"));
                     return;
                 }
@@ -196,7 +199,8 @@ impl SuePaint {
                     anim::motion::move_key(&cx.world.arena, layer, time(from), time(to))
                     && Self::apply(cx, edit)
                 {
-                    self.go_to_frame(&cx.world.arena, i64::from(to));
+                    self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
+                    self.timeline_action(cx, Action::GoKey { track, frame: to });
                 }
             }
             Action::Eye(track, visible) => {

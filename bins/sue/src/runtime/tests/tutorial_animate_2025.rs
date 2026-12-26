@@ -728,6 +728,35 @@ fn step_010_011_012_a_template_pasted_from_another_canvas_goes_above_paper_and_i
     type_over(&mut paint, "LO_Template");
     press_key(&mut paint, egui::Key::Enter, Modifiers::NONE);
     assert_eq!(name_of(&paint, pasted), "LO_Template");
+    paint.command("anim.thumbnails.none");
+    // A cell can also show its drawing's name. Check the track header
+    // column specifically, independently of the exposure text.
+    let header = paint
+        .settle(3)
+        .iter()
+        .filter(|(text, rect)| text == "LO_Template" && rect.top() > 600.0)
+        .map(|(_, rect)| rect.left())
+        .min_by(f32::total_cmp)
+        .expect("renamed track");
+    assert!(header < 560.0);
+    let has_row = |paint: &mut PaintDriver| {
+        paint.settle(3).iter().any(|(text, rect)| {
+            text == "LO_Template" && rect.top() > 600.0 && (rect.left() - header).abs() < 1.0
+        })
+    };
+    assert!(has_row(&mut paint), "renaming the layer updates the track");
+    let folder = first_folder(&paint);
+    let title = name_of(&paint, folder);
+    let at = cell(&mut paint, &title, 2);
+    click(&mut paint, at);
+    paint.command(&format!("anim.cel.place.{pasted}"));
+    assert_eq!(
+        sue_paint::doc::folder_of(arena(&paint), pasted),
+        Some(folder)
+    );
+    assert!(!has_row(&mut paint), "a cel has no duplicate layer row");
+    paint.command("edit.undo");
+    assert!(has_row(&mut paint), "undo restores the standalone row");
 }
 
 #[test]
@@ -1421,6 +1450,70 @@ fn step_033_035_046_a_folder_in_an_animation_folder_is_one_cel() {
 }
 
 #[test]
+fn new_cel_advances_the_playhead_and_delete_continues_the_previous_hold() {
+    let mut paint = tutorial("tut25-cel-advance");
+    let folder = first_folder(&paint);
+    let name = name_of(&paint, folder);
+    let original = layer(&paint, "1");
+    assert_eq!(current_frame(&mut paint), 1);
+    undo_pair(&mut paint, "New Animation Cel", |paint| {
+        click_named(paint, "New Animation Cel");
+    });
+    assert_eq!(current_frame(&mut paint), 2);
+    assert_eq!(shown(&paint, folder, 3), ["1", "2", "2"]);
+    assert_eq!(original, layer(&paint, "1"));
+    paint.command("anim.cel.new");
+    assert_eq!(current_frame(&mut paint), 3);
+    let third = layer(&paint, "3");
+    let second = layer(&paint, "2");
+    let from = cell(&mut paint, &name, 3);
+    let to = cell(&mut paint, &name, 9);
+    paint.drag(from, to, PointerButton::Primary);
+    assert_eq!(shown(&paint, folder, 10)[7..], ["2", "3", "3"]);
+    click(&mut paint, to);
+    undo_pair(&mut paint, "Delete on the timeline", |paint| {
+        press_key(paint, egui::Key::Delete, Modifiers::NONE);
+    });
+    assert_eq!(shown(&paint, folder, 10)[7..], ["2", "2", "2"]);
+    assert_eq!(third, layer(&paint, "3"), "the cel remains available");
+    assert_eq!(second, layer(&paint, "2"));
+    let before = depth(&paint);
+    press_key(&mut paint, egui::Key::Delete, Modifiers::NONE);
+    assert_eq!(depth(&paint), before, "a hold has no key to remove");
+    let at = cell(&mut paint, &name, 2);
+    right_click(&mut paint, at);
+    undo_pair(&mut paint, "Delete Cel Assignment", |paint| {
+        paint.click_text("Delete Cel Assignment");
+    });
+    assert_eq!(shown(&paint, folder, 3), ["1", "1", "1"]);
+    stroke(&mut paint, 0.0);
+    assert!(drawn(&paint, original).is_some());
+    press_key(&mut paint, egui::Key::Delete, Modifiers::NONE);
+    assert!(
+        drawn(&paint, original).is_none(),
+        "Delete on the canvas clears ink"
+    );
+    assert_eq!(shown(&paint, folder, 3), ["1", "1", "1"]);
+}
+
+#[test]
+fn right_click_on_a_track_header_offers_thumbnail_size() {
+    let mut paint = tutorial("tut25-header-thumbs");
+    let folder = first_folder(&paint);
+    let name = name_of(&paint, folder);
+    let title = paint
+        .settle(3)
+        .into_iter()
+        .find(|(text, rect)| {
+            text.starts_with(&format!("{name} : ")) && rect.top() > 600.0 && rect.left() < 560.0
+        })
+        .expect("track title")
+        .1;
+    let menu = right_click(&mut paint, title.center());
+    assert!(menu.iter().any(|(item, _)| item == "Thumbnail Size"));
+}
+
+#[test]
 fn step_034_new_animation_cel_makes_2_from_the_frame_shown() {
     let mut paint = tutorial("tut25-034");
     let folder = first_folder(&paint);
@@ -1439,12 +1532,7 @@ fn step_036_seen_v12_a_right_click_on_the_track_names_the_cels_to_show() {
     assert_eq!(shown(&paint, folder, 4), ["1", "2", "3", "3"]);
     let name = name_of(&paint, folder);
     let at = cell(&mut paint, &name, 4);
-    let before: Vec<Rect> = paint
-        .settle(2)
-        .iter()
-        .filter(|(text, _)| text == "1")
-        .map(|(_, rect)| *rect)
-        .collect();
+    let before = paint.settle(2);
     let texts = right_click(&mut paint, at);
     for item in ["1", "2", "3", "Delete Frames", "Track Label", "Split Clip"] {
         assert!(
@@ -1453,12 +1541,18 @@ fn step_036_seen_v12_a_right_click_on_the_track_names_the_cels_to_show() {
         );
     }
     // A click on cel 1's name shows it on frame 4.
-    let one = texts
-        .iter()
-        .filter(|(text, rect)| text == "1" && !before.contains(rect))
-        .map(|(_, rect)| *rect)
-        .next()
-        .unwrap_or_else(|| panic!("cel 1 in the menu: {texts:?}"));
+    let choice = |number: &str| {
+        texts
+            .iter()
+            .find(|entry| entry.0 == number && !before.contains(entry))
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("cel {number} in the menu: {texts:?}"))
+    };
+    let (one, two, three) = (choice("1"), choice("2"), choice("3"));
+    assert!(
+        one.top() < two.top() && two.top() < three.top(),
+        "ascending cel choices"
+    );
     click(&mut paint, one.center());
     assert_eq!(shown(&paint, folder, 4), ["1", "2", "3", "1"]);
 }
@@ -1468,10 +1562,10 @@ fn step_037_056_062_064_seen_v13_cels_picked_and_dragged_along_the_track() {
     let mut paint = tutorial("tut25-037");
     let folder = drawn_cels(&mut paint, 3, 1);
     let name = name_of(&paint, folder);
-    // A drag across frames 2 and 3 picks them; dragged from 2 to 5 they
+    // A Shift-drag across frames 2 and 3 picks them; dragged from 2 to 5 they
     // land on 5 and 6.
     let (two, three) = (cell(&mut paint, &name, 2), cell(&mut paint, &name, 3));
-    paint.drag(two, three, PointerButton::Primary);
+    drag_with(&mut paint, two, three, Modifiers::SHIFT);
     let before = bytes(&paint);
     let from = cell(&mut paint, &name, 2);
     let to = cell(&mut paint, &name, 5);
@@ -1519,7 +1613,7 @@ fn step_040_every_drawing_of_the_track_moved_at_once() {
     let folder = drawn_cels(&mut paint, 3, 1);
     let name = name_of(&paint, folder);
     let (one, three) = (cell(&mut paint, &name, 1), cell(&mut paint, &name, 3));
-    paint.drag(one, three, PointerButton::Primary);
+    drag_with(&mut paint, one, three, Modifiers::SHIFT);
     let from = cell(&mut paint, &name, 1);
     let to = cell(&mut paint, &name, 3);
     paint.drag(from, to, PointerButton::Primary);
@@ -1749,7 +1843,8 @@ fn step_052_053_088_seen_v17_onion_skin_on_and_its_settings() {
     paint.settle(4);
     assert!(shows(&paint, "Onion Skin Settings"), "{:?}", paint.texts);
     undo_pair(&mut paint, "Onion Skin Settings", |paint| {
-        fill_named(paint, "Nearest cel", "40");
+        assert!(shows(paint, "Opacity step"));
+        fill_named(paint, "Start opacity", "40");
         paint.click_text("OK");
     });
     let (start, _) = onion_of(&paint).opacity.expect("an opacity level");
@@ -1844,13 +1939,7 @@ fn step_063_seen_v12_in_between_track_labels_at_7_10_16_and_21() {
     ] {
         let at = cell(&mut paint, &name, frame);
         let texts = right_click(&mut paint, at);
-        let label = texts
-            .iter()
-            .find(|(text, _)| text == "Track Label")
-            .map(|(_, rect)| *rect)
-            .unwrap_or_else(|| panic!("Track Label: {texts:?}"));
-        paint.step(vec![Event::PointerMoved(label.center())]);
-        paint.settle(30);
+        assert!(texts.iter().any(|(text, _)| text == kind), "{texts:?}");
         paint.click_text(kind);
     }
     let sequence = timeline(&paint);
@@ -2866,11 +2955,12 @@ fn step_113_to_116_seen_v26_an_auto_action_merges_smooths_and_steps_on() {
         "Sue's ready actions: {:?}",
         paint.texts
     );
-    // Step 114: a new action, named "smoothing"; it records at once.
+    // Step 114: create the action, then start recording explicitly.
     // Frame 1, where the first cel is the layer picked.
     paint.command("anim.first");
     paint.settle(2);
     paint.command("auto.new");
+    paint.command("auto.record");
     paint.settle(3);
     // Step 115: Merge Selected Layers, Smoothing, then 2 for the next cel.
     paint.command("layer.merge_selected");

@@ -1159,8 +1159,9 @@ fn pa_0206_an_auto_action_on_a_key_puts_each_cel_in_a_folder() {
     let mut paint = PaintDriver::new("tpr-auto-action");
     paint.new_timeline();
     folder_with_cels(&mut paint, 2, 2);
-    // New Auto Action records at once; the second press of Record stops.
+    // Start and stop recording with the same command.
     paint.command("auto.new");
+    paint.command("auto.record");
     paint.settle(4);
     paint.command("layer.folder_insert");
     paint.settle(2);

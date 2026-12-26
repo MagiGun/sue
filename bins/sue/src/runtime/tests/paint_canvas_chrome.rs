@@ -380,10 +380,12 @@ fn new_window_adds_a_tab_and_leaves_tiling_alone() {
         "{:?}",
         driver.texts
     );
-    // One canvas fills the column, where it was: not tiled.
+    // The newly visible tab strip shifts the center down by half a row.
+    // Both views still span the same column until Tile.
     assert_eq!(drawn.len(), 1, "{drawn:?}");
     assert!(
-        (drawn[0].center() - alone.center()).length() < 1.0,
+        (drawn[0].center().x - alone.center().x).abs() < 1.0
+            && (0.0..=24.0).contains(&(drawn[0].center().y - alone.center().y)),
         "{drawn:?}"
     );
     // Tile still tiles them: the current one moves into its cell.
@@ -450,6 +452,7 @@ fn the_empty_canvas_says_its_keys_and_takes_a_dropped_picture() {
 #[test]
 fn a_picture_dropped_on_the_canvas_becomes_a_layer_and_on_the_tabs_a_canvas() {
     let mut driver = PaintDriver::new("chrome-drop");
+    second_canvas(&mut driver);
     let picture = current(&driver);
     let layers = |driver: &PaintDriver| {
         sue_paint::doc::layers(&driver.runtime.engine.world.arena, picture).len()
@@ -494,6 +497,7 @@ fn a_picture_dropped_on_the_canvas_becomes_a_layer_and_on_the_tabs_a_canvas() {
 fn photoshop_canvas_drop_places_one_image_while_tab_drop_preserves_masks_and_dpi() {
     use sue_io::psd::{Psd, PsdLayer, PsdMask, encode_psd_at};
     let mut driver = PaintDriver::new("chrome-drop-photoshop");
+    second_canvas(&mut driver);
     let original = current(&driver);
     let dpi = |driver: &PaintDriver, page| {
         driver
@@ -1035,4 +1039,40 @@ fn start_launch_checkbox_is_a_setting_and_its_undo_leaves_painting_alone() {
     driver.settle(4);
     assert!(!goes_straight_to_paint(&driver));
     assert!(driver.runtime.engine.world.arena.get_by_id(before).is_ok());
+}
+
+#[test]
+fn single_view_reclaims_the_tab_row_and_keeps_the_dirty_title() {
+    let mut driver = PaintDriver::new("single-view");
+    let first = current(&driver);
+    let name = name_of(&driver, first);
+    driver.settle(4);
+    assert!(tabs_named(&driver, &name).is_empty());
+    driver.command("layer.new");
+    driver.settle(6);
+    assert!(title(&driver).contains('*'), "{}", title(&driver));
+    second_canvas(&mut driver);
+    assert!(!tabs_named(&driver, &name).is_empty());
+}
+
+#[test]
+fn closing_a_dirty_canvas_requires_a_choice_for_that_document() {
+    let mut driver = PaintDriver::new("choose-before-close");
+    let first = current(&driver);
+    let second = second_canvas(&mut driver);
+    driver.command("layer.new");
+    driver.settle(6);
+    assert!(title(&driver).contains('*'), "{}", title(&driver));
+    driver.command("file.close");
+    driver.settle(4);
+    assert_eq!(current(&driver), second);
+    assert!(driver.rect_of("Save").is_some());
+    driver.click_text("Cancel");
+    driver.settle(3);
+    assert_eq!(current(&driver), second);
+    driver.step(vec![key(egui::Key::W, egui::Modifiers::COMMAND)]);
+    driver.settle(4);
+    driver.click_text("Don't Save");
+    driver.settle(4);
+    assert_eq!(current(&driver), first);
 }

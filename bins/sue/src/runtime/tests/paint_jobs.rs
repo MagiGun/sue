@@ -420,3 +420,62 @@ fn sue_paint_a_book_export_is_cancellable_and_reads_its_starting_artwork() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn file_menu_exports_numbered_transparent_cels_as_tga() {
+    let mut paint = PaintDriver::new("paint-menu-export-cels");
+    walk(&mut paint);
+    paint.settle(4);
+    let root = paint.root.join("cel-pictures");
+    std::fs::create_dir_all(&root).unwrap();
+    for cancel in [true, false] {
+        paint.click_text("File");
+        let title = paint.rect_of("File").unwrap();
+        let row = paint.scroll_menu_to(title, "Export Animation").unwrap();
+        paint.step(vec![egui::Event::PointerMoved(row.center())]);
+        paint.settle(30);
+        paint.click_text("Export Animation Cels...");
+        assert!(
+            paint.rect_of("Export Animation Cels").is_some(),
+            "{:?}",
+            paint.texts
+        );
+        if cancel {
+            paint.click_text("Cancel");
+            assert!(paint.runtime.pending_pick().is_none());
+            assert!(names_in(&root).is_empty());
+        }
+    }
+    paint.click_text("Cel name");
+    paint.click_text("Animation folder name + number");
+    paint.click_text("PNG picture (.png)");
+    paint.click_text("TGA picture (.tga)");
+    paint.click_text("OK");
+    let pick = paint
+        .runtime
+        .pending_pick()
+        .expect("choose the destination folder");
+    assert_eq!(pick.purpose, "anim-cels");
+    assert!(pick.folders);
+    assert!(paint.runtime.answer_pick(&root, &mut NoTextures, paint.now));
+    paint.finish_exports();
+    let folders = names_in(&root);
+    assert_eq!(folders.len(), 1, "{:?}", paint.texts);
+    let folder = &folders[0];
+    let dir = root.join(folder);
+    let names = names_in(&dir);
+    assert_eq!(
+        names,
+        [format!("{folder}-0001.tga"), format!("{folder}-0002.tga")]
+    );
+    for file in names {
+        let bytes = std::fs::read(dir.join(file)).unwrap();
+        let image = sue_io::decode_picture(&bytes, Some(sue_io::PictureFormat::Tga)).unwrap();
+        let mut pixels = image.bytes().unwrap().chunks_exact(4);
+        assert!(
+            pixels.clone().any(|pixel| pixel[3] == 0),
+            "transparent background"
+        );
+        assert!(pixels.any(|pixel| pixel[3] != 0), "the cel drawing");
+    }
+}

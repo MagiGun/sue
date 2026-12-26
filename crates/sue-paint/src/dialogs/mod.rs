@@ -598,13 +598,18 @@ impl SuePaint {
             &look.title,
             theme,
         )
-        // The full tablet stream is routed to the main window. Keep
-        // its calibration pad in that window, even on the desktop.
-        .host(if matches!(dialog, Dialog::Pressure(_)) {
-            DialogHost::Embedded
-        } else {
-            DialogHost::Window
-        })
+        // Keep tablet calibration in reach of the main tablet stream.
+        // Show cel settings over the canvas, even when a separate export
+        // window would come up behind the working window.
+        .host(
+            if matches!(dialog, Dialog::Pressure(_))
+                || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_)))
+            {
+                DialogHost::Embedded
+            } else {
+                DialogHost::Window
+            },
+        )
         .width(width)
         // Moved by its title bar and sized from its edges; it opens where
         // it was last left, at the size it was made.

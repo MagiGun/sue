@@ -1929,3 +1929,33 @@ Sue is built to be **light when it can be and powerful when it should be**:
 
 Sue picks the right mode for your device by itself. You can always change it
 in Settings.
+
+### Closing work and timing drawings
+
+When just one canvas is open, its name and the mark for unsaved edits
+appear in the window title. Use File > Close or Ctrl+W to close it. Save
+follows the same file and conversion choices as File > Save. If you cancel
+a file picker, your drawing stays open. Don't Save closes the views of
+that picture. Its contents remain in the current project.
+
+Choose Animation in Sue START to open the animation settings. On a
+drawing in the timeline, New Animation Cel advances past occupied frames.
+On a hold it starts the new drawing where you clicked. If the tail is
+full, extend the timeline or choose an earlier hold. Drag a drawing
+directly to move it. Shift-drag to select a range. Delete Cel Assignment
+removes one key so the previous drawing continues. Delete Frames still
+lets you make a blank. Right-click a track heading for Thumbnail Size.
+
+File > Export Animation > Export Animation Cels writes separate drawings,
+including folders with several layers. Select the drawing area and a
+format such as Targa. Choose Animation folder name + number for names
+such as A-0001.tga.
+
+Choose Check Surrounding Cels by Key Input to compare the drawings on
+either side. Hold 2 for the previous drawing or 1 for the next. Let go to
+return. Escape ends the check. Use Start opacity and Opacity step in
+Onion Skin Settings to reduce the strength of the guides.
+
+In Auto Action, press +, type a name and press Enter. Press Record when
+you are ready. Run your commands, for example Smoothing, and press Stop.
+Double-click the action to run the steps again.

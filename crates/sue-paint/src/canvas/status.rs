@@ -47,6 +47,16 @@ impl SuePaint {
         let Some(size) = size else {
             return;
         };
+        if self.checking_cels() {
+            ui.painter().with_clip_rect(strip).text(
+                strip.center(),
+                egui::Align2::CENTER_CENTER,
+                tr!("cel-flip-cue"),
+                theme.text_font(sue_wm::ui::TextRole::Caption),
+                theme.text,
+            );
+            return;
+        }
         let viewport = self.viewport;
         let center = viewport.center();
         let density = density(ui);

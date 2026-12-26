@@ -186,6 +186,62 @@ fn key_mark(painter: &egui::Painter, at: Pos2, size: f32, ease: Ease, ink: egui:
 }
 
 impl SuePaint {
+    /// Route the user's Delete binding before canvas shortcuts run. A
+    /// range still uses Delete Frames, and a single cel loses only its
+    /// assignment, leaving the drawing in its folder for reuse.
+    pub(crate) fn delete_focused_frames(
+        &mut self,
+        ctx: &egui::Context,
+        cx: &mut AppletContext<'_>,
+    ) -> bool {
+        let Some((picture, sequence, _)) = self.current_timeline(&cx.world.arena) else {
+            return false;
+        };
+        // A drag is still a preview. Never clear ink or edit its source
+        // while the pointer is down.
+        if self.anim_ui.press.is_some() {
+            return true;
+        }
+        let Some(focus) = ctx.memory(|memory| memory.focused()) else {
+            return false;
+        };
+        let Some(track) = (0..sequence.tracks.len())
+            .find(|&index| focus == egui::Id::unique(("timeline-cells", picture, index)))
+        else {
+            return false;
+        };
+        let selection = self.timeline_selection(sequence);
+        let range = selection.tracks.contains(&track)
+            && (selection.tracks.len() > 1 || selection.span() > 1);
+        if range {
+            self.run("anim.edit.delete", cx);
+        } else {
+            let row = &sequence.tracks[track];
+            if !anim::editing::range::editable(&cx.world.arena, row) {
+                cx.fail(tr!("timeline-locked-rows"));
+                return true;
+            }
+            let frame = self.doc().map_or(0, |doc| doc.frame);
+            if let Some(layer) = ctx.data(|data| data.get_temp::<EntityId>(focus.with("motion"))) {
+                // A folder can have a transform key and a cel at the
+                // same time. Only the band the user picked owns Delete.
+                if keyed(row) == Some(layer) {
+                    self.timeline_action(cx, Action::GoKey { track, frame });
+                    self.run("anim.key.layer_delete", cx);
+                }
+            } else {
+                let command = if row.kind == anim::CELS {
+                    "anim.key.delete"
+                } else {
+                    "anim.key.layer_delete"
+                };
+                self.timeline_action(cx, Action::Go { track, frame });
+                self.run(command, cx);
+            }
+        }
+        true
+    }
+
     /// The keyboard on a row's frames: Tab reaches them (the row becomes
     /// the current track), Left and Right step the frame, Home and End go
     /// to the first and the last, Enter or Space picks the frame shown.
@@ -206,6 +262,9 @@ impl SuePaint {
             doc.track = track;
         }
         if !response.has_focus() {
+            if response.lost_focus() {
+                ui.data_mut(|data| data.remove::<EntityId>(response.id.with("motion")));
+            }
             return;
         }
         ui.memory_mut(|memory| {
@@ -239,7 +298,13 @@ impl SuePaint {
             None
         };
         if let Some(to) = to {
-            actions.push(Action::Go { track, frame: to });
+            self.anim_ui.selection = Some(Selection::dragged(vec![track], to, to));
+            let motion = ui.data(|data| data.get_temp::<EntityId>(response.id.with("motion")));
+            actions.push(if motion.is_some() {
+                Action::GoKey { track, frame: to }
+            } else {
+                Action::Go { track, frame: to }
+            });
         }
         if pick {
             self.anim_ui.selection = Some(Selection::dragged(vec![track], frame, frame));
@@ -377,6 +442,21 @@ impl SuePaint {
         }
     }
 
+    fn thumbnail_menu(&self, cx: &AppletContext<'_>) -> MenuItem {
+        MenuItem::Sub {
+            label: tr!("thumbnail-size"),
+            items: Thumbs::ALL
+                .iter()
+                .map(|(_, size)| {
+                    let command = format!("anim.thumbnails.{size}");
+                    let label = Self::button_name(&command);
+                    let keys = self.command_keys(&command, &cx.world.rice);
+                    MenuItem::action(label, command).key(keys)
+                })
+                .collect(),
+        }
+    }
+
     /// The commands a right click on a frame of `row` offers, Clip Studio
     /// Paint's list: the folder's cels by name, then New Animation Cel,
     /// Delete, Cut, Copy, Paste, the clips, labels, keys and frames.
@@ -406,19 +486,18 @@ impl SuePaint {
             }
             Kind::Cels => {
                 if let Some(folder) = anim::track_folder(&sequence.tracks[row.track]) {
-                    for cel in anim::cels(arena, picture, folder).into_iter().rev() {
-                        if let Ok(entity) = arena.get_by_id(cel) {
-                            items.push(MenuItem::action(
-                                entity.name().to_owned(),
-                                format!("anim.cel.show.{cel}"),
-                            ));
-                        }
+                    for (cel, name) in super::bar::cel_choices(arena, picture, folder) {
+                        items.push(MenuItem::action(name, format!("anim.cel.show.{cel}")));
                     }
                 }
                 items.push(MenuItem::action(tr!("blank-cel"), "anim.cel.show.blank"));
                 items.push(MenuItem::Separator);
                 items.push(item("anim.cel.new"));
                 items.push(item("anim.cel.assign"));
+                items.push(MenuItem::action(
+                    tr!("delete-cel-assignment"),
+                    "anim.key.delete",
+                ));
                 // Place Layer Here: a layer from outside the folder
                 // becomes its cel, shown from this frame on.
                 let folder = anim::track_folder(&sequence.tracks[row.track]);
@@ -481,9 +560,13 @@ impl SuePaint {
             MenuItem::Separator,
         ]);
         if row.kind == Kind::Cels {
+            items.extend([
+                item("anim.track_label.inbetween"),
+                item("anim.track_label.inbetween-done"),
+            ]);
             items.push(MenuItem::Sub {
                 label: tr!("track-label"),
-                items: ["inbetween", "inbetween-done", "reverse-sheet", "none"]
+                items: ["reverse-sheet", "none"]
                     .iter()
                     .map(|kind| item(&format!("anim.track_label.{kind}")))
                     .collect(),
@@ -498,14 +581,7 @@ impl SuePaint {
             item("anim.play_range.start"),
             item("anim.play_range.end"),
             MenuItem::Separator,
-            // As Clip Studio Paint's right click on the timeline offers it.
-            MenuItem::Sub {
-                label: tr!("thumbnail-size"),
-                items: ["none", "smallest", "small", "medium", "large", "largest"]
-                    .iter()
-                    .map(|size| item(&format!("anim.thumbnails.{size}")))
-                    .collect(),
-            },
+            self.thumbnail_menu(cx),
         ]);
         items
     }
@@ -574,6 +650,14 @@ impl SuePaint {
             let Some(layer) = keyed(track) else {
                 return Place::default();
             };
+            if anim::setup::track_layer(track).is_some()
+                && (!stack.contains_key(&layer) || !anim::setup::standalone_layer(arena, layer))
+            {
+                return Place {
+                    folded: true,
+                    ..Place::default()
+                };
+            }
             let mut depth = 0;
             let mut folded = false;
             for folder in crate::doc::folders_around(arena, layer) {
@@ -934,7 +1018,7 @@ impl SuePaint {
                     || selection
                         .tracks
                         .iter()
-                        .any(|&row| row >= sequence.tracks.len())
+                        .any(|&track| !layout.iter().any(|row| row.track == track))
             })
         {
             self.anim_ui.selection_picture = Some(picture);
@@ -960,6 +1044,7 @@ impl SuePaint {
         });
         self.anim_ui.frames_at = Some((frames_area.left(), origin, step, length));
         let mut audio_drop: Option<(usize, i64)> = None;
+        let header_menu = [self.thumbnail_menu(cx)];
         for (index, row) in layout.iter().copied().enumerate() {
             let top = rows_top + row.top - down;
             if top > area.bottom() || top + row.height < rows_top {
@@ -1166,6 +1251,15 @@ impl SuePaint {
                     track: row.track,
                     frame,
                 });
+            }
+            if let Some(picked) = wm_ui::context_menu(
+                ui,
+                &name_click,
+                &header_menu,
+                &|name| self.state(name, &sue_wm::Facts::of(cx)),
+                theme,
+            ) {
+                menu_picked = Some(picked);
             }
 
             // The frames: the clips in the palette color, unless Show
@@ -1507,7 +1601,7 @@ impl SuePaint {
             // click, right click.
             let response = ui.interact(
                 cells.intersect(below),
-                ui.scope_id().with(("timeline-cells", row.track)),
+                egui::Id::unique(("timeline-cells", picture, row.track)),
                 Sense::click_and_drag(),
             );
             let response = match key_tip {
@@ -1533,28 +1627,50 @@ impl SuePaint {
                 continue;
             }
             let shift_held = ui.input(|input| input.modifiers.shift);
+            let motion_id = response.id.with("motion");
+            let in_key_band = |pos: Pos2| {
+                row.kind == Kind::Cels && pos.y >= top + row.notes && pos.y < top + row.band
+            };
+            let focus_at = |pos: Pos2, frame: u32| {
+                let track = row.track;
+                if in_key_band(pos)
+                    && let Some(layer) = target
+                {
+                    ui.data_mut(|data| data.insert_temp(motion_id, layer));
+                    Action::GoKey { track, frame }
+                } else {
+                    ui.data_mut(|data| data.remove::<EntityId>(motion_id));
+                    Action::Go { track, frame }
+                }
+            };
             // A drag starts where the button went down, not where the
             // pointer is once it has moved far enough to be a drag.
-            if response.drag_started()
+            if response.drag_started_by(egui::PointerButton::Primary)
                 && let Some(pos) = ui
                     .input(|input| input.pointer.press_origin())
                     .or_else(|| response.interact_pointer_pos())
             {
                 let at = at_pointer(pos);
-                // What is picked moves (a click picks a cel); a drag from
-                // anywhere else picks a box of frames.
-                let moving = selection
-                    .as_ref()
-                    .is_some_and(|selection| selection.contains(row.track, at));
-                // The first frame of a cel picked alone: the drag moves
-                // where the cel starts, so the cel before it holds longer
-                // or shorter.
+                // Shift always starts a box. A selected range moves as a
+                // unit, even when the drag starts on one of its keys.
+                response.request_focus();
+                ui.data_mut(|data| data.remove::<EntityId>(motion_id));
+                let moving = !shift_held
+                    && selection
+                        .as_ref()
+                        .is_some_and(|selection| selection.contains(row.track, at));
+                // A cel start can be dragged directly without a first
+                // click. Dragging empty space still selects a range.
                 let alone = selection.as_ref().is_some_and(|selection| {
                     selection.tracks == [row.track]
                         && selection.start == at
                         && selection.span() == 1
                 });
-                let key = if alone && row.kind == Kind::Cels {
+                let key = if !shift_held
+                    && (!moving || alone)
+                    && row.kind == Kind::Cels
+                    && pos.y >= top + row.band
+                {
                     anim::editing::key_moves(&sequence, row.track, at, length)
                         .map(|range| (*range.start(), *range.end()))
                 } else {
@@ -1563,8 +1679,26 @@ impl SuePaint {
                 // A press on a keyframe's mark drags that keyframe.
                 let keyframe = key_spots
                     .iter()
-                    .find(|(_, _, spot)| spot.contains(pos))
+                    .find(|(_, _, spot)| !shift_held && spot.contains(pos))
                     .map(|(layer, frame, _)| (*layer, *frame));
+                // A clamped or locked drag may make no edit. In that
+                // case Delete must still target the source, never a
+                // range or playhead left over from a previous gesture.
+                if let Some((layer, frame)) = keyframe {
+                    ui.data_mut(|data| data.insert_temp(motion_id, layer));
+                    self.anim_ui.selection =
+                        Some(Selection::dragged(vec![row.track], frame, frame));
+                    actions.push(Action::GoKey {
+                        track: row.track,
+                        frame,
+                    });
+                } else if key.is_some() {
+                    self.anim_ui.selection = Some(Selection::dragged(vec![row.track], at, at));
+                    actions.push(Action::Go {
+                        track: row.track,
+                        frame: at,
+                    });
+                }
                 self.anim_ui.press = Some(match keyframe {
                     Some((layer, frame)) => Press {
                         track: index,
@@ -1590,6 +1724,7 @@ impl SuePaint {
                 response.request_focus();
                 let at = at_pointer(pos).min(length - 1);
                 if shift_held {
+                    ui.data_mut(|data| data.remove::<EntityId>(motion_id));
                     // Shift and a click picks a run of frames from the
                     // frame shown, across the tracks between.
                     let from_row = layout
@@ -1610,15 +1745,13 @@ impl SuePaint {
                         self.anim_ui.picked_before = self.layer();
                     }
                     self.anim_ui.selection = Some(Selection::dragged(vec![row.track], at, at));
-                    actions.push(Action::Go {
-                        track: row.track,
-                        frame: at,
-                    });
+                    actions.push(focus_at(pos, at));
                 }
             }
             if response.double_clicked()
                 && row.kind == Kind::Cels
                 && let Some(pos) = response.interact_pointer_pos()
+                && pos.y >= top + row.band
             {
                 // A double click shows there the layer picked before its
                 // first click (which picked the cel shown there).
@@ -1644,10 +1777,7 @@ impl SuePaint {
                 if !inside {
                     self.anim_ui.selection = Some(Selection::dragged(vec![row.track], at, at));
                 }
-                if let Some(doc) = self.doc_mut() {
-                    doc.track = row.track;
-                }
-                self.go_to_frame(&cx.world.arena, i64::from(at));
+                actions.push(focus_at(pos, at));
             }
             let items = self.cell_menu(cx, picture, &sequence, row);
             let registry = crate::commands::registry();

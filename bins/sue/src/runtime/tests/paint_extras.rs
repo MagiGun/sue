@@ -175,6 +175,9 @@ impl Kept {
     }
 
     fn double_click(&mut self, name: &str, role: Option<Role>) {
+        // egui counts a recent click on another control (such as Stop)
+        // toward a triple click. Start a fresh gesture after 400 ms.
+        self.settle(25);
         let at = self.node(name, role).rect.center();
         let press = |pressed| egui::Event::PointerButton {
             pos: at,
@@ -552,6 +555,21 @@ fn auto_actions_come_in_sets_with_switches_and_play_with_a_key() {
     let file = kept.data("auto_actions.txt");
     assert!(file.starts_with("sue-auto-actions 1"), "{file}");
     assert!(file.contains("set Sue Paint Actions") && file.contains("set Set 2"));
+
+    // Explicit Record still works in an empty set, and a second recording
+    // appends to the selected action instead of creating another one.
+    kept.show("auto_action");
+    for command in ["layer.new", "view.fit"] {
+        kept.click("Record", Some(Role::Button));
+        kept.driver.command(command);
+        kept.settle(4);
+        kept.click("Stop", Some(Role::Button));
+    }
+    let file = kept.data("auto_actions.txt");
+    assert!(
+        file.ends_with("[Auto Action 1]\nid auto-action-1\nstep layer.new\nstep view.fit\n"),
+        "{file}"
+    );
 }
 
 fn auto_preview_driver(tag: &str, steps: &str) -> Kept {
@@ -771,12 +789,52 @@ fn auto_action_sets_are_shared_as_files() {
 }
 
 #[test]
+fn new_auto_action_takes_a_name_and_only_records_between_record_and_stop() {
+    let mut kept = Kept::new("extras-auto-name");
+    kept.show("auto_action");
+    kept.driver.command("auto.new_set");
+    kept.settle(4);
+    kept.click("New Auto Action", Some(Role::Button));
+    assert!(kept.data("auto_actions.txt").contains("[Auto Action 1]"));
+    assert!(kept.node("Record", Some(Role::Button)).enabled);
+    assert!(!kept.node("Play", Some(Role::Button)).enabled);
+
+    // Typing replaces the selected default name without a second click.
+    kept.step(vec![egui::Event::Text("Cleanup".to_owned())]);
+    kept.key(egui::Key::Enter, Modifiers::NONE);
+    assert!(
+        kept.data("auto_actions.txt")
+            .contains("[Cleanup]\nid auto-action-1\n")
+    );
+    kept.driver.command("view.fit");
+    kept.settle(4);
+    kept.click("Record", Some(Role::Button));
+    assert!(!kept.node("New Auto Action", Some(Role::Button)).enabled);
+    kept.driver.command("layer.new");
+    kept.settle(4);
+    kept.click("Stop", Some(Role::Button));
+    let file = kept.data("auto_actions.txt");
+    let action = file.split_once("[Cleanup]\n").unwrap().1;
+    assert_eq!(
+        action.lines().collect::<Vec<_>>(),
+        ["id auto-action-1", "step layer.new"]
+    );
+
+    let layers = kept.layers();
+    kept.double_click("Cleanup", ROW);
+    assert_eq!(kept.layers(), layers + 1, "the named action plays once");
+    assert_eq!(kept.data("auto_actions.txt"), file);
+}
+
+#[test]
 fn recording_keeps_commands_from_menus_keys_and_filters() {
     // CT-33 and step 115: Merge Selected Layers, a filter and the Select
     // Next Cel key, recorded; Record turns into Stop while it records.
     let mut kept = Kept::new("extras-auto-record");
     kept.show("auto_action");
     kept.click("New Auto Action", Some(Role::Button));
+    // Leave the generated name in place and go straight to Record.
+    kept.click("Record", Some(Role::Button));
     assert!(
         !kept.find("Stop", Some(Role::Button)).is_empty(),
         "Record became Stop"

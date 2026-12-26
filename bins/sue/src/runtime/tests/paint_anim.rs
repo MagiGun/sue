@@ -1157,8 +1157,8 @@ fn sue_paint_timeline_picks_moves_copies_and_pastes_frames_by_drag() {
             row.center().y + 4.0,
         )
     };
-    // A drag across frames 1 to 3 picks them.
-    paint.drag(cell(1), cell(3), egui::PointerButton::Primary);
+    // Start in a hold and drag back to the key to pick frames 1 to 3.
+    paint.drag(cell(3), cell(1), egui::PointerButton::Primary);
     paint.command("anim.edit.copy");
     paint.settle(2);
     for _ in 0..9 {
@@ -1325,9 +1325,8 @@ fn sue_paint_timeline_holds_runs_double_clicks_and_thumbnails_by_hand() {
         [Some(first), Some(first), Some(first), Some(second)]
     );
 
-    // TR-5: cel 2 picked by a click on its first frame (4), then its start
-    // dragged to frame 7: cel 1 holds up to frame 6, as the line showed.
-    click_at(&mut paint, cell(4));
+    // TR-5: drag cel 2's start directly, without selecting it first.
+    // Cel 1 holds up to frame 6, as the line showed.
     let before = arena_bytes(&paint);
     let depth = paint.runtime.engine.history.depth();
     let from = cell(4);

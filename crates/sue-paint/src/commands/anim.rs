@@ -219,15 +219,19 @@ fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
             folder
         }
     };
-    match anim::new_cel(&cx.world.arena, here.picture, folder, here.frame) {
-        Ok((edit, cel)) => {
+    match anim::cels::new_cel_with_frame(&cx.world.arena, here.picture, folder, here.frame) {
+        Ok((edit, cel, frame)) => {
             if SuePaint::apply(cx, edit) {
-                let track = paint
-                    .timeline_here(&cx.world.arena)
-                    .and_then(|(_, sequence, _)| anim::track_of(&sequence, folder));
+                let track = anim::timeline(&cx.world.arena, here.picture)
+                    .and_then(|sequence| anim::track_of(sequence, folder));
+                // The old range must not keep targeting a different cel.
+                paint.anim_ui.selection = None;
                 if let Some(doc) = paint.doc_mut() {
                     doc.layer = Some(cel);
+                    doc.frame = frame;
                     doc.track = track.unwrap_or(doc.track);
+                    doc.picked.clear();
+                    doc.mask_edit = false;
                 }
             }
         }
@@ -268,16 +272,39 @@ fn cel_assign(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) 
     SuePaint::apply(cx, anim::set(here.picture, sequence, &label));
 }
 
-/// Delete Keyframe: the current track's key on the current frame goes.
+/// Remove a cel assignment. Without a key here the preceding hold simply
+/// continues. A held drawing has no key to remove at the playhead.
 fn key_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     let Some(here) = paint.here(&cx.world.arena) else {
         return;
     };
-    if let Some((sequence, length)) = here.timeline {
-        let sequence = anim::unassign(&sequence, here.track, here.frame, length);
-        SuePaint::apply(
+    let Some((sequence, length)) = here.timeline else {
+        return;
+    };
+    let Some(row) = sequence
+        .tracks
+        .get(here.track)
+        .filter(|row| row.kind == anim::CELS)
+    else {
+        return;
+    };
+    if !anim::editing::range::editable(&cx.world.arena, row) {
+        cx.fail(tr!("timeline-locked-rows"));
+        return;
+    }
+    let changed = anim::unassign(&sequence, here.track, here.frame, length);
+    if changed != sequence
+        && SuePaint::apply(
             cx,
-            anim::set(here.picture, sequence, &tr!("delete-keyframe")),
+            anim::set(here.picture, changed, &tr!("delete-cel-assignment")),
+        )
+    {
+        paint.timeline_action(
+            cx,
+            crate::panels::timeline::Action::Go {
+                track: here.track,
+                frame: here.frame,
+            },
         );
     }
 }
@@ -1763,42 +1790,51 @@ fn edited_only_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemSt
 
 /// Check Cel Motion by Key Input: the frames from two cels back up to the
 /// playhead play once, so the drawing is seen moving into the cel being
-/// drawn. Check Surrounding Cels by Key Input: each press shows the cel
-/// before, then the cel after, then the playhead's own frame again. The
-/// playhead stays; moving it ends the look.
+/// drawn. Check Surrounding Cels by Key Input toggles a preview that
+/// borrows the number keys without moving the playhead.
 fn cel_peek(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
-    let Some((sequence, track)) = folder_track(paint, &cx.world.arena) else {
+    use crate::panels::timeline::CelPeek;
+    let Some(doc) = paint.doc() else {
         return;
     };
-    let Some(frame) = paint.doc().map(|doc| doc.frame) else {
+    let Some(sequence) = anim::timeline(&cx.world.arena, doc.picture) else {
         return;
     };
-    let track = &sequence.tracks[track];
-    let now = cx.view.now;
-    let surrounding = call.name == "anim.cel.check_surrounding";
-    paint.cel_peek = match paint.cel_peek.take() {
-        // A press while the cels around show moves on to the next.
-        Some(mut peek) if surrounding && peek.from == frame && peek.turn.is_some() => {
-            let next = peek.turn.map_or(0, |at| at + 1);
-            (next < peek.frames.len()).then(|| {
-                peek.turn = Some(next);
-                peek
-            })
+    let Some(track) = sequence
+        .tracks
+        .get(doc.track)
+        .filter(|row| row.kind == anim::CELS)
+    else {
+        return;
+    };
+    paint.cel_peek = if call.name == "anim.cel.check_surrounding" {
+        if paint.checking_cels() {
+            None
+        } else {
+            CelPeek::surrounding(sequence, doc.picture, doc.track, doc.frame)
         }
-        _ if surrounding => {
-            crate::panels::timeline::CelPeek::surrounding(track, sequence.rate, frame, now)
-        }
-        _ => crate::panels::timeline::CelPeek::motion(track, sequence.rate, frame, now),
+    } else {
+        CelPeek::motion(track, sequence.rate, doc.frame, cx.view.now)
     };
 }
 
 /// Works on an animation folder's track with cels around the playhead.
-fn peek_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
-    super::when(
-        folder_track(paint, facts.arena).is_some_and(|(sequence, track)| {
-            anim::keys(&sequence.tracks[track], sequence.rate).len() > 1
-        }),
-    )
+fn peek_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let surrounding = call.name == "anim.cel.check_surrounding";
+    let enabled = paint.doc().is_some_and(|doc| {
+        paint.timeline_on
+            && doc.playing.is_none()
+            && anim::timeline(facts.arena, doc.picture).is_some_and(|sequence| {
+                sequence
+                    .tracks
+                    .get(doc.track)
+                    .is_some_and(|row| row.kind == anim::CELS && row.clips().len() > 1)
+            })
+    });
+    ItemState {
+        enabled,
+        checked: surrounding.then(|| paint.checking_cels()),
+    }
 }
 
 /// Delete Keyframe from Layer: the current layer's key (or the 2D

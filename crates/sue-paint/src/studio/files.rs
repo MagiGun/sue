@@ -30,6 +30,8 @@ use crate::doc;
 /// in Folder).
 #[derive(Debug, Default)]
 pub(crate) struct Files {
+    /// Closing a changed canvas pauses here until Save or an explicit discard.
+    pub(super) close_question: Option<EntityId>,
     /// Positions and display versions of the snapshot being written.
     pub(super) project_marks: HashMap<EntityId, super::saving::ProjectMark>,
     /// An exact File, Revert waiting for its first redraw.
@@ -62,7 +64,8 @@ pub(crate) struct Files {
 impl Files {
     /// `true` while one of these dialogs is open, so it owns the keys.
     pub(crate) fn dialog_open(&self) -> bool {
-        self.export.is_some()
+        self.close_question.is_some()
+            || self.export.is_some()
             || self.batch_open
             || self.clip_review.is_some()
             || self.photoshop_review.is_some()
@@ -72,6 +75,7 @@ impl Files {
 
     /// Closes the dialogs (a run of the batch list goes on).
     pub(crate) fn close(&mut self) {
+        self.close_question = None;
         self.comic = None;
         self.import_details = false;
         self.clip_review = None;

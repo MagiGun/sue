@@ -142,6 +142,7 @@ impl SuePaint {
             return;
         }
         let recorded = cx.history.len();
+        let picture_before = self.picture();
         let had_dialog = self.dialog.is_some();
         crate::commands::registry().run(self, cx, command);
         // A step being recorded that opened a dialog: what the dialog
@@ -155,6 +156,15 @@ impl SuePaint {
             self.auto.dialog_step = Some(action.steps.len() - 1);
         }
         self.track_new_layers(cx, recorded);
+        // A newly added empty layer or a renamed folder may change no
+        // pixels. The next Save still needs to keep that layer structure.
+        if command.starts_with("layer.")
+            && cx.history.len() != recorded
+            && let Some(picture) = picture_before
+            && self.picture() == Some(picture)
+        {
+            self.clean.insert(picture, u64::MAX);
+        }
     }
 
     /// A layer made while the picture has a timeline gets a track of its
@@ -235,6 +245,11 @@ impl SuePaint {
         self.auto_keys(ctx, cx);
         let registry = crate::commands::registry();
         for name in taken {
+            // While the timeline has the keyboard, Delete changes timing
+            // and must never clear the pixels of a drawing.
+            if name == "edit.clear" && self.delete_focused_frames(ctx, cx) {
+                continue;
+            }
             let before = self.tool_state();
             if self.tool_key(name, cx) {
                 self.hold_tool_key(name, before);

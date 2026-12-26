@@ -338,18 +338,37 @@ impl AnimatedForm {
 /// Export Animation Cels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CelsForm {
+    /// The canvas the settings were opened for.
+    pub picture: EntityId,
+    pub output: Option<anim::setup::OutputFrame>,
+    /// Use the output rectangle instead of the full drawing area.
+    pub crop: bool,
+    /// Number distinct cels in timeline order within each folder.
+    pub numbered: bool,
     /// The index of the format in `sue_io::PICTURE_SAVE_TYPES`.
     pub format: usize,
     /// Each animation folder's cels go in a folder of its own.
     pub per_folder: bool,
 }
 
-impl Default for CelsForm {
-    fn default() -> Self {
+impl CelsForm {
+    pub fn new(arena: &Arena, picture: EntityId) -> Self {
         Self {
+            picture,
+            output: anim::setup::OutputFrame::of(arena, picture),
+            crop: false,
+            numbered: false,
             format: 0,
             per_folder: true,
         }
+    }
+
+    pub fn extension(&self) -> &'static str {
+        sue_io::PICTURE_SAVE_TYPES
+            .get(self.format)
+            .and_then(|(_, extensions)| extensions.first())
+            .copied()
+            .unwrap_or("png")
     }
 }
 

@@ -561,6 +561,12 @@ impl SueApplet for SuePaint {
                 template
             })
             .collect();
+        // Keep the still-picture shortcut and make the animation form
+        // directly reachable beside the other quick canvas choices.
+        let mut animation =
+            sue_wm::FileTemplate::new(tr!("picture"), tr!("animation"), "animation");
+        animation.canvas = Some([1920, 1080]);
+        templates.insert(3.min(templates.len()), animation);
         templates.push(sue_wm::FileTemplate::new(
             tr!("picture"),
             tr!("custom-ellipsis"),
@@ -574,6 +580,10 @@ impl SueApplet for SuePaint {
             if !crate::starter::open(self, cx) {
                 return;
             }
+        } else if key == "animation" {
+            let mut dialog = NewDialog::new(&NewPicture::default());
+            dialog.choose(crate::dialogs::Project::Animation);
+            self.dialog = Some(Dialog::New(dialog));
         } else if key == "custom" {
             self.dialog = Some(Dialog::New(self.new_dialog()));
         } else {
@@ -1028,7 +1038,7 @@ impl SuePaint {
             "pose-scanner" => self.scan(cx, path, false),
             "hand-scanner" => self.scan(cx, path, true),
             "exposure-sheet-in" => self.import_exposure_sheet(cx, path),
-            "anim-cels" => self.export_cels(cx, path),
+            "anim-cels" => self.export_cels(cx, path, pick.folders),
             "timelapse" => self.export_timelapse(cx, path),
             "anim-sequence" => self.export_animation(cx, path, false),
             "subview" => self.add_reference(path, cx),

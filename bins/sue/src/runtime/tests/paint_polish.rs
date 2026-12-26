@@ -522,24 +522,83 @@ fn sue_paint_show_animation_cels_has_its_five_entries_and_they_work() {
     }
     assert_eq!(frames.last(), Some(&6), "back on the playhead's frame");
 
-    // Check Surrounding Cels by Key Input on frame 4 (cel 2): a press
-    // shows the cel before, the next the cel after, the next frame 4
-    // again.
+    // Opening the preview leaves the current cel visible until a key
+    // goes down. Moving the playhead ends the preview.
     go_to(&mut paint, 3);
-    let mut shown = Vec::new();
-    for _ in 0..3 {
-        paint.command("anim.cel.check_surrounding");
-        paint.settle(2);
-        shown.push(sue_paint::last_view().unwrap().frame);
-    }
-    assert_eq!(shown, [0, 6, 3]);
-    // Moving the playhead ends a look.
     paint.command("anim.cel.check_surrounding");
     paint.settle(2);
-    assert_eq!(sue_paint::last_view().unwrap().frame, 0);
+    assert_eq!(sue_paint::last_view().unwrap().frame, 3);
+    assert!(
+        paint
+            .texts
+            .iter()
+            .any(|(text, _)| text.contains("Hold 2 for previous cel"))
+    );
     paint.command("anim.next");
     paint.settle(2);
     assert_eq!(sue_paint::last_view().unwrap().frame, 4);
+    assert!(
+        !paint
+            .texts
+            .iter()
+            .any(|(text, _)| text.contains("Hold 2 for previous cel"))
+    );
+}
+
+#[test]
+fn surrounding_cels_take_the_number_keys_only_until_escape() {
+    use egui::Key::{Escape, Num1, Num2};
+    let mut paint = PaintDriver::new("paint-polish-flip");
+    three_cels(&mut paint);
+    // This frame is in the middle of the hold of cel 2.
+    go_to(&mut paint, 4);
+    let rice = &mut paint.runtime.engine.world.rice;
+    let (setting, value) = sue_wm::shortcuts::bind(
+        rice,
+        "sue_paint_keys",
+        "anim.cel.next",
+        &"2".parse().unwrap(),
+    );
+    rice.set(&setting, value).unwrap();
+    paint.settle(2);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    let edge = |paint: &mut PaintDriver, key, pressed| {
+        paint.step(vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        paint.settle(2);
+        sue_paint::last_view().unwrap().frame
+    };
+    paint.command("anim.cel.check_surrounding");
+    assert_eq!(edge(&mut paint, Num2, true), 0);
+    assert_eq!(edge(&mut paint, Num1, true), 6);
+    assert_eq!(edge(&mut paint, Num1, false), 0);
+    assert_eq!(edge(&mut paint, Num2, false), 4);
+    assert_eq!(edge(&mut paint, Num1, true), 6);
+    assert_eq!(edge(&mut paint, Num1, false), 4);
+    assert_eq!(edge(&mut paint, Num2, true), 0);
+    assert_eq!(edge(&mut paint, Escape, true), 4);
+    assert_eq!(edge(&mut paint, Escape, false), 4);
+    // Egui reports this second press before key-up as auto-repeat.
+    assert_eq!(edge(&mut paint, Num2, true), 4);
+    assert_eq!(edge(&mut paint, Num2, false), 4);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    assert!(arena_bytes(&paint) == before);
+    // The normal shortcut now advances the playhead to cel 3.
+    assert_eq!(edge(&mut paint, Num2, true), 6);
+    edge(&mut paint, Num2, false);
+    // No next cel here. Never substitute the previous cel for it.
+    paint.command("anim.cel.check_surrounding");
+    assert_eq!(edge(&mut paint, Num1, true), 6);
+    assert_eq!(edge(&mut paint, Num1, false), 6);
+    assert_eq!(edge(&mut paint, Num2, true), 3);
+    paint.step(vec![egui::Event::WindowFocused(false)]);
+    assert_eq!(sue_paint::last_view().unwrap().frame, 6);
 }
 
 /// The whole arena, as bytes.

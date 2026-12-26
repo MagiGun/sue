@@ -887,6 +887,18 @@ fn draw_resumes_the_exact_current_canvas_and_sample_opens_editable_layers() {
     let tile = sue_paint::doc::raster(arena, layers[0].id).unwrap();
     assert_eq!((tile.width(), tile.height()), (512, 512));
     assert!(before.iter().all(|id| arena.get_by_id(*id).is_ok()));
+    let still = focus(&runtime);
+    to_start(&mut runtime);
+    choose(&mut runtime, "animation");
+    assert_eq!(focus(&runtime), still, "settings come before creation");
+    frames(&mut runtime, &ctx, size, start, |i| {
+        if i == 1 {
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)]
+        } else {
+            Vec::new()
+        }
+    });
+    assert_ne!(focus(&runtime), still);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -985,7 +997,8 @@ fn start_buttons_do_not_overlap_the_templates_at_phone_or_tablet_width() {
             );
         }
         let choices = runtime.shell.start_templates();
-        assert_eq!(choices.len(), 7);
+        assert_eq!(choices.len(), 8);
+        assert!(choices.iter().any(|(id, _)| id == "animation"));
         for (i, (_, rect)) in choices.iter().enumerate() {
             assert!(
                 rect.height() >= 44. && rect.right() <= size.x,

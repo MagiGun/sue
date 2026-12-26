@@ -3047,8 +3047,9 @@ fn t50_06_border_effect_outlines_the_layer() {
 fn t50_07_auto_action_records_and_plays() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut driver = open("auto-action");
-    // A new action records at once; Record (now Stop) ends it.
+    // Record starts the new action and turns into Stop.
     run(&mut driver, "auto.new");
+    run(&mut driver, "auto.record");
     run(&mut driver, "layer.new");
     run(&mut driver, "auto.record");
     let count = layers(&driver).len();

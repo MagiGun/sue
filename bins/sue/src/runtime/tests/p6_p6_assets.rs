@@ -527,6 +527,7 @@ fn step_00_20_56_fgv_16_dialog_switch_and_recorded_layer_drag_and_strokes() {
         .clone();
     // Record: a filter through its dialog, a layer drag, a stroke.
     paint.command("auto.new");
+    paint.command("auto.record");
     paint.settle(4);
     paint.command("filter.gaussian");
     paint.settle(4);
@@ -645,6 +646,7 @@ fn step_00_20_56_fgv_16_a_step_keeps_the_settings_of_its_dialog() {
         .join("auto_actions.txt");
     // Cancelled while recording: nothing is kept.
     paint.command("auto.new");
+    paint.command("auto.record");
     paint.settle(4);
     paint.command("filter.gaussian");
     paint.settle(4);

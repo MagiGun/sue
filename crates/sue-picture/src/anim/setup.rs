@@ -65,6 +65,15 @@ pub fn track_layer(track: &Track) -> Option<EntityId> {
         .flatten()
 }
 
+/// When a layer becomes part of a cel, its old standalone clip must
+/// neither appear as a row nor hide it during playback. Keeping the
+/// clip on the sequence restores the timing if the layer moves back.
+#[must_use]
+pub fn standalone_layer(arena: &Arena, layer: EntityId) -> bool {
+    super::outside_animation(arena, Some(layer)) == Some(layer)
+        && !super::is_animation_folder(arena, layer)
+}
+
 /// The track of `sequence` standing for `layer` (a layer track, or the
 /// track of the camera folder it is).
 #[must_use]
@@ -719,7 +728,11 @@ pub(super) fn frame_on(
         .and_then(sue_model::picture::size)
         .unwrap_or([0, 0]);
     let mut view = super::view_in(arena, picture, sequence, frame, onion);
-    view.hidden.extend(off_clip(sequence, frame));
+    view.hidden.extend(
+        off_clip(sequence, frame)
+            .into_iter()
+            .filter(|layer| standalone_layer(arena, *layer)),
+    );
     let time = Time::from_frames(i64::from(frame), sequence.rate);
     if cameras.unwrap_or_else(|| Playback::of(arena, picture).render_camera) {
         view.cameras = crate::camera::views(arena, picture, Some(time), size);
@@ -751,13 +764,7 @@ pub fn give_every_layer_a_track(arena: &Arena, picture: EntityId) -> Option<Edit
     let mut stack = crate::doc::layers(arena, picture);
     stack.reverse();
     for info in stack {
-        let inside = crate::doc::folders_around(arena, info.id)
-            .iter()
-            .any(|folder| super::is_animation_folder(arena, *folder));
-        if inside
-            || super::is_animation_folder(arena, info.id)
-            || track_of_layer(&out, info.id).is_some()
-        {
+        if !standalone_layer(arena, info.id) || track_of_layer(&out, info.id).is_some() {
             continue;
         }
         let track = if crate::camera::is_camera(arena, info.id) {

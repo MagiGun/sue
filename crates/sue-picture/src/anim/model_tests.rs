@@ -127,6 +127,100 @@ fn seen(arena: &Arena, picture: EntityId, frame: u32, [x, y]: [u32; 2]) -> [u8; 
 }
 
 #[test]
+fn new_cels_preserve_keys_split_holds_and_stop_at_the_last_frame() {
+    let (mut arena, mut history, picture, folder) = animated(4, 6);
+    let mut created = Vec::new();
+    for (from, target) in [(0, 0), (0, 1), (0, 2), (5, 5), (4, 4)] {
+        let (edit, cel, frame) = cels::new_cel_with_frame(&arena, picture, folder, from).unwrap();
+        assert_eq!(frame, target);
+        undo_pair(&mut arena, &mut history, edit);
+        created.push(cel);
+    }
+    let row = timeline(&arena, picture).unwrap();
+    assert_eq!(
+        keys(&row.tracks[0], row.rate),
+        [
+            (0, Some(created[0])),
+            (1, Some(created[1])),
+            (2, Some(created[2])),
+            (4, Some(created[4])),
+            (5, Some(created[3]))
+        ]
+    );
+    assert_eq!(arena.get_by_id(created[4]).unwrap().name(), "3a");
+    for from in [4, 5, 6] {
+        assert!(new_cel(&arena, picture, folder, from).is_err());
+    }
+    let blank = assign(row, 0, 3, None, picture, 6);
+    history
+        .apply(&mut arena, set(picture, blank, "Blank"))
+        .unwrap();
+    assert!(
+        new_cel(&arena, picture, folder, 2).is_err(),
+        "advancing respects an intentional blank"
+    );
+    let (edit, _, frame) = cels::new_cel_with_frame(&arena, picture, folder, 3).unwrap();
+    assert_eq!(frame, 3, "select a blank to fill it");
+    undo_pair(&mut arena, &mut history, edit);
+}
+
+#[test]
+fn a_renamed_layer_track_steps_aside_inside_a_folder_cel() {
+    let (mut arena, mut history, picture, folder) = animated(4, 6);
+    let layer = crate::doc::layers(&arena, picture)
+        .into_iter()
+        .find(|info| info.kind == sue_model::picture::LayerKind::Raster)
+        .unwrap()
+        .id;
+    let edit = setup::give_every_layer_a_track(&arena, picture).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let (edit, first) = new_cel(&arena, picture, folder, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let (edit, cel) = crate::doc::new_folder(&arena, picture, Some(first), true);
+    history.apply(&mut arena, edit).unwrap();
+    let sequence = timeline(&arena, picture).unwrap();
+    let row = setup::track_of_layer(sequence, layer).unwrap();
+    let keyed = assign(sequence, 0, 0, Some(cel), picture, 6);
+    let short = editing::set_last_displayed(&keyed, row, 1, 6, picture).unwrap();
+    history
+        .apply(&mut arena, set(picture, short, "Trim"))
+        .unwrap();
+    undo_pair(
+        &mut arena,
+        &mut history,
+        Edit::new("Rename").then(sue_core::txn::Rename::new(layer, "LO_Template")),
+    );
+    let sequence = timeline(&arena, picture).unwrap();
+    assert_eq!(track_name(&arena, &sequence.tracks[row]), "LO_Template");
+    let hidden = |arena: &Arena| {
+        frame_view(arena, picture, 4, None, None)
+            .unwrap()
+            .hidden
+            .contains(&layer)
+    };
+    assert!(hidden(&arena));
+    let edit = drop_layer(&arena, picture, layer, cel).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert!(!setup::standalone_layer(&arena, layer));
+    assert_eq!(
+        track_for_layer(&arena, timeline(&arena, picture).unwrap(), layer),
+        Some(0)
+    );
+    assert!(!hidden(&arena), "the cel governs visibility");
+    let edit = set_folder(&arena, layer, None).unwrap();
+    undo_pair(&mut arena, &mut history, edit);
+    assert!(setup::standalone_layer(&arena, layer));
+    assert_eq!(
+        track_for_layer(&arena, timeline(&arena, picture).unwrap(), layer),
+        None
+    );
+    assert!(
+        hidden(&arena),
+        "the standalone clip keeps its original trim"
+    );
+}
+
+#[test]
 fn a_folder_cel_shows_on_its_frames_only_and_as_a_whole() {
     let (mut arena, mut history, picture, folder) = animated(8, 6);
     // A plain cel on frame 0, a folder cel of two layers on frame 3.

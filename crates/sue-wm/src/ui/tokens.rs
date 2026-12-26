@@ -890,6 +890,18 @@ impl Theme {
         self.border_active
     }
 
+    /// Red for a Record control. Keep the glyph and label readable when
+    /// the pointer moves over the button, including on a custom palette.
+    #[must_use]
+    pub fn record_ink(&self) -> Color32 {
+        let red = Color32::from_rgb(255, 70, 76);
+        toward(red, self.text, 0.0, |ink| {
+            contrast(ink, self.panel) >= TEXT_CONTRAST
+                && contrast(ink, self.fill_hover()) >= TEXT_CONTRAST
+                && contrast(ink, self.fill_pressed()) >= EDGE_CONTRAST
+        })
+    }
+
     /// The dimmed backdrop behind dialogs and sheets.
     #[must_use]
     pub fn scrim(&self) -> Color32 {
@@ -962,6 +974,17 @@ mod tests {
         // examples have it.
         assert!(contrast(Color32::from_gray(0x76), white) >= 4.5);
         assert!(contrast(Color32::from_gray(0x78), white) < 4.5);
+    }
+
+    #[test]
+    fn record_stands_out_on_both_palette_backgrounds() {
+        for (id, theme) in presets() {
+            let ink = theme.record_ink();
+            assert!(ink.r() > ink.g() && ink.r() > ink.b(), "{id}");
+            assert!(contrast(ink, theme.panel) >= TEXT_CONTRAST, "{id}");
+            assert!(contrast(ink, theme.fill_hover()) >= TEXT_CONTRAST, "{id}");
+            assert!(contrast(ink, theme.fill_pressed()) >= EDGE_CONTRAST, "{id}");
+        }
     }
 
     #[test]

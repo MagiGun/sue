@@ -1094,15 +1094,53 @@ fn step_21_an_in_between_cel_is_named_after_the_cel_before() {
 }
 
 #[test]
+fn secondary_drag_preserves_timing_and_blocked_drag_targets_the_source() {
+    let mut paint = two_cels("tab-drag-delete");
+    let grid = Grid::read(&mut paint);
+    let first = grid.cell("Folder 1", 1);
+    let second = grid.cell("Folder 1", 2);
+    let last = grid.cell("Folder 1", 7);
+    let before = arena_bytes(&paint);
+    let edge = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Secondary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    paint.step(vec![egui::Event::PointerMoved(second)]);
+    paint.step(vec![edge(second, true)]);
+    paint.step(vec![egui::Event::PointerMoved(last)]);
+    paint.settle(2);
+    paint.step(vec![edge(last, false)]);
+    paint.settle(2);
+    assert!(
+        arena_bytes(&paint) == before,
+        "right drag must not move a cel"
+    );
+
+    // With frame 2 occupied, the key at frame 1 cannot move right.
+    // The previous selection must not be deleted in its place.
+    drag_with(&mut paint, second, last, egui::Modifiers::SHIFT);
+    paint.drag(first, last, egui::PointerButton::Primary);
+    assert!(arena_bytes(&paint) == before);
+    assert_eq!(frame_shown(&mut paint), 1);
+    undo_pair(&mut paint, "remove the blocked drag's source", |paint| {
+        press(paint, egui::Key::Delete);
+    });
+    assert_eq!(shown_names(&paint, 3), ["-", "2", "2"]);
+}
+
+#[test]
 fn step_22_a_box_over_several_cels_picks_them_and_they_drag_together() {
     // AB-3, ABV-12.
     let mut paint = two_cels("tab-22");
     let grid = Grid::read(&mut paint);
-    // A drag across frames 1 and 2 picks both.
-    paint.drag(
+    // Shift-drag across the two keys picks both.
+    drag_with(
+        &mut paint,
         grid.cell("Folder 1", 1),
         grid.cell("Folder 1", 2),
-        egui::PointerButton::Primary,
+        egui::Modifiers::SHIFT,
     );
     // Dragged from the first picked, both go two frames later.
     undo_pair(&mut paint, "the cels dragged", |paint| {
@@ -1928,6 +1966,27 @@ fn step_53_cels_drawn_frame_by_frame_play_along_the_tween() {
 }
 
 #[test]
+fn delete_after_a_folder_motion_drag_keeps_the_cel_under_it() {
+    let (mut paint, folder) = ball("tab-motion-delete");
+    run(&mut paint, "anim.key.layer");
+    let track = track_named(&paint, "Folder 1");
+    let grid = Grid::read(&mut paint);
+    let first = mark(&paint, &format!("keyframe.{track}.0"));
+    let later = Pos2::new(grid.cell("Folder 1", 7).x, first.y);
+    paint.drag(first, later, egui::PointerButton::Primary);
+    assert_eq!(key_frames(&paint, folder), [6]);
+    let later = mark(&paint, &format!("keyframe.{track}.6"));
+    paint.drag(later, first, egui::PointerButton::Primary);
+    assert_eq!(key_frames(&paint, folder), [0]);
+    let cels = shown(&paint, 7);
+    undo_pair(&mut paint, "delete the moved transform key", |paint| {
+        press(paint, egui::Key::Delete);
+    });
+    assert!(key_frames(&paint, folder).is_empty());
+    assert_eq!(shown(&paint, 7), cels);
+}
+
+#[test]
 fn step_54_keyframes_switch_copy_paste_drag_and_delete() {
     // AB-1, AB-2, ABV-14.
     let (mut paint, folder) = ball("tab-54");
@@ -2554,11 +2613,12 @@ fn step_71_other_folders_hidden_while_drawing_the_mouth() {
 fn step_74_and_76_mouth_cels_moved_a_frame_later_and_a_frame_copied() {
     let mut paint = two_cels("tab-74");
     let grid = Grid::read(&mut paint);
-    // All the mouth's cels picked by a drag across them, moved one later.
-    paint.drag(
+    // All the mouth's cels picked by a Shift-drag, moved one later.
+    drag_with(
+        &mut paint,
         grid.cell("Folder 1", 1),
         grid.cell("Folder 1", 2),
-        egui::PointerButton::Primary,
+        egui::Modifiers::SHIFT,
     );
     paint.drag(
         grid.cell("Folder 1", 1),

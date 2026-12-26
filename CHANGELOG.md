@@ -13,6 +13,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A changed canvas asks before closing. A single view leaves more room
+  for drawing. Start an animation directly from Sue START.
+- New Animation Cel advances past assigned drawings. Delete an assignment
+  to extend the previous drawing. Change thumbnail size from a track header.
+- Hold a number key to check surrounding cels. Name a new Auto Action
+  and press Record to begin capturing steps.
+- Export transparent folder cels with numbered names and an output or
+  overflow frame. Movie export reuses identical held frames.
+
 - Reorder bar buttons on a small Studio screen with the arrows. Use
   Focus hand on built-in figures and restore the previous drawing view.
   Keep pressure on lift can smooth the end of a watercolor stroke.

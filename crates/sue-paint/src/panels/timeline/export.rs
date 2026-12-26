@@ -15,6 +15,10 @@ use crate::dialogs::{AnimDialog, Dialog};
 use crate::studio::SuePaint;
 use crate::studio::exports::{Done, Staged, Steps, What, write_whole};
 
+mod cels;
+#[cfg(test)]
+mod movie_tests;
+
 /// What a picked file is exported with: the settings kept in the dialog
 /// before it.
 #[derive(Clone, Debug, Default)]
@@ -66,23 +70,20 @@ fn cropped(tile: &RasterTile2D, [x, y, width, height]: [i64; 4]) -> Option<Raste
     }
     let pixels = tile.bytes()?;
     let (tw, th) = (i64::from(tile.width()), i64::from(tile.height()));
-    let mut out = vec![0_u8; (w as usize) * (h as usize) * 4];
-    for row in 0..i64::from(h) {
-        let sy = y + row;
-        if !(0..th).contains(&sy) {
-            continue;
-        }
-        for column in 0..i64::from(w) {
-            let sx = x + column;
-            if !(0..tw).contains(&sx) {
-                continue;
-            }
-            let from = ((sy * tw + sx) * 4) as usize;
-            let to = ((row * i64::from(w) + column) * 4) as usize;
-            out[to..to + 4].copy_from_slice(&pixels[from..from + 4]);
+    let mut tile = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
+    // Intersect once and copy whole scanlines. A large overflow frame
+    // otherwise costs a bounds test and a tiny copy per output pixel.
+    let (left, right) = (x.max(0), x.saturating_add(width).min(tw));
+    if left < right {
+        let out = tile.bytes_mut()?;
+        let bytes = ((right - left) * 4) as usize;
+        for sy in y.max(0)..y.saturating_add(height).min(th) {
+            let from = ((sy * tw + left) * 4) as usize;
+            let to = (((sy - y) * width + (left - x)) * 4) as usize;
+            out[to..to + bytes].copy_from_slice(&pixels[from..from + bytes]);
         }
     }
-    RasterTile2D::from_bytes(w, h, PixelFormat::Rgba8, out).ok()
+    Some(tile)
 }
 
 /// The frames of an export: a snapshot of the document, and which of its
@@ -118,16 +119,23 @@ impl Frames {
     /// The `index`th frame written, flattened as it plays; `None` when it
     /// will not render.
     pub(crate) fn render(&self, index: usize) -> Option<RasterTile2D> {
+        self.flatten(&self.view(index)?)
+    }
+
+    fn view(&self, index: usize) -> Option<composite::FrameView> {
         let frame = self.frames.start.checked_add(u32::try_from(index).ok()?)?;
         if frame >= self.frames.end {
             return None;
         }
+        anim::frame_view(&self.arena, self.picture, frame, None, Some(self.camera))
+    }
+
+    fn flatten(&self, view: &composite::FrameView) -> Option<RasterTile2D> {
         let options = RenderOptions {
             paper: true,
             drafts: false,
         };
-        let view = anim::frame_view(&self.arena, self.picture, frame, None, Some(self.camera))?;
-        let tile = composite::flatten_view(&self.arena, self.picture, options, Some(&view))?;
+        let tile = composite::flatten_view(&self.arena, self.picture, options, Some(view))?;
         match self.output {
             Some(rect) => cropped(&tile, rect),
             None => Some(tile),
@@ -169,19 +177,34 @@ fn encode_movie(
 ) -> Result<usize, String> {
     let order = retimed(frames.len(), frames.fps, settings.rate.0);
     let total = order.len();
-    let mut last: Option<(usize, RasterTile2D)> = None;
+    let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
     let mut sound = Vec::new();
     for (at, index) in order.enumerate() {
         steps.go_on()?;
         steps.part(at, total, 0.95);
-        if last.as_ref().is_none_or(|(was, _)| *was != index) {
-            let frame = frames.render(index).ok_or_else(|| {
+        if last.as_ref().is_none_or(|(was, ..)| *was != index) {
+            let unavailable = || {
                 tr!(
                     "movie-frame-unavailable",
                     number = frames.first() as usize + index + 1
                 )
-            })?;
-            last = Some((index, scaled(frame, [settings.width, settings.height])));
+            };
+            // Only the view varies within this immutable export. Compare
+            // every input to flatten, including clips, cameras, pins,
+            // motion and opacity even while a cel stays on screen.
+            let view = frames.view(index).ok_or_else(unavailable)?;
+            if let Some((was, previous, _)) = &mut last
+                && *previous == view
+            {
+                *was = index;
+            } else {
+                let frame = frames.flatten(&view).ok_or_else(unavailable)?;
+                last = Some((
+                    index,
+                    view,
+                    scaled(frame, [settings.width, settings.height]),
+                ));
+            }
         }
         if let Some(mix) = mix {
             let begin = settings.sound_frames(at);
@@ -189,7 +212,7 @@ fn encode_movie(
             sound.resize(count * 2, 0.0);
             frames.sound_block(mix, begin, &mut sound);
         }
-        if let Some((_, frame)) = &last {
+        if let Some((_, _, frame)) = &last {
             send(frame, &sound).map_err(movie_error)?;
         }
     }
@@ -308,7 +331,7 @@ impl SuePaint {
     }
 
     /// Asks for an animation export's settings: a movie, an animated GIF,
-    /// PNG or WebP, the cels, or a picture sequence (any other command).
+    /// PNG or WebP or a picture sequence.
     pub(crate) fn ask_export_animation(&mut self, cx: &mut AppletContext<'_>, command: &str) {
         let Some((picture, sequence, length)) = self.timeline_here(&cx.world.arena) else {
             cx.fail(tr!("make-timeline-first-animation-timeline-new"));
@@ -317,8 +340,6 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let size = self.export_size(arena);
         let fps = anim::fps(&sequence).round().max(1.0) as u32;
-        let has_sound = anim::audio::Mixer::new(arena, &sequence)
-            .intersects(0..anim::audio::sample_at(length, sequence.rate));
         let range = {
             let (start, end) = anim::setup::Settings::of(arena, picture).range(length);
             if (start, end) == (0, length.saturating_sub(1)) {
@@ -328,6 +349,8 @@ impl SuePaint {
             }
         };
         let dialog = if command == "file.export.movie" {
+            let has_sound = anim::audio::Mixer::new(arena, &sequence)
+                .intersects(0..anim::audio::sample_at(length, sequence.rate));
             let formats = sue_platform::movie::formats();
             AnimDialog::Movie(MovieForm {
                 formats,
@@ -353,8 +376,6 @@ impl SuePaint {
                 camera: true,
                 dither: false,
             })
-        } else if command == "file.export.cels" {
-            AnimDialog::Cels(self.anim_ui.pending.cels.clone().unwrap_or_default())
         } else {
             let mut form = self.anim_ui.pending.sequence.clone().unwrap_or_default();
             form.range = range;
@@ -424,21 +445,6 @@ impl SuePaint {
             vec![FileType::new(&what, extensions)],
             extension,
         );
-    }
-
-    /// The cels' settings were kept: where do they go?
-    pub(crate) fn ask_cels_file(&mut self, cx: &mut AppletContext<'_>, form: CelsForm) {
-        let extension = sue_io::PICTURE_SAVE_TYPES
-            .get(form.format)
-            .and_then(|(_, extensions)| extensions.first())
-            .copied()
-            .unwrap_or("png");
-        let types = sue_io::PICTURE_SAVE_TYPES
-            .get(form.format)
-            .map(|(what, extensions)| vec![FileType::new(what, extensions)])
-            .unwrap_or_default();
-        self.anim_ui.pending.cels = Some(form);
-        self.pick_export(cx, "anim-cels", types, extension);
     }
 
     /// Writes the animation to `path` as a movie, in the format and with
@@ -616,17 +622,19 @@ impl SuePaint {
     /// the folder's name and its cels (folder cels included), in timeline
     /// order with no cel twice.
     pub(crate) fn cels_by_folder(&self, arena: &sue_core::Arena) -> Vec<(String, Vec<EntityId>)> {
-        let Some((_, sequence, _)) = self.timeline_here(arena) else {
+        let Some((_, sequence, _)) = self.current_timeline(arena) else {
             return Vec::new();
         };
-        anim::folders(&sequence)
+        anim::folders(sequence)
             .into_iter()
             .map(|index| {
                 let track = &sequence.tracks[index];
+                let mut seen = std::collections::HashSet::new();
                 let mut cels: Vec<EntityId> = Vec::new();
                 for (_, cel) in anim::keys(track, sequence.rate) {
                     if let Some(cel) = cel
-                        && !cels.contains(&cel)
+                        && seen.insert(cel)
+                        && cels::printable(arena, cel)
                     {
                         cels.push(cel);
                     }
@@ -727,6 +735,9 @@ mod tests {
         // Over the edge: transparent.
         let over = cropped(&tile, [8, 0, 4, 1]).unwrap();
         assert_eq!(over.bytes().unwrap()[2 * 4 + 3], 0);
+        let above = cropped(&tile, [-1, -1, 3, 2]).unwrap();
+        assert_eq!(&above.bytes().unwrap()[..16], &[0; 16]);
+        assert_eq!(&above.bytes().unwrap()[16..], &tile.bytes().unwrap()[..8]);
     }
 
     #[test]

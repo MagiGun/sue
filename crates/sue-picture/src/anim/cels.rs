@@ -200,24 +200,59 @@ fn empty_structure(
 }
 
 /// The edit that makes a new cel in the animation folder `folder` and
-/// shows it from `frame` on the folder's track (New Animation Cel), as
+/// shows it at the first free frame from `frame` (New Animation Cel), as
 /// Clip Studio Paint does: a folder cel when the cel before it is one
 /// (its folders and layers, empty); between two cels on the timeline it
 /// is named after the one before (`1a`) and sits right above it, else it
 /// takes the next number and goes on top of the folder. Returns the cel.
 ///
 /// # Errors
-/// If the picture has no timeline, `folder` has no track, or the picture
-/// has no size.
+/// If there is no editable frame left, the picture has no timeline or
+/// size, or `folder` has no track.
 pub fn new_cel(
     arena: &Arena,
     picture: EntityId,
     folder: EntityId,
     frame: u32,
 ) -> Result<(Edit, EntityId), String> {
+    new_cel_with_frame(arena, picture, folder, frame).map(|(edit, cel, _)| (edit, cel))
+}
+
+/// Like [`new_cel`], also returning the frame for the playhead.
+///
+/// # Errors
+/// As for [`new_cel`].
+pub fn new_cel_with_frame(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+    frame: u32,
+) -> Result<(Edit, EntityId, u32), String> {
     let sequence = timeline(arena, picture)
         .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
     let track = track_of(sequence, folder).ok_or_else(|| tr!("not-an-animation-folder"))?;
+    let row = &sequence.tracks[track];
+    if !super::editing::range::editable(arena, row) {
+        return Err(tr!("timeline-locked-rows"));
+    }
+    // A hold can be split exactly where the artist clicked. An actual
+    // assignment advances past consecutive keys. Fill a selected blank
+    // in place, but never overwrite a planned drawing or a later blank.
+    let length = length(arena, picture);
+    let mut target = frame;
+    for (at, cel, wanted) in super::visible_keys(row, sequence.rate, frame..length) {
+        if at < target {
+            continue;
+        }
+        if at != target || (at == frame && cel.is_none() && wanted.is_none()) {
+            break;
+        }
+        target += 1;
+    }
+    if target >= length {
+        return Err(tr!("no-free-cel-frame"));
+    }
+    let frame = target;
     let existing = cels(arena, picture, folder);
     let name_of = |cel: EntityId| {
         arena
@@ -258,7 +293,6 @@ pub fn new_cel(
             )
         }
     };
-    let length = length(arena, picture);
     let structure = before.filter(|cel| crate::doc::is_folder(arena, *cel));
     let (mut edit, cel) = match structure {
         Some(source) => {
@@ -279,7 +313,7 @@ pub fn new_cel(
     };
     let sequence = assign(sequence, track, frame, Some(cel), picture, length);
     edit = edit.then(SetExtension::set(picture, sequence));
-    Ok((edit, cel))
+    Ok((edit, cel, frame))
 }
 
 /// The edit that makes every cel the timeline names and that has no layer

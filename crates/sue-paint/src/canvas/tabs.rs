@@ -51,7 +51,7 @@ impl SuePaint {
     /// `true` while the picture of canvas `index` has changes made since
     /// it was opened or saved. A picture never saved is clean as it first
     /// showed.
-    fn modified(&mut self, index: usize) -> bool {
+    pub(crate) fn modified(&mut self, index: usize) -> bool {
         let Some(picture) = self.docs.get(index).map(|doc| doc.picture) else {
             return false;
         };
@@ -85,11 +85,8 @@ impl SuePaint {
         let shown = self.column_doc();
         let mut labels = Vec::with_capacity(main.len());
         let mut salts = Vec::with_capacity(main.len());
-        for index in 0..self.docs.len() {
+        for &index in &main {
             let modified = self.modified(index);
-            if !main.contains(&index) {
-                continue;
-            }
             let name = self.doc_name(index, cx);
             labels.push(if modified { format!("{name}*") } else { name });
             // A tab is named by its picture and, for a second view of the

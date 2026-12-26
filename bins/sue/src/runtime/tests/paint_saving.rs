@@ -676,3 +676,43 @@ fn project_save_marks_all_views_of_one_picture_once() {
     assert!(dirty_pictures(&driver).is_empty());
     assert!(!title(&driver).contains('*'));
 }
+
+#[test]
+fn close_waits_for_a_successful_save_of_the_edited_picture() {
+    let mut driver = save_driver("confirm-close");
+    save_stroke(&mut driver, -25.0);
+    let id = canvas(&driver);
+    driver.command("file.close");
+    driver.settle(4);
+    assert_eq!(canvas(&driver), id);
+    driver.click_text("Save");
+    driver.settle(3);
+    let pick = driver.runtime.pending_pick.take().unwrap();
+    driver.runtime.answered(pick, Picking::Cancelled);
+    driver.settle(4);
+    assert_eq!(dirty_pictures(&driver), [id.to_string()]);
+    driver.click_text("Cancel");
+    driver.settle(4);
+    assert_eq!(canvas(&driver), id);
+    driver.command("file.close");
+    driver.settle(4);
+    driver.click_text("Save");
+    driver.settle(4);
+    let path = driver.root.join("sketch.sue");
+    assert!(
+        driver
+            .runtime
+            .answer_pick(&path, &mut NoTextures, driver.now)
+    );
+    driver.settle(6);
+    assert!(path.exists());
+    assert!(
+        driver
+            .runtime
+            .applets
+            .get(&paint())
+            .unwrap()
+            .focus()
+            .is_none()
+    );
+}

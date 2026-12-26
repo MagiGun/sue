@@ -431,7 +431,8 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         |paint, cx, _| paint.auto_preview(cx),
     )
     .state(auto_previewable),
-    c("auto.new", "auto-new-action", "plus", auto_new),
+    c("auto.new", "auto-new-action", "plus", auto_new)
+        .state(|paint, _, _| when(paint.auto.recording.is_none())),
     c("auto.delete", "auto-delete", "delete", auto_delete).state(auto_chosen),
     c("auto.rename", "auto-rename", "rename", auto_rename).state(auto_chosen),
     c(

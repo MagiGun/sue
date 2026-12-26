@@ -853,27 +853,24 @@ pub fn view(sequence: &Sequence, frame: u32, onion: Option<&Onion>) -> FrameView
 /// A track with its keys' lengths running to the next key (the last to
 /// the timeline's end), as the shared model expects of clips.
 fn tidy(track: &Track, rate: Rate, length: u32) -> Track {
-    let mut clips: Vec<Clip> = track.clips().to_vec();
-    clips.sort_by_key(|clip| clip.start);
-    let mut out = Track::new(track.name.clone(), track.kind.clone());
-    out.muted = track.muted;
-    out.locked = track.locked;
-    out.properties = track.properties.clone();
-    for index in 0..clips.len() {
-        let mut clip = clips[index].clone();
-        let end = clips
-            .get(index + 1)
-            .map_or(Time::from_frames(i64::from(length), rate), |next| {
-                next.start
-            });
+    let mut out = track.clone();
+    out.sort();
+    update_holds(&mut out, rate, length);
+    out
+}
+
+/// The clips are already ordered. Reuse them so changing one assignment
+/// leaves the other keys, track settings and layer links intact.
+fn update_holds(track: &mut Track, rate: Rate, length: u32) {
+    let mut end = Time::from_frames(i64::from(length), rate);
+    for clip in track.clips_mut().iter_mut().rev() {
         clip.duration = Time(
             end.flicks()
                 .saturating_sub(clip.start.flicks())
                 .max(Time::from_frames(1, rate).flicks()),
         );
-        out.insert(clip);
+        end = clip.start;
     }
-    out
 }
 
 /// A key on `track` at `frame` showing `cel` (`None`: blank), replacing
@@ -888,16 +885,12 @@ pub fn assign(
     length: u32,
 ) -> Sequence {
     let mut out = sequence.clone();
-    let Some(old) = out.tracks.get(track) else {
+    let Some(row) = out.tracks.get_mut(track) else {
         return out;
     };
     let rate = out.rate;
     let start = Time::from_frames(i64::from(frame), rate);
-    let mut kept = Track::new(old.name.clone(), old.kind.clone());
-    kept.properties = old.properties.clone();
-    for clip in old.clips().iter().filter(|clip| clip.start != start) {
-        kept.insert(clip.clone());
-    }
+    row.clips_mut().retain(|clip| clip.start != start);
     let mut clip = Clip::new(
         cel.unwrap_or(blank_source),
         start,
@@ -906,8 +899,8 @@ pub fn assign(
     if cel.is_none() {
         clip.properties.set(BLANK, true);
     }
-    kept.insert(clip);
-    out.tracks[track] = tidy(&kept, rate, length);
+    row.insert(clip);
+    update_holds(row, rate, length);
     out
 }
 
@@ -915,17 +908,16 @@ pub fn assign(
 #[must_use]
 pub fn unassign(sequence: &Sequence, track: usize, frame: u32, length: u32) -> Sequence {
     let mut out = sequence.clone();
-    let Some(old) = out.tracks.get(track) else {
+    let Some(row) = out.tracks.get_mut(track) else {
         return out;
     };
     let rate = out.rate;
     let start = Time::from_frames(i64::from(frame), rate);
-    let mut kept = Track::new(old.name.clone(), old.kind.clone());
-    kept.properties = old.properties.clone();
-    for clip in old.clips().iter().filter(|clip| clip.start != start) {
-        kept.insert(clip.clone());
+    let count = row.clips().len();
+    row.clips_mut().retain(|clip| clip.start != start);
+    if row.clips().len() != count {
+        update_holds(row, rate, length);
     }
-    out.tracks[track] = tidy(&kept, rate, length);
     out
 }
 
@@ -1468,16 +1460,13 @@ pub fn cels(arena: &Arena, picture: EntityId, folder: EntityId) -> Vec<EntityId>
         .collect()
 }
 
-/// The track that follows `layer`: the one of the animation folder it is
-/// or it is a cel of.
+/// The track that follows `layer`, including a drawing inside a folder cel.
 #[must_use]
 pub fn track_for_layer(arena: &Arena, sequence: &Sequence, layer: EntityId) -> Option<usize> {
-    let folder = if is_animation_folder(arena, layer) {
-        layer
-    } else {
-        cel_folder(arena, layer)?
-    };
-    track_of(sequence, folder)
+    std::iter::once(layer)
+        .chain(crate::doc::folders_around(arena, layer))
+        .filter(|id| is_animation_folder(arena, *id))
+        .find_map(|folder| track_of(sequence, folder))
 }
 
 /// `true` if track `track` may show `layer`: a track of an animation
@@ -1491,10 +1480,11 @@ pub fn may_show(arena: &Arena, sequence: &Sequence, track: usize, layer: EntityI
     }
 }
 
-/// The name a track shows: its folder's name, or its own.
+/// A linked track follows its layer's current name, even after a rename.
 #[must_use]
 pub fn track_name(arena: &Arena, track: &Track) -> String {
     track_folder(track)
+        .or_else(|| setup::track_layer(track))
         .and_then(|folder| arena.get_by_id(folder).ok())
         .map_or_else(|| track.name.clone(), |entity| entity.name().to_owned())
 }

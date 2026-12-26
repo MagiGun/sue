@@ -220,6 +220,7 @@ impl SuePaint {
     ) {
         let ctx = ui.ctx().clone();
         let blocked = !ctx.input(|input| input.focused)
+            || self.checking_cels()
             || self.dialog.is_some()
             || self.sheet.is_some()
             || self.touch_popup()
@@ -392,6 +393,18 @@ impl SuePaint {
                         || covered(pos)
                     {
                         continue;
+                    }
+                    // A stroke is a drag, so the usual click-based change
+                    // of keyboard focus need not run. Delete now belongs
+                    // to the canvas, even after a timeline edit.
+                    if let Some(focus) = ctx.memory(|m| m.focused())
+                        && let Some(picture) = self.picture()
+                        && let Some(sequence) = crate::anim::timeline(&cx.world.arena, picture)
+                        && (0..sequence.tracks.len()).any(|track| {
+                            egui::Id::unique(("timeline-cells", picture, track)) == focus
+                        })
+                    {
+                        ctx.memory_mut(|memory| memory.surrender_focus(focus));
                     }
                     match button {
                         // Draw with Fingers affects painting. A single finger can still

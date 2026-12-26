@@ -597,6 +597,71 @@ impl SuePaint {
         }
     }
 
+    /// Edits belong to the picture shared by all its views. Keep it open
+    /// until the user discards explicitly or Save clears its modified mark.
+    pub(crate) fn request_close(&mut self) {
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        if self.modified(self.active) {
+            self.files.close_question = Some(picture);
+        } else {
+            self.close_picture(picture);
+        }
+    }
+
+    fn close_picture(&mut self, picture: EntityId) {
+        self.files.close_question = None;
+        self.closed.insert(picture);
+        self.docs.retain(|doc| doc.picture != picture);
+        self.active = self.active.min(self.docs.len().saturating_sub(1));
+    }
+
+    fn close_question_ui(
+        &mut self,
+        ctx: &egui::Context,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let Some(picture) = self.files.close_question else {
+            return;
+        };
+        if self.picture() != Some(picture) {
+            self.files.close_question = None;
+            return;
+        }
+        let Ok(entity) = cx.world.arena.get_by_id(picture) else {
+            self.files.close_question = None;
+            return;
+        };
+        if self.files.project_marks.contains_key(&picture) {
+            return;
+        }
+        if !self.modified(self.active) {
+            self.close_picture(picture);
+            ctx.request_repaint();
+            return;
+        }
+        let name = self
+            .save_title(picture)
+            .unwrap_or_else(|| entity.name().to_owned());
+        let title = tr!("close");
+        let dialog = UiDialog::new("sue-paint-close", &title, theme)
+            .accept(tr!("save"))
+            .alternate(tr!("close-without-save"))
+            .cancel();
+        let message = tr!("close-save-changes", name = name.as_str());
+        match confirm(ctx, dialog, Tone::Warning, &message) {
+            // The existing save flow handles the file picker, conversion
+            // review and background writes. A failure or cancellation
+            // leaves the question open with the dirty picture intact.
+            Some(Answer::Accept) => self.save(cx),
+            Some(Answer::Alternate) => self.close_picture(picture),
+            Some(Answer::Cancel | Answer::Extra) => self.files.close_question = None,
+            None => {}
+        }
+    }
+
     /// Draws Save's question while it is asked.
     pub(crate) fn save_ask_ui(
         &mut self,
@@ -608,6 +673,7 @@ impl SuePaint {
             return;
         }
         let Some(ask) = self.save_ask.clone() else {
+            self.close_question_ui(ctx, cx, theme);
             return;
         };
         let file = ask
