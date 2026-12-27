@@ -13,9 +13,15 @@ use crate::doc::{self, Edit};
 pub mod cels;
 mod geometry;
 pub mod import;
+mod parent;
 pub mod render;
 pub use geometry::{
     face_viewer, fit_at_frame, fit_plane, move_at_depth, move_in_view, plane_in_view,
+};
+pub(crate) use parent::parent_stamp;
+pub use parent::{
+    Parent, PlacementFrame, bind, children, has_parent, parent, parent_valid, placement_frame,
+    release, resolved, snap, socket, to_local,
 };
 pub use render::render;
 #[cfg(test)]
@@ -95,22 +101,29 @@ pub(crate) fn sources(
 ) -> Vec<EntityId> {
     members(arena, picture, world)
         .into_iter()
-        .filter_map(|id| {
-            if !crate::anim::is_animation_folder(arena, id) {
-                return Some(id);
-            }
-            if let Some(frame) = frame {
-                let mut shown = crate::anim::cels(arena, picture, id)
-                    .into_iter()
-                    .filter(|cel| !frame.hidden.contains(cel));
-                let first = shown.next()?;
-                if shown.next().is_none() {
-                    return Some(first);
-                }
-            }
-            cels::held(arena, picture, id, 0)
-        })
+        .filter_map(|id| exposed(arena, picture, id, frame))
         .collect()
+}
+
+pub(crate) fn exposed(
+    arena: &Arena,
+    picture: EntityId,
+    id: EntityId,
+    frame: Option<&crate::composite::FrameView>,
+) -> Option<EntityId> {
+    if !crate::anim::is_animation_folder(arena, id) {
+        return Some(id);
+    }
+    if let Some(frame) = frame {
+        let mut shown = crate::anim::cels(arena, picture, id)
+            .into_iter()
+            .filter(|cel| !frame.hidden.contains(cel));
+        let first = shown.next()?;
+        if shown.next().is_none() {
+            return Some(first);
+        }
+    }
+    cels::held(arena, picture, id, 0)
 }
 
 /// Whether drawings face the camera by default. The stored turns stay intact.
@@ -325,10 +338,14 @@ fn check_member(
 /// The layer must belong to the camera and both must be unlocked.
 pub fn detach(arena: &Arena, world: EntityId, member: EntityId) -> Result<Edit, String> {
     check_member(arena, world, member, false)?;
+    if parent::linked(arena, member) {
+        return Err(tr!("world-parent-linked"));
+    }
     Ok(Edit::new(tr!("world-model-detach")).then(Unrelate::new(member, CAMERA, world)))
 }
 
-/// Change one source's world transform without altering a shared model.
+/// Change one source's placement without altering a shared model.
+/// A linked member's placement is local to its parent or joint.
 ///
 /// # Errors
 /// Missing or protected member, non-finite transform or invalid scale.
@@ -462,10 +479,14 @@ pub fn add_plane_in_view(
 fn preview(shape: &Geometry, size: [u32; 2]) -> Option<RasterTile2D> {
     let view = Quick::view(&View3D::default(), size);
     let buffers = super::render_buffers(&shape.to_mesh(), &view, size);
+    pixels(buffers, &view, size)
+}
+
+fn pixels(buffers: super::Buffers, view: &View3D, size: [u32; 2]) -> Option<RasterTile2D> {
     if view.shrink == 1 {
-        return super::draw(&buffers, &view);
+        return super::draw(&buffers, view);
     }
-    let preview = Quick::draw(&buffers, &view, size)?;
+    let preview = Quick::draw(&buffers, view, size)?;
     drop(buffers);
     let mut raster = RasterTile2D::new(size[0], size[1], PixelFormat::Rgba8).ok()?;
     preview.put(raster.bytes_mut()?, Some([0; 4]))?;
@@ -490,8 +511,11 @@ fn initial(view: &View3D, size: [u32; 2], index: usize, kind: usize) -> Placemen
     }
 }
 
+/// The drawing figure after the built-in shapes and two buildings.
+pub const DRAWING_FIGURE: usize = SHAPES.len() + 2;
+
 /// Add a 3D layer and its own editable model in one step. Kinds 0 through
-/// 6 are [`SHAPES`], 7 is a gabled house and 8 is a stepped tower.
+/// 6 are [`SHAPES`], 7 is a house, 8 a tower and 9 a drawing figure.
 ///
 /// # Errors
 /// Unknown kind, missing picture, protected camera or failed preview.
@@ -520,31 +544,55 @@ pub fn add_object_in_view(
 ) -> Result<(Edit, EntityId), String> {
     check_world(arena, picture, world)?;
     let size = canvas(arena, picture)?;
-    let (base, shape) = match kind {
-        7 => (tr!("world-model-house"), house()),
-        8 => (tr!("world-model-tower"), tower()),
-        _ => {
-            let name = SHAPES.get(kind).ok_or_else(|| tr!("world-model-shape"))?;
-            (crate::localize(name), super::shape(kind))
-        }
-    };
-    let name = layer_name(arena, picture, base);
     let index = members(arena, picture, world)
         .into_iter()
         .filter(|&id| super::is_3d(arena, id))
         .count();
-    let at = initial(view, size, index, kind);
-    let raster = preview(&shape, size).ok_or_else(|| tr!("cannot-draw-the-model"))?;
-    let model = Entity::empty(&name, class::MODEL).with_ext(shape);
+    let mut at = initial(view, size, index, kind);
+    let mut source_view = None;
+    let (model, raster) = if kind == DRAWING_FIGURE {
+        let name = layer_name(arena, picture, tr!("drawing-figure"));
+        let model = crate::figure::new_model(&name);
+        let source = super::figure_view(crate::figure::Kind::Body);
+        let quick = Quick::view(&source, size);
+        let raster = super::render_model(&model, &quick, size, &Placement::of(&model))
+            .and_then(|b| pixels(b, &quick, size));
+        source_view = Some(source);
+        // Start upright facing the shot, with normal anatomy and scale.
+        at.turn = [view.yaw, 0., 0.];
+        // A drawing figure's origin is at its feet. Center the body,
+        // keeping the actual foot origin as the pivot for its keys.
+        at.position[1] -= crate::figure::Body::of(&model).frame().0[1] * at.scale;
+        (model, raster)
+    } else {
+        let (base, shape) = match kind {
+            7 => (tr!("world-model-house"), house()),
+            8 => (tr!("world-model-tower"), tower()),
+            _ => {
+                let name = SHAPES.get(kind).ok_or_else(|| tr!("world-model-shape"))?;
+                (crate::localize(name), super::shape(kind))
+            }
+        };
+        let name = layer_name(arena, picture, base);
+        let raster = preview(&shape, size);
+        (Entity::empty(&name, class::MODEL).with_ext(shape), raster)
+    };
+    let raster = raster.ok_or_else(|| tr!("cannot-draw-the-model"))?;
+    let name = model.name().to_owned();
     let model_id = model.id();
     let mut layer = Entity::new(&name, raster).with_class(CLASS);
     for (key, value) in at.values() {
         layer = layer.with_property(key, value);
     }
     let id = layer.id();
-    let edit = Edit::new(tr!("new-3d-layer-2", name = name))
+    let mut edit = Edit::new(tr!("new-3d-layer-2", name = name))
         .then(SpawnEntity::new(model))
         .then(spawn(arena, picture, world, layer).with_relation(Relation::new(id, REF, model_id)));
+    if let Some(source) = source_view {
+        for property in source.edits(id) {
+            edit = edit.then(property);
+        }
+    }
     Ok((edit, id))
 }
 

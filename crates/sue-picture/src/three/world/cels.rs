@@ -125,6 +125,7 @@ pub fn convert(
                 .then(SetProperty::remove(plane, key));
         }
     }
+    edit = super::parent::transfer(arena, plane, folder, edit);
     edit = edit.then(motion::move_placement_keys(arena, plane, folder));
 
     let (mut sequence, length) = match anim::timeline(arena, picture) {

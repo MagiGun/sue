@@ -152,7 +152,7 @@ fn cannot_adopt_cameras_foreign_layers_hidden_layers_or_locked_folders() {
     assert!(add_plane(&arena, foreign, world).is_err());
     assert!(add_object(&arena, foreign, world, 1).is_err());
     assert!(attach(&arena, foreign, world, outside).is_err());
-    assert!(add_object(&arena, pic, world, 9).is_err());
+    assert!(add_object(&arena, pic, world, DRAWING_FIGURE + 1).is_err());
     let (mut nest, parent) = doc::new_folder(&arena, pic, Some(source), true);
     nest.apply(&mut arena).unwrap();
     for layer in [parent, source, world] {

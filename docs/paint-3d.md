@@ -23,9 +23,12 @@ current Sue tools and their limits, see the 3D instructions in
 [HUMANZ.md](../HUMANZ.md). The comparison table in
 [paint-parity.md](paint-parity.md) predates the trial features.
 
-- Each model is still on its own layer. Match cameras or lighting and
-  use a depth snapshot for interacting silhouettes. This does not add
-  shadows from other objects or a single shared scene graph.
+- Each model keeps its own source layer. A World Space camera combines
+  their depth with drawing planes. Set parent links a member to another
+  member or a posed joint. The child follows a parent's motion keys and
+  accepts its own local keys. These are rigid attachments. They do not
+  simulate cloth, cast shadows onto other objects or key individual bones.
+  Outside World Space use matched cameras or a depth snapshot.
 - Transfer all or part of a pose from the library, mirror body regions
   and sample a BVH frame. VRM humanoid support maps recognized body
   bones, without cloth simulation, toon shaders or expression clips.

@@ -287,17 +287,11 @@ impl SuePaint {
                 let Some(base) = self.view3d_now(arena, id) else {
                     return;
                 };
-                let Some(at) = self.world_at(arena, member) else {
+                let frame = self.stage_frame(arena);
+                let Some(at) = world::resolved(arena, id, member, frame.as_ref()) else {
                     return;
                 };
-                match world::fit_at_frame(
-                    arena,
-                    id,
-                    member,
-                    &base,
-                    at,
-                    self.stage_frame(arena).as_ref(),
-                ) {
+                match world::fit_at_frame(arena, id, member, &base, at, frame.as_ref()) {
                     Ok(view) => {
                         if let Some(doc) = self.doc() {
                             let flat = self.layer().filter(|&layer| {
@@ -353,12 +347,16 @@ impl SuePaint {
                 world::set_plane_facing(arena, id, world::member(arena, member), mode)
             }
             Action::Align(member) => {
-                let (Some(view), Some(at)) =
-                    (self.view3d_now(arena, id), self.world_at(arena, member))
-                else {
+                let (Some(view), Some(basis)) = (
+                    self.view3d_now(arena, id),
+                    world::placement_frame(arena, id, member, self.stage_frame(arena).as_ref()),
+                ) else {
                     return;
                 };
-                let aligned = world::face_viewer(&view, at);
+                let Some(aligned) = basis.to_local(world::face_viewer(&view, basis.displayed))
+                else {
+                    return cx.fail(tr!("world-parent-missing"));
+                };
                 self.place_world(cx, id, member, aligned, false, true);
                 return;
             }
@@ -378,6 +376,17 @@ impl SuePaint {
             Action::Place(member, at) => {
                 self.place_world(cx, id, member, at, false, false);
                 return;
+            }
+            Action::Bind(member, parent, snap) => {
+                let frame = self.stage_frame(arena);
+                if snap {
+                    world::snap(arena, id, member, parent, frame.as_ref())
+                } else {
+                    world::bind(arena, id, member, parent, frame.as_ref())
+                }
+            }
+            Action::Release(member) => {
+                world::release(arena, id, member, self.stage_frame(arena).as_ref())
             }
             Action::Detach(member) => world::detach(arena, id, world::member(arena, member)),
             Action::Facing(on) => world::set_facing(arena, id, on),

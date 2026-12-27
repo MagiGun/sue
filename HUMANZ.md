@@ -5035,3 +5035,16 @@ routes further ink into the new drawing. The role property belongs to the
 top cel and moves to its wrapper on folder conversion. It stays separate
 from track labels, exposure notes, and motion keys. The local world tool
 exposes the same operations through duplicate_cel and mark_cel.
+
+### Attach a prop to a figure
+
+A sue.paint.world_parent relation links direct members of a single
+camera. Its optional joint index is checked against rig kind, count,
+name and parent index. Local channels and child animation curves retain
+their existing storage. Rendering, picking and drawing share the same
+world transform resolver. An iterative traversal and a per-pass rig cache
+bound work and handle cycles without recursion. Hidden parents still
+drive children. PlacementFrame freezes the parent transform for a gesture
+and converts the changed world channels back to local values.
+The desktop MCP world tool exposes rig, pose, bind and release. See
+[the agent guide](docs/local-mcp.md) for the numeric coordinate convention.

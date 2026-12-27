@@ -311,7 +311,8 @@ impl Humanoid {
     }
 
     /// Prefer the declaration to misleading or untranslated display names.
-    /// Two-bone IK is safe only for contiguous three-joint chains.
+    /// Binding verified the nearest declared ancestors. Keep that chain
+    /// across extra skin joints. The solver checks their pose at use time.
     pub(super) fn pairs(&self, joints: &mut [Joint], limbs: &mut Vec<[usize; 3]>) {
         for (slot, &joint) in self.joints.iter().enumerate() {
             if let Some(joint) = joint {
@@ -320,10 +321,7 @@ impl Humanoid {
         }
         limbs.clear();
         for limb in at::ARMS.into_iter().chain(at::LEGS) {
-            if let [Some(up), Some(low), Some(end)] = limb.map(|slot| self.joints[slot])
-                && joints[low].parent == Some(up)
-                && joints[end].parent == Some(low)
-            {
+            if let [Some(up), Some(low), Some(end)] = limb.map(|slot| self.joints[slot]) {
                 limbs.push([up, low, end]);
             }
         }

@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Add a drawing figure directly to World Space and attach a prop, drawing or another figure to a layer or joint. Move the parent and key the prop's offset separately. Imported humanoid posing now recognizes straight limb chains with neutral helper bones.
+
 - Duplicate an exposed drawing from Animation, the timeline, or World Space. Mark a drawing as a key, breakdown or in-between, and jump between key drawings on its track.
 
 - Try brushes on temporary paper in Sub Tool Detail. Pencil, Mechanical

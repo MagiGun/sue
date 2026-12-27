@@ -112,18 +112,36 @@ impl Limb {
     fn new(
         body: &Body,
         shaped: &human::Shaped,
+        pose: &Pose,
         placed: &[(Point, Mat3)],
         joints: [usize; 3],
     ) -> Option<Self> {
         let [upper, lower, end] = joints;
         let root = shaped.joints.get(upper)?;
-        let elbow = shaped.joints.get(lower)?;
-        let wrist = shaped.joints.get(end)?;
-        if elbow.parent != Some(upper) || wrist.parent != Some(lower) {
-            return None;
-        }
-        let first = scaled(elbow.offset, body.place.scale);
-        let second = scaled(wrist.offset, body.place.scale);
+        // Imported offsets already include the bind transforms. While a
+        // helper has no local turn it simply adds its offset in the same
+        // frame. Only a declared limb may skip joints. Never write a
+        // helper's turn or assume an independently posed helper is rigid.
+        let segment = |from: usize, mut to: usize| {
+            let mut offset = [0.; 3];
+            for _ in 0..shaped.joints.len() {
+                let joint = shaped.joints.get(to)?;
+                offset = add(offset, joint.offset);
+                to = joint.parent?;
+                if to == from {
+                    return Some(scaled(offset, body.place.scale));
+                }
+                if body.kind != Kind::Imported
+                    || !shaped.limbs.contains(&joints)
+                    || turn(pose, to) != [0.; 3]
+                {
+                    return None;
+                }
+            }
+            None
+        };
+        let first = segment(upper, lower)?;
+        let second = segment(lower, end)?;
         if !finite(first) || !finite(second) || long(first) < 1e-6 || long(second) < 1e-6 {
             return None;
         }
@@ -310,7 +328,7 @@ pub fn reached(pose: &Pose, body: &Body, limb: [usize; 3], target: Point, keep: 
     }
     let shaped = human::shaped(body);
     let placed = solve(pose, body);
-    let Some(chain) = Limb::new(body, &shaped, &placed, limb) else {
+    let Some(chain) = Limb::new(body, &shaped, pose, &placed, limb) else {
         return out;
     };
     extend(&mut out, limb);
@@ -343,7 +361,7 @@ pub fn swiveled(pose: &Pose, body: &Body, limb: [usize; 3], by: f32, keep: bool)
         return out;
     }
     let placed = solve(pose, body);
-    let Some(chain) = Limb::new(body, &shaped, &placed, limb) else {
+    let Some(chain) = Limb::new(body, &shaped, pose, &placed, limb) else {
         return out;
     };
     let [upper, lower, end] = limb;
@@ -423,7 +441,7 @@ pub fn held(pose: &Pose, before: &Pose, body: &Body, pins: &[usize], keep: bool)
     for &limb in &shaped.limbs {
         let end = limb[2];
         if pins.contains(&end)
-            && let Some(chain) = Limb::new(body, &shaped, &placed, limb)
+            && let Some(chain) = Limb::new(body, &shaped, pose, &placed, limb)
         {
             extend(&mut out, limb);
             chain.reach(&mut out, body, minus(was[end].0, chain.top), keep);
@@ -465,7 +483,12 @@ pub fn moved(pose: &Pose, body: &Body, shift: Point, pins: &[usize], keep: bool)
         if !(pinned || grounded && foot) {
             continue;
         }
-        let Some(limb) = Limb::new(body, &shaped, &before, joints) else {
+        let Some(limb) = Limb::new(body, &shaped, pose, &before, joints) else {
+            // Moving the root without compensating this chain would
+            // silently release an explicit hand or foot pin.
+            if pinned {
+                return (pose.clone(), stood);
+            }
             continue;
         };
         let reach = long(limb.first) + long(limb.second);

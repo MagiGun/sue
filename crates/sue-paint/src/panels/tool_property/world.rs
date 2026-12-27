@@ -1,6 +1,8 @@
 //! World Space keeps its camera layer active while the artist places a
 //! drawing or a model. Edit source opens the member's own layer.
 
+mod attachment;
+
 use egui::{Response, Ui, vec2};
 use sue_core::{Arena, EntityId};
 use sue_model::picture;
@@ -28,6 +30,8 @@ pub(crate) enum Action {
     PlaneFacing(EntityId, Option<bool>),
     Align(EntityId),
     KeyMember(EntityId),
+    Bind(EntityId, world::Parent, bool),
+    Release(EntityId),
     Detach(EntityId),
     Place(EntityId, Placement),
     Facing(bool),
@@ -142,6 +146,7 @@ pub(crate) struct WorldTools {
     pub(crate) pending: Option<Action>,
     draft: Option<(EntityId, Placement)>,
     menu: Option<egui::Id>,
+    attachment: Option<attachment::Pick>,
 }
 
 impl SuePaint {
@@ -255,7 +260,10 @@ impl SuePaint {
                                 tr!("world-fit-plane-help"),
                             ),
                         ],
-                        [has_source, true],
+                        [
+                            has_source,
+                            !world::has_parent(arena, id) && world::children(arena, id).is_empty(),
+                        ],
                     );
                     if draw.clicked() {
                         tools.pending = Some(Action::Draw(id));
@@ -359,7 +367,10 @@ impl SuePaint {
                             tr!("world-panel-detach-help"),
                         ),
                     ],
-                    [has_source, true],
+                    [
+                        has_source,
+                        !world::has_parent(arena, id) && world::children(arena, id).is_empty(),
+                    ],
                 );
                 if edit.clicked() {
                     tools.pending = Some(Action::Edit(id));
@@ -368,6 +379,7 @@ impl SuePaint {
                     tools.pending = Some(Action::Detach(id));
                 }
                 ui.push_id(id, |ui| {
+                    tools.attachment(ui, theme, arena, id, &members);
                     let at = time
                         .and_then(|t| crate::anim::motion::placement_at(arena, id, t))
                         .unwrap_or_else(|| Placement::of(entity));
@@ -483,7 +495,11 @@ impl WorldTools {
             ],
         );
         self.choices(object, theme, |ui| {
-            let buildings = [tr!("world-model-house"), tr!("world-model-tower")];
+            let buildings = [
+                tr!("world-model-house"),
+                tr!("world-model-tower"),
+                tr!("drawing-figure"),
+            ];
             let kinds = buildings
                 .into_iter()
                 .enumerate()

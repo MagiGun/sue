@@ -266,7 +266,9 @@ pub(super) fn collect_poses(
             if let Some(view) = camera_at(arena, info.id, time) {
                 frame.views_3d.push((info.id, view));
             }
-            if !frame.hidden.contains(&info.id)
+            // Hiding a drawing does not stop its children's 3D motion.
+            if (!frame.hidden.contains(&info.id)
+                || !crate::three::world::children(arena, info.id).is_empty())
                 && let Some(at) = placement_at(arena, info.id, time)
             {
                 frame.world_placements.push((info.id, at));

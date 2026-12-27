@@ -121,6 +121,30 @@ settings changes. It does not identify the current pointer, dialog or playhead.
    `{"action":"save","name":"Flight.sue"}`. To verify the result, start
    a second session and open it with `{"action":"open","name":"Flight.sue"}`.
 
+## Attach artwork to a figure
+
+In a World Space camera, call `sue_world` with these actions. Use each
+returned member ID in place of the labels below.
+
+1. Add a figure with `{"action":"add_model","model":"figure"}`. Use the
+   result as ACTOR. Ask for `{"action":"rig","member":"ACTOR"}` to
+   discover its presets and zero-based joints. Angle triples are bend,
+   twist and swing in degrees, in the joint's own coordinate system.
+2. Call `{"action":"pose","member":"ACTOR","preset":"Wave"}` or supply
+   a `joint` and one or more of `bend`, `twist`, `swing`. Angles respect
+   joint limits. This changes the underlying figure for the whole shot.
+3. Use `new_plane` with `sue_ink` or add a small model. Use that layer as
+   PROP. To move it to joint 7 of the built-in figure, call
+   `{"action":"bind","member":"PROP","parent":"ACTOR","joint":7,"snap":true}`.
+   Omit `snap` to keep its position or omit `joint` to follow the layer.
+4. The `list` result shows editable local `placement`, evaluated
+   `world_placement`, `parent`, `joint` and `broken_parent`. Use `place` or
+   `key_placement` on PROP to edit its offset, or key ACTOR to move both.
+5. With a moving parent, specify the sample frame when binding or releasing.
+   `{"action":"release","member":"PROP","frame":8}` keeps its position
+   at frame 8. A child with its own placement keys must keep its current
+   parent until those keys are removed, even if keys are disabled.
+
 ## Working inside the app
 
 A command may open a dialog. Check its result and inspect `sue_ui` before you

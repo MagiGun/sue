@@ -67,6 +67,7 @@ struct Shot<'a> {
     view: View3D,
     camera: Camera,
     editing: Option<EntityId>,
+    placements: std::cell::RefCell<super::parent::Resolver<'a>>,
 }
 
 impl<'a> Shot<'a> {
@@ -113,14 +114,12 @@ impl<'a> Shot<'a> {
             view,
             editing,
             camera: Camera::new(&view, size, FRAME),
+            placements: std::cell::RefCell::new(super::parent::Resolver::new(arena, world, frame)),
         })
     }
 
     fn place(&self, id: EntityId) -> Option<Placement> {
-        let id = super::member(self.arena, id);
-        self.frame
-            .and_then(|f| f.world_placement(id))
-            .or_else(|| Some(Placement::of(self.arena.get_by_id(id).ok()?)))
+        self.placements.borrow_mut().placement(id)
     }
 
     fn plane(&self, id: EntityId) -> Option<plane::Projection> {

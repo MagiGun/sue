@@ -44,6 +44,9 @@ pub(super) fn with_sources(
         if let Some(world) = crate::three::world::owner(arena, id) {
             // Relating a drawing changes the stack even without pixel edits.
             seen.push((world, revision(world)));
+            if let Some(link) = crate::three::world::parent_stamp(arena, id) {
+                seen.push(link);
+            }
             super::scene::sources(arena, id, |source, rev| {
                 track(source, rev);
                 seen.push((source, rev));

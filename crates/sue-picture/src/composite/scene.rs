@@ -173,8 +173,21 @@ impl CameraRasters {
             if world {
                 entity.revision().hash(&mut stamp);
                 drafts.hash(&mut stamp);
-                for member in three::world::sources(arena, picture, id, view) {
-                    let parent = three::world::member(arena, member);
+                for parent in three::world::members(arena, picture, id) {
+                    // An empty exposure still drives any attached children.
+                    // Watch its placement and links even with no raster.
+                    if let Some((target, link)) = three::world::parent_stamp(arena, parent) {
+                        link.hash(&mut stamp);
+                        affected.insert(target);
+                        if let Ok(layer) = arena.get_by_id(target) {
+                            for (_, n) in three::Placement::of(layer).values() {
+                                n.to_bits().hash(&mut stamp);
+                            }
+                        }
+                    }
+                    let Some(member) = three::world::exposed(arena, picture, parent, view) else {
+                        continue;
+                    };
                     if parent != member {
                         affected.insert(parent);
                         super::preview::source_revision(arena, parent).hash(&mut stamp);

@@ -2239,3 +2239,20 @@ and a circle marks an in-between. These marks travel with a drawing, even
 when you expose it more than once. Copies start unmarked. Previous key
 drawing and Next key drawing skip repeated exposures of the current key.
 You can assign shortcuts to these commands in Shortcut Settings.
+
+### Attach a prop to a figure
+
+In World Space choose Add 3D, then Drawing figure. Add an object or
+drawing, select it in World layers and choose Set parent. Select the
+figure and a joint, for example Left hand. Keep position preserves the
+prop's position, orientation and size. Snap to parent moves the prop's
+origin to the joint. Edit parent > Clear parent leaves the prop at its
+current world position. Undo reverses each of these operations.
+
+Use Edit source on the figure to change a pose. Back to World Space
+shows the attached artwork following that pose. Key the figure to move
+everything, or key a child to animate its offset. This is a rigid link.
+The pose itself is shared by all frames. Choose the parent before keying
+the prop. To change parents later, first remove the prop's placement keys.
+Disabling the keys leaves them stored. If a joint disappears, Clear parent
+also repairs the link. Clear parent links before detaching a layer.

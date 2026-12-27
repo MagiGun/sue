@@ -173,6 +173,15 @@ impl SuePaint {
                 tr!("world-key-member-help"),
                 Action::KeyMember(member),
             ));
+            if editing {
+                // The overflow button should displace framing actions
+                // before it hides a drawing's placement key.
+                out.sort_by_key(|item| match item.action {
+                    Action::Cel(_, CelAction::Draw | CelAction::New) => 0,
+                    Action::KeyMember(_) => 1,
+                    _ => 2,
+                });
+            }
             out.append(&mut additional);
         }
         if !editing {

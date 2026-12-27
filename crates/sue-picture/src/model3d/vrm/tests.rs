@@ -1,4 +1,5 @@
 mod avatar;
+mod helpers;
 
 use serde_json::json;
 use sue_core::Value;

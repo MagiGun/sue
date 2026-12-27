@@ -10,6 +10,7 @@ use sue_paint::anim::{
     motion, setup,
 };
 use sue_paint::doc::{self, Edit};
+use sue_paint::figure;
 use sue_paint::three::{self, Placement, View3D, world};
 use sue_wm::{AppletContext, ArenaEdit};
 
@@ -21,6 +22,10 @@ const ACTIONS: &[(&str, &str)] = &[
     ("new_plane", "camera frame name"),
     ("add_model", "camera frame model name"),
     ("attach", "camera member"),
+    ("rig", "camera member"),
+    ("pose", "camera member preset joint bend twist swing"),
+    ("bind", "camera member parent joint snap frame"),
+    ("release", "camera member frame"),
     ("animate_plane", "camera member"),
     ("new_cel", "camera member frame"),
     ("duplicate_cel", "camera member frame"),
@@ -51,12 +56,15 @@ const NUMBERS: &[(&str, f64, f64)] = &[
     ("fov", 5., 150.),
     ("travel", -500., 500.),
     ("manga", 0., 1.),
+    ("bend", -360., 360.),
+    ("twist", -360., 360.),
+    ("swing", -360., 360.),
 ];
 
 fn models() -> impl Iterator<Item = String> {
     three::SHAPES
         .into_iter()
-        .chain(["House", "Tower"])
+        .chain(["House", "Tower", "Figure"])
         .map(str::to_ascii_lowercase)
 }
 
@@ -68,6 +76,10 @@ pub(super) fn schema() -> Value {
         "camera": {"type":"string", "format":"uuid", "description":"World camera ID. Defaults to the topmost camera."},
         "member": {"type":"string", "format":"uuid", "description":"Member ID from list. For attach, an unattached raster or model layer in this picture."},
         "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys, new_cel, duplicate_cel and mark_cel. Sampling defaults to frame 0."},
+        "parent": {"type":"string","format":"uuid","description":"A different member in this camera."},
+        "joint":{"type":"integer","minimum":0,"description":"Zero-based joint index from rig. Omit for a whole layer."},
+        "preset":{"type":"string","description":"A pose name from rig."},
+        "snap":{"type":"boolean","description":"Move to parent or joint when binding. Defaults to false, preserving world placement."},
         "role": {"type":"string","enum":Role::ALL.into_iter().map(Role::name).chain(["clear"]).collect::<Vec<_>>()},
         "name": {"type":"string", "minLength":1, "maxLength":128, "description":"Optional new layer name."},
         "model": {"type":"string", "enum":models().collect::<Vec<_>>()},
@@ -83,6 +95,8 @@ pub(super) fn schema() -> Value {
         "description": concat!(
             "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
             "Use new_camera, then new_plane, add_model (model required), or attach. ",
+            "For a figure use rig for joints, rotation limits and presets, then pose with a preset or joint and bend, twist or swing in degrees. Poses apply across frames. ",
+            "bind follows a parent or joint. release unlinks at the displayed position. Place and key offsets in local placement; world_placement is evaluated. ",
             "animate_plane converts a member to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
             "Use the returned member for new_cel or duplicate_cel. Occupied assignments advance to the next free frame. ",
             "mark_cel sets a role on the exposed drawing across holds and repeats. list returns its drawing_role. ",
@@ -128,6 +142,9 @@ fn validate(args: &Value) -> Result<&str, String> {
         })
     {
         return Err("Expected a layer name of 1 to 128 characters".into());
+    }
+    if args.get("snap").is_some_and(|s| !s.is_boolean()) {
+        return Err("Expected snap to be true or false".into());
     }
     if action == "place" && !NUMBERS.iter().any(|(name, _, _)| args.get(*name).is_some()) {
         return Err("Expected at least one placement value".into());
@@ -190,6 +207,7 @@ fn inspect(
     time: Option<Time>,
     writable: bool,
 ) -> Vec<Value> {
+    let sampled = setup::frame_view(arena, pic, frame, None, None);
     world::members(arena, pic, camera)
         .into_iter()
         .filter_map(|member| {
@@ -209,10 +227,16 @@ fn inspect(
                 Some(true) => "camera",
                 Some(false) => "fixed",
             };
+            let parent=world::parent(arena,member);
+            let position=pose(arena,layer,time);
+            let displayed=if parent.is_some() {world::resolved(arena,camera,member,sampled.as_ref()).unwrap_or(position)} else {position};
             Some(json!({
                 "id":member.to_string(),"name":layer.name(),"kind":kind,
                 "editable":writable && editable(arena, pic, member),
-                "placement":coordinates(pose(arena, layer, time)),
+                "placement":coordinates(position),"world_placement":coordinates(displayed),
+                "figure":figure::of_layer(arena,member).is_some(),
+                "parent":parent.map(|p|p.member.to_string()),"joint":parent.and_then(|p|p.joint),
+                "broken_parent":world::has_parent(arena,member)&&!world::parent_valid(arena,member),
                 "keyed":motion::placement_keyed(arena, member),
                 "facing":facing, "faces_camera":world::faces_camera(arena, camera, member),
                 "held_cel":held.map(|cel| cel.to_string()),
@@ -220,6 +244,67 @@ fn inspect(
             }))
         })
         .collect()
+}
+
+fn joint(args: &Value) -> Result<Option<usize>, String> {
+    args.get("joint")
+        .map(|n| {
+            n.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| "Expected a joint index from rig".to_owned())
+        })
+        .transpose()
+}
+
+fn rig(arena: &Arena, member: EntityId) -> Result<(figure::Body, figure::Pose), String> {
+    let model = figure::of_layer(arena, member)
+        .and_then(|id| arena.get_by_id(id).ok())
+        .ok_or("Choose a drawing figure")?;
+    Ok((figure::Body::of(model), figure::Pose::of(model)))
+}
+
+fn apply_pose(
+    arena: &Arena,
+    member: EntityId,
+    args: &Value,
+    reply: &mut Value,
+) -> Result<Edit, String> {
+    let (body, mut pose) = rig(arena, member)?;
+    let index = joint(args)?;
+    let channels = ["bend", "twist", "swing"];
+    let adjust = channels.iter().any(|&key| args.get(key).is_some());
+    if index.is_some() != adjust {
+        return Err("Specify a joint and at least one angle together".into());
+    }
+    if let Some(preset) = args.get("preset") {
+        let i = body
+            .presets()
+            .iter()
+            .position(|name| {
+                preset
+                    .as_str()
+                    .is_some_and(|s| name.eq_ignore_ascii_case(s))
+            })
+            .ok_or("Unknown preset. Use rig to list available names")?;
+        pose = body.preset(i);
+        reply["preset"] = json!(body.presets()[i]);
+    } else if !adjust {
+        return Err("Expected a preset or an adjustment".into());
+    }
+    if let Some(index) = index {
+        let mut angles = *pose.0.get(index).ok_or("Invalid joint index")?;
+        for (angle, key) in angles.iter_mut().zip(channels) {
+            if let Some(value) = args[key].as_f64() {
+                *angle = value as f32;
+            }
+        }
+        // Use the inspector's own wrap, nearest stop and hand limits.
+        pose.set_turn(&body, index, angles, true);
+        reply["joint"] = json!(index);
+        reply["angles"] = json!(pose.0[index]);
+    }
+    figure::set_pose(arena, member, &pose, &sue_lang::tr!("paint", "pose"))
+        .ok_or_else(|| "Could not draw the posed model".into())
 }
 
 fn named(args: &Value, id: EntityId, edit: Edit) -> Edit {
@@ -279,7 +364,7 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
     } else {
         cameras.first().copied()
     };
-    if action != "list" && picture::is_locked(picture) {
+    if !matches!(action, "list" | "rig") && picture::is_locked(picture) {
         return Err("The picture is locked".into());
     }
     let tracked = |id, edit| setup::with_layer_track(arena, pic, id, edit);
@@ -313,6 +398,22 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         reply["name"] = json!(camera_layer.name());
         reply["editable"] = json!(writable);
         reply["members"] = Value::Array(inspect(arena, pic, camera, frame, time, writable));
+        return Ok((None, reply));
+    }
+    if action == "rig" {
+        let member = id(args, "member")?;
+        if picture::picture_of(arena, member) != Some(pic)
+            || world::owner(arena, member) != Some(camera)
+            || world::member(arena, member) != member
+        {
+            return Err("Choose a figure in this World Space".into());
+        }
+        let (body, current) = rig(arena, member)?;
+        reply["presets"] = json!(body.presets());
+        reply["member"] = json!(member.to_string());
+        reply["joints"]=Value::Array(body.joints().iter().enumerate().map(|(i,j)|json!({
+           "id":i,"name":j.name,"parent":j.parent,"angles":current.0.get(i),"limits":figure::limits(&body,i)
+        })).collect());
         return Ok((None, reply));
     }
     if !writable {
@@ -382,6 +483,23 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         return Err("Choose a direct member of this camera from list".into());
     }
     let edit = match action {
+        "bind" | "release" => {
+            let sampled = setup::frame_view(arena, pic, frame, None, None);
+            if action == "release" {
+                world::release(arena, camera, member, sampled.as_ref())?
+            } else {
+                let parent = world::Parent {
+                    member: id(args, "parent")?,
+                    joint: joint(args)?,
+                };
+                let snap = args["snap"].as_bool().unwrap_or(false);
+                let attach = if snap { world::snap } else { world::bind };
+                reply["parent"] = json!(parent.member.to_string());
+                reply["joint"] = json!(parent.joint);
+                attach(arena, camera, member, parent, sampled.as_ref())?
+            }
+        }
+        "pose" => apply_pose(arena, member, args, &mut reply)?,
         "animate_plane" => {
             let (edit, folder, _) = world::cels::convert(arena, pic, camera, member)?;
             reply["member"] = json!(folder.to_string());
@@ -426,7 +544,12 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
             let mut at = pose(arena, layer, time);
             let align = action == "facing";
             if align {
-                at = world::face_viewer(&view, at);
+                let sampled = setup::frame_view(arena, pic, frame, None, None);
+                let basis = world::placement_frame(arena, camera, member, sampled.as_ref())
+                    .ok_or("Check the parent link")?;
+                at = basis
+                    .to_local(world::face_viewer(&view, basis.displayed))
+                    .ok_or("Cannot express this offset")?;
             } else {
                 at.position = [
                     num("x", at.position[0]),
@@ -611,6 +734,98 @@ mod tests {
         edit.revert(&mut arena).unwrap();
         assert_eq!(arena.len(), count);
         assert!(setup::track_of_layer(anim::timeline(&arena, pic).unwrap(), model).is_none());
+    }
+
+    #[test]
+    fn world_tool_attaches_to_a_posed_wrist_and_releases_in_place() {
+        let mut arena = Arena::new();
+        let pic = scene(&mut arena);
+        let actor = call(
+            &mut arena,
+            pic,
+            json!({"action":"add_model","model":"figure"}),
+        );
+        let actor = &actor["member"];
+        let prop = call(
+            &mut arena,
+            pic,
+            json!({"action":"add_model","model":"sphere"}),
+        );
+        let p = &prop["member"];
+        let rig = call(&mut arena, pic, json!({"action":"rig","member":actor}));
+        assert!(rig["presets"].as_array().unwrap().contains(&json!("Wave")));
+        assert!(rig["joints"][7]["name"].is_string());
+        let joint = json!({"action":"bind","member":p,"parent":actor,"joint":7,"snap":true});
+        let list = |a: &mut Arena| {
+            call(a, pic, json!({"action":"list"}))["members"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["id"] == *p)
+                .unwrap()
+                .clone()
+        };
+        for invalid in [
+            json!({"action":"bind","member":p,"parent":actor,"joint":99999}),
+            json!({"action":"bind","member":p,"parent":actor,"joint":0.5}),
+            json!({"action":"bind","member":p,"parent":actor,"snap":"true"}),
+            json!({"action":"bind","member":actor,"parent":p,"joint":7}),
+            json!({"action":"pose","member":actor,"joint":9999,"twist":1}),
+            json!({"action":"pose","member":actor,"bend":-20}),
+            json!({"action":"pose","member":actor,"joint":5}),
+            json!({"action":"pose","member":actor,"preset":"??"}),
+        ] {
+            assert!(plan(&arena, pic, &invalid).is_err(), "{invalid}");
+        }
+        let mut lock = SetProperty::new(id(&prop, "member").unwrap(), picture::LOCKED, true);
+        lock.apply(&mut arena).unwrap();
+        assert!(plan(&arena, pic, &joint).is_err());
+        lock.revert(&mut arena).unwrap();
+        call(&mut arena, pic, joint);
+        let down = list(&mut arena);
+        assert_eq!(down["parent"], *actor);
+        assert_eq!(down["joint"], 7);
+        assert_eq!(down["broken_parent"], false);
+        call(
+            &mut arena,
+            pic,
+            json!({"action":"pose","member":actor,"preset":"Arms up"}),
+        );
+        let up = list(&mut arena);
+        assert_ne!(up["world_placement"]["y"], down["world_placement"]["y"]);
+        assert_eq!(up["placement"], down["placement"]);
+        // This shoulder goes beyond a half turn. At 150 degrees,
+        // -185 is the nearer physical stop. A 300 degree turn wraps.
+        for (bend, expected) in [(90, 70.), (150, -185.), (300, -60.)] {
+            let turn = call(
+                &mut arena,
+                pic,
+                json!({"action":"pose","member":actor,"joint":5,"bend":bend}),
+            );
+            assert_eq!(turn["angles"][0], expected);
+        }
+        let before = list(&mut arena);
+        call(
+            &mut arena,
+            pic,
+            json!({"action":"place","member":actor,"x":1.5}),
+        );
+        let after = list(&mut arena);
+        assert_ne!(
+            after["world_placement"]["x"],
+            before["world_placement"]["x"]
+        );
+        call(&mut arena, pic, json!({"action":"release","member":p}));
+        let free = list(&mut arena);
+        assert!(free["parent"].is_null());
+        for field in ["x", "y", "z", "scale"] {
+            assert!(
+                (after["world_placement"][field].as_f64().unwrap()
+                    - free["placement"][field].as_f64().unwrap())
+                .abs()
+                    < 0.0001
+            );
+        }
     }
 
     #[test]

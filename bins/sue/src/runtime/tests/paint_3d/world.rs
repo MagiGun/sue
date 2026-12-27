@@ -127,6 +127,56 @@ fn world_space_house_and_face_camera_are_reversible() {
     assert!(drawing(&paint) == blank);
 }
 
+#[test]
+fn world_space_pick_figure_wrist_and_release_from_the_inspector() {
+    let mut d = PaintDriver::new("world-attachment");
+    d.command("layer.new.world");
+    d.settle(8);
+    let world = camera(&d);
+    let pic = picture(&d);
+    click(&mut d, "Add 3D...");
+    click(&mut d, "Drawing figure");
+    let actor = world::members(&d.runtime.engine.world.arena, pic, world)[0];
+    assert!(sue_paint::figure::of_layer(&d.runtime.engine.world.arena, actor).is_some());
+    click(&mut d, "Add 3D...");
+    click(&mut d, "Sphere");
+    let prop = world::members(&d.runtime.engine.world.arena, pic, world)
+        .into_iter()
+        .find(|&id| id != actor)
+        .unwrap();
+    let start = arena_bytes(&d);
+    let depth = d.runtime.engine.history.depth();
+    let inspector = |d: &mut PaintDriver, name: &str| {
+        control(d, name);
+        d.settle(8);
+        let at = control(d, name).center();
+        click_property_at(d, at);
+    };
+    inspector(&mut d, "Set parent");
+    inspector(&mut d, "Attach to");
+    click(&mut d, "Left hand");
+    assert_eq!(d.runtime.engine.history.depth(), depth);
+    inspector(&mut d, "Snap to parent");
+    let after = arena_bytes(&d);
+    let expected = Some(world::Parent {
+        member: actor,
+        joint: Some(7),
+    });
+    assert_eq!(world::parent(&d.runtime.engine.world.arena, prop), expected);
+    let pixels = drawing(&d);
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+    inspector(&mut d, "Edit parent");
+    inspector(&mut d, "Clear parent");
+    assert_eq!(world::parent(&d.runtime.engine.world.arena, prop), None);
+    assert!(drawing(&d) == pixels);
+    d.command("edit.undo");
+    d.settle(3);
+    assert!(arena_bytes(&d) == after);
+    d.command("edit.undo");
+    d.settle(3);
+    assert!(arena_bytes(&d) == start);
+}
+
 fn stage_center(paint: &PaintDriver) -> egui::Pos2 {
     paint
         .ctx

@@ -14,6 +14,7 @@ pub(crate) struct Arrange {
     pub(super) world: EntityId,
     pub(super) member: EntityId,
     pub(super) base: Placement,
+    basis: world::PlacementFrame,
     pub(super) at: Placement,
     origin: Pos2,
     screen: Pos2,
@@ -168,9 +169,12 @@ impl SuePaint {
             return false; // Empty space runs the usual orbit gesture.
         };
         let member = world::member(arena, hit.id);
-        let Some(at) = self.world_at(arena, member) else {
+        let Some(basis) = world::placement_frame(arena, id, member, frame.as_ref()) else {
+            self.extras.world.selected = Some(member);
+            cx.notify(tr!("world-parent-missing"));
             return true;
         };
+        let at = basis.local;
         let map = frame.as_ref().and_then(|v| v.sample_map(arena, id));
         let frame = doc.frame;
         let mode = self.extras.world.mode;
@@ -190,6 +194,7 @@ impl SuePaint {
             world: id,
             member,
             base: at,
+            basis,
             at,
             origin: point,
             screen: pos,
@@ -210,7 +215,7 @@ impl SuePaint {
             return;
         };
         let movement = pos - drag.screen;
-        let mut at = drag.base;
+        let mut at = drag.basis.displayed;
         if movement.length() > 2. {
             let local = |point: Pos2| {
                 drag.map.as_ref().map_or(point, |map| {
@@ -250,12 +255,15 @@ impl SuePaint {
                 }
                 Mode::Scale => {
                     let limits = Placement::SCALES;
+                    let ratio = at.scale / drag.base.scale;
                     at.scale = (at.scale * (-movement.y / 160.).exp())
-                        .clamp(*limits.start(), *limits.end());
+                        .clamp(*limits.start() * ratio, *limits.end() * ratio);
                 }
             }
         }
-        drag.at = at;
+        if let Some(local) = drag.basis.to_local(at) {
+            drag.at = local;
+        }
     }
 
     pub(crate) fn world_release(&mut self, cx: &mut AppletContext<'_>, drag: Arrange) {

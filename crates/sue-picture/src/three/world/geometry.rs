@@ -145,7 +145,7 @@ fn move_parallel(
 }
 
 /// Aim the shot at the front of a drawing and fit its entire raster,
-/// including layer offsets. Pass the evaluated placement for a keyed plane.
+/// including layer offsets. Pass [`super::resolved`] for keyed or linked planes.
 /// Camera-facing overrides keep the current angle. Inherited planes use
 /// their authored front even when the world turns drawings toward the lens.
 ///
@@ -187,7 +187,8 @@ pub fn fit_at_frame(
     };
     if size.contains(&0)
         || !valid_view(view)
-        || !Placement::SCALES.contains(&at.scale)
+        || at.scale <= 0.
+        || (!Placement::SCALES.contains(&at.scale) && !super::parent_valid(arena, id))
         || !at.values().iter().all(|(_, value)| value.is_finite())
     {
         return Err(tr!("world-model-transform"));
