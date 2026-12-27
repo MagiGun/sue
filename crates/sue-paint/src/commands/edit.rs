@@ -86,19 +86,20 @@ pub(crate) fn history_label(
 // What each command does.
 
 /// Edit, Undo and Edit, Redo: the words being typed are kept first.
-fn step_history(cx: &mut AppletContext<'_>, redo: bool) {
-    let Err(problem) = cx.undo(redo) else {
-        return;
-    };
-    cx.fail(tr!("undo-failed", error = crate::why(&problem)));
+fn step_history(paint: &mut SuePaint, cx: &mut AppletContext<'_>, redo: bool) {
+    match cx.undo(redo) {
+        Ok(true) => paint.follow_lasso(&cx.world.arena),
+        Ok(false) => (),
+        Err(problem) => cx.fail(tr!("undo-failed", error = crate::why(&problem))),
+    }
 }
 
-fn undo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    step_history(cx, false);
+fn undo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    step_history(paint, cx, false);
 }
 
-fn redo(_: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    step_history(cx, true);
+fn redo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    step_history(paint, cx, true);
 }
 
 /// Cut and Copy both take Sue Paint's own copy. Only interactive copies

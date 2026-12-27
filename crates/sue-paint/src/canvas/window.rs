@@ -105,6 +105,8 @@ pub(crate) struct Chrome {
     pub(crate) landing: Option<egui::Pos2>,
     /// A new image layer can be transformed as soon as it lands.
     pub(super) placed: Option<super::place::Placed>,
+    /// The picture, layer and division sub tool that own the pending cut.
+    pub(super) frame_cut: Option<super::frame_cut::Owner>,
     /// The right-click menu of a tab: which canvas it is for, where it
     /// opened, and the menu.
     pub(super) tab_menu: Option<(usize, egui::Pos2)>,

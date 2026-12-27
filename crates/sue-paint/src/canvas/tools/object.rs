@@ -127,6 +127,9 @@ impl SuePaint {
             self.keyed_press(press, cx);
             return;
         }
+        if picks(PICKS_COMIC) && self.balloon_object_press(p, zoom, modifiers.shift, cx) {
+            return;
+        }
         let Some(info) = self.layer_info(&cx.world.arena) else {
             return;
         };

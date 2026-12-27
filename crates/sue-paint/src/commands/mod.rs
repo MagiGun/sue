@@ -241,6 +241,9 @@ impl SuePaint {
         {
             return;
         }
+        // In an unfinished frame division Backspace removes a point.
+        // Consume it before the normal Clear shortcut can erase the layer.
+        self.frame_cut_backspace(ctx);
         // The shortcuts as Settings has them (Clip Studio Paint's unless
         // changed), any number of chords each, tools and brush keys too.
         let bound = &self.bound;

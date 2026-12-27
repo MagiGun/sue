@@ -5,6 +5,9 @@
 
 use sue_core::RasterTile2D;
 
+mod delta;
+pub use delta::SelectionDelta;
+
 /// The Selection area tool's Shrink selection sub tool's mode: a lasso
 /// whose selection shrinks to what is drawn inside it.
 pub const SHRINK_SELECTION: u8 = 6;

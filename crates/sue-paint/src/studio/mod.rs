@@ -155,6 +155,7 @@ pub(crate) struct Doc {
     pub picked: Vec<EntityId>,
     pub selection: Option<Selection>,
     pub last_selection: Option<Selection>,
+    pub selection_history: crate::transform_ui::SelectionHistory,
     pub edges: Option<Vec<[[f32; 2]; 2]>>,
     /// The window of its own this canvas shows in, by the number its
     /// view is named with (`None`: a tab of the canvas column).
@@ -189,6 +190,7 @@ impl Doc {
             picked: Vec::new(),
             selection: None,
             last_selection: None,
+            selection_history: Default::default(),
             edges: None,
             window: None,
             gpu_key: crate::canvas::gpu::next_key(),
@@ -199,6 +201,11 @@ impl Doc {
     /// Replaces the selection (`None` deselects), keeping the old one for
     /// Reselect.
     pub fn set_selection(&mut self, selection: Option<Selection>) {
+        self.selection_history = Default::default();
+        self.replace_selection(selection);
+    }
+
+    pub(crate) fn replace_selection(&mut self, selection: Option<Selection>) {
         let selection = selection.filter(|selection| !selection.is_empty());
         if let Some(old) = self.selection.take() {
             self.last_selection = Some(old);

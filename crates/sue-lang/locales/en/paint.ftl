@@ -5923,3 +5923,20 @@ inner-border-height = Inner border height
 
 use-frame-preferences = Space of frame border in Preferences
 frame-preferences-hint = Use the gutters in Settings, Layer/Frame. Edit a width here to set both for this tool only.
+
+frame-create-raster = Create raster layer
+frame-fill-inside = Fill inside frame
+frame-sides = Number of sides
+frame-adjust-angle-hint = Drag to size the frame, move to rotate, then click to finish. Hold Shift to rotate in 45 degree steps.
+frame-drag-hint = Drag to draw the frame. Hold Shift for equal width and height.
+frame-ellipse = Ellipse frame
+frame-polygon = Polygon frame
+
+frame-division-shape = Shape of division
+frame-path-hint = Add points, then double-click the last point or press Enter to divide. Right-click or press Backspace to remove a point. Esc cancels.
+frame-invalid-cut = Cross one panel without doubling back, or try a narrower gutter.
+frame-cut-remove-point = Remove last point
+
+balloon-move = Move Balloon
+balloon-resize = Resize Balloon
+balloon-protected = Show and unlock the balloon, the text and their folders to edit them. Check for timeline locks or keyframes.

@@ -120,6 +120,14 @@ impl SuePaint {
         if self.projected_tool_blocked(tool, cx) {
             return;
         }
+        if self
+            .select_turn
+            .as_ref()
+            .is_some_and(|turn| (turn.sub.tool, turn.sub.mode) == (tool, sub.mode))
+        {
+            self.fix_select_turn(Some(press.p.into()), press.size, cx);
+            return;
+        }
         match tool {
             Tool::Hand => self.hand_press(&press, &sub),
             Tool::Zoom => self.zoom_press(&press, &sub),

@@ -9,7 +9,7 @@ use sue_core::{Color, ComponentType, EntityId, PixelFormat, RasterTile2D, Value}
 use sue_model::TextMarks;
 use sue_wm::AppletContext;
 
-use crate::manga;
+use crate::comic::balloons::{self, Body};
 use crate::studio::SuePaint;
 use crate::tools::{STYLE_BOLD, STYLE_ITALIC, STYLE_STRIKE, STYLE_UNDERLINE};
 use sue_type::raster::Justify;
@@ -101,6 +101,13 @@ pub(crate) struct Lettering {
 }
 
 impl Lettering {
+    pub(crate) fn translate(&mut self, [dx, dy]: [f32; 2]) {
+        for p in std::iter::once(&mut self.at).chain(self.path.iter_mut()) {
+            p[0] += dx;
+            p[1] += dy;
+        }
+    }
+
     /// New words at `at` in `rgb`.
     pub(crate) fn new(at: [f32; 2], rgb: [u8; 3]) -> Self {
         Self {
@@ -465,18 +472,7 @@ impl SuePaint {
         }
         self.finish_typing(cx);
         let arena = &cx.world.arena;
-        let current = self
-            .doc()
-            .and_then(|doc| doc.layer)
-            .and_then(|layer| arena.get_by_id(layer).ok())
-            .filter(|entity| entity.class() == TEXT);
-        if let Some(entity) = current
-            && let Some([x0, y0, x1, y1]) = area_of(entity)
-            && (x0 - 8.0..=x1 + 8.0).contains(&p.x)
-            && (y0 - 8.0..=y1 + 8.0).contains(&p.y)
-            && let Some(lettering) = Lettering::of(entity)
-        {
-            let layer = entity.id();
+        if let Some((layer, lettering)) = self.lettering_at(arena, p) {
             self.begin_typing(cx, Some(layer), lettering, Some(p));
             return;
         }
@@ -484,29 +480,20 @@ impl SuePaint {
         let mut lettering = Lettering::new([p.x, p.y], look.rgb);
         look.put(&mut lettering);
         // Inside a balloon: centered in it.
-        let balloon = self.picture().and_then(|picture| {
-            crate::doc::layers(arena, picture)
-                .into_iter()
-                .rev()
-                .find_map(|info| {
-                    let entity = arena.get_by_id(info.id).ok()?;
-                    let shapes = manga::decode_shapes(
-                        entity.property(manga::SHAPES).and_then(Value::as_str)?,
-                    );
-                    shapes.into_iter().find_map(|shape| {
-                        let [x0, y0, x1, y1] = shape.balloon()?;
-                        ((x0..x1).contains(&p.x) && (y0..y1).contains(&p.y))
-                            .then(|| [(x0 + x1) / 2.0, (y0 + y1) / 2.0, (y1 - y0).min(x1 - x0)])
-                    })
-                })
-        });
-        if let Some([x, y, room]) = balloon {
-            lettering.at = [x, y];
+        let balloon = self
+            .balloon_at(arena, [p.x, p.y])
+            .filter(|(body, _)| body.accepts_text(arena));
+        if let Some((_, [x0, y0, x1, y1])) = balloon {
+            let room = (y1 - y0).min(x1 - x0);
+            lettering.at = [(x0 + x1) * 0.5, (y0 + y1) * 0.5];
             lettering.center = true;
             lettering.justify = Justify::Middle;
             lettering.size = (room / 5.0).clamp(12.0, 96.0);
         }
         self.begin_typing(cx, None, lettering, None);
+        if let Some(typing) = self.typing.as_mut() {
+            typing.balloon = balloon.map(|(body, _)| body);
+        }
     }
 
     /// Whether `p` (picture pixels) is on the words being typed.
@@ -600,6 +587,9 @@ impl SuePaint {
 /// keys go to them, the canvas shows them as they grow, and they are kept
 /// as one undo step when the typing ends.
 pub(crate) struct Typing {
+    /// A new draft remembers which balloon was clicked. No link exists
+    /// until OK, and a later selection cannot retarget the new words.
+    balloon: Option<Body>,
     /// The text layer being edited; `None` for new words.
     pub layer: Option<EntityId>,
     /// The words as typed so far.
@@ -824,6 +814,7 @@ impl SuePaint {
         }
         let settings = self.text_look();
         let mut typing = Typing {
+            balloon: None,
             settings,
             layer,
             lettering,
@@ -855,7 +846,7 @@ impl SuePaint {
     }
 
     fn end_typing(&mut self, cx: &mut AppletContext<'_>, keep: bool) {
-        let Some(typing) = self.typing.take() else {
+        let Some(mut typing) = self.typing.take() else {
             return;
         };
         // Kept in the picture typed in, even when another tab is in front.
@@ -878,6 +869,11 @@ impl SuePaint {
             self.refresh_all(cx);
         }
         if keep {
+            if let Some(layer) = typing.layer {
+                typing
+                    .lettering
+                    .translate(balloons::offset(&cx.world.arena, layer).map(|v| -v));
+            }
             self.keep_typed(cx, &typing);
         }
         self.active = active;
@@ -892,6 +888,12 @@ impl SuePaint {
                 .and_then(Lettering::of)
                 .is_some_and(|was| was == typing.lettering)
         });
+        if let Some(body) = typing.balloon
+            && !typing.lettering.content.trim().is_empty()
+            && self.add_balloon_text(cx, body, &typing.lettering)
+        {
+            return;
+        }
         if !unchanged {
             self.put_text(cx, typing.layer, &typing.lettering);
         }
@@ -1061,7 +1063,7 @@ impl SuePaint {
                 (y1 - y0).ceil().max(1.0) as u32,
             );
             let mut shifted = typing.lettering.clone();
-            shifted.at = [shifted.at[0] - x0, shifted.at[1] - y0];
+            shifted.translate([-x0, -y0]);
             let (pixels, _) = shifted.draw(w, h);
             let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
             let texture = ctx.load_texture("sue-paint-typing", image, egui::TextureOptions::LINEAR);

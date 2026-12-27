@@ -44,7 +44,10 @@ impl SuePaint {
     pub(super) fn frame_press(&mut self, press: &Press, sub: SubTool, cx: &mut AppletContext<'_>) {
         let Press { p, op, .. } = *press;
         let tool = Tool::Frame;
-        if sub.mode == crate::tools::FRAME_PEN {
+        if sub.mode == 1 && sub.division_shape != 0 {
+            self.chrome.frame_cut = self.frame_cut_owner();
+            self.corners_press(tool, &sub, press, cx);
+        } else if sub.mode == crate::tools::FRAME_PEN {
             self.gesture = Some(Gesture::Outline {
                 sub: Box::new(sub),
                 points: vec![[p.x, p.y]],
