@@ -5280,3 +5280,7 @@ the opening frame as well as later frames. Modal overlays disable the dock.
 The small World layout shares the same camera handles and gesture path as
 a large viewport. The picker, active camera mode and overflow trigger have
 separate hit areas. The pose key and frame jump both use the displayed time.
+
+### Quiet confirmations
+
+`display.show_notifications` defaults to false on new and existing profiles. The shared shell records its last status before deciding whether to queue a passive card. Turning it off prunes queued confirmations, including file shortcuts. Turning it on only affects future messages. The shell test `routine_notifications_start_off_and_the_switch_works_without_a_restart` covers saves, material notices and errors together.

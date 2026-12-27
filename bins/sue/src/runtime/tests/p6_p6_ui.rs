@@ -322,6 +322,16 @@ fn painted(ui: &Polish, layer: sue_core::EntityId) -> usize {
 fn ab_notice_copied_stays_off_the_docked_timeline() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut ui = Polish::new("notice-timeline");
+    ui.driver
+        .runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     ui.driver.new_timeline();
     ui.driver.command("window.timeline");
     ui.settle(4);
@@ -348,6 +358,16 @@ fn ab_notice_copied_stays_off_the_docked_timeline() {
 fn ab_notice_a_stroke_across_a_notice_paints() {
     let _english = sue_lang::scope(sue_lang::ENGLISH);
     let mut ui = Polish::new("notice-click-through");
+    ui.driver
+        .runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     // Close enough that the picture fills the canvas's view.
     for _ in 0..4 {
         ui.driver.command("view.zoom_in");

@@ -5,6 +5,15 @@ use super::*;
 #[test]
 fn saved_files_say_where_they_went_in_a_notice_that_shows_the_file() {
     let (mut runtime, root) = runtime("saved");
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     std::fs::create_dir_all(&root).unwrap();
     let path = root.join("out.jxl");
     std::fs::write(&path, b"jxl").unwrap();
@@ -59,6 +68,15 @@ fn saved_files_say_where_they_went_in_a_notice_that_shows_the_file() {
 #[test]
 fn notices_stack_as_toasts_and_twins_do_not_pile_up() {
     let (mut runtime, root) = runtime("notices");
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
@@ -641,5 +659,70 @@ fn the_sue_menu_speaks_sues_language_and_a_tool_can_keep_its_own() {
             .sue_menu_labels(&[])
             .contains(&"Settings".to_owned())
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn routine_notifications_start_off_and_the_switch_works_without_a_restart() {
+    let (mut runtime, root) = runtime("quiet-saves");
+    let ctx = egui::Context::default();
+    let size = vec2(1440., 900.);
+    let now = Instant::now();
+    let apply = |runtime: &mut Runtime| frames(runtime, &ctx, size, now, |_| Vec::new());
+    let toggle = |runtime: &mut Runtime, on| {
+        runtime
+            .engine
+            .world
+            .rice
+            .set("display.show_notifications", sue_rice::RiceValue::Bool(on))
+            .unwrap();
+        apply(runtime);
+        assert_eq!(runtime.shell.config().show_notifications, on);
+    };
+    apply(&mut runtime);
+    let path = root.join("Panel.sue");
+    for name in ["Kelp", "Swell", "Sea star"] {
+        runtime
+            .shell
+            .notify(format!("{name} is in the Material palette"), false);
+    }
+    runtime.request(
+        ShellRequest::Saved {
+            path: path.clone(),
+            note: String::new(),
+        },
+        &mut NoTextures,
+        now,
+    );
+    apply(&mut runtime);
+    assert!(
+        runtime
+            .shell
+            .message()
+            .is_some_and(|(msg, error)| !error && msg.contains("Panel.sue"))
+    );
+    assert!(runtime.shell.saved_notice_rects().is_none());
+    assert!(runtime.shell.notices_area().is_none());
+    assert_eq!(runtime.shell.notices(), 0);
+    toggle(&mut runtime, true);
+    assert_eq!(runtime.shell.notices(), 0, "no backlog when enabled");
+    runtime.shell.notify_saved(&path, "");
+    runtime.shell.notify("Color added", false);
+    runtime.shell.notify("Disk full", true);
+    apply(&mut runtime);
+    assert_eq!(runtime.shell.notices(), 3);
+    toggle(&mut runtime, false);
+    assert_eq!(runtime.shell.notices(), 1);
+    assert!(runtime.shell.saved_notice_rects().is_none());
+    runtime.shell.notify("Copied", false);
+    runtime.shell.notify_saved(&path, "");
+    apply(&mut runtime);
+    assert_eq!(runtime.shell.notices(), 1);
+    assert_eq!(runtime.shell.last_error().1, "Disk full");
+    runtime.shell.clear_notices();
+    runtime.shell.notify("Cannot write", true);
+    apply(&mut runtime);
+    assert_eq!(runtime.shell.notices(), 1);
+    assert!(runtime.shell.notices_area().is_some());
     let _ = std::fs::remove_dir_all(&root);
 }

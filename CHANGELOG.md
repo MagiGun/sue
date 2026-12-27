@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Routine popups for actions such as registering materials or saving a file now start off. Turn on Show routine notifications in Display settings to bring them back.
+
 - Draw, step and play with the Studio timeline docked below the picture on a phone or beside it in landscape. Expand it to inspect more tracks.
 - Keep the selected World layer and camera controls in reach on short screens. The compact camera menu supports both tapping a mode and dragging a handle.
 

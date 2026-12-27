@@ -18,6 +18,15 @@ fn later(runtime: &mut Runtime, ctx: &egui::Context, size: egui::Vec2, seconds: 
 #[test]
 fn notices_stay_few_and_a_newer_one_sends_the_oldest_away() {
     let (mut runtime, root) = runtime("polish-few");
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
@@ -40,6 +49,15 @@ fn notices_stay_few_and_a_newer_one_sends_the_oldest_away() {
 #[test]
 fn notices_never_cover_a_modal_dialog_and_wait_for_it_to_close() {
     let (mut runtime, root) = runtime("polish-modal");
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     let ctx = egui::Context::default();
     let size = vec2(1440.0, 900.0);
     let start = Instant::now();
@@ -83,6 +101,15 @@ fn notices_never_cover_a_modal_dialog_and_wait_for_it_to_close() {
 #[test]
 fn on_a_phone_one_notice_shows_in_a_small_band() {
     let (mut runtime, root) = runtime("polish-phone");
+    runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     runtime
         .engine
         .world

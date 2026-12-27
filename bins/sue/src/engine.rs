@@ -446,7 +446,10 @@ impl Engine {
                 "display",
                 tr!("display-and-performance"),
                 vec![
-                    group(tr!("interface"), params(&["display.interface"])),
+                    group(
+                        tr!("interface"),
+                        params(&["display.interface", "display.show_notifications"]),
+                    ),
                     // Kept by Sue itself; emptied, every dialog opens in
                     // the middle again.
                     group(tr!("dialog-places"), params(&["display.dialog_places"])).advanced(),

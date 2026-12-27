@@ -58,6 +58,11 @@ pub fn rice_declarations() -> Vec<RiceDeclaration> {
         )
         .labeled("Interface"),
         declare(
+            "display.show_notifications",
+            RiceParameter::Bool { value: false },
+            "Show popups after saves, copies and other routine actions. Errors, undo and transfer controls stay visible.",
+        ).labeled("Show routine notifications"),
+        declare(
             crate::ui::dialog::places::PLACES_KEY,
             RiceParameter::Text {
                 value: String::new(),
@@ -187,6 +192,8 @@ pub struct WmConfig {
     pub caret_blink: Option<Duration>,
     /// How long a notice stays.
     pub message_duration: Duration,
+    /// Show routine informational and file-saved popups.
+    pub show_notifications: bool,
     /// `display.ui_scale`: a fixed percentage of the system scale.
     pub ui_scale: crate::scale::UiScale,
     /// `display.interface`: `auto`, `desktop`, `tablet` or `phone`.
@@ -226,6 +233,9 @@ impl WmConfig {
             settle_grace: Self::SETTLE_GRACE,
             caret_blink: Some(Self::CARET_BLINK),
             message_duration: Self::MESSAGE_DURATION,
+            show_notifications: schema
+                .get_bool("display.show_notifications")
+                .unwrap_or(false),
             ui_scale: crate::scale::UiScale::parse(
                 schema
                     .get_str(crate::scale::UI_SCALE_KEY)
@@ -270,6 +280,7 @@ mod tests {
     fn the_config_reads_every_declaration() {
         let config = WmConfig::from_rice(&schema()).unwrap();
         assert_eq!(config.metrics.bar_height, 28.0);
+        assert!(!config.show_notifications);
         assert_eq!(config.ui_scale.as_rice(), "100");
         assert_eq!(
             config.keymap.command_palette.to_string(),

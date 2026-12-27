@@ -2518,3 +2518,7 @@ controls. Drag a handle for a single move, or tap a mode and drag on the
 canvas. Tap the mode again and choose Object to resume placing drawings
 and models. More includes the commands that did not fit beside the layer
 picker.
+
+### Quiet confirmations
+
+Save a file or register several images in the Material palette. The canvas stays clear. To see a popup after routine actions, open Settings (Ctrl+,), select Display and turn on Show routine notifications under Interface. Switch it off to clear those cards right away. Errors, recovery prompts, undo buttons and transfer controls remain available.

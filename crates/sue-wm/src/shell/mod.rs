@@ -447,6 +447,11 @@ impl Shell {
     pub fn apply_config(&mut self, config: WmConfig, theme: Theme, profile: HardwareProfile) {
         self.profile = profile;
         self.scheduler.set_profile(profile);
+        if self.config.show_notifications && !config.show_notifications {
+            // Close existing confirmations immediately, even behind Settings.
+            self.toasts.clear_routine();
+            self.revealed.clear();
+        }
         self.config = config;
         self.theme = theme;
         self.touch();

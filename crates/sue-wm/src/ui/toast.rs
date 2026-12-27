@@ -403,6 +403,22 @@ impl Toasts {
         self.rest();
     }
 
+    /// Remove passive confirmations, including saved-file shortcuts, without
+    /// dropping an error, recovery action, undo button or running transfer.
+    pub(crate) fn clear_routine(&mut self) {
+        self.entries.retain(|entry| {
+            let toast = &entry.toast;
+            match toast.tone {
+                Tone::Info => toast.action.is_some() || toast.progress.is_some(),
+                Tone::Success => false,
+                Tone::Warning | Tone::Error => true,
+            }
+        });
+        if self.entries.is_empty() {
+            self.rest();
+        }
+    }
+
     /// How many notices the stack holds, those leaving included.
     #[must_use]
     pub fn len(&self) -> usize {

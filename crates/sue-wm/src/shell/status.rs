@@ -20,6 +20,11 @@ impl Shell {
         stay: Duration,
         reveal: Option<PathBuf>,
     ) {
+        // Keep the status text and path for callers and accessibility. A
+        // hidden notice should never occupy the canvas or cover a warning.
+        if !error && !self.config.show_notifications {
+            return;
+        }
         let toast = if error {
             Toast::error(text)
         } else if reveal.is_some() {
