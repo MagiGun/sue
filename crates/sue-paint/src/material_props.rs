@@ -238,6 +238,7 @@ struct Registered {
     hash: ContentHash,
     picture: BrushPicture,
     paper: bool,
+    shared: bool,
 }
 
 fn papers_lock() -> &'static RwLock<Vec<Registered>> {
@@ -245,17 +246,42 @@ fn papers_lock() -> &'static RwLock<Vec<Registered>> {
     &PAPERS
 }
 
+fn free_name(pictures: &[Registered], name: &str, paper: bool) -> String {
+    let mut label = name.to_owned();
+    let mut n = 2;
+    while pictures.iter().any(|p| p.name == label && p.paper == paper) {
+        label = format!("{name} {n}");
+        n += 1;
+    }
+    label
+}
+
 fn register(name: &str, picture: BrushPicture, paper: bool) -> ContentHash {
     let hash = picture.hash();
     let mut pictures = papers_lock()
         .write()
         .unwrap_or_else(PoisonError::into_inner);
-    pictures.retain(|known| known.name != name || known.paper != paper);
+    if let Some(at) = pictures
+        .iter()
+        .position(|p| p.name == name && p.paper == paper)
+    {
+        if pictures[at].hash == hash {
+            return hash;
+        }
+        // A material can replace another by name, but brushes retain
+        // coverage by hash. Keep the shared image under a free label.
+        if pictures[at].shared {
+            pictures[at].name = free_name(&pictures, name, paper);
+        } else {
+            pictures.remove(at);
+        }
+    }
     pictures.push(Registered {
         name: name.to_owned(),
         hash,
         picture,
         paper,
+        shared: false,
     });
     hash
 }
@@ -295,6 +321,34 @@ pub(crate) fn register_brush_picture(name: &str, png: &[u8], paper: bool) -> Opt
         };
     }
     Some(register(name, picture, paper))
+}
+
+/// Shared papers and dual stamps already have their engine coverage.
+/// Never replace a user's material with the same display name.
+pub(crate) fn install_brush_picture(
+    name: &str,
+    hash: ContentHash,
+    picture: &BrushPicture,
+    paper: bool,
+) {
+    let mut pictures = papers_lock()
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = pictures
+        .iter_mut()
+        .find(|p| p.hash == hash && p.paper == paper)
+    {
+        entry.shared = true;
+        return;
+    }
+    let label = free_name(&pictures, name, paper);
+    pictures.push(Registered {
+        name: label,
+        hash,
+        picture: picture.clone(),
+        paper,
+        shared: true,
+    });
 }
 
 /// Brush resources live beside the ordinary materials, separate from

@@ -329,24 +329,15 @@ impl Session {
         if let Some(obj) = clean.as_object_mut() {
             obj.remove("if_revision");
         }
-        let previous = self
-            .runtime
-            .shell
-            .message()
-            .map(|(s, error)| (s.to_owned(), error));
-        let notices = self.runtime.shell.notices();
+        let previous_error = self.runtime.shell.last_error().0;
         let output = (cmd.run)(self, &clean);
         if before != self.runtime.revision() {
             self.controls.clear();
             self.generation += 1;
         }
         let mut result = output?;
-        if let Some((message, true)) = self.runtime.shell.message()
-            && (previous
-                .as_ref()
-                .is_none_or(|(old, error)| !error || old != message)
-                || notices != self.runtime.shell.notices())
-        {
+        let (serial, message) = self.runtime.shell.last_error();
+        if serial != previous_error {
             return Err(message.to_owned());
         }
         if !result.is_object() {

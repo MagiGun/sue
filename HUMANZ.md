@@ -5097,3 +5097,26 @@ source, locked hierarchies, World Space and orphan cels are refused.
 See docs/paint-auto-action-files.md for settings and docs/local-mcp.md
 for sue_canvas shade. Isolated flats use four-way connectivity. Close
 and fill samples the current frame when the underlying art is animated.
+
+### Brush sets and shared project saves
+
+The .suebrush container uses a version 1 BRSH chunk, one record per
+painting sub tool and content-addressed artwork. Exchange strips profile
+IDs. The private shelf preserves them to follow palette moves and local
+defaults. Lookup separates display labels from the engine identity. Shared
+assets stay pinned while a saved default or registered shape needs them.
+Limits are 32 MiB per file, 512 brushes, 512 assets, 128 tips per row and
+4,194,304 unique samples. See brush_rows/share for the decoder and tests.
+
+Desktop .sue saves stage the output first. The saved stamp comes from
+the bytes written. Replacement checks the previous content under a file
+lock, and an absent target uses exclusive publication. Save As captures
+the chosen file handle or missing name at selection. A worker reads the
+original file and computes its fingerprint. Another application
+that ignores locks can still race the last replacement. Browser and mobile
+project paths remain owned by their existing providers. Browser shelf
+checks use the current page's virtual filesystem, without cross-tab locks.
+
+Headless drops that open a brush review set pending_review. The agent
+reads the error serial from Shell for each operation, independently of
+notice expiry or repeated copies of the same message.

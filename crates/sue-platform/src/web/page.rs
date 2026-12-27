@@ -31,6 +31,8 @@ pub(crate) const PICKED: &str = "/sue/picked";
 
 #[derive(Default)]
 struct Page {
+    /// Limits supplied by readers before a JS File is copied into wasm.
+    read_limits: HashMap<String, (usize, String)>,
     /// Answers for the runtime's next poll.
     news: VecDeque<PickNews>,
     /// A picker is open.
@@ -140,7 +142,26 @@ fn stage(path: &Path, bytes: &[u8]) {
     });
 }
 
+/// Cap an individual import before the browser allocates its ArrayBuffer.
+/// Keep format policy with the reader that registers the extension.
+pub fn limit_staged_import(extension: &str, max_bytes: usize, reason: String) {
+    with(|page| {
+        page.read_limits.insert(
+            extension.trim_start_matches('.').to_ascii_lowercase(),
+            (max_bytes, reason),
+        );
+    });
+}
+
 async fn read_file(file: &File) -> Result<Vec<u8>, String> {
+    if let Some((_, suffix)) = file.name().rsplit_once('.')
+        && let Some(reason) = with(|page| {
+            let (limit, reason) = page.read_limits.get(&suffix.to_ascii_lowercase())?;
+            (file.size() > *limit as f64).then(|| reason.clone())
+        })
+    {
+        return Err(reason);
+    }
     let buffer: ArrayBuffer = JsFuture::from(file.array_buffer())
         .await
         .map_err(|error| text(&error))?

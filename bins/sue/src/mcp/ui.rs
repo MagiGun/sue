@@ -76,7 +76,7 @@ fn page(mut rows: Vec<Json>, args: &Json) -> Json {
 }
 
 impl Session {
-    pub(super) fn drop_on_canvas(&mut self, path: PathBuf, a: &Json) -> Result<(), String> {
+    pub(super) fn drop_on_canvas(&mut self, path: PathBuf, a: &Json) -> Result<bool, String> {
         #[derive(Debug)]
         struct DropFile(PathBuf);
         impl egui::DroppedFile for DropFile {
@@ -101,13 +101,23 @@ impl Session {
             return Err("Drop point outside the canvas.".into());
         }
         let before = self.runtime.revision();
+        let error = self.runtime.shell.last_error().0;
         self.frame(vec![Event::PointerMoved(point)], false)?;
         self.draw_frame(vec![], false, vec![Arc::new(DropFile(path))])?;
         self.frames(6);
+        let (serial, message) = self.runtime.shell.last_error();
+        if error != serial {
+            return Err(message.to_owned());
+        }
+        // Some formats open a review instead of committing a canvas edit.
+        // A drop is already refused if a dialog was active on entry.
+        if self.runtime.applets.captures_keys() {
+            return Ok(true);
+        }
         if before == self.runtime.revision() {
             return Err("The drop made no edit. Check the canvas and current tool.".into());
         }
-        Ok(())
+        Ok(false)
     }
     fn frame(&mut self, events: Vec<Event>, screen: bool) -> Result<Option<Vec<u8>>, String> {
         self.draw_frame(events, screen, vec![])

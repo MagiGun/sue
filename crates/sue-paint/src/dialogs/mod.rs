@@ -12,6 +12,7 @@
 
 mod anim;
 pub(crate) mod assets;
+mod brush_install;
 mod canvas;
 mod color;
 mod colorize;
@@ -104,6 +105,7 @@ pub(crate) enum Dialog {
     Frame(crate::comic::FrameSpec),
     /// Several pictures came in at once: what they become.
     ImportMany(crate::studio::import_many::ImportMany),
+    BrushInstall(Box<crate::brush_rows::share::Package>),
     RecoverLettering(Box<crate::clip_io::lettering::Preview>),
     Canvas(CanvasDialog),
     Resolution(ResolutionDialog),
@@ -419,6 +421,14 @@ impl Dialog {
                 .room(14.0)
                 .enter_is_the_bodys(),
             Dialog::Frame(_) => Look::new(tr!("new-frame-border-folder"), Form, ok()),
+            Dialog::BrushInstall(_) => Look::new(
+                tr!("brush-share-title"),
+                Form,
+                Footer {
+                    accept: Some(tr!("brush-share-install")),
+                    ..Footer::ok_cancel()
+                },
+            ),
             Dialog::RecoverLettering(changes) => Look::new(
                 tr!("lettering-original"),
                 Form,
@@ -740,6 +750,7 @@ impl SuePaint {
             Dialog::Comps(comps) => self.comps_ui(ui, comps, cx, theme),
             Dialog::Exposure => self.exposure_ui(ui, cx, theme),
             Dialog::Frame(frame) => frame_ui(ui, frame, theme),
+            Dialog::BrushInstall(package) => brush_install::body(ui, package, theme),
             Dialog::RecoverLettering(preview) => recover_lettering::body(ui, preview, theme),
             Dialog::ImportMany(many) => crate::studio::import_many::import_many_ui(ui, many, theme),
             Dialog::Text(_, lettering) => text_ui(ui, lettering, self.main, self.sub, theme),
@@ -852,6 +863,7 @@ impl SuePaint {
             Dialog::Filter(filter) => self.keep_filter(cx, &filter),
             Dialog::Pressure(pressure) => Self::pressure_ok(cx, &pressure),
             Dialog::Frame(frame) => self.add_frame_layer(cx, frame),
+            Dialog::BrushInstall(package) => self.brush_install_ok(cx, &package),
             Dialog::RecoverLettering(preview) => self.recover_lettering_ok(cx, &preview),
             Dialog::ImportMany(many) => self.import_many_ok(cx, &many),
             Dialog::Text(layer, lettering) => self.put_text(cx, layer, &lettering),
@@ -927,6 +939,7 @@ impl SuePaint {
             | Dialog::Comps(_)
             | Dialog::Exposure
             | Dialog::Frame(_)
+            | Dialog::BrushInstall(_)
             | Dialog::RecoverLettering(_)
             | Dialog::ImportMany(_)
             | Dialog::Canvas(_)

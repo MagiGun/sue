@@ -168,7 +168,7 @@
     else if (sig.startsWith("II*\0") || sig.startsWith("MM\0*")) type = "image/tiff";
     if (!picture && type === "image/svg+xml" && !/\.svg$/i.test(name)) name += ".svg";
     // Leave specialist formats to Sue, even with uncommon server MIME types.
-    const native = (!picture && /\.svg$/i.test(name)) || /\.(clip|jxl|psd|psb|tiff?|tga|qoi|ico|p[pgnba]m|sut|abr|gbr|gih)$/i.test(name);
+    const native = (!picture && /\.svg$/i.test(name)) || /\.(clip|jxl|psd|psb|tiff?|tga|qoi|ico|p[pgnba]m|suebrush|sut|abr|gbr|gih)$/i.test(name);
     if (!native && type.startsWith("image/") && !types[type]) {
       blob = await asPng(blob);
       type = "image/png";

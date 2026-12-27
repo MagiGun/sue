@@ -40,7 +40,7 @@ fn first_raster_in(arena: &sue_core::Arena) -> sue_core::AssetHandle {
 
 /// Paints a small square into the first layer, in place, the way a patch
 /// does.
-fn paint(runtime: &mut Runtime, at: u32, shade: u8) {
+pub(super) fn paint(runtime: &mut Runtime, at: u32, shade: u8) {
     let handle = first_raster(runtime);
     let entity = runtime.engine.world.arena.get_mut(handle).unwrap();
     let Some(ComponentData::RasterTile2D(raster)) =
@@ -192,7 +192,7 @@ fn a_save_that_fails_at_any_byte_leaves_the_old_file_whole() {
         at += 16 + length + 4;
     }
     for offset in offsets {
-        assert!(crate::runtime::save::write_sue(&path, &file, Some(offset), None).is_err());
+        assert!(crate::runtime::save::write_sue(&path, &file, None, Some(offset), None).is_err());
         assert!(
             std::fs::read(&path).unwrap() == old,
             "a write that failed at byte {offset} changed the old file"
@@ -526,6 +526,255 @@ fn chunks_this_build_does_not_know_survive_saves_and_keeps() {
 }
 
 #[test]
+fn shared_project_refuses_moved_or_deleted_targets_and_updates_after_queued_save() {
+    let (mut runtime, root) = with_picture("shared-move", false);
+    let path = root.join("book.sue");
+    let moved = root.join("backup.sue");
+    runtime.save_project_to(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    runtime.open_project(&path, &original).unwrap();
+    let saved = runtime.saved_at;
+    paint(&mut runtime, 8, 128);
+
+    let mut changed = original.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &changed).unwrap();
+    assert!(runtime.save_project_to(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), changed);
+    std::fs::write(&path, &original).unwrap();
+    std::fs::rename(&path, &moved).unwrap();
+    assert!(runtime.save_project_to(&path).is_err());
+    assert_eq!(runtime.saved_at, saved);
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(&moved).unwrap(), original);
+
+    // Restoring the original is enough. Our second Save follows our first
+    // without a false conflict, even when it was asked for before completion.
+    std::fs::rename(&moved, &path).unwrap();
+    runtime.start_save(&path);
+    paint(&mut runtime, 30, 252);
+    runtime.start_save(&path);
+    runtime.wait_jobs();
+    assert_eq!(
+        runtime.saved_at,
+        Some(runtime.engine.world.arena.revision())
+    );
+    assert_eq!(
+        runtime.project_stamp,
+        Stamp::opened(&path, &std::fs::read(&path).unwrap())
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    paint(&mut runtime, 48, 73);
+    assert!(runtime.save_project_to(&path).is_err());
+    assert!(!path.exists());
+
+    // The system's Save As confirmation permits replacing an existing
+    // file, even if it has the same path as our old project.
+    std::fs::write(&path, &original).unwrap();
+    assert!(runtime.save_project_to(&path).is_err());
+    runtime.request(
+        ShellRequest::Command("file.save_as".into()),
+        &mut NoTextures,
+        Instant::now(),
+    );
+    assert!(runtime.answer_pick(&path, &mut NoTextures, Instant::now()));
+    assert_ne!(std::fs::read(&path).unwrap(), original);
+    runtime.save_project_to(&path).unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn shared_project_recovery_keeps_the_opened_revision_after_a_later_autosave() {
+    let (mut first, root) = with_picture("shared-recovery", true);
+    // Content sniffing recognizes projects irrespective of their suffix.
+    let path = root.join("comic.backup");
+    first.save_project_to(&path).unwrap();
+    let initial = std::fs::read(&path).unwrap();
+    let saved = first.project_stamp;
+    paint(&mut first, 20, 47);
+
+    let (mut second, second_root) = runtime("shared-recovery-second");
+    second.open_project(&path, &initial).unwrap();
+    paint(&mut second, 40, 52);
+    second.save_project_to(&path).unwrap();
+    let theirs = std::fs::read(&path).unwrap();
+    assert_ne!(theirs, initial);
+    assert!(first.save_project_to(&path).is_err());
+    first.autosave();
+    first.wait_jobs();
+    paint(&mut first, 50, 190);
+    first.autosave();
+    first.wait_jobs();
+    let data = first.engine.paths.data_dir.clone();
+    drop(first);
+
+    let (mut next, next_root) = runtime("shared-recovery-next");
+    next.engine.paths.data_dir = data;
+    let mut next = next.remembering(true);
+    let kept = next.work.unsaved().next().unwrap().clone();
+    assert!(saved.is_some());
+    assert_eq!(kept.project_stamp, saved);
+    next.recover(&kept.id, &mut NoTextures, Instant::now());
+    assert_eq!(next.project(), Some(path.as_path()));
+    assert!(next.save_project_to(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    assert!(next.saved_at.is_none());
+
+    // The unchanged baseline remains a valid destination without a picker.
+    std::fs::write(&path, &initial).unwrap();
+    next.save_project_to(&path).unwrap();
+    let ours = std::fs::read(&path).unwrap();
+    assert_ne!(ours, initial);
+    assert_ne!(ours, theirs);
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(second_root);
+    let _ = std::fs::remove_dir_all(next_root);
+}
+
+#[test]
+fn shared_project_unverified_recovery_asks_for_a_destination() {
+    let (mut original, root) = with_picture("shared-unverified", true);
+    let path = root.join("early.sue");
+    original.save_project_to(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    original.project_stamp = None; // A note kept by an older version.
+    paint(&mut original, 80, 220);
+    original.autosave();
+    original.wait_jobs();
+    let data = original.engine.paths.data_dir.clone();
+    drop(original);
+
+    let (mut next, next_root) = runtime("shared-unverified-next");
+    next.engine.paths.data_dir = data;
+    let mut next = next.remembering(true);
+    let kept = next.work.unsaved().next().unwrap().clone();
+    next.recover(&kept.id, &mut NoTextures, Instant::now());
+    let now = Instant::now();
+    next.request(
+        ShellRequest::Command("file.save".into()),
+        &mut NoTextures,
+        now,
+    );
+    assert!(next.pending_pick().is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let fresh = root.join("recovered.sue");
+    assert!(next.answer_pick(&fresh, &mut NoTextures, now));
+    assert_eq!(next.project(), Some(fresh.as_path()));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(next_root);
+}
+
+#[test]
+fn shared_project_delayed_picker_cannot_adopt_a_file_renamed_into_place() {
+    let (mut artist, root) = with_picture("shared-delayed-picker", false);
+    let path = root.join("book");
+    artist.save_project_to(&path).unwrap();
+    let saved = artist.saved_at;
+    paint(&mut artist, 51, 90);
+    artist.interactive = true;
+    let original = std::fs::read(&path).unwrap();
+    for existing in [false, true] {
+        let fresh = root.join(if existing { "another.sue" } else { "fresh.sue" });
+        let older = root.join("old.sue");
+        let mut theirs = original.clone();
+        *theirs.last_mut().unwrap() ^= 2;
+        std::fs::write(&older, &theirs).unwrap();
+        if existing {
+            std::fs::write(&fresh, &original).unwrap();
+        }
+        let (go, gate) = std::sync::mpsc::channel();
+        let blocked = artist
+            .destination_checks
+            .get_or_insert_with(|| sue_core::JobPool::new(1))
+            .spawn("hold picker worker", move |_| {
+                gate.recv().unwrap();
+                Ok(())
+            });
+        artist.request(
+            ShellRequest::Picked {
+                pick: FilePick::save(None, "save-project", "Save As", "project.sue"),
+                path: fresh.clone(),
+            },
+            &mut NoTextures,
+            Instant::now(),
+        );
+        if existing {
+            std::fs::rename(&fresh, root.join("moved.sue")).unwrap();
+        }
+        std::fs::rename(&older, &fresh).unwrap();
+        go.send(()).unwrap();
+        blocked.wait().unwrap();
+        artist.wait_jobs();
+        assert_eq!(std::fs::read(&fresh).unwrap(), theirs);
+        assert_eq!(artist.project(), Some(path.as_path()));
+        assert_eq!(artist.saved_at, saved);
+        assert!(artist.shell.message().is_some_and(|(_, error)| error));
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn shared_project_picker_protects_new_and_existing_destinations_while_saving() {
+    let (mut runtime, root) = with_picture("shared-picked", false);
+    let path = root.join("book.sue");
+    runtime.save_project_to(&path).unwrap();
+    let saved = runtime.saved_at;
+    paint(&mut runtime, 18, 199);
+    let fresh = root.join("picked.sue");
+
+    // Real worker saves, with the scripted picker supplying the choice.
+    // The barrier orders the competing write after the picker probe.
+    runtime.interactive = true;
+    for target in [&fresh, &path] {
+        let (go, gate) = std::sync::mpsc::channel();
+        runtime.save_gate = Some(gate);
+        runtime.request(
+            ShellRequest::Picked {
+                pick: FilePick::save(None, "save-project", "Save As", "project.sue"),
+                path: target.clone(),
+            },
+            &mut NoTextures,
+            Instant::now(),
+        );
+        assert!(runtime.is_saving());
+        runtime
+            .destination_checks
+            .as_ref()
+            .unwrap()
+            .spawn("barrier", |_| Ok(()))
+            .wait()
+            .unwrap();
+        let mut theirs = std::fs::read(&path).unwrap();
+        *theirs.last_mut().unwrap() ^= 1;
+        std::fs::write(target, &theirs).unwrap();
+        go.send(()).unwrap();
+        runtime.wait_jobs();
+        assert_eq!(std::fs::read(target).unwrap(), theirs);
+        assert_eq!(runtime.project(), Some(path.as_path()));
+        assert_eq!(runtime.saved_at, saved);
+    }
+    runtime.interactive = false;
+    let changed = std::fs::read(&path).unwrap();
+    assert!(runtime.save_project_to(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), changed);
+    runtime.request(
+        ShellRequest::Command("file.save_as".into()),
+        &mut NoTextures,
+        Instant::now(),
+    );
+    assert!(runtime.answer_pick(&path, &mut NoTextures, Instant::now()));
+    assert_ne!(std::fs::read(&path).unwrap(), changed);
+    assert_eq!(
+        runtime.saved_at,
+        Some(runtime.engine.world.arena.revision())
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_save_that_fails_in_place_is_listed_as_failed() {
     let (mut runtime, root) = with_picture("save-fails-in-place", false);
     let path = root.join("failed.sue");
@@ -696,7 +945,7 @@ fn recovery_points_keep_the_requested_revision_unknown_chunks_and_journal() {
     runtime.create_point("Color");
     runtime.start_save(&original);
     assert_eq!(
-        runtime.save_next.as_ref().map(|(path, _)| path),
+        runtime.save_next.as_ref().map(|next| &next.path),
         Some(&original)
     );
     runtime.wait_jobs();

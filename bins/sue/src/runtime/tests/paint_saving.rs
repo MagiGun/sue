@@ -477,6 +477,63 @@ fn dirty_pictures(driver: &PaintDriver) -> Vec<String> {
 }
 
 #[test]
+fn shared_project_keeps_both_artists_work_after_conflicting_saves() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut ours = save_driver("shared-project-painter");
+    let path = ours.root.join("comic.SUE");
+    ours.runtime.save_project_to(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let (mut other, other_root) = runtime("shared-project-colors");
+    other.open_project(&path, &before).unwrap();
+
+    // The other artist saves while our worker is waiting.
+    save_stroke(&mut ours, -12.0);
+    let dirty = [canvas(&ours).to_string()];
+    let cursor = ours.runtime.engine.history.cursor();
+    let (go, gate) = std::sync::mpsc::channel();
+    ours.runtime.save_gate = Some(gate);
+    ours.runtime.start_save(&path);
+    super::save::paint(&mut other, 8, 128);
+    other.save_project_to(&path).unwrap();
+    let theirs = std::fs::read(&path).unwrap();
+    assert_ne!(theirs, before);
+    go.send(()).unwrap();
+    ours.runtime.wait_jobs();
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    assert_eq!(ours.runtime.engine.history.cursor(), cursor);
+    assert_eq!(dirty_pictures(&ours), dirty);
+    let (message, error) = ours.runtime.shell.message().unwrap();
+    assert!(
+        error && message.contains(&tr!("project-save-conflict")),
+        "{message}"
+    );
+
+    // Ordinary Save cannot discard the conflict on a retry. Follow
+    // the error notice's Save As action and keep a separate project.
+    save(&mut ours);
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    assert!(
+        ours.runtime
+            .transfers
+            .list()
+            .iter()
+            .any(|item| matches!(item.state, sue_wm::TransferState::Failed(_)))
+    );
+    assert_eq!(dirty_pictures(&ours), dirty);
+    let copy = ours.root.join("my-ink.sue");
+    ours.runtime.request(
+        ShellRequest::Command("file.save_as".into()),
+        &mut NoTextures,
+        ours.now,
+    );
+    assert!(ours.runtime.answer_pick(&copy, &mut NoTextures, ours.now));
+    assert_eq!(ours.runtime.project(), Some(copy.as_path()));
+    assert_eq!(std::fs::read(&path).unwrap(), theirs);
+    assert!(dirty_pictures(&ours).is_empty());
+    let _ = std::fs::remove_dir_all(other_root);
+}
+
+#[test]
 fn project_save_cancelled_picker_and_disk_failure_leave_the_stroke_dirty() {
     let mut driver = save_driver("project-save-cancel");
     save_stroke(&mut driver, -25.0);

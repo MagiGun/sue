@@ -584,6 +584,46 @@ pub fn shape(id: u32) -> Option<std::sync::Arc<TipShape>> {
         .cloned()
 }
 
+/// Check the entire batch, commit its backing store, then publish new
+/// tips together. The callbacks must not access the shape registry.
+///
+/// # Errors
+/// Returns a name conflict or a failed commit without registering tips.
+pub fn install_shapes_after<E>(
+    incoming: &[std::sync::Arc<TipShape>],
+    conflict: impl Fn(&str) -> E,
+    commit: impl FnOnce() -> Result<(), E>,
+) -> Result<Vec<u32>, E> {
+    if incoming.is_empty() {
+        commit()?;
+        return Ok(Vec::new());
+    }
+    let mut shapes = shapes_lock()
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut pending = Vec::new();
+    let mut ids = Vec::with_capacity(incoming.len());
+    for shape in incoming {
+        if let Some((index, known)) = shapes
+            .iter()
+            .chain(&pending)
+            .enumerate()
+            .find(|(_, known)| known.name == shape.name)
+        {
+            if !std::sync::Arc::ptr_eq(known, shape) && known != shape {
+                return Err(conflict(&shape.name));
+            }
+            ids.push(index as u32 + 1);
+        } else {
+            pending.push(shape.clone());
+            ids.push((shapes.len() + pending.len()) as u32);
+        }
+    }
+    commit()?;
+    shapes.extend(pending);
+    Ok(ids)
+}
+
 /// Every brush tip shape: its number and name.
 #[must_use]
 pub fn shapes() -> Vec<(u32, String)> {

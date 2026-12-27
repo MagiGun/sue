@@ -1091,6 +1091,7 @@ impl SuePaint {
                 self.story_script_picked(cx, &pick.purpose, path)
             }
             "brush-import" => self.import_brushes(cx, path),
+            "brush-export" => self.write_brush_set(cx, path),
             "tool-layout" => self.import_tool_layout(cx, path),
             "batch" => self.export_canvases(cx, path),
             "import-vector" | "import-movie" | "import-pattern" => {

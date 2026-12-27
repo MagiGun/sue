@@ -449,7 +449,7 @@ impl SuePaint {
                     .show(ui, theme);
                 if row
                     .response
-                    .on_hover_text(tr!("brushes-from-clip-studio-photoshop-gimp"))
+                    .on_hover_text(tr!("brush-share-formats"))
                     .clicked()
                 {
                     add_row = Some(());
@@ -462,7 +462,7 @@ impl SuePaint {
                     "brush-import",
                     &tr!("add-sub-tool-from-file"),
                 )
-                .extensions(&["sut", "abr", "gbr", "gih", "png"]),
+                .extensions(&["suebrush", "sut", "abr", "gbr", "gih", "png"]),
             ));
         }
         // A drag over the list: where it would land.
@@ -588,7 +588,7 @@ impl SuePaint {
             }
             "reset" => {
                 subtool::pick(&mut self.toolbox, slot, index);
-                self.toolbox.reset_sub(kind, index);
+                self.reset_current_sub();
             }
             "tool" => {
                 if let Some(at) = self.toolbox.promote_sub(slot, index, slot + 1) {

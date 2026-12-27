@@ -112,3 +112,5 @@ image-drop-failed = Could not download this image. Try copying and pasting it or
 
 project-open-preview = Finish or cancel the current preview before opening a project.
 project-open-unsaved = Sue could not keep a recovery copy. Save the current work before opening a project.
+
+project-save-conflict = The project changed, moved, or is in use. Choose Save As to keep your edits in a separate file.

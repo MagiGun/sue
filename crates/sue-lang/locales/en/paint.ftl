@@ -5658,3 +5658,31 @@ shade-original = Show original
 shade-reset = Reset light
 shade-note = The new Multiply layer follows the selection. The original artwork stays editable.
 shade-drag = Drag to aim the light. Hold Shift to snap to 15 degree angles.
+
+brush-share-invalid = This file is not a complete Sue brush set or contains invalid brush settings.
+brush-share-version = This brush set uses a different file version. Export it with the same version of Sue.
+brush-share-large = This brush set exceeds the size, row or artwork limit. Try sharing fewer brushes.
+brush-share-unsupported = “{ $name }” is not a supported painting brush. Choose a pen, pencil, brush, airbrush, decoration, eraser or brush-based blender.
+brush-share-missing = “{ $name }” needs a tip, paper or dual brush image that is missing or conflicts with an existing material.
+brush-share-profile = The installed brush file changed or could not be read safely. Reopen Sue before installing more brushes.
+
+brush-share-export = Export brush
+brush-share-group = Export brush group
+brush-share-file-single = My brush
+brush-share-file-group = My brushes
+brush-share-type = Sue brush set
+brush-share-title = Add brushes
+brush-share-install = Add to Sub Tool
+brush-share-read = Could not open this brush set. { $error }
+brush-share-write = Could not write this brush set. { $error }
+brush-share-review = Brushes in this set ({ $count })
+brush-share-copies = Sue skips identical brushes and numbers new copies when a name is taken. Existing brushes stay as they are.
+brush-share-row = { $name } ({ $tool })
+brush-share-done = Added { $added } brushes. Renamed { $renamed } copies. Skipped { $skipped } duplicates.
+brush-share-session = { $summary } These additions last until you close Sue. The brush library could not be saved.
+brush-share-formats = Add brushes from Sue, Clip Studio Paint, Photoshop, GIMP or a PNG
+
+brush-share-all = Eraser for all layers
+brush-share-erase = This set includes an eraser that affects multiple layers. Select it manually when you want to use it.
+brush-share-extension = Export the brush set using a file name ending in .suebrush.
+brush-share-exists = A file with this name already exists. Choose a new file name to export your brushes.

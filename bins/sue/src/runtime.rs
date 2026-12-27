@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use sue_core::SueFile;
 use sue_io::{IngestOptions, NativeJxlPipeline, ingest_bytes, meta};
+use sue_platform::fs::project::Stamp;
 use sue_platform::time::Instant;
 use sue_platform::{
     AudioConfig, AudioOutput, AudioSink, FramePacing, PickNews, Picking, TextureUpload,
@@ -144,6 +145,9 @@ pub struct Runtime {
     next_pick_poll: Option<Instant>,
     /// Where the open project lives, once saved or opened.
     project: Option<PathBuf>,
+    /// Bytes opened or successfully written at this path. A failed save
+    /// may update the encoder cache but must never advance this stamp.
+    project_stamp: Option<Stamp>,
     /// The open project file, so chunks this build does not know survive.
     /// Shared, so a keep's job can start from it without a copy on the
     /// interface thread.
@@ -172,7 +176,10 @@ pub struct Runtime {
     /// The project save running on a job: its result, where it goes.
     saving: Option<(Running<SavedFile>, PathBuf)>,
     /// Where to save once the running save is done, asked for meanwhile.
-    save_next: Option<(PathBuf, Option<sue_core::EntityId>)>,
+    save_next: Option<PendingSave>,
+    /// Save As captures its destination immediately, independent of any
+    /// previous project write still occupying the transfer workers.
+    destination_checks: Option<sue_core::JobPool>,
     /// The unsaved work being kept on a job, and where.
     keeping: Option<(Running<KeptWork>, Autosave)>,
     /// Named recovery points have no part in saved_at or the journal.
@@ -200,7 +207,16 @@ const REPLACED: &str = "; the unsaved work before it is on the Hub, under Unsave
 
 /// What a project save's job hands back: the project's file, for the
 /// next save, and how the write went.
-type SavedFile = (SueFile, Result<(), String>);
+type SavedFile = (SueFile, Result<Option<Stamp>, String>);
+
+struct PendingSave {
+    path: PathBuf,
+    document: Option<sue_core::EntityId>,
+    expected: Option<Stamp>,
+    /// A picker approval applies only to the revision selected.
+    selected: Option<sue_core::JobHandle<Option<Stamp>>>,
+}
+
 /// What a keep's job hands back: the kept work's new state.
 type KeptWork = Result<Kept, String>;
 
@@ -245,6 +261,7 @@ impl Runtime {
             waiting_pick: None,
             next_pick_poll: None,
             project: None,
+            project_stamp: None,
             project_file: Arc::default(),
             work: WorkList::default(),
             transfers: Transfers::default(),
@@ -257,6 +274,7 @@ impl Runtime {
             kept: None,
             saving: None,
             save_next: None,
+            destination_checks: None,
             keeping: None,
             recovery_job: None,
             #[cfg(test)]
@@ -847,12 +865,14 @@ impl Runtime {
             return;
         }
         let (name, page) = self.what_is_open();
-        let Some(autosave) = self
-            .work
-            .next_keep(self.project.as_deref(), &name, page, unix_now())
+        let Some(mut autosave) =
+            self.work
+                .next_keep(self.project.as_deref(), &name, page, unix_now())
         else {
             return;
         };
+        // A later keep must never legitimize another artist's disk edits.
+        autosave.project_stamp = self.project_stamp;
         // The first keep starts from the open project's file, so chunks
         // this build does not know are kept too. The job copies it, not
         // the interface thread.
@@ -960,9 +980,9 @@ impl Runtime {
         if done
             && self.saving.is_none()
             && self.recovery_job.is_none()
-            && let Some((path, document)) = self.save_next.take()
+            && let Some(next) = self.save_next.take()
         {
-            self.start_save_for(&path, document);
+            self.begin_save(next);
         }
         if done && self.keep_pending {
             self.keep_now();
@@ -1129,6 +1149,11 @@ impl Runtime {
             .as_ref()
             .filter(|path| !sue_platform::fs::provider_project(path))
             .cloned();
+        self.project_stamp = kept.project_stamp.filter(|_| {
+            self.project
+                .as_deref()
+                .is_some_and(sue_platform::fs::project::tracked)
+        });
         for (_, applet) in self.applets.iter_mut() {
             applet.project_replaced(&self.engine.world.arena, None);
         }
@@ -1385,7 +1410,7 @@ impl Runtime {
     ) {
         match pick.purpose.as_str() {
             "open" => self.open_path(path, textures, now),
-            "save-project" => self.save_to(path, pick.project_document),
+            "save-project" => self.save_to(path, pick.project_document, true),
             value if value.starts_with(recovery::PICK) => {
                 self.copy_point(&value[recovery::PICK.len()..], path);
             }
@@ -1524,7 +1549,13 @@ impl Runtime {
     /// (or when `choose` is set).
     pub fn save_project(&mut self, choose: bool) {
         let path = match (&self.project, choose) {
-            (Some(path), false) => path.clone(),
+            // Old recovery notes have no baseline. Save As obtains a new
+            // approval without guessing from the time of an autosave.
+            (Some(path), false)
+                if self.project_stamp.is_some() || !sue_platform::fs::project::tracked(path) =>
+            {
+                path.clone()
+            }
             _ => {
                 // The system's dialog asks where; `picked` saves.
                 let start = self
@@ -1551,23 +1582,25 @@ impl Runtime {
                 return;
             }
         };
-        self.save_to(&path, None);
+        self.save_to(&path, None, false);
     }
 
     /// Saves the project to `path`: on a job when people work in Sue's
     /// window ([`Self::start_save`]), before it returns in a scripted run
     /// (tests, the self-check, snapshots), whose next step reads the file.
-    fn save_to(&mut self, path: &Path, document: Option<sue_core::EntityId>) {
+    fn save_to(&mut self, path: &Path, document: Option<sue_core::EntityId>, confirmed: bool) {
         if document.is_some_and(|id| self.engine.world.arena.get_by_id(id).is_err()) {
             self.shell
                 .notify(sue_lang::text("wm", "that-is-gone"), true);
             return;
         }
+        let mut next = self.pending_save(path, confirmed);
+        next.document = document;
         if self.interactive {
-            self.start_save_for(path, document);
+            self.begin_save(next);
         } else {
             // A failure is said by `saved`.
-            let _ = self.save_project_for(path, document);
+            let _ = self.save_project_for(next);
         }
     }
 
@@ -1576,15 +1609,70 @@ impl Runtime {
     /// list shows how far it got. A save asked for while one runs follows
     /// it.
     pub fn start_save(&mut self, path: &Path) {
-        self.start_save_for(path, None);
+        let next = self.pending_save(path, false);
+        self.begin_save(next);
     }
 
-    fn start_save_for(&mut self, path: &Path, document: Option<sue_core::EntityId>) {
+    fn pending_save(&mut self, path: &Path, confirmed: bool) -> PendingSave {
+        // Scripts can also name a new destination explicitly. A repeated
+        // Save to a file being written follows that job's result instead.
+        let different = self.project.as_deref() != Some(path)
+            && self
+                .saving
+                .as_ref()
+                .is_none_or(|(_, target)| target != path);
+        let selected = if (confirmed || different) && sue_platform::fs::project::tracked(path) {
+            let destination = sue_platform::fs::project::Destination::capture(path);
+            let pool = self
+                .destination_checks
+                .get_or_insert_with(|| sue_core::JobPool::new(1));
+            let path = path.to_path_buf();
+            Some(pool.spawn(file_name(&path), move |job| {
+                destination
+                    .and_then(|chosen| {
+                        chosen.fingerprint(&path, || {
+                            if job.is_cancelled() {
+                                Err(std::io::ErrorKind::Interrupted.into())
+                            } else {
+                                Ok(())
+                            }
+                        })
+                    })
+                    .map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::AlreadyExists {
+                            tr!("project-save-conflict")
+                        } else {
+                            error.to_string()
+                        }
+                    })
+            }))
+        } else {
+            None
+        };
+        PendingSave {
+            path: path.to_path_buf(),
+            document: None,
+            expected: self.expected_stamp(path),
+            selected,
+        }
+    }
+
+    fn expected_stamp(&self, path: &Path) -> Option<Stamp> {
+        self.project_stamp
+            .filter(|_| self.project.as_deref() == Some(path))
+    }
+
+    fn begin_save(&mut self, mut next: PendingSave) {
         if self.saving.is_some() || self.recovery_job.is_some() {
-            self.save_next = Some((path.to_path_buf(), document));
+            if let Some(old) = self.save_next.replace(next)
+                && let Some(check) = old.selected
+            {
+                check.cancel();
+            }
             return;
         }
-        let input = self.save_input(path, document);
+        let input = self.save_input(&mut next);
+        let path = next.path.as_path();
         #[cfg(test)]
         let gate = self.save_gate.take();
         let running = Running::spawn(
@@ -1599,10 +1687,10 @@ impl Runtime {
                     let _ = gate.recv();
                 }
                 let (file, result) = save::save(input, Some(job));
-                ((file, result.clone()), result)
+                ((file, result.clone()), result.map(|_| ()))
             },
         );
-        self.saving = Some((running, path.to_path_buf()));
+        self.saving = Some((running, next.path));
         self.next_transfer_poll = Some(Instant::now());
         self.shell.touch();
     }
@@ -1617,8 +1705,11 @@ impl Runtime {
     /// What a save of the document now to `path` takes to its job: the
     /// project's file (lent, it comes back) and a snapshot of the arena,
     /// which shares every raster's pixels.
-    fn save_input(&mut self, path: &Path, document: Option<sue_core::EntityId>) -> SaveInput {
+    fn save_input(&mut self, next: &mut PendingSave) -> SaveInput {
         use sue_core::file::{ARENA, PIXELS, THUMBNAIL};
+
+        let path = next.path.as_path();
+        let document = next.document;
 
         self.typing.flush(&mut self.engine.history);
         self.follow_history();
@@ -1649,6 +1740,10 @@ impl Runtime {
             });
         SaveInput {
             active,
+            // A preceding Save may have advanced this file. A preceding
+            // Save As may instead have switched away from this file.
+            expected: self.expected_stamp(path).or(next.expected),
+            selected: next.selected.take(),
             file: if preserve {
                 Arc::clone(&self.project_file)
             } else {
@@ -1669,21 +1764,19 @@ impl Runtime {
     /// # Errors
     /// The file system's message.
     pub fn save_project_to(&mut self, path: &Path) -> Result<(), String> {
-        self.save_project_for(path, None)
+        let next = self.pending_save(path, false);
+        self.save_project_for(next)
     }
 
-    fn save_project_for(
-        &mut self,
-        path: &Path,
-        document: Option<sue_core::EntityId>,
-    ) -> Result<(), String> {
+    fn save_project_for(&mut self, mut next: PendingSave) -> Result<(), String> {
         self.wait_jobs();
-        let input = self.save_input(path, document);
+        let input = self.save_input(&mut next);
+        let path = next.path.as_path();
         let revision = input.arena.revision();
         let (file, result) = save::save(input, None);
         self.project_file = Arc::new(file);
         match &result {
-            Ok(()) => self.transfers.done(
+            Ok(_) => self.transfers.done(
                 TransferKind::Export,
                 &file_name(path),
                 Some(path.to_path_buf()),
@@ -1696,7 +1789,7 @@ impl Runtime {
             ),
         };
         self.saved(path, revision, result.clone());
-        result
+        result.map(|_| ())
     }
 
     /// Says a save to `path` failed with `error`, in plain words, that the
@@ -1723,11 +1816,14 @@ impl Runtime {
     }
 
     /// A save of the arena at `revision` to `path` ended with `result`.
-    fn saved(&mut self, path: &Path, revision: u64, result: Result<(), String>) {
-        if let Err(error) = result {
-            self.save_failed(path, &error);
-            return;
-        }
+    fn saved(&mut self, path: &Path, revision: u64, result: Result<Option<Stamp>, String>) {
+        self.project_stamp = match result {
+            Ok(stamp) => stamp,
+            Err(error) => {
+                self.save_failed(path, &error);
+                return;
+            }
+        };
         self.project = Some(path.to_path_buf());
         self.saved_at = Some(revision);
         self.project_save_event(save::Event::Finished(Some(path)));
@@ -1790,6 +1886,7 @@ impl Runtime {
         self.engine.forget_histories();
         self.typing = Typing::default();
         self.project = Some(path.to_path_buf());
+        self.project_stamp = Stamp::opened(path, bytes);
         for (_, applet) in self.applets.iter_mut() {
             applet.project_replaced(&self.engine.world.arena, Some(path));
         }

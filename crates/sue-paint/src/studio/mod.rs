@@ -74,7 +74,7 @@ const OPENS: &[&str] = &[
 /// The brush files Sue Paint makes sub tools of when one is handed to
 /// Sue. A picture can be a brush tip too, but handed to Sue it is a
 /// picture; the Tool Group palette imports it as a brush.
-const BRUSHES: &[&str] = &["sut", "abr", "gbr", "gih"];
+const BRUSHES: &[&str] = &["suebrush", "sut", "abr", "gbr", "gih"];
 
 /// The sound files that go on the timeline.
 const SOUNDS: &[&str] = &["wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a"];
@@ -1166,6 +1166,12 @@ pub struct StrokeSeen {
 
 impl Default for SuePaint {
     fn default() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        sue_platform::web::limit_staged_import(
+            "suebrush",
+            crate::brush_rows::share::MAX_BYTES,
+            tr!("brush-share-large"),
+        );
         Self {
             toolbox: Toolbox::default(),
             main: [0, 0, 0],

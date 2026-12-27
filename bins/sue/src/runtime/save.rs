@@ -21,6 +21,7 @@ use sue_core::file::{Chunk, THUMBNAIL};
 use sue_core::pixels::PixelOptions;
 use sue_core::{Arena, JobContext, SueFile};
 use sue_paint::composite::{RenderOptions, flatten};
+use sue_platform::fs::project::{self, Stamp};
 
 use crate::engine::HistoryKey;
 
@@ -217,24 +218,41 @@ pub(crate) struct SaveInput {
     pub active: Option<sue_core::EntityId>,
     /// Where it goes.
     pub path: PathBuf,
+    /// The project revision the artist started from, if overwriting it.
+    pub expected: Option<Stamp>,
+    /// This picker result supersedes an earlier baseline, even at the same path.
+    pub selected: Option<sue_core::JobHandle<Option<Stamp>>>,
     /// A test makes the write fail after this many bytes.
     pub fail_after: Option<u64>,
 }
 
 /// Saves `input` to its path; the file comes back either way, with the
 /// error as people read it on failure.
-pub(crate) fn save(input: SaveInput, job: Option<&JobContext>) -> (SueFile, Result<(), String>) {
+pub(super) fn save(input: SaveInput, job: Option<&JobContext>) -> super::SavedFile {
     let SaveInput {
         file,
         arena,
         active,
         path,
+        expected,
+        selected,
         fail_after,
     } = input;
     let mut file = Arc::unwrap_or_clone(file);
     if job.is_some_and(JobContext::is_cancelled) {
+        if let Some(selection) = selected {
+            selection.cancel();
+        }
         return (file, Err(tr!("the-save-stopped")));
     }
+    let expected = match selected {
+        Some(selection) => match selection.wait() {
+            Ok(stamp) => stamp,
+            Err(sue_core::JobError::Failed(message)) => return (file, Err(message)),
+            Err(_) => return (file, Err(tr!("the-save-stopped"))),
+        },
+        None => expected,
+    };
     if let Some(active) = active
         && arena
             .iter()
@@ -251,7 +269,8 @@ pub(crate) fn save(input: SaveInput, job: Option<&JobContext>) -> (SueFile, Resu
     // The snapshot's pixels are let go before the write, so a stroke made
     // meanwhile copies nothing more than it must.
     drop(arena);
-    let result = write_sue(&path, &file, fail_after, job).map_err(|error| error.to_string());
+    let result =
+        write_sue(&path, &file, expected, fail_after, job).map_err(|error| error.to_string());
     if let Some(job) = job {
         job.set_progress(1.0);
     }
@@ -262,9 +281,10 @@ pub(crate) fn save(input: SaveInput, job: Option<&JobContext>) -> (SueFile, Resu
 pub(crate) fn write_sue(
     path: &Path,
     file: &SueFile,
+    expected: Option<Stamp>,
     fail_after: Option<u64>,
     job: Option<&JobContext>,
-) -> io::Result<()> {
+) -> io::Result<Option<Stamp>> {
     let check = || {
         if job.is_some_and(JobContext::is_cancelled) {
             Err(io::Error::new(
@@ -276,20 +296,26 @@ pub(crate) fn write_sue(
         }
     };
     check()?;
-    sue_platform::fs::write_project_with(path, |mut out| {
-        match fail_after {
-            Some(left) => file.write_to(&mut FailAfter { out, left }),
-            None => file.write_to(&mut out),
-        }?;
-        // A cancellation during streaming abandons only the temporary file.
-        check()
-    })?;
+    let stamp = project::write(
+        path,
+        expected,
+        &tr!("project-save-conflict"),
+        check,
+        |mut out| {
+            match fail_after {
+                Some(left) => file.write_to(&mut FailAfter { out, left }),
+                None => file.write_to(&mut out),
+            }?;
+            // A cancellation during streaming abandons only the temporary file.
+            check()
+        },
+    )?;
     // A provider may already have accepted a cancelled request. Avoid
     // marking the project clean if cancellation came during handover.
     if sue_platform::fs::provider_project(path) {
         check()?;
     }
-    Ok(())
+    Ok(stamp)
 }
 
 /// A writer that fails once it passed `left` bytes on: a full disk or a

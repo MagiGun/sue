@@ -294,9 +294,21 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
                     "brush-import",
                     &tr!("add-sub-tool-from-file"),
                 )
-                .extensions(&["sut", "abr", "gbr", "gih", "png"]),
+                .extensions(&["suebrush", "sut", "abr", "gbr", "gih", "png"]),
             ));
         },
+    ),
+    c(
+        "sub_tool.export",
+        "brush-share-export",
+        "export",
+        |paint, cx, _| paint.export_brush_set(cx, false),
+    ),
+    c(
+        "sub_tool.export_group",
+        "brush-share-group",
+        "export",
+        |paint, cx, _| paint.export_brush_set(cx, true),
     ),
     c(
         "sub_tool.detail",

@@ -206,7 +206,7 @@ def bridge_cases(browser, root):
             }
             return result;
         }
-        const extensions = "clip psd psb png jpg jpeg jxl webp tif tiff bmp gif tga qoi ico ppm pgm pbm pnm pam sut abr gbr gih wav flac mp3 ogg aif aiff m4a glb gltf vrm fbx obj svg avi apng cmc sue sueactions".split(" ");
+        const extensions = "clip psd psb png jpg jpeg jxl webp tif tiff bmp gif tga qoi ico ppm pgm pbm pnm pam suebrush sut abr gbr gih wav flac mp3 ogg aif aiff m4a glb gltf vrm fbx obj svg avi apng cmc sue sueactions".split(" ");
         for (const ext of extensions) {
             const name = "drawing." + ext;
             const data = new DataTransfer();

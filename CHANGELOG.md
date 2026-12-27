@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Share painting brushes and groups with their artwork in .suebrush files.
+  Review imports, keep duplicates separate and protect desktop .sue saves
+  against changes by another editor, including after recovery.
+
 - Shading Assist previews a movable light and adds an editable shadow to
   drawings and animation cels. Edit > Colorize can isolate closed flats.
   Close and fill uses the chosen gap, reference, tolerance and edge settings.

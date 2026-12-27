@@ -1288,7 +1288,10 @@ impl LineBrush {
                         if pictures.len() == 1 {
                             decode()
                         } else {
-                            decoded.entry(*hash).or_insert_with(decode).clone()
+                            decoded
+                                .entry((*hash, *keep_colors && !self.preset.erase))
+                                .or_insert_with(decode)
+                                .clone()
                         }
                     }
                     PictureRef::Named(_) => None,
@@ -1302,7 +1305,14 @@ impl LineBrush {
             .map(|dual| {
                 dual.pictures
                     .iter()
-                    .filter_map(|hash| self.picture(hash)?.tip(false))
+                    .filter_map(|hash| {
+                        let decode = || self.picture(hash)?.tip(false);
+                        if dual.pictures.len() == 1 {
+                            decode()
+                        } else {
+                            decoded.entry((*hash, false)).or_insert_with(decode).clone()
+                        }
+                    })
                     .collect()
             })
             .unwrap_or_default();

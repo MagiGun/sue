@@ -270,6 +270,9 @@ impl SuePaint {
     /// it does not paint). Their tips are kept with the other brush tips in
     /// the materials location, so they come back next time.
     pub(crate) fn import_brushes(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
+        if super::has_extension(path, &["suebrush"]) {
+            return self.review_brush_set(cx, path);
+        }
         let file = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

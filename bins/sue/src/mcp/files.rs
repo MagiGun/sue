@@ -29,7 +29,7 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, or answer/cancel the pending file picker. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, or answer/cancel the pending file picker. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
             "action":{"enum":["list","open","drop","save","export","import_frames","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
@@ -198,8 +198,12 @@ impl Session {
                 }
                 self.picture()?;
                 let target = self.input_copy(name)?;
-                self.drop_on_canvas(target, a)?;
-                self.state(&json!({}))
+                let review = self.drop_on_canvas(target, a)?;
+                let mut state = self.state(&json!({}))?;
+                if review {
+                    state["pending_review"] = true.into();
+                }
+                Ok(state)
             }
             "export" => self.exchange(a, name),
             "save" => {

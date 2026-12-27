@@ -10,4 +10,4 @@ mod pen;
 pub(crate) mod store;
 
 pub use leave::protect_unsaved;
-pub use page::{drop_position, failed, random_seed};
+pub use page::{drop_position, failed, limit_staged_import, random_seed};

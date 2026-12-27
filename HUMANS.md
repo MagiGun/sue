@@ -2326,3 +2326,25 @@ The mark layer is hidden so you can bring it back for another pass.
 For Close and fill, keep Apply to connected pixels only on to skip the
 open spaces inside your loop. Turn it off to include them. Check the gap,
 tolerance and edge settings if tiny enclosed details are missed.
+
+### Brush sets and shared project saves
+
+Choose a painting brush and open the Sub Tool menu. Export brush writes
+a single preset. Export brush group writes the group in palette order.
+Choose a fresh name ending in .suebrush and share that file with another
+Sue user. The recipient can drop it on the studio or open Import sub tool.
+The review shows names and tools before installing anything.
+
+Sue skips identical rows, numbers colliding names and keeps each brush's
+own tip order, texture and dual brush. A warning marks multi-layer erasers.
+Select one yourself if you intend to use it. Save all settings as default
+and Reset work on the imported brushes too. If the library cannot be
+saved, pay attention to the message before closing the app. A browser
+uses storage belonging to that site. Keep a copy of important brush sets.
+
+For desktop Sue projects in a shared folder, Save checks the file you
+opened. If another person or an editor changed, locked, moved or removed
+the destination, use Save As to preserve both sets of work. Recovery
+keeps the version you actually opened, even after an autosave. Earlier
+recovery notes with no version ask for a destination. These checks do
+not merge edits or cover file provider and browser downloads.

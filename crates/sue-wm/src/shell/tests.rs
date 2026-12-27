@@ -281,6 +281,23 @@ fn start_shell(rig: &Rig) -> Shell {
     )
 }
 
+#[test]
+fn shell_error_serial_detects_duplicate_errors_independently_of_toasts() {
+    let mut shell = start_shell(&Rig::new(&layouts_pad()));
+    assert_eq!(shell.last_error(), (0, ""));
+    shell.notify("Bad format", true);
+    shell.notify("Bad format", true);
+    assert_eq!(shell.last_error(), (2, "Bad format"));
+    shell.notify("Loaded", false);
+    assert_eq!(shell.last_error(), (2, "Bad format"));
+    shell.notify_with(
+        "Could not save",
+        "Open",
+        ShellRequest::OpenFile("test.sue".into()),
+    );
+    assert_eq!(shell.last_error(), (3, "Could not save"));
+}
+
 fn layouts_pad() -> Launchpad {
     let mut launchpad = Launchpad::new();
     launchpad

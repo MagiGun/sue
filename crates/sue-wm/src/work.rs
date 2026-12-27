@@ -134,6 +134,8 @@ pub struct Autosave {
     pub file: PathBuf,
     /// The project file it belongs to, once saved somewhere.
     pub project: Option<PathBuf>,
+    /// The disk revision last opened or successfully saved, if known.
+    pub project_stamp: Option<sue_platform::fs::project::Stamp>,
     /// When it was kept, in seconds since 1970.
     pub at: u64,
     /// What it holds, as people read it, e.g. `Illustration`.
@@ -302,6 +304,9 @@ impl Autosave {
         let mut note = format!("{NOTE_HEADER}\nat={}\n", self.at);
         if let Some(project) = &self.project {
             note.push_str(&format!("project={}\n", project.display()));
+            if let Some(stamp) = self.project_stamp {
+                note.push_str(&format!("project-stamp={}\n", stamp.note()));
+            }
         }
         if !self.name.is_empty() {
             note.push_str(&format!("name={}\n", one_line(&self.name)));
@@ -321,6 +326,7 @@ impl Autosave {
             id: id.to_owned(),
             file,
             project: None,
+            project_stamp: None,
             at: 0,
             name: String::new(),
             page: None,
@@ -330,6 +336,9 @@ impl Autosave {
                 Some(("at", value)) => autosave.at = value.trim().parse().unwrap_or(0),
                 Some(("project", value)) if !value.is_empty() => {
                     autosave.project = Some(PathBuf::from(value));
+                }
+                Some(("project-stamp", value)) => {
+                    autosave.project_stamp = sue_platform::fs::project::Stamp::from_note(value);
                 }
                 Some(("name", value)) => autosave.name = value.to_owned(),
                 Some(("page", value)) => autosave.page = AppletId::new(value.trim()).ok(),
@@ -930,6 +939,7 @@ impl WorkList {
             file: dir.join(format!("{id}.sue")),
             id,
             project: project.map(Path::to_path_buf),
+            project_stamp: None,
             at: now,
             name: name.to_owned(),
             page,

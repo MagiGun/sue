@@ -48,6 +48,8 @@ pub(crate) const SUB_TOOL_MENU: &[&str] = &[
     "sub_tool.new_group",
     "sub_tool.rename_group",
     "sub_tool.import",
+    "sub_tool.export",
+    "sub_tool.export_group",
     "sub_tool.detail",
 ];
 
@@ -58,6 +60,7 @@ pub(crate) const PROPERTY_MENU: &[&str] = &[
     "sub_tool.lock",
     "sub_tool.reset",
     "sub_tool.save_default",
+    "sub_tool.export",
     "sub_tool.categories",
 ];
 

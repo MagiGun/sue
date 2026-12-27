@@ -176,6 +176,13 @@ UI positions are window points. The initial viewport is 1440 by 900. Use `canvas
 from `sue_state` when positioning a drop. Use `sue_file` to answer or cancel
 a pending picker. Folder selection is unsupported.
 
+A drop can open a review without changing any pixels. For example, use
+`sue_file` with `{"action":"drop","name":"Juniper.suebrush"}`. When
+`pending_review` is true, inspect the controls with `sue_ui`. Review the
+tools and any eraser warning before choosing Add to Sub Tool or Cancel.
+New brushes belong to this session's private profile. Repeated errors
+report on the call that raised them, even if an older notice is visible.
+
 A batch stops on its first error. Earlier edits and published files remain.
 Check the state before retrying. Use `strokes` in a single `sue_ink`
 call to group up to 64 strokes on one layer into one undo step.

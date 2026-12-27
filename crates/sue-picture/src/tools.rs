@@ -831,6 +831,14 @@ fn brushes(tool: Tool) -> Vec<SubTool> {
         .collect()
 }
 
+/// A local installation of a brush. Its palette label can change and
+/// several installations can start with exactly the same settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedBrush {
+    pub id: sue_core::EntityId,
+    pub preset: std::sync::Arc<sue_model::BrushPreset>,
+}
+
 /// A ready-made setting of a tool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubTool {
@@ -842,6 +850,9 @@ pub struct SubTool {
     pub mode: u8,
     /// Its brush, for painting tools.
     pub tip: Tip,
+    /// The installed preset, independent of the local display name.
+    /// It supplies the original engine identity and the Reset settings.
+    pub shared_brush: Option<SharedBrush>,
     /// Pointer smoothing, 0 to 100.
     pub stabilization: u32,
     /// Stabilization loosens as the pen speeds up.
@@ -1109,6 +1120,7 @@ impl SubTool {
             name: name.to_owned(),
             mode,
             tip,
+            shared_brush: None,
             stabilization: 5,
             adjust_by_speed: true,
             correction: 0,
@@ -1548,6 +1560,10 @@ impl Toolbox {
         let copy = SubTool {
             name,
             locked: false,
+            shared_brush: sub.shared_brush.map(|source| SharedBrush {
+                id: sue_core::EntityId::new(),
+                ..source
+            }),
             ..sub
         };
         slot.picked = slot.put(group, at, copy);
@@ -1559,17 +1575,36 @@ impl Toolbox {
     /// that tool, into the group of its picked sub tool; else the tool's
     /// own entry, into its last group.
     pub fn add_sub(&mut self, sub: SubTool) {
+        self.insert_sub(sub, true);
+    }
+
+    /// Install without changing the active tool or any remembered pick,
+    /// including the one used by the eraser end of a tablet pen.
+    pub fn add_sub_unpicked(&mut self, sub: SubTool) {
+        self.insert_sub(sub, false);
+    }
+
+    fn insert_sub(&mut self, sub: SubTool, pick: bool) {
         let tool = sub.tool;
         let current = (self.slots[self.current].kind == tool).then_some(self.current);
         let Some(slot) = current.or_else(|| self.home(tool)) else {
+            // A custom layout may have removed the entire tool. Restore
+            // its normal first choice rather than arming a new import.
+            let mut subs = Vec::new();
+            if !pick && let Some(first) = tool.sub_tools().into_iter().next() {
+                subs.push(first);
+            }
+            subs.push(sub);
             self.slots.push(ToolSlot::new(
                 tool.english(),
                 tool,
                 tool.key(),
                 tool.english(),
-                vec![sub],
+                subs,
             ));
-            self.current = self.slots.len() - 1;
+            if pick {
+                self.current = self.slots.len() - 1;
+            }
             return;
         };
         let entry = &mut self.slots[slot];
@@ -1581,8 +1616,11 @@ impl Toolbox {
         } else {
             entry.groups.len() - 1
         };
-        entry.picked = entry.put(group, usize::MAX, sub);
-        self.current = slot;
+        let index = entry.put(group, usize::MAX, sub);
+        if pick {
+            entry.picked = index;
+            self.current = slot;
+        }
     }
 
     /// Deletes sub tool `index` of `tool`'s entry; an entry keeps at least

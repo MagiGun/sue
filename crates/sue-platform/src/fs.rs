@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::time::SystemTime;
 
 pub mod image_drop;
+pub mod project;
 
 /// One entry of a directory listing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,7 +261,7 @@ pub(crate) fn write_atomic_then(
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     deliver: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    stage_seekable(path, |out| fill(out), deliver)
+    stage_seekable(path, |out| fill(out), deliver, false)
 }
 
 /// A temporary output that can be revisited to fill container headers.
@@ -276,18 +277,23 @@ pub fn write_atomic_seekable(
     path: &Path,
     fill: impl FnOnce(&mut dyn SeekWriter) -> io::Result<()>,
 ) -> io::Result<()> {
-    stage_seekable(path, fill, |_| Ok(()))
+    stage_seekable(path, fill, |_| Ok(()), false)
 }
 
 fn stage_seekable(
     path: &Path,
     fill: impl FnOnce(&mut dyn SeekWriter) -> io::Result<()>,
     deliver: impl FnOnce(&Path) -> io::Result<()>,
+    only_new: bool,
 ) -> io::Result<()> {
     if cfg!(target_arch = "wasm32") {
         let mut bytes = io::Cursor::new(Vec::new());
         fill(&mut bytes)?;
-        return write(path, bytes.into_inner());
+        return if only_new {
+            write_new(path, &bytes.into_inner())
+        } else {
+            write(path, bytes.into_inner())
+        };
     }
     let file_name = path
         .file_name()
@@ -321,7 +327,13 @@ fn stage_seekable(
         file.sync_all()?;
         drop(file);
         deliver(&temporary)?;
-        fs::rename(&temporary, path)
+        if only_new {
+            publish_new(&temporary, path)?;
+            let _ = fs::remove_file(&temporary);
+            Ok(())
+        } else {
+            fs::rename(&temporary, path)
+        }
     })();
     if result.is_err() {
         // Best effort: the temporary file is garbage either way.

@@ -153,14 +153,20 @@ impl SuePaint {
         let name = naming.name.trim();
         match naming.kind {
             NamingKind::Duplicate { slot, index } => {
+                let Some(name) = self.available_sub_tool_name(slot, index, name, true) else {
+                    return;
+                };
                 crate::commands::subtool::pick(&mut self.toolbox, slot, index);
                 let kind = self.toolbox.current_entry().kind;
                 self.toolbox.duplicate_sub(kind, index);
-                name.clone_into(&mut self.toolbox.current_mut().name);
+                self.toolbox.current_mut().name = name;
             }
             NamingKind::RenameSub { slot, index } => {
+                let Some(name) = self.available_sub_tool_name(slot, index, name, false) else {
+                    return;
+                };
                 crate::commands::subtool::pick(&mut self.toolbox, slot, index);
-                name.clone_into(&mut self.toolbox.current_mut().name);
+                self.toolbox.current_mut().name = name;
             }
             NamingKind::NewGroup { slot, index } => {
                 // The new group shows, with the sub tool it starts at.
@@ -422,7 +428,7 @@ impl SuePaint {
     ) {
         self.naming_dialog(ctx, theme);
         self.tool_finder(ctx, cx, theme);
-        self.keep_tools(cx);
         self.brush_rows_frame(cx);
+        self.keep_tools(cx);
     }
 }

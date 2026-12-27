@@ -251,7 +251,15 @@ fn brush_key(tool: Tool) -> Option<&'static str> {
 /// engine (Blend, Painterly blender and the rest), which paint on the
 /// engine; Blur, Finger Tip, Copy stamp and Liquify do not.
 pub(crate) fn is_blender(sub: &SubTool) -> bool {
-    sub.tool == Tool::Blend && crate::brush::engine::builtin("blend", &sub.name).is_some()
+    sub.tool == Tool::Blend && crate::brush::engine::builtin("blend", brush_name(sub)).is_some()
+}
+
+/// A local name collision or rename must not switch a built-in brush to
+/// a generic engine or disable a blender.
+fn brush_name(sub: &SubTool) -> &str {
+    sub.shared_brush
+        .as_ref()
+        .map_or(&sub.name, |source| &source.preset.name)
 }
 
 /// The brush a sub tool paints with on the engine, with its pictures
@@ -260,7 +268,8 @@ pub(crate) fn is_blender(sub: &SubTool) -> bool {
 /// is drawn as its round tip, since a mask holds only how much shows.
 /// `None` for a tool that does not paint.
 pub(crate) fn brush_of(sub: &SubTool, eraser: bool, round: bool) -> Option<LineBrush> {
-    let base = brush_key(sub.tool).and_then(|key| crate::brush::engine::builtin(key, &sub.name));
+    let base =
+        brush_key(sub.tool).and_then(|key| crate::brush::engine::builtin(key, brush_name(sub)));
     if !sub.tool.paints() && !is_blender(sub) {
         return None;
     }

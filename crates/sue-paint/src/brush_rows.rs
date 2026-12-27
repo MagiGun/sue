@@ -6,7 +6,8 @@
 //!
 //! The file is a brush library (`sue_io::brushes::library`) in Sue
 //! Paint's data folder, [`FILE`]: a set [`DEFAULTS`] with one brush for
-//! each sub tool saved as its default, named `<tool id>/<sub tool name>`,
+//! each sub tool saved as its default, named `<tool id>/<sub tool name>`
+//! or `installed/<local id>` for installed brushes,
 //! and a set [`SHAPES`] with the brush shapes a person registered. A
 //! person can share the file, or install it in the brush library, as any
 //! other brush file.
@@ -22,6 +23,8 @@ use sue_picture::tools::brush_rows::{BrushRows, PresetRows};
 use crate::brush::Tip;
 use crate::tools::{SubTool, Tool};
 use crate::vector::{BrushPicture, LineBrush};
+
+pub(crate) mod share;
 
 /// The brush file in Sue Paint's data folder.
 pub(crate) const FILE: &str = "sub-tool-brushes.sue";
@@ -194,11 +197,18 @@ pub(crate) fn default_name(tool: Tool, name: &str) -> String {
     format!("{}/{name}", tool.id())
 }
 
+fn default_key(sub: &SubTool) -> String {
+    match &sub.shared_brush {
+        Some(source) => format!("installed/{}", source.id),
+        None => default_name(sub.tool, &sub.name),
+    }
+}
+
 /// The brushes a person keeps: the sub tools saved as defaults, and the
 /// brush shapes registered, each by name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Kept {
-    /// The sub tools saved as their defaults, by [`default_name`].
+    /// The sub tools saved as their defaults, by [`default_key`].
     pub defaults: BTreeMap<String, BrushPreset>,
     /// The brush shapes registered, in order.
     pub shapes: Vec<BrushPreset>,
@@ -212,6 +222,25 @@ impl Kept {
         self.defaults
             .get(&default_name(tool, name))
             .map(|preset| from_preset(tool, preset))
+    }
+
+    fn restore_default(&self, sub: &mut SubTool) -> bool {
+        let saved = if sub.shared_brush.is_some() {
+            self.defaults
+                .get(&default_key(sub))
+                .map(|preset| from_preset(sub.tool, preset))
+        } else {
+            self.default_of(sub.tool, &sub.name)
+        };
+        let Some(mut saved) = saved else { return false };
+        if sub.shared_brush.is_some() {
+            saved.name = std::mem::take(&mut sub.name);
+            saved.kind = sub.kind;
+            saved.shared_brush = sub.shared_brush.take();
+        }
+        saved.hidden = std::mem::take(&mut sub.hidden);
+        *sub = saved;
+        true
     }
 
     /// The brushes as a brush library file.
@@ -297,10 +326,11 @@ impl Kept {
     pub(crate) fn load(folder: &Path) -> Result<Self, String> {
         match sue_platform::fs::read(folder.join(FILE)) {
             Ok(bytes) => Self::from_file(&bytes),
-            Err(_) => Ok(Self {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
                 loaded: true,
                 ..Self::default()
             }),
+            Err(error) => Err(error.to_string()),
         }
     }
 
@@ -407,6 +437,8 @@ impl TipChoice {
 /// What Sue Paint keeps of the brush rows between frames.
 #[derive(Debug, Default)]
 pub(crate) struct BrushWork {
+    /// Brushes installed from another profile, including their artwork.
+    shared: share::Shelf,
     /// The sub tools saved as defaults and the brush shapes registered.
     pub kept: Kept,
     /// The brush tip picker, while it is open: what is typed in its
@@ -428,6 +460,7 @@ impl crate::studio::SuePaint {
             if let Some(folder) = crate::materials::location(cx) {
                 crate::material_props::load_papers(&folder);
             }
+            self.load_shared_brushes(cx);
             let kept = crate::colorsets::folder(cx)
                 .map(|folder| Kept::load(&folder))
                 .unwrap_or_else(|| {
@@ -438,18 +471,17 @@ impl crate::studio::SuePaint {
                 });
             match kept {
                 Ok(kept) => {
+                    self.brush_work.shared.pin_defaults(&kept);
                     for sub in self.toolbox.every_sub_mut() {
                         if sub.locked {
                             continue;
                         }
-                        if let Some(saved) = kept.default_of(sub.tool, &sub.name) {
-                            let hidden = std::mem::take(&mut sub.hidden);
-                            *sub = SubTool { hidden, ..saved };
-                        }
+                        kept.restore_default(sub);
                     }
                     self.brush_work.kept = kept;
                 }
                 Err(error) => {
+                    self.brush_work.shared.pin_all();
                     self.brush_work.kept.loaded = true;
                     cx.fail(tr!(
                         "cannot-read-the-kept-brushes",
@@ -458,6 +490,7 @@ impl crate::studio::SuePaint {
                 }
             }
         }
+        self.follow_shared_brushes(cx);
         if self.brush_work.tip_search.is_some() {
             let folder = crate::materials::location(cx);
             let kinds = self.material_kinds.clone();
@@ -491,7 +524,7 @@ impl crate::studio::SuePaint {
         self.brush_work
             .kept
             .defaults
-            .insert(default_name(sub.tool, &sub.name), preset);
+            .insert(default_key(&sub), preset);
         if self.save_kept_brushes(cx) {
             cx.notify(tr!(
                 "sub-tool-saved-as-default",
@@ -525,7 +558,10 @@ impl crate::studio::SuePaint {
             return true;
         };
         match self.brush_work.kept.save(&folder) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.brush_work.shared.pin_defaults(&self.brush_work.kept);
+                true
+            }
             Err(error) => {
                 cx.fail(tr!("cannot-keep-the-brushes", error = crate::why(&error)));
                 false
@@ -537,10 +573,12 @@ impl crate::studio::SuePaint {
     /// a default a person saved, or Sue Paint's own.
     pub(crate) fn has_saved_default(&self) -> bool {
         let sub = self.toolbox.current();
-        self.brush_work
-            .kept
-            .defaults
-            .contains_key(&default_name(sub.tool, &sub.name))
+        sub.shared_brush.is_some()
+            || self
+                .brush_work
+                .kept
+                .defaults
+                .contains_key(&default_key(sub))
     }
 
     /// Reset to Initial Settings: the picked sub tool back to the default
@@ -551,10 +589,14 @@ impl crate::studio::SuePaint {
         if current.locked {
             return;
         }
-        if let Some(saved) = self.brush_work.kept.default_of(current.tool, &current.name) {
-            let sub = self.toolbox.current_mut();
-            let hidden = std::mem::take(&mut sub.hidden);
-            *sub = SubTool { hidden, ..saved };
+        if self
+            .brush_work
+            .kept
+            .restore_default(self.toolbox.current_mut())
+        {
+            return;
+        }
+        if self.reset_shared_brush() {
             return;
         }
         let entry = self.toolbox.current_entry();

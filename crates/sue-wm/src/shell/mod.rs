@@ -173,6 +173,7 @@ pub struct Shell {
     sue_runs: Vec<(ShellRequest, bool)>,
     interactive: bool,
     message: Option<(String, bool, Instant)>,
+    last_error: (u64, String),
     message_path: Option<PathBuf>,
     last_frame: Option<Instant>,
     last_change: Option<Instant>,
@@ -276,6 +277,7 @@ impl Shell {
             sue_runs: Vec::new(),
             interactive: false,
             message: None,
+            last_error: (0, String::new()),
             message_path: None,
             last_frame: None,
             last_change: None,
@@ -477,6 +479,9 @@ impl Shell {
     pub fn notify(&mut self, text: impl Into<String>, error: bool) {
         let text = text.into();
         let stay = self.config.message_duration;
+        if error {
+            self.record_error(&text);
+        }
         self.push_notice(&text, error, stay, None);
         self.message = Some((text, error, Instant::now() + stay));
         self.message_path = None;
@@ -493,6 +498,7 @@ impl Shell {
     ) {
         let text = text.into();
         let stay = self.config.message_duration.max(Duration::from_secs(10));
+        self.record_error(&text);
         let toast = crate::ui::Toast::error(&text)
             .action(action)
             .seconds(stay.as_secs_f32());
@@ -537,6 +543,19 @@ impl Shell {
         self.message = Some((text, false, Instant::now() + stay));
         self.message_path = reveal.then(|| path.to_path_buf());
         self.touch();
+    }
+
+    fn record_error(&mut self, text: &str) {
+        self.last_error.0 = self.last_error.0.wrapping_add(1);
+        text.clone_into(&mut self.last_error.1);
+    }
+
+    /// Serial and text of the most recently reported error. An identical
+    /// error counts again even if its notice is already visible. Expiring,
+    /// dismissing or stacking other notices leaves the serial unchanged.
+    #[must_use]
+    pub fn last_error(&self) -> (u64, &str) {
+        (self.last_error.0, &self.last_error.1)
     }
 
     /// The file the last notice is about, if it is about one (scripted

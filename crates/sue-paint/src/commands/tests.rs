@@ -61,7 +61,7 @@ fn every_menu_command_is_registered() {
 /// Animation Cels and light table palettes, and the 3D drawing figure's
 /// tool property, and Quick Access's palette menu. Named one by one, so a command no one can reach cannot
 /// hide behind a prefix.
-const IN_PALETTES: [&str; 86] = [
+const IN_PALETTES: [&str; 88] = [
     "anim.camera.key",
     "anim.camera.unkey",
     "anim.light_table.reverse",
@@ -137,6 +137,8 @@ const IN_PALETTES: [&str; 86] = [
     "sub_tool.new_group",
     "sub_tool.rename_group",
     "sub_tool.import",
+    "sub_tool.export",
+    "sub_tool.export_group",
     "sub_tool.detail",
     "sub_tool.lock",
     "sub_tool.categories",
@@ -439,6 +441,7 @@ fn the_palette_offers_what_it_offered() {
             "file.new",
             "file.open",
             "file.comic_pages",
+            "file.recover_lettering",
             "file.import_report",
             "file.export.png",
             "file.place_image",
@@ -454,6 +457,12 @@ fn the_palette_offers_what_it_offered() {
             "anim.storyboard.add",
             "anim.storyboard.prev",
             "anim.storyboard.next",
+            "anim.drawing.key",
+            "anim.drawing.breakdown",
+            "anim.drawing.between",
+            "anim.drawing.clear",
+            "anim.drawing.prev",
+            "anim.drawing.next",
             "anim.cel.rename_timeline",
             "anim.cel.rename_layer",
             // The Timeline palette's own commands (its menu and right
@@ -571,8 +580,9 @@ fn the_palette_offers_what_it_offered() {
     // the File menu keeps the short "Open...".
     assert_eq!(palette[1].label, "Open Picture...");
     assert_eq!(palette[2].label, "Open Comic Pages...");
-    assert_eq!(palette[3].label, "Import Report");
-    assert_eq!(palette[4].label, "Export as PNG...");
+    assert_eq!(palette[3].label, "Recover imported lettering...");
+    assert_eq!(palette[4].label, "Import Report");
+    assert_eq!(palette[5].label, "Export as PNG...");
     let menus = crate::menus::menus();
     assert_eq!(crate::menus::label_of(&menus, "file.open"), Some("Open..."));
 }
