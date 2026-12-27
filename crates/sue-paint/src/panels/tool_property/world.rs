@@ -2,6 +2,8 @@
 //! drawing or a model. Edit source opens the member's own layer.
 
 mod attachment;
+mod browser;
+pub(crate) mod shots;
 
 use egui::{Response, Ui, vec2};
 use sue_core::{Arena, EntityId};
@@ -32,6 +34,7 @@ pub(crate) enum Action {
     KeyMember(EntityId),
     Bind(EntityId, world::Parent, bool),
     Release(EntityId),
+    Shot(shots::Request),
     Detach(EntityId),
     Place(EntityId, Placement),
     Facing(bool),
@@ -147,6 +150,8 @@ pub(crate) struct WorldTools {
     draft: Option<(EntityId, Placement)>,
     menu: Option<egui::Id>,
     attachment: Option<attachment::Pick>,
+    pub(crate) shots: shots::Library,
+    browser: browser::Browser,
 }
 
 impl SuePaint {
@@ -199,6 +204,7 @@ impl SuePaint {
                         tools.pending = Some(Action::Home);
                     }
                     tools.plane_mode(ui, theme, facing);
+                    tools.shot_controls(ui, theme, arena, world, time.map(|_| frame));
                 });
             });
             let mut members = world::members(arena, picture, world);
@@ -210,6 +216,7 @@ impl SuePaint {
             }
             ui.add_space(theme.space(Space::P8));
             ui::section(ui, theme, &tr!("world-panel-layers"), |ui| {
+                tools.browse(ui, theme, arena, world, &members);
                 let id = tools.pick_member(ui, theme, arena, &members);
                 let Ok(entity) = arena.get_by_id(id) else {
                     return;

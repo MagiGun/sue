@@ -3,6 +3,7 @@
 //! without changing anything that another view or an export can see.
 
 mod cels;
+mod shots;
 mod stage;
 mod strip;
 
@@ -390,13 +391,18 @@ impl SuePaint {
             }
             Action::Detach(member) => world::detach(arena, id, world::member(arena, member)),
             Action::Facing(on) => world::set_facing(arena, id, on),
+            Action::Shot(request) => {
+                self.apply_shot(cx, id, request);
+                return;
+            }
             Action::Key => {
                 if crate::anim::timeline(arena, pic).is_none() {
                     self.run("anim.timeline.new", cx);
                 } else if let (Some(time), Some(view)) =
                     (self.timeline_time_3d(arena), self.view3d_now(arena, id))
                 {
-                    let edit = motion::key_camera(arena, id, time, &view, motion::Ease::Smooth);
+                    let edit =
+                        motion::key_camera(arena, id, time, &view, self.extras.world.shots.ease());
                     Self::apply(cx, setup::with_layer_track(arena, pic, id, edit));
                 } else {
                     cx.notify(tr!("world-timeline-off"));
@@ -499,7 +505,7 @@ impl SuePaint {
                     id,
                     time,
                     &view,
-                    crate::anim::motion::Ease::Smooth,
+                    self.extras.world.shots.ease(),
                 ),
             );
         } else if let Some(edit) = crate::three::set_view(arena, id, &view, &tr!("move-camera")) {

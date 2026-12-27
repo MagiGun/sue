@@ -892,7 +892,7 @@ impl SuePaint {
                 layer,
                 time,
                 &view,
-                motion::Ease::Smooth,
+                self.extras.world.shots.for_camera(layer),
             ));
         }
         Self::apply(cx, edit);

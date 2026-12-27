@@ -15,8 +15,13 @@ use sue_core::clock::Instant;
 use sue_core::{Arena, RasterTile2D};
 
 use super::gather::{Layer, Occupancy, Source, prepare};
-use super::rows::{fold_picked, fold_plain_picked, pick_rows, picks, picks_plain, shown};
+use super::rows::{
+    RowSource, fold_picked, fold_plain_picked, pick_rows, picks, picks_plain, shown,
+};
 use super::{Compositor, next_version, workers};
+
+#[cfg(test)]
+mod tests;
 
 /// Side of a tile of the screen image (an [`Occupancy`] tile).
 pub(super) const TILE: u32 = 64;
@@ -218,8 +223,9 @@ pub(super) fn tile_hashes(arena: &Arena, layers: &[Layer<'_>], size: [u32; 2]) -
     stack_hashes(arena, layers, count)
 }
 
-/// A kept tile: when it was last used, and its pixels.
-type Kept = (u64, Arc<[u8]>);
+/// The cache alone owns a finished tile. Keep the composited buffer
+/// itself and lend its pixels to the display for the duration of a blit.
+type Kept = (u64, Box<[u8]>);
 
 /// The composited tiles kept, by tile and the number of what it shows
 /// (see [`tile_hashes`]): the least lately used go when they take more
@@ -244,14 +250,14 @@ impl Default for TileCache {
 }
 
 impl TileCache {
-    fn get(&mut self, key: (u32, u64)) -> Option<Arc<[u8]>> {
+    fn get(&mut self, key: (u32, u64)) -> Option<&[u8]> {
         self.clock += 1;
         let (used, pixels) = self.tiles.get_mut(&key)?;
         *used = self.clock;
-        Some(pixels.clone())
+        Some(pixels)
     }
 
-    fn put(&mut self, key: (u32, u64), pixels: Arc<[u8]>) {
+    fn put(&mut self, key: (u32, u64), pixels: Box<[u8]>) {
         if pixels.len() > self.limit / 4 {
             return;
         }
@@ -288,6 +294,36 @@ impl TileCache {
     }
 }
 
+/// An unmodified top raster can hide the whole stack, even if a lower
+/// layer needs the general path. Its own pixels still have to cover the row.
+fn can_cover(layer: &Layer<'_>) -> bool {
+    matches!(layer.source, Source::Raster { .. })
+        && layer.style.visible
+        && !layer.style.clip
+        && layer.style.blend == sue_model::BlendMode::Normal
+        && layer.style.opacity == 1.0
+        && layer.mask.is_none()
+        && layer.bend.is_none()
+        && layer.plain()
+}
+
+/// A complete span of straight RGBA8 pixels, including both edges.
+/// Even one partially transparent pixel needs the ordinary blend.
+fn opaque_span<'a>(layer: &'a Layer<'_>, x: u32, y: u32, len: usize) -> Option<&'a [u8]> {
+    let RowSource::Pixels { bytes, left, .. } = layer.row(y) else {
+        return None;
+    };
+    let start = usize::try_from(i64::from(x).checked_sub(left)?)
+        .ok()?
+        .checked_mul(4)?;
+    let span = bytes.get(start..)?.get(..len)?;
+    span.as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p[3] == 255)
+        .then_some(span)
+}
+
 /// The rectangle `rect` (within one tile) of the screen image composited
 /// from `layers`: opaque RGBA8 rows over the checkerboard. Only the
 /// layers that show in the tile are gone through (see [`picks`]), read
@@ -296,9 +332,16 @@ impl TileCache {
 fn compose(layers: &[Layer<'_>], [x0, y0, x1, y1]: [u32; 4]) -> Vec<u8> {
     let kept = picks(layers, x0, y0);
     let plain = picks_plain(layers, &kept);
-    let mut out = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize * 4);
+    let top = kept
+        .last()
+        .map(|pick| &layers[pick.index])
+        .filter(|layer| can_cover(layer));
+    let stride = (x1 - x0) as usize * 4;
+    let mut out = Vec::with_capacity(stride * (y1 - y0) as usize);
     for y in y0..y1 {
-        if plain {
+        if let Some(span) = top.and_then(|layer| opaque_span(layer, x0, y, stride)) {
+            out.extend_from_slice(span);
+        } else if plain {
             let rows = pick_rows(layers, &kept, y);
             for x in x0..x1 {
                 let color = fold_plain_picked(layers, &kept, &rows, x);
@@ -525,13 +568,14 @@ impl Compositor {
         let mut changed = Vec::new();
         let mut todo = Vec::new();
         for piece in pieces {
-            match key(*piece, self).and_then(|key| self.tiles.get(key)) {
-                Some(pixels) => {
-                    if blit(&mut self.display, *piece, &pixels) {
-                        changed.push(*piece);
-                    }
+            if let Some(key) = key(*piece, self)
+                && let Some(pixels) = self.tiles.get(key)
+            {
+                if blit(&mut self.display, *piece, pixels) {
+                    changed.push(*piece);
                 }
-                None => todo.push(*piece),
+            } else {
+                todo.push(*piece);
             }
         }
         // In batches, so the tiles made and not yet written stay few.

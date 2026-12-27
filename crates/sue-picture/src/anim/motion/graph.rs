@@ -285,6 +285,38 @@ pub fn set_ease(
     super::ease_where(arena, layer, &[time], ease, |name| name == channel)
 }
 
+/// World Space cuts share the exact channel order of ordinary camera keys.
+pub(crate) const CAMERA_CHANNELS: [&str; 8] = super::camera3d::CHANNELS;
+
+/// Replace camera segments in one edit, without recalculating tangents
+/// around a cut. A rejected channel discards the whole proposal.
+pub(crate) fn camera_segments(
+    arena: &Arena,
+    layer: EntityId,
+    label: String,
+    mut change: impl FnMut(usize, &mut Curve, &mut BTreeSet<Time>) -> bool,
+) -> Option<Edit> {
+    let entity = arena.get_by_id(layer).ok()?;
+    let manual = property(entity);
+    if entity.property(MANUAL).is_some() && manual.is_none() {
+        return None;
+    }
+    let mut tracks = Tracks::new(arena, layer);
+    for (index, name) in CAMERA_CHANNELS.into_iter().enumerate() {
+        if let Some(value) = manual.and_then(|map| map.get(name))
+            && !matches!(value, Value::List(times) if times.iter().all(|t| matches!(t, Value::Time(_))))
+        {
+            return None;
+        }
+        if !tracks.write(name, false, |data| {
+            change(index, &mut data.curve, &mut data.manual)
+        }) {
+            return None;
+        }
+    }
+    Some(tracks.finish(arena, layer, label))
+}
+
 /// Accumulates multiple channel changes in a single component write. An
 /// untouched channel, even a curve owned by another applet, stays exact.
 pub(super) struct Tracks {

@@ -265,7 +265,7 @@ impl SuePaint {
                 inspector.target.layer,
                 time,
                 &view,
-                motion::Ease::Smooth,
+                self.extras.world.shots.for_camera(inspector.target.layer),
             );
             Self::apply(cx, doc::Edit::new(tr!("views-3d-use")).then(key));
             return;

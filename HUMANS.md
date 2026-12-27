@@ -2256,3 +2256,22 @@ The pose itself is shared by all frames. Choose the parent before keying
 the prop. To change parents later, first remove the prop's placement keys.
 Disabling the keys leaves them stored. If a joint disappears, Clear parent
 also repairs the link. Clear parent links before detaching a layer.
+
+### Save a shot and cut between camera views
+
+Select the World Space camera with the Object tool. Open Camera shots
+and click Save view. Type a name first, or let Sue number the shot.
+Pick a saved name to prepare an action. Use view recalls it on a still
+picture. On an active timeline, Key shot places that view at the playhead.
+Choose Smooth, Linear or Hold for new camera keys. Existing keys keep
+their easing. Previous key and Next key skip unrelated layer changes.
+
+Cut here keeps the preceding frames, switches instantly at the playhead
+and holds each camera channel up to its next key. Sue may add a key just
+before the cut to finish the incoming move. Manage can rename, replace
+or delete a view without altering keys already on the timeline.
+
+Under World layers, Find a layer searches both layer and parent names.
+Combine words in either order. The filter narrows the results to drawing
+planes, animations, figures, other models, children or layers with placement
+keys. Select a match to edit it, or press Enter for a single result.

@@ -15,6 +15,7 @@ mod geometry;
 pub mod import;
 mod parent;
 pub mod render;
+pub mod shots;
 pub use geometry::{
     face_viewer, fit_at_frame, fit_plane, move_at_depth, move_in_view, plane_in_view,
 };

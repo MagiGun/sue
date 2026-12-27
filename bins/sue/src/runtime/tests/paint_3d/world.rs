@@ -400,6 +400,93 @@ fn world_space_key_layer_and_drag_at_a_later_frame_are_separate_from_camera_keys
 }
 
 #[test]
+fn world_space_find_a_plane_by_name_without_changing_the_document() {
+    let (mut d, _, _) = arrange_plane("browse-world-layers");
+    click(&mut d, "Add 3D...");
+    click(&mut d, "House");
+    let start = arena_bytes(&d);
+    let depth = d.runtime.engine.history.depth();
+    let inspector = |d: &mut PaintDriver, name: &str| {
+        control(d, name);
+        d.settle(9);
+        let at = control(d, name).center();
+        click_property_at(d, at);
+    };
+    inspector(&mut d, "Find a layer");
+    inspector(&mut d, "Layer or parent name");
+    d.step(vec![egui::Event::Text("PLANE draw".into())]);
+    d.settle(5);
+    crate::runtime::tests::paint_anim::press(&mut d, egui::Key::Enter);
+    d.settle(7);
+    assert!(
+        step_named(&mut d, Vec::new())
+            .iter()
+            .any(|(label, _)| label == "Draw here"),
+        "Typed search must select the sole plane"
+    );
+    assert_eq!(d.runtime.engine.history.depth(), depth);
+    assert!(arena_bytes(&d) == start);
+}
+
+#[test]
+fn world_space_remember_and_cut_to_a_view_from_the_inspector() {
+    use sue_core::Time;
+    use sue_paint::anim::{self, motion};
+    let (mut d, camera, plane) = arrange_plane("shot-inspector");
+    let button = |d: &mut PaintDriver, label: &str| {
+        control(d, label);
+        d.settle(8);
+        let at = control(d, label).center();
+        click_property_at(d, at);
+    };
+    d.command("anim.timeline.new");
+    d.settle(3);
+    crate::runtime::tests::paint_anim::press(&mut d, egui::Key::Enter);
+    d.settle(6);
+    let rate = anim::timeline(&d.runtime.engine.world.arena, picture(&d))
+        .unwrap()
+        .rate;
+    let travel = |d: &PaintDriver, frame| {
+        motion::camera_at(
+            &d.runtime.engine.world.arena,
+            camera,
+            Time::from_frames(frame, rate),
+        )
+        .unwrap()
+        .travel
+    };
+    button(&mut d, "Camera shots");
+    button(&mut d, "Save view");
+    let saved = world::shots::list(&d.runtime.engine.world.arena, camera).unwrap();
+    assert_eq!(saved[0].name, "Shot 1");
+    click(&mut d, "Fly");
+    d.settle(4);
+    let from = stage_center(&d);
+    d.drag(from, from - vec2(0., 53.), egui::PointerButton::Primary);
+    d.settle(6);
+    button(&mut d, "Key Camera");
+    let moved = travel(&d, 0);
+    assert!(moved > 0.);
+    for _ in 0..7 {
+        d.command("anim.next");
+    }
+    d.settle(4);
+    let depth = d.runtime.engine.history.depth();
+    let before = arena_bytes(&d);
+    button(&mut d, "Cut here");
+    assert_eq!(d.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(travel(&d, 6), moved);
+    assert_eq!(travel(&d, 7), 0.);
+    assert!(!motion::placement_keyed(
+        &d.runtime.engine.world.arena,
+        plane
+    ));
+    d.command("edit.undo");
+    d.settle(4);
+    assert!(arena_bytes(&d) == before);
+}
+
+#[test]
 fn world_space_camera_mode_keys_travel_and_leaves_the_plane_alone() {
     use sue_core::Time;
     use sue_paint::anim::{self, motion};

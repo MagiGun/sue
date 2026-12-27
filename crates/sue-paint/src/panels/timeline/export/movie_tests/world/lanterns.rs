@@ -858,7 +858,6 @@ fn write_lantern_trial() {
 #[ignore = "time Lantern Tide projections and record or compare SUE_TIDE_BENCH"]
 fn benchmark_lantern_tide() {
     use std::fs;
-    use std::time::Duration;
     use sue_platform::time::Instant;
 
     let Some(root) = std::env::var_os("SUE_TIDE_BENCH") else {
@@ -916,22 +915,105 @@ fn benchmark_lantern_tide() {
         fs::create_dir(&dir).unwrap();
     }
     for (index, frame) in frames.iter().enumerate() {
-        let path = dir.join(format!("{index:03}.rgba"));
-        let actual = frame.bytes().unwrap();
-        assert_eq!(actual.len(), (SIZE[0] * SIZE[1] * 4) as usize);
+        check_frame(&dir, record, index, frame.bytes().unwrap());
+    }
+    report_times(times, [w, h], record, &dir);
+}
+
+/// Time the CPU canvas from setting a resolved view through projection,
+/// tile composition, caching and display. A faded camera forces the normal
+/// blend over the checkerboard. Keep only one previous frame in addition
+/// to the compositor, and check every byte outside the timer.
+#[test]
+#[ignore = "time Lantern Tide canvas and record or compare SUE_TIDE_BENCH"]
+fn benchmark_lantern_canvas() {
+    use crate::composite::Compositor;
+    use sue_platform::time::Instant;
+
+    let Some(root) = std::env::var_os("SUE_TIDE_BENCH") else {
+        return;
+    };
+    assert_eq!(crate::composite::workers(), 1, "set SUE_THREADS=1");
+    let shrink = std::env::var("SUE_TIDE_SHRINK").map_or(1, |s| s.parse::<u32>().unwrap());
+    assert!((1..=SIZE[1]).contains(&shrink));
+    let [w, h] = SIZE.map(|n| n.div_ceil(shrink));
+    let Scene {
+        arena,
+        picture,
+        camera,
+        ..
+    } = lantern_tide();
+    for mode in ["opaque", "faded"] {
+        let dir = std::path::PathBuf::from(&root).join(format!("canvas-{mode}-{w}x{h}-s{shrink}"));
+        let record = !dir.try_exists().unwrap();
         if record {
-            fs::write(&path, actual).unwrap();
-        } else {
-            let expected = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            assert_eq!(expected.len(), actual.len(), "frame {index} byte count");
-            if let Some(i) = expected.iter().zip(actual).position(|(a, b)| a != b) {
-                panic!(
-                    "frame {index}, RGBA byte {i}: expected {}, got {}",
-                    expected[i], actual[i]
-                );
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::create_dir(&dir).unwrap();
+        }
+        let mut screen = Compositor::new(picture);
+        let mut previous = Vec::new();
+        let mut times = Vec::with_capacity(LENGTH as usize);
+        for index in 0..LENGTH {
+            let mut frame = anim::frame_view(&arena, picture, index, None, Some(true)).unwrap();
+            let view = View3D {
+                fast: shrink > 1,
+                shrink,
+                ..frame.view_3d(camera).expect("animated World Space camera")
+            };
+            frame.views_3d.push((camera, view));
+            if mode == "faded" {
+                frame.opacities.insert(0, (camera, 0.5));
             }
+            if index == 0 {
+                let mut warm = Compositor::new(picture);
+                warm.set_view(Some(frame.clone()));
+                assert!(warm.sync(&arena));
+            }
+            let start = Instant::now();
+            screen.set_view(Some(frame));
+            let changed = screen.sync(&arena);
+            let (pixels, size, _) = screen.display();
+            times.push(start.elapsed());
+            assert!(
+                changed && pixels != previous.as_slice(),
+                "held {mode} frame {index}"
+            );
+            assert_eq!(size, SIZE);
+            check_frame(&dir, record, index as usize, pixels);
+            previous.clear();
+            previous.extend_from_slice(pixels);
+        }
+        report_times(times, [w, h], record, &dir);
+    }
+}
+
+fn check_frame(dir: &std::path::Path, record: bool, index: usize, actual: &[u8]) {
+    use std::fs;
+
+    let path = dir.join(format!("{index:03}.rgba"));
+    assert_eq!(actual.len(), (SIZE[0] * SIZE[1] * 4) as usize);
+    if record {
+        fs::write(&path, actual).unwrap();
+    } else {
+        let expected = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(expected.len(), actual.len(), "frame {index} byte count");
+        if let Some(i) = expected.iter().zip(actual).position(|(a, b)| a != b) {
+            panic!(
+                "frame {index}, RGBA byte {i}: expected {}, got {}",
+                expected[i], actual[i]
+            );
         }
     }
+}
+
+fn report_times(
+    mut times: Vec<std::time::Duration>,
+    [w, h]: [u32; 2],
+    record: bool,
+    dir: &std::path::Path,
+) {
+    use std::time::Duration;
+
     let total = times.iter().sum::<Duration>().as_secs_f64();
     let count = times.len();
     times.sort_unstable();

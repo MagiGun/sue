@@ -19,6 +19,12 @@ use sue_wm::{AppletContext, ArenaEdit};
 const ACTIONS: &[(&str, &str)] = &[
     ("list", "camera frame"),
     ("new_camera", "name"),
+    ("save_shot", "camera name frame"),
+    ("replace_shot", "camera shot frame"),
+    ("rename_shot", "camera shot name"),
+    ("delete_shot", "camera shot"),
+    ("use_shot", "camera shot frame ease"),
+    ("cut_shot", "camera shot frame"),
     ("new_plane", "camera frame name"),
     ("add_model", "camera frame model name"),
     ("attach", "camera member"),
@@ -73,6 +79,7 @@ pub(super) fn schema() -> Value {
     let mut properties = json!({
         "action": {"type":"string", "enum":names,
             "description":ACTIONS.iter().map(|(action,fields)| format!("{action} accepts {fields}")).collect::<Vec<_>>().join(". ")},
+        "shot":{"type":"integer","minimum":0,"maximum":world::shots::MAX_SHOTS-1,"description":"Zero-based index in this camera's shots from list. Refresh after deleting shots."},
         "camera": {"type":"string", "format":"uuid", "description":"World camera ID. Defaults to the topmost camera."},
         "member": {"type":"string", "format":"uuid", "description":"Member ID from list. For attach, an unattached raster or model layer in this picture."},
         "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys, new_cel, duplicate_cel and mark_cel. Sampling defaults to frame 0."},
@@ -81,7 +88,7 @@ pub(super) fn schema() -> Value {
         "preset":{"type":"string","description":"A pose name from rig."},
         "snap":{"type":"boolean","description":"Move to parent or joint when binding. Defaults to false, preserving world placement."},
         "role": {"type":"string","enum":Role::ALL.into_iter().map(Role::name).chain(["clear"]).collect::<Vec<_>>()},
-        "name": {"type":"string", "minLength":1, "maxLength":128, "description":"Optional new layer name."},
+        "name": {"type":"string", "minLength":1, "maxLength":128, "description":"Layer name, or a unique shot name of up to 80 characters for save_shot and rename_shot."},
         "model": {"type":"string", "enum":models().collect::<Vec<_>>()},
         "facing": {"type":"string", "enum":["camera","fixed","inherit","align"],
             "description":"Follow camera, use stored angles, inherit world default, or turn toward this shot once and stay fixed."},
@@ -95,6 +102,7 @@ pub(super) fn schema() -> Value {
         "description": concat!(
             "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
             "Use new_camera, then new_plane, add_model (model required), or attach. ",
+            "save_shot remembers the playhead lens under a name. list returns shots and camera_keys. use_shot keys a move, cut_shot changes instantly and holds. Both need frame on a timeline. ",
             "For a figure use rig for joints, rotation limits and presets, then pose with a preset or joint and bend, twist or swing in degrees. Poses apply across frames. ",
             "bind follows a parent or joint. release unlinks at the displayed position. Place and key offsets in local placement; world_placement is evaluated. ",
             "animate_plane converts a member to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
@@ -307,6 +315,54 @@ fn apply_pose(
         .ok_or_else(|| "Could not draw the posed model".into())
 }
 
+fn edit_shot(
+    arena: &Arena,
+    camera: EntityId,
+    args: &Value,
+    reply: &mut Value,
+    view: View3D,
+    time: Option<Time>,
+    ease: motion::Ease,
+) -> Result<Edit, String> {
+    use world::shots;
+    let action = args["action"].as_str().ok_or("Missing action")?;
+    let list = shots::list(arena, camera)?;
+    let name = || args["name"].as_str().ok_or("Expected a unique shot name");
+    if action == "save_shot" {
+        reply["shot"] = json!(list.len());
+        return shots::remember(arena, camera, name()?, &view);
+    }
+    let index = args["shot"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|&i| i < list.len())
+        .ok_or("Expected an existing shot index from list")?;
+    reply["shot"] = json!(index);
+    match action {
+        "delete_shot" => shots::delete(arena, camera, index),
+        "rename_shot" => shots::rename(arena, camera, index, name()?),
+        "replace_shot" => shots::replace(arena, camera, index, &view),
+        "use_shot" | "cut_shot" => {
+            if time.is_some() && args.get("frame").is_none() {
+                return Err("Specify frame for this shot".into());
+            }
+            let lens_view = list[index].view(view);
+            reply["view"] = lens(&lens_view);
+            if action == "cut_shot" {
+                shots::cut(
+                    arena,
+                    camera,
+                    time.ok_or("Create a timeline before cutting")?,
+                    &lens_view,
+                )
+            } else {
+                shots::recall(arena, camera, index, time, ease)
+            }
+        }
+        _ => Err("Unknown shot action".into()),
+    }
+}
+
 fn named(args: &Value, id: EntityId, edit: Edit) -> Edit {
     match args["name"].as_str() {
         Some(name) => edit.then(Rename::new(id, name.trim())),
@@ -394,6 +450,23 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         .unwrap_or_else(|| View3D::of(camera_layer));
     let writable = !picture::is_locked(picture) && editable(arena, pic, camera);
     if action == "list" {
+        match world::shots::list(arena, camera) {
+            Ok(saved) => {
+                reply["shots"] = Value::Array(
+                    saved
+                        .iter()
+                        .enumerate()
+                        .map(|(index, shot)| {
+                            json!({
+                                "index":index,"name":shot.name,"view":lens(&shot.view(view))
+                            })
+                        })
+                        .collect(),
+                )
+            }
+            Err(message) => reply["shots_error"] = json!(message),
+        }
+        reply["camera_keys"] = json!(world::shots::key_frames(arena, camera));
         reply["view"] = lens(&view);
         reply["name"] = json!(camera_layer.name());
         reply["editable"] = json!(writable);
@@ -435,6 +508,10 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         return Err("Camera view contains a non-finite value".into());
     }
     let num = |key: &str, value: f32| args[key].as_f64().map_or(value, |n| n as f32);
+    if action.ends_with("_shot") {
+        let edit = edit_shot(arena, camera, args, &mut reply, view, time, ease)?;
+        return Ok((Some(edit), reply));
+    }
     if action == "key_camera" {
         let t = time.ok_or("Create a timeline before adding a camera key")?;
         view.yaw = num("yaw", view.yaw);
@@ -666,6 +743,42 @@ mod tests {
         );
         edit.revert(&mut arena).unwrap();
         assert_eq!(call(&mut arena, pic, list), state);
+    }
+
+    #[test]
+    fn world_tool_shots_round_trip_cut_and_seek_without_layer_keys() {
+        let mut arena = Arena::new();
+        let pic = scene(&mut arena);
+        let mut ask = |args| call(&mut arena, pic, args);
+        let shot = ask(json!({"action":"save_shot","name":"Normal"}));
+        assert_eq!(shot["shot"], 0);
+        let p = ask(json!({"action":"new_plane"}));
+        let folder = ask(json!({"action":"animate_plane","member":p["member"]}));
+        ask(json!({"action":"key_placement","frame":2,"member":folder["member"],"x":0.5}));
+        ask(json!({"action":"key_camera","frame":6,"travel":0.9,"yaw":60}));
+        ask(json!({"action":"save_shot","name":"Close","frame":6}));
+        ask(json!({"action":"rename_shot","shot":0,"name":"Wide"}));
+        let listing = ask(json!({"action":"list"}));
+        assert_eq!(listing["shots"][0]["name"], "Wide");
+        assert_eq!(listing["camera_keys"], json!([0, 6]));
+        let before = ask(json!({"action":"list","frame":5}))["view"].clone();
+        ask(json!({"action":"cut_shot","frame":7,"shot":0}));
+        assert_eq!(ask(json!({"action":"list","frame":7}))["view"]["yaw"], 0.);
+        assert_eq!(ask(json!({"action":"list","frame":6}))["view"]["yaw"], 60.);
+        let after = ask(json!({"action":"list","frame":5}))["view"].clone();
+        assert!((before["yaw"].as_f64().unwrap() - after["yaw"].as_f64().unwrap()).abs() < 0.0001);
+        ask(json!({"action":"use_shot","frame":13,"shot":1,"ease":"linear"}));
+        assert_eq!(ask(json!({"action":"list","frame":13}))["view"]["yaw"], 60.);
+        ask(json!({"action":"delete_shot","shot":0}));
+        assert_eq!(ask(json!({"action":"list"}))["shots"][0]["name"], "Close");
+        for invalid in [
+            json!({"action":"cut_shot","shot":0}),
+            json!({"action":"use_shot","shot":1,"frame":8}),
+            json!({"action":"save_shot","name":"Close"}),
+            json!({"action":"delete_shot","shot":-1}),
+        ] {
+            assert!(plan(&arena, pic, &invalid).is_err(), "{invalid}");
+        }
     }
 
     #[test]

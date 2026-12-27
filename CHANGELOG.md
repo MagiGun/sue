@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Save camera views in World Space, recall a framing, key a camera move or cut to a new angle. Search world layers by their own or their parent's name. Canvas tiles can now copy fully covered rows directly from an opaque raster.
+
 - Add a drawing figure directly to World Space and attach a prop, drawing or another figure to a layer or joint. Move the parent and key the prop's offset separately. Imported humanoid posing now recognizes straight limb chains with neutral helper bones.
 
 - Duplicate an exposed drawing from Animation, the timeline, or World Space. Mark a drawing as a key, breakdown or in-between, and jump between key drawings on its track.

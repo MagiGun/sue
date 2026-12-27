@@ -155,7 +155,7 @@ impl SuePaint {
                 layer,
                 time,
                 &view,
-                motion::Ease::Smooth,
+                self.extras.world.shots.for_camera(layer),
             )))
         } else {
             crate::three::set_view(arena, layer, &view, &label)

@@ -5048,3 +5048,15 @@ drive children. PlacementFrame freezes the parent transform for a gesture
 and converts the changed world channels back to local values.
 The desktop MCP world tool exposes rig, pose, bind and release. See
 [the agent guide](docs/local-mcp.md) for the numeric coordinate convention.
+
+### Save a shot and cut between camera views
+
+three::world::shots keeps up to 64 named eight-channel camera snapshots
+on the camera layer. The versioned property round-trips with the picture.
+Recall combines the stored channels with the current rendering settings.
+Camera-only cuts preserve the prefix of smooth curves at the last frame
+before the cut and preserve unrelated channels. The layer search keeps
+only row metadata and lays out visible results. Fully opaque spans of an
+unmodified top raster skip lower layers. Translucent pixels, masks,
+clipping and transforms still use compositing. Finished tiles are owned
+by the cache and borrowed when copying to the display.

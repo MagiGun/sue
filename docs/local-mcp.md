@@ -121,6 +121,26 @@ settings changes. It does not identify the current pointer, dialog or playhead.
    `{"action":"save","name":"Flight.sue"}`. To verify the result, start
    a second session and open it with `{"action":"open","name":"Flight.sue"}`.
 
+## Reuse a view and make a cut
+
+The `sue_world` list includes this camera's `shots` and `camera_keys`.
+A shot stores a lens, angles, pan and travel. Layer positions, poses and
+lighting stay independent. Camera keys are zero-based frame numbers. They
+exclude object transforms, opacity and drawing changes.
+
+- `{"action":"save_shot","name":"Courtyard","frame":0}` remembers the
+  sampled camera and returns a zero-based shot index. A camera can have
+  64 views with different names of up to 80 characters.
+- `{"action":"use_shot","shot":0,"frame":12,"ease":"smooth"}` keys a
+  move to that view. An existing key keeps its interpolation. On a still
+  picture, omit frame to set the camera directly.
+- `{"action":"cut_shot","shot":0,"frame":24}` cuts to the selected framing.
+  Sue preserves earlier frames and holds each camera channel until its
+  next key. A key can appear on frame 23 to finish the previous move.
+- `replace_shot` takes a shot index and a frame. `rename_shot` takes a shot
+  index and a name. `delete_shot` takes the shot index. These operations
+  keep existing keys intact. Refresh `list` after removing a shot.
+
 ## Attach artwork to a figure
 
 In a World Space camera, call `sue_world` with these actions. Use each
