@@ -44,7 +44,7 @@ use sue_brush::paint::Colors;
 use sue_brush::paint::overflow::Region;
 use sue_brush::raster::PixelRect;
 use sue_brush::replay::{self, Recorder};
-use sue_brush::worker::{Brush, Canvas, Landing, LiveView, StrokeWorker};
+use sue_brush::worker::{Brush, Canvas, LiveView, StrokeWorker};
 use sue_core::EntityId;
 use sue_core::ReversibleTransaction;
 use sue_core::txn::Batch;
@@ -61,6 +61,8 @@ use crate::studio::{Gesture, Shaping, SuePaint};
 use crate::tools::{SubTool, Tool};
 use crate::vector::LineBrush;
 
+mod lane;
+pub(crate) use lane::Lane;
 mod plane;
 use plane::Plane;
 
@@ -155,6 +157,7 @@ struct Keep {
 /// A stroke of the engine under way.
 #[derive(Debug)]
 pub(crate) struct EngineStroke {
+    /// Empty while an earlier contact still owns the layer and live view.
     copies: Vec<Copy>,
     brush: Brush,
     settings: Settings,
@@ -168,6 +171,8 @@ pub(crate) struct EngineStroke {
     keep: Option<Keep>,
     /// The layer.
     layer: EntityId,
+    /// Only contacts on the same picture and raster can share the queue.
+    picture: EntityId,
     /// The raster the stroke is drawn on: the layer's, or its mask's.
     target: EntityId,
     /// Where the stroke's pixel `(0, 0)` is in the picture.
@@ -179,6 +184,7 @@ pub(crate) struct EngineStroke {
     /// the compositor shows it until the lift.
     lay: Option<Lay>,
     label: String,
+    color: [u8; 3],
     eraser: bool,
     /// The stream source whose samples are the stroke's; `None` when the
     /// pointer's events are.
@@ -459,12 +465,12 @@ impl EngineStroke {
     /// The workers for every copy of `brush` drawn as `settings` say: one
     /// for all of them on `canvas` (paint behaviours), else one each.
     fn start(
+        pool: Arc<sue_core::JobPool>,
         brush: &Brush,
         settings: Settings,
         transforms: &[[f32; 6]],
         canvas: Option<&Canvas>,
     ) -> Vec<Copy> {
-        let pool = crate::composite::share_brush_pool();
         if let Some(canvas) = canvas {
             let worker = StrokeWorker::start_on(pool, brush, settings, canvas.clone());
             let live = worker.live();
@@ -895,21 +901,35 @@ pub(crate) const SMART_HOLD: &str = "sue_paint.smart_shape_hold";
 /// Length of long-press, in seconds (0.1 to 5).
 pub(crate) const SMART_HOLD_SECONDS: &str = "sue_paint.smart_shape_hold_seconds";
 
+/// The end of this contact, starting just after its Down or at the first
+/// packet of a following frame. An Up and the next Down may arrive in
+/// one frame, even at exactly the same position.
+fn contact_end(stream: &[PenSample], source: PenSource, from: usize) -> usize {
+    for (i, sample) in stream.iter().enumerate().skip(from) {
+        if sample.source == source {
+            match sample.kind {
+                PenKind::Up => return i + 1,
+                PenKind::Down => return i,
+                PenKind::Move => {}
+            }
+        }
+    }
+    stream.len()
+}
+
 impl SuePaint {
     /// Takes this frame's pen samples from the stream and keeps those
-    /// since the latest touch down, for a stroke that starts with it (at
+    /// since its first touch down, for strokes that start with it (at
     /// most [`PENDING`], the newest). Keep the tool end of each press
     /// separate from subsequent hover, cancellation and lift packets.
     pub(crate) fn engine_take_samples(&mut self) -> Vec<(Pos2, bool)> {
         let mut presses = Vec::new();
+        let drawing = matches!(&self.gesture, Some(Gesture::Engine(stroke)) if !stroke.lifted);
         for sample in sue_platform::stylus::take_pen_samples() {
-            // (A stroke that has lifted and is only settling is no
-            // stroke under way.)
-            let drawing = matches!(&self.gesture, Some(Gesture::Engine(stroke)) if !stroke.ending);
-            if sample.kind == PenKind::Down && !drawing {
-                self.pen_stream.clear();
-            }
             if sample.kind == PenKind::Down {
+                if !drawing && presses.is_empty() {
+                    self.pen_stream.clear();
+                }
                 presses.push((Pos2::new(sample.pos[0], sample.pos[1]), sample.eraser));
             }
             if self.pen_stream.len() >= PENDING {
@@ -1000,6 +1020,12 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) -> bool {
+        // Canvas input leaves the preceding lift here until this press
+        // succeeds. A rejected press must not lose that stroke.
+        let waiting = self.engine_ending();
+        if waiting {
+            self.engine_make_room(cx);
+        }
         // A layer that keyframes or a keyed folder move takes the stroke
         // where it shows (Edit Layers with Active Keyframes on, or a cel in
         // a keyed folder).
@@ -1063,7 +1089,7 @@ impl SuePaint {
             return false;
         }
         // Prefer the pen's own landing to a mouse event emulating it.
-        let down = self.pen_stream.iter().rposition(|sample| {
+        let down = self.pen_stream.iter().position(|sample| {
             sample.kind == PenKind::Down
                 && Pos2::new(sample.pos[0], sample.pos[1]).distance(pos) <= NEAR
         });
@@ -1204,7 +1230,11 @@ impl SuePaint {
                 .as_ref()
                 .map(|(selection, offset)| Arc::new(selection_region(selection, *offset)));
             let canvas = Canvas {
-                snapshot: doc::raster(arena, target).cloned(),
+                snapshot: if waiting {
+                    None
+                } else {
+                    doc::raster(arena, target).cloned()
+                },
                 keep_alpha: lock,
                 copies: if transforms.len() > 1 {
                     transforms.clone()
@@ -1237,8 +1267,8 @@ impl SuePaint {
             Some((canvas, brush)) => (brush, Some(canvas)),
             None => (brush, None),
         };
-        // The press is the stream's latest touch down near it, with the
-        // samples after it; else the pointer's events are the samples.
+        // Match presses in order and leave later packets for their own
+        // press, falling back to pointer events without a matching Down.
         let mut settings = Settings::new(Device::Pen);
         settings.scale = zoom;
         let mut first = Vec::new();
@@ -1247,13 +1277,14 @@ impl SuePaint {
                 let source = self.pen_stream[at].source;
                 settings.device = stream_device(&self.pen_stream[at], &self.pen_stream[at + 1..]);
                 settings.curve = self.pen_curve;
-                let stream = std::mem::take(&mut self.pen_stream);
+                let end = contact_end(&self.pen_stream, source, at + 1);
                 first.extend(
-                    stream[at..]
+                    self.pen_stream[at..end]
                         .iter()
                         .filter(|sample| sample.source == source)
                         .map(|sample| self.engine_sample(sample, viewport, size, input_offset)),
                 );
+                self.pen_stream.drain(..end);
                 Some(source)
             }
             None => {
@@ -1292,7 +1323,17 @@ impl SuePaint {
                     .unwrap_or_default(),
             ),
         });
-        let copies = EngineStroke::start(&brush, settings, &transforms, canvas.as_ref());
+        let copies = if waiting {
+            Vec::new()
+        } else {
+            EngineStroke::start(
+                self.extras.strokes.pool(),
+                &brush,
+                settings,
+                &transforms,
+                canvas.as_ref(),
+            )
+        };
         let mut stroke = EngineStroke {
             copies,
             brush,
@@ -1301,11 +1342,13 @@ impl SuePaint {
             canvas,
             keep,
             layer: info.id,
+            picture: doc.picture,
             target,
             offset,
             plane,
             lay,
             label: crate::localize(&sub.name),
+            color: self.drawing_color(),
             eraser,
             source,
             last: Sample::new(Kind::Down, local, self.clock.0),
@@ -1334,7 +1377,11 @@ impl SuePaint {
         for sample in first {
             stroke.input(sample);
         }
-        if stroke.plane.is_none()
+        if waiting {
+            if let Some(Gesture::Engine(previous)) = self.gesture.take() {
+                self.extras.strokes.earlier.push_back(previous);
+            }
+        } else if stroke.plane.is_none()
             && stroke.lay.is_none()
             && let Some(doc) = self.docs.get_mut(self.active)
         {
@@ -1380,12 +1427,16 @@ impl SuePaint {
         let (Some(source), offset) = (stroke.source, stroke.input_offset()) else {
             return;
         };
-        let stream = std::mem::take(&mut self.pen_stream);
-        let samples: Vec<Sample> = stream
+        if stroke.lifted {
+            return;
+        }
+        let end = contact_end(&self.pen_stream, source, 0);
+        let samples: Vec<Sample> = self.pen_stream[..end]
             .iter()
             .filter(|sample| sample.source == source)
             .map(|sample| self.engine_sample(sample, viewport, size, offset))
             .collect();
+        self.pen_stream.drain(..end);
         let Some(Gesture::Engine(stroke)) = &mut self.gesture else {
             return;
         };
@@ -1433,6 +1484,9 @@ impl SuePaint {
                 _ => stroke.held = Some((now, last.time, last.pos)),
             }
         }
+        // The pen above always addresses the newest contact. Only the
+        // oldest owns the raster and live display until its edit lands.
+        let stroke = self.extras.strokes.earlier.front_mut().unwrap_or(stroke);
         let mut dirty: Vec<_> = stroke
             .copies
             .iter_mut()
@@ -1472,8 +1526,13 @@ impl SuePaint {
                 }
             }
         }
-        if settled && let Some(Gesture::Engine(stroke)) = self.gesture.take() {
-            self.engine_end(*stroke, cx);
+        if settled {
+            if let Some(stroke) = self.extras.strokes.earlier.pop_front() {
+                self.engine_end(*stroke, cx);
+                self.engine_next(cx);
+            } else if let Some(Gesture::Engine(stroke)) = self.gesture.take() {
+                self.engine_end(*stroke, cx);
+            }
         }
     }
 
@@ -1539,18 +1598,14 @@ impl SuePaint {
             .iter()
             .map(|copy| copy.worker.work_left(each))
             .fold(0, u64::saturating_add);
-        if left > SETTLE_HERE || stroke.span() > SETTLE_SPAN {
-            if stroke.lay.is_none()
-                && let Some(raster) = doc::raster(&cx.world.arena, stroke.target)
-                && let Some(copy) = stroke.copies.first_mut()
-            {
-                copy.worker.settle(Landing {
-                    raster: raster.clone(),
-                    layer: stroke.target,
-                    label: stroke.label.clone(),
-                });
-            }
-            stroke.ending = true;
+        // Without threads, poll owns the frame's slice, even for a
+        // short lift. A waiting stroke has no workers until its turn.
+        if stroke.copies.is_empty()
+            || self.extras.strokes.pool().threads() == 0
+            || left > SETTLE_HERE
+            || stroke.span() > SETTLE_SPAN
+        {
+            stroke.land_later(&cx.world.arena);
             self.gesture = Some(Gesture::Engine(stroke));
             return;
         }
@@ -1565,6 +1620,17 @@ impl SuePaint {
         samples: Vec<Sample>,
         cx: &mut AppletContext<'_>,
     ) {
+        if stroke.copies.is_empty() {
+            // Nothing to retract from the layer. The visible stroke
+            // belongs to an earlier pen lift.
+            stroke.raw.clear();
+            stroke.reach = None;
+            stroke.lifted = false;
+            for sample in samples {
+                stroke.send(sample);
+            }
+            return;
+        }
         let (visible, step) = self.on_screen;
         let plain = stroke.lay.is_none();
         let mut rects = Vec::new();
@@ -1578,6 +1644,7 @@ impl SuePaint {
             doc.compositor.set_live(&cx.world.arena, None);
         }
         let fresh = EngineStroke::start(
+            self.extras.strokes.pool(),
             &stroke.brush,
             stroke.settings,
             &stroke.transforms,
@@ -1725,6 +1792,7 @@ impl SuePaint {
             plane,
             lay,
             label,
+            color,
             eraser,
             keep,
             transforms,
@@ -1737,7 +1805,10 @@ impl SuePaint {
         drop(canvas);
         let lives: Vec<Arc<LiveView>> = copies.iter().map(|copy| Arc::clone(&copy.live)).collect();
         let mut finished = Vec::new();
-        for copy in copies {
+        for mut copy in copies {
+            if lay.is_none() {
+                copy.worker.commit_without_last_preview();
+            }
             let mut done = copy.worker.finish();
             if let Some(done) = done.as_mut() {
                 // The layer is written next: the stroke's snapshot of it
@@ -1777,14 +1848,20 @@ impl SuePaint {
                             finished.commit(raster, [0, 0], target, &label).ok()
                         }
                     });
-                let rects = edit.as_ref().map_or_else(Vec::new, |edit| {
-                    tile_rects(
-                        edit.patches()
-                            .iter()
-                            .map(|patch| [patch.x as i32, patch.y as i32]),
-                        offset,
-                    )
-                });
+                // Replace the last preview and clear its provisional
+                // tail, even on tiles with no committed pixel changes.
+                let mut origins: Vec<_> = finished
+                    .iter_mut()
+                    .flatten()
+                    .flat_map(sue_brush::worker::Stroke::take_dirty)
+                    .map(|key| key.origin())
+                    .collect();
+                if let Some(edit) = &edit {
+                    origins.extend(edit.patches().iter().map(|p| [p.x as i32, p.y as i32]));
+                }
+                origins.sort_unstable_by_key(|[x, y]| (*y, *x));
+                origins.dedup();
+                let rects = tile_rects(origins.into_iter(), offset);
                 (edit.into_iter().collect(), rects)
             }
         };
@@ -1823,7 +1900,7 @@ impl SuePaint {
             let edit = crate::vector::keep(&mut cx.world.arena, layer, old, &lines, pixels, &label);
             cx.record(ArenaEdit(edit));
             if !eraser {
-                self.recent.push(self.drawing_color());
+                self.recent.push(color);
             }
             return;
         }
@@ -1837,20 +1914,25 @@ impl SuePaint {
             cx.record(ArenaEdit(batch));
         }
         if !eraser {
-            self.recent.push(self.drawing_color());
+            self.recent.push(color);
         }
     }
 
     /// Gives the stroke under way up: nothing of it stays.
     pub(super) fn engine_abandon(&mut self, cx: &mut AppletContext<'_>) {
         if self.engine_ending() {
-            // Its pen lifted: the stroke was drawn, and stays.
-            self.engine_settle(cx);
+            // A second finger cannot cancel an earlier completed contact.
             return;
         }
         let Some(Gesture::Engine(mut stroke)) = self.gesture.take() else {
             return;
         };
+        if stroke.copies.is_empty() {
+            // This contact has never painted. Restore the previous
+            // lifted stroke without disturbing its worker or live view.
+            self.gesture = self.extras.strokes.earlier.pop_back().map(Gesture::Engine);
+            return;
+        }
         let (visible, step) = self.on_screen;
         let rects = stroke
             .lay
@@ -1881,6 +1963,7 @@ impl SuePaint {
     /// the pen last was. A stroke that has lifted and is still being laid
     /// is waited for here, and lands.
     pub(crate) fn engine_settle(&mut self, cx: &mut AppletContext<'_>) {
+        self.engine_drain(cx);
         // Any other gesture is left to end its own way (a 3D drag must
         // not be dropped with its preview in the layer).
         if !matches!(self.gesture, Some(Gesture::Engine(_))) {

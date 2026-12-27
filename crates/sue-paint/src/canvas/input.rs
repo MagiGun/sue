@@ -382,9 +382,10 @@ impl SuePaint {
                     pressed: true,
                     modifiers,
                 } => {
-                    // A stroke still settling lands first, so the press
-                    // finds the picture as that stroke leaves it.
-                    if self.engine_ending() {
+                    // A button above the drawing can change the layer,
+                    // tool or selection before the next canvas frame.
+                    if self.engine_ending() && (blocked || !viewport.contains(pos) || covered(pos))
+                    {
                         self.engine_settle(cx);
                     }
                     // Change Canvas Size open: its box's handles take
@@ -402,7 +403,7 @@ impl SuePaint {
                     // within one frame: nothing is hovered by the frame's
                     // end, yet the touch was on the canvas.
                     if blocked
-                        || self.gesture.is_some()
+                        || (self.gesture.is_some() && !self.engine_ending())
                         || self.touches.len() >= 2
                         || !viewport.contains(pos)
                         || !(response.hovered() || gone || self.touch.pen.is_some())
@@ -424,6 +425,22 @@ impl SuePaint {
                             ctx.request_repaint();
                         }
                     }
+                    // Only an ordinary raster contact can wait in line.
+                    // Decide after resolving the actual end of the pen.
+                    let modifiers = modifiers | self.touch.modifiers();
+                    let pan = button == PointerButton::Primary
+                        && self.finger_moves_view(cx)
+                        && self.transform.is_none()
+                        && self.warp.is_none();
+                    if self.engine_ending()
+                        && (button != PointerButton::Primary
+                            || pan
+                            || space
+                            || modifiers != egui::Modifiers::NONE
+                            || !self.engine_can_follow(&cx.world.arena))
+                    {
+                        self.engine_settle(cx);
+                    }
                     // A stroke is a drag, so the usual click-based change
                     // of keyboard focus need not run. Delete now belongs
                     // to the canvas, even after a timeline edit.
@@ -439,21 +456,12 @@ impl SuePaint {
                     match button {
                         // Draw with Fingers affects painting. A single finger can still
                         // manipulate a transform or pin. Two fingers move the view.
-                        PointerButton::Primary
-                            if self.finger_moves_view(cx)
-                                && self.transform.is_none()
-                                && self.warp.is_none() =>
-                        {
+                        PointerButton::Primary if pan => {
                             self.gesture = Some(Gesture::Pan { last: pos });
                         }
-                        PointerButton::Primary => self.press(
-                            pos,
-                            modifiers | self.touch.modifiers(),
-                            space,
-                            viewport,
-                            size,
-                            cx,
-                        ),
+                        PointerButton::Primary => {
+                            self.press(pos, modifiers, space, viewport, size, cx)
+                        }
                         // The middle button scrolls and a right-click picks
                         // a color, as in Clip Studio Paint, unless the
                         // Modifier Key Settings give them other tools.

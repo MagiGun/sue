@@ -2388,3 +2388,15 @@ In Watercolor edge, Scale edge with tip gives narrow tips a finer rim.
 Set Range and Blurring width for a round 60 px tip. The line below the
 settings shows the adjusted range and blur for the current size and
 thickness. Turn scaling off to keep a fixed width.
+
+### Fast successive brush strokes
+
+On a regular raster layer, keep drawing after lifting the pen. The next
+stroke can start while the previous one settles. A wet brush picks up the
+new paint once the earlier mark lands. Very large strokes may appear a
+little behind the tip. Undo takes off the last completed stroke, including
+a quick tap in a run of lines. Try a faint line followed by a heavy one.
+
+Save and Undo can wait for pending work. Selections, mask painting, vector
+layers and drawing through a World Space camera still finish edits in
+order before the next stroke starts.

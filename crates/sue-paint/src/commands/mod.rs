@@ -107,9 +107,7 @@ impl SuePaint {
         }
         // A lifted stroke its worker is still laying lands first, so the
         // command finds the picture and the history in order.
-        if self.engine_ending() {
-            self.engine_settle(cx);
-        }
+        self.engine_before_edit(cx);
         // Words being typed are kept before anything else happens.
         self.finish_typing(cx);
         // So is a drag of a 3D layer on the canvas (a key pressed while

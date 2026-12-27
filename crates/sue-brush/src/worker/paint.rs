@@ -302,15 +302,26 @@ impl Painter {
     /// # Errors
     /// When a job of the pool failed.
     pub(crate) fn laid(&self, keys: &[TileKey]) -> Result<LaidTiles, String> {
-        let lay = |core: &Core, keys: &[TileKey]| -> LaidTiles {
-            keys.iter().map(|&key| (key, core.laid_tile(key))).collect()
-        };
-        let shared = self
-            .pool
+        self.runs(keys, |core, part| {
+            Ok(part.iter().map(|&key| (key, core.laid_tile(key))).collect())
+        })
+    }
+
+    pub(super) fn shares(&self, keys: &[TileKey]) -> bool {
+        self.pool
             .as_ref()
-            .filter(|pool| pool.threads() > 1 && keys.len() >= WORTH_SHARING);
-        let Some(pool) = shared else {
-            return Ok(lay(&self.core, keys));
+            .is_some_and(|pool| pool.threads() > 1 && keys.len() >= WORTH_SHARING)
+    }
+
+    /// Keep one run here. Read the same snapshot on the remaining
+    /// workers and gather results in key order, including on a lift.
+    pub(super) fn runs<T: Send + 'static>(
+        &self,
+        keys: &[TileKey],
+        lay: impl Fn(&Core, &[TileKey]) -> Result<Vec<T>, String> + Send + Clone + 'static,
+    ) -> Result<Vec<T>, String> {
+        let Some(pool) = self.pool.as_ref().filter(|_| self.shares(keys)) else {
+            return lay(&self.core, keys);
         };
         let runs = pool.threads().clamp(1, super::MOST_BANDS);
         let per = keys.len().div_ceil(runs);
@@ -319,24 +330,29 @@ impl Painter {
         let jobs: Vec<_> = chunks
             .map(|chunk| {
                 let (core, chunk) = (Arc::clone(&self.core), chunk.to_vec());
+                let batch = lay.clone();
                 pool.spawn("brush tiles", move |_| {
-                    let laid = lay(&core, &chunk);
+                    let laid = batch(&core, &chunk);
+                    drop(batch);
                     // Let go before the answer goes back, so the stroke
                     // is the painter's alone again.
                     drop(core);
-                    Ok(laid)
+                    laid
                 })
             })
             .collect();
         let mut laid = lay(&self.core, first);
-        let mut failed = None;
         for job in jobs {
             match job.wait() {
-                Ok(part) => laid.extend(part),
-                Err(error) => failed = Some(error.to_string()),
+                Ok(part) => {
+                    if let Ok(tiles) = &mut laid {
+                        tiles.extend(part);
+                    }
+                }
+                Err(error) => laid = Err(error.to_string()),
             }
         }
-        failed.map_or(Ok(laid), Err)
+        laid
     }
 }
 

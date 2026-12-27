@@ -10,11 +10,12 @@ use sue_wm::AppletContext;
 
 impl SuePaint {
     pub(crate) fn abandon_touch(&mut self, cx: &mut AppletContext<'_>) {
-        // A previous pen lift may still be settling; never discard it.
-        if self.engine_ending() {
-            self.engine_settle(cx);
-        } else if matches!(self.gesture, Some(Gesture::Engine(_))) {
+        if matches!(self.gesture, Some(Gesture::Engine(_))) {
+            // The pen may be ahead of the worker. Cancel just the
+            // unlifted contact and leave any earlier lifts to finish.
             self.engine_abandon(cx);
+            self.cancel_drag_3d(cx);
+            return;
         }
         self.cancel_drag_3d(cx);
         // Take the gesture once. No later release should commit it, and

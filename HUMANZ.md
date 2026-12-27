@@ -5159,3 +5159,23 @@ these choices. An imported tool uses its stored behavior when the shipping
 defaults have changed. No third-party interpretation of these fields is
 assumed. The ink tool exposes a 32-bit seed independent of the layer when
 explicitly supplied.
+
+### Fast successive brush strokes
+
+The raster lane holds compatible starts on one unmasked target. Each
+pending stroke captures its input and settings at contact, then reads the
+layer after the preceding patch lands. At 32 waiting starts or 65,536
+queued samples the next press can wait for space. Commands and changes of
+target settle the lane. Cancellation discards only the live contact.
+
+Preserve the last partial preview through pen lift. The worker skips a
+redundant last preview and merges the dirty tiles, including any former
+preview tail. Shared workers assemble independent patches in tile order.
+Threadless workers prepare up to 64 merge tiles per poll. An expensive
+sample or the final atomic patch can still take more than a frame.
+
+When digitizer transitions match the window's primary contact edges, use
+those edges to map packets onto each stroke. Keep the continuous mapping
+for partial packets. Test paired pen downs with test_canvas_input.py and
+run the ignored rapid_brush_frames test in sue for latency and completion
+times. Set SUE_BRUSH_BENCH_HZ to 60 for paced input.

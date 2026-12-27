@@ -350,6 +350,8 @@ impl SueApplet for SuePaint {
         self.active = 0;
         self.page_view = None;
         self.gesture = None;
+        self.extras.strokes = Default::default();
+        self.pen_stream.clear();
         self.project_colors.replaced(arena, path.is_some());
         if matches!(&self.dialog, Some(Dialog::Color(dialog)) if dialog.edits_project_color()) {
             self.dialog = None;
@@ -428,6 +430,7 @@ impl SueApplet for SuePaint {
     }
 
     fn save_unsaved(&mut self, key: &str, cx: &mut AppletContext<'_>) {
+        self.engine_before_edit(cx);
         if key == super::swatches::SAVE_KEY {
             // Project colors have no individual file target. A canvas
             // may ordinarily save to PNG or CLIP, neither saves a palette.
@@ -501,6 +504,7 @@ impl SueApplet for SuePaint {
         if !matches!(purpose, "open" | "adopt") {
             return;
         }
+        self.engine_before_edit(cx);
         if cx.arena().get_by_id(entity).is_ok_and(picture::is_picture) {
             // A layered picture opens as it is.
             let first = self.picture().is_none();
@@ -606,6 +610,7 @@ impl SueApplet for SuePaint {
     }
 
     fn picked(&mut self, pick: &FilePick, path: &Path, cx: &mut AppletContext<'_>) {
+        self.engine_before_edit(cx);
         if matches!(
             pick.purpose.as_str(),
             "open" | "import" | "layer" | "place-image"
@@ -663,6 +668,7 @@ impl SueApplet for SuePaint {
     }
 
     fn create(&mut self, key: &str, cx: &mut AppletContext<'_>) {
+        self.engine_before_edit(cx);
         if key == crate::starter::KEY {
             if !crate::starter::open(self, cx) {
                 return;

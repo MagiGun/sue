@@ -935,3 +935,85 @@ fn a_deliberate_stop_cancels_run_out_and_keeps_the_vector_replay_exact() {
     );
     assert_eq!(tips[0], tips[2], "the tool's Flick preference stays on");
 }
+
+/// Two complete fast contacts can arrive in one frame on high-rate pens.
+/// Releasing a light mark must not discard or borrow the heavy contact.
+#[test]
+fn pressure_packets_stay_with_the_right_contact_on_a_busy_frame() {
+    let mut driver = PaintDriver::new("paint-pen-two-contacts");
+    driver.command("view.fit");
+    driver.command("subtool.pen.G-pen");
+    for _ in 0..6 {
+        driver.command("brush.bigger");
+    }
+    driver.settle(4);
+    let (_, width, clear) = top_layer(&driver);
+    let middle = paint_middle(&driver.runtime);
+    let steps = driver.runtime.engine.history.depth();
+    let mut t = 10.;
+    let mut events = Vec::new();
+    // Only send window press and release events. The middle of each
+    // arch exists only in the device packets.
+    for (y, force) in [(-82., 0.25), (82., 1.)] {
+        let start = middle + vec2(-125., y);
+        let end = start + vec2(250., 0.);
+        t += 0.002;
+        stylus::push_for_test(packet(
+            PenSource::WinTab,
+            PenKind::Down,
+            start,
+            t,
+            Some(force),
+        ));
+        events.extend([egui::Event::PointerMoved(start), button(start, true)]);
+        for k in 1..=64 {
+            t += 0.002;
+            let along = k as f32 / 64.;
+            let q = start + vec2(250. * along, -52. * (along * std::f32::consts::PI).sin());
+            stylus::push_for_test(packet(PenSource::WinTab, PenKind::Move, q, t, Some(force)));
+        }
+        t += 0.002;
+        stylus::push_for_test(packet(PenSource::WinTab, PenKind::Up, end, t, None));
+        events.extend([egui::Event::PointerMoved(end), button(end, false)]);
+    }
+    driver.step(events);
+    stylus::forget_for_test();
+    driver.command("edit.undo");
+    driver.settle(2);
+    assert_eq!(driver.runtime.engine.history.depth(), steps + 1);
+    let (_, _, light) = top_layer(&driver);
+    driver.command("edit.redo");
+    driver.settle(2);
+    assert_eq!(driver.runtime.engine.history.depth(), steps + 2);
+    let (_, _, both) = top_layer(&driver);
+    let contact = |a: &[u8], b: &[u8]| {
+        let mut first = usize::MAX;
+        let mut last = 0;
+        let mut total = 0;
+        for (i, (x, y)) in a
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0)
+            .enumerate()
+        {
+            if x != y {
+                first = first.min(i / width);
+                last = last.max(i / width);
+                total += 1;
+            }
+        }
+        assert!(total > 0 && last > first, "missing contact");
+        (first, last, total)
+    };
+    let (a, b, thin) = contact(&clear, &light);
+    let (c, d, wide) = contact(&light, &both);
+    assert!(
+        b < c && thin * 2 < wide,
+        "pressure followed the wrong pen contact ({thin}, {wide})"
+    );
+    assert!(
+        b - a > 45 && d - c > 45,
+        "device movements lost across a lift"
+    );
+}

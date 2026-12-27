@@ -226,22 +226,10 @@ impl SuePaint {
                 self.touch.release();
             }
         }
-        // A lifted stroke its worker is still laying lands before
-        // anything is pressed or typed, so whatever that starts finds
-        // the picture and the history in order.
-        if self.engine_ending()
-            && ui.ctx().input(|input| {
-                input.pointer.any_pressed()
-                    || input.events.iter().any(|event| {
-                        matches!(
-                            event,
-                            egui::Event::Key { pressed: true, .. }
-                                | egui::Event::Text(_)
-                                | egui::Event::Paste(_)
-                                | egui::Event::Cut
-                        )
-                    })
-            })
+        // Let the canvas classify successive contacts. Keyboard input
+        // and presses elsewhere must see the completed edits first.
+        if (interrupted && self.engine_pending())
+            || (self.engine_ending() && self.engine_barrier(ui))
         {
             self.engine_settle(cx);
         }

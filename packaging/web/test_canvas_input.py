@@ -49,7 +49,7 @@ def check(tab, base):
         session.send("Input.dispatchTouchEvent", dict(type=phase, touchPoints=points))
         tab.wait_for_timeout(110)
 
-    def pen_line(y, lift_palm=False):
+    def pen_line(y, lift_palm=False, force=0.72):
         for kind, x in [
             ("mouseMoved", 490), ("mousePressed", 490),
             ("mouseMoved", 550), ("mouseMoved", 600),
@@ -58,7 +58,7 @@ def check(tab, base):
             down = kind == "mousePressed" or (kind == "mouseMoved" and x > 490)
             session.send("Input.dispatchMouseEvent", dict(
                 type=kind, x=x, y=y, button="none" if kind == "mouseMoved" else "left",
-                buttons=1 if down else 0, pointerType="pen", force=0.72 if down else 0,
+                buttons=1 if down else 0, pointerType="pen", force=force if down else 0,
                 clickCount=0 if kind == "mouseMoved" else 1,
             ))
             if lift_palm and x == 550:
@@ -110,6 +110,47 @@ def check(tab, base):
         tab.wait_for_timeout(120)
     reads = tab.evaluate("samples")
     assert reads == ["pointerdown", 540, 590, 620, "pointermove", "pointerup"], reads
+    paced_light = pen_line(312, force=0.39)
+    paced_heavy = pen_line(373, force=1)
+    # Two press/release pairs in one browser task. No repaint in between.
+    # One undo should remove only the heavy contact, including on wasm
+    # where the stroke worker and the interface share one thread.
+    def pair():
+        return (ink(286), ink(495))
+
+    assert pair() == (0, 0)
+    canvas.evaluate("""canvas => {
+        for (const [y, pressure] of [[286,0.39],[495,1]]) {
+            const send = (kind, x, buttons) => {
+                const event = new PointerEvent(kind, {
+                    pointerId: 9, pointerType: "pen", isPrimary: true,
+                    clientX: x, clientY: y, buttons,
+                    pressure: buttons ? pressure : 0,
+                    button: kind === "pointermove" ? -1 : 0,
+                    bubbles: true, cancelable: true
+                });
+                canvas.dispatchEvent(event);
+            };
+            send("pointermove", 500, 0);
+            send("pointerdown", 500, 1);
+            for (let x=510;x<=710;x+=10) send("pointermove", x, 1);
+            send("pointerup", 710, 0);
+        }
+    }""")
+    tab.wait_for_timeout(1400)
+    light, heavy = pair()
+    identical = (light, heavy) == (paced_light, paced_heavy)
+    print("Light and heavy contacts, paced", paced_light, paced_heavy, "together", light, heavy)
+    tab.keyboard.press("Control+z")
+    tab.wait_for_timeout(700)
+    saved = pair()
+    print("One undo", saved)
+    tab.keyboard.press("Control+Shift+z")
+    tab.wait_for_timeout(700)
+    redone = pair()
+    print("Redo", redone)
+    assert identical and 60 <= light < heavy, "pressure changed inside a batch"
+    assert saved == (light, 0) and redone == (light, heavy), "lift merged the two contacts"
     assert not errors, errors
     print("Verified first drag and pen pixels, coalesced pen readings, empty-batch fallback and unsaved navigation guard")
 

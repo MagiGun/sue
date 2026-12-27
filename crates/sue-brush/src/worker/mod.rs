@@ -202,6 +202,13 @@ pub struct Landing {
     pub label: String,
 }
 
+/// The immutable part each tile reads during a layer commit.
+#[derive(Clone, Copy)]
+enum TileSource<'a> {
+    Round(&'a RoundStroke, Ink),
+    Paint(&'a paint::Core),
+}
+
 impl Stroke {
     /// A stroke of `brush` drawn as `settings` say, its coverage in
     /// `bands` bands (one per thread that may lay it; 1 to 8).
@@ -289,16 +296,32 @@ impl Stroke {
 
     /// Copy and merge just the tiles touched by the stroke. A narrow
     /// diagonal across a large canvas can leave most of its bounds blank.
-    fn edit_tiles(
+    fn append_tiles(
         &self,
         raster: &RasterTile2D,
-        layer: EntityId,
-        label: &str,
-        keys: Vec<TileKey>,
-    ) -> Result<RasterEdit, MergeError> {
+        keys: impl IntoIterator<Item = TileKey>,
+        patches: &mut Vec<RasterPatch>,
+    ) -> Result<(), MergeError> {
+        let source = match &self.painting {
+            Painting::Round(round) => TileSource::Round(round, self.live.ink()),
+            Painting::Paint(painter) => TileSource::Paint(painter),
+        };
+        Self::merge_tiles(source, raster, keys, patches)
+    }
+
+    /// Copy and merge just the tiles touched by the stroke. A narrow
+    /// diagonal across a large canvas can leave most of its bounds blank.
+    fn merge_tiles(
+        source: TileSource<'_>,
+        raster: &RasterTile2D,
+        keys: impl IntoIterator<Item = TileKey>,
+        patches: &mut Vec<RasterPatch>,
+    ) -> Result<(), MergeError> {
         let format = raster.format();
-        let mut patches = Vec::new();
-        let mut coverage = vec![0_u16; AREA];
+        let mut coverage = match source {
+            TileSource::Round(..) => vec![0_u16; AREA],
+            TileSource::Paint(_) => Vec::new(),
+        };
         for key in keys {
             let [ox, oy] = key.origin();
             let (x, y) = (ox as u32, oy as u32);
@@ -312,8 +335,8 @@ impl Stroke {
             }
             let before =
                 RasterPatch::read(raster, x, y, width, height).ok_or(MergeError::Format(format))?;
-            let after = match &self.painting {
-                Painting::Round(round) => {
+            let after = match source {
+                TileSource::Round(round, ink) => {
                     if !round.bands.tile_coverage(key, &mut coverage) {
                         continue;
                     }
@@ -323,11 +346,11 @@ impl Stroke {
                         .chunks_exact_mut(width * 4)
                         .zip(coverage.as_chunks::<{ TILE as usize }>().0)
                     {
-                        paint_row(row, &covers[..width], self.live.ink());
+                        paint_row(row, &covers[..width], ink);
                     }
                     after
                 }
-                Painting::Paint(painter) => {
+                TileSource::Paint(painter) => {
                     let mut part = RasterTile2D::from_bytes(width, height, format, before.clone())
                         .map_err(|_| MergeError::Format(format))?;
                     painter.merge_tile(&mut part, key)?;
@@ -345,7 +368,37 @@ impl Stroke {
                 });
             }
         }
-        Ok(RasterEdit::new(layer, label, patches))
+        Ok(())
+    }
+
+    /// An inline pool prepares ordinary strokes in the same tile order
+    /// as a job, across polls. The edit stays private until it is whole.
+    fn prepare_slice(&mut self, landing: &Landing, pending: &mut Option<Merge>) {
+        let mut merge = if let Some(merge) = pending.take() {
+            merge
+        } else if let Some(keys) = self.edit_keys() {
+            Merge {
+                keys: keys.into(),
+                patches: Vec::new(),
+            }
+        } else {
+            // A watercolor edge depends on the entire field.
+            self.prepare(&landing.raster, landing.layer, &landing.label);
+            return;
+        };
+        let count = merge.keys.len().min((SLICE_PIXELS as usize / AREA).max(1));
+        let result = self.append_tiles(
+            &landing.raster,
+            merge.keys.drain(..count),
+            &mut merge.patches,
+        );
+        if result.is_ok() && !merge.keys.is_empty() {
+            *pending = Some(merge);
+            return;
+        }
+        self.let_go_of_layer();
+        self.ready =
+            Some(result.map(|()| RasterEdit::new(landing.layer, &landing.label, merge.patches)));
     }
 
     /// [`Self::commit`] on private copies, its patches placed where
@@ -357,7 +410,32 @@ impl Stroke {
         label: &str,
     ) -> Result<RasterEdit, MergeError> {
         if let Some(keys) = self.edit_keys() {
-            return self.edit_tiles(raster, layer, label, keys);
+            // Mixed color and pooling are expensive per tile. Keep the
+            // painter fixed and merge independent tiles in patch order.
+            if let Painting::Paint(painter) = &self.painting
+                && painter.shares(&keys)
+            {
+                let base = raster.clone();
+                let batches = painter.runs(&keys, move |core, chunk| {
+                    let mut part = Vec::with_capacity(chunk.len());
+                    Self::merge_tiles(
+                        TileSource::Paint(core),
+                        &base,
+                        chunk.iter().copied(),
+                        &mut part,
+                    )
+                    .map_err(|error| error.to_string())?;
+                    Ok(part)
+                });
+                // A failed job has touched only private copies. Retry
+                // on this worker to keep the usual merge error.
+                if let Ok(patches) = batches {
+                    return Ok(RasterEdit::new(layer, label, patches));
+                }
+            }
+            let mut patches = Vec::new();
+            self.append_tiles(raster, keys, &mut patches)?;
+            return Ok(RasterEdit::new(layer, label, patches));
         }
         let empty = || Ok(RasterEdit::new(layer, label, Vec::new()));
         let Some(bounds) = self.bounds() else {
@@ -491,6 +569,20 @@ impl Stroke {
         pool: Option<&JobPool>,
         stop: &dyn Fn() -> bool,
     ) -> Result<(), String> {
+        self.advance(queue, budget, pool, stop, false)
+    }
+
+    // Publishing a finished watercolor stroke to the live view can run
+    // the entire finishing pass twice. For a direct layer commit keep
+    // the previous preview until the edit, including its edge, is ready.
+    fn advance(
+        &mut self,
+        queue: &mut VecDeque<Sample>,
+        budget: Option<u64>,
+        pool: Option<&JobPool>,
+        stop: &dyn Fn() -> bool,
+        direct: bool,
+    ) -> Result<(), String> {
         if queue.is_empty() || self.closed {
             queue.clear();
             return Ok(());
@@ -544,7 +636,9 @@ impl Stroke {
                     bands.settle();
                 }
                 let dirty = bands.take_dirty();
-                self.live.show(bands, &dirty);
+                if !self.closed || !direct {
+                    self.live.show(bands, &dirty);
+                }
                 self.live.went_on(taken, reach, provisional);
                 self.dirty.extend(dirty);
             }
@@ -574,8 +668,10 @@ impl Stroke {
                     return Err(error);
                 }
                 let dirty = painter.take_dirty();
-                self.live
-                    .show_pixels(painter.laid(&dirty)?, painter.bounds());
+                if !self.closed || !direct {
+                    self.live
+                        .show_pixels(painter.laid(&dirty)?, painter.bounds());
+                }
                 self.live.went_on(taken, reach, provisional);
                 self.dirty.extend(dirty);
             }
@@ -699,6 +795,14 @@ enum State {
     Failed,
 }
 
+/// An unfinished inline merge. Nothing has been written to the layer
+/// yet, so a forced finish can still use the ordinary synchronous commit.
+#[derive(Debug)]
+struct Merge {
+    keys: VecDeque<TileKey>,
+    patches: Vec<RasterPatch>,
+}
+
 /// A stroke being drawn: the interface queues samples and polls; the
 /// stroke is laid on the shared pool (see the module).
 #[derive(Debug)]
@@ -715,6 +819,8 @@ pub struct StrokeWorker {
     /// Where the finished stroke goes, once the pen has lifted and the
     /// stroke is to settle without the interface waiting for it.
     landing: Option<Landing>,
+    merge: Option<Merge>,
+    direct: bool,
 }
 
 impl StrokeWorker {
@@ -743,6 +849,8 @@ impl StrokeWorker {
             pushed: 0,
             suppress_flick: false,
             landing: None,
+            merge: None,
+            direct: false,
         }
     }
 
@@ -754,7 +862,16 @@ impl StrokeWorker {
     /// ([`Stroke::take_edit`]). The layer must stay as `landing` holds it
     /// until then.
     pub fn settle(&mut self, landing: Landing) {
+        self.merge = None;
         self.landing = Some(landing);
+    }
+
+    /// Skip the last live preview. Use only when the caller will commit
+    /// directly to the target and also refresh the tiles returned by
+    /// [`Stroke::take_dirty`] after [`Self::finish`]. An edit with no
+    /// changed pixels can still need to clear a provisional tail.
+    pub fn commit_without_last_preview(&mut self) {
+        self.direct = true;
     }
 
     /// `true` when nothing is left to wait for: every sample pushed is
@@ -875,7 +992,9 @@ impl StrokeWorker {
         };
         self.state = match result {
             Ok(mut stroke) => {
-                self.dirty.extend(stroke.take_dirty());
+                if !self.direct || !stroke.is_done() {
+                    self.dirty.extend(stroke.take_dirty());
+                }
                 State::Idle(stroke)
             }
             Err(_) => State::Failed,
@@ -908,14 +1027,23 @@ impl StrokeWorker {
         let Some(mut stroke) = self.take_idle() else {
             return;
         };
+        let direct = self.direct;
         if self.pool.threads() == 0 {
             // No threads: one slice here, the rest on the next frames.
-            self.state = match stroke.update(&mut self.queue, Some(SLICE_PIXELS), None) {
+            self.state = match stroke.advance(
+                &mut self.queue,
+                Some(SLICE_PIXELS),
+                None,
+                &|| false,
+                direct,
+            ) {
                 Ok(()) => {
                     if let (true, Some(landing)) = (stroke.is_done(), &self.landing) {
-                        stroke.prepare(&landing.raster, landing.layer, &landing.label);
+                        stroke.prepare_slice(landing, &mut self.merge);
                     }
-                    self.dirty.extend(stroke.take_dirty());
+                    if !direct || !stroke.is_done() {
+                        self.dirty.extend(stroke.take_dirty());
+                    }
                     State::Idle(stroke)
                 }
                 Err(_) => State::Failed,
@@ -932,7 +1060,7 @@ impl StrokeWorker {
             while !queue.is_empty() {
                 let began = sue_core::clock::Instant::now();
                 let stop = || job.is_cancelled() || began.elapsed() >= SLICE;
-                stroke.update_until(&mut queue, None, Some(&pool), &stop)?;
+                stroke.advance(&mut queue, None, Some(&pool), &stop, direct)?;
                 if job.is_cancelled() {
                     return Err("the stroke was given up".to_owned());
                 }
@@ -959,7 +1087,9 @@ impl StrokeWorker {
         self.harvest(true);
         let mut stroke = self.take_idle()?;
         let pool = (self.pool.threads() > 0).then_some(self.pool.as_ref());
-        stroke.update(&mut self.queue, None, pool).ok()?;
+        stroke
+            .advance(&mut self.queue, None, pool, &|| false, self.direct)
+            .ok()?;
         stroke.close(pool).ok()?;
         // The worker's own hold on the layer's pixels goes with it.
         self.landing = None;
@@ -997,6 +1127,169 @@ mod tests {
     use super::*;
     use crate::input::{Device, Kind};
     use sue_model::brush::param;
+
+    #[test]
+    fn sharing_the_final_wash_keeps_each_patch_byte_and_tile_in_order() {
+        let mut base = RasterTile2D::new(509, 315, PixelFormat::Rgba8).unwrap();
+        for (i, pixel) in base
+            .bytes_mut()
+            .unwrap()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            *pixel = [i as u8, (i >> 3) as u8, 120, (i >> 8) as u8];
+        }
+        let settings = Settings::new(Device::MOUSE);
+        let pool = Arc::new(JobPool::new(3));
+        for id in ["sue.brush.round_watercolor", "sue.brush.oil_paint"] {
+            let mut preset = crate::presets::find(id).unwrap();
+            preset.set(param::SIZE, 83.);
+            let brush = Brush::new(preset, [0.14, 0.38, 0.86]);
+            let mut path = VecDeque::new();
+            for i in 0..49 {
+                let x = i as f32;
+                path.push_back(Sample::new(
+                    if i == 0 { Kind::Down } else { Kind::Move },
+                    [-16. + x * 11.5, 156. + 144. * (x * 0.27).sin()],
+                    f64::from(x) * 0.009,
+                ));
+            }
+            path.push_back(Sample::new(Kind::Up, [536., 196.], 0.44));
+            let mut stroke = Stroke::on(
+                &brush,
+                settings,
+                1,
+                Canvas {
+                    snapshot: Some(base.clone()),
+                    ..Canvas::default()
+                },
+            );
+            stroke.update(&mut path, None, None).unwrap();
+            let reference = stroke.edit_apart(&base, EntityId::NIL, "layer").unwrap();
+            assert!(reference.patches().len() >= 12);
+            stroke.share(Arc::clone(&pool));
+            let Painting::Paint(painter) = &stroke.painting else {
+                panic!("mixing brush")
+            };
+            assert!(painter.shares(&stroke.edit_keys().unwrap()));
+            let concurrent = stroke.edit_apart(&base, EntityId::NIL, "layer").unwrap();
+            assert_eq!(reference.patches(), concurrent.patches());
+        }
+    }
+
+    #[test]
+    fn direct_watercolor_commit_keeps_final_tiles_for_the_layer_refresh() {
+        let base = RasterTile2D::new(191, 117, PixelFormat::Rgba8).unwrap();
+        let mut preset = crate::presets::find("sue.brush.round_watercolor").unwrap();
+        preset.set(param::SIZE, 26.);
+        let brush = Brush::new(preset, [0.6, 0.2, 0.7]);
+        let settings = Settings::new(Device::MOUSE);
+        let samples = [
+            Sample::new(Kind::Down, [36., 22.], 0.0),
+            Sample::new(Kind::Move, [85., 46.], 0.04),
+            Sample::new(Kind::Move, [156., 64.], 0.08),
+            Sample::new(Kind::Up, [156., 64.], 0.10),
+        ];
+        let canvas = Canvas {
+            snapshot: Some(base.clone()),
+            ..Canvas::default()
+        };
+        let mut reference = Stroke::on(&brush, settings, 1, canvas.clone());
+        reference.update(&mut samples.into(), None, None).unwrap();
+        let expected = reference.edit_apart(&base, EntityId::NIL, "Wash").unwrap();
+        let tiles = reference.take_dirty();
+        assert!(!tiles.is_empty() && !expected.patches().is_empty());
+        for immediately in [false, true] {
+            let mut worker = StrokeWorker::start_on(
+                Arc::new(JobPool::inline()),
+                &brush,
+                settings,
+                canvas.clone(),
+            );
+            worker.push_all(&samples);
+            worker.commit_without_last_preview();
+            worker.settle(Landing {
+                raster: base.clone(),
+                layer: EntityId::NIL,
+                label: "Wash".into(),
+            });
+            if !immediately {
+                assert!(worker.poll().is_empty());
+                assert!(worker.is_settled());
+            }
+            assert!(worker.live().bounds().is_none());
+            let mut done = worker.finish().unwrap();
+            assert_eq!(tiles, done.take_dirty());
+            let edit = done
+                .take_edit()
+                .unwrap_or_else(|| done.edit_apart(&base, EntityId::NIL, "Wash"))
+                .unwrap();
+            assert_eq!(edit.patches(), expected.patches());
+        }
+    }
+
+    #[test]
+    fn inline_merge_yields_between_tiles_and_publishes_one_complete_edit() {
+        let width = (SLICE_PIXELS as usize / AREA + 4) * TILE as usize;
+        let height = TILE as usize;
+        let base = RasterTile2D::from_bytes(
+            width as u32,
+            height as u32,
+            PixelFormat::Rgba8,
+            vec![0; width * height * 4],
+        )
+        .unwrap();
+        let mut preset = BrushPreset::new("Pen");
+        preset.set(param::SIZE, 10.0);
+        let brush = Brush::new(preset, [0.0; 3]);
+        let settings = Settings::new(Device::MOUSE);
+        let start = [4., 24.];
+        let end = [width as f32 - 4., 24.];
+        let samples = [
+            Sample::new(Kind::Down, start, 0.0),
+            Sample::new(Kind::Move, end, 0.32),
+            Sample::new(Kind::Up, end, 0.33),
+        ];
+        let mut reference = Stroke::new(&brush, settings, 1);
+        reference.update(&mut samples.into(), None, None).unwrap();
+        let expected = reference.edit_apart(&base, EntityId::NIL, "Pen").unwrap();
+        assert!(expected.patches().len() > SLICE_PIXELS as usize / AREA);
+
+        for interrupt in [false, true] {
+            let mut worker = StrokeWorker::start(Arc::new(JobPool::inline()), &brush, settings);
+            worker.push_all(&samples);
+            worker.settle(Landing {
+                raster: base.clone(),
+                layer: EntityId::NIL,
+                label: "Pen".into(),
+            });
+            for _ in 0..samples.len() {
+                let _ = worker.poll();
+                if worker.merge.is_some() {
+                    break;
+                }
+            }
+            assert!(worker.merge.is_some());
+            assert!(!worker.is_settled());
+            if !interrupt {
+                let _ = worker.poll();
+                assert!(worker.is_settled());
+            }
+            let mut stroke = worker.finish().unwrap();
+            let actual = if interrupt {
+                assert!(!stroke.is_prepared());
+                let mut layer = base.clone();
+                stroke
+                    .commit(&mut layer, [0, 0], EntityId::NIL, "Pen")
+                    .unwrap()
+            } else {
+                stroke.take_edit().unwrap().unwrap()
+            };
+            assert_eq!(actual.patches(), expected.patches());
+        }
+    }
 
     #[test]
     fn preparation_visits_the_diagonal_not_the_whole_square() {

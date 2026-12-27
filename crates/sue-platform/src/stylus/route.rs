@@ -226,6 +226,86 @@ fn shares(readings: &[Reading], carry: Option<[f64; 2]>) -> Vec<f32> {
         .collect()
 }
 
+/// Match contact boundaries when the window and the digitizer agree on
+/// their order. A pen can cross the entire canvas in the air. Its travel
+/// from the last frame need not bear any relation to the first packet,
+/// especially after a quiet frame. Never spread that gap over a stroke.
+fn contact_anchors(
+    readings: &[Reading],
+    pointers: &[Pointer],
+    mut down: bool,
+) -> Vec<(usize, usize)> {
+    if !pointers.iter().any(|p| p.primary) {
+        return Vec::new();
+    }
+    let mut edges = pointers.iter().enumerate().filter(|(_, p)| p.primary);
+    let mut matches = Vec::new();
+    for (packet, reading) in readings.iter().enumerate() {
+        if reading.source != readings[0].source {
+            return Vec::new();
+        }
+        if reading.pressure.is_some() != down {
+            down = !down;
+            let Some((index, pointer)) = edges.next() else {
+                return Vec::new();
+            };
+            if down != (pointer.kind == SampleKind::Press) {
+                return Vec::new();
+            }
+            matches.push((packet, index));
+        }
+    }
+    // A late button or partial set of packets still follows the continuous
+    // path, as it did before there was a complete contact to align.
+    if edges.next().is_some() {
+        return Vec::new();
+    }
+    // Raw XInput packets carry no positions. The last mouse event may
+    // include hover past the lift. Keep uniform spacing through one
+    // contact, but separate a lift and a fresh press in the same batch.
+    if readings.iter().any(|packet| packet.at.is_none())
+        && !matches
+            .iter()
+            .skip(1)
+            .any(|&(_, index)| pointers[index].kind == SampleKind::Press)
+    {
+        return Vec::new();
+    }
+    matches
+}
+
+/// Interpolate device distance separately inside each interval between
+/// tip transitions. A stationary packet sequence may span a real move
+/// even if the tablet did not report individual sample positions.
+fn align_travel(path: &Path, first: usize, matches: &[(usize, usize)], travel: &mut [f32]) {
+    if matches.is_empty() {
+        return;
+    }
+    let mut at = 0;
+    let (mut from, mut start) = (0.0, 0.0);
+    for &(packet, pointer) in matches {
+        let to = travel[packet];
+        let end = path.share(first + pointer);
+        align_part(&mut travel[at..=packet], [from, to], [start, end]);
+        at = packet + 1;
+        from = to;
+        start = end;
+    }
+    align_part(&mut travel[at..], [from, 1.0], [start, 1.0]);
+}
+
+fn align_part(part: &mut [f32], [from, to]: [f32; 2], [start, end]: [f32; 2]) {
+    let count = part.len();
+    for (i, value) in part.iter_mut().enumerate() {
+        let local = if to > from {
+            ((*value - from) / (to - from)).clamp(0.0, 1.0)
+        } else {
+            (i + 1) as f32 / count as f32
+        };
+        *value = start + local * (end - start);
+    }
+}
+
 /// Joins the main window's pointer and touch events with the pens'
 /// packets, frame by frame. The host owns one.
 #[derive(Debug, Default)]
@@ -432,7 +512,7 @@ impl Router {
         let mut points: Vec<[f32; 2]> = self.start.into_iter().collect();
         let first = points.len();
         points.extend(pointers.iter().map(|pointer| pointer.pos));
-        let shares = shares(readings, self.device);
+        let mut shares = shares(readings, self.device);
         self.device = readings.last().and_then(|reading| reading.at);
         if points.is_empty() || self.touch.is_some() {
             // The pen is not over the window, or the window hears it as
@@ -450,13 +530,18 @@ impl Router {
         }
         self.end_mouse(stream, points[0], readings[0].time);
         let path = Path::new(points);
+        let anchors = contact_anchors(readings, pointers, stream.touches(readings[0].source));
+        align_travel(&path, first, &anchors, &mut shares);
         // What the tip pressed with coming into this frame, lifted or not.
         let before = stream
             .held(readings[0].source)
             .or_else(|| stream.pressure());
-        for (reading, share) in readings.iter().zip(&shares) {
+        let mut edges = anchors.iter().copied().peekable();
+        for (index, (reading, share)) in readings.iter().zip(&shares).enumerate() {
             let sample = PenSample {
-                pos: path.at(*share),
+                pos: edges
+                    .next_if(|(packet, _)| *packet == index)
+                    .map_or_else(|| path.at(*share), |(_, pointer)| pointers[pointer].pos),
                 time: reading.time,
                 pressure: reading.pressure,
                 tilt: reading.tilt,
@@ -469,13 +554,16 @@ impl Router {
         }
         let last = readings.len() - 1;
         let moved = path.total() > 0.0;
+        let mut edges = anchors.iter().copied().peekable();
         for (index, pointer) in pointers.iter().enumerate() {
             let press = pointer.primary && pointer.kind == SampleKind::Press;
             let release = pointer.primary && pointer.kind == SampleKind::Release;
             // The packet made where this event is: the first one at or
             // past it. Where the pointer did not move the last one counts,
             // and for the tip going down the first that touches.
-            let at = if moved {
+            let at = if let Some((packet, _)) = edges.next_if(|(_, p)| *p == index) {
+                packet
+            } else if moved {
                 let share = path.share(first + index);
                 shares
                     .iter()
@@ -827,6 +915,90 @@ mod tests {
         assert_eq!(samples[4].pos, [15., 20.]);
         assert_eq!(samples[4].pressure, Some(0.75));
         assert_eq!(samples[6].pos, [30., 40.]);
+    }
+
+    #[test]
+    fn browser_contacts_after_a_quiet_hover_land_on_their_own_lines() {
+        let mut router = Router::default();
+        let mut stream = Stream::new();
+        router.moved([710., 373.], 0.7);
+        router.flush(&mut stream, &[]);
+        stream.take();
+        stream.paired.clear();
+        let mut readings = Vec::new();
+        let mut time = 1.;
+        for (y, force) in [(286, 0.39), (495, 1.)] {
+            for (x, kind) in [(500, 0), (500, 1), (605, 2), (710, 2), (710, 3)] {
+                time += 0.002;
+                match kind {
+                    1 => router.button(true, true, time),
+                    3 => router.button(true, false, time),
+                    _ => router.moved([x as f32, y as f32], time),
+                }
+                readings.push(Reading::of_browser_pen(
+                    time,
+                    matches!(kind, 1 | 2),
+                    force,
+                    [13, 2],
+                    19,
+                    [x, y],
+                ));
+            }
+        }
+        router.flush(&mut stream, &readings);
+        let samples = stream.take();
+        assert_sound(&samples);
+        assert_eq!(samples.len(), 10);
+        for (group, expected) in samples
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .zip([(286., 0.39), (495., 1.)])
+        {
+            let (y, pressure) = expected;
+            assert_eq!(group[1].kind, PenKind::Down);
+            assert_eq!(group[1].pos, [500., y]);
+            assert_eq!(group[1].pressure, Some(pressure));
+            assert!((group[2].pos[0] - 605.).abs() < 0.01);
+            assert!((group[2].pos[1] - y).abs() < 0.01);
+            assert_eq!(group[4].kind, PenKind::Up);
+            assert_eq!(group[4].pos, [710., y]);
+        }
+        let presses: Vec<_> = stream
+            .paired
+            .iter()
+            .filter(|s| s.kind == SampleKind::Press)
+            .map(|s| s.pressure)
+            .collect();
+        assert_eq!(presses, [Some(0.39), Some(1.)]);
+    }
+
+    #[test]
+    fn consecutive_taps_at_one_point_do_not_borrow_pressure() {
+        let mut router = Router::default();
+        let mut stream = Stream::new();
+        router.moved([120., 130.], 0.9);
+        for i in 0..4 {
+            router.button(true, i % 2 == 0, 1. + f64::from(i) * 0.01);
+        }
+        router.flush(
+            &mut stream,
+            &[
+                reading(1., Some(0.23)),
+                reading(1.01, None),
+                reading(1.02, Some(0.85)),
+                reading(1.03, None),
+            ],
+        );
+        let samples = stream.take();
+        assert_sound(&samples);
+        let buttons: Vec<_> = stream
+            .paired
+            .iter()
+            .filter(|s| s.kind != SampleKind::Move)
+            .map(|s| s.pressure)
+            .collect();
+        assert_eq!(buttons, [Some(0.23), Some(0.23), Some(0.85), Some(0.85)]);
     }
 
     #[test]
