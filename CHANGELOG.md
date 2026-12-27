@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Shading Assist previews a movable light and adds an editable shadow to
+  drawings and animation cels. Edit > Colorize can isolate closed flats.
+  Close and fill uses the chosen gap, reference, tolerance and edge settings.
+
 - Try blend modes in the Layer palette without changing the project.
   Restore the fit of a page when changing screen layout. Improve tab
   placement and switching in docked and floating groups.

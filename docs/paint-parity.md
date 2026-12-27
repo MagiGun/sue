@@ -692,6 +692,16 @@ $1- Five entries Clip Studio shows in its menus that no tutorial Sue
   palettes needs more room than a phone has; it comes back to this list
   when the phone app is looked at again.
 
+## Illustration tools update
+
+The earlier exclusion of Shading Assist is out of date. Edit > Shading
+Assist now estimates light from one raster and adds an editable shadow.
+Its first version uses a movable directional light, cel bands or smooth
+tones, a shadow color and selection coverage. Colorize can put closed
+color areas on a separate transparent layer. The controls and results
+differ from Clip Studio. Multi-layer analysis and separate lights are
+still work to do.
+
 ## The plan
 
 Work goes by how much people miss each feature, and by what unblocks

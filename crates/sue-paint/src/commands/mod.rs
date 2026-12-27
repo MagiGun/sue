@@ -134,7 +134,11 @@ impl SuePaint {
             }
             return;
         }
-        self.record_auto(command);
+        // Record this effect only when it opened a review. A disabled
+        // or unsupported source must leave no playback step behind.
+        if command != "edit.shading" {
+            self.record_auto(command);
+        }
         if command.starts_with("anim.") && self.anim_command(command, cx) {
             return;
         }
@@ -145,6 +149,9 @@ impl SuePaint {
         let picture_before = self.picture();
         let had_dialog = self.dialog.is_some();
         crate::commands::registry().run(self, cx, command);
+        if command == "edit.shading" && !had_dialog && self.dialog.is_some() {
+            self.record_auto(command);
+        }
         // A step being recorded that opened a dialog: what the dialog
         // ends with goes with it.
         if !had_dialog

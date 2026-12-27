@@ -5612,3 +5612,49 @@ lettering-original-stale = The active page changed. Review the lettering again.
 lettering-original-done = Restored lettering on { $count } layers.
 
 sequence-pixel-limit = This image sequence exceeds the available pixel budget. Import fewer frames together or hold identical frames.
+
+close-and-fill-connected-hint = When on, fill only areas enclosed by lines inside the loop. Turn off to fill open spaces in the loop too.
+
+colorize-isolated = Isolated transparent flats
+colorize-isolated-note = Use ink on transparency. Each closed area takes its most opaque hint, including its alpha. Areas without hints or open to the canvas edge stay clear. The new layer goes under the ink and the hint layer is hidden.
+colorize-needs-enclosure = Draw a visible hint inside a closed outline on transparent line art. Check for gaps to the canvas edge.
+colorize-needs-folder-cel = To keep ink and flats together in an animation, put the ink inside a folder cel first.
+colorize-needs-unclipped = Choose unclipped layers for both the ink and the hints.
+
+shade-layer-name = Shading
+shade-layer-raster = Select an ordinary 8-bit color raster layer or a drawing inside a cel.
+shade-layer-world = World Space uses its own lighting. Shade a raster copy outside World Space.
+shade-layer-locked = Unlock the drawing, its folders and its timeline track before shading.
+shade-layer-hidden = Choose a visible drawing that overlaps the canvas and has some opacity.
+shade-layer-assign = Assign this cel to a frame before adding shading.
+shade-layer-clip = Select the base layer below this clipped layer to add shading.
+shade-layer-motion = Select an untransformed raster layer. For animated movement, put the motion keys on a folder around the drawing and its shading.
+shade-layer-selection = The selection no longer fits the canvas. Select the area again.
+shade-layer-size = Use a smaller layer with up to 32 megapixels and at most 20,000 pixels per side.
+shade-layer-mask = Repair or disable the unreadable layer mask before shading.
+shade-layer-empty = No shadow was visible. Select part of the drawing, lower the light or increase detail.
+shade-layer-stale = The document changed while the shadow was being made. Preview the drawing again.
+
+shade-title = Shading Assist
+shade-command = Shading Assist...
+shade-apply = Add shadow layer
+shade-working = Rendering the shadow at full size...
+shade-failed = The shadow could not be rendered.
+shade-changed = The artwork changed. Open Shading Assist again to review it.
+shade-tip = Move the light around the preview. Near the center the light is higher.
+shade-angle = Direction
+shade-elevation = Elevation
+shade-bands = Steps
+shade-soft = Smooth
+shade-cel = Cel
+shade-photo = Photo
+shade-style = Style
+shade-reach = Reach
+shade-strength = Strength
+shade-color = Shadow
+shade-detail = Light from values
+shade-region = Separate flat colors
+shade-original = Show original
+shade-reset = Reset light
+shade-note = The new Multiply layer follows the selection. The original artwork stays editable.
+shade-drag = Drag to aim the light. Hold Shift to snap to 15 degree angles.

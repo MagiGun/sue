@@ -499,31 +499,36 @@ pub fn rekeyed(arena: &Arena, picture: EntityId, from: &[EntityId], to: EntityId
 /// the timeline. `None` when `cel` is no cel of an animation folder.
 #[must_use]
 pub fn wrap_cel(arena: &Arena, picture: EntityId, cel: EntityId, folder: EntityId) -> Option<Edit> {
-    let sequence = timeline(arena, picture)?;
-    let track = track_of(sequence, super::cel_folder(arena, cel)?)?;
+    let parent = super::cel_folder(arena, cel)?;
+    track_of(timeline(arena, picture)?, parent)?;
     let name = arena.get_by_id(cel).ok()?.name().to_owned();
-    let old = &sequence.tracks[track];
-    // The track as it was (hidden, locked, its labels), its clips put back
-    // one by one with the cel's keys now showing the folder.
-    let mut kept = old.clone();
-    while kept.remove(0).is_some() {}
-    for clip in old.clips() {
-        let mut clip = clip.clone();
-        let blank = clip
-            .properties
-            .get(super::BLANK)
-            .and_then(sue_core::Value::as_bool)
-            == Some(true);
-        if clip.source == cel && !blank {
-            clip.source = folder;
+    let mut edit = Edit::new(tr!("create-folder-and-insert-layer")).then(Rename::new(folder, name));
+    // The layer tree belongs to the picture, including timelines kept
+    // aside. Preserve every exposure, label and blank when wrapping a
+    // shared cel. Editing just the source keeps the clip order intact.
+    for entry in super::setup::timelines(arena, picture) {
+        let owner = entry.aside.unwrap_or(picture);
+        let Some(sequence) = timeline(arena, owner) else {
+            continue;
+        };
+        let Some(track) = track_of(sequence, parent) else {
+            continue;
+        };
+        if !sequence.tracks[track]
+            .clips()
+            .iter()
+            .any(|clip| super::key_cel(clip) == Some(cel))
+        {
+            continue;
         }
-        kept.insert(clip);
+        let mut output = sequence.clone();
+        for clip in output.tracks[track].clips_mut() {
+            if super::key_cel(clip) == Some(cel) {
+                clip.source = folder;
+            }
+        }
+        edit = edit.then(SetExtension::set(owner, output));
     }
-    let mut out = sequence.clone();
-    out.tracks[track] = kept;
-    let mut edit = Edit::new(tr!("create-folder-and-insert-layer"))
-        .then(Rename::new(folder, name))
-        .then(SetExtension::set(picture, out));
     if let Some(role) = drawing::Role::of(arena.get_by_id(cel).ok()?) {
         use sue_core::txn::SetProperty;
         edit = edit

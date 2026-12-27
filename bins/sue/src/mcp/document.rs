@@ -1,5 +1,6 @@
 //! Narrow data tools complement the general registry. Never put an
 //! arena copy or an encoded document in the protocol state.
+mod shading;
 use super::*;
 use std::io::Write;
 use sue_model::picture;
@@ -9,11 +10,17 @@ use sue_wm::ArenaEdit;
 pub(super) fn canvas_tool() -> Tool {
     tool(
         "sue_canvas",
-        "Create a custom picture, add a raster layer, or add a timeline to a still. For a ready-to-draw world use sue_action kind template with id world.",
+        "Create a custom picture, add a raster layer, apply Shading Assist to a layer by ID or add a timeline to a still. For a ready-to-draw world use sue_action kind template with id world.",
         json!({
-            "action":{"enum":["new","layer","timeline"]},"name":{"type":"string"},
+            "action":{"enum":["new","layer","timeline","shade"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},"fps":{"type":"integer","minimum":1,"maximum":120},
+        "layer":{"type":"string","description":"Source raster UUID for shade. Uses the named layer, ignoring any UI selection."},
+        "angle":{"type":"number","minimum":0,"maximum":360,"description":"Degrees clockwise to the light from the right. Upper left is 225."},
+        "elevation":{"type":"number","minimum":0,"maximum":90},"reach":{"type":"number","minimum":1,"maximum":2048},
+        "strength":{"type":"number","minimum":0,"maximum":1},"detail":{"type":"number","minimum":0,"maximum":1},
+        "regions":{"type":"boolean"},"bands":{"type":"integer","minimum":0,"maximum":8,"description":"0 for smooth shading."},
+        "color":{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"},
             "frames":{"type":"integer","minimum":1,"maximum":100000}
         }),
         &["action"],
@@ -104,6 +111,7 @@ impl Session {
                     return Err("The new canvas could not take focus.".into());
                 }
             }
+            Some("shade") => return self.shade(a),
             Some("layer") => {
                 let pic = self.picture()?;
                 let (spawn, layer) = doc::add_raster_layer(

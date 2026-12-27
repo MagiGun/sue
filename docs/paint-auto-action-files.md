@@ -86,3 +86,13 @@ Two things done by hand are recorded too, as steps of their own:
   pen's pressure from 0 to 1, at most a few hundred points. Played, the
   stroke is drawn again with that sub tool on the current layer, as one
   undo step, and the sub tool picked before stays picked.
+
+## Shading Assist
+
+An `edit.shading` step can retain a `shade:v1` setting. Its comma-separated
+values follow the version tag in the order angle, elevation, reach, strength,
+red, green, blue, detail, bands and regions. Use degrees clockwise from
+right, elevation in degrees from the horizon, reach in pixels, strength
+and detail in 0 to 1, RGB bytes, 0 for smooth or 1 through 8 bands, and
+true or false for color boundaries. The step uses the layer and selection
+at playback. It never stores source pixels.

@@ -534,6 +534,7 @@ pub fn menus() -> Vec<Menu> {
                 item("edit.fill"),
                 item("edit.advanced_fill"),
                 item("edit.colorize"),
+                item("edit.shading"),
                 item("edit.recolor"),
                 item("edit.outline_selection"),
                 item("edit.luma_to_alpha"),

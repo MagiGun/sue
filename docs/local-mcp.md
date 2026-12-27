@@ -265,3 +265,13 @@ an item, send `{"action":"hover","control":"ID"}`. Hover also accepts
 window coordinates. Use `{"action":"leave"}` to move off the window or the
 Escape key to dismiss a menu. GPU sessions can capture the window with
 `sue_preview`. CPU sessions can still list controls and render the artwork.
+
+## Shade a named raster
+
+Use `sue_canvas` with a source ID from `sue_state`. For example,
+`{"action":"shade","layer":"LAYER","angle":225,"elevation":35,"bands":2,"color":"#655489","strength":0.72}`.
+The returned layer is the new clipped Multiply layer. Angles name the
+light source and run clockwise from the right. Use zero bands, detail
+near 0.5 and regions false for a photograph. The layer action works on
+all the raster's painted pixels subject to its mask. To work inside a
+live canvas selection use the command `edit.shading` and its dialog.

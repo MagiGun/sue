@@ -36,7 +36,12 @@ pub(crate) struct AreaTarget {
 
 /// The pixels of raster `id` laid at `offset` on a picture of `size`
 /// (straight RGBA8), clear around them.
-fn placed(arena: &Arena, id: EntityId, offset: [i64; 2], size: [u32; 2]) -> Option<Vec<u8>> {
+fn placed(
+    arena: &Arena,
+    id: EntityId,
+    offset: [i64; 2],
+    size: [u32; 2],
+) -> Option<std::borrow::Cow<'_, [u8]>> {
     let raster = doc::raster(arena, id)?;
     let (width, height) = (raster.width(), raster.height());
     // A gray mask reads as white whose alpha is how much shows.
@@ -51,7 +56,7 @@ fn placed(arena: &Arena, id: EntityId, offset: [i64; 2], size: [u32; 2]) -> Opti
         raster.bytes()?.into()
     };
     if offset == [0, 0] && [width, height] == size {
-        return Some(bytes.into_owned());
+        return Some(bytes);
     }
     let mut out = vec![0_u8; size[0] as usize * size[1] as usize * 4];
     for y in 0..height {
@@ -69,7 +74,7 @@ fn placed(arena: &Arena, id: EntityId, offset: [i64; 2], size: [u32; 2]) -> Opti
             out[to..to + 4].copy_from_slice(&bytes[from..from + 4]);
         }
     }
-    Some(out)
+    Some(out.into())
 }
 
 /// `true` if pixel `b` of `reference` (straight RGBA8) is like pixel `a`
@@ -146,38 +151,56 @@ impl SuePaint {
         arena: &Arena,
     ) -> Option<Vec<u8>> {
         let picture_id = self.picture()?;
-        match sub.referred() {
-            fill::Refer::Editing => match self.area_target(arena) {
-                Ok(target) if target.mask => placed(arena, target.id, target.offset, size),
+        let refer = sub.referred();
+        if refer == fill::Refer::Editing {
+            return match self.area_target(arena) {
+                Ok(target) if target.mask => {
+                    placed(arena, target.id, target.offset, size).map(|p| p.into_owned())
+                }
                 _ => self.layer_on_picture(arena, size),
-            },
-            // Fill up to vector path: vector layers as their lines' paths.
-            refer if self.fill_vector_path && sub.tool == crate::tools::Tool::Fill => {
-                let picked = self.doc().map(|doc| doc.picked.clone()).unwrap_or_default();
-                crate::vector::path_reference(
-                    arena,
-                    picture_id,
-                    size,
-                    self.layer(),
-                    &picked,
-                    refer,
-                    sub.exclude,
-                )
-            }
-            refer => {
-                let picked = self.doc().map(|doc| doc.picked.clone()).unwrap_or_default();
-                fill::reference_in(
-                    arena,
-                    picture_id,
-                    size,
-                    self.layer(),
-                    &picked,
-                    refer,
-                    sub.exclude,
-                    self.frame_view(arena).as_ref(),
-                )
-            }
+            };
         }
+        let closing =
+            sub.tool == crate::tools::Tool::Fill && sub.mode == crate::tools::CLOSE_AND_FILL;
+        let mut exclude = sub.exclude;
+        // When recoloring flats, the editing layer supplies the target
+        // colors. The chosen ink layers still define the boundaries.
+        if closing && sub.close_target != fill::Target::All {
+            exclude.editing = true;
+        }
+        let picked = self
+            .doc()
+            .map(|doc| doc.picked.as_slice())
+            .unwrap_or_default();
+        let paths = self.fill_vector_path && sub.tool == crate::tools::Tool::Fill;
+        // Static vector paths omit animation transforms and hidden
+        // cels. Keep the displayed frame as the lasso's reference.
+        let frame = if closing || !paths {
+            self.frame_view(arena)
+        } else {
+            None
+        };
+        if paths && frame.is_none() {
+            return crate::vector::path_reference(
+                arena,
+                picture_id,
+                size,
+                self.layer(),
+                picked,
+                refer,
+                exclude,
+            );
+        }
+        fill::reference_in(
+            arena,
+            picture_id,
+            size,
+            self.layer(),
+            picked,
+            refer,
+            exclude,
+            frame.as_ref(),
+        )
     }
 
     /// The area a flood fill from each of `seeds` (picture pixels)
@@ -227,17 +250,21 @@ impl SuePaint {
             }
         }
         let mut mask = mask?;
-        if let Some(selection) = self
-            .doc()
-            .and_then(|doc| doc.selection.as_ref())
-            .filter(|_| clip)
-        {
+        if clip {
+            self.clip_area(&mut mask, size);
+        }
+        Some(mask)
+    }
+
+    /// A selection limits the result. Its edge never becomes an ink
+    /// line or opens an otherwise closed area.
+    fn clip_area(&self, mask: &mut [u8], size: [u32; 2]) {
+        if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
             for (index, value) in mask.iter_mut().enumerate() {
                 let (x, y) = (index as u32 % size[0], index as u32 / size[0]);
                 *value = (f32::from(*value) * selection.at(x, y)).round() as u8;
             }
         }
-        Some(mask)
     }
 
     /// Lays `target`'s color (or clears) at an opacity, mixed by a
@@ -331,6 +358,63 @@ impl SuePaint {
         self.lay_area(target, &mask, size, paint, &tr!("fill"), cx);
     }
 
+    /// Close and fill finds the areas in the chosen references, then
+    /// consults the editing pixels after growth and antialiasing. A
+    /// one-pixel tuck can go under ink on another layer, but must never
+    /// paint over the same layer's lines.
+    fn enclosed_mask(
+        &self,
+        sub: &SubTool,
+        target: &AreaTarget,
+        lasso: &[u8],
+        size: [u32; 2],
+        arena: &Arena,
+    ) -> Option<Vec<u8>> {
+        let reference = self.fill_reference(sub, size, arena)?;
+        let mut mask = fill::enclosed_with(&reference, size, lasso, &sub.area());
+        let recolor = sub.close_target != fill::Target::All;
+        let mut protect = sub.referred() == fill::Refer::Editing;
+        if !recolor && !protect && !target.mask {
+            let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
+            let refs = fill::referred(
+                &layers,
+                Some(target.id),
+                &self.doc()?.picked,
+                sub.referred(),
+                sub.exclude,
+            );
+            let under_ink = layers
+                .iter()
+                .rev()
+                .take_while(|layer| layer.id != target.id)
+                .any(|layer| refs.contains(&layer.id));
+            if under_ink {
+                protect = refs.contains(&target.id);
+            } else {
+                // The color layer sits above the ink. A one-pixel
+                // overlap here would hide a thin outline completely.
+                for (value, pixel) in mask.iter_mut().zip(reference.as_chunks::<4>().0) {
+                    if pixel[3] != 0 {
+                        *value = 0;
+                    }
+                }
+            }
+        }
+        drop(reference);
+        if protect || recolor {
+            let editing = placed(arena, target.id, target.offset, size)?;
+            for (value, pixel) in mask.iter_mut().zip(editing.as_chunks::<4>().0) {
+                if *value > 0
+                    && ((protect && pixel[3] != 0)
+                        || !sub.close_target.matches(*pixel, sub.tolerance))
+                {
+                    *value = 0;
+                }
+            }
+        }
+        Some(mask)
+    }
+
     /// Lasso fill and Close and fill: the area drawn round (or, closing,
     /// the areas inside it that lines close off) filled with the drawing
     /// color, within the selection.
@@ -353,18 +437,9 @@ impl SuePaint {
         };
         let mut shape = Selection::new(size[0], size[1]);
         shape.polygon(points, Op::Replace);
-        let selection = self.doc().and_then(|doc| doc.selection.clone());
-        let lasso: Vec<u8> = (0..size[0] * size[1])
-            .map(|index| {
-                let (x, y) = (index % size[0], index / size[0]);
-                let inside = shape.at(x, y)
-                    * selection
-                        .as_ref()
-                        .map_or(1.0, |selection| selection.at(x, y));
-                (inside * 255.0).round() as u8
-            })
-            .collect();
-        let mask = if close {
+        let mut mask = if !close {
+            shape.mask().to_vec()
+        } else if sub.mode == crate::tools::PAINT_UNPAINTED {
             let reference = composite::render_view(
                 &cx.world.arena,
                 picture_id,
@@ -375,63 +450,18 @@ impl SuePaint {
                 },
                 self.frame_view(&cx.world.arena).as_ref(),
             );
-            if sub.mode == crate::tools::PAINT_UNPAINTED {
-                let editing = if target.mask {
-                    placed(&cx.world.arena, target.id, target.offset, size)
-                } else {
-                    self.layer_on_picture(&cx.world.arena, size)
-                };
-                let Some(layer) = editing else {
-                    return;
-                };
-                fill::unpainted(&layer, &reference, size, &lasso)
-            } else {
-                // Target color: the lines that close the areas are the
-                // other layers' (so what the editing layer has painted
-                // can be filled again), and of the closed areas only the
-                // pixels the editing layer has in that color fill.
-                let others = (sub.close_target != fill::Target::All)
-                    .then(|| {
-                        fill::reference_in(
-                            &cx.world.arena,
-                            picture_id,
-                            size,
-                            self.layer(),
-                            &[],
-                            fill::Refer::All,
-                            fill::Exclude {
-                                editing: true,
-                                ..fill::Exclude::default()
-                            },
-                            self.frame_view(&cx.world.arena).as_ref(),
-                        )
-                    })
-                    .flatten();
-                let mut enclosed =
-                    fill::enclosed(others.as_ref().unwrap_or(&reference), size, &lasso);
-                if sub.close_target != fill::Target::All {
-                    let editing = if target.mask {
-                        placed(&cx.world.arena, target.id, target.offset, size)
-                    } else {
-                        self.layer_on_picture(&cx.world.arena, size)
-                    };
-                    let Some(layer) = editing else {
-                        return;
-                    };
-                    for (index, value) in enclosed.iter_mut().enumerate() {
-                        let pixel = layer
-                            .get(index * 4..index * 4 + 4)
-                            .map_or([0; 4], |p| [p[0], p[1], p[2], p[3]]);
-                        if !sub.close_target.matches(pixel, sub.tolerance) {
-                            *value = 0;
-                        }
-                    }
-                }
-                enclosed
-            }
+            let Some(layer) = placed(&cx.world.arena, target.id, target.offset, size) else {
+                return;
+            };
+            fill::unpainted(&layer, &reference, size, shape.mask())
         } else {
-            lasso
+            let Some(mask) = self.enclosed_mask(sub, &target, shape.mask(), size, &cx.world.arena)
+            else {
+                return;
+            };
+            mask
         };
+        self.clip_area(&mut mask, size);
         if mask.iter().all(|value| *value == 0) {
             return;
         }
@@ -484,7 +514,7 @@ pub(in crate::canvas) mod tests {
     /// Sue Paint with a picture of 80 by 40 whose layers, bottom first,
     /// hold `layers` (pixels, and whether it is a draft layer), the top
     /// one picked.
-    pub(in crate::canvas) fn with_layers(
+    pub(crate) fn with_layers(
         layers: Vec<(Vec<u8>, bool)>,
         work: impl FnOnce(&mut SuePaint, &mut AppletContext<'_>, Vec<EntityId>),
     ) {
@@ -663,6 +693,141 @@ pub(in crate::canvas) mod tests {
             .unwrap();
         let at = ((10 * SIZE[0] + x) * 4) as usize;
         [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    }
+
+    #[test]
+    fn close_and_fill_closes_a_gap_then_clips_to_the_soft_selection_in_one_edit() {
+        let ring = picture(|x, y| {
+            ((x == 14 || x == 46) && (4..=32).contains(&y))
+                || ((y == 4 || y == 32) && (14..=46).contains(&x) && x != 28)
+        });
+        with_layers(
+            vec![(ring, false), (picture(|_, _| false), false)],
+            |paint, cx, ids| {
+                let mut fill = SubTool::builtin(Tool::Fill, "Close and fill").unwrap();
+                assert_eq!(fill.referred(), fill::Refer::All);
+                assert!(fill.connected_only);
+                let points = [[3.0, 1.0], [56.0, 1.0], [56.0, 38.0], [3.0, 38.0]];
+                let depth = cx.history.depth();
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(cx.history.depth(), depth, "the ring is open");
+                fill.gap = 1;
+                let mut mask = vec![0; (SIZE[0] * SIZE[1]) as usize];
+                for row in mask.as_chunks_mut::<{ SIZE[0] as usize }>().0 {
+                    row[21..32].fill(255);
+                    row[20] = 80;
+                }
+                paint
+                    .doc_mut()
+                    .unwrap()
+                    .set_selection(Selection::from_mask(SIZE[0], SIZE[1], mask));
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(cx.history.depth(), depth + 1);
+                assert_eq!(alpha(cx, ids[1], 18), 0);
+                assert_eq!(alpha(cx, ids[1], 20), 80);
+                assert_eq!(alpha(cx, ids[1], 24), 255);
+                assert_eq!(alpha(cx, ids[1], 33), 0);
+                cx.history.undo(cx.world).unwrap();
+                assert_eq!(alpha(cx, ids[1], 24), 0);
+                cx.history.redo(cx.world).unwrap();
+                assert_eq!(alpha(cx, ids[1], 24), 255);
+            },
+        );
+    }
+
+    #[test]
+    fn close_and_fill_honors_chosen_references_exclusions_and_target_after_growth() {
+        let ring = |x: u32, y: u32| {
+            ((x == 14 || x == 46) && (4..=32).contains(&y))
+                || ((y == 4 || y == 32) && (14..=46).contains(&x))
+        };
+        let ink = picture(ring);
+        let mut flats = picture(|x, y| (20..32).contains(&x) && (6..24).contains(&y));
+        for p in flats.as_chunks_mut::<4>().0 {
+            p[2] = 255;
+        }
+        with_layers(
+            vec![(ink.clone(), true), (flats, false)],
+            |paint, cx, ids| {
+                let mark = sue_core::txn::SetProperty::new(ids[0], doc::REFERENCE, true);
+                assert!(SuePaint::apply(cx, mark));
+                let mut fill = SubTool::builtin(Tool::Fill, "Close and fill").unwrap();
+                fill.close_target = fill::Target::NotTransparent;
+                fill.spread = 3;
+                fill.area_aa = crate::brush::AntiAlias::Strong;
+                let points = [[3.0, 1.0], [56.0, 1.0], [56.0, 38.0], [3.0, 38.0]];
+                let depth = cx.history.depth();
+                fill.set_referred(fill::Refer::Selected);
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(cx.history.depth(), depth, "ink is not selected");
+                fill.set_referred(fill::Refer::Reference);
+                fill.exclude.drafts = true;
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(cx.history.depth(), depth, "the draft is excluded");
+                fill.exclude.drafts = false;
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(cx.history.depth(), depth + 1);
+                assert_ne!(pixel(cx, ids[1], 24), [0, 0, 255, 255]);
+                assert_eq!(alpha(cx, ids[1], 19), 0);
+                assert_eq!(alpha(cx, ids[1], 32), 0);
+                assert_eq!(
+                    doc::raster(&cx.world.arena, ids[0])
+                        .unwrap()
+                        .bytes()
+                        .unwrap(),
+                    ink.as_slice()
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn close_and_fill_overlaps_only_when_color_is_below_the_ink() {
+        let ring = picture(|x, y| {
+            ((x == 14 || x == 46) && (4..=32).contains(&y))
+                || ((y == 4 || y == 32) && (14..=46).contains(&x))
+        });
+        for above in [true, false] {
+            let mut layers = vec![(ring.clone(), false), (picture(|_, _| false), false)];
+            if !above {
+                layers.reverse();
+            }
+            with_layers(layers, |paint, cx, ids| {
+                let color = ids[usize::from(above)];
+                paint.doc_mut().unwrap().layer = Some(color);
+                let fill = SubTool::builtin(Tool::Fill, "Close and fill").unwrap();
+                let points = [[3.0, 1.0], [56.0, 1.0], [56.0, 38.0], [3.0, 38.0]];
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(alpha(cx, color, 24), 255);
+                assert_eq!(alpha(cx, color, 14) > 0, !above);
+            });
+        }
+    }
+
+    #[test]
+    fn close_and_fill_protects_ink_on_the_editing_layer_with_either_connectivity() {
+        let mut ring = picture(|x, y| {
+            ((x == 14 || x == 46) && (4..=32).contains(&y))
+                || ((y == 4 || y == 32) && (14..=46).contains(&x))
+        });
+        for p in ring.as_chunks_mut::<4>().0.iter_mut().filter(|p| p[3] != 0) {
+            p[0] = 255;
+        }
+        with_layers(vec![(ring, false)], |paint, cx, ids| {
+            let mut fill = SubTool::builtin(Tool::Fill, "Close and fill").unwrap();
+            fill.set_referred(fill::Refer::Editing);
+            fill.area_aa = crate::brush::AntiAlias::Weak;
+            let points = [[3.0, 1.0], [56.0, 1.0], [56.0, 38.0], [3.0, 38.0]];
+            for connected in [true, false] {
+                fill.connected_only = connected;
+                paint.lasso_fill(&fill, true, &points, SIZE, cx);
+                assert_eq!(alpha(cx, ids[0], 24), 255);
+                assert_eq!(alpha(cx, ids[0], 8) > 0, !connected);
+                assert_eq!(alpha(cx, ids[0], 60), 0);
+                assert_eq!(pixel(cx, ids[0], 14), [255, 0, 0, 255]);
+                cx.history.undo(cx.world).unwrap();
+            }
+        });
     }
 
     #[test]

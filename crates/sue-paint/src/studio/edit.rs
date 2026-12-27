@@ -1,8 +1,10 @@
 //! Edit's work on pixels: fills, filters, canvas transforms, clearing,
 //! selections by color, Quick Mask and puppet warp.
 
-use sue_core::txn::SetProperty;
-use sue_core::{Arena, EntityId, RasterTile2D};
+use std::borrow::Cow;
+
+use sue_core::txn::{SetProperty, SpawnEntity};
+use sue_core::{Arena, CHILD, Entity, EntityId, PixelFormat, RasterTile2D, Relation};
 use sue_model::picture;
 use sue_wm::{AppletContext, ArenaEdit};
 
@@ -518,7 +520,11 @@ impl SuePaint {
         let layers = doc::layers(&cx.world.arena, picture);
         let choices: Vec<(EntityId, String)> = layers
             .iter()
-            .filter(|layer| layer.id != info.id && doc::raster(&cx.world.arena, layer.id).is_some())
+            .filter(|layer| {
+                layer.id != info.id
+                    && doc::raster(&cx.world.arena, layer.id)
+                        .is_some_and(|raster| raster.format() == PixelFormat::Rgba8)
+            })
             .rev()
             .map(|layer| (layer.id, layer.name.clone()))
             .collect();
@@ -537,72 +543,145 @@ impl SuePaint {
             choices,
             lines: above,
             blur: 1.0,
+            isolated: false,
         }));
     }
 
     /// OK on Colorize: a new layer of flat colors right under the line
     /// art, as one undo step.
     pub(crate) fn colorize_ok(&mut self, cx: &mut AppletContext<'_>, dialog: &ColorizeDialog) {
-        let (Some(picture), Some(lines)) = (self.picture(), dialog.line_layer()) else {
+        let Some(picture) = self.picture() else {
             return;
         };
-        let arena = &cx.world.arena;
-        let Some([width, height]) = arena.get_by_id(picture).ok().and_then(picture::size) else {
-            return;
-        };
-        let on_canvas = |layer: EntityId| -> Option<Vec<u8>> {
-            let raster = doc::raster(arena, layer)?;
-            let offset = doc::layers(arena, picture)
-                .into_iter()
-                .find(|info| info.id == layer)
-                .map_or([0, 0], |info| info.style.offset);
-            let bytes = raster.bytes()?;
-            let mut out = vec![0_u8; (width * height * 4) as usize];
-            for y in 0..raster.height() {
-                for x in 0..raster.width() {
-                    let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
-                    if px < 0 || py < 0 || px >= i64::from(width) || py >= i64::from(height) {
-                        continue;
-                    }
-                    let from = ((y * raster.width() + x) * 4) as usize;
-                    let to = ((py as u32 * width + px as u32) * 4) as usize;
-                    out[to..to + 4].copy_from_slice(&bytes[from..from + 4]);
-                }
-            }
-            Some(out)
-        };
-        let (Some(line_art), Some(hints)) = (on_canvas(lines), on_canvas(dialog.hints)) else {
-            return;
-        };
-        let Some(colors) = crate::colorize::colorize(&line_art, &hints, width, height, dialog.blur)
-        else {
-            cx.notify(tr!("colorize-needs-hints"));
-            return;
-        };
-        let Ok(raster) =
-            RasterTile2D::from_bytes(width, height, sue_core::PixelFormat::Rgba8, colors)
-        else {
-            return;
-        };
-        // Right under the line art: above the layer below it.
-        let layers = doc::layers(arena, picture);
-        let below = layers
-            .iter()
-            .position(|layer| layer.id == lines)
-            .and_then(|at| at.checked_sub(1))
-            .and_then(|at| layers.get(at))
-            .map(|layer| layer.id);
-        match doc::add_layer_pixels(arena, picture, below, tr!("colorize"), raster) {
-            Ok((spawn, id)) => {
-                if Self::apply(cx, doc::Edit::new(tr!("colorize")).then(spawn))
+        match colorize_edit(&cx.world.arena, picture, dialog) {
+            Ok((edit, id)) => {
+                if Self::apply(cx, edit)
                     && let Some(doc) = self.doc_mut()
                 {
                     doc.layer = Some(id);
                 }
             }
-            Err(error) => cx.fail(error),
+            Err(reason) => cx.notify(reason),
         }
     }
+}
+
+/// Borrow ordinary full-canvas layers. Copy only when placing an offset
+/// raster or applying a mask for isolated flats.
+fn colorize_input<'a>(
+    arena: &'a Arena,
+    info: &doc::LayerInfo,
+    [width, height]: [u32; 2],
+    isolated: bool,
+) -> Option<Cow<'a, [u8]>> {
+    let raster = doc::raster(arena, info.id)?;
+    if raster.format() != PixelFormat::Rgba8 {
+        return None;
+    }
+    let bytes = raster.bytes()?;
+    let [dx, dy] = info.style.offset;
+    let mut input = if [dx, dy] == [0, 0] && [raster.width(), raster.height()] == [width, height] {
+        Cow::Borrowed(bytes)
+    } else {
+        let stride = (width as usize).checked_mul(4)?;
+        let mut out = vec![0; stride.checked_mul(height as usize)?];
+        let start = dx.clamp(0, i64::from(width));
+        let end = dx
+            .saturating_add(i64::from(raster.width()))
+            .clamp(0, i64::from(width));
+        if start < end {
+            let from = (start - dx) as usize * 4;
+            let len = (end - start) as usize * 4;
+            for (y, row) in bytes.chunks_exact(raster.width() as usize * 4).enumerate() {
+                let py = dy.saturating_add(y as i64);
+                if (0..i64::from(height)).contains(&py) {
+                    let to = py as usize * stride + start as usize * 4;
+                    out[to..to + len].copy_from_slice(&row[from..from + len]);
+                }
+            }
+        }
+        Cow::Owned(out)
+    };
+    if isolated
+        && doc::mask_on(arena, info.id)
+        && let Some(mask) = doc::mask_of(arena, info.id).and_then(|id| doc::raster(arena, id))
+        && let Some([mx, my]) = doc::mask_offset(arena, info.id)
+    {
+        for (i, pixel) in input.to_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if pixel[3] != 0 {
+                let x = (i % width as usize) as i64;
+                let y = (i / width as usize) as i64;
+                let cover = doc::cover(mask, x.saturating_sub(mx), y.saturating_sub(my));
+                pixel[3] = (f32::from(pixel[3]) * cover).round() as u8;
+            }
+        }
+    }
+    Some(input)
+}
+
+fn colorize_edit(
+    arena: &Arena,
+    picture: EntityId,
+    dialog: &ColorizeDialog,
+) -> Result<(doc::Edit, EntityId), String> {
+    let missing = || tr!("colorize-needs-line-art");
+    let size = arena
+        .get_by_id(picture)
+        .ok()
+        .and_then(picture::size)
+        .ok_or_else(missing)?;
+    let [width, height] = size;
+    let layers = doc::layers(arena, picture);
+    let lines = layers
+        .iter()
+        .find(|layer| Some(layer.id) == dialog.line_layer() && layer.id != dialog.hints)
+        .ok_or_else(missing)?;
+    let hints = layers
+        .iter()
+        .find(|layer| layer.id == dialog.hints)
+        .ok_or_else(missing)?;
+    if dialog.isolated {
+        // An extra child of an animation track would be an unexposed cel.
+        if crate::anim::cel_folder(arena, lines.id).is_some() {
+            return Err(tr!("colorize-needs-folder-cel"));
+        }
+        if lines.style.clip || hints.style.clip {
+            return Err(tr!("colorize-needs-unclipped"));
+        }
+        if !hints.style.visible || hints.style.opacity == 0.0 {
+            return Err(tr!("colorize-needs-enclosure"));
+        }
+    }
+    let ink = colorize_input(arena, lines, size, dialog.isolated).ok_or_else(missing)?;
+    let marks = colorize_input(arena, hints, size, dialog.isolated).ok_or_else(missing)?;
+    let colors = if dialog.isolated {
+        crate::colorize::isolated_flats(&ink, &marks, width, height)
+            .ok_or_else(|| tr!("colorize-needs-enclosure"))?
+    } else {
+        crate::colorize::colorize(&ink, &marks, width, height, dialog.blur)
+            .ok_or_else(|| tr!("colorize-needs-hints"))?
+    };
+    let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, colors)
+        .map_err(|error| error.to_string())?;
+    let mut layer = Entity::new(tr!("colorize"), raster).with_class(sue_model::class::LAYER);
+    if dialog.isolated {
+        layer = layer.with_property(picture::OPACITY, f64::from(hints.style.opacity));
+    }
+    // Asking to insert above the previous layer puts the result on top
+    // when the ink is bottommost, or in another folder at a boundary.
+    let id = layer.id();
+    let order = doc::key_below(arena, picture, lines.id);
+    let mut spawn =
+        SpawnEntity::new(layer).with_relation(Relation::new(picture, CHILD, id).ordered(order));
+    if let Some(folder) = doc::folder_of(arena, lines.id) {
+        spawn = spawn.with_relation(Relation::new(folder, doc::MEMBER, id));
+    }
+    let mut edit = doc::Edit::new(tr!("colorize")).then(spawn);
+    if dialog.isolated {
+        // Hide the original strokes to avoid doubling their opacity.
+        edit = edit.then(SetProperty::new(hints.id, picture::VISIBLE, false));
+    }
+    Ok((edit, id))
 }
 
 /// Takes away as much of each pixel's alpha (straight RGBA8, rows
@@ -624,5 +703,172 @@ fn clear_selected(
         if cover > 0.0 {
             pixel[3] = (f32::from(pixel[3]) * (1.0 - cover)).round() as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod colorize_tests {
+    use super::*;
+    use sue_core::UndoStack;
+
+    const INK: [u8; 4] = [18, 45, 62, 255];
+    const HINT: [u8; 4] = [240, 128, 12, 96];
+
+    /// Ink on the bottom layer with a transparent exterior and two
+    /// competing marks on the top layer.
+    fn drawing() -> (Arena, EntityId, ColorizeDialog) {
+        let mut ink = vec![0; 9 * 9 * 4];
+        let mut marks = ink.clone();
+        for y in 1..=5 {
+            for x in 2..=6 {
+                if y == 1 || y == 5 || x == 2 || x == 6 {
+                    ink.as_chunks_mut::<4>().0[9 * y + x] = INK;
+                }
+            }
+        }
+        marks.as_chunks_mut::<4>().0[9 * 5 + 2] = HINT;
+        marks.as_chunks_mut::<4>().0[9 * 5 + 3] = [10, 20, 30, 255];
+        let tile = |pixels| RasterTile2D::from_bytes(9, 9, PixelFormat::Rgba8, pixels).unwrap();
+        let (create, picture) = doc::create_with_layers(
+            &doc::NewPicture {
+                width: 9,
+                height: 9,
+                paper: None,
+                ..Default::default()
+            },
+            vec![("Ink".into(), tile(ink)), ("Hints".into(), tile(marks))],
+        )
+        .unwrap();
+        let mut arena = Arena::new();
+        let mut history = UndoStack::new();
+        history.apply(&mut arena, create).unwrap();
+        let layers = doc::layers(&arena, picture);
+        let ink = layers[0].id;
+        let hints = layers[1].id;
+        let place = doc::Edit::new("Place")
+            .then(SetProperty::new(ink, picture::X, -1_i64))
+            .then(SetProperty::new(ink, picture::Y, 1_i64))
+            .then(SetProperty::new(hints, picture::X, 1_i64))
+            .then(SetProperty::new(hints, picture::Y, -1_i64))
+            .then(SetProperty::new(hints, picture::OPACITY, 0.5_f64));
+        history.apply(&mut arena, place).unwrap();
+        let (mask, _) = doc::new_mask(&arena, hints, |x, _| if x < 4 { 1.0 } else { 0.0 }).unwrap();
+        history.apply(&mut arena, mask).unwrap();
+        let dialog = ColorizeDialog {
+            hints,
+            choices: vec![(ink, "Ink".into())],
+            lines: 0,
+            blur: 20.0,
+            isolated: true,
+        };
+        (arena, picture, dialog)
+    }
+
+    fn bytes(arena: &Arena, id: EntityId) -> &[u8] {
+        doc::raster(arena, id).unwrap().bytes().unwrap()
+    }
+
+    #[test]
+    fn isolated_flats_under_bottom_ink_keep_offsets_masks_and_alpha_in_one_undo_step() {
+        let (mut arena, picture, dialog) = drawing();
+        let ink = dialog.line_layer().unwrap();
+        let hints = dialog.hints;
+        let original = [ink, hints].map(|id| bytes(&arena, id).to_vec());
+        let mut history = UndoStack::new();
+        let (edit, flats) = colorize_edit(&arena, picture, &dialog).unwrap();
+        history.apply(&mut arena, edit).unwrap();
+        let layers = doc::layers(&arena, picture);
+        assert_eq!(
+            layers.iter().map(|l| l.id).collect::<Vec<_>>(),
+            [flats, ink, hints]
+        );
+        assert!(!layers[0].locked && layers[0].style.visible);
+        assert_eq!(layers[0].style.opacity, 0.5);
+        assert!(!layers[2].style.visible);
+        for (i, pixel) in bytes(&arena, flats).as_chunks::<4>().0.iter().enumerate() {
+            let inside = (2..=4).contains(&(i % 9)) && (3..=5).contains(&(i / 9));
+            assert_eq!(*pixel, if inside { HINT } else { [0; 4] });
+        }
+        let render = |arena: &Arena| {
+            composite::render(
+                arena,
+                picture,
+                [0, 0, 9, 9],
+                RenderOptions {
+                    paper: false,
+                    drafts: true,
+                },
+            )
+        };
+        let result = render(&arena);
+        let pixels = result.as_chunks::<4>().0;
+        assert_eq!(pixels[9 * 4 + 1], INK);
+        assert_eq!(pixels[9 * 4 + 3][3], 48);
+        assert_eq!(pixels[9 * 4 + 4][3], 48);
+        assert_eq!(pixels[0], [0; 4]);
+        assert_eq!(original, [ink, hints].map(|id| bytes(&arena, id).to_vec()));
+        history.undo(&mut arena).unwrap();
+        assert!(doc::raster(&arena, flats).is_none());
+        assert!(doc::layers(&arena, picture)[1].style.visible);
+        history.redo(&mut arena).unwrap();
+        assert_eq!(render(&arena), result);
+    }
+
+    #[test]
+    fn isolated_flats_share_the_ink_folder_and_a_masked_gap_prevents_creation() {
+        let (mut arena, picture, dialog) = drawing();
+        let ink = dialog.line_layer().unwrap();
+        let mut history = UndoStack::new();
+        let (group, folder) = doc::new_folder(&arena, picture, Some(ink), true);
+        history.apply(&mut arena, group).unwrap();
+        let (edit, flats) = colorize_edit(&arena, picture, &dialog).unwrap();
+        history.apply(&mut arena, edit).unwrap();
+        assert_eq!(doc::members(&arena, picture, folder), [flats, ink]);
+        history.undo(&mut arena).unwrap();
+        let (cut, _) =
+            doc::new_mask(&arena, ink, |x, y| if [x, y] == [3, 2] { 0.0 } else { 1.0 }).unwrap();
+        history.apply(&mut arena, cut).unwrap();
+        assert!(colorize_edit(&arena, picture, &dialog).is_err());
+        let hints = doc::layers(&arena, picture)
+            .into_iter()
+            .find(|l| l.id == dialog.hints)
+            .unwrap();
+        assert!(hints.style.visible);
+    }
+
+    #[test]
+    fn isolated_flats_do_not_create_an_unexposed_animation_cel() {
+        let (mut arena, picture, mut dialog) = drawing();
+        let mut history = UndoStack::new();
+        let timeline = crate::anim::new_timeline(&arena, picture, 24, 4);
+        history.apply(&mut arena, timeline).unwrap();
+        let sequence = crate::anim::timeline(&arena, picture).unwrap();
+        let track = crate::anim::track_folder(&sequence.tracks[0]).unwrap();
+        let (create, cel) = crate::anim::new_cel(&arena, picture, track, 0).unwrap();
+        history.apply(&mut arena, create).unwrap();
+        dialog.choices[0].0 = cel;
+        assert_eq!(
+            colorize_edit(&arena, picture, &dialog).unwrap_err(),
+            tr!("colorize-needs-folder-cel")
+        );
+    }
+
+    #[test]
+    fn ordinary_colorize_still_fills_the_exterior_and_keeps_the_hints_visible() {
+        let (mut arena, picture, mut dialog) = drawing();
+        dialog.isolated = false;
+        let (edit, result) = colorize_edit(&arena, picture, &dialog).unwrap();
+        UndoStack::new().apply(&mut arena, edit).unwrap();
+        let layers = doc::layers(&arena, picture);
+        assert_eq!(layers[0].id, result);
+        assert_eq!(layers[2].id, dialog.hints);
+        assert!(layers[2].style.visible);
+        assert!(
+            bytes(&arena, result)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[3] == 255)
+        );
     }
 }

@@ -32,6 +32,7 @@ mod recover_lettering;
 mod register;
 mod scene_snapshot;
 mod settings;
+mod shading;
 mod story;
 mod text;
 mod timelapse;
@@ -196,6 +197,7 @@ pub(crate) enum Dialog {
     Anim(Box<AnimDialog>),
     /// Edit, Colorize: the line art, the hint layer and the blur.
     Colorize(ColorizeDialog),
+    Shade(Box<shading::Review>),
     /// The Hand Scanner: the camera poses the 3D hand (its camera,
     /// tracker and the pose to go back to live on the studio).
     HandScanner,
@@ -567,6 +569,7 @@ impl Dialog {
             )
             .fixed(sue_wm::fonts::MANAGE_SIZE.y)
             .enter_is_the_bodys(),
+            Dialog::Shade(review) => Look::new(tr!("shade-title"), Form, review.footer()),
             Dialog::Colorize(_) => Look::new(tr!("colorize"), Form, Footer::none()),
             Dialog::HandScanner => Look::new(tr!("hand-scanner-title"), Wide, ok()),
             // Its body draws its own OK and Cancel, by its preview.
@@ -778,6 +781,7 @@ impl SuePaint {
             Dialog::Timelapse(dialog) => dialog.ui(ui, theme),
             Dialog::Perspective(perspective) => perspective_ui(ui, perspective, theme),
             Dialog::Correction(_, filter, ..) => self.correction_dialog_ui(ui, filter, cx, theme),
+            Dialog::Shade(review) => review.show(ui, theme),
             Dialog::Colorize(colorize) => colorize_ui(ui, colorize, theme),
             Dialog::HandScanner => self.hand_scanner_ui(ui, cx, theme),
             Dialog::Canvas(canvas) => canvas_ui(ui, canvas, theme),
@@ -826,7 +830,19 @@ impl SuePaint {
     }
 
     /// What OK (or Enter) does, for each kind of dialog.
-    pub(crate) fn dialog_ok(&mut self, cx: &mut AppletContext<'_>, dialog: Dialog) {
+    pub(crate) fn dialog_ok(&mut self, cx: &mut AppletContext<'_>, mut dialog: Dialog) {
+        if let Dialog::Shade(review) = &mut dialog {
+            if review.started() {
+                self.dialog = Some(dialog);
+                return;
+            }
+            let applied = self.shade_ok(cx, review);
+            if !applied {
+                self.auto.queue.clear();
+            }
+            self.record_dialog_closed(applied.then_some(&dialog));
+            return;
+        }
         // An Auto Action being recorded keeps the dialog's settings.
         self.record_dialog_closed(Some(&dialog));
         match dialog {
@@ -877,6 +893,7 @@ impl SuePaint {
             Dialog::SimpleTone(tone) => self.simple_tone_ok(cx, &tone),
             Dialog::Anim(dialog) => self.anim_dialog_ok(cx, *dialog),
             Dialog::Color(color) => self.color_dialog_ok(cx, color),
+            Dialog::Shade(_) => unreachable!("shade completes before recording"),
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
             Dialog::HandScanner => self.hand_scanner_end(cx, true),
             Dialog::Message(..)
@@ -949,6 +966,7 @@ impl SuePaint {
             | Dialog::DivideFrame(_)
             | Dialog::SimpleTone(_)
             | Dialog::Anim(_)
+            | Dialog::Shade(_)
             | Dialog::Colorize(_) => {}
             Dialog::Color(color) => self.color_dialog_cancel(cx, color),
             Dialog::HandScanner => self.hand_scanner_end(cx, false),

@@ -19,6 +19,8 @@ pub(crate) struct ColorizeDialog {
     pub lines: usize,
     /// Blur strength, pixels.
     pub blur: f32,
+    /// Only fill closed areas with their own hints.
+    pub isolated: bool,
 }
 
 impl ColorizeDialog {
@@ -44,21 +46,34 @@ pub(super) fn colorize_ui(ui: &mut Ui, dialog: &mut ColorizeDialog, theme: &Them
                 .show(ui, theme);
             ui::tooltip(response, &Tip::new(&label), theme);
         });
-        let name = super::bare(tr!("colorize-blur-strength"));
-        form.row(&name, |ui| {
-            let mut blur = f64::from(dialog.blur);
-            let default = super::filter::opened_with(ui, "colorize-blur", blur);
-            let response = ui::slider("sue-paint-colorize-blur", &mut blur, 0.0..=20.0)
-                .default_value(default)
-                .name(&name)
-                .decimals(1)
+        form.wide(|ui| {
+            let label = tr!("colorize-isolated");
+            let response = ui::checkbox("sue-paint-colorize-isolated", &label, dialog.isolated)
                 .show(ui, theme);
-            if response.changed() {
-                dialog.blur = blur as f32;
+            if response.clicked() {
+                dialog.isolated = !dialog.isolated;
             }
-            ui::tooltip(response, &Tip::new(&name), theme);
+            ui::tooltip(response, &Tip::new(&label), theme);
         });
-        form.wide(|ui| super::note(ui, &tr!("colorize-hint-note"), theme));
+        if dialog.isolated {
+            form.wide(|ui| super::note(ui, &tr!("colorize-isolated-note"), theme));
+        } else {
+            let name = super::bare(tr!("colorize-blur-strength"));
+            form.row(&name, |ui| {
+                let mut blur = f64::from(dialog.blur);
+                let default = super::filter::opened_with(ui, "colorize-blur", blur);
+                let response = ui::slider("sue-paint-colorize-blur", &mut blur, 0.0..=20.0)
+                    .default_value(default)
+                    .name(&name)
+                    .decimals(1)
+                    .show(ui, theme);
+                if response.changed() {
+                    dialog.blur = blur as f32;
+                }
+                ui::tooltip(response, &Tip::new(&name), theme);
+            });
+            form.wide(|ui| super::note(ui, &tr!("colorize-hint-note"), theme));
+        }
     });
     crate::dialogs::button_row(ui, |ui| {
         let cancel = tr!("cancel");

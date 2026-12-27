@@ -25,6 +25,8 @@ pub(crate) use window::Chrome;
 
 pub(crate) mod engine;
 mod fill;
+#[cfg(test)]
+pub(crate) use fill::tests::with_layers as with_test_layers;
 pub(crate) mod gpu;
 mod input;
 mod lay;

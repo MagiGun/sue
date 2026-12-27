@@ -1118,7 +1118,9 @@ impl SubTool {
             mirror: true,
             gap: 0,
             spread: 0,
-            refer_multiple: false,
+            // Close and fill has always enclosed ink across layers.
+            // Start on All so turning Refer multiple off is explicit.
+            refer_multiple: tool == Tool::Fill && mode == CLOSE_AND_FILL,
             refer: Refer::All,
             exclude: Exclude::default(),
             connected_only: true,

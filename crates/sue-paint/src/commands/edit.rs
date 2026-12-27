@@ -882,6 +882,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         screen_color,
     )
     .state(can_read_screen),
+    c(
+        "edit.shading",
+        "shade-command",
+        "tool-gradient",
+        |paint, cx, _| paint.open_shading(cx),
+    )
+    .state(on_raster),
     c("edit.colorize", "colorize-ellipsis", "tool-fill", colorize).state(on_raster),
 ];
 

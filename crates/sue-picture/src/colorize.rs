@@ -2,12 +2,13 @@
 //! filled from the colors of a hint layer's strokes, here on the device
 //! with no model and nothing sent anywhere.
 //!
-//! Each pixel takes the color of the hint stroke it can reach most
+//! By default each pixel takes the color of the hint stroke it can reach most
 //! cheaply, where crossing a line costs much more than a step through an
 //! open area: a stroke inside an area fills that area, and an area with
 //! no stroke of its own takes the nearest one through the gaps of its
 //! lines. The result is softened by the blur strength, and lies under
-//! the line art.
+//! the line art. For separate flats, [`isolated_flats`] leaves the
+//! exterior, the ink and unmarked regions transparent.
 //!
 //! Colorize everything without hints (Clip Studio Paint's "Colorize
 //! all", which needs a trained model) is not built (Q5 of the v0.0.8
@@ -30,21 +31,111 @@ fn ink(line: [u8; 4]) -> f32 {
     (alpha * (1.0 - light) * 1.6).clamp(0.0, 1.0)
 }
 
+/// Both fills keep pixel indices in four bytes, including on the web.
+fn pixel_count(lines: &[u8], hints: &[u8], width: u32, height: u32) -> Option<usize> {
+    let count = width.checked_mul(height)? as usize;
+    let bytes = count.checked_mul(4)?;
+    (count > 0 && bytes <= lines.len() && bytes <= hints.len()).then_some(count)
+}
+
+fn neighbours(i: usize, w: usize, count: usize) -> [Option<usize>; 4] {
+    let x = i % w;
+    [
+        (x > 0).then(|| i - 1),
+        (x + 1 < w).then(|| i + 1),
+        (i >= w).then(|| i - w),
+        (i + w < count).then(|| i + w),
+    ]
+}
+
+/// Fills only marked, closed regions of transparent line art. Inputs
+/// and output are straight RGBA. Any ink alpha closes a boundary,
+/// including pale or colored lines. Four-connected clear pixels that
+/// reach the canvas edge are exterior, even if a hint strays there.
+///
+/// One flat per region. The most opaque hint supplies both color and
+/// alpha, so a soft stroke's faint fringe does not dilute its center.
+/// Ties go to the first pixel in reading order. Returns `None` if the
+/// inputs are invalid or no enclosed region contains a visible hint.
+#[must_use]
+pub fn isolated_flats(lines: &[u8], hints: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let count = pixel_count(lines, hints, width, height)?;
+    let w = width as usize;
+    let lines = lines.as_chunks::<4>().0;
+    let hints = hints.as_chunks::<4>().0;
+    let mut out = vec![0_u8; count * 4];
+    let pixels = out.as_chunks_mut::<4>().0;
+    let mut seen = vec![false; count];
+    let mut region = Vec::new();
+    let mut filled = false;
+    // Start at strokes only. A region doubles as its own flood queue
+    // while we find its strongest mark and check for an open boundary.
+    for seed in 0..count {
+        if hints[seed][3] == 0 || seen[seed] || lines[seed][3] != 0 {
+            continue;
+        }
+        region.clear();
+        region.push(seed as u32);
+        seen[seed] = true;
+        let mut best = seed;
+        let mut closed = true;
+        let mut at = 0;
+        while at < region.len() {
+            let i = region[at] as usize;
+            at += 1;
+            if hints[i][3] > hints[best][3] || (hints[i][3] == hints[best][3] && i < best) {
+                best = i;
+            }
+            for next in neighbours(i, w, count) {
+                let Some(next) = next else {
+                    closed = false;
+                    continue;
+                };
+                if !seen[next] && lines[next][3] == 0 {
+                    seen[next] = true;
+                    region.push(next as u32);
+                }
+            }
+        }
+        if closed {
+            filled = true;
+            for &i in &region {
+                pixels[i as usize] = hints[best];
+            }
+        }
+    }
+    if !filled {
+        return None;
+    }
+    // Underpaint the soft fringe on the inside of an ink line. Never
+    // cross a ridge or copy another fringe, even around a tight corner.
+    // A faint one-pixel line is still a boundary in its own right.
+    for i in w..count.saturating_sub(w) {
+        let a = lines[i][3];
+        if a == 0 || a == 255 || i % w == 0 || i % w + 1 == w {
+            continue;
+        }
+        let mut best = a;
+        for step in [1, w, w - 1, w + 1] {
+            for (from, to) in [(i - step, i + step), (i + step, i - step)] {
+                if lines[from][3] == 0 && pixels[from][3] > 0 && lines[to][3] > best {
+                    pixels[i] = pixels[from];
+                    best = lines[to][3];
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Colors `lines` (the line art, straight RGBA, `width` by `height`)
 /// from the strokes of `hints` (the same size): an opaque picture of
 /// flat colors, softened by `blur` pixels. `None` when the hint layer
 /// has no stroke.
 #[must_use]
 pub fn colorize(lines: &[u8], hints: &[u8], width: u32, height: u32, blur: f32) -> Option<Vec<u8>> {
-    let (w, h) = (width as usize, height as usize);
-    let count = w * h;
-    if lines.len() < count * 4
-        || hints.len() < count * 4
-        || count == 0
-        || u32::try_from(count).is_err()
-    {
-        return None;
-    }
+    let w = width as usize;
+    let count = pixel_count(lines, hints, width, height)?;
     let step: Vec<u32> = lines
         .as_chunks::<4>()
         .0
@@ -84,14 +175,7 @@ pub fn colorize(lines: &[u8], hints: &[u8], width: u32, height: u32, blur: f32) 
             // Reached more cheaply since it was put here.
             continue;
         }
-        let (x, y) = (index % w, index / w);
-        let neighbours = [
-            (x > 0).then(|| index - 1),
-            (x + 1 < w).then(|| index + 1),
-            (y > 0).then(|| index - w),
-            (y + 1 < h).then(|| index + w),
-        ];
-        for next in neighbours.into_iter().flatten() {
+        for next in neighbours(index, w, count).into_iter().flatten() {
             let reach = spent + step[next];
             if reach < cost[next] {
                 cost[next] = reach;
@@ -114,6 +198,86 @@ pub fn colorize(lines: &[u8], hints: &[u8], width: u32, height: u32, blur: f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Three windows with shared walls, a missed hint on the frame,
+    /// one outside, and a fully transparent mark in the middle window.
+    fn windows() -> (Vec<u8>, Vec<u8>) {
+        let mut lines = vec![0; 15 * 7 * 4];
+        let mut hints = lines.clone();
+        let ink = lines.as_chunks_mut::<4>().0;
+        for y in 1..=5 {
+            for x in 1..=13 {
+                if y == 1 || y == 5 || matches!(x, 1 | 5 | 9 | 13) {
+                    ink[y * 15 + x] = [255, 255, 255, 1];
+                }
+            }
+        }
+        let marks = hints.as_chunks_mut::<4>().0;
+        marks[0] = [40, 40, 40, 255];
+        marks[15 + 3] = [0, 0, 0, 255];
+        marks[2 * 15 + 2] = [100, 50, 25, 2];
+        marks[2 * 15 + 4] = [222, 40, 30, 80];
+        marks[3 * 15 + 2] = [100, 60, 30, 80];
+        marks[3 * 15 + 7] = [255, 10, 50, 0];
+        marks[3 * 15 + 11] = [25, 35, 230, 255];
+        (lines, hints)
+    }
+
+    #[test]
+    fn isolated_flats_preserve_alpha_and_leave_ink_exterior_and_unmarked_areas_clear() {
+        let (lines, hints) = windows();
+        let flats = isolated_flats(&lines, &hints, 15, 7).unwrap();
+        for (i, pixel) in flats.as_chunks::<4>().0.iter().enumerate() {
+            let expected = match (i % 15, i / 15) {
+                (2..=4, 2..=4) => [222, 40, 30, 80],
+                (10..=12, 2..=4) => [25, 35, 230, 255],
+                _ => [0; 4],
+            };
+            assert_eq!(*pixel, expected, "pixel {i}");
+        }
+    }
+
+    #[test]
+    fn isolated_flats_cover_inner_antialiasing_without_leaking_to_the_other_side() {
+        let mut lines = vec![0; 9 * 9 * 4];
+        let mut hints = lines.clone();
+        for y in 0..9_usize {
+            for x in 0..9_usize {
+                let d = x.abs_diff(4).max(y.abs_diff(4));
+                lines[4 * (9 * y + x) + 3] = match d {
+                    3 => 255,
+                    2 | 4 => 64,
+                    _ => 0,
+                };
+            }
+        }
+        let mark = [213, 73, 11, 175];
+        hints.as_chunks_mut::<4>().0[4 * 9 + 4] = mark;
+        let result = isolated_flats(&lines, &hints, 9, 9).unwrap();
+        for (i, &pixel) in result.as_chunks::<4>().0.iter().enumerate() {
+            let d = (i / 9).abs_diff(4).max((i % 9).abs_diff(4));
+            assert_eq!(pixel, if d <= 2 { mark } else { [0; 4] }, "pixel {i}");
+        }
+    }
+
+    #[test]
+    fn isolated_flats_skip_only_the_open_region_and_refuse_empty_results() {
+        let (mut lines, mut hints) = windows();
+        // A corner gap leaves a diagonal boundary. A direct gap opens
+        // the other window to the edge.
+        lines.as_chunks_mut::<4>().0[15 + 1] = [0; 4];
+        lines.as_chunks_mut::<4>().0[15 + 11] = [0; 4];
+        let flats = isolated_flats(&lines, &hints, 15, 7).unwrap();
+        let pixels = flats.as_chunks::<4>().0;
+        assert_eq!(pixels[3 * 15 + 3], [222, 40, 30, 80]);
+        assert_eq!(pixels[3 * 15 + 11], [0; 4]);
+        lines.as_chunks_mut::<4>().0[15 + 2] = [0; 4];
+        assert_eq!(isolated_flats(&lines, &hints, 15, 7), None);
+        hints.fill(0);
+        assert_eq!(isolated_flats(&lines, &hints, 15, 7), None);
+        assert_eq!(isolated_flats(&lines, &hints[..7], 15, 7), None);
+        assert_eq!(isolated_flats(&lines, &hints, u32::MAX, 2), None);
+    }
 
     /// A 30 by 20 picture: a black line down the middle, a hint stroke
     /// of red on the left and of blue on the right.

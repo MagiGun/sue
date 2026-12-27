@@ -5082,3 +5082,18 @@ while the document signature also matches. Dock target indices refer
 to the actual visible tabs. Contact release coordinates are sampled
 together when a gesture ends. See the viewport and hover commands in
 [the local agent guide](docs/local-mcp.md) for testing layouts.
+
+### Light and color on separate layers
+
+sue_picture::shading estimates surface distance, gradients and light
+occlusion on straight RGBA. It treats the outer paper separately when
+corners agree. Brightness values, reach and flat color boundaries affect
+the relief. The reduced review uses the same kernel with scaled reach.
+Full output uses the original, a u16 field and scanlines. The raster
+limit is 32 Mi pixels. Shading captures shared pixels, aligned selection
+and mask, then checks the source again before one history edit. A direct
+cel is wrapped once and references are remapped together. Motion on the
+source, locked hierarchies, World Space and orphan cels are refused.
+See docs/paint-auto-action-files.md for settings and docs/local-mcp.md
+for sue_canvas shade. Isolated flats use four-way connectivity. Close
+and fill samples the current frame when the underlying art is animated.

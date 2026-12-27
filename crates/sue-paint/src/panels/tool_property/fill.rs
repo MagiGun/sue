@@ -65,12 +65,17 @@ pub(super) fn fill_properties(
         }
     }
     area_rows(ui, rows, sub);
+    let connected_hint = if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
+        tr!("close-and-fill-connected-hint")
+    } else {
+        tr!("apply-to-connected-pixels-only-hint")
+    };
     rows.check(
         ui,
         "connected-only",
         Category::Area,
         &tr!("apply-to-connected-pixels-only"),
-        Some(&tr!("apply-to-connected-pixels-only-hint")),
+        Some(&connected_hint),
         &mut sub.connected_only,
     );
     rows.anti_aliasing(ui, "area-anti-aliasing", &mut sub.area_aa);

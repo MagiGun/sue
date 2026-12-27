@@ -17,6 +17,7 @@ use crate::filters::Filter;
 /// The settings of `dialog` worth keeping in a step, if it has any.
 pub(crate) fn of_dialog(dialog: &Dialog) -> Option<String> {
     match dialog {
+        Dialog::Shade(form) => Some(form.action()),
         Dialog::Pattern(form) => Some(form.action()),
         Dialog::Filter(filter) => Some(format!("filter:{}", filter_text(&filter.filter)?)),
         Dialog::Correction(_, filter, ..) => Some(format!("filter:{}", filter_text(filter)?)),
@@ -34,6 +35,7 @@ pub(crate) fn apply(dialog: &mut Dialog, settings: &str) -> bool {
         return false;
     };
     match (kind, dialog) {
+        ("shade", Dialog::Shade(form)) => form.replay(text),
         ("pattern", Dialog::Pattern(form)) => form.replay(text),
         ("filter", Dialog::Filter(open)) => match filter_of(text) {
             Some(filter) if same_kind(&filter, &open.filter) => {

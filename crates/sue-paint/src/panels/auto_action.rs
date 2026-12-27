@@ -652,6 +652,14 @@ impl SuePaint {
             let was_replaying = std::mem::replace(&mut self.auto.replaying, true);
             self.run(&step.command, cx);
             self.auto.replaying = was_replaying;
+            // A later step can alter the new shadow. It must never fall
+            // through to the original art when the effect cannot run.
+            if step.command == "edit.shading"
+                && !matches!(self.dialog, Some(crate::dialogs::Dialog::Shade(_)))
+            {
+                self.auto.queue.clear();
+                break;
+            }
             if let (Some(settings), Some(dialog)) = (&step.settings, self.dialog.as_mut()) {
                 super::auto_settings::apply(dialog, settings);
             }

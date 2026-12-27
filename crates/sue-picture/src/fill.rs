@@ -1104,84 +1104,143 @@ pub fn paint_blended(
     }
 }
 
-/// Close and fill: inside `lasso` (a mask, 0 or more), the areas the
-/// lines in `reference` (RGBA) close off from the lasso's edge, grown a
-/// pixel under the lines so no seam shows. Lines are pixels at least half
-/// opaque.
+/// Close and fill with the original half-opaque line threshold and
+/// a one-pixel overlap under the ink.
 #[must_use]
 pub fn enclosed(reference: &[u8], size: [u32; 2], lasso: &[u8]) -> Vec<u8> {
-    let [width, height] = size;
-    let count = (width * height) as usize;
-    let mut out = vec![0; count];
-    if reference.len() < count * 4 || lasso.len() < count {
-        return out;
-    }
-    let inside = |index: usize| lasso[index] >= 128;
-    let line = |index: usize| reference[index * 4 + 3] >= 128;
-    // Open: what the lasso's edge reaches without crossing a line.
-    let mut open = vec![false; count];
-    let mut stack = Vec::new();
-    for y in 0..height {
-        for x in 0..width {
-            let index = (y * width + x) as usize;
-            if !inside(index) || line(index) {
-                continue;
-            }
-            let edge = x == 0
-                || y == 0
-                || x + 1 == width
-                || y + 1 == height
-                || !inside(index - 1)
-                || !inside(index + 1)
-                || !inside(index - width as usize)
-                || !inside(index + width as usize);
-            if edge {
-                open[index] = true;
-                stack.push(index);
-            }
+    enclosed_with(
+        reference,
+        size,
+        lasso,
+        &AreaSettings {
+            tolerance: 127.0 / 255.0,
+            ..AreaSettings::default()
+        },
+    )
+}
+
+/// Which clear pixels are cut off from the lasso's boundary by ink.
+/// Flood from the outside in, marking each pixel before it is queued.
+/// The queue holds the advancing edge even on a large, empty sheet.
+fn closed_regions(lines: &[bool], [width, height]: [u32; 2], lasso: &[u8]) -> Vec<bool> {
+    let (w, h) = (width as usize, height as usize);
+    let mut keep = vec![false; lines.len()];
+    let mut queue = std::collections::VecDeque::new();
+    for i in 0..lines.len() {
+        if lines[i] || lasso[i] < 128 {
+            continue;
+        }
+        let (x, y) = (i % w, i / w);
+        if x == 0
+            || y == 0
+            || x + 1 == w
+            || y + 1 == h
+            || lasso[i - 1] < 128
+            || lasso[i + 1] < 128
+            || lasso[i - w] < 128
+            || lasso[i + w] < 128
+        {
+            queue.push_back(i);
+        } else {
+            keep[i] = true;
         }
     }
-    while let Some(index) = stack.pop() {
-        let (x, y) = (index as u32 % width, index as u32 / width);
+    while let Some(i) = queue.pop_front() {
+        let (x, y) = (i % w, i / w);
         let mut visit = |next: usize| {
-            if !open[next] && inside(next) && !line(next) {
-                open[next] = true;
-                stack.push(next);
+            if keep[next] {
+                keep[next] = false;
+                queue.push_back(next);
             }
         };
         if x > 0 {
-            visit(index - 1);
+            visit(i - 1);
         }
-        if x + 1 < width {
-            visit(index + 1);
+        if x + 1 < w {
+            visit(i + 1);
         }
         if y > 0 {
-            visit(index - width as usize);
+            visit(i - w);
         }
-        if y + 1 < height {
-            visit(index + width as usize);
-        }
-    }
-    for index in 0..count {
-        if inside(index) && !line(index) && !open[index] {
-            out[index] = 255;
+        if y + 1 < h {
+            visit(i + w);
         }
     }
-    // A pixel under the lines around each area.
-    let grown: Vec<u8> = (0..count)
-        .map(|index| {
-            if out[index] > 0 || !inside(index) || !line(index) {
-                return out[index];
-            }
-            let (x, y) = (index as u32 % width, index as u32 / width);
-            let near = (x > 0 && out[index - 1] > 0)
-                || (x + 1 < width && out[index + 1] > 0)
-                || (y > 0 && out[index - width as usize] > 0)
-                || (y + 1 < height && out[index + width as usize] > 0);
-            if near { 255 } else { 0 }
-        })
+    keep
+}
+
+/// Close and fill using the tool's settings. With connected pixels on,
+/// keep each clear area the ink closes off from the lasso edge. With it
+/// off, open areas inside the lasso qualify too. As in a bucket fill
+/// starting on transparency, tolerance controls how faint a line can be.
+#[must_use]
+pub fn enclosed_with(
+    reference: &[u8],
+    size: [u32; 2],
+    lasso: &[u8],
+    settings: &AreaSettings,
+) -> Vec<u8> {
+    let [width, height] = size;
+    let count = width as usize * height as usize;
+    if reference.len() / 4 < count || lasso.len() < count {
+        return vec![0; count];
+    }
+    let limit = ((settings.tolerance.clamp(0.0, 1.0) * 255.0).round() as u8).min(254);
+    let lines: Vec<bool> = reference.as_chunks::<4>().0[..count]
+        .iter()
+        .map(|p| p[3] > limit)
         .collect();
-    grown
+    let mut region = if settings.connected_only {
+        closed_regions(&lines, size, lasso)
+    } else {
+        (0..count).map(|i| !lines[i] && lasso[i] >= 128).collect()
+    };
+    let gap = gap_radius(settings.gap);
+    if settings.connected_only && gap > 0 {
+        // Keep the original islands too. A strong gap setting can
+        // otherwise swallow small closed details such as a pupil.
+        let thick = dilate(&lines, width, height, gap);
+        let sealed = closed_regions(&thick, size, lasso);
+        drop(thick);
+        let restored = dilate(&sealed, width, height, gap);
+        for (i, keep) in region.iter_mut().enumerate() {
+            *keep |= restored[i] && !lines[i] && lasso[i] >= 128;
+        }
+    }
+    let hard = if settings.spread == 0 {
+        // Keep the original one-pixel tuck on the four sides only.
+        let w = width as usize;
+        (0..count)
+            .map(|i| {
+                let under = lines[i]
+                    && ((i % w > 0 && region[i - 1])
+                        || (i % w + 1 < w && region[i + 1])
+                        || (i >= w && region[i - w])
+                        || (i + w < count && region[i + w]));
+                if region[i] || under { 255 } else { 0 }
+            })
+            .collect::<Vec<_>>()
+    } else {
+        scale_area(&region, width, height, settings.spread)
+            .into_iter()
+            .map(|keep| if keep { 255 } else { 0 })
+            .collect()
+    };
+    let mut out = if settings.antialias == AntiAlias::None {
+        hard
+    } else {
+        antialias(&hard, width, height, settings.antialias)
+    };
+    for (i, value) in out.iter_mut().enumerate() {
+        // Filling the open spaces on both sides of a stroke mustn't
+        // cover the ink separating them.
+        if !settings.connected_only && lines[i] {
+            *value = 0;
+        } else {
+            *value = ((u16::from(*value) * u16::from(lasso[i]) + 127) / 255) as u8;
+        }
+    }
+    out
 }
 
 /// Paint unpainted area: inside `lasso`, what the editing layer (`layer`,
@@ -1256,6 +1315,74 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn close_and_fill_respects_gap_level_and_keeps_tiny_closed_details() {
+        let size = [48, 32];
+        let mut reference = vec![0; 48 * 32 * 4];
+        let mut ink = |x: usize, y: usize| reference[(y * 48 + x) * 4 + 3] = 255;
+        for i in 5..=25 {
+            ink(5, i);
+            ink(25, i);
+            ink(i, 25);
+            if !(13..=17).contains(&i) {
+                ink(i, 5);
+            }
+        }
+        for i in 0..3 {
+            ink(36 + i, 14);
+            ink(36 + i, 16);
+            ink(36, i + 14);
+            ink(38, i + 14);
+        }
+        for gap in [0, 1, 2] {
+            let settings = AreaSettings {
+                gap,
+                ..Default::default()
+            };
+            let mask = enclosed_with(&reference, size, &[255; 48 * 32], &settings);
+            assert_eq!(mask[15 * 48 + 15] != 0, gap == 2);
+            assert_eq!(mask[15 * 48 + 37], 255, "the one-pixel island survives");
+            assert_eq!(mask[15 * 48 + 29], 0, "no spill beyond the ring");
+        }
+    }
+
+    #[test]
+    fn close_and_fill_tolerance_scaling_and_soft_edges_stay_in_the_loop() {
+        let size = [32, 32];
+        let mut reference = vec![0; 32 * 32 * 4];
+        for i in 8..=24 {
+            for (x, y) in [(8, i), (24, i), (i, 8), (i, 24)] {
+                reference[(y * 32 + x) * 4 + 3] = 80;
+            }
+        }
+        let mut lasso = [255; 32 * 32];
+        for row in lasso.as_chunks_mut::<32>().0 {
+            row[..4].fill(0);
+            row[4] = 96;
+        }
+        let paint = |s: &AreaSettings| {
+            enclosed_with(&reference, size, &lasso, s)[16 * 32..17 * 32].to_vec()
+        };
+        let mut s = AreaSettings {
+            tolerance: 0.5,
+            ..Default::default()
+        };
+        assert_eq!(paint(&s)[16], 0, "ignore the faint boundary");
+        s.tolerance = 0.1;
+        assert_eq!(&paint(&s)[7..10], &[0, 255, 255]);
+        s.spread = -2;
+        assert_eq!(&paint(&s)[9..11], &[0, 255]);
+        s.spread = 2;
+        assert_eq!(&paint(&s)[5..7], &[0, 255]);
+        s.antialias = AntiAlias::Weak;
+        let soft = paint(&s);
+        assert!(soft[5] > 0 && soft[6] < 255 && soft[16] == 255);
+        s.spread = 8;
+        assert_eq!(&paint(&s)[3..6], &[0, 96, 255]);
+        s.connected_only = false;
+        assert_eq!(paint(&s)[8], 0, "open fill preserves reference ink");
+    }
 
     #[test]
     fn close_gap_keeps_a_fill_inside_a_broken_line() {

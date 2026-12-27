@@ -2303,3 +2303,26 @@ resize the workspace or turn the phone. A custom zoom, pan or rotation
 stays yours. Use the shortcut button on a phone. In wider touch layouts
 a finger can also reveal the edge bar. Pens can draw to the edge.
 Switching to Simple releases any held shortcut keys.
+
+### Light and color on separate layers
+
+Open Edit > Shading Assist with a transparent drawing or an opaque photo
+selected. Drag the light around the preview. The center raises the light.
+Hold Shift to snap its direction. Choose Cel for stepped tones or Photo
+for smooth shading. Adjust reach, strength, color and surface detail.
+Show original compares the preview with the starting layer. Add shadow
+layer puts a clipped Multiply layer above the art. The effect also
+respects a selection. Hide it, paint on it or undo to return to the
+original. A single exposed drawing becomes a folder cel so the shadow
+travels with it.
+
+To color closed line art, put a few color marks on a separate layer.
+Select the marks, open Edit > Colorize, choose the outlines as line art
+and turn on Isolated transparent flats. The most opaque mark inside each
+closed shape supplies its color and opacity. Unmarked shapes and regions
+open to the canvas edge stay clear. The new paint goes under the ink.
+The mark layer is hidden so you can bring it back for another pass.
+
+For Close and fill, keep Apply to connected pixels only on to skip the
+open spaces inside your loop. Turn it off to include them. Check the gap,
+tolerance and edge settings if tiny enclosed details are missed.
