@@ -383,7 +383,8 @@ pub fn split_clip(sequence: &Sequence, track: usize, frame: u32, length: u32) ->
     if old.kind == super::setup::LAYER {
         let mut out = sequence.clone();
         let index = old.clips().iter().position(|clip| {
-            clip.start.frame(rate) < i64::from(frame) && clip.end().frame(rate) > i64::from(frame)
+            crate::anim::frame_index(clip.start, rate) < i64::from(frame)
+                && crate::anim::frame_index(clip.end(), rate) > i64::from(frame)
         })?;
         out.tracks[track].split(index, Time::from_frames(i64::from(frame), rate))?;
         return Some(out);
@@ -419,7 +420,8 @@ pub fn merge_clips(
             .clips()
             .iter()
             .filter(|clip| {
-                clip.start.frame(rate) < i64::from(end) && clip.end().frame(rate) > i64::from(start)
+                crate::anim::frame_index(clip.start, rate) < i64::from(end)
+                    && crate::anim::frame_index(clip.end(), rate) > i64::from(start)
             })
             .collect();
         if clips.len() < 2 {
@@ -603,7 +605,10 @@ pub fn shift_tracks(
         moved.muted = old.muted;
         moved.locked = old.locked;
         for clip in old.clips() {
-            let (start, end) = (clip.start.frame(rate), clip.end().frame(rate));
+            let (start, end) = (
+                crate::anim::frame_index(clip.start, rate),
+                crate::anim::frame_index(clip.end(), rate),
+            );
             let (start, end) = if by >= 0 {
                 if start > frame {
                     (start + by, end + by)
@@ -629,7 +634,12 @@ pub fn shift_tracks(
                 continue;
             }
             let mut clip = clip.clone();
-            if (start, end) != (clip.start.frame(rate), clip.end().frame(rate)) {
+            if (start, end)
+                != (
+                    crate::anim::frame_index(clip.start, rate),
+                    crate::anim::frame_index(clip.end(), rate),
+                )
+            {
                 clip.start = Time::from_frames(start, rate);
                 clip.duration = Time::from_frames(end - start, rate);
             }

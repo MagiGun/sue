@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Animate a drawing figure and its attached artwork on the timeline. Edit
+  the selected joint in degrees, switch between held and smooth poses and
+  time the camera separately. Changing the frame rate now retimes layer,
+  figure and camera curves along with cel exposures.
+
 - Lock an animation cel while scrubbing and paste frames as independent
   drawings. Jump through long exposure sheets and exchange timing with
   Sue CSV and XDTS.

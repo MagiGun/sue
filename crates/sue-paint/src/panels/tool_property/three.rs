@@ -6,6 +6,8 @@
 //! height, head to body ratio and the body shape chart) and pose. Also
 //! the Object tool's settings for a 2D camera folder.
 
+pub(super) mod timing;
+
 use egui::{Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use sue_wm::Theme;
 use sue_wm::icons::Icon;
@@ -534,6 +536,7 @@ impl SuePaint {
             ui.horizontal_wrapped(|ui| {
                 if figure.is_some() {
                     self.three_command_button(ui, theme, "figure.library", &tr!("pose-lib-title"));
+                    self.three_command_button(ui, theme, "figure.key", &tr!("key-figure"));
                 }
                 self.three_command_button(ui, theme, "figure.views", &tr!("views-3d-title"));
                 if let Some(model) = figure
@@ -543,10 +546,26 @@ impl SuePaint {
                 }
             });
         }
-        let body = figure.map(crate::figure::Body::of);
+        let sample = figure.and_then(|_| self.figure_now(arena, layer));
+        if sample.is_some()
+            && let Some(time) = self.timeline_time_3d(arena)
+            && let Some(command) = timing::show(ui, theme, arena, layer, time, self.world_frame())
+        {
+            self.pending_command = Some(command);
+        }
+        let body = figure.map(|model| {
+            let mut body = crate::figure::Body::of(model);
+            if let Some(actor) = sample.as_ref() {
+                body.place = actor.place;
+            }
+            body
+        });
         let mut shaped = body;
         let mut look = None;
-        let place_now = model.map(crate::three::Placement::of);
+        let place_now = sample
+            .as_ref()
+            .map(|value| value.place)
+            .or_else(|| model.map(crate::three::Placement::of));
         let mut place = place_now;
         let camera = self.pose_controls.camera(layer).is_some() || self.surface_tool.move_objects;
         if world {
@@ -565,15 +584,8 @@ impl SuePaint {
                 }
                 match group {
                     Group::Pose => {
-                        if let (Some(body), Some(model)) = (body.as_ref(), figure) {
-                            self.figure_properties(
-                                ui,
-                                layer,
-                                &crate::figure::Pose::of(model),
-                                body,
-                                arena,
-                                theme,
-                            );
+                        if let (Some(body), Some(actor)) = (body.as_ref(), sample.as_ref()) {
+                            self.figure_properties(ui, layer, &actor.pose, body, arena, theme);
                         }
                     }
                     Group::Body => {
@@ -1310,6 +1322,7 @@ impl SuePaint {
                 .is_none_or(|(id, _, _)| *id != layer)
             {
                 let before = crate::doc::raster(arena, layer)
+                    .filter(|_| self.figure_time(arena, layer).is_none())
                     .and_then(|raster| raster.bytes())
                     .map(<[u8]>::to_vec)
                     .unwrap_or_default();
@@ -1558,7 +1571,7 @@ impl SuePaint {
             .map_or(sue_core::Rate::new(24, 1), |sequence| sequence.rate);
         let frames: Vec<String> = keys
             .iter()
-            .map(|time| (time.frame(rate) + 1).to_string())
+            .map(|time| (crate::anim::frame_index(*time, rate) + 1).to_string())
             .collect();
         ui.label(caption(&if frames.is_empty() {
             tr!("no-keyframes-yet-camera-shows-canvas")

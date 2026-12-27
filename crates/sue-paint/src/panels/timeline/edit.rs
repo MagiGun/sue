@@ -64,14 +64,18 @@ pub(crate) enum Action {
 impl SuePaint {
     /// What is picked on the timeline now: the selection, else the frame
     /// shown on the current track.
-    pub(crate) fn timeline_selection(&self, sequence: &Sequence) -> Selection {
-        if self.anim_ui.graph.open
-            && let Some(layer) = self.layer()
-            && let Some(track) = anim::setup::track_of_layer(sequence, layer)
-                .or_else(|| anim::track_of(sequence, layer))
-        {
+    pub(crate) fn timeline_selection(
+        &self,
+        arena: &sue_core::Arena,
+        sequence: &Sequence,
+    ) -> Selection {
+        if self.anim_ui.graph.open {
+            let layers = self.timeline_key_layer(arena).and_then(|layer| {
+                anim::setup::track_of_layer(sequence, layer)
+                    .or_else(|| anim::track_of(sequence, layer))
+            });
             let frame = self.doc().map_or(0, |doc| doc.frame);
-            return Selection::dragged(vec![track], frame, frame);
+            return Selection::dragged(layers.into_iter().collect(), frame, frame);
         }
         self.anim_ui
             .selection
@@ -138,7 +142,7 @@ impl SuePaint {
                 self.anim_ui.selection = Some(selection);
             }
             Action::MoveTo(to) => {
-                let selection = self.timeline_selection(&sequence);
+                let selection = self.timeline_selection(&cx.world.arena, &sequence);
                 if Self::apply_frame_range(cx, picture, &selection, Operation::Move(to)) {
                     self.anim_ui.selection = Some(Selection {
                         tracks: selection.tracks.clone(),
@@ -284,7 +288,7 @@ impl SuePaint {
             cx.fail(tr!("make-timeline-first-animation-timeline-new"));
             return;
         };
-        let selection = self.timeline_selection(sequence);
+        let selection = self.timeline_selection(arena, sequence);
         match what {
             "copy" | "cut" => {
                 let frames = match range::copy(arena, picture, &selection) {
@@ -389,7 +393,7 @@ impl SuePaint {
                 tr!("split-clip"),
             ),
             "merge" => {
-                let selection = self.timeline_selection(&sequence);
+                let selection = self.timeline_selection(&cx.world.arena, &sequence);
                 (
                     editing::merge_clips(
                         &sequence,
@@ -640,7 +644,7 @@ impl SuePaint {
         let new_length = length + count;
         let picked = form
             .selected_only
-            .then(|| self.timeline_selection(&sequence).tracks);
+            .then(|| self.timeline_selection(arena, &sequence).tracks);
         let mut out = editing::shift_tracks(
             &sequence,
             form.frame,
@@ -849,7 +853,8 @@ impl SuePaint {
     /// Keys the current layer at the frame shown: its pose there, Smooth.
     /// Keyframes are switched on for it first when they were off.
     pub(crate) fn key_layer_here(&mut self, cx: &mut AppletContext<'_>) {
-        let (Some(picture), Some(layer)) = (self.picture(), self.key_target_layer(&cx.world.arena))
+        let (Some(picture), Some(layer)) =
+            (self.picture(), self.writable_key_layer(&cx.world.arena))
         else {
             return;
         };
@@ -875,27 +880,17 @@ impl SuePaint {
         let time = Time::from_frames(i64::from(frame), sequence.rate);
         let pose = anim::motion::pose(arena, layer, time, size)
             .unwrap_or_else(|| anim::motion::Pose::still(size));
-        let on = arena.get_by_id(layer).is_ok_and(anim::motion::keyframes_on);
-        let mut edit = Edit::new(tr!("add-keyframe"));
-        if !on {
-            edit = edit.then(anim::motion::enable_keyframes(layer, true));
+        let key = anim::motion::key_pose(arena, layer, time, &pose, Ease::Smooth);
+        if !key.is_empty() {
+            let edit = anim::setup::with_layer_track(arena, picture, layer, key);
+            Self::apply(cx, edit);
         }
-        Self::apply(
-            cx,
-            edit.then(anim::motion::key_pose(
-                arena,
-                layer,
-                time,
-                &pose,
-                Ease::Smooth,
-            )),
-        );
     }
 
     /// How the current layer's key at the frame shown moves on.
     pub(crate) fn ease_here(&mut self, cx: &mut AppletContext<'_>, ease: &str) {
         let (Some(layer), Some(ease)) = (
-            self.key_target_layer(&cx.world.arena),
+            self.writable_key_layer(&cx.world.arena),
             Ease::from_name(ease),
         ) else {
             return;
@@ -921,7 +916,7 @@ impl SuePaint {
     /// Takes the current layer's key (or the 2D camera's) at the frame
     /// shown away.
     pub(crate) fn delete_key_here(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(layer) = self.key_target_layer(&cx.world.arena) else {
+        let Some(layer) = self.writable_key_layer(&cx.world.arena) else {
             return;
         };
         let Some((_, sequence, _)) = self.timeline_here(&cx.world.arena) else {
@@ -946,7 +941,7 @@ impl SuePaint {
 
     /// Switches keyframes on or off for the current layer.
     pub(crate) fn toggle_keyframes(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(layer) = self.key_target_layer(&cx.world.arena) else {
+        let Some(layer) = self.writable_key_layer(&cx.world.arena) else {
             return;
         };
         let on = cx

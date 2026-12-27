@@ -32,6 +32,9 @@ pub(crate) enum Action {
     PlaneFacing(EntityId, Option<bool>),
     Align(EntityId),
     KeyMember(EntityId),
+    KeyFigure(EntityId),
+    Poses(EntityId),
+    StepPose(EntityId, bool),
     Bind(EntityId, world::Parent, bool),
     Release(EntityId),
     Shot(shots::Request),
@@ -296,7 +299,9 @@ impl SuePaint {
                         tools.pending = Some(Action::Back);
                     }
                 }
-                let active = time.is_some() && crate::anim::motion::keyframes_on(entity);
+                let active = time.is_some()
+                    && crate::anim::motion::keyframes_on(entity)
+                    && crate::anim::motion::placement_keyed(arena, id);
                 let key_label = if active {
                     tr!("world-update-key")
                 } else {
@@ -315,6 +320,40 @@ impl SuePaint {
                 .clicked()
                 {
                     tools.pending = Some(Action::KeyMember(id));
+                }
+                if model && crate::figure::of_layer(arena, id).is_some() {
+                    let writable = crate::anim::motion::figure::editable(arena, id);
+                    let [key_pose, library] = buttons_enabled(
+                        ui,
+                        theme,
+                        [
+                            (
+                                "key-figure",
+                                Icon::KeyframeAdd,
+                                tr!("key-figure"),
+                                tr!("figure-key-help"),
+                            ),
+                            (
+                                "pose-library",
+                                Icon::MaterialPose,
+                                tr!("pose-lib-title"),
+                                tr!("figure-key-library"),
+                            ),
+                        ],
+                        [writable, writable],
+                    );
+                    if library.clicked() {
+                        self.pending_command = Some("figure.library");
+                    }
+                    if key_pose.clicked() {
+                        tools.pending = Some(Action::KeyFigure(id));
+                    }
+                    if let Some(time) = time
+                        && let Some(command) =
+                            super::three::timing::show(ui, theme, arena, id, time, frame)
+                    {
+                        self.pending_command = Some(command);
+                    }
                 }
                 if !model {
                     let modes = [None, Some(false), Some(true)];

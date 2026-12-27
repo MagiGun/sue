@@ -235,3 +235,40 @@ impl Cache {
         None
     }
 }
+
+#[test]
+fn timed_library_applies_the_preview_only_at_its_original_frame() {
+    use crate::anim::motion::figure::sample;
+    crate::scan::tests::with_actor(true, |paint, cx, target| {
+        let time = target.time.unwrap();
+        let before = sample(&cx.world.arena, target.layer, time).unwrap();
+        let mut library = super::Library::new(paint, &cx.world.arena, None, None).unwrap();
+        assert_eq!(library.base, before.pose);
+        assert_eq!(library.body.place, before.place);
+        library.selected = Some(0);
+        library.amount = 50.;
+        let pose = library.target().unwrap();
+        assert_ne!(pose, before.pose);
+        library.result = Some(pose.clone());
+        // Simulate the completed thumbnail without starting a worker.
+        let texture = egui::Context::default().load_texture(
+            "preview",
+            ColorImage::from_rgb([1, 1], &[0; 3]),
+            TextureOptions::LINEAR,
+        );
+        library.cache.hero = Some((library.revision, texture));
+        assert!(library.changed());
+        let depth = cx.history.depth();
+        paint.doc_mut().unwrap().frame += 1;
+        paint.use_pose_library(cx, library.clone());
+        assert_eq!(cx.history.depth(), depth);
+        paint.doc_mut().unwrap().frame -= 1;
+        paint.use_pose_library(cx, library);
+        assert_eq!(cx.history.depth(), depth + 1);
+        let saved = sample(&cx.world.arena, target.layer, time).unwrap();
+        assert_eq!(saved.pose, pose);
+        assert_eq!(saved.place, before.place);
+        assert!(cx.undo(false).unwrap());
+        assert_eq!(sample(&cx.world.arena, target.layer, time).unwrap(), before);
+    });
+}

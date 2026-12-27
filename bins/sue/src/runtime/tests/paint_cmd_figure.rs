@@ -111,6 +111,13 @@ fn sue_paint_runs_every_figure_command() {
     assert_eq!(
         group,
         [
+            "figure.key",
+            "figure.key.previous",
+            "figure.key.next",
+            "figure.key.smooth",
+            "figure.key.linear",
+            "figure.key.hold",
+            "figure.key.remove",
             "figure.register_pose",
             "figure.pose_scanner",
             "figure.hand_scanner",
@@ -143,6 +150,13 @@ fn sue_paint_runs_every_figure_command() {
     // On the new canvas's raster layer there is no figure to pose: every
     // command of the group is off and does nothing.
     for command in [
+        "figure.key",
+        "figure.key.previous",
+        "figure.key.next",
+        "figure.key.smooth",
+        "figure.key.linear",
+        "figure.key.hold",
+        "figure.key.remove",
         "figure.register_pose",
         "figure.pose_scanner",
         "figure.hand_scanner",

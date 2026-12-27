@@ -307,6 +307,7 @@ impl SuePaint {
         } else {
             self.displayed_lock(arena)
         };
+        let actor_preview = self.preview_figure(arena);
         let preview = self
             .quick_shown
             .map(|(layer, _)| layer)
@@ -337,6 +338,10 @@ impl SuePaint {
                 world::preview(arena, doc.picture, &mut view, preview_step);
             }
             if !playing && peeked.is_none() {
+                if let Some((layer, sample)) = actor_preview {
+                    view.figures.retain(|(id, _)| *id != layer);
+                    view.figures.push((layer, sample));
+                }
                 view.world_edit = world_edit;
                 view.world_guide = world_guide;
                 view.world_place = world_place;

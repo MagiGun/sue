@@ -115,7 +115,7 @@ impl Form {
             .rig
             .times(self.draft.index)
             .into_iter()
-            .filter_map(|t| u32::try_from(t.frame(self.rate)).ok())
+            .filter_map(|t| u32::try_from(crate::anim::frame_index(t, self.rate)).ok())
             .filter(|frame| *frame < self.length)
             .collect();
         frames.dedup();

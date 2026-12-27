@@ -479,7 +479,12 @@ impl Compositor {
             self.linked_sources.push((id, revision));
         });
         if let Some(view) = &self.view {
-            for &(layer, _) in &view.views_3d {
+            // A still camera can frame a moving actor. World members
+            // already contribute their model and textures via with_sources.
+            let actors = view.figures.iter().map(|(id, _)| *id).filter(|id| {
+                view.view_3d(*id).is_none() && crate::three::world::owner(arena, *id).is_none()
+            });
+            for layer in view.views_3d.iter().map(|(id, _)| *id).chain(actors) {
                 scene::sources(arena, layer, |id, revision| {
                     self.linked_sources.push((id, revision));
                     seen.push((id, revision));

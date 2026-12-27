@@ -35,6 +35,7 @@ impl Model {
     pub(super) fn draw(
         arena: &Arena,
         layer: &Entity,
+        figure: Option<&crate::anim::motion::figure::Sample>,
         at: &Placement,
         camera: &View3D,
         size: [u32; 2],
@@ -65,7 +66,7 @@ impl Model {
             let (surface, frame) = crate::model3d::Materials::of(model)?.surface(model, &local)?;
             Shape::Surface(Box::new(surface), frame)
         } else {
-            three::shape_of(model, &local)?
+            three::shape_at(model, &local, figure)?
         };
         let visible =
             |positions: &[[f32; 3]]| !cull || view.floor || overlaps(positions, &view, size, probe);

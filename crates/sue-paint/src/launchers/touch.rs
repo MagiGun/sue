@@ -73,6 +73,7 @@ fn caption(button: &Button) -> String {
         "launcher.transform.delete" | "layer.delete" => tr!("delete"),
         "launcher.more" => tr!("simple-more"),
         "launcher.figure.library" => tr!("pose-touch-library"),
+        "launcher.figure.key" => tr!("figure-key-short"),
         "launcher.figure.views" => tr!("pose-touch-views"),
         "launcher.figure.orbit" => tr!("pose-touch-turn"),
         "launcher.figure.pan" => tr!("move"),

@@ -316,7 +316,7 @@ fn keys_out(curve: &Curve, rate: Rate) -> (Vec<ClipKey>, bool) {
         .keys()
         .iter()
         .map(|key| {
-            let frame = key.time.frame(rate).clamp(0, i64::from(u32::MAX));
+            let frame = crate::anim::frame_index(key.time, rate).clamp(0, i64::from(u32::MAX));
             lost |= Time::from_frames(frame, rate) != key.time;
             ClipKey {
                 frame: u32::try_from(frame).unwrap_or(u32::MAX),
@@ -338,7 +338,7 @@ fn keys_out(curve: &Curve, rate: Rate) -> (Vec<ClipKey>, bool) {
 fn shown_keys(track: &Track, rate: Rate, length: u32) -> (Vec<ClipKey>, bool) {
     let mut lost = false;
     let mut boundary = |time: Time| {
-        let frame = time.frame(rate).clamp(0, i64::from(length));
+        let frame = crate::anim::frame_index(time, rate).clamp(0, i64::from(length));
         let next = frame + i64::from(Time::from_frames(frame, rate) < time);
         let next = next.min(i64::from(length));
         lost |= Time::from_frames(next, rate) != time;
@@ -509,7 +509,8 @@ fn timeline_out(
                     lost |= matches!(&sound, std::borrow::Cow::Owned(_)) || !clip.enabled;
                     audio.push(ClipAudio {
                         name: track.name.clone(),
-                        start: u32::try_from(clip.start.frame(rate).max(0)).unwrap_or(0),
+                        start: u32::try_from(crate::anim::frame_index(clip.start, rate).max(0))
+                            .unwrap_or(0),
                         volume: anim::volume_of(clip),
                         muted: track.muted || !clip.enabled,
                         file: sue_io::encode_wav_as(&sound, sue_io::SampleDepth::Float32),

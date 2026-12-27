@@ -17,6 +17,7 @@ use super::Edit;
 
 mod camera3d;
 pub use camera3d::{camera_at, key_camera};
+pub mod figure;
 pub mod graph;
 pub mod pins;
 mod placement;
@@ -26,6 +27,8 @@ pub use placement::{
 };
 pub mod presets;
 pub(super) mod range;
+mod retime;
+pub(super) use retime::retime_layer;
 
 /// Keyframes count on this layer (`Bool`): Enable keyframes on this
 /// layer.
@@ -263,6 +266,10 @@ pub(super) fn collect_poses(
             continue;
         };
         if let Some(frame) = frame.as_mut() {
+            // Hidden actors may still be visible through a World camera.
+            if let Some(sample) = figure::sample(arena, info.id, time) {
+                frame.figures.push((info.id, sample));
+            }
             if let Some(view) = camera_at(arena, info.id, time) {
                 frame.views_3d.push((info.id, view));
             }
@@ -318,13 +325,17 @@ pub(crate) fn put_keys(
     label: String,
 ) -> Edit {
     let mut tracks = graph::Tracks::new(arena, layer);
+    write_values(&mut tracks, time, values, ease);
+    tracks.finish(arena, layer, label)
+}
+
+fn write_values(tracks: &mut graph::Tracks, time: Time, values: &[(&str, f64)], ease: Ease) {
     for &(channel, value) in values {
         tracks.update(channel, |data| {
             data.put(time, value, ease);
             true
         });
     }
-    tracks.finish(arena, layer, label)
 }
 
 /// Add Keyframe on a World Space member records its visible placement.
@@ -332,23 +343,45 @@ pub(crate) fn put_keys(
 #[must_use]
 pub fn key_pose(arena: &Arena, layer: EntityId, time: Time, pose: &Pose, ease: Ease) -> Edit {
     let layer = crate::three::world::member(arena, layer);
-    if crate::three::world::direct_owner(arena, layer).is_some()
-        && let Ok(entity) = arena.get_by_id(layer)
+    let label = tr!("add-keyframe");
+    let Ok(entity) = arena.get_by_id(layer) else {
+        return Edit::new(label);
+    };
+    if sue_model::picture::is_locked(entity) {
+        return Edit::new(label);
+    }
+    let mut tracks = graph::Tracks::new(arena, layer);
+    if crate::figure::of_layer(arena, layer).is_some()
+        && figure::current(arena, layer, time)
+            .and_then(|actor| figure::write_pose(&mut tracks, arena, layer, time, &actor, ease))
+            .is_none()
     {
+        return Edit::new(label);
+    }
+    if let Some(camera) = crate::three::world::direct_owner(arena, layer) {
         let at =
             placement_at(arena, layer, time).unwrap_or_else(|| crate::three::Placement::of(entity));
-        return key_placement(arena, layer, time, &at, ease);
+        if crate::three::world::place(arena, camera, layer, &at).is_err() {
+            return Edit::new(label);
+        }
+        placement::write(&mut tracks, entity, time, &at.values(), ease);
+    } else {
+        let mut values = transform_values(pose);
+        if let Some(camera) = camera3d::current_values(arena, layer, time) {
+            let flight = crate::three::world::is_world(arena, layer);
+            values.extend(
+                camera
+                    .into_iter()
+                    .filter(|(name, _)| flight || *name != crate::three::TRAVEL),
+            );
+        }
+        write_values(&mut tracks, time, &values, ease);
     }
-    let mut values = transform_values(pose);
-    if let Some(camera) = camera3d::current_values(arena, layer, time) {
-        let flight = crate::three::world::is_world(arena, layer);
-        values.extend(
-            camera
-                .into_iter()
-                .filter(|(name, _)| flight || *name != crate::three::TRAVEL),
-        );
+    let mut edit = tracks.finish(arena, layer, label);
+    if !keyframes_on(entity) {
+        edit = edit.then(SetProperty::new(layer, KEYFRAMES, true));
     }
-    key(arena, layer, time, &values, ease)
+    edit
 }
 
 /// A drag of the 2D handles must not insert keys in a 3D camera's path.
@@ -375,7 +408,14 @@ fn transform_values(pose: &Pose) -> Vec<(&'static str, f64)> {
 /// The times `layer` has keyframes at, on any value.
 #[must_use]
 pub fn key_times(arena: &Arena, layer: EntityId) -> Vec<Time> {
-    let mut out: Vec<Time> = animation_of(arena, layer)
+    let Some(anim) = arena
+        .get_by_id(layer)
+        .ok()
+        .and_then(|e| e.ext::<Animation>())
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<Time> = anim
         .channels()
         .flat_map(|(_, curve)| curve.keys().iter().map(|key| key.time))
         .collect();
@@ -508,9 +548,13 @@ pub fn copy_keys(
     let Some(animation) = entity.ext::<Animation>() else {
         return out;
     };
+    let mut compatible = figure::compatible(arena, layer);
     for (name, curve) in animation.channels() {
+        if !compatible(name) {
+            continue;
+        }
         for key in curve.keys() {
-            let frame = key.time.frame(rate);
+            let frame = crate::anim::frame_index(key.time, rate);
             if frame >= i64::from(start) && frame < i64::from(end) {
                 out.push(CopiedKey {
                     offset: (frame - i64::from(start)) as u32,
@@ -528,6 +572,7 @@ pub fn copy_keys(
 /// Refuse a whole paste if any of its keys would be unusable here.
 pub(super) fn accepts(arena: &Arena, layer: EntityId, keys: &[CopiedKey]) -> bool {
     pins::accepts(arena, layer, keys)
+        && figure::accepts(arena, layer, keys)
         && (!keys
             .iter()
             .any(|key| PLACEMENT_VALUES.contains(&key.channel.as_str()))
@@ -599,7 +644,7 @@ pub fn ease_at(arena: &Arena, layer: EntityId, time: Time) -> Option<Ease> {
 fn shifted_channel(data: &mut graph::Channel, frame: u32, by: i64, rate: Rate) -> bool {
     let mut moved = graph::Channel::default();
     for key in data.curve.keys() {
-        let at = key.time.frame(rate);
+        let at = crate::anim::frame_index(key.time, rate);
         let manual = data.manual.contains(&key.time);
         let mut key = *key;
         if at > i64::from(frame) {
@@ -633,6 +678,7 @@ pub fn shifted(animation: &Animation, frame: u32, by: i64, rate: Rate) -> Animat
             ..Default::default()
         };
         shifted_channel(&mut data, frame, by, rate);
+        figure::unwrap_angles(name, &mut data.curve);
         *out.channel_mut(name) = smoothed(&data.curve);
     }
     out

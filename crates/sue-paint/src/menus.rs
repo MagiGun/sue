@@ -908,6 +908,7 @@ pub fn menus() -> Vec<Menu> {
                     vec![
                         item("figure.views"),
                         item("figure.library"),
+                        item("figure.key"),
                         item("figure.motion"),
                         SEP,
                         item("layer.world.attach"),

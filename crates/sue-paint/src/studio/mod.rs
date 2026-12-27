@@ -863,7 +863,7 @@ pub struct SuePaint {
     /// The drawing figure's joint picked to pose.
     pub(crate) figure_joint: Option<usize>,
     /// The figure that asked for a local BVH, until the file picker returns.
-    pub(crate) bvh_target: Option<(EntityId, EntityId)>,
+    pub(crate) bvh_target: Option<crate::scan::Target>,
     /// The camera controls and the overlapping parts under the last pick.
     pub(crate) pose_controls: crate::canvas::PoseControls,
     /// Posing keeps every joint within what a body can do.
@@ -884,6 +884,7 @@ pub struct SuePaint {
     /// Property or the canvas changed them in place, to record the drag
     /// as one step when it is let go.
     pub(crate) three_draft: Option<crate::studio::three::Draft3d>,
+    pub(crate) actor_draft: Option<crate::studio::three::actor::ActorDraft>,
     /// The 3D layer a drag's quick preview is drawn in now and where on
     /// it that preview drew, so the next one writes only there and where
     /// it draws (`None` once the drag ends, or before its first preview).
@@ -1276,6 +1277,7 @@ impl Default for SuePaint {
             pose_release: false,
             pending_body: None,
             three_draft: None,
+            actor_draft: None,
             quick_shown: None,
             gpu_preview: None,
             three_held_back: false,

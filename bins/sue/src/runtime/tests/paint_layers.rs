@@ -713,6 +713,7 @@ fn sue_paint_folders_are_units_for_new_layer_and_duplicate() {
 #[derive(Clone, Debug)]
 struct Told {
     name: String,
+    role: egui::accesskit::Role,
     rect: egui::Rect,
     disabled: bool,
     on: Option<bool>,
@@ -748,6 +749,7 @@ impl PaintDriver {
                 let bounds = node.bounds()?;
                 Some(Told {
                     name,
+                    role: node.role(),
                     rect: egui::Rect::from_min_max(
                         Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
                         Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
@@ -798,6 +800,75 @@ impl PaintDriver {
     fn click_control(&mut self, name: &str) {
         let at = self.control(name).rect.center();
         self.press(at, egui::PointerButton::Primary, egui::Modifiers::NONE);
+    }
+
+    /// Read one page of the open Layer palette menu. Match the controls
+    /// with their painted labels, excluding the field and palette headings.
+    pub(super) fn blend_rows(&mut self) -> Vec<(String, egui::Rect)> {
+        let controls = self.look_with(Vec::new(), egui::Modifiers::NONE);
+        let field = controls
+            .iter()
+            .find(|row| row.name == "Blending mode")
+            .expect("the blend field")
+            .rect
+            .center();
+        let mut rows: Vec<_> = controls
+            .into_iter()
+            .filter(|row| {
+                row.role == egui::accesskit::Role::ListBoxOption
+                    && row.rect.x_range().contains(field.x)
+            })
+            .map(|row| (row.name, row.rect))
+            .collect();
+        assert!(!rows.is_empty(), "no accessible blend modes");
+        rows.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        assert!(
+            rows.windows(2)
+                .all(|pair| pair[0].1.top() < pair[1].1.top()),
+            "{rows:?}"
+        );
+        assert!(
+            self.texts.windows(rows.len()).any(|labels| {
+                labels
+                    .iter()
+                    .zip(&rows)
+                    .all(|(painted, row)| painted.0 == row.0)
+                    && labels
+                        .windows(2)
+                        .all(|pair| pair[0].1.top() < pair[1].1.top())
+            }),
+            "expected the visible modes in accessible order: {rows:?}"
+        );
+        rows
+    }
+
+    /// Walk the desktop menu from the top, joining only the overlapping
+    /// ends of consecutive pages. Leave the last mode highlighted for Enter.
+    pub(super) fn blend_order(&mut self) -> Vec<String> {
+        let revision = self.runtime.engine.world.arena.revision();
+        let cursor = self.runtime.engine.history.cursor();
+        let mut order = Vec::new();
+        for navigation in [
+            egui::Key::Home,
+            egui::Key::PageDown,
+            egui::Key::PageDown,
+            egui::Key::End,
+        ] {
+            self.step(vec![key(navigation, egui::Modifiers::NONE)]);
+            let page: Vec<_> = self
+                .blend_rows()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            let overlap = (0..=page.len())
+                .rev()
+                .find(|&n| order.ends_with(&page[..n]))
+                .unwrap();
+            order.extend(page.into_iter().skip(overlap));
+            assert_eq!(self.runtime.engine.world.arena.revision(), revision);
+            assert_eq!(self.runtime.engine.history.cursor(), cursor);
+        }
+        order
     }
 
     /// A click on the button named `name` that is on or off (an
@@ -983,7 +1054,9 @@ fn a_folder_takes_merge_and_masks_and_its_blend_list_starts_with_through() {
         egui::PointerButton::Primary,
         egui::Modifiers::NONE,
     );
-    let order = said(&driver);
+    let expected = sue_model::BlendMode::FOLDER.map(sue_model::BlendMode::label);
+    let order = driver.blend_order();
+    assert_eq!(order, expected);
     let at = |name: &str| {
         order
             .iter()
@@ -994,6 +1067,24 @@ fn a_folder_takes_merge_and_masks_and_its_blend_list_starts_with_through() {
     assert!(at("Exclusion") < at("Darker Color"), "{order:?}");
     assert!(at("Hard Light") < at("Difference"), "{order:?}");
     assert!(at("Brightness") < usize::MAX, "{order:?}");
+    // The last choice can be committed from the keyboard without a mouse.
+    undo_pair(&mut driver, |driver| {
+        driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    });
+    assert_eq!(
+        sue_paint::doc::folder_blend(&driver.runtime.engine.world.arena, folder),
+        sue_model::BlendMode::Luminosity
+    );
+    driver.click_control("Blending mode");
+    driver.step(vec![key(egui::Key::Home, egui::Modifiers::NONE)]);
+    driver.settle(2);
+    let multiply = driver.control("Multiply").rect.center();
+    let revision = driver.runtime.engine.world.arena.revision();
+    let cursor = driver.runtime.engine.history.cursor();
+    driver.step(vec![egui::Event::PointerMoved(multiply)]);
+    driver.settle(2);
+    assert_eq!(driver.runtime.engine.world.arena.revision(), revision);
+    assert_eq!(driver.runtime.engine.history.cursor(), cursor);
     // Multiply, one step that undoes.
     undo_pair(&mut driver, |driver| {
         driver.click_text("Multiply");

@@ -342,7 +342,7 @@ impl View {
             painter.text(
                 plot.center() - Vec2::Y * (plot.height() * 0.2),
                 Align2::CENTER_CENTER,
-                if source.locked {
+                if source.read_only() {
                     tr!("graph-locked")
                 } else {
                     tr!("graph-empty")
@@ -357,7 +357,7 @@ impl View {
         let width = theme.hairline().width;
         let stroke = Stroke::new(
             Theme::STRONG_STROKE,
-            if source.locked {
+            if source.read_only() {
                 theme.text_muted()
             } else {
                 theme.focus()

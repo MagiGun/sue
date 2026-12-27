@@ -35,6 +35,10 @@ impl SuePaint {
             {
                 crate::panels::timeline::show_target(arena, doc.picture, &mut view, cel);
             }
+            if let Some((layer, sample)) = self.preview_figure(arena) {
+                view.figures.retain(|(id, _)| *id != layer);
+                view.figures.push((layer, sample));
+            }
             Some(view)
         } else {
             None

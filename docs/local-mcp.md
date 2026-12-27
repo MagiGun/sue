@@ -158,7 +158,8 @@ returned member ID in place of the labels below.
    twist and swing in degrees, in the joint's own coordinate system.
 2. Call `{"action":"pose","member":"ACTOR","preset":"Wave"}` or supply
    a `joint` and one or more of `bend`, `twist`, `swing`. Angles respect
-   joint limits. This changes the underlying figure for the whole shot.
+   joint limits. On an unkeyed figure, omitting the frame sets a static pose.
+   Use `key_figure` to start animating.
 3. Use `new_plane` with `sue_ink` or add a small model. Use that layer as
    PROP. To move it to joint 7 of the built-in figure, call
    `{"action":"bind","member":"PROP","parent":"ACTOR","joint":7,"snap":true}`.
@@ -170,6 +171,40 @@ returned member ID in place of the labels below.
    `{"action":"release","member":"PROP","frame":8}` keeps its position
    at frame 8. A child with its own placement keys must keep its current
    parent until those keys are removed, even if keys are disabled.
+
+## Animate a body, hands and props
+
+Create a timeline with `sue_canvas` first. With ACTOR from the previous
+section, send each line separately to `sue_world`. Frame indices start at
+zero. Sue's timeline displays the first frame as 1.
+
+```json
+{"action":"key_figure","member":"ACTOR","frame":0,"preset":"Stand","right_hand":"Holding","ease":"smooth"}
+{"action":"key_figure","member":"ACTOR","frame":12,"preset":"Wave","right_hand":"Holding","ease":"hold"}
+{"action":"pose","member":"ACTOR","frame":6,"joint":8,"swing":-60}
+{"action":"rig","member":"ACTOR","frame":6,"joint":10}
+```
+
+- Use `rig` to look up joint IDs, rotation ranges, body presets and
+  `hand_presets` before posing a different model. With a joint ID, the
+  reply includes its evaluated `socket` in world coordinates. Left and
+  right always refer to the figure's own hands.
+- `key_figure` records the visible pose and intrinsic model placement.
+  A body preset applies first, then the optional `left_hand` and
+  `right_hand` presets, then individual joint angles. Omitting the
+  preset keeps the other joints at their sampled angles. A pose on an
+  animated figure needs a frame. Editing a key keeps its existing ease.
+- Check `figure_keys`, `figure_keyed`, `figure_ease` and `partial_pose`
+  with `rig`. Key frames include stops for individual joint curves.
+  `figure_ease` is null between keys and `mixed` when the keyed axes use
+  different interpolation. To change how the pose leads to the next one,
+  call `{"action":"ease_figure","member":"ACTOR","frame":6,"ease":"linear"}`.
+  Use `hold` for stepped motion or `smooth` for curves.
+- `{"action":"remove_figure_key","member":"ACTOR","frame":6}` removes the
+  pose at that time. After the last pose key is gone, the original
+  model pose shows again. World placement, camera motion and the cels
+  of an attached drawing stay independent. Use `sue_preview` on two
+  frames and check that the prop follows the intended joint.
 
 ## Working inside the app
 

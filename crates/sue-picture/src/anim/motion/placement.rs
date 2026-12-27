@@ -121,8 +121,23 @@ fn put(arena: &Arena, member: EntityId, time: Time, values: &[(&str, f64)], ease
     let Ok(entity) = arena.get_by_id(member) else {
         return Edit::new(label);
     };
-    let base = Placement::of(entity).values();
     let mut tracks = graph::Tracks::new(arena, member);
+    write(&mut tracks, entity, time, values, ease);
+    let mut edit = tracks.finish(arena, member, label);
+    if !keyframes_on(entity) {
+        edit = edit.then(SetProperty::new(member, KEYFRAMES, true));
+    }
+    edit
+}
+
+pub(super) fn write(
+    tracks: &mut graph::Tracks,
+    entity: &sue_core::Entity,
+    time: Time,
+    values: &[(&str, f64)],
+    ease: Ease,
+) {
+    let base = Placement::of(entity).values();
     for &(name, value) in values {
         tracks.update(name, |data| {
             // A different field may already have keys from the graph.
@@ -141,11 +156,6 @@ fn put(arena: &Arena, member: EntityId, time: Time, values: &[(&str, f64)], ease
             true
         });
     }
-    let mut edit = tracks.finish(arena, member, label);
-    if !keyframes_on(entity) {
-        edit = edit.then(SetProperty::new(member, KEYFRAMES, true));
-    }
-    edit
 }
 
 /// When turning a plane into a cel folder, transfer just its World Space

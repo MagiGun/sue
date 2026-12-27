@@ -179,5 +179,12 @@ pub(super) fn parse(bytes: &[u8], wide: bool) -> Option<Node<'_>> {
         r.strings.push(string);
     }
     let root = r.node(0)?;
-    (root.name == "celsysdocument" && r.rest.is_empty()).then_some(root)
+    // Accept format prefixes up to the six lowercase ASCII letters seen
+    // in native files. The single General branch identifies the mixer.
+    let prefix = root.name.strip_suffix("document")?;
+    if prefix.len() > 6 || !prefix.bytes().all(|b| b.is_ascii_lowercase()) || !r.rest.is_empty() {
+        return None;
+    }
+    root.child("General")?;
+    Some(root)
 }

@@ -350,6 +350,18 @@ impl SueApplet for SuePaint {
         self.active = 0;
         self.page_view = None;
         self.gesture = None;
+        self.bvh_target = None;
+        self.scans = Default::default();
+        self.hand_scan = None;
+        self.clear_figure_preview();
+        self.three_draft = None;
+        self.pose_before = None;
+        self.view3d_before = None;
+        self.pending_pose = None;
+        self.pending_view3d = None;
+        self.pending_place = None;
+        self.pending_shape = None;
+        self.pending_look = None;
         self.extras.strokes = Default::default();
         self.pen_stream.clear();
         self.project_colors.replaced(arena, path.is_some());

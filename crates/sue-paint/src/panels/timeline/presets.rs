@@ -136,7 +136,7 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let picture = self.picture().ok_or_else(|| tr!("motion-select-one"))?;
         let sequence = anim::timeline(arena, picture).ok_or_else(|| tr!("motion-select-one"))?;
-        let selection = self.timeline_selection(sequence);
+        let selection = self.timeline_selection(arena, sequence);
         let [index] = selection.tracks.as_slice() else {
             return Err(tr!("motion-select-one"));
         };
@@ -144,7 +144,7 @@ impl SuePaint {
         let playhead = Destination::new(arena, picture, *index, frame)?;
         // A cel can have keys in the graph without having its own track.
         // Never silently save or apply a preset to the fallback track.
-        if self.anim_ui.graph.open && self.layer() != Some(playhead.layer()) {
+        if self.anim_ui.graph.open && self.timeline_key_layer(arena) != Some(playhead.layer()) {
             return Err(tr!("motion-select-one"));
         }
         let picked = Destination::new(arena, picture, *index, selection.start)?;

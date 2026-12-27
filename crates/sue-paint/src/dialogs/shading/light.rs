@@ -1,11 +1,13 @@
 //! Aim a distant light on a reduced copy. Hue and strength are applied
 //! in the same order as the clipped Multiply layer.
-use egui::{
-    Color32, ColorImage, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2, vec2,
-};
+use egui::{ColorImage, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2, vec2};
 use std::sync::Arc;
 use sue_picture::shading::{self, Settings, layer::Prepared};
-use sue_wm::{Theme, ui};
+use sue_wm::{
+    Theme,
+    icons::{self, Icon},
+    ui,
+};
 
 #[derive(Clone)]
 pub(super) struct Card {
@@ -151,12 +153,17 @@ impl Card {
             let dims = texture.size_vec2();
             let fit = (rect.width() / dims.x).min(rect.height() / dims.y);
             let area = Rect::from_center_size(rect.center(), dims * fit);
-            painter.rect_filled(area, 0., Color32::from_gray(216));
+            sue_wm::checker_fill(
+                &painter,
+                area,
+                theme.radius(ui::Radius::Sm),
+                theme.space(ui::Space::P8),
+            );
             painter.image(
                 texture.id(),
                 area,
                 Rect::from_min_max(Pos2::ZERO, egui::pos2(1., 1.)),
-                Color32::WHITE,
+                crate::panels::run_button::UNTINTED,
             );
         }
         if !self.original {
@@ -164,21 +171,24 @@ impl Card {
                 * radius
                 * (1. - settings.elevation / 90.);
             let sun = rect.center() + offset;
+            // Both edges stay visible as the control crosses light and dark artwork.
+            let ink = Stroke::new(theme.border_width, theme.text);
             if response.hovered() || response.dragged() {
-                painter.circle_stroke(
-                    rect.center(),
-                    radius,
-                    Stroke::new(1., Color32::from_white_alpha(136)),
-                );
-                painter.line_segment(
-                    [rect.center(), sun],
-                    Stroke::new(2., Color32::from_black_alpha(135)),
-                );
-                painter.line_segment([rect.center(), sun], Stroke::new(1., Color32::WHITE));
+                let outline = Stroke::new(ink.width + Theme::STRONG_STROKE, theme.void);
+                for stroke in [outline, ink] {
+                    painter.circle_stroke(rect.center(), radius, stroke);
+                    painter.line_segment([rect.center(), sun], stroke);
+                }
             }
-            painter.circle_filled(sun, 8., Color32::from_rgb(255, 196, 82));
-            painter.circle_stroke(sun, 8., Stroke::new(2., Color32::BLACK));
-            painter.circle_stroke(sun, 6., Stroke::new(1.5, Color32::WHITE));
+            let side = ui::Density::of(ui).icon();
+            let handle = side * 0.5 + theme.space(ui::Space::P2);
+            painter.circle(sun, handle, theme.void, ink);
+            icons::paint(
+                &painter,
+                Rect::from_center_size(sun, Vec2::splat(side)),
+                Icon::Sun,
+                theme.text,
+            );
         }
         ui::tooltip(response, &ui::Tip::new(&tr!("shade-drag")), theme);
         if ui::checkbox("shade-original", &tr!("shade-original"), self.original)
@@ -195,6 +205,7 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::Color32;
     #[test]
     fn shade_preview_respects_the_mask_without_cutting_away_unselected_art() {
         let (mut arena, pic, id) = super::super::tests::example();

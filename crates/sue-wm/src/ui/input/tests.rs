@@ -783,6 +783,47 @@ fn blend_preview_tracks_pointer_and_keys_and_expires_with_the_list() {
 }
 
 #[test]
+fn blend_preview_pages_by_the_rows_that_fit_on_a_short_touch_screen() {
+    let mut harness = Harness::new();
+    let field = Rect::from_center_size(
+        pos2(180., 300.),
+        vec2(240., Density::Touch.control_height()),
+    );
+    let modes = ["Mode"; 29];
+    let mut chosen = 0;
+    let mut draw = |ui: &mut Ui, theme: &Theme| {
+        Density::Touch.scope(ui, |ui| {
+            let mut peek = None;
+            let response = dropdown("short-blend", &mut chosen, &modes)
+                .preview(&mut peek)
+                .show_at(ui, field, theme);
+            (response.id, chosen, peek, response.changed())
+        })
+    };
+    let (id, ..) = harness.click(field.center(), &mut draw);
+    harness.frame(vec![], &mut draw);
+    // Five full touch rows fit above or below the field. Keep one in
+    // common between pages, even when a finger has left the field.
+    for (key, row) in [
+        (Key::PageDown, 4),
+        (Key::PageDown, 8),
+        (Key::PageUp, 4),
+        (Key::End, 28),
+        (Key::Home, 0),
+    ] {
+        assert_eq!(harness.key(key, &mut draw), (id, 0, Some(row), false));
+        harness.frame(vec![], &mut draw);
+        let target = harness
+            .ctx
+            .read_response(row_id(id, row))
+            .expect("visible choice");
+        assert!(target.rect.height() > Density::Touch.row() / 2., "{key:?}");
+    }
+    assert_eq!(harness.key(Key::End, &mut draw), (id, 0, Some(28), false));
+    assert_eq!(harness.key(Key::Enter, &mut draw), (id, 28, None, true));
+}
+
+#[test]
 fn a_click_opens_a_dropdown_and_the_keys_pick_from_its_list() {
     let mut harness = Harness::new();
     let mut chosen = 1;

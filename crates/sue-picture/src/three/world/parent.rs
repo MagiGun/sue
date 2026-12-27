@@ -142,13 +142,13 @@ struct Rig {
 }
 
 impl Rig {
-    fn load(arena: &Arena, layer: EntityId) -> Option<Self> {
+    fn load(arena: &Arena, layer: EntityId, frame: Option<&FrameView>) -> Option<Self> {
         let model = arena.get_by_id(figure::of_layer(arena, layer)?).ok()?;
-        let body = figure::Body::of(model);
+        let (body, pose) = crate::three::figure_at(model, frame.and_then(|f| f.figure(layer)));
         Some(Self {
             kind: body.kind.key(),
             joints: body.joints(),
-            frames: figure::solve(&figure::Pose::of(model), &body),
+            frames: figure::solve(&pose, &body),
             scale: body.place.scale,
         })
     }
@@ -224,7 +224,7 @@ impl<'a> Resolver<'a> {
     fn rig(&mut self, id: EntityId) -> Result<&Rig, Fault> {
         self.rigs
             .entry(id)
-            .or_insert_with(|| Rig::load(self.arena, id))
+            .or_insert_with(|| Rig::load(self.arena, id, self.frame))
             .as_ref()
             .ok_or(Fault::Joint)
     }

@@ -1585,6 +1585,9 @@ struct ListState {
     follow: bool,
     /// A preview follows keyboard navigation until the pointer moves.
     keyboard: bool,
+    /// Number of whole rows in the open preview menu. On a short touch
+    /// screen there can be far fewer than LIST_ROWS.
+    preview_rows: Option<usize>,
     /// A hidden preview control must not reopen on a different page.
     preview_pass: Option<u64>,
 }
@@ -1778,9 +1781,14 @@ fn show_list(
             ui.set_min_size(place.size());
             paint_list_ground(ui.painter(), place, theme, &metrics);
             let inner = place.shrink(metrics.padding);
+            let previewing = state.preview_pass.is_some();
+            state.preview_rows = previewing.then(|| (inner.height() / metrics.row) as usize);
             let mut rows = ui.new_child(UiBuilder::new().max_rect(inner));
             ScrollArea::vertical()
                 .id_salt(id.with("sue-list-scroll"))
+                // Keep the highlighted name in step with the canvas when
+                // jumping through modes. Wheel and touch scrolling stay free.
+                .animated(!previewing)
                 .max_height(inner.height())
                 .auto_shrink([false, false])
                 .show(&mut rows, |ui| {
@@ -1863,7 +1871,11 @@ fn list_keys(
         };
     }
     let last = count - 1;
-    let page = LIST_ROWS.saturating_sub(1).max(1);
+    let page = state
+        .preview_rows
+        .unwrap_or(LIST_ROWS)
+        .saturating_sub(1)
+        .max(1);
     let mut keys = ListKeys::default();
     let before = state.highlight;
     ui.input_mut(|input| {

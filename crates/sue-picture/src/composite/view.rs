@@ -24,6 +24,9 @@ pub struct FrameView {
     /// The 3D layers with a live camera at this frame. Render the model
     /// through this camera before applying any 2D layer or folder motion.
     pub views_3d: Vec<(EntityId, crate::three::View3D)>,
+    /// Joint poses and intrinsic model placements, independent of the
+    /// member's transform in World Space.
+    pub figures: Vec<(EntityId, crate::anim::motion::figure::Sample)>,
     /// World Space sources at their keyed placements for this frame.
     pub world_placements: Vec<(EntityId, crate::three::Placement)>,
     /// The source being edited face-on in this canvas only.
@@ -68,6 +71,16 @@ pub fn compose(outer: [f32; 6], inner: [f32; 6]) -> [f32; 6] {
 }
 
 impl FrameView {
+    /// A gesture appended by the figure tool takes priority over the keys.
+    #[must_use]
+    pub fn figure(&self, layer: EntityId) -> Option<&crate::anim::motion::figure::Sample> {
+        self.figures
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == layer)
+            .map(|(_, sample)| sample)
+    }
+
     /// A live placement gesture takes priority over this member's keys.
     /// With neither, draw the source at its saved placement.
     #[must_use]

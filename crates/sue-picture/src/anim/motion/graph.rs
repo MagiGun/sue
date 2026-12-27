@@ -256,6 +256,7 @@ pub fn preview(entity: &Entity, channel: &str, drag: Drag) -> Option<Curve> {
         return None;
     }
     if move_key {
+        figure::unwrap_angles(channel, &mut data.curve);
         data.smooth();
     }
     Some(data.curve)
@@ -320,6 +321,7 @@ pub(crate) fn camera_segments(
 /// Accumulates multiple channel changes in a single component write. An
 /// untouched channel, even a curve owned by another applet, stays exact.
 pub(super) struct Tracks {
+    pose_changed: bool,
     animation: Animation,
     manual: BTreeMap<String, Value>,
 }
@@ -327,6 +329,7 @@ pub(super) struct Tracks {
 impl Tracks {
     pub(super) fn new(arena: &Arena, layer: EntityId) -> Self {
         Self {
+            pose_changed: false,
             animation: animation_of(arena, layer),
             manual: arena
                 .get_by_id(layer)
@@ -362,7 +365,9 @@ impl Tracks {
         };
         let changed = change(&mut channel);
         if changed {
+            self.pose_changed |= name.starts_with(figure::PREFIX);
             if smooth {
+                figure::unwrap_angles(name, &mut channel.curve);
                 channel.smooth();
             }
             if channel.manual.is_empty() {
@@ -378,7 +383,10 @@ impl Tracks {
         changed
     }
 
-    pub(super) fn finish(self, arena: &Arena, layer: EntityId, label: String) -> Edit {
+    pub(super) fn finish(mut self, arena: &Arena, layer: EntityId, label: String) -> Edit {
+        if self.pose_changed {
+            figure::complete_partial(arena, layer, &mut self.animation);
+        }
         let mut edit = Edit::new(label).then(SetExtension::set(layer, self.animation));
         let before = arena.get_by_id(layer).ok().and_then(property);
         if self.manual.is_empty() {

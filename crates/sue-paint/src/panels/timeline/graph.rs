@@ -3,6 +3,7 @@
 
 mod controls;
 mod input;
+mod joints;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -23,7 +24,8 @@ use view::View;
 #[derive(Default)]
 pub(crate) struct Graph {
     pub(crate) open: bool,
-    target: Option<(EntityId, EntityId, Rate, u32, Option<EntityId>)>,
+    target: Option<Target>,
+    picker: joints::Picker,
     last_frame: Option<u32>,
     channel: usize,
     view: Option<View>,
@@ -31,6 +33,19 @@ pub(crate) struct Graph {
     pending: Option<Pending>,
     scrubbing: bool,
     cancelled: bool,
+}
+
+#[derive(PartialEq, Eq)]
+struct Target {
+    picture: EntityId,
+    primary: EntityId,
+    layer: EntityId,
+    rate: Rate,
+    length: u32,
+    world: Option<EntityId>,
+    // A model or joint switch cancels the old channel's drag even if
+    // both axes have a key on exactly the same frame.
+    joint: Option<(EntityId, u64, usize)>,
 }
 
 /// A handle is addressed by the key it is attached to, including the
@@ -89,13 +104,50 @@ struct Source<'a> {
     world: Option<EntityId>,
     locked: bool,
     channel: usize,
+    joint: Option<joints::Joint<'a>>,
 }
 
 impl<'a> Source<'a> {
+    /// A World camera can stay selected in the layer palette while a
+    /// joint is being edited. All graph operations must use one owner.
+    fn for_graph(
+        arena: &'a Arena,
+        sequence: &sue_model::Sequence,
+        picture: EntityId,
+        primary: EntityId,
+        frame: u32,
+        channel: usize,
+        joint: Option<joints::Joint<'a>>,
+    ) -> Option<Self> {
+        let layer = joint.map_or(primary, |j| j.layer);
+        let entity = arena.get_by_id(layer).ok()?;
+        let world = three::world::owner(arena, layer);
+        if layer != primary && world != Some(primary) {
+            return None;
+        }
+        Some(Self {
+            arena,
+            entity,
+            frame,
+            rate: sequence.rate,
+            length: anim::length(arena, picture).max(1),
+            size: arena
+                .get_by_id(picture)
+                .ok()
+                .and_then(picture::size)
+                .unwrap_or([0, 0]),
+            camera: camera::is_camera(arena, layer),
+            world,
+            locked: joints::locked(arena, sequence, picture, entity, joint),
+            channel,
+            joint,
+        })
+    }
+
     /// A 3D layer has a camera inside the layer as well as its placement
     /// on the canvas. In a world the camera lives on a separate layer,
     /// and a member shows its world placement alongside its 2D motion.
-    fn channels(self) -> &'static [&'static str] {
+    fn channels(&self) -> &[&'a str] {
         const LAYER_3D: [&str; 15] = {
             let [x, y, scale, angle, cx, cy, opacity] = motion::VALUES;
             [
@@ -123,7 +175,9 @@ impl<'a> Source<'a> {
                 x, y, z, yaw, pitch, roll, scale, u, v, zoom, angle, cx, cy, opacity,
             ]
         };
-        if self.camera {
+        if let Some(joint) = &self.joint {
+            &joint.names
+        } else if self.camera {
             &camera::VALUES
         } else if self.world.is_some() {
             &MEMBER
@@ -137,6 +191,9 @@ impl<'a> Source<'a> {
     }
 
     fn first_keyed(self) -> usize {
+        if let Some(joint) = self.joint {
+            return joint.preferred;
+        }
         let animation = self.entity.ext::<Animation>();
         self.channels()
             .iter()
@@ -148,8 +205,12 @@ impl<'a> Source<'a> {
             .unwrap_or(0)
     }
 
-    fn name(self) -> &'static str {
+    fn name(self) -> &'a str {
         self.channels()[self.channel]
+    }
+
+    fn read_only(self) -> bool {
+        self.locked || self.joint.is_some_and(|joint| joint.fixed(self.channel))
     }
 
     fn curve(self) -> Option<&'a Curve> {
@@ -174,6 +235,9 @@ impl<'a> Source<'a> {
     }
 
     fn suffix(self) -> &'static str {
+        if self.joint.is_some() {
+            return "°";
+        }
         match self.name() {
             motion::SCALE
             | camera::SCALE
@@ -200,6 +264,9 @@ impl<'a> Source<'a> {
     }
 
     fn bounded(self, value: f64) -> f64 {
+        if let Some(joint) = self.joint {
+            return joint.bound(self.channel, value);
+        }
         match self.name() {
             motion::OPACITY | camera::OPACITY | three::MANGA => value.clamp(0.0, 1.0),
             three::PITCH => value.clamp(-89.0, 89.0),
@@ -239,6 +306,9 @@ impl<'a> Source<'a> {
         let time = self.time(self.frame);
         if let Some(value) = self.curve().and_then(|curve| curve.sample(time)) {
             return value;
+        }
+        if self.joint.is_some() {
+            return 0.0;
         }
         if self.camera {
             return camera::values(self.arena, self.entity.id(), Some(time), self.size)
@@ -289,11 +359,14 @@ impl<'a> Source<'a> {
     }
 
     fn propose(self, pick: Pick, point: [f64; 2]) -> Option<Drag> {
-        if self.locked || !point.into_iter().all(f64::is_finite) {
+        if self.read_only() || !point.into_iter().all(f64::is_finite) {
             return None;
         }
         let key = self.keys()[pick.index(self.keys())?];
         let value = point[1] / self.multiplier();
+        if self.joint.is_some() && !(value as f32).is_finite() {
+            return None;
+        }
         if let Some(side) = pick.side {
             let index = pick.segment(self.keys())?;
             let left = self.keys()[index];
@@ -314,16 +387,24 @@ impl<'a> Source<'a> {
             Some(Drag::Key {
                 from: pick.time,
                 to: self.time(self.snap(point[0])),
-                value: self.bounded(value),
+                // Retiming must preserve an existing out-of-range pose.
+                value: if self.joint.is_some() && value == key.value {
+                    value
+                } else {
+                    self.bounded(value)
+                },
             })
         }
     }
 
     fn add(self, point: [f64; 2], action: &mut Action) -> Option<Pick> {
+        if self.read_only() || !point.into_iter().all(f64::is_finite) {
+            return None;
+        }
         let frame = self.snap(point[0]);
         let time = self.time(frame);
         let value = self.bounded(point[1] / self.multiplier());
-        if self.locked || !value.is_finite() {
+        if !value.is_finite() || (self.joint.is_some() && !(value as f32).is_finite()) {
             return None;
         }
         let pick = Pick::key(time);
@@ -360,8 +441,12 @@ impl<'a> Source<'a> {
         Some(pick)
     }
 
+    fn can_delete(self) -> bool {
+        !self.read_only() && (self.joint.is_none() || self.keys().len() > 1)
+    }
+
     fn delete(self, pick: Pick) -> Option<Edit> {
-        if self.locked {
+        if !self.can_delete() {
             return None;
         }
         if self.camera {
@@ -375,6 +460,10 @@ impl<'a> Source<'a> {
 impl Graph {
     pub(crate) fn set_open(&mut self, open: bool) {
         self.open = open;
+        if !open {
+            self.target = None;
+            self.picker = joints::Picker::default();
+        }
         self.last_frame = None;
         self.cancel();
     }
@@ -404,7 +493,7 @@ impl Graph {
     }
 
     fn commit(&mut self, source: Source<'_>, drag: Drag, action: &mut Action) {
-        if source.locked || self.cancelled {
+        if source.read_only() || self.cancelled {
             return;
         }
         action.edit = graph::edit(source.arena, source.entity.id(), source.name(), drag);
@@ -412,7 +501,7 @@ impl Graph {
             && let Drag::Key { to, .. } = drag
         {
             self.selected = Some(Pick::key(to));
-            action.frame = Some(source.snap(to.frame(source.rate) as f64));
+            action.frame = Some(source.snap(crate::anim::frame_index(to, source.rate) as f64));
         }
     }
 
@@ -438,29 +527,26 @@ impl Graph {
             self.pending = None;
             self.scrubbing = false;
         }
-        if self
-            .pending
-            .is_some_and(|pending| pending.revision != source.entity.revision() || source.locked)
-            || ((self.pending.is_some() || self.scrubbing)
-                && ui.input(|i| i.key_pressed(egui::Key::Escape)))
+        if self.pending.is_some_and(|pending| {
+            pending.revision != source.entity.revision() || source.read_only()
+        }) || ((self.pending.is_some() || self.scrubbing)
+            && ui.input(|i| i.key_pressed(egui::Key::Escape)))
         {
             self.cancel();
         }
-        let mut inner = crate::panels::child(ui, area, "timeline-graph");
-        let plot = self.controls(&mut inner, area, &mut source, &mut action, theme);
+        let plot = if self.picker.width > 0. {
+            wm_ui::input::dropdown_wheel_on_focus(ui, |ui| {
+                self.controls(ui, area, &mut source, &mut action, theme)
+            })
+        } else {
+            self.controls(ui, area, &mut source, &mut action, theme)
+        };
         if plot.width() <= 24.0 || plot.height() <= 16.0 {
             self.cancel();
             return action;
         }
         let mut view = self.view.unwrap_or_else(|| View::fit(source));
-        self.input(
-            &mut inner,
-            (area, plot),
-            &mut view,
-            source,
-            &mut action,
-            theme,
-        );
+        self.input(ui, (area, plot), &mut view, source, &mut action, theme);
         self.view = Some(view);
         let drag = self.pending.and_then(|pending| pending.drag);
         let preview = drag.and_then(|drag| graph::preview(source.entity, source.name(), drag));
@@ -469,12 +555,37 @@ impl Graph {
             Some(Drag::Key { to, .. }) => Some(Pick::key(to)),
             _ => self.selected,
         };
-        view.paint(&inner, plot, source, curve, selected, theme);
+        view.paint(ui, plot, source, curve, selected, theme);
         action
     }
 }
 
 impl SuePaint {
+    /// Layer commands follow the visible curve group. Refuse an old
+    /// actor selection between a member change and the next graph pass.
+    pub(crate) fn timeline_key_layer(&self, arena: &Arena) -> Option<EntityId> {
+        let primary = self.key_target_layer(arena)?;
+        let graph = &self.anim_ui.graph;
+        if graph.open
+            && let Some(target) = &graph.target
+            && let Some((model, _, _)) = target.joint
+        {
+            return (target.picture == self.picture()?
+                && primary == target.primary
+                && self.active_figure(arena) == Some(target.layer)
+                && crate::figure::of_layer(arena, target.layer) == Some(model)
+                && (primary == target.layer
+                    || three::world::owner(arena, target.layer) == Some(primary)))
+            .then_some(target.layer);
+        }
+        Some(primary)
+    }
+
+    pub(crate) fn writable_key_layer(&self, arena: &Arena) -> Option<EntityId> {
+        self.timeline_key_layer(arena)
+            .filter(|&layer| anim::editing::range::layer_editable(arena, layer))
+    }
+
     pub(super) fn graph_ui(
         &mut self,
         ui: &mut Ui,
@@ -505,36 +616,43 @@ impl SuePaint {
             return true;
         };
         let frame = self.doc().map_or(0, |doc| doc.frame);
-        let layer = entity.id();
-        let world = three::world::owner(arena, layer);
-        let locked = picture::is_locked(entity)
-            || world.is_some_and(|id| !three::scene::editable(arena, id))
-            || anim::track_for_layer(arena, sequence, layer)
-                .is_some_and(|index| sequence.tracks[index].locked)
-            || anim::setup::track_of_layer(sequence, layer)
-                .is_some_and(|index| sequence.tracks[index].locked)
-            || doc::folders_around(arena, layer)
-                .into_iter()
-                .any(|folder| arena.get_by_id(folder).is_ok_and(picture::is_locked));
+        let primary = entity.id();
+        let actor = self.active_figure(arena);
+        let mut inner = crate::panels::child(ui, area, "timeline-graph");
         let graph = &mut self.anim_ui.graph;
-        let mut source = Source {
+        let rig = graph.picker.sync(arena, primary, actor, self.figure_joint);
+        if let Some(rig) = &rig
+            && let Some(index) = graph.picker.show(&mut inner, area, rig, theme)
+        {
+            self.figure_joint = Some(index);
+        }
+        let joint = rig
+            .as_ref()
+            .and_then(|rig| rig.joint(graph.picker.selected?, self.figure_limits));
+        let Some(mut source) = Source::for_graph(
             arena,
-            entity,
+            sequence,
+            picture,
+            primary,
             frame,
-            rate: sequence.rate,
-            length: anim::length(arena, picture).max(1),
-            size: arena
-                .get_by_id(picture)
-                .ok()
-                .and_then(picture::size)
-                .unwrap_or([0, 0]),
-            camera: camera::is_camera(arena, layer),
-            world,
-            locked,
-            channel: graph.channel,
+            graph.channel,
+            joint,
+        ) else {
+            graph.cancel();
+            return true;
         };
-        let target = (picture, layer, sequence.rate, source.length, source.world);
-        if graph.target != Some(target)
+        let layer = source.entity.id();
+        let world = source.world;
+        let target = Target {
+            picture,
+            primary,
+            layer,
+            rate: sequence.rate,
+            length: source.length,
+            world,
+            joint: joint.map(|j| (j.model, j.revision, j.index)),
+        };
+        if graph.target.as_ref() != Some(&target)
             || source.channel >= source.channels().len()
             || (graph.last_frame.is_none() && source.keys().is_empty())
         {
@@ -543,7 +661,7 @@ impl SuePaint {
             graph.choose(source);
         }
         let exposures = world.is_some() && anim::is_animation_folder(arena, layer);
-        let action = graph.show(ui, area, source, theme);
+        let action = graph.show(&mut inner, area, source, theme);
         let camera = source.camera;
         let changed = action.edit.is_some_and(|edit| Self::apply(cx, edit));
         if changed && camera {

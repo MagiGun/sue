@@ -104,6 +104,22 @@ impl Ink3D {
         layer: EntityId,
         settings: &LinesAndTones,
     ) -> Result<(Edit, EntityId), String> {
+        self.convert_at(arena, picture_id, layer, settings, None)
+    }
+
+    /// Extract the visible pose and lens for this frame. The generated
+    /// line and tone layers are still artwork.
+    ///
+    /// # Errors
+    /// As for [Self::convert], including invalid layers and settings.
+    pub fn convert_at(
+        &self,
+        arena: &Arena,
+        picture_id: EntityId,
+        layer: EntityId,
+        settings: &LinesAndTones,
+        time: Option<sue_core::Time>,
+    ) -> Result<(Edit, EntityId), String> {
         if !settings.lines && !settings.tones {
             return Err(tr!("lt-3d-empty"));
         }
@@ -118,12 +134,15 @@ impl Ink3D {
         {
             return Err(tr!("move-layer-back-into-place-merge"));
         }
-        let mut view = View3D::of(entity);
+        let mut view = time
+            .and_then(|time| crate::anim::motion::camera_at(arena, layer, time))
+            .unwrap_or_else(|| View3D::of(entity));
+        let actor = time.and_then(|time| crate::anim::motion::figure::sample(arena, layer, time));
         // A line pass needs only geometry, normals and fog. Skip both
         // shadow passes when the artist only wants outlines.
         view.shadows &= settings.tones;
         view.floor &= settings.tones && self.floor;
-        let mut buffers = super::buffers_of(arena, layer, &view, size)
+        let mut buffers = super::buffers_at(arena, layer, &view, size, actor.as_ref())
             .ok_or_else(|| tr!("n-3d-layer-has-no-model"))?;
         // Release the full-size 3D channels as each pass finishes.
         // The trace and vector rasterizer must not keep them alive.

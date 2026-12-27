@@ -1212,7 +1212,7 @@ fn key_ease(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
 
 /// Every key of the current layer taken away (Delete all keyframes).
 fn key_delete_all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if let Some(layer) = paint.layer()
+    if let Some(layer) = paint.writable_key_layer(&cx.world.arena)
         && let Some(edit) = crate::anim::motion::delete_all_keys(&cx.world.arena, layer)
     {
         SuePaint::apply(cx, edit);
@@ -1224,13 +1224,21 @@ fn keyframes(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     paint.toggle_keyframes(cx);
 }
 
+fn keyframe_edit_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    super::when(
+        on_timeline(paint, facts, call).enabled && paint.writable_key_layer(facts.arena).is_some(),
+    )
+}
+
 fn keyframes_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
-    flag(paint.key_target_layer(facts.arena).is_some_and(|layer| {
+    let mut state = flag(paint.timeline_key_layer(facts.arena).is_some_and(|layer| {
         facts
             .arena
             .get_by_id(layer)
             .is_ok_and(anim::motion::keyframes_on)
-    }))
+    }));
+    state.enabled = paint.writable_key_layer(facts.arena).is_some();
+    state
 }
 
 /// Audio Clip Settings of the audio clip picked.
@@ -1816,16 +1824,16 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         .with(Flags::FAMILY)
         .with(Flags::PALETTE),
     c("anim.key.layer", "add-layer-keyframe", "plus", key_layer)
-        .state(on_timeline)
+        .state(keyframe_edit_state)
         .with(Flags::PALETTE),
     c("anim.key.ease.smooth", "keyframe-smooth", "edit", key_ease)
-        .state(on_timeline)
+        .state(keyframe_edit_state)
         .with(Flags::PALETTE),
     c("anim.key.ease.linear", "keyframe-linear", "edit", key_ease)
-        .state(on_timeline)
+        .state(keyframe_edit_state)
         .with(Flags::PALETTE),
     c("anim.key.ease.hold", "keyframe-hold", "edit", key_ease)
-        .state(on_timeline)
+        .state(keyframe_edit_state)
         .with(Flags::PALETTE),
     c(
         "anim.key.delete_all",
@@ -1833,7 +1841,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "delete",
         key_delete_all,
     )
-    .state(on_timeline)
+    .state(keyframe_edit_state)
     .with(Flags::PALETTE),
     c(
         "anim.keyframes",
@@ -1925,7 +1933,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "minus",
         key_layer_delete,
     )
-    .state(on_timeline)
+    .state(keyframe_edit_state)
     .with(Flags::PALETTE),
     c(
         "anim.playback.camera",

@@ -277,10 +277,10 @@ pub fn recall(
     capture(&source)?;
     if let Some(t) = time {
         let seq = anim::timeline(arena, picture).ok_or_else(|| tr!("world-shot-frame"))?;
-        let f = t.frame(seq.rate);
+        let f = anim::frame_index(t, seq.rate);
         if t < sue_core::Time::ZERO
             || t >= sue_core::Time::from_frames(i64::from(anim::length(arena, picture)), seq.rate)
-            || !(f..=f.saturating_add(1)).any(|i| sue_core::Time::from_frames(i, seq.rate) == t)
+            || sue_core::Time::from_frames(f, seq.rate) != t
         {
             return Err(tr!("world-shot-frame"));
         }
@@ -319,12 +319,7 @@ pub fn key_frames(arena: &Arena, camera: EntityId) -> Vec<u32> {
     let mut frames: Vec<_> = key_times(arena, camera)
         .into_iter()
         .filter_map(|t| {
-            let f = t.frame(rate);
-            let frame = if sue_core::Time::from_frames(f.saturating_add(1), rate) == t {
-                f.saturating_add(1)
-            } else {
-                f
-            };
+            let frame = anim::frame_index(t, rate);
             u32::try_from(frame).ok().filter(|&i| i < len)
         })
         .collect();

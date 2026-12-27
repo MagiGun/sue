@@ -742,13 +742,23 @@ pub fn folders(sequence: &Sequence) -> Vec<usize> {
         .collect()
 }
 
-fn key_frame(clip: &Clip, rate: Rate) -> u32 {
-    // A cel key is placed at a frame boundary, rounded to the nearest
-    // flick. At rates such as 23 fps a boundary may round down. Allow
-    // that half flick so a held cel cannot change a frame too early.
+/// The frame whose rounded start contains this instant. Frame boundaries
+/// use the same nearest flick, with halves away from zero, as
+/// [Time::from_frames]. At 13 fps frame 1 begins just before 1/13 s.
+/// An instant one flick before a boundary still belongs to the prior frame.
+#[must_use]
+pub fn frame_index(time: Time, rate: Rate) -> i64 {
     let n = i128::from(rate.numerator());
     let d = i128::from(sue_core::FLICKS_PER_SECOND) * i128::from(rate.denominator());
-    ((i128::from(clip.start.flicks()) * n + n / 2) / d).clamp(0, i128::from(u32::MAX)) as u32
+    let t = i128::from(time.flicks());
+    let half = if t < 0 { n / 2 } else { (n - 1) / 2 };
+    (t * n + half)
+        .div_euclid(d)
+        .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+fn key_frame(clip: &Clip, rate: Rate) -> u32 {
+    frame_index(clip.start, rate).clamp(0, i64::from(u32::MAX)) as u32
 }
 
 fn key_cel(clip: &Clip) -> Option<EntityId> {
@@ -968,12 +978,18 @@ pub fn retimed(sequence: &Sequence, rate: Rate, length: u32) -> Sequence {
 pub fn edit_timeline(arena: &Arena, picture: EntityId, fps: u32, length: u32) -> Option<Edit> {
     let sequence = timeline(arena, picture)?;
     let length = length.max(1);
-    let retimed = retimed(sequence, Rate::new(fps.max(1), 1), length);
-    Some(
-        Edit::new(tr!("edit-timeline"))
-            .then(SetExtension::set(picture, retimed))
-            .then(SetProperty::new(picture, LENGTH, i64::from(length))),
-    )
+    let rate = Rate::new(fps.max(1), 1);
+    let mut edit = Edit::new(tr!("edit-timeline"))
+        .then(SetExtension::set(picture, retimed(sequence, rate, length)))
+        .then(SetProperty::new(picture, LENGTH, i64::from(length)));
+    if sequence.rate != rate || length < self::length(arena, picture) {
+        for layer in sue_model::picture::layers(arena, picture) {
+            if let Some(change) = motion::retime_layer(arena, layer, sequence.rate, rate, length) {
+                edit = edit.then(change);
+            }
+        }
+    }
+    Some(edit)
 }
 
 /// The audio tracks of `sequence`, by index.

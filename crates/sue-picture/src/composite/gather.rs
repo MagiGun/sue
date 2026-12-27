@@ -710,14 +710,19 @@ impl FrameView {
         let mut layer = gather_layer(arena, entity, &how)?;
         if let Source::Raster { raster, .. } = &mut layer.source
             && entity.class() == crate::three::CLASS
-            && let Some(camera) = self.view_3d(id)
-            && (camera != crate::three::View3D::of(entity) || raster.format() != PixelFormat::Rgba8)
+            && let Some(camera) = super::scene::isolated_camera(
+                entity,
+                raster.format(),
+                self.view_3d(id),
+                self.figure(id),
+            )
         {
             *raster = Cow::Owned(super::scene::draw(
                 arena,
                 id,
                 &camera,
                 [raster.width(), raster.height()],
+                self.figure(id),
             )?);
         }
         layer.style.visible = true;

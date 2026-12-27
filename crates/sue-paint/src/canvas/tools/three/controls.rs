@@ -132,6 +132,7 @@ enum Action {
     Pose,
     Camera,
     Library,
+    Key,
     Views,
     Orbit,
     Pan,
@@ -179,6 +180,7 @@ impl Action {
             Self::Pose => "figure.pose",
             Self::Camera => "figure.camera",
             Self::Library => "figure.library",
+            Self::Key => "figure.key",
             Self::Views => "figure.views",
             Self::Orbit => "figure.orbit",
             Self::Pan => "figure.pan",
@@ -200,6 +202,7 @@ impl Action {
             Self::Pose => (Icon::ToolOperation, tr!("pose"), camera.is_none()),
             Self::Camera => (Icon::Cube, tr!("camera-view"), camera.is_some()),
             Self::Library => (Icon::MaterialPose, tr!("pose-lib-title"), false),
+            Self::Key => (Icon::KeyframeAdd, tr!("key-figure"), false),
             Self::Views => (Icon::Cube, tr!("views-3d-title"), false),
             Self::Orbit => (Icon::ToolRotateView, tr!("drag-orbit"), camera == Some(0)),
             Self::Pan => (Icon::ToolHand, tr!("drag-pan"), camera == Some(1)),
@@ -502,6 +505,13 @@ impl SuePaint {
         if (touch && camera.is_some()) || (!touch && show) {
             commands.extend(CAMERA);
         }
+        if camera.is_none()
+            && (touch || show)
+            && self.timeline_time_3d(arena).is_some()
+            && crate::anim::motion::figure::editable(arena, layer)
+        {
+            commands.push(Action::Key);
+        }
         let hand = rig
             .as_ref()
             .and_then(|r| hand_of(sight.body.kind, r.chosen?));
@@ -552,6 +562,7 @@ impl SuePaint {
         match action {
             Action::Pose => self.pose_controls.camera = None,
             Action::Library => self.open_poses(cx),
+            Action::Key => self.key_figure(cx),
             Action::Views => self.open_3d_views(cx),
             Action::Camera | Action::Orbit => self.pose_controls.camera = Some((layer, 0)),
             Action::Pan => self.pose_controls.camera = Some((layer, 1)),
@@ -603,7 +614,7 @@ impl SuePaint {
         let changed = figure::swiveled(&sight.pose, &sight.body, limb, by, keep);
         if changed != sight.pose
             && let Some(edit) =
-                figure::set_pose(&cx.world.arena, layer, &changed, &tr!("pose-swivel"))
+                self.pose_edit(&cx.world.arena, layer, &changed, &tr!("pose-swivel"))
         {
             Self::apply(cx, edit);
         }

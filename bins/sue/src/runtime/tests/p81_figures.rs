@@ -729,3 +729,69 @@ fn p81_registered_imported_pose_round_trips_by_paste_and_drag_only_on_its_rig() 
     assert!(arena_bytes(&paint) == before);
     assert_eq!(paint.runtime.engine.history.depth(), depth);
 }
+
+#[test]
+fn keyed_figure_motion_drag_changes_one_frame_and_keeps_the_still_model() {
+    use sue_paint::anim::{self, motion::figure};
+    let mut paint = PaintDriver::new("keyed-wrist");
+    let layer = new_3d(&mut paint, "layer.new.figure");
+    let (base, body, _) = sight(&paint, layer);
+    let before = pixels(&paint, layer);
+    paint.command("anim.timeline.new");
+    paint.settle(3);
+    crate::runtime::tests::paint_anim::press(&mut paint, egui::Key::Enter);
+    paint.settle(5);
+    let pic = picture(&paint);
+    let rate = anim::timeline(&paint.runtime.engine.world.arena, pic)
+        .unwrap()
+        .rate;
+    let sample = |d: &PaintDriver, f| {
+        figure::sample(
+            &d.runtime.engine.world.arena,
+            layer,
+            sue_core::Time::from_frames(f, rate),
+        )
+        .unwrap()
+    };
+    paint.command("figure.key");
+    paint.settle(4);
+    assert_eq!(sample(&paint, 0).pose, base);
+    for _ in 0..8 {
+        paint.command("anim.next");
+    }
+    paint.settle(4);
+    let wrist = sue_paint::figure::solve(&base, &body)[7].0;
+    let from = on_screen(&paint, layer, wrist);
+    let to = from + vec2(-32., -58.);
+    let prior = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    paint.drag(from, to, egui::PointerButton::Primary);
+    paint.settle(5);
+    assert_eq!(paint.runtime.engine.history.depth(), depth + 1);
+    assert_eq!(sample(&paint, 0).pose, base);
+    let posed = sample(&paint, 8);
+    assert_ne!(posed.pose.0[6], base.0[6]);
+    assert_eq!(sight(&paint, layer).0, base);
+    assert!(before == pixels(&paint, layer));
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert!(arena_bytes(&paint) == prior);
+    paint.command("edit.redo");
+    paint.settle(4);
+    assert_eq!(sample(&paint, 8), posed);
+    paint.command("anim.first");
+    paint.settle(4);
+    assert_eq!(sample(&paint, 0).pose, base);
+    paint.command("anim.next");
+    paint.command("anim.next");
+    paint.settle(4);
+    paint.command("figure.preset.1");
+    paint.settle(4);
+    assert_eq!(sample(&paint, 2).pose, body.preset(1));
+    assert_eq!(sample(&paint, 8), posed);
+    assert_eq!(sight(&paint, layer).0, base);
+    assert_eq!(
+        anim::motion::key_times(&paint.runtime.engine.world.arena, layer).len(),
+        3
+    );
+}

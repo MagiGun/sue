@@ -27,7 +27,7 @@ fn navigate(ui: &Ui, view: &mut View, plot: Rect, at: Pos2) {
 impl Graph {
     fn pick(&mut self, source: Source<'_>, pick: Pick, action: &mut Action) {
         self.selected = Some(pick);
-        action.frame = Some(source.snap(pick.time.frame(source.rate) as f64));
+        action.frame = Some(source.snap(crate::anim::frame_index(pick.time, source.rate) as f64));
     }
 
     fn scrub(&mut self, source: Source<'_>, frame: f64, action: &mut Action) {
@@ -94,7 +94,7 @@ impl Graph {
             navigate(ui, view, plot, pos);
             let point = view.hit(plot, pos, source, self.selected);
             ui.ctx()
-                .set_cursor_icon(if point.is_some() && !source.locked {
+                .set_cursor_icon(if point.is_some() && !source.read_only() {
                     CursorIcon::Grab
                 } else if pos.y < plot.top() {
                     CursorIcon::ResizeHorizontal
@@ -112,7 +112,7 @@ impl Graph {
             let point = view.point(plot, at);
             if let Some(pick) = view.hit(plot, at, source, self.selected) {
                 self.pick(source, pick, action);
-            } else if response.double_clicked() && plot.contains(at) && !source.locked {
+            } else if response.double_clicked() && plot.contains(at) && !source.read_only() {
                 self.selected = source.add(point, action);
             } else {
                 self.scrub(source, point[0], action);
@@ -124,7 +124,7 @@ impl Graph {
             response.request_focus();
             if let Some(pick) = view.hit(plot, origin, source, self.selected) {
                 self.pick(source, pick, action);
-                if !source.locked {
+                if !source.read_only() {
                     self.pending = Some(Pending {
                         pick,
                         revision: source.entity.revision(),
@@ -198,7 +198,7 @@ impl Graph {
             self.pick(source, Pick::key(key.time), action);
             return;
         }
-        if pressed(Hotkey::Enter) && !source.locked {
+        if pressed(Hotkey::Enter) && !source.read_only() {
             self.selected = source.add(
                 [
                     f64::from(source.frame),
@@ -210,17 +210,23 @@ impl Graph {
         }
         let dx = i32::from(pressed(Hotkey::ArrowRight)) - i32::from(pressed(Hotkey::ArrowLeft));
         let dy = i32::from(pressed(Hotkey::ArrowUp)) - i32::from(pressed(Hotkey::ArrowDown));
-        if source.locked || self.selected.is_none() {
+        if pressed(Hotkey::Delete) || pressed(Hotkey::Backspace) {
+            if let Some(pick) = self.selected
+                && let Some(edit) = source.delete(pick)
+            {
+                action.edit = Some(edit);
+                self.selected = None;
+            }
+            return;
+        }
+        if source.read_only() || self.selected.is_none() {
             if dx != 0 {
                 self.scrub(source, f64::from(source.frame) + f64::from(dx), action);
             }
             return;
         }
         let Some(pick) = self.selected else { return };
-        if pressed(Hotkey::Delete) || pressed(Hotkey::Backspace) {
-            action.edit = source.delete(pick);
-            self.selected = None;
-        } else if (dx != 0 || dy != 0)
+        if (dx != 0 || dy != 0)
             && let Some(mut point) = source.point(keys, pick)
         {
             let step = if modifiers.shift { 0.1 } else { 1.0 };

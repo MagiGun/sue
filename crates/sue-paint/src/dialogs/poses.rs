@@ -4,9 +4,10 @@
 
 use super::{Dialog, Footer};
 use crate::figure::{self, Body, Kind, MirrorParts, Pose, PosePart, Side};
+use crate::scan::Target;
 use crate::studio::SuePaint;
 use std::path::{Path, PathBuf};
-use sue_core::{Arena, EntityId};
+use sue_core::Arena;
 use sue_wm::{AppletContext, FilePick, ShellRequest};
 
 mod gallery;
@@ -52,8 +53,7 @@ impl Group {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Library {
-    layer: EntityId,
-    model: EntityId,
+    binding: Target,
     body: Body,
     base: Pose,
     pins: Vec<usize>,
@@ -90,13 +90,14 @@ impl Library {
         folder: Option<PathBuf>,
         motion: Option<Motion>,
     ) -> Option<Self> {
-        let layer = paint.layer()?;
-        let model = figure::of_layer(arena, layer)?;
-        let entity = arena.get_by_id(model).ok()?;
-        let body = Body::of(entity);
-        if !crate::three::scene::editable(arena, layer)
-            || (motion.is_some() && !accepts_motion(&body))
-        {
+        let target = Target::current(paint, arena)?;
+        let sample = paint.figure_now(arena, target.layer)?;
+        let entity = arena.get_by_id(target.model).ok()?;
+        let body = Body {
+            place: sample.place,
+            ..Body::of(entity)
+        };
+        if motion.is_some() && !accepts_motion(&body) {
             return None;
         }
         let source = if body.kind == Kind::Imported {
@@ -128,12 +129,12 @@ impl Library {
         };
         let picked = paint
             .figure_joint
+            .filter(|_| paint.layer() == Some(target.layer))
             .and_then(|id| figure::pose_part(&body, id));
         Some(Self {
-            layer,
-            model,
+            binding: target,
             body,
-            base: Pose::of(entity),
+            base: sample.pose,
             pins: figure::pins_of(entity),
             keep: body.limits_enabled(paint.figure_limits),
             groups,
@@ -158,14 +159,10 @@ impl Library {
     }
 
     fn valid(&self, paint: &SuePaint, arena: &Arena) -> bool {
-        paint.layer() == Some(self.layer)
-            && crate::three::scene::editable(arena, self.layer)
-            && figure::of_layer(arena, self.layer) == Some(self.model)
-            && arena.get_by_id(self.model).is_ok_and(|model| {
-                Body::of(model) == self.body
-                    && Pose::of(model) == self.base
-                    && figure::pins_of(model) == self.pins
-            })
+        self.binding.valid(paint, arena)
+            && paint
+                .figure_now(arena, self.binding.layer)
+                .is_some_and(|sample| sample.pose == self.base && sample.place == self.body.place)
     }
 
     fn select_group(&mut self, group: Group) {
@@ -270,6 +267,9 @@ impl SuePaint {
         self.finish_drag_3d(cx);
         let folder = crate::materials::location(cx);
         if let Some(library) = Library::new(self, &cx.world.arena, folder, None) {
+            if let Some(doc) = self.doc_mut() {
+                doc.playing = None;
+            }
             self.dialog = Some(Dialog::Poses(Box::new(library)));
         } else {
             cx.notify(tr!("pose-lib-target"));
@@ -278,21 +278,21 @@ impl SuePaint {
 
     pub(crate) fn pick_bvh(&mut self, cx: &mut AppletContext<'_>) {
         self.finish_drag_3d(cx);
-        let Some(layer) = self.layer() else { return };
-        let Some(model) = figure::of_layer(&cx.world.arena, layer) else {
+        self.bvh_target = None;
+        let Some(target) = Target::current(self, &cx.world.arena) else {
+            cx.notify(tr!("pose-lib-motion-target"));
             return;
         };
-        if !crate::three::scene::editable(&cx.world.arena, layer)
-            || !cx
-                .world
-                .arena
-                .get_by_id(model)
-                .is_ok_and(|entity| accepts_motion(&Body::of(entity)))
+        if !cx
+            .world
+            .arena
+            .get_by_id(target.model)
+            .is_ok_and(|entity| accepts_motion(&Body::of(entity)))
         {
             cx.notify(tr!("pose-lib-motion-target"));
             return;
         }
-        self.bvh_target = Some((layer, model));
+        self.bvh_target = Some(target);
         let start = self
             .last_dir
             .clone()
@@ -309,10 +309,10 @@ impl SuePaint {
     }
 
     pub(crate) fn bvh_picked(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
-        let Some((layer, model)) = self.bvh_target.take() else {
+        let Some(target) = self.bvh_target.take() else {
             return;
         };
-        if self.layer() != Some(layer) || figure::of_layer(&cx.world.arena, layer) != Some(model) {
+        if !target.valid(self, &cx.world.arena) {
             cx.notify(tr!("pose-lib-changed"));
             return;
         }
@@ -332,9 +332,9 @@ impl SuePaint {
             return;
         }
         let Some(pose) = library.result else { return };
-        let Some(edit) = figure::set_pose(
+        let Some(edit) = self.pose_edit(
             &cx.world.arena,
-            library.layer,
+            library.binding.layer,
             &pose,
             &tr!("pose-lib-apply"),
         ) else {

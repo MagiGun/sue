@@ -39,6 +39,7 @@ struct Proposal {
     // Moving a key changes the evaluated camera. Reposing the target can
     // change its outline even when the incoming pose and camera stay put.
     target_revisions: Option<[u64; 2]>,
+    target_actor: Option<crate::anim::motion::figure::Sample>,
     pose: Pose,
     body: Body,
     camera: three::View3D,
@@ -79,14 +80,16 @@ impl Proposal {
     fn target_bounds(&self, arena: &Arena, camera: &three::View3D) -> Option<Rect> {
         let layer = self.layer?;
         let saved = doc::raster(arena, layer)?;
-        if saved.format() == PixelFormat::Rgba8
+        if self.target_actor.is_none()
+            && saved.format() == PixelFormat::Rgba8
             && self.camera == three::View3D::of(arena.get_by_id(layer).ok()?)
         {
             return self.bounds(saved, 1);
         }
         // The saved pixels show the static camera. Render the existing
         // pose on the ghost's small grid for the current frame instead.
-        let buffers = three::buffers_of(arena, layer, camera, self.size)?;
+        let buffers =
+            three::buffers_at(arena, layer, camera, self.size, self.target_actor.as_ref())?;
         self.bounds(&three::draw(&buffers, camera)?, camera.shrink)
     }
 
@@ -127,12 +130,11 @@ impl Proposal {
             return paint.add_3d_layer(cx, name, model);
         };
         let arena = &cx.world.arena;
-        let Some(model) = figure::of_layer(arena, layer).and_then(|id| arena.get_by_id(id).ok())
-        else {
+        let Some(current) = paint.figure_now(arena, layer) else {
             return false;
         };
-        if self.pose != Pose::of(model) {
-            let Some(edit) = figure::set_pose(arena, layer, &self.pose, name) else {
+        if self.pose != current.pose {
+            let Some(edit) = paint.pose_edit(arena, layer, &self.pose, name) else {
                 cx.fail(tr!("cannot-draw-the-model"));
                 return false;
             };
@@ -221,11 +223,17 @@ impl Drag {
             }
             let model = arena.get_by_id(figure::of_layer(arena, layer)?).ok()?;
             let raster = doc::raster(arena, layer)?;
+            let target_actor = frame.as_ref().and_then(|v| v.figure(layer)).cloned();
+            let mut body = Body::of(model);
+            if let Some(current) = &target_actor {
+                body.place = current.place;
+            }
             return Some(Proposal {
+                target_actor,
                 layer: Some(layer),
                 target_revisions: Some([arena.get_by_id(layer).ok()?.revision(), model.revision()]),
                 pose: paint.fitted_material_pose(arena, layer, &self.source)?,
-                body: Body::of(model),
+                body,
                 camera: paint.view3d_now(arena, layer)?,
                 size: [raster.width(), raster.height()],
             });
@@ -254,6 +262,7 @@ impl Drag {
         Some(Proposal {
             layer: None,
             target_revisions: None,
+            target_actor: None,
             pose: self.source.pose.clone(),
             body: Body {
                 kind: self.source.kind,

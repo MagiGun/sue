@@ -1947,30 +1947,31 @@ fn cc_2042_ctrl_g_puts_every_picked_layer_in_a_folder() {
 
 /// Picks `mode` from the Layer palette's blending mode list.
 fn blend_mode(driver: &mut PaintDriver, mode: &str) {
-    let layer = top(driver);
-    let before = style(driver, layer).blend;
     click_widget(driver, "Blending mode");
-    // A long list scrolls: the wheel over it until the mode can be had.
+    // Scroll over the menu itself until the requested row is fully visible.
     for _ in 0..12 {
-        let at = driver.rect_of(mode).expect("the mode is listed").center();
-        if at.y < 600.0 {
-            break;
+        let rows = driver.blend_rows();
+        let middle = rows[rows.len() / 2].1;
+        if let Some((_, target)) = rows
+            .iter()
+            .find(|(name, rect)| name == mode && rect.height() >= middle.height() - 1.0)
+        {
+            click(driver, target.center());
+            return;
         }
-        let over = driver.rect_of("Darken").map_or(at, |rect| rect.center());
         driver.step(vec![
-            Event::PointerMoved(over),
+            Event::PointerMoved(middle.center()),
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, -60.0),
+                delta: vec2(0.0, -3.0 * middle.height()),
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
                 modifiers: Modifiers::NONE,
             },
         ]);
-        driver.settle(3);
+        driver.settle(6);
     }
-    driver.click_text(mode);
-    let _ = before;
+    panic!("{mode} was never visible in the blend list");
 }
 
 /// CC 21:02, 24:11, 24:28, 25:24: new layers set to Multiply, Overlay
@@ -4042,17 +4043,5 @@ fn v16_the_blend_list_is_in_clip_studio_paints_order() {
         "Color",
         "Brightness",
     ];
-    let tops: Vec<f32> = order
-        .iter()
-        .map(|name| {
-            driver
-                .texts
-                .iter()
-                .filter(|(text, rect)| text == name && rect.left() > 1100.0 && rect.top() > 480.0)
-                .map(|(_, rect)| rect.top())
-                .next()
-                .unwrap_or_else(|| panic!("{name} in the list"))
-        })
-        .collect();
-    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+    assert_eq!(driver.blend_order(), order);
 }

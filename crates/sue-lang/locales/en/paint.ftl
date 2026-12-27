@@ -2229,7 +2229,7 @@ reset-position-layers-light-table = Reset position of layers on light table
 reverse-layers-vertically-light-table = Reverse layers vertically on light table
 switch-opacity-target = Switch opacity target between All or Individual
 color-mode = Color mode
-lock-cel-editing-target = Lock current animation cel as editing target
+lock-cel-editing-target = Lock Current Animation Cel as Editing Target
 select-previous-cel = Select Previous Cel
 select-next-cel = Select Next Cel
 select-and-register-file = Select and register file
@@ -5823,3 +5823,34 @@ xdts-reserved = Rename “{ $cel }” before exporting. XDTS uses this name as a
 xdts-planned = Frame { $frame } of “{ $folder }” requests an undrawn cel. Assign a drawing or a blank before exporting to XDTS.
 sheet-find-frame = Locate
 sheet-between = In-between
+
+key-figure = Key Figure
+
+scan-target-changed = The scan can no longer be applied. Select the figure and frame, then scan again.
+figure-key-protected = Check the figure, its rig and the locks on this layer and its parents.
+figure-key-ready = Figure keyed. Move to another frame and pose the figure again.
+figure-key-active = Pose edits set a key on frame { $frame }
+figure-key-help = Save the joints and object transform here. Move to another frame to pose again. Key the World position and camera separately.
+figure-key-prev = Previous Pose Key
+figure-key-next = Next Pose Key
+figure-key-smooth = Smooth Pose Key
+figure-key-linear = Linear Pose Key
+figure-key-hold = Hold Pose Key
+figure-key-remove = Remove Pose Key
+figure-key-short = Key
+figure-key-mixed = Mixed
+figure-key-tween = Between keys
+figure-key-interpolation = Pose interpolation
+figure-key-library = Apply a pose to the selected figure and stay in this camera view.
+
+graph-world-camera = World camera
+graph-layer-values = Camera and layer
+graph-member-values = Placement and layer
+graph-joint = Joint or layer curves
+graph-joint-help = Choose a joint on { $name } to edit its angles. A star marks joints with different angles across keys. Choose the first row to return to the other curves.
+graph-joint-x = Bend X
+graph-joint-y = Twist Y
+graph-joint-z = Swing Z
+graph-last-joint-key = Keep one key on each axis so the pose can play.
+
+world-pose-key = Pose key

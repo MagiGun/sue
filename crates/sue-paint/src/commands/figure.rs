@@ -22,7 +22,14 @@ use crate::studio::SuePaint;
 /// its photo. A test holds it to the flags of the table, which Auto
 /// Actions read.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) const RECORDABLE: [&str; 26] = [
+pub(super) const RECORDABLE: [&str; 33] = [
+    "figure.key",
+    "figure.key.previous",
+    "figure.key.next",
+    "figure.key.smooth",
+    "figure.key.linear",
+    "figure.key.hold",
+    "figure.key.remove",
     "figure.register_pose",
     "figure.pose_scanner",
     "figure.hand_scanner",
@@ -56,6 +63,83 @@ pub(super) const RECORDABLE: [&str; 26] = [
 /// file picker, as Open does.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) const LEAVES_CANVAS: [&str; 0] = [];
+
+fn add_figure_key(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.key_figure(cx);
+}
+
+fn can_key_figure(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    super::when(
+        paint
+            .active_figure(facts.arena)
+            .is_some_and(|id| crate::anim::motion::figure::editable(facts.arena, id)),
+    )
+}
+
+fn available_pose_action(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    let arena = facts.arena;
+    let active = paint.active_figure(arena).and_then(|id| {
+        let time = paint.timeline_time_3d(arena)?;
+        let keys = crate::anim::motion::figure::timing(arena, id, time)?;
+        Some(match call.name {
+            "figure.key.previous" => keys.previous.is_some(),
+            "figure.key.next" => keys.next.is_some(),
+            _ => keys.here.is_some() && crate::anim::motion::figure::editable(arena, id),
+        })
+    });
+    super::when(active == Some(true))
+}
+
+fn pose_action(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    use crate::anim::{
+        self,
+        motion::{Ease, figure as actor},
+    };
+    let arena = &cx.world.arena;
+    let (Some(layer), Some(time), Some(picture)) = (
+        paint.active_figure(arena),
+        paint.timeline_time_3d(arena),
+        paint.picture(),
+    ) else {
+        return;
+    };
+    let Some(timing) = actor::timing(arena, layer, time) else {
+        return;
+    };
+    let name = call.name.trim_start_matches("figure.key.");
+    if matches!(name, "previous" | "next") {
+        let Some(sequence) = anim::timeline(arena, picture) else {
+            return;
+        };
+        let Some(at) = (if name == "previous" {
+            timing.previous
+        } else {
+            timing.next
+        }) else {
+            return;
+        };
+        let frame = crate::anim::frame_index(at, sequence.rate);
+        if !(0..i64::from(anim::length(arena, picture))).contains(&frame) {
+            return;
+        }
+        if let Some(doc) = paint.doc_mut() {
+            doc.playing = None;
+        }
+        paint.go_to_frame(arena, frame);
+        return;
+    }
+    let edit = if name == "remove" {
+        actor::remove(arena, layer, time)
+    } else {
+        Ease::from_name(name).and_then(|ease| actor::set_ease(arena, layer, time, ease))
+    };
+    if let Some(edit) = edit {
+        if let Some(doc) = paint.doc_mut() {
+            doc.playing = None;
+        }
+        SuePaint::apply(cx, edit);
+    }
+}
 
 /// Register pose as material: the current figure's pose kept in the
 /// materials folder.
@@ -325,14 +409,16 @@ impl SuePaint {
         let Some(entity) = cx.world.arena.get_by_id(model).ok() else {
             return;
         };
-        let (now, body) = (
-            crate::figure::Pose::of(entity),
-            crate::figure::Body::of(entity),
-        );
+        let Some(sample) = self.figure_now(&cx.world.arena, layer) else {
+            return;
+        };
+        let now = sample.pose;
+        let mut body = crate::figure::Body::of(entity);
+        body.place = sample.place;
         let Some(next) = next(&now, &body) else {
             return;
         };
-        if let Some(edit) = crate::figure::set_pose(&cx.world.arena, layer, &next, &tr!("pose")) {
+        if let Some(edit) = self.pose_edit(&cx.world.arena, layer, &next, &tr!("pose")) {
             Self::apply(cx, edit);
         }
     }
@@ -353,6 +439,62 @@ const fn c(
 }
 
 pub(super) const COMMANDS: &[Command<SuePaint>] = &[
+    c(
+        "figure.key",
+        "key-figure",
+        Icon::KeyframeAdd,
+        add_figure_key,
+        can_key_figure,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.key.previous",
+        "figure-key-prev",
+        Icon::ChevronLeft,
+        pose_action,
+        available_pose_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.key.next",
+        "figure-key-next",
+        Icon::ChevronRight,
+        pose_action,
+        available_pose_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.key.smooth",
+        "figure-key-smooth",
+        Icon::PressureCurve,
+        pose_action,
+        available_pose_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.key.linear",
+        "figure-key-linear",
+        Icon::Keyframes,
+        pose_action,
+        available_pose_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.key.hold",
+        "figure-key-hold",
+        Icon::Keyframe,
+        pose_action,
+        available_pose_action,
+    )
+    .with(Flags::PALETTE),
+    c(
+        "figure.key.remove",
+        "figure-key-remove",
+        Icon::Delete,
+        pose_action,
+        available_pose_action,
+    )
+    .with(Flags::PALETTE),
     c(
         "figure.register_pose",
         "register-pose-as-material",
@@ -522,7 +664,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "pose-lib-menu",
         Icon::MaterialPose,
         |paint, cx, _| paint.open_poses(cx),
-        on_figure,
+        can_key_figure,
     ),
     c(
         "figure.motion",

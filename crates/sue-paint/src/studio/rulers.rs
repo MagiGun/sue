@@ -129,7 +129,10 @@ impl SuePaint {
         };
         let Some(mut perspective) = view.perspective_ruler(
             [raster.width(), raster.height()],
-            &crate::three::Placement::of(model),
+            &self
+                .figure_now(arena, layer)
+                .map(|s| s.place)
+                .unwrap_or_else(|| crate::three::Placement::of(model)),
         ) else {
             cx.fail(tr!("camera-ruler-invalid"));
             return;

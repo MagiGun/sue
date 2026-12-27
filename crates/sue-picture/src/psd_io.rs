@@ -207,7 +207,7 @@ fn poster_raster(
     if let Some(frame) = view {
         let warp = frame.warp(arena, info.id);
         let pins = frame.pins.iter().any(|(id, _)| *id == info.id);
-        let camera = frame.view_3d(info.id).is_some();
+        let camera = frame.view_3d(info.id).is_some() || frame.figure(info.id).is_some();
         if let Some([a, b, c, d, x, y]) = warp
             && [a, b, c, d] == [1., 0., 0., 1.]
             && x.fract() == 0.

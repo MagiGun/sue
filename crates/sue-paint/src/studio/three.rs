@@ -1,6 +1,8 @@
 //! 3D layers, drawing figures and their poses, and lines and tones
 //! from 3D.
 
+pub(crate) mod actor;
+
 use std::path::Path;
 
 use sue_core::txn::{ReplaceComponent, SetProperty};
@@ -49,10 +51,12 @@ impl SuePaint {
             cx.notify(tr!("pick-a-drawing-figure-layer"));
             return;
         };
-        let (pose, body) = (
-            crate::figure::Pose::of(model),
-            crate::figure::Body::of(model),
-        );
+        let Some(sample) = self.figure_now(&cx.world.arena, layer) else {
+            return;
+        };
+        let pose = sample.pose;
+        let mut body = crate::figure::Body::of(model);
+        body.place = sample.place;
         // The next free name for this kind.
         let taken: Vec<String> = crate::materials::library(Some(&folder))
             .into_iter()
@@ -102,9 +106,7 @@ impl SuePaint {
                 cx.notify(tr!("pose-lib-target"));
                 return;
             }
-            if let Some(edit) =
-                crate::figure::set_pose(&cx.world.arena, layer, &next, &material.name)
-            {
+            if let Some(edit) = self.pose_edit(&cx.world.arena, layer, &next, &material.name) {
                 Self::apply(cx, edit);
             }
             return;
@@ -126,16 +128,18 @@ impl SuePaint {
         layer: EntityId,
         source: &crate::materials::PoseMaterial,
     ) -> Option<crate::figure::Pose> {
-        use crate::figure::{Body, Kind, Pose, Side};
+        use crate::figure::{Body, Kind, Side};
         let entity = arena
             .get_by_id(crate::figure::of_layer(arena, layer)?)
             .ok()?;
-        let body = Body::of(entity);
+        let sample = self.figure_now(arena, layer)?;
+        let mut body = Body::of(entity);
+        body.place = sample.place;
         let (kind, pose) = (source.kind, &source.pose);
         if kind == Kind::Imported {
             return source.fits_imported(&body).then(|| pose.clone());
         }
-        let now = Pose::of(entity);
+        let now = sample.pose;
         if body.kind == kind {
             return Some(pose.clone());
         }
@@ -442,9 +446,14 @@ impl SuePaint {
             return;
         };
         let size = [raster.width(), raster.height()];
+        let place = self.pending_place.take().filter(|(id, _)| *id == layer);
+        if let Some((_, next)) = place
+            && self.edit_actor_draft(&cx.world.arena, layer, |sample| sample.place = next)
+        {
+            return;
+        }
         self.begin_draft(&cx.world.arena, layer);
         let model = crate::three::model_of(&cx.world.arena, layer);
-        let place = self.pending_place.take().filter(|(id, _)| *id == layer);
         let shape = self.pending_shape.take().filter(|(id, _)| *id == layer);
         let look = self.pending_look.take().filter(|(id, _)| *id == layer);
         if (place.is_some() || shape.is_some() || look.is_some())
@@ -501,10 +510,13 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let position = grab.moved(pixel).position;
         let original = grab.original().position;
-        if (position == original && self.three_draft.is_none())
+        if (position == original && self.three_draft.is_none() && self.actor_draft.is_none())
             || !crate::three::scene::editable(arena, layer)
             || crate::three::model_of(arena, layer) != Some(model)
         {
+            return;
+        }
+        if self.edit_actor_draft(arena, layer, |sample| sample.place.position = position) {
             return;
         }
         let (Some(raster), Some(view)) = (doc::raster(arena, layer), self.view3d_now(arena, layer))
@@ -692,6 +704,14 @@ impl SuePaint {
         pose: &crate::figure::Pose,
         stands: Option<[f32; 3]>,
     ) {
+        if self.edit_actor_draft(&cx.world.arena, layer, |sample| {
+            sample.pose = pose.clone();
+            if let Some(position) = stands {
+                sample.place.position = position;
+            }
+        }) {
+            return;
+        }
         let Some(model) = crate::figure::of_layer(&cx.world.arena, layer) else {
             return;
         };
@@ -724,6 +744,9 @@ impl SuePaint {
         before: &[u8],
         stood: Option<[Option<f32>; 3]>,
     ) {
+        if self.finish_actor_draft(cx, layer) || before.is_empty() {
+            return;
+        }
         self.quick_shown = None;
         self.end_gpu_preview();
         let Some(model) = crate::figure::of_layer(&cx.world.arena, layer) else {
@@ -796,6 +819,9 @@ impl SuePaint {
         base: crate::three::View3D,
         before: &[u8],
     ) {
+        if self.finish_actor_draft(cx, layer) {
+            return;
+        }
         self.quick_shown = None;
         self.end_gpu_preview();
         let Some(draft) = self.three_draft.take().filter(|draft| draft.layer == layer) else {
@@ -1088,6 +1114,9 @@ impl SuePaint {
         before: &[u8],
         stood: Option<[Option<f32>; 3]>,
     ) {
+        if self.actor_draft.take().is_some() || before.is_empty() {
+            return;
+        }
         if let Some(model) = crate::figure::of_layer(&cx.world.arena, layer)
             && let Ok(entity) = cx.world.arena.get_by_id_mut(model)
             && crate::figure::Pose::of(entity) != *base
@@ -1127,6 +1156,9 @@ impl SuePaint {
         base: crate::three::View3D,
         before: &[u8],
     ) {
+        if self.actor_draft.take().is_some() {
+            return;
+        }
         match self.three_draft.take().filter(|draft| draft.layer == layer) {
             Some(draft) => self.restore_draft(cx, &draft, before),
             None if before.is_empty() => {}
@@ -1214,11 +1246,14 @@ impl SuePaint {
         let Ok(entity) = cx.world.arena.get_by_id(model) else {
             return;
         };
-        let now = crate::three::Placement::of(entity);
+        let now = self
+            .figure_now(&cx.world.arena, layer)
+            .map(|sample| sample.place)
+            .unwrap_or_else(|| crate::three::Placement::of(entity));
         let Some(next) = next(now, entity).filter(|next| *next != now) else {
             return;
         };
-        if let Some(edit) = crate::three::set_placement(&cx.world.arena, layer, &next, label) {
+        if let Some(edit) = self.place_figure_edit(&cx.world.arena, layer, next, label) {
             Self::apply(cx, edit);
         }
     }
@@ -1226,8 +1261,11 @@ impl SuePaint {
     /// Put on the ground: the object lifted or lowered so its lowest point
     /// touches the ground, as one step.
     pub(crate) fn ground_object(&mut self, cx: &mut AppletContext<'_>) {
+        let sample = self
+            .object_3d(&cx.world.arena)
+            .and_then(|(id, _)| self.figure_now(&cx.world.arena, id));
         self.place_object(cx, &tr!("put-on-ground"), |place, model| {
-            let low = crate::three::lowest(model, &place)?;
+            let low = crate::three::lowest_at(model, &place, sample.as_ref().map(|s| &s.pose))?;
             let mut grounded = place;
             grounded.position[1] -= low;
             Some(grounded)
@@ -1361,12 +1399,12 @@ impl SuePaint {
         layer: EntityId,
         vector: bool,
     ) {
-        let Ok(entity) = cx.world.arena.get_by_id(layer) else {
+        let Some(view) = self.view3d_now(&cx.world.arena, layer) else {
             return;
         };
         let ink = crate::three::Ink3D {
             vector,
-            ..crate::three::Ink3D::of(&crate::three::View3D::of(entity))
+            ..crate::three::Ink3D::of(&view)
         };
         self.apply_3d_lines_and_tones(cx, layer, &ink, &doc::LinesAndTones::default());
     }
@@ -1383,7 +1421,13 @@ impl SuePaint {
         let Some(picture) = self.picture() else {
             return;
         };
-        match ink.convert(&cx.world.arena, picture, layer, settings) {
+        match ink.convert_at(
+            &cx.world.arena,
+            picture,
+            layer,
+            settings,
+            self.timeline_time_3d(&cx.world.arena),
+        ) {
             Ok((edit, active)) => {
                 if Self::apply(cx, edit)
                     && let Some(doc) = self.doc_mut()

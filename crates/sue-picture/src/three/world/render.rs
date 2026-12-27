@@ -9,6 +9,8 @@ use crate::composite::{FrameView, LiveStroke, SampleMap};
 use crate::three::{self, Camera, Placement, View3D, surface::in_bands};
 use crate::{doc, warp};
 
+#[cfg(test)]
+mod actors;
 mod coverage;
 mod mapping;
 mod model;
@@ -180,6 +182,7 @@ impl<'a> Shot<'a> {
                 let Some(model) = model::Model::draw(
                     arena,
                     arena.get_by_id(id).ok()?,
+                    frame.and_then(|f| f.figure(id)),
                     &self.place(id)?,
                     &self.view,
                     self.size,

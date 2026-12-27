@@ -2,6 +2,7 @@
 //! native arena transaction, including any new timeline row or cel.
 
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use sue_core::{Arena, Entity, EntityId, Time, txn::Rename};
 use sue_model::picture;
 use sue_paint::anim::{
@@ -28,8 +29,17 @@ const ACTIONS: &[(&str, &str)] = &[
     ("new_plane", "camera frame name"),
     ("add_model", "camera frame model name"),
     ("attach", "camera member"),
-    ("rig", "camera member"),
-    ("pose", "camera member preset joint bend twist swing"),
+    ("rig", "camera member frame joint"),
+    (
+        "pose",
+        "camera member preset left_hand right_hand joint bend twist swing frame ease",
+    ),
+    (
+        "key_figure",
+        "camera member frame preset left_hand right_hand joint bend twist swing ease",
+    ),
+    ("ease_figure", "camera member frame ease"),
+    ("remove_figure_key", "camera member frame"),
     ("bind", "camera member parent joint snap frame"),
     ("release", "camera member frame"),
     ("animate_plane", "camera member"),
@@ -82,10 +92,12 @@ pub(super) fn schema() -> Value {
         "shot":{"type":"integer","minimum":0,"maximum":world::shots::MAX_SHOTS-1,"description":"Zero-based index in this camera's shots from list. Refresh after deleting shots."},
         "camera": {"type":"string", "format":"uuid", "description":"World camera ID. Defaults to the topmost camera."},
         "member": {"type":"string", "format":"uuid", "description":"Member ID from list. For attach, an unattached raster or model layer in this picture."},
-        "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys, new_cel, duplicate_cel and mark_cel. Sampling defaults to frame 0."},
+        "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys, animated poses, new_cel, duplicate_cel and mark_cel. Sampling defaults to frame 0."},
         "parent": {"type":"string","format":"uuid","description":"A different member in this camera."},
-        "joint":{"type":"integer","minimum":0,"description":"Zero-based joint index from rig. Omit for a whole layer."},
+        "joint":{"type":"integer","minimum":0,"description":"Zero-based index from rig. On rig, include it for the joint socket in world coordinates. On pose or key_figure, specify at least one angle with it."},
         "preset":{"type":"string","description":"A pose name from rig."},
+        "left_hand":{"type":"string","description":"Anatomical left hand preset from rig.hand_presets, on a body figure."},
+        "right_hand":{"type":"string","description":"Anatomical right hand preset from rig.hand_presets, on a body figure."},
         "snap":{"type":"boolean","description":"Move to parent or joint when binding. Defaults to false, preserving world placement."},
         "role": {"type":"string","enum":Role::ALL.into_iter().map(Role::name).chain(["clear"]).collect::<Vec<_>>()},
         "name": {"type":"string", "minLength":1, "maxLength":128, "description":"Layer name, or a unique shot name of up to 80 characters for save_shot and rename_shot."},
@@ -103,8 +115,11 @@ pub(super) fn schema() -> Value {
             "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
             "Use new_camera, then new_plane, add_model (model required), or attach. ",
             "save_shot remembers the playhead lens under a name. list returns shots and camera_keys. use_shot keys a move, cut_shot changes instantly and holds. Both need frame on a timeline. ",
-            "For a figure use rig for joints, rotation limits and presets, then pose with a preset or joint and bend, twist or swing in degrees. Poses apply across frames. ",
-            "bind follows a parent or joint. release unlinks at the displayed position. Place and key offsets in local placement; world_placement is evaluated. ",
+            "rig samples joints, limits, presets and intrinsic model_placement at frame. figure_keys lists pose frames only. figure_keyed indicates active animation. ",
+            "pose and key_figure apply a preset, then left_hand and right_hand, then joint angles (bend, twist, swing) in degrees. Omit frame and ease for a static figure. Animated figures require frame. Disabled or incomplete figure keys must be restored before posing. ",
+            "key_figure requires member and frame on a timeline. New keys default to smooth. Editing a key preserves its interpolation. ",
+            "rig returns figure_ease (null between keys, mixed for different curves). ease_figure requires frame and ease. remove_figure_key deletes only the pose at frame, keeping the camera and placement. ",
+            "bind follows a parent or joint. release unlinks at the displayed position. Specify frame for the desired pose. Placement offsets are local. world_placement and parent_socket are evaluated. ",
             "animate_plane converts a member to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
             "Use the returned member for new_cel or duplicate_cel. Occupied assignments advance to the next free frame. ",
             "mark_cel sets a role on the exposed drawing across holds and repeats. list returns its drawing_role. ",
@@ -237,14 +252,19 @@ fn inspect(
             };
             let parent=world::parent(arena,member);
             let position=pose(arena,layer,time);
-            let displayed=if parent.is_some() {world::resolved(arena,camera,member,sampled.as_ref()).unwrap_or(position)} else {position};
+            let basis = parent.and_then(|_| world::placement_frame(arena, camera, member, sampled.as_ref()));
+            let displayed = basis.map_or(position, |basis| basis.displayed);
+            let socket = parent.filter(|_| basis.is_some())
+                .and_then(|p| world::socket(arena, camera, p, sampled.as_ref()));
             Some(json!({
                 "id":member.to_string(),"name":layer.name(),"kind":kind,
                 "editable":writable && editable(arena, pic, member),
                 "placement":coordinates(position),"world_placement":coordinates(displayed),
                 "figure":figure::of_layer(arena,member).is_some(),
+                "figure_keyed":sampled.as_ref().is_some_and(|view| view.figure(member).is_some()),
                 "parent":parent.map(|p|p.member.to_string()),"joint":parent.and_then(|p|p.joint),
-                "broken_parent":world::has_parent(arena,member)&&!world::parent_valid(arena,member),
+                "parent_socket":socket.map(coordinates),
+                "broken_parent":world::has_parent(arena,member)&&basis.is_none(),
                 "keyed":motion::placement_keyed(arena, member),
                 "facing":facing, "faces_camera":world::faces_camera(arena, camera, member),
                 "held_cel":held.map(|cel| cel.to_string()),
@@ -264,20 +284,138 @@ fn joint(args: &Value) -> Result<Option<usize>, String> {
         .transpose()
 }
 
-fn rig(arena: &Arena, member: EntityId) -> Result<(figure::Body, figure::Pose), String> {
+fn rig(
+    arena: &Arena,
+    member: EntityId,
+    time: Option<Time>,
+) -> Result<(figure::Body, motion::figure::Sample), String> {
     let model = figure::of_layer(arena, member)
         .and_then(|id| arena.get_by_id(id).ok())
         .ok_or("Choose a drawing figure")?;
-    Ok((figure::Body::of(model), figure::Pose::of(model)))
+    let mut body = figure::Body::of(model);
+    let sample = motion::figure::current(arena, member, time.unwrap_or(Time::ZERO))
+        .ok_or("The figure's skeleton or pose is unavailable")?;
+    body.place = sample.place;
+    Ok((body, sample))
+}
+
+// A member can also carry camera, opacity and World placement curves.
+// Only this skeleton's pose keys count, even when playback is disabled.
+fn figure_times(arena: &Arena, member: EntityId) -> BTreeSet<Time> {
+    let Some(animation) = arena
+        .get_by_id(member)
+        .ok()
+        .and_then(|entity| entity.ext::<sue_model::Animation>())
+    else {
+        return BTreeSet::new();
+    };
+    motion::figure::channels(arena, member)
+        .into_iter()
+        .filter_map(|name| animation.channel(&name))
+        .flat_map(|curve| curve.keys().iter().map(|key| key.time))
+        .collect()
+}
+
+fn figure_frames(arena: &Arena, pic: EntityId, member: EntityId) -> BTreeSet<u32> {
+    let Some(sequence) = anim::timeline(arena, pic) else {
+        return BTreeSet::new();
+    };
+    let rate = sequence.rate;
+    let length = anim::length(arena, pic);
+    figure_times(arena, member)
+        .into_iter()
+        .filter_map(|time| {
+            // As for camera shots, a rounded frame boundary can lie just
+            // below its nominal time at rates such as 23 fps.
+            let frame = anim::frame_index(time, rate);
+            u32::try_from(frame).ok().filter(|&n| n < length)
+        })
+        .collect()
+}
+
+fn pose_ease(timing: Option<motion::figure::Timing>, adding: Option<motion::Ease>) -> Value {
+    if let Some(keys) = timing
+        && let Some(current) = keys.here
+    {
+        if keys.mixed || (keys.partial && adding.is_some_and(|mode| mode != current)) {
+            return json!("mixed");
+        }
+        return json!(current.name());
+    }
+    json!(adding.map(motion::Ease::name))
+}
+
+fn apply_hands(
+    body: &figure::Body,
+    pose: &mut figure::Pose,
+    args: &Value,
+    reply: &mut Value,
+) -> Result<bool, String> {
+    let mut changed = false;
+    for (key, side) in [
+        ("left_hand", figure::Side::Left),
+        ("right_hand", figure::Side::Right),
+    ] {
+        let Some(requested) = args.get(key) else {
+            continue;
+        };
+        if body.kind != figure::Kind::Body {
+            return Err(format!(
+                "{key} needs a body figure. Use rig for available presets"
+            ));
+        }
+        let index = figure::HAND_PRESETS
+            .iter()
+            .position(|name| {
+                requested
+                    .as_str()
+                    .is_some_and(|s| name.eq_ignore_ascii_case(s))
+            })
+            .ok_or_else(|| format!("Unknown {key} preset. Use rig to list hand_presets"))?;
+        figure::hand_onto_body(body, pose, side, &figure::hand_pose(body, index));
+        reply[key] = json!(figure::HAND_PRESETS[index]);
+        changed = true;
+    }
+    Ok(changed)
 }
 
 fn apply_pose(
     arena: &Arena,
     member: EntityId,
+    time: Option<Time>,
+    ease: motion::Ease,
     args: &Value,
     reply: &mut Value,
 ) -> Result<Edit, String> {
-    let (body, mut pose) = rig(arena, member)?;
+    if figure::of_layer(arena, member)
+        .and_then(|id| arena.get_by_id(id).ok())
+        .is_some_and(picture::is_locked)
+    {
+        return Err("The figure model is locked".into());
+    }
+    let (body, mut sample) = rig(arena, member, time)?;
+    let explicit = args["action"] == "key_figure";
+    let active = motion::figure::keyed(arena, member);
+    if !active && !figure_times(arena, member).is_empty() {
+        return Err(
+            "Figure keys are disabled or incomplete. Enable or repair them before posing.".into(),
+        );
+    }
+    let key_time = if explicit || active {
+        if args.get("frame").is_none() {
+            return Err("Specify frame to pose an animated figure".into());
+        }
+        Some(time.ok_or("Create a timeline before adding a figure key")?)
+    } else {
+        if args.get("frame").is_some() || args.get("ease").is_some() {
+            return Err(
+                "Use key_figure to start animation, or omit frame and ease for a static pose"
+                    .into(),
+            );
+        }
+        None
+    };
+    let pose = &mut sample.pose;
     let index = joint(args)?;
     let channels = ["bend", "twist", "swing"];
     let adjust = channels.iter().any(|&key| args.get(key).is_some());
@@ -294,10 +432,15 @@ fn apply_pose(
                     .is_some_and(|s| name.eq_ignore_ascii_case(s))
             })
             .ok_or("Unknown preset. Use rig to list available names")?;
-        pose = body.preset(i);
+        *pose = body.preset(i);
         reply["preset"] = json!(body.presets()[i]);
-    } else if !adjust {
-        return Err("Expected a preset or an adjustment".into());
+    }
+    if !apply_hands(&body, pose, args, reply)?
+        && args.get("preset").is_none()
+        && !adjust
+        && !explicit
+    {
+        return Err("Expected a pose, a hand preset or a joint adjustment".into());
     }
     if let Some(index) = index {
         let mut angles = *pose.0.get(index).ok_or("Invalid joint index")?;
@@ -311,7 +454,13 @@ fn apply_pose(
         reply["joint"] = json!(index);
         reply["angles"] = json!(pose.0[index]);
     }
-    figure::set_pose(arena, member, &pose, &sue_lang::tr!("paint", "pose"))
+    reply["figure_keyed"] = json!(key_time.is_some());
+    if let Some(t) = key_time {
+        reply["ease"] = pose_ease(motion::figure::timing(arena, member, t), Some(ease));
+        return motion::figure::key(arena, member, t, &sample, ease)
+            .ok_or_else(|| "Cannot key a locked or invalid figure".into());
+    }
+    figure::set_pose(arena, member, &sample.pose, &sue_lang::tr!("paint", "pose"))
         .ok_or_else(|| "Could not draw the posed model".into())
 }
 
@@ -381,6 +530,9 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         .ok_or("Invalid picture dimensions")?;
     let timeline = anim::timeline(arena, pic);
     let length = timeline.map_or(1, |_| anim::length(arena, pic));
+    if action == "key_figure" && timeline.is_none() {
+        return Err("Create a timeline before adding a figure key".into());
+    }
     let frame = match args.get("frame") {
         Some(value) => value
             .as_u64()
@@ -389,7 +541,14 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
             as u32,
         None if matches!(
             action,
-            "key_camera" | "key_placement" | "new_cel" | "duplicate_cel" | "mark_cel"
+            "key_camera"
+                | "key_placement"
+                | "key_figure"
+                | "ease_figure"
+                | "remove_figure_key"
+                | "new_cel"
+                | "duplicate_cel"
+                | "mark_cel"
         ) =>
         {
             return Err("Expected frame".into());
@@ -398,6 +557,7 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
     };
     let time = timeline.map(|s| Time::from_frames(i64::from(frame), s.rate));
     let ease = match args.get("ease") {
+        None if action == "ease_figure" => return Err("Expected ease".into()),
         None => motion::Ease::Smooth,
         Some(value) => match value.as_str() {
             Some("smooth") => motion::Ease::Smooth,
@@ -481,11 +641,37 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
         {
             return Err("Choose a figure in this World Space".into());
         }
-        let (body, current) = rig(arena, member)?;
+        let (body, current) = rig(arena, member, time)?;
+        reply["figure_keys"] = json!(figure_frames(arena, pic, member));
+        reply["figure_keyed"] = json!(motion::figure::keyed(arena, member));
+        reply["model_placement"] = coordinates(current.place);
+        let keys = time.and_then(|t| motion::figure::timing(arena, member, t));
+        reply["figure_ease"] = pose_ease(keys, None);
+        reply["partial_pose"] = json!(keys.is_some_and(|t| t.partial));
+        let hands: &[&str] = if body.kind == figure::Kind::Body {
+            &figure::HAND_PRESETS
+        } else {
+            &[]
+        };
+        reply["hand_presets"] = json!(hands);
+        if let Some(index) = joint(args)? {
+            if index >= current.pose.0.len() {
+                return Err("Invalid joint index".into());
+            }
+            let sampled = setup::frame_view(arena, pic, frame, None, None);
+            let parent = world::Parent {
+                member,
+                joint: Some(index),
+            };
+            let socket = world::socket(arena, camera, parent, sampled.as_ref())
+                .ok_or("The joint or parent link cannot be resolved")?;
+            reply["joint"] = json!(index);
+            reply["socket"] = coordinates(socket);
+        }
         reply["presets"] = json!(body.presets());
         reply["member"] = json!(member.to_string());
         reply["joints"]=Value::Array(body.joints().iter().enumerate().map(|(i,j)|json!({
-           "id":i,"name":j.name,"parent":j.parent,"angles":current.0.get(i),"limits":figure::limits(&body,i)
+           "id":i,"name":j.name,"parent":j.parent,"angles":current.pose.0.get(i),"limits":figure::limits(&body,i)
         })).collect());
         return Ok((None, reply));
     }
@@ -576,7 +762,25 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
                 attach(arena, camera, member, parent, sampled.as_ref())?
             }
         }
-        "pose" => apply_pose(arena, member, args, &mut reply)?,
+        "ease_figure" | "remove_figure_key" => {
+            let t = time.ok_or("This picture has no timeline")?;
+            if action == "ease_figure" {
+                reply["ease"] = json!(ease.name());
+                motion::figure::set_ease(arena, member, t, ease)
+            } else {
+                reply["removed"] = json!(true);
+                motion::figure::remove(arena, member, t)
+            }
+            .ok_or("Choose an editable figure with a pose key at this frame")?
+        }
+        "pose" | "key_figure" => {
+            let edit = apply_pose(arena, member, time, ease, args, &mut reply)?;
+            if args.get("frame").is_some() {
+                tracked(member, edit)
+            } else {
+                edit
+            }
+        }
         "animate_plane" => {
             let (edit, folder, _) = world::cels::convert(arena, pic, camera, member)?;
             reply["member"] = json!(folder.to_string());
@@ -676,11 +880,14 @@ pub(super) fn run(
 }
 
 #[cfg(test)]
+mod figure_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use sue_core::{ReversibleTransaction, txn::SetProperty};
 
-    fn scene(arena: &mut Arena) -> EntityId {
+    pub(super) fn scene(arena: &mut Arena) -> EntityId {
         let (mut create, pic) = doc::create(&doc::NewPicture {
             width: 64,
             height: 48,
@@ -693,7 +900,7 @@ mod tests {
         pic
     }
 
-    fn call(arena: &mut Arena, pic: EntityId, args: Value) -> Value {
+    pub(super) fn call(arena: &mut Arena, pic: EntityId, args: Value) -> Value {
         let (edit, reply) = plan(arena, pic, &args).unwrap();
         if let Some(mut edit) = edit {
             edit.apply(arena).unwrap();

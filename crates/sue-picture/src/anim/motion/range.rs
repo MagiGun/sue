@@ -22,6 +22,7 @@ pub(in crate::anim) fn channels(arena: &Arena, layer: EntityId) -> Vec<String> {
             .collect();
         if crate::three::is_3d(arena, layer) {
             names.extend(camera3d::CHANNELS.map(str::to_owned));
+            names.extend(super::figure::channels(arena, layer));
         }
         if crate::three::world::direct_owner(arena, layer).is_some() {
             names.extend(PLACEMENT_VALUES.map(str::to_owned));
@@ -36,7 +37,7 @@ pub(in crate::anim) fn copy(
     rate: Rate,
     frames: Range<u32>,
 ) -> Vec<CopiedKey> {
-    let known = channels(arena, layer);
+    let known: std::collections::HashSet<_> = channels(arena, layer).into_iter().collect();
     let mut keys = copy_keys(arena, layer, rate, frames.start, frames.end);
     keys.retain(|key| known.contains(&key.channel));
     keys
@@ -60,25 +61,32 @@ pub(in crate::anim) fn replace(
 ) -> Option<Edit> {
     let entity = arena.get_by_id(layer).ok()?;
     let mut tracks = None;
+    // A pose can have hundreds of channels. Group the incoming keys once.
+    let mut grouped = std::collections::HashMap::<&str, Vec<&CopiedKey>>::new();
+    if let Some(data) = &paste {
+        for copied in data.keys {
+            grouped
+                .entry(copied.channel.as_str())
+                .or_default()
+                .push(copied);
+        }
+    }
     for name in channels(arena, layer) {
         let present = entity
             .ext::<Animation>()
             .and_then(|anim| anim.channel(&name));
         let erase = remove.as_ref().is_some_and(|range| {
             present.is_some_and(|curve| {
-                let start = curve
-                    .keys()
-                    .partition_point(|key| key.time.frame(rate) < i64::from(range.start));
-                curve
-                    .keys()
-                    .get(start)
-                    .is_some_and(|key| key.time.frame(rate) < i64::from(range.end))
+                let start = curve.keys().partition_point(|key| {
+                    crate::anim::frame_index(key.time, rate) < i64::from(range.start)
+                });
+                curve.keys().get(start).is_some_and(|key| {
+                    crate::anim::frame_index(key.time, rate) < i64::from(range.end)
+                })
             })
         });
-        let inserts = paste
-            .as_ref()
-            .is_some_and(|p| p.keys.iter().any(|key| key.channel == name));
-        if !erase && !inserts {
+        let inserts = grouped.get(name.as_str());
+        if !erase && inserts.is_none() {
             continue;
         }
         let tracks = tracks.get_or_insert_with(|| Tracks::new(arena, layer));
@@ -86,7 +94,7 @@ pub(in crate::anim) fn replace(
             if let Some(range) = remove.as_ref().filter(|_| erase) {
                 let mut kept = Curve::new();
                 for key in data.curve.keys() {
-                    let frame = key.time.frame(rate);
+                    let frame = crate::anim::frame_index(key.time, rate);
                     if (i64::from(range.start)..i64::from(range.end)).contains(&frame) {
                         data.manual.remove(&key.time);
                     } else {
@@ -95,9 +103,9 @@ pub(in crate::anim) fn replace(
                 }
                 data.curve = kept;
             }
-            if let Some(paste) = &paste {
+            if let (Some(paste), Some(inserts)) = (&paste, inserts) {
                 let scale = paste.rate.as_f64() / rate.as_f64();
-                for copied in paste.keys.iter().filter(|key| key.channel == name) {
+                for copied in inserts {
                     let time =
                         Time::from_frames(i64::from(paste.at) + i64::from(copied.offset), rate);
                     let mut interpolation = copied.interpolation;
@@ -350,26 +358,25 @@ pub(in crate::anim) fn repeat(
         if curve
             .keys()
             .last()
-            .is_none_or(|k| k.time.frame(rate) < i64::from(selection.start))
+            .is_none_or(|k| crate::anim::frame_index(k.time, rate) < i64::from(selection.start))
         {
             continue;
         }
-        any |= tracks.update(&name, |data| {
-            if curve
-                .keys()
-                .first()
-                .is_some_and(|k| k.time.frame(rate) >= i64::from(selection.end))
-            {
-                return shifted_channel(
-                    data,
-                    selection.end - 1,
-                    i64::from(cycle.extra(selection.span())),
-                    rate,
-                );
-            }
-            *data = repeated(data, rate, selection, cycle, length);
-            true
-        });
+        any |=
+            tracks.update(&name, |data| {
+                if curve.keys().first().is_some_and(|k| {
+                    crate::anim::frame_index(k.time, rate) >= i64::from(selection.end)
+                }) {
+                    return shifted_channel(
+                        data,
+                        selection.end - 1,
+                        i64::from(cycle.extra(selection.span())),
+                        rate,
+                    );
+                }
+                *data = repeated(data, rate, selection, cycle, length);
+                true
+            });
     }
     any.then(|| tracks.finish(arena, layer, tr!("repeat-selection")))
 }

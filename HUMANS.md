@@ -2424,3 +2424,34 @@ it. Use 'x for a drawing named x. XDTS can also carry key and breakdown
 marks and ticks for one cut. Export cel tracks alone. Camera and dialogue
 instructions cannot be imported. Check the notice for skipped marks.
 Keep the .sue project for the artwork and all of its drawing marks.
+
+### Animating a drawing figure
+
+Select a drawing figure with Operation and Object. Make a timeline, press
+Key Figure, advance to another frame and pose the model. Drag a wrist,
+turn a joint ring, or select a pose in the library. Sue records the change
+on that frame. The first key keeps the pose visible before you start.
+Without a key the figure has a single pose. Changing body proportions
+affects the whole shot.
+
+In World Space, choose a figure in World layers. Poses opens the library
+in the shot. Key Figure records the skeleton and model transform. Key
+layer places the actor in the scene. Key Camera frames the shot. A drawing
+or model linked to a hand follows its changing pose. Edit source opens
+the model for direct manipulation. The strip puts extra actions in More
+when room runs out.
+
+Use the two arrows in Tool Property to visit pose keys. At a key choose
+Hold, Linear or Smooth for the motion that follows it. Remove Pose Key
+keeps the camera and World placement. Removing the last pose restores the
+model's original pose. The ordinary Add Keyframe records the full layer.
+
+Open Graph Editor in the Timeline palette. Its first selector lists the
+camera or layer, then the joints. A star marks a joint with motion. Pick
+Bend, Twist or Swing and edit the angles in degrees. Fixed axes are read
+only. A handle can curve the path beyond a joint's limits between keys.
+The graph previews a drag locally and updates the drawing on release.
+
+Change Frame Rate keeps motion keys on their frame numbers. Shortening
+the timeline removes later animation keys. Undo restores those keys and
+the old rate together.

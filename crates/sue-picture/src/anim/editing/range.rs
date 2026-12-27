@@ -60,6 +60,33 @@ fn target(track: &Track) -> Option<Target> {
     Some(Target { kind, layer })
 }
 
+/// Whole-layer commands can change a pose as well as the placement.
+/// Consult its skeleton and World camera even when the target track
+/// was resolved through the graph rather than a timeline row.
+#[must_use]
+pub fn layer_editable(arena: &Arena, layer: EntityId) -> bool {
+    if crate::figure::of_layer(arena, layer).is_some() {
+        return motion::figure::editable(arena, layer);
+    }
+    let picture_id = picture::picture_of(arena, layer);
+    let sequence = picture_id.and_then(|id| anim::timeline(arena, id));
+    std::iter::once(layer)
+        .chain(doc::folders_around(arena, layer))
+        .chain(picture_id)
+        .all(|id| {
+            arena
+                .get_by_id(id)
+                .is_ok_and(|entity| !picture::is_locked(entity))
+                && sequence.is_none_or(|s| {
+                    s.tracks.iter().all(|row| {
+                        !row.locked
+                            || (setup::track_layer(row) != Some(id)
+                                && anim::track_folder(row) != Some(id))
+                    })
+                })
+        })
+}
+
 /// Whether the row and all the layers that control it allow an edit.
 #[must_use]
 pub fn editable(arena: &Arena, track: &Track) -> bool {
@@ -68,6 +95,9 @@ pub fn editable(arena: &Arena, track: &Track) -> bool {
     };
     !track.locked
         && target.layer.is_none_or(|layer| {
+            if crate::figure::of_layer(arena, layer).is_some() {
+                return motion::figure::editable(arena, layer);
+            }
             std::iter::once(layer)
                 .chain(doc::folders_around(arena, layer))
                 .all(|id| {
@@ -436,13 +466,11 @@ pub fn can_repeat(arena: &Arena, picture: EntityId, selection: &Selection) -> Re
             .iter()
             .filter_map(|name| animation.channel(name))
             .any(|curve| {
-                curve
-                    .keys()
-                    .first()
-                    .is_some_and(|key| key.time.frame(sequence.rate) < i64::from(selection.end))
-                    && curve.keys().last().is_some_and(|key| {
-                        key.time.frame(sequence.rate) >= i64::from(selection.start)
-                    })
+                curve.keys().first().is_some_and(|key| {
+                    crate::anim::frame_index(key.time, sequence.rate) < i64::from(selection.end)
+                }) && curve.keys().last().is_some_and(|key| {
+                    crate::anim::frame_index(key.time, sequence.rate) >= i64::from(selection.start)
+                })
             })
     });
     if visible {

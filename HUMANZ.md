@@ -5197,3 +5197,28 @@ grids and retains the final frame. XDTS accepts a single timesheet, uses
 zero-based records and reports unsupported marks on output. Both import
 paths leave omitted folders, the frame rate and longer timelines intact.
 The picker and sue_file use the same codecs. See docs/local-mcp.md.
+
+### Animating a drawing figure
+
+Figure keys use the native Animation on the 3D layer. A complete sample
+stores local joint turns and model placement. The channel prefix identifies
+the figure type or the ordered names and parents of imported bones. The
+model remains the source for shape, the rig and the resting pose. Camera
+and World placement channels stay separate. The motion graph offers a
+joint at a time. An individual curve can add intermediate keys. Removing
+the last full pose while a joint key remains fills missing axes from the
+surviving pose. The final pose deletion restores the unanimated model.
+
+FrameView carries sampled actors even when hidden behind a World camera.
+The mesh, projector, picking, hand sockets and layered export read the same
+sample. A drag overlays a draft until release and checks the selected
+layer, model, time and revisions. Invalid active samples cannot fall back
+to changing the still model. Whole-layer timing operations follow the
+graph's visible actor and respect the model, folder, camera and track locks.
+
+Animation frame boundaries use the nearest flick. The frame index accounts
+for rounding at nonintegral flick counts. Edit Timeline maps each key and
+manual handle to the corresponding frame interval at the new rate. Manual
+handle time scales with the segment while the vertical offset stays in its
+native units. A sample on an exact interior key returns the stored value.
+The World MCP actions and examples are documented in docs/local-mcp.md.

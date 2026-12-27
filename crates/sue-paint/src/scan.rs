@@ -10,8 +10,11 @@
 use std::path::{Path, PathBuf};
 
 use sue_ai::{OnnxInput, OnnxModel};
+use sue_core::{Arena, EntityId, Time};
+use sue_wm::{AppletContext, TransferState};
 
 use crate::figure::{Body, HAND, Pose};
+use crate::studio::SuePaint;
 
 /// A model file Sue downloads the first time it is needed.
 #[derive(Clone, Copy, Debug)]
@@ -505,25 +508,68 @@ pub(crate) fn hand_pose(hand: &Hand) -> Option<Pose> {
     ))
 }
 
-/// A scan running in the background: the 3D layer it poses and, once
-/// done, the pose or why there is none.
-type Found = std::sync::Arc<std::sync::Mutex<Option<Result<Pose, String>>>>;
+/// Where a pose was requested. Even equal poses at different times
+/// belong to different keys. Replacing or editing the model, the
+/// camera or its tracks also invalidates an outstanding result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Target {
+    picture: EntityId,
+    pub(crate) layer: EntityId,
+    pub(crate) model: EntityId,
+    revisions: [u64; 2],
+    frame: Option<Time>,
+    pub(crate) time: Option<Time>,
+}
+
+impl Target {
+    pub(crate) fn current(paint: &SuePaint, arena: &Arena) -> Option<Self> {
+        let layer = paint.active_figure(arena)?;
+        let model = crate::figure::of_layer(arena, layer)?;
+        let source = arena.get_by_id(model).ok()?;
+        if !crate::anim::motion::figure::editable(arena, layer) {
+            return None;
+        }
+        Some(Self {
+            picture: paint.picture()?,
+            layer,
+            model,
+            revisions: [arena.get_by_id(layer).ok()?.revision(), source.revision()],
+            frame: paint.timeline_time_3d(arena),
+            time: paint.figure_time(arena, layer),
+        })
+    }
+
+    pub(crate) fn valid(self, paint: &SuePaint, arena: &Arena) -> bool {
+        Self::current(paint, arena) == Some(self)
+    }
+}
+
+/// Only a successful transfer leaves a pose here. The transfer itself
+/// owns failure and cancellation.
+type Found = std::sync::Arc<std::sync::Mutex<Option<Pose>>>;
 
 /// The scans still running.
 #[derive(Debug, Default)]
 pub(crate) struct Scans {
-    running: Vec<(u64, sue_core::EntityId, Found)>,
+    picking: Option<(Target, bool)>,
+    running: Vec<(u64, Target, Found)>,
 }
 
-impl crate::studio::SuePaint {
+impl SuePaint {
     /// Pose Scanner or Hand Scanner: picks a photo for the current 3D
     /// layer's figure or hand.
-    pub(crate) fn pick_scan(&mut self, cx: &mut sue_wm::AppletContext<'_>, hand: bool) {
-        let Some(layer) = self.layer() else {
+    pub(crate) fn pick_scan(&mut self, cx: &mut AppletContext<'_>, hand: bool) {
+        self.finish_drag_3d(cx);
+        self.scans.picking = None;
+        let Some(target) = Target::current(self, &cx.world.arena) else {
+            cx.notify(tr!("pose-lib-target"));
             return;
         };
-        let kind = crate::figure::of_layer(&cx.world.arena, layer)
-            .and_then(|model| cx.world.arena.get_by_id(model).ok())
+        let kind = cx
+            .world
+            .arena
+            .get_by_id(target.model)
+            .ok()
             .map(|model| Body::of(model).kind);
         let wanted = if hand {
             crate::figure::Kind::Hand
@@ -538,6 +584,7 @@ impl crate::studio::SuePaint {
             });
             return;
         }
+        self.scans.picking = Some((target, hand));
         let start = self
             .last_dir
             .clone()
@@ -559,14 +606,21 @@ impl crate::studio::SuePaint {
 
     /// Reads the photo at `path` in the background (downloading the model
     /// the first time) and poses the current 3D layer as it shows.
-    pub(crate) fn scan(&mut self, cx: &mut sue_wm::AppletContext<'_>, path: &Path, hand: bool) {
-        let Some(layer) = self.layer() else {
+    pub(crate) fn scan(&mut self, cx: &mut AppletContext<'_>, path: &Path, hand: bool) {
+        let Some((target, requested)) = self.scans.picking.take() else {
+            return;
+        };
+        if requested != hand || !target.valid(self, &cx.world.arena) {
+            cx.notify(tr!("scan-target-changed"));
             return;
         };
         // A photo poses the figure in its own space: where the figure
         // stands on its 3D layer and how it is turned play no part.
-        let Some(body) = crate::figure::of_layer(&cx.world.arena, layer)
-            .and_then(|model| cx.world.arena.get_by_id(model).ok())
+        let Some(body) = cx
+            .world
+            .arena
+            .get_by_id(target.model)
+            .ok()
             .map(|model| Body {
                 place: crate::three::Placement::default(),
                 ..Body::of(model)
@@ -595,7 +649,7 @@ impl crate::studio::SuePaint {
             Some(photo.clone()),
             move |job| {
                 let file = if hand { HAND_MODEL } else { BODY_MODEL };
-                let result = (|| {
+                let pose = {
                     let model = fetch(
                         &models,
                         file,
@@ -620,68 +674,223 @@ impl crate::studio::SuePaint {
                         let points = body_points(&model, &photo)?;
                         body_pose(&points, &body).ok_or_else(|| tr!("no-person-in-photo"))
                     }
-                })();
-                let failed = result.as_ref().err().cloned();
+                }?;
                 if let Ok(mut slot) = into.lock() {
-                    *slot = Some(result);
+                    *slot = Some(pose);
                 }
-                failed.map_or(Ok(()), Err)
+                Ok(())
             },
         );
-        self.scans.running.push((id, layer, found));
+        // A second accepted photo supersedes any slower one for this figure.
+        self.scans.running.retain(|(old, to, _)| {
+            if to.layer == target.layer {
+                cx.transfers.cancel(*old);
+                return false;
+            }
+            true
+        });
+        self.scans.running.push((id, target, found));
     }
 
     /// Poses the layers whose scans finished.
-    pub(crate) fn poll_scans(&mut self, cx: &mut sue_wm::AppletContext<'_>) {
-        if self.scans.running.is_empty() {
-            return;
-        }
-        let mut done = Vec::new();
-        self.scans.running.retain(|(id, layer, found)| {
-            let running = cx.transfers.get(*id).is_some_and(|transfer| {
-                matches!(transfer.state, sue_wm::TransferState::Running(_))
-            });
-            if !running && let Some(result) = found.lock().ok().and_then(|mut slot| slot.take()) {
-                done.push((*layer, result));
-            }
-            running
-        });
-        for (layer, result) in done {
-            match result {
-                Ok(pose) => {
-                    // Seen as the photo was: from the front, level.
-                    let view = cx
-                        .world
-                        .arena
-                        .get_by_id(layer)
-                        .map(|entity| crate::three::View3D {
-                            yaw: 0.0,
-                            pitch: 0.0,
-                            ..crate::three::View3D::of(entity)
-                        });
-                    if let Ok(view) = view
-                        && let Some(edit) = crate::figure::set_pose_seen(
-                            &cx.world.arena,
-                            layer,
-                            &pose,
-                            &view,
-                            &tr!("pose-scanner"),
-                        )
-                    {
-                        Self::apply(cx, edit);
+    pub(crate) fn poll_scans(&mut self, cx: &mut AppletContext<'_>) {
+        let mut waiting = std::mem::take(&mut self.scans.running);
+        waiting.retain(|(id, target, found)| {
+            let Some(transfer) = cx.transfers.get(*id) else {
+                return false;
+            };
+            match &transfer.state {
+                TransferState::Cancelled => {}
+                TransferState::Failed(why) => {
+                    cx.fail(why.clone());
+                }
+                TransferState::Running(_) => {
+                    if target.valid(self, &cx.world.arena) {
+                        return true;
+                    }
+                    cx.transfers.cancel(*id);
+                    cx.notify(tr!("scan-target-changed"));
+                }
+                TransferState::Done => {
+                    if let Some(pose) = found.lock().ok().and_then(|mut slot| slot.take()) {
+                        self.apply_photo_pose(cx, *target, &pose);
                     }
                 }
-                // The transfer says why already; say it here too.
-                Err(error) => cx.fail(error),
             }
+            false
+        });
+        self.scans.running = waiting;
+    }
+
+    fn apply_photo_pose(&mut self, cx: &mut AppletContext<'_>, target: Target, pose: &Pose) {
+        let arena = &cx.world.arena;
+        if !target.valid(self, arena)
+            || self.hand_scan.is_some()
+            || matches!(self.dialog, Some(crate::dialogs::Dialog::Poses(_)))
+            || self.dragging_3d()
+        {
+            cx.notify(tr!("scan-target-changed"));
+            return;
+        }
+        let label = tr!("pose-scanner");
+        let edit = if target.time.is_some() {
+            // The actor keeps its animated placement and camera.
+            self.pose_edit(arena, target.layer, pose, &label)
+        } else {
+            // Static scans face the photo as before.
+            let Ok(layer) = arena.get_by_id(target.layer) else {
+                return;
+            };
+            let view = crate::three::View3D {
+                yaw: 0.0,
+                pitch: 0.0,
+                ..crate::three::View3D::of(layer)
+            };
+            crate::figure::set_pose_seen(arena, target.layer, pose, &view, &label)
+        };
+        if let Some(edit) = edit {
+            Self::apply(cx, edit);
+        } else {
+            cx.fail(tr!("cannot-draw-the-model"));
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::figure::{Kind, bones};
+
+    /// An oblique camera and, for an actor, a held key that visibly
+    /// differs from the model. Work six frames after the first key.
+    pub(crate) fn with_actor(
+        timed: bool,
+        work: impl FnOnce(&mut SuePaint, &mut AppletContext<'_>, Target),
+    ) {
+        use crate::anim::motion::{Ease, figure};
+        crate::canvas::with_test_layers(Vec::new(), |paint, cx, _| {
+            let picture = paint.picture().unwrap();
+            let (edit, layer) = crate::three::new_layer_viewed(
+                &cx.world.arena,
+                picture,
+                None,
+                "Actor",
+                crate::figure::new_model("Figure"),
+                Some(crate::three::View3D::default()),
+            )
+            .unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            paint.doc_mut().unwrap().layer = Some(layer);
+            if timed {
+                let edit = crate::anim::new_timeline(&cx.world.arena, picture, 12, 24);
+                assert!(SuePaint::apply(cx, edit));
+                paint.timeline_on = true;
+                let mut held = figure::current(&cx.world.arena, layer, Time::ZERO).unwrap();
+                held.pose.0[6][0] = -47.;
+                held.place.position[0] = 0.25;
+                let edit =
+                    figure::key(&cx.world.arena, layer, Time::ZERO, &held, Ease::Linear).unwrap();
+                assert!(SuePaint::apply(cx, edit));
+                paint.doc_mut().unwrap().frame = 6;
+            }
+            let target = Target::current(paint, &cx.world.arena).unwrap();
+            assert_eq!(target.time.is_some(), timed);
+            work(paint, cx, target);
+        });
+    }
+
+    fn finish_photo(paint: &mut SuePaint, cx: &mut AppletContext<'_>, target: Target, pose: Pose) {
+        let id = cx
+            .transfers
+            .done(sue_wm::TransferKind::Import, "Photo", None);
+        let found: Found = std::sync::Arc::default();
+        *found.lock().unwrap() = Some(pose);
+        paint.scans.running.push((id, target, found));
+        paint.poll_scans(cx);
+        assert!(paint.scans.running.is_empty());
+    }
+
+    #[test]
+    fn timed_photo_scan_changes_only_the_new_pose_key_and_undo_restores_the_hold() {
+        use crate::anim::motion::figure::sample;
+        with_actor(true, |paint, cx, target| {
+            let layer = target.layer;
+            let time = target.time.unwrap();
+            let before = sample(&cx.world.arena, layer, time).unwrap();
+            let lens = paint.view3d_now(&cx.world.arena, layer).unwrap();
+            let model = cx.world.arena.get_by_id(target.model).unwrap().revision();
+            let raster = crate::doc::raster(&cx.world.arena, layer).unwrap().clone();
+            let depth = cx.history.depth();
+            let mut after = before.clone();
+            after.pose.0[6][0] = -81.;
+            finish_photo(paint, cx, target, after.pose.clone());
+            assert_eq!(cx.history.depth(), depth + 1);
+            assert_eq!(sample(&cx.world.arena, layer, time).unwrap(), after);
+            assert_eq!(sample(&cx.world.arena, layer, Time::ZERO).unwrap(), before);
+            assert_eq!(paint.view3d_now(&cx.world.arena, layer), Some(lens));
+            assert_eq!(
+                cx.world.arena.get_by_id(target.model).unwrap().revision(),
+                model
+            );
+            assert_eq!(
+                crate::doc::raster(&cx.world.arena, layer).unwrap().bytes(),
+                raster.bytes()
+            );
+            assert!(cx.undo(false).unwrap());
+            assert_eq!(sample(&cx.world.arena, layer, time).unwrap(), before);
+        });
+    }
+
+    #[test]
+    fn timed_photo_scan_rejects_a_different_frame_layer_or_edited_model() {
+        with_actor(true, |paint, cx, target| {
+            let mut pose = paint
+                .figure_now(&cx.world.arena, target.layer)
+                .unwrap()
+                .pose;
+            pose.0[6][0] = -81.;
+            let depth = cx.history.depth();
+            paint.doc_mut().unwrap().frame += 1;
+            finish_photo(paint, cx, target, pose.clone());
+            assert_eq!(cx.history.depth(), depth);
+            paint.doc_mut().unwrap().frame -= 1;
+            paint.doc_mut().unwrap().layer = None;
+            finish_photo(paint, cx, target, pose.clone());
+            assert_eq!(cx.history.depth(), depth);
+            paint.doc_mut().unwrap().layer = Some(target.layer);
+            let edit =
+                crate::figure::set_pose(&cx.world.arena, target.layer, &pose, "Repose").unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            let depth = cx.history.depth();
+            finish_photo(paint, cx, target, pose);
+            assert_eq!(cx.history.depth(), depth);
+        });
+    }
+
+    #[test]
+    fn static_photo_scan_faces_the_photo_and_undo_restores_the_lens() {
+        with_actor(false, |paint, cx, target| {
+            let before = paint.view3d_now(&cx.world.arena, target.layer).unwrap();
+            assert_ne!(before.yaw, 0.);
+            let mut pose = paint
+                .figure_now(&cx.world.arena, target.layer)
+                .unwrap()
+                .pose;
+            pose.0[6][0] = -81.;
+            finish_photo(paint, cx, target, pose.clone());
+            let lens = paint.view3d_now(&cx.world.arena, target.layer).unwrap();
+            assert_eq!([lens.yaw, lens.pitch], [0.; 2]);
+            assert_eq!(
+                Pose::of(cx.world.arena.get_by_id(target.model).unwrap()),
+                pose
+            );
+            assert!(cx.undo(false).unwrap());
+            assert_eq!(
+                paint.view3d_now(&cx.world.arena, target.layer),
+                Some(before)
+            );
+        });
+    }
 
     fn angle(a: [f32; 3], b: [f32; 3]) -> f32 {
         let (a, b) = (unit(a).unwrap(), unit(b).unwrap());

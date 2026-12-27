@@ -210,7 +210,7 @@ impl SuePaint {
         else {
             return false;
         };
-        let selection = self.timeline_selection(sequence);
+        let selection = self.timeline_selection(&cx.world.arena, sequence);
         let range = selection.tracks.contains(&track)
             && (selection.tracks.len() > 1 || selection.span() > 1);
         if range {
@@ -1448,11 +1448,12 @@ impl SuePaint {
                 Kind::Layer => {
                     // Its clips: the frames it shows on.
                     for clip in track.clips() {
-                        let from = clip.start.frame(sequence.rate).max(0) as u32;
+                        let from =
+                            crate::anim::frame_index(clip.start, sequence.rate).max(0) as u32;
                         if from >= last_seen {
                             break;
                         }
-                        let to = clip.end().frame(sequence.rate).max(0) as u32;
+                        let to = crate::anim::frame_index(clip.end(), sequence.rate).max(0) as u32;
                         if to <= first {
                             continue;
                         }
@@ -1500,7 +1501,7 @@ impl SuePaint {
             {
                 let size = (row_size / 2.0).min(step.max(pad));
                 for time in anim::motion::key_times(&cx.world.arena, layer) {
-                    let at = time.frame(sequence.rate).max(0) as u32;
+                    let at = crate::anim::frame_index(time, sequence.rate).max(0) as u32;
                     let ease =
                         anim::motion::ease_at(&cx.world.arena, layer, time).unwrap_or(Ease::Linear);
                     let y = if row.kind == Kind::Cels && row.band > row.notes {
@@ -1539,7 +1540,7 @@ impl SuePaint {
                 let Some(clip) = track.clips().first() else {
                     continue;
                 };
-                let begin = clip.start.frame(sequence.rate);
+                let begin = crate::anim::frame_index(clip.start, sequence.rate);
                 let span = (clip.duration.seconds() * anim::fps(&sequence)) as f32;
                 let moved = match self.audio_drag {
                     Some((dragging, from, _)) if dragging == row.track => {

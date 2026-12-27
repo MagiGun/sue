@@ -60,16 +60,22 @@ impl Heavy {
         heavy
     }
 
-    /// Restore the fixed-paper Pastel used by the 0.0.81 byte fixtures.
+    /// Restore the fixed paper and deposit settings used by the 0.0.81 byte fixtures.
     /// Leave the factory defaults intact for timing and live worker tests.
     fn historical_brush(&self) -> Brush {
         use sue_brush::paint::field;
         let mut brush = self.brush();
-        if self.preset.id == "sue.pencil.pastel" {
+        if matches!(
+            self.preset.id.as_str(),
+            "sue.pencil.pastel" | "sue.brush.round_watercolor" | "sue.brush.oil_paint"
+        ) {
             brush.preset.extra.retain(|(key, _)| {
                 !matches!(
                     key.as_str(),
-                    field::TEXTURE_FOLLOW_SIZE | field::TEXTURE_VARY
+                    field::TEXTURE_FOLLOW_SIZE
+                        | field::TEXTURE_VARY
+                        | field::WET_DEPOSIT
+                        | field::WATERCOLOR_FOLLOW_SIZE
                 )
             });
         }
@@ -569,12 +575,14 @@ fn heavy_brushes_lay_the_bytes_they_always_did() {
 }
 
 #[test]
-fn fresh_pastel_grain_is_identical_on_one_and_four_workers() {
+fn fresh_pastel_and_wet_grain_is_identical_on_one_and_four_workers() {
     let (base, brushes, samples) = small(0.10, 0.3);
-    for heavy in brushes
-        .into_iter()
-        .filter(|b| b.preset.id == "sue.pencil.pastel")
-    {
+    for heavy in brushes.into_iter().filter(|b| {
+        matches!(
+            b.preset.id.as_str(),
+            "sue.pencil.pastel" | "sue.brush.round_watercolor" | "sue.brush.oil_paint"
+        )
+    }) {
         let mut fixed = base.clone();
         slow(&heavy.historical_brush(), &samples, &mut fixed);
         for per_dab in [false, true] {

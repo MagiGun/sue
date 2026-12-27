@@ -236,7 +236,7 @@ pub fn step(
     let (track, rate) = row(arena, picture, folder)?;
     let length = anim::length(arena, picture);
     let clips = track.clips();
-    let at = |clip: &Clip| clip.start.frame(rate);
+    let at = |clip: &Clip| crate::anim::frame_index(clip.start, rate);
     let resolve = |clip: &Clip| {
         let target = u32::try_from(at(clip)).ok()?;
         if target >= length

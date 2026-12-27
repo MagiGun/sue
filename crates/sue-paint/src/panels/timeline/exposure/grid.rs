@@ -3,11 +3,12 @@
 //! top edge, so even a very long hold has a name when scrolled.
 
 use super::{EntityId, anim};
-use egui::{Align2, Button, Rect, RichText, Ui, UiBuilder, pos2, vec2};
+use egui::{Align2, Button, CornerRadius, Rect, RichText, Ui, UiBuilder, Vec2, pos2, vec2};
 use sue_core::Arena;
 use sue_model::{Sequence, picture};
 use sue_wm::{
     Theme,
+    icons::{self, Icon},
     ui::{Density, ScrollView, Space, TextRole},
 };
 
@@ -37,6 +38,10 @@ impl Grid<'_> {
         let mut choice = Choice::default();
         let header = Density::of(ui).control_height();
         let gap = theme.space(Space::P2);
+        let half_gap = gap * 0.5;
+        let selected = theme.fill_selected();
+        let selected_muted = theme.text_muted_on(selected);
+        let inset = theme.space(Space::P12);
         let row = header + gap;
         let first = theme.space(Space::P8) * 8.;
         let width = ui.available_width();
@@ -67,7 +72,10 @@ impl Grid<'_> {
             });
             if recenter {
                 let middle = o.y + (self.now as f32 + 1.5) * row;
-                let target = Rect::from_center_size(pos2(clip.center().x, middle), vec2(1., row));
+                let target = Rect::from_center_size(
+                    pos2(clip.center().x, middle),
+                    vec2(theme.hairline().width, row),
+                );
                 ui.scroll_to_rect(target, Some(egui::Align::Center));
             }
             let cells = Rect::from_min_max(corner + vec2(first, row), clip.max);
@@ -86,7 +94,8 @@ impl Grid<'_> {
                 pos2(cells.left(), clip.bottom()),
             ));
             let full = Rect::from_min_max(corner, pos2(clip.right(), cells.top()));
-            ui.painter().rect_filled(full, 0., theme.surface(3));
+            ui.painter()
+                .rect_filled(full, CornerRadius::ZERO, theme.surface(3));
             ui.painter().text(
                 pos2(corner.x + first * 0.5, full.center().y),
                 Align2::CENTER_CENTER,
@@ -104,22 +113,18 @@ impl Grid<'_> {
                 if here || f % 2 == 0 {
                     painter.rect_filled(
                         band,
-                        0.,
-                        if here {
-                            theme.border_active.gamma_multiply(0.16)
-                        } else {
-                            theme.surface(2)
-                        },
+                        CornerRadius::ZERO,
+                        if here { selected } else { theme.surface(2) },
                     );
                 }
                 if here {
                     painter.rect_filled(
-                        Rect::from_min_size(band.min, vec2(gap * 1.5, row)),
-                        0.,
+                        Rect::from_min_size(band.min, vec2(gap + half_gap, row)),
+                        CornerRadius::ZERO,
                         theme.border_active,
                     );
                 }
-                let rect = Rect::from_min_size(band.min, vec2(first, row)).shrink(gap * 0.5);
+                let rect = Rect::from_min_size(band.min, vec2(first, row)).shrink(half_gap);
                 let value = RichText::new((f + 1).to_string())
                     .font(if here { body.clone() } else { caption.clone() })
                     .color(if here { theme.text } else { theme.text_muted() });
@@ -168,25 +173,24 @@ impl Grid<'_> {
                         held = drawing.map(|e| e.name());
                         planned = missing;
                     }
+                    let muted = if f == self.now {
+                        selected_muted
+                    } else {
+                        theme.text_muted()
+                    };
                     let text = match (key, held, planned) {
                         (true, Some(name), _) => RichText::new(match name {
                             "x" | "|" => format!("'{name}"),
                             _ => name.to_owned(),
                         })
                         .strong(),
-                        (false, Some(name), _) => {
-                            RichText::new(format!("|  {name}")).color(theme.text_muted())
-                        }
-                        (_, None, Some(name)) => {
-                            RichText::new(format!("?  {name}")).color(theme.text_muted())
-                        }
-                        (true, None, None) => {
-                            RichText::new(tr!("blank-cel")).color(theme.text_muted())
-                        }
+                        (false, Some(name), _) => RichText::new(format!("|  {name}")).color(muted),
+                        (_, None, Some(name)) => RichText::new(format!("?  {name}")).color(muted),
+                        (true, None, None) => RichText::new(tr!("blank-cel")).color(muted),
                         _ => RichText::new(""),
                     };
                     let rect = Rect::from_min_size(pos2(x, y(f)), vec2(col, row))
-                        .shrink2(vec2(gap, gap * 0.5));
+                        .shrink2(vec2(gap, half_gap));
                     let mut cell =
                         ui.new_child(UiBuilder::new().id_salt((track, f)).max_rect(rect));
                     cell.set_clip_rect(cells);
@@ -216,38 +220,35 @@ impl Grid<'_> {
                     let pos = rect.center() - galley.size() * 0.5;
                     painter.galley(pos, galley, theme.text);
                     if editable {
-                        let r = gap * 1.75;
-                        let center = pos2(rect.right() - gap * 6., rect.center().y);
-                        let a = center + vec2(-r, -r * 0.5);
-                        let b = center + vec2(0., r * 0.5);
-                        let c = center + vec2(r, -r * 0.5);
-                        let ink = if response.hovered() {
-                            theme.text
-                        } else {
-                            theme.text_muted().gamma_multiply(0.72)
-                        };
-                        painter.add(egui::Shape::line(vec![a, b, c], egui::Stroke::new(1., ink)));
+                        let center = pos2(rect.right() - inset, rect.center().y);
+                        icons::paint(
+                            painter,
+                            Rect::from_center_size(center, Vec2::splat(inset)),
+                            Icon::ChevronDown,
+                            if response.hovered() {
+                                theme.text
+                            } else {
+                                muted
+                            },
+                        );
                     }
                     if key && let Some(mark) = mark {
                         use anim::cels::drawing::Role;
-                        let center = pos2(rect.left() + gap * 6., rect.center().y);
+                        let center = pos2(rect.left() + inset, rect.center().y);
                         let tone = theme.border_active;
                         if let Some(role) = role.as_ref() {
-                            let label = painter.layout_no_wrap(
-                                role.to_owned(),
-                                caption.clone(),
-                                theme.text_muted(),
-                            );
+                            let label =
+                                painter.layout_no_wrap(role.to_owned(), caption.clone(), muted);
                             let left = rect.left() + pad;
                             if left + label.size().x + gap * 3. < pos.x {
                                 painter.galley(
                                     pos2(left, center.y - label.size().y * 0.5),
                                     label,
-                                    theme.text_muted(),
+                                    muted,
                                 );
                             }
                         }
-                        let r = gap * 2.;
+                        let r = theme.space(Space::P4);
                         let poly = |points: Vec<egui::Pos2>| {
                             painter.add(egui::Shape::convex_polygon(
                                 points,
@@ -257,18 +258,19 @@ impl Grid<'_> {
                         };
                         match mark {
                             Role::Key => poly(vec![
-                                center + vec2(0., -r),
-                                center + vec2(r, 0.),
-                                center + vec2(0., r),
-                                center + vec2(-r, 0.),
+                                center - Vec2::Y * r,
+                                center + Vec2::X * r,
+                                center + Vec2::Y * r,
+                                center - Vec2::X * r,
                             ]),
                             Role::Breakdown => poly(vec![
-                                center + vec2(0., -r),
+                                center - Vec2::Y * r,
                                 center + vec2(r, r),
                                 center + vec2(-r, r),
                             ]),
                             Role::Between => {
-                                painter.circle_filled(center, r * 0.7, tone);
+                                let inscribed = r * std::f32::consts::FRAC_1_SQRT_2;
+                                painter.circle_filled(center, inscribed, tone);
                             }
                         }
                     }

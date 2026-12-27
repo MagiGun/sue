@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use egui::{Color32, Rect, Stroke, Ui, pos2, vec2};
 use sue_ai::hand::{HandFrame, HandObservation, HandTracker, OnnxHandTracker};
-use sue_core::{EntityId, ReversibleTransaction};
+use sue_core::ReversibleTransaction;
 use sue_picture::hand_scan::{self, Side, Smoother};
 use sue_platform::camera::{
     self, CameraError, CameraFrame, CameraInfo, CameraOpener, CameraStream, FakeCamera,
@@ -44,6 +44,7 @@ use sue_wm::{AppletContext, Theme};
 
 use super::Outcome;
 use crate::figure::{self, Body, Kind, Pose};
+use crate::scan::Target;
 use crate::studio::SuePaint;
 
 /// Makes the hand tracker, on the tracking thread.
@@ -433,8 +434,7 @@ enum Seen {
 /// An open Hand Scanner: what it poses, how the figure was, and its
 /// camera and tracking while they run.
 pub(crate) struct HandScan {
-    /// The 3D layer whose figure it poses.
-    layer: EntityId,
+    target: Target,
     kind: Kind,
     /// Which hand of a body.
     side: Side,
@@ -443,6 +443,9 @@ pub(crate) struct HandScan {
     before: Pose,
     /// The pose the canvas shows now.
     shown: Pose,
+    /// A static figure previews directly in its layer. Keep its exact
+    /// inverse and a shared reference to the pixels we put there.
+    preview: Option<(crate::doc::Edit, sue_core::RasterTile2D)>,
     parts: Parts,
     center: Option<Arc<PackageCenter>>,
     /// The cameras to choose from, and the one chosen.
@@ -479,7 +482,7 @@ pub(crate) struct HandScan {
 impl std::fmt::Debug for HandScan {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HandScan")
-            .field("layer", &self.layer)
+            .field("layer", &self.target.layer)
             .field("kind", &self.kind)
             .field("paused", &self.paused)
             .finish_non_exhaustive()
@@ -717,13 +720,17 @@ impl SuePaint {
     /// Opens the Hand Scanner for the current 3D layer's hand, or for a
     /// hand of its drawing figure.
     pub(crate) fn open_hand_scanner(&mut self, cx: &mut AppletContext<'_>) {
-        let Some(layer) = self.layer() else {
-            return;
-        };
-        let found = figure::of_layer(&cx.world.arena, layer)
-            .and_then(|model| cx.world.arena.get_by_id(model).ok())
-            .map(|model| (Body::of(model), Pose::of(model)));
-        let Some((body, before)) = found.filter(|(body, _)| body.kind != Kind::Head) else {
+        self.finish_drag_3d(cx);
+        if self.hand_scan.is_some() {
+            self.hand_scanner_end(cx, false);
+        }
+        let arena = &cx.world.arena;
+        let found = Target::current(self, arena).and_then(|target| {
+            let body = Body::of(arena.get_by_id(target.model).ok()?);
+            let sample = self.figure_now(arena, target.layer)?;
+            (body.kind != Kind::Head).then_some((target, body, sample.pose))
+        });
+        let Some((target, body, before)) = found else {
             cx.notify(tr!("hand-scanner-needs-hands"));
             return;
         };
@@ -746,11 +753,12 @@ impl SuePaint {
             parts.cameras.clone()
         };
         self.hand_scan = Some(Box::new(HandScan {
-            layer,
+            target,
             kind: body.kind,
             side: Side::Right,
             shown: before.clone(),
             before,
+            preview: None,
             parts,
             center,
             cameras,
@@ -776,27 +784,78 @@ impl SuePaint {
 
     /// Shows `pose` on the canvas without a step in the history: the
     /// live pose while the dialog is open.
-    fn show_scanned(cx: &mut AppletContext<'_>, scan: &mut HandScan, pose: Pose) {
-        if let Some(mut edit) = figure::set_pose(
-            &cx.world.arena,
-            scan.layer,
-            &pose,
-            &tr!("hand-scanner-title"),
-        ) && edit.apply(&mut cx.world.arena).is_ok()
-        {
-            scan.shown = pose;
-            scan.model_stale = true;
+    fn show_scanned(&mut self, cx: &mut AppletContext<'_>, scan: &mut HandScan, pose: Pose) {
+        if scan.target.time.is_some() {
+            self.preview_pose(cx, scan.target.layer, &pose, None);
+        } else {
+            let Some(mut next) = figure::set_pose(
+                &cx.world.arena,
+                scan.target.layer,
+                &pose,
+                &tr!("hand-scanner-title"),
+            ) else {
+                return;
+            };
+            if let Some((mut last, _)) = scan.preview.take()
+                && last.revert(&mut cx.world.arena).is_err()
+            {
+                cx.fail(tr!("cannot-draw-the-model"));
+                return;
+            }
+            if next.apply(&mut cx.world.arena).is_err() {
+                cx.fail(tr!("cannot-draw-the-model"));
+                return;
+            }
+            let Some(shown) = crate::doc::raster(&cx.world.arena, scan.target.layer) else {
+                let _ = next.revert(&mut cx.world.arena);
+                cx.fail(tr!("cannot-draw-the-model"));
+                return;
+            };
+            scan.preview = Some((next, shown.clone()));
+            // Static previews themselves changed the layer and model.
+            if let Some(target) = Target::current(self, &cx.world.arena) {
+                scan.target = target;
+            }
         }
+        scan.shown = pose;
+        scan.model_stale = true;
     }
 
     /// Makes the small picture of the figure's layer the dialog shows,
     /// when the layer was drawn again since the last one.
-    fn hand_scanner_model(cx: &AppletContext<'_>, scan: &mut HandScan, ctx: &egui::Context) {
+    fn hand_scanner_model(&self, cx: &AppletContext<'_>, scan: &mut HandScan, ctx: &egui::Context) {
         if !std::mem::take(&mut scan.model_stale) {
             return;
         }
-        let Some(raster) = crate::doc::raster(&cx.world.arena, scan.layer) else {
+        let layer = scan.target.layer;
+        let arena = &cx.world.arena;
+        let Some(raster) = crate::doc::raster(arena, layer) else {
             return;
+        };
+        // A timed preview never rewrites the layer raster. Render only
+        // the small dialog picture with the same time, pose and lens.
+        let timed;
+        let raster = if scan.target.time.is_some() {
+            let (Some(sample), Some(mut view)) =
+                (self.figure_now(arena, layer), self.view3d_now(arena, layer))
+            else {
+                return;
+            };
+            let scale =
+                (MODEL_SIDE as f32 / raster.width().max(raster.height()).max(1) as f32).min(1.);
+            let size = [raster.width(), raster.height()]
+                .map(|n| (n as f32 * scale).round().max(1.) as u32);
+            view.shrink = 1;
+            view.line_width *= scale;
+            let Some(image) = crate::three::buffers_at(arena, layer, &view, size, Some(&sample))
+                .and_then(|buffers| crate::three::draw(&buffers, &view))
+            else {
+                return;
+            };
+            timed = image;
+            &timed
+        } else {
+            raster
         };
         let (width, height) = (raster.width() as usize, raster.height() as usize);
         let Some(bytes) = raster
@@ -827,7 +886,12 @@ impl SuePaint {
     /// Takes in what the camera and the tracker have since the last
     /// frame: the newest picture goes to the tracker, and a hand it
     /// found poses the figure.
-    fn hand_scanner_pump(cx: &mut AppletContext<'_>, scan: &mut HandScan, ctx: &egui::Context) {
+    fn hand_scanner_pump(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        scan: &mut HandScan,
+        ctx: &egui::Context,
+    ) {
         if let (Some(stream), Some(tracking)) = (&scan.stream, &scan.tracking)
             && let Some(frame) = stream.latest()
             && frame.number != scan.pumped
@@ -894,8 +958,11 @@ impl SuePaint {
         match scan.kind {
             Kind::Hand => hand_scan::pose_hand(&mut pose, &angles, scan.turn_hand),
             _ => {
-                let joints = figure::of_layer(&cx.world.arena, scan.layer)
-                    .and_then(|model| cx.world.arena.get_by_id(model).ok())
+                let joints = cx
+                    .world
+                    .arena
+                    .get_by_id(scan.target.model)
+                    .ok()
                     .map(|model| Body::of(model).joints())
                     .unwrap_or_default();
                 hand_scan::pose_body(&mut pose, &joints, scan.side, &angles);
@@ -906,7 +973,7 @@ impl SuePaint {
             .is_none_or(|drawn| now.duration_since(drawn) >= DRAW_EVERY);
         if due && apart(&pose, &scan.shown) >= DRAW_FROM {
             scan.drawn = Some(now);
-            Self::show_scanned(cx, scan, pose);
+            self.show_scanned(cx, scan, pose);
         }
     }
 
@@ -920,7 +987,12 @@ impl SuePaint {
         let Some(mut scan) = self.hand_scan.take() else {
             return Outcome::Cancel;
         };
-        let outcome = Self::hand_scanner_body(ui, cx, theme, &mut scan);
+        let outcome = if scan.target.valid(self, &cx.world.arena) {
+            self.hand_scanner_body(ui, cx, theme, &mut scan)
+        } else {
+            cx.notify(tr!("scan-target-changed"));
+            Outcome::Cancel
+        };
         STATE.with(|state| {
             state.set(Some(State {
                 camera: scan.stream.is_some(),
@@ -934,6 +1006,7 @@ impl SuePaint {
     }
 
     fn hand_scanner_body(
+        &mut self,
         ui: &mut Ui,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
@@ -985,11 +1058,11 @@ impl SuePaint {
         if scan.stream.is_none() {
             scan.start(ui.ctx());
         }
-        Self::hand_scanner_pump(cx, scan, ui.ctx());
+        self.hand_scanner_pump(cx, scan, ui.ctx());
 
         // The camera's picture, as a mirror shows it, with the hand
         // boxed and its bones drawn.
-        Self::hand_scanner_model(cx, scan, ui.ctx());
+        self.hand_scanner_model(cx, scan, ui.ctx());
         // Side by side: what the camera sees, and the figure as it is
         // posed (the dialog stands over the canvas).
         let gap = theme.space(Space::P8);
@@ -1129,7 +1202,7 @@ impl SuePaint {
                     // one follows from here.
                     scan.side = side;
                     let before = scan.before.clone();
-                    Self::show_scanned(cx, scan, before);
+                    self.show_scanned(cx, scan, before);
                 }
             }
             ui.add_space(theme.space(Space::P8));
@@ -1179,21 +1252,41 @@ impl SuePaint {
         };
         STATE.with(|state| state.set(None));
         scan.stop();
-        let scanned = scan.shown.clone();
-        if scanned == scan.before {
+        let target = scan.target;
+        let valid = target.valid(self, &cx.world.arena);
+        if target.time.is_some() {
+            self.clear_figure_preview();
+        } else if let Some((mut preview, shown)) = scan.preview.take() {
+            // Restore even after a switch or lock, but never overwrite
+            // a replacement model, a newer pose or repainted pixels.
+            let arena = &cx.world.arena;
+            let ours = figure::of_layer(arena, target.layer) == Some(target.model)
+                && arena
+                    .get_by_id(target.model)
+                    .is_ok_and(|model| Pose::of(model) == scan.shown)
+                && crate::doc::raster(arena, target.layer)
+                    .is_some_and(|raster| raster.shares_pixels_with(&shown));
+            if !ours || preview.revert(&mut cx.world.arena).is_err() {
+                cx.notify(tr!("scan-target-changed"));
+                return;
+            }
+        }
+        if !keep || scan.shown == scan.before {
             return;
         }
-        let before = scan.before.clone();
-        Self::show_scanned(cx, &mut scan, before);
-        if keep
-            && let Some(edit) = figure::set_pose(
-                &cx.world.arena,
-                scan.layer,
-                &scanned,
-                &tr!("hand-scanner-title"),
-            )
-        {
+        if !valid {
+            cx.notify(tr!("scan-target-changed"));
+            return;
+        }
+        if let Some(edit) = self.pose_edit(
+            &cx.world.arena,
+            target.layer,
+            &scan.shown,
+            &tr!("hand-scanner-title"),
+        ) {
             Self::apply(cx, edit);
+        } else {
+            cx.fail(tr!("cannot-draw-the-model"));
         }
     }
 
@@ -1211,6 +1304,109 @@ impl SuePaint {
 mod tests {
     use super::*;
     use crate::figure::{HAND, hand_preset};
+
+    fn preview_fingers(paint: &mut SuePaint, cx: &mut AppletContext<'_>, before: &Pose) -> Pose {
+        inject(Parts::scripted(
+            Duration::from_millis(1),
+            Arc::new(|_| None),
+        ));
+        paint.open_hand_scanner(cx);
+        let mut scan = paint.hand_scan.take().unwrap();
+        assert_eq!(&scan.before, before);
+        let mut pose = before.clone();
+        pose.0[23][0] = 17.;
+        paint.show_scanned(cx, &mut scan, pose.clone());
+        pose.0[23][0] = 32.;
+        paint.show_scanned(cx, &mut scan, pose.clone());
+        paint.hand_scanner_model(cx, &mut scan, &egui::Context::default());
+        assert!(scan.model.is_some());
+        paint.hand_scan = Some(scan);
+        pose
+    }
+
+    #[test]
+    fn timed_hand_scan_previews_without_writes_and_accepts_one_key() {
+        use crate::anim::motion::figure::sample;
+        crate::scan::tests::with_actor(true, |paint, cx, target| {
+            let time = target.time.unwrap();
+            let layer = target.layer;
+            let before = sample(&cx.world.arena, layer, time).unwrap();
+            let depth = cx.history.depth();
+            let preview = preview_fingers(paint, cx, &before.pose);
+            assert_eq!(
+                paint.figure_now(&cx.world.arena, layer).unwrap().pose,
+                preview
+            );
+            assert_eq!(sample(&cx.world.arena, layer, time).unwrap(), before);
+            assert!(target.valid(paint, &cx.world.arena));
+            assert_eq!(cx.history.depth(), depth);
+            paint.hand_scanner_end(cx, false);
+            assert_eq!(paint.figure_now(&cx.world.arena, layer).unwrap(), before);
+            assert_eq!(cx.history.depth(), depth);
+
+            let preview = preview_fingers(paint, cx, &before.pose);
+            paint.hand_scanner_end(cx, true);
+            let saved = sample(&cx.world.arena, layer, time).unwrap();
+            assert_eq!(saved.pose, preview);
+            assert_eq!(saved.place, before.place);
+            assert_eq!(cx.history.depth(), depth + 1);
+            assert!(cx.undo(false).unwrap());
+            assert_eq!(paint.figure_now(&cx.world.arena, layer).unwrap(), before);
+        });
+    }
+
+    #[test]
+    fn timed_hand_scan_discards_a_preview_after_a_frame_change() {
+        crate::scan::tests::with_actor(true, |paint, cx, target| {
+            let before = paint.figure_now(&cx.world.arena, target.layer).unwrap();
+            let depth = cx.history.depth();
+            preview_fingers(paint, cx, &before.pose);
+            paint.doc_mut().unwrap().frame += 1;
+            paint.hand_scanner_end(cx, true);
+            paint.doc_mut().unwrap().frame -= 1;
+            assert_eq!(
+                paint.figure_now(&cx.world.arena, target.layer).unwrap(),
+                before
+            );
+            assert_eq!(cx.history.depth(), depth);
+            assert!(target.valid(paint, &cx.world.arena));
+        });
+    }
+
+    #[test]
+    fn static_hand_scan_restores_the_original_layer_even_after_a_switch() {
+        crate::scan::tests::with_actor(false, |paint, cx, target| {
+            let before = paint.figure_now(&cx.world.arena, target.layer).unwrap();
+            let raster = crate::doc::raster(&cx.world.arena, target.layer)
+                .unwrap()
+                .clone();
+            let depth = cx.history.depth();
+            let preview = preview_fingers(paint, cx, &before.pose);
+            assert_eq!(
+                Pose::of(cx.world.arena.get_by_id(target.model).unwrap()),
+                preview
+            );
+            let lock =
+                sue_core::txn::SetProperty::new(target.layer, sue_model::picture::LOCKED, true);
+            assert!(SuePaint::apply(cx, lock));
+            paint.doc_mut().unwrap().layer = None;
+            paint.hand_scanner_end(cx, true);
+            assert_eq!(
+                Pose::of(cx.world.arena.get_by_id(target.model).unwrap()),
+                before.pose
+            );
+            assert_eq!(
+                crate::doc::raster(&cx.world.arena, target.layer)
+                    .unwrap()
+                    .bytes(),
+                raster.bytes()
+            );
+            assert!(sue_model::picture::is_locked(
+                cx.world.arena.get_by_id(target.layer).unwrap()
+            ));
+            assert_eq!(cx.history.depth(), depth + 1);
+        });
+    }
 
     #[test]
     fn what_the_made_up_camera_shows_reads_back_as_its_pose() {

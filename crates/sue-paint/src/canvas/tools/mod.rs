@@ -281,7 +281,8 @@ impl SuePaint {
             Gesture::Camera { .. } => self.camera_release(cx),
             Gesture::Surface { stroke, .. } => self.finish_surface(cx, *stroke),
             Gesture::SelectPaint { .. } => self.select_paint_release(),
-            Gesture::Pose { ref before, .. } if before.is_empty() => {}
+            Gesture::Pose { ref before, .. } if before.is_empty() && self.actor_draft.is_none() => {
+            }
             Gesture::Orbit {
                 layer,
                 base,

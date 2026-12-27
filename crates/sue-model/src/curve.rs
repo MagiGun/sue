@@ -95,6 +95,11 @@ impl Curve {
             return self.keys.last().map(|key| key.value);
         };
         let key = self.keys[index - 1];
+        // An interior key is an exact sample too. Inverting a Bezier at
+        // its start would introduce a tiny offset, even for a zero angle.
+        if key.time == time {
+            return Some(key.value);
+        }
         let span = (next.time - key.time).seconds();
         let x = (time - key.time).seconds();
         Some(match key.interpolation {
@@ -509,6 +514,23 @@ mod tests {
             value,
             interpolation,
         }
+    }
+
+    #[test]
+    fn interior_bezier_keys_return_the_stored_value_exactly() {
+        let mut curve = Curve::new();
+        curve.insert(key(0., -75., Interpolation::Linear));
+        curve.insert(key(
+            1.,
+            0.,
+            Interpolation::Bezier {
+                out: [0.25, 55.],
+                incoming: [-0.25, -10.],
+            },
+        ));
+        curve.insert(key(2., 90., Interpolation::Linear));
+        assert_eq!(curve.sample(Time::from_seconds(1.)), Some(0.));
+        assert!(curve.sample(Time::from_seconds(1.5)).unwrap() > 45.);
     }
 
     #[test]

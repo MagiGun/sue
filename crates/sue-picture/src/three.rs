@@ -15,6 +15,7 @@ use sue_core::{
 };
 use sue_model::{Geometry, PrimKind};
 
+use crate::anim::motion::figure::Sample as FigureSample;
 use crate::doc::Edit;
 
 pub mod gpu;
@@ -1267,8 +1268,53 @@ pub fn buffers_of(
     view: &View3D,
     size: [u32; 2],
 ) -> Option<Buffers> {
+    buffers_at(arena, layer, view, size, None)
+}
+
+/// Render a layer in isolation with the sampled pose and model placement.
+/// The caller supplies the camera at the same instant. A World Space member's
+/// additional placement belongs to the shot, never to this model.
+#[must_use]
+pub fn buffers_at(
+    arena: &Arena,
+    layer: EntityId,
+    view: &View3D,
+    size: [u32; 2],
+    sample: Option<&FigureSample>,
+) -> Option<Buffers> {
     let model = arena.get_by_id(model_of(arena, layer)?).ok()?;
+    if sample.is_some() && crate::figure::is_figure(model) {
+        let (body, pose) = figure_at(model, sample);
+        return Some(paint::render_posed(
+            arena,
+            model.id(),
+            &pose,
+            &body,
+            view,
+            size,
+        ));
+    }
     paint::render_placed(arena, model, view, size, &Placement::of(model))
+}
+
+// Both the visible surface and the sockets solve the same placed rig.
+// No model copy or temporary writes to the saved figure are needed.
+fn figure_at<'a>(
+    model: &Entity,
+    sample: Option<&'a FigureSample>,
+) -> (
+    crate::figure::Body,
+    std::borrow::Cow<'a, crate::figure::Pose>,
+) {
+    use std::borrow::Cow;
+    let mut body = crate::figure::Body::of(model);
+    let pose = if let Some(sample) = sample {
+        body.place = sample.place;
+        Cow::Borrowed(&sample.pose)
+    } else {
+        Cow::Owned(crate::figure::Pose::of(model))
+    };
+    (body, pose)
 }
 
 /// Model `model` placed as `place` says, as `view` sees it on a `size`
@@ -1301,12 +1347,21 @@ pub(crate) enum Shape {
 /// figure is framed by its body; any other shape by its own bounds as
 /// made.
 pub(crate) fn shape_of(model: &Entity, place: &Placement) -> Option<Shape> {
+    shape_at(model, place, None)
+}
+
+/// The sampled intrinsic placement replaces the saved one. Other types
+/// of model, and static edits to a figure, use the supplied placement.
+pub(crate) fn shape_at(
+    model: &Entity,
+    place: &Placement,
+    sample: Option<&FigureSample>,
+) -> Option<Shape> {
     if crate::figure::is_figure(model) {
-        let pose = crate::figure::Pose::of(model);
-        let body = crate::figure::Body {
-            place: *place,
-            ..crate::figure::Body::of(model)
-        };
+        let (mut body, pose) = figure_at(model, sample);
+        if sample.is_none() {
+            body.place = *place;
+        }
         return Some(Shape::Surface(
             Box::new(crate::figure::surface(&pose, &body)),
             body.frame(),
@@ -1343,19 +1398,35 @@ pub(crate) fn shape_of(model: &Entity, place: &Placement) -> Option<Shape> {
 /// placed as `place` is: what Put on the ground lifts it by.
 #[must_use]
 pub fn lowest(model: &Entity, place: &Placement) -> Option<f32> {
-    let positions: Vec<[f32; 3]> = if crate::figure::is_figure(model) {
+    lowest_at(model, place, None)
+}
+
+/// Lowest vertex for a sampled pose under the given transform.
+#[must_use]
+pub fn lowest_at(
+    model: &Entity,
+    place: &Placement,
+    pose: Option<&crate::figure::Pose>,
+) -> Option<f32> {
+    let mesh = if crate::figure::is_figure(model) {
         let body = crate::figure::Body {
             place: *place,
             ..crate::figure::Body::of(model)
         };
-        crate::figure::mesh(&crate::figure::Pose::of(model), &body)
-            .positions()
-            .to_vec()
+        let saved;
+        let pose = match pose {
+            Some(pose) => pose,
+            None => {
+                saved = crate::figure::Pose::of(model);
+                &saved
+            }
+        };
+        crate::figure::mesh(pose, &body)
     } else {
         let mesh = model.ext::<Geometry>()?.to_mesh();
-        place.mesh(&mesh).positions().to_vec()
+        place.mesh(&mesh)
     };
-    positions.iter().map(|p| p[1]).reduce(f32::min)
+    mesh.positions().iter().map(|p| p[1]).reduce(f32::min)
 }
 
 /// The edit that places the object of 3D layer `layer` as `place` and

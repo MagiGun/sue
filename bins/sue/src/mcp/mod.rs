@@ -308,7 +308,8 @@ impl Session {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
         let data_edit = matches!(name, "sue_canvas" | "sue_action")
-            || (matches!(name, "sue_world" | "sue_ink") && args["action"] != "list")
+            || (name == "sue_world" && !matches!(args["action"].as_str(), Some("list" | "rig")))
+            || (name == "sue_ink" && args["action"] != "list")
             || (name == "sue_file"
                 && matches!(
                     args["action"].as_str(),

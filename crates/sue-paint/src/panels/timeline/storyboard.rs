@@ -140,7 +140,7 @@ impl SuePaint {
             .doc()
             .map_or(0, |doc| doc.frame)
             .min(anim::length(arena, picture) - 1);
-        let picked = self.timeline_selection(sequence);
+        let picked = self.timeline_selection(arena, sequence);
         let range = if picked.span() > 1 && picked.end <= anim::length(arena, picture) {
             [picked.start, picked.end - 1]
         } else {

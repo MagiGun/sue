@@ -13,7 +13,7 @@ const STRINGS: &[&str] = &[
     "Single[]",
     "String[]",
     "Byte[]",
-    "celsysdocument",
+    "document",
     "General",
     "ActionNodeClip",
     "TimeClip",
@@ -157,10 +157,7 @@ fn binary(wide: bool, second: f64) -> Vec<u8> {
         body.push(s.len() as u8);
         body.extend(s.as_bytes());
     }
-    body.extend(group(
-        "celsysdocument",
-        vec![group("General", vec![action])],
-    ));
+    body.extend(group("document", vec![group("General", vec![action])]));
     let mut data = if wide {
         b"cmt 0110binc"
     } else {

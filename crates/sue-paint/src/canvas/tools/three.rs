@@ -210,6 +210,11 @@ impl SuePaint {
                                 .map(|v| v as f32)
                         })
                     });
+                let stood = if self.figure_time(&cx.world.arena, layer).is_some() {
+                    sight.body.place.position.map(Some)
+                } else {
+                    stood
+                };
                 self.figure_joint = Some(joint);
                 self.gesture = Some(Gesture::Pose {
                     layer,
@@ -239,8 +244,15 @@ impl SuePaint {
     /// Before the first real motion only. Tapping a joint or the canvas
     /// and minor pen jitter neither create history nor copy the raster.
     fn begin_3d_motion(&mut self, pos: Pos2, cx: &AppletContext<'_>) -> bool {
-        let timed = matches!(&self.gesture, Some(Gesture::Orbit { layer, .. })
-            if self.camera_time_3d(&cx.world.arena, *layer).is_some());
+        let timed = match &self.gesture {
+            Some(Gesture::Orbit { layer, .. }) => {
+                self.camera_time_3d(&cx.world.arena, *layer).is_some()
+            }
+            Some(Gesture::Pose { layer, .. }) => {
+                self.figure_time(&cx.world.arena, *layer).is_some()
+            }
+            _ => false,
+        };
         let (layer, start, before) = match &mut self.gesture {
             Some(
                 Gesture::Pose {
@@ -258,7 +270,9 @@ impl SuePaint {
             ) => (*layer, *start, before),
             _ => return false,
         };
-        if !before.is_empty() || (timed && self.three_draft.is_some()) {
+        if !before.is_empty()
+            || (timed && (self.three_draft.is_some() || self.actor_draft.is_some()))
+        {
             return true;
         }
         let threshold = if cx.view.form_factor == sue_platform::FormFactor::Desktop {
@@ -513,10 +527,10 @@ impl SuePaint {
     ) -> Option<FigureSight> {
         let model = crate::figure::of_layer(arena, layer)?;
         let entity = arena.get_by_id(model).ok()?;
-        let (pose, body) = (
-            crate::figure::Pose::of(entity),
-            crate::figure::Body::of(entity),
-        );
+        let sample = self.figure_now(arena, layer)?;
+        let pose = sample.pose;
+        let mut body = crate::figure::Body::of(entity);
+        body.place = sample.place;
         let view = self.view3d_now(arena, layer)?;
         let raster = doc::raster(arena, layer)?;
         let lens =

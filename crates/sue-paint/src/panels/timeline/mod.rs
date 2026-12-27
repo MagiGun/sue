@@ -68,6 +68,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.key.add",
     "anim.key.delete",
     "anim.key.layer",
+    "figure.key",
     "anim.key.layer_delete",
     "anim.keyframes",
     "anim.key.ease.hold",

@@ -82,12 +82,20 @@ impl LinesTonesDialog {
         }
     }
 
-    fn from_model(arena: &sue_core::Arena, layer: EntityId, dpi: f64) -> Option<Self> {
+    fn from_model(
+        arena: &sue_core::Arena,
+        layer: EntityId,
+        dpi: f64,
+        time: Option<sue_core::Time>,
+    ) -> Option<Self> {
         let raster = doc::raster(arena, layer)?;
         let size = [raster.width(), raster.height()];
-        let mut view = View3D::of(arena.get_by_id(layer).ok()?);
+        let mut view = time
+            .and_then(|time| crate::anim::motion::camera_at(arena, layer, time))
+            .unwrap_or(View3D::of(arena.get_by_id(layer).ok()?));
+        let actor = time.and_then(|time| crate::anim::motion::figure::sample(arena, layer, time));
         view.shrink = size[0].max(size[1]).div_ceil(PREVIEW_SIDE).max(1);
-        let buffers = crate::three::buffers_of(arena, layer, &view, size)?;
+        let buffers = crate::three::buffers_at(arena, layer, &view, size, actor.as_ref())?;
         Some(Self {
             layer,
             settings: LinesAndTones::default(),
@@ -517,10 +525,15 @@ impl SuePaint {
             .and_then(|e| e.property(picture::DPI))
             .and_then(sue_core::Value::as_f64)
             .unwrap_or(72.0);
-        let Some(dialog) = LinesTonesDialog::from_model(arena, layer, dpi) else {
+        let Some(dialog) =
+            LinesTonesDialog::from_model(arena, layer, dpi, self.timeline_time_3d(arena))
+        else {
             cx.fail(tr!("n-3d-layer-has-no-model"));
             return;
         };
+        if let Some(doc) = self.doc_mut() {
+            doc.playing = None;
+        }
         self.dialog = Some(super::Dialog::LinesTones(dialog));
     }
 
@@ -637,7 +650,7 @@ mod tests {
         let (mut add, layer) =
             crate::three::new_layer(&arena, picture, None, "Cube", model).unwrap();
         add.apply(&mut arena).unwrap();
-        let mut dialog = LinesTonesDialog::from_model(&arena, layer, 300.0).unwrap();
+        let mut dialog = LinesTonesDialog::from_model(&arena, layer, 300.0, None).unwrap();
         assert_eq!(dialog.small_size, [171, 87]);
         assert!(dialog.small.is_empty(), "no extra raster copy");
         let initial = dialog.preview();

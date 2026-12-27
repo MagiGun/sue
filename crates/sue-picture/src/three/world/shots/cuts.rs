@@ -37,10 +37,7 @@ pub fn cut(arena: &Arena, camera: EntityId, time: Time, view: &View3D) -> Result
     let rate = sequence.rate;
     // At uncommon rates a rounded frame boundary can fall a flick before
     // its nominal frame. Require an actual timeline frame either way.
-    let mut frame = time.frame(rate);
-    if Time::from_frames(frame, rate) < time {
-        frame = frame.saturating_add(1);
-    }
+    let frame = anim::frame_index(time, rate);
     if frame < 0
         || frame >= i64::from(anim::length(arena, picture))
         || Time::from_frames(frame, rate) != time

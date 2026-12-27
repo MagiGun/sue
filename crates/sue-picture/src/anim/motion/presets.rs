@@ -43,12 +43,7 @@ fn when(frame: u32, rate: Rate) -> Time {
 /// Frame starts are rounded to a flick. On rates such as 13 fps that
 /// can land just before the mathematical boundary used by Time::frame.
 fn frame_at(time: Time, rate: Rate) -> u32 {
-    let frame = time.frame(rate).clamp(0, i64::from(u32::MAX - 1)) as u32;
-    if when(frame + 1, rate) == time {
-        frame + 1
-    } else {
-        frame
-    }
+    crate::anim::frame_index(time, rate).clamp(0, i64::from(u32::MAX)) as u32
 }
 
 fn layer_pose(entity: &Entity, time: Time, size: [u32; 2]) -> [f64; 7] {

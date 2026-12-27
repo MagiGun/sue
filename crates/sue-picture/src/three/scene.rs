@@ -85,8 +85,11 @@ impl Grab {
             let offset = LayerStyle::of(target).offset;
             let tile = doc::raster(arena, layer)?;
             let camera = time.and_then(|time| motion::camera_at(arena, layer, time));
-            // A keyed camera can expose triangles outside the stored silhouette.
+            let figure = time.and_then(|time| motion::figure::sample(arena, layer, time));
+            // A camera move or a raised arm can expose triangles outside
+            // the stored silhouette. The layer and folder masks still apply.
             if (camera.is_none()
+                && figure.is_none()
                 && doc::cover(tile, x.checked_sub(offset[0])?, y.checked_sub(offset[1])?) <= 0.)
                 || doc::shown_at(arena, layer, x, y) <= 0.
                 || doc::folders_around(arena, layer)
@@ -96,8 +99,10 @@ impl Grab {
                 return None;
             }
             let model = arena.get_by_id(model_of(arena, layer)?).ok()?;
-            let original = Placement::of(model);
-            let shape = super::shape_of(model, &original)?;
+            let original = figure
+                .as_ref()
+                .map_or_else(|| Placement::of(model), |at| at.place);
+            let shape = super::shape_at(model, &original, figure.as_ref())?;
             let (positions, indices, frame) = match &shape {
                 Shape::Surface(surface, frame) => (
                     surface.positions.as_slice(),

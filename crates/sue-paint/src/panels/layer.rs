@@ -86,6 +86,7 @@ pub(crate) struct EyeSweep {
 }
 
 #[cfg(test)]
+#[path = "layer/tests/blend.rs"]
 mod blend_tests;
 mod toolbar;
 mod touch;

@@ -163,7 +163,50 @@ impl SuePaint {
                     ));
                 }
             }
-            let auto = self.camera_time_3d(arena, member).is_some();
+            if !editing && crate::figure::of_layer(arena, member).is_some() {
+                let writable = crate::anim::motion::figure::editable(arena, member);
+                out.push(
+                    Item::new(
+                        tr!("poses"),
+                        tr!("figure-key-library"),
+                        Action::Poses(member),
+                    )
+                    .enabled(writable),
+                );
+                out.push(
+                    Item::new(
+                        tr!("key-figure"),
+                        tr!("figure-key-help"),
+                        Action::KeyFigure(member),
+                    )
+                    .enabled(writable),
+                );
+                additional.push(Item::new(
+                    tr!("world-panel-edit"),
+                    tr!("world-panel-edit-model"),
+                    Action::Edit(member),
+                ));
+                if let Some(keys) = self
+                    .timeline_time_3d(arena)
+                    .and_then(|t| crate::anim::motion::figure::timing(arena, member, t))
+                {
+                    for (next, label, active) in [
+                        (false, tr!("figure-key-prev"), keys.previous.is_some()),
+                        (true, tr!("figure-key-next"), keys.next.is_some()),
+                    ] {
+                        additional.push(
+                            Item::new(
+                                label,
+                                tr!("figure-key-help"),
+                                Action::StepPose(member, next),
+                            )
+                            .enabled(active),
+                        );
+                    }
+                }
+            }
+            let auto = self.camera_time_3d(arena, member).is_some()
+                && crate::anim::motion::placement_keyed(arena, member);
             out.push(Item::new(
                 if auto {
                     tr!("world-update-key")
@@ -333,17 +376,20 @@ impl SuePaint {
             let current = self.extras.world.mode;
             items.sort_by_key(|item| match item.action {
                 Action::Arrange(mode) if mode == current => 0,
-                Action::Draw(_) => 1,
-                Action::KeyMember(_) => 2,
-                _ => 3,
+                Action::Draw(_) | Action::Poses(_) => 1,
+                Action::KeyFigure(_) => 2,
+                Action::KeyMember(_) => 3,
+                _ => 4,
             });
             if cap < theme.space(Space::P48) * 8. {
                 for item in &mut items {
                     match item.action {
                         Action::Draw(_) => item.title = tr!("world-narrow-draw"),
+                        Action::KeyFigure(_) => item.title = tr!("world-pose-key"),
                         Action::KeyMember(target) => {
                             item.title = tr!("world-narrow-key");
-                            item.active = self.camera_time_3d(arena, target).is_some();
+                            item.active = self.camera_time_3d(arena, target).is_some()
+                                && crate::anim::motion::placement_keyed(arena, target);
                         }
                         _ => {}
                     }

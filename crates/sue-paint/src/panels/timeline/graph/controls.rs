@@ -28,9 +28,10 @@ impl Row {
 /// field needs its last value back on the next frame to continue a drag.
 fn display(source: Source<'_>, pick: Pick, drag: Option<Drag>) -> Option<[f64; 2]> {
     match drag {
-        Some(Drag::Key { to, value, .. }) => {
-            Some([to.frame(source.rate) as f64, value * source.multiplier()])
-        }
+        Some(Drag::Key { to, value, .. }) => Some([
+            crate::anim::frame_index(to, source.rate) as f64,
+            value * source.multiplier(),
+        ]),
         Some(Drag::Handle { offset, .. }) => {
             let key = source.keys()[pick.index(source.keys())?];
             Some([
@@ -62,35 +63,56 @@ impl Graph {
             ),
             gap,
         };
+        if self.picker.width > 0. {
+            row.take(self.picker.width);
+        }
         let animation = source.entity.ext::<Animation>();
         let names: Vec<String> = source
             .channels()
             .iter()
-            .map(|&key| {
-                let name = match key {
-                    three::YAW => tr!("camera-angle"),
-                    three::PITCH => tr!("camera-height"),
-                    three::PAN_X => tr!("graph-camera-pan-x"),
-                    three::PAN_Y => tr!("graph-camera-pan-y"),
-                    three::DISTANCE => tr!("distance"),
-                    three::FOV => tr!("perspective"),
-                    three::MANGA => tr!("manga-perspective"),
-                    three::TRAVEL => tr!("world-flight-distance"),
-                    three::OBJECT_X => format!("{} {}", tr!("world-model-name"), tr!("position-x")),
-                    three::OBJECT_Y => format!("{} {}", tr!("world-model-name"), tr!("position-y")),
-                    three::OBJECT_Z => tr!("world-panel-depth"),
-                    three::OBJECT_YAW => tr!("turn-round"),
-                    three::OBJECT_PITCH => tr!("turn-lean"),
-                    three::OBJECT_ROLL => tr!("turn-tilt"),
-                    three::OBJECT_SCALE => tr!("object-scale"),
-                    motion::POSITION_X | camera::X => tr!("position-x"),
-                    motion::POSITION_Y | camera::Y => tr!("position-y"),
-                    motion::SCALE | camera::SCALE => tr!("scale"),
-                    motion::ROTATION | camera::ANGLE => tr!("rotation"),
-                    motion::CENTER_X | camera::PIVOT_X => tr!("center-of-rotation-x"),
-                    motion::CENTER_Y | camera::PIVOT_Y => tr!("center-of-rotation-y"),
-                    motion::OPACITY | camera::OPACITY => tr!("opacity"),
-                    _ => key.to_owned(),
+            .enumerate()
+            .map(|(axis, &key)| {
+                let name = if let Some(joint) = source.joint {
+                    let label = match axis {
+                        0 => tr!("graph-joint-x"),
+                        1 => tr!("graph-joint-y"),
+                        _ => tr!("graph-joint-z"),
+                    };
+                    if joint.fixed(axis) {
+                        tr!("property-3d-locked", name = label.as_str())
+                    } else {
+                        label
+                    }
+                } else {
+                    match key {
+                        three::YAW => tr!("camera-angle"),
+                        three::PITCH => tr!("camera-height"),
+                        three::PAN_X => tr!("graph-camera-pan-x"),
+                        three::PAN_Y => tr!("graph-camera-pan-y"),
+                        three::DISTANCE => tr!("distance"),
+                        three::FOV => tr!("perspective"),
+                        three::MANGA => tr!("manga-perspective"),
+                        three::TRAVEL => tr!("world-flight-distance"),
+                        three::OBJECT_X => {
+                            format!("{} {}", tr!("world-model-name"), tr!("position-x"))
+                        }
+                        three::OBJECT_Y => {
+                            format!("{} {}", tr!("world-model-name"), tr!("position-y"))
+                        }
+                        three::OBJECT_Z => tr!("world-panel-depth"),
+                        three::OBJECT_YAW => tr!("turn-round"),
+                        three::OBJECT_PITCH => tr!("turn-lean"),
+                        three::OBJECT_ROLL => tr!("turn-tilt"),
+                        three::OBJECT_SCALE => tr!("object-scale"),
+                        motion::POSITION_X | camera::X => tr!("position-x"),
+                        motion::POSITION_Y | camera::Y => tr!("position-y"),
+                        motion::SCALE | camera::SCALE => tr!("scale"),
+                        motion::ROTATION | camera::ANGLE => tr!("rotation"),
+                        motion::CENTER_X | camera::PIVOT_X => tr!("center-of-rotation-x"),
+                        motion::CENTER_Y | camera::PIVOT_Y => tr!("center-of-rotation-y"),
+                        motion::OPACITY | camera::OPACITY => tr!("opacity"),
+                        _ => key.to_owned(),
+                    }
                 };
                 let count = animation
                     .and_then(|a| a.channel(key))
@@ -102,11 +124,19 @@ impl Graph {
                 }
             })
             .collect();
-        let channel_width = (area.width() - 3.0 * (side + gap) - 2.0 * gap).clamp(54.0, 6.0 * side);
+        let channel_width = (row.rect.width() - 3.0 * (side + gap)).clamp(1.0, 6.0 * side);
         let mut index = source.channel;
-        let response = wm_ui::dropdown("graph-channel", &mut index, &names)
-            .label(&tr!("graph-channel"))
-            .show_at(ui, row.take(channel_width), theme);
+        let response = wm_ui::dropdown(
+            (
+                "graph-channel",
+                source.entity.id(),
+                source.joint.map(|j| (j.model, j.index)),
+            ),
+            &mut index,
+            &names,
+        )
+        .label(&tr!("graph-channel"))
+        .show_at(ui, row.take(channel_width), theme);
         wm_ui::tooltip(response, &Tip::new(&tr!("graph-channel")), theme);
         if index != source.channel {
             source.channel = index;
@@ -120,7 +150,7 @@ impl Graph {
         }
         let at = Pick::key(source.time(source.frame));
         if wm_ui::icon_button("graph-add", icon("keyframe-add"), &tr!("add-keyframe"))
-            .enabled(!source.locked && at.index(source.keys()).is_none())
+            .enabled(!source.read_only() && at.index(source.keys()).is_none())
             .show_at(ui, row.square(), theme)
             .clicked()
         {
@@ -132,8 +162,13 @@ impl Graph {
                 action,
             );
         }
-        if wm_ui::icon_button("graph-delete", icon("minus"), &tr!("delete-keyframe"))
-            .enabled(!source.locked && self.selected.is_some())
+        let remove = if source.joint.is_some() && source.keys().len() == 1 {
+            tr!("graph-last-joint-key")
+        } else {
+            tr!("delete-keyframe")
+        };
+        if wm_ui::icon_button("graph-delete", icon("minus"), &remove)
+            .enabled(source.can_delete() && self.selected.is_some())
             .show_at(ui, row.square(), theme)
             .clicked()
             && let Some(pick) = self.selected.take()
@@ -141,8 +176,9 @@ impl Graph {
             action.edit = source.delete(pick);
         }
         if let Some(pick) = self.selected {
+            let rows = if source.joint.is_some() { 4.0 } else { 5.0 };
             if row.rect.width() < side * 11.5
-                && area.height() > 5.0 * side
+                && area.height() > rows * side
                 && area.width() >= 8.0 * side
             {
                 row.rect = Rect::from_min_max(
@@ -169,7 +205,7 @@ impl Graph {
             action.edit = Some(motion::enable_keyframes(source.entity.id(), true));
         }
         if row.rect.width() >= side * 2.0 {
-            let text = if source.locked {
+            let text = if source.read_only() {
                 tr!("graph-locked")
             } else if !keyed && !source.keys().is_empty() {
                 tr!("graph-disabled")
@@ -181,7 +217,7 @@ impl Graph {
                 Align2::LEFT_CENTER,
                 text,
                 theme.text_font(TextRole::Caption),
-                if source.locked {
+                if source.read_only() {
                     theme.danger()
                 } else {
                     theme.text_muted()
@@ -232,13 +268,23 @@ impl Graph {
             }
         };
         let before = ease;
-        let response = wm_ui::dropdown("graph-ease", &mut ease, &names)
-            .label(&tr!("keyframe-interpolation"))
-            .enabled(!source.locked)
-            .show_at(ui, row.take((4.1 * side).min(row.rect.width())), theme);
+        let compact = source.joint.is_some() && row.rect.width() < side * 11.5;
+        let ease_width = if compact {
+            row.rect.width() * 0.30
+        } else {
+            4.1 * side
+        };
+        let response = wm_ui::dropdown(
+            ("graph-ease", source.entity.id(), source.name(), key.time),
+            &mut ease,
+            &names,
+        )
+        .label(&tr!("keyframe-interpolation"))
+        .enabled(!source.read_only())
+        .show_at(ui, row.take(ease_width), theme);
         wm_ui::tooltip(response, &Tip::new(&tr!("graph-ease-help")), theme);
         if before != ease
-            && !source.locked
+            && !source.read_only()
             && let Some(ease) = Ease::ALL.get(ease)
         {
             action.edit = graph::set_ease(
@@ -275,16 +321,26 @@ impl Graph {
             .iter()
             .position(|&item| item == pick.side)
             .unwrap_or(0);
-        let response = wm_ui::dropdown("graph-part", &mut part, &labels)
-            .label(&tr!("graph-part"))
-            .enabled(parts.len() > 1)
-            .show_at(ui, row.take(2.5 * side), theme);
+        let part_width = if compact {
+            row.rect.width() * 0.27
+        } else {
+            2.5 * side
+        };
+        let response = wm_ui::dropdown(
+            ("graph-part", source.entity.id(), source.name(), pick.time),
+            &mut part,
+            &labels,
+        )
+        .label(&tr!("graph-part"))
+        .enabled(parts.len() > 1)
+        .show_at(ui, row.take(part_width), theme);
         wm_ui::tooltip(response, &Tip::new(&tr!("graph-part")), theme);
         if pick.side != parts[part] {
             pick.side = parts[part];
             self.selected = Some(pick);
         }
-        if row.rect.width() < side * 4.0 {
+        let minimum = if compact { 3.5 } else { 4.0 };
+        if row.rect.width() < side * minimum {
             return;
         }
         let Some(mut point) = display(source, pick, self.pending.and_then(|p| p.drag)) else {
@@ -311,7 +367,7 @@ impl Graph {
                 (
                     "graph-field",
                     source.entity.id(),
-                    source.channel,
+                    source.name(),
                     pick.time,
                     pick.side,
                     axis,
@@ -328,7 +384,7 @@ impl Graph {
             })
             .decimals(if axis == 0 && key { 0 } else { 3 })
             .step(if axis == 0 && key { 1.0 } else { 0.01 })
-            .enabled(!source.locked)
+            .enabled(!source.read_only())
             .show_at(ui, row.take(width), theme);
             let response = wm_ui::tooltip(response, &Tip::new(&label), theme);
             field_drag |= response.dragged();
@@ -336,7 +392,7 @@ impl Graph {
             change |= response.changed();
         }
         point[0] -= 1.0;
-        if source.locked || self.cancelled {
+        if source.read_only() || self.cancelled {
             return;
         }
         if field_drag {

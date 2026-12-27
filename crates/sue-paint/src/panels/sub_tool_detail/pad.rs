@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use egui::{Color32, PointerButton, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
+use egui::{PointerButton, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
 use sue_brush::buffer::{AREA, TILE};
 use sue_brush::input::{Device, Kind, Sample, Settings};
 use sue_brush::worker::{Brush, Canvas, Stroke};
@@ -142,11 +142,12 @@ impl Pad {
         Some(())
     }
 
-    fn show(&mut self, ui: &Ui, rect: Rect) {
-        let base = if self.dark {
-            Color32::from_gray(39)
+    fn show(&mut self, ui: &Ui, rect: Rect, theme: &Theme) {
+        // Keep the light and dark sides of the pad consistent across themes.
+        let base = if self.dark != theme.is_light() {
+            theme.void
         } else {
-            Color32::from_gray(250)
+            theme.text
         };
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::ZERO, base);
@@ -170,7 +171,8 @@ impl Pad {
                 Pos2::ZERO,
                 pos2(rect.width() / WIDTH as f32, rect.height() / HEIGHT as f32),
             );
-            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+            ui.painter()
+                .image(texture.id(), rect, uv, crate::panels::run_button::UNTINTED);
         }
     }
 
@@ -266,7 +268,7 @@ impl SuePaint {
             pad.failed = true;
         }
         let pad = &mut self.tool_palettes.pad;
-        pad.show(ui, rect);
+        pad.show(ui, rect, theme);
         if pad.failed {
             crate::dialogs::note(ui, &tr!("brush-pad-failed"), theme);
         } else if self.toolbox.current().tip.size > MAX_SIZE {

@@ -366,6 +366,25 @@ impl SuePaint {
                 self.extras.world.mode = mode;
                 return;
             }
+            Action::Poses(member) | Action::StepPose(member, _) => {
+                if self.active_figure(arena) == Some(member) {
+                    self.run(
+                        match action {
+                            Action::StepPose(_, false) => "figure.key.previous",
+                            Action::StepPose(_, true) => "figure.key.next",
+                            _ => "figure.library",
+                        },
+                        cx,
+                    );
+                }
+                return;
+            }
+            Action::KeyFigure(member) => {
+                if self.active_figure(arena) == Some(member) {
+                    self.key_figure(cx);
+                }
+                return;
+            }
             Action::KeyMember(member) => {
                 if crate::anim::timeline(arena, pic).is_none() {
                     self.run("anim.timeline.new", cx);

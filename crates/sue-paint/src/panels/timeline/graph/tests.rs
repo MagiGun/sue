@@ -13,6 +13,7 @@ fn source(arena: &Arena, layer: EntityId) -> Source<'_> {
         world: three::world::owner(arena, layer),
         locked: false,
         channel: 0,
+        joint: None,
     }
 }
 

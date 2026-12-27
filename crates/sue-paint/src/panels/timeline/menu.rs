@@ -60,6 +60,7 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.key.add"),
             Item("anim.key.delete"),
             Item("anim.key.layer"),
+            Item("figure.key"),
             Item("anim.key.layer_delete"),
             Item("anim.keyframes"),
             Item("anim.key.ease.hold"),

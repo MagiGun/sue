@@ -6,10 +6,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use sue_core::{Arena, EntityId, PixelFormat, REF, RasterTile2D};
+use sue_core::{Arena, Entity, EntityId, PixelFormat, REF, RasterTile2D};
 
 use super::gather::{Layer, Source, gather_stack};
 use super::{FrameView, LiveStroke, RenderOptions};
+use crate::anim::motion::figure::Sample as FigureSample;
 use crate::three::{self, View3D};
 
 #[cfg(test)]
@@ -36,6 +37,7 @@ struct Kept {
     camera: View3D,
     source: u64,
     frame: Option<Box<FrameView>>,
+    figure: Option<Box<FigureSample>>,
     pixels: RasterTile2D,
 }
 
@@ -71,6 +73,13 @@ fn shot_frame(view: &FrameView, ids: &HashSet<EntityId>) -> FrameView {
             .collect(),
         pins: view
             .pins
+            .iter()
+            .filter(|(id, _)| include(id))
+            .cloned()
+            .collect(),
+        // Hidden actors still move props attached to their joints.
+        figures: view
+            .figures
             .iter()
             .filter(|(id, _)| include(id))
             .cloned()
@@ -144,20 +153,22 @@ impl CameraRasters {
             let (Some(id), Source::Raster { raster, .. }) = (layer.id, &mut layer.source) else {
                 continue;
             };
-            let world = three::world::is_world(arena, id);
-            let keyed = view.and_then(|v| v.view_3d(id));
-            if !world && keyed.is_none() {
-                continue;
-            }
             let Ok(entity) = arena.get_by_id(id) else {
                 continue;
             };
-            let mut camera = keyed.unwrap_or_else(|| View3D::of(entity));
-            if entity.class() != three::CLASS
-                || (!world && camera == View3D::of(entity) && raster.format() == PixelFormat::Rgba8)
-            {
+            if entity.class() != three::CLASS {
                 continue;
             }
+            let world = three::world::is_camera(entity);
+            let figure = view.and_then(|v| v.figure(id));
+            let keyed = view.and_then(|v| v.view_3d(id));
+            let mut camera = if world {
+                keyed.unwrap_or_else(|| View3D::of(entity))
+            } else if let Some(camera) = isolated_camera(entity, raster.format(), keyed, figure) {
+                camera
+            } else {
+                continue;
+            };
             let size = [raster.width(), raster.height()];
             let mut stamp = DefaultHasher::new();
             let painting = ink.filter(|(owner, _, _)| *owner == id);
@@ -230,6 +241,7 @@ impl CameraRasters {
                 old.camera == camera
                     && old.source == source
                     && old.frame.as_deref() == sample.as_ref()
+                    && old.figure.as_deref() == figure
             });
             let current = if let Some(kept) = kept {
                 kept
@@ -245,13 +257,14 @@ impl CameraRasters {
                     painting.map(|(_, _, live)| live),
                 )
             } else {
-                draw(arena, id, &camera, size)
+                draw(arena, id, &camera, size, figure)
             } {
                 Kept {
                     camera,
                     source,
                     pixels,
                     frame: sample.map(Box::new),
+                    figure: figure.cloned().map(Box::new),
                 }
             } else {
                 // Missing model data still leaves the layer's saved image.
@@ -264,13 +277,29 @@ impl CameraRasters {
     }
 }
 
+/// Canvas and layered exports can both reuse the saved raster for a
+/// static model at its base camera. A sampled pose needs a fresh draw
+/// even if there are no camera keys.
+pub(super) fn isolated_camera(
+    layer: &Entity,
+    format: PixelFormat,
+    keyed: Option<View3D>,
+    figure: Option<&FigureSample>,
+) -> Option<View3D> {
+    if figure.is_some() {
+        return Some(keyed.unwrap_or_else(|| View3D::of(layer)));
+    }
+    keyed.filter(|camera| format != PixelFormat::Rgba8 || *camera != View3D::of(layer))
+}
+
 pub(super) fn draw(
     arena: &Arena,
     layer: EntityId,
     view: &View3D,
     size: [u32; 2],
+    figure: Option<&FigureSample>,
 ) -> Option<RasterTile2D> {
-    let buffers = three::buffers_of(arena, layer, view, size)?;
+    let buffers = three::buffers_at(arena, layer, view, size, figure)?;
     if view.shrink <= 1 {
         return three::draw(&buffers, view);
     }
