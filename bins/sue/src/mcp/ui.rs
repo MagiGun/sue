@@ -4,6 +4,18 @@ use super::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use std::time::Duration;
 
+/// AccessKit names static labels by their value. Do not take a text
+/// field's contents or other control values as accessible names.
+fn readable_label(node: &egui::accesskit::Node) -> Option<&str> {
+    let name = node.label().filter(|s| !s.trim().is_empty());
+    match node.role() {
+        egui::Role::Label => name.or_else(|| node.value()),
+        _ => name,
+    }
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+}
+
 /// Keep captures within a four-megapixel budget even on CPU-only agents.
 fn viewport(args: &Json) -> Result<[u32; 2], String> {
     let side = |name: &str| {
@@ -30,7 +42,7 @@ pub(super) struct Control {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_ui",
-        "List, hover or interact with live controls. Set the private viewport with width, height and optional interface and mode for Studio, tablet or phone layouts. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
+        "List, hover or interact with live controls. Label rows include visible static text for reading. Set the private viewport with width, height and optional interface and mode for Studio, tablet or phone layouts. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
         json!({
             "action":{"enum":["list","click","hover","leave","drag","key","text","scroll","wait","viewport"]},
             "width":{"type":"integer","minimum":240,"maximum":2560},"height":{"type":"integer","minimum":240,"maximum":2560},
@@ -156,15 +168,15 @@ impl Session {
                     pos2(b.x0 as f32, b.y0 as f32),
                     pos2(b.x1 as f32, b.y1 as f32),
                 ));
-                let label = node.label()?.trim();
-                if label.is_empty() || !rect.is_positive() {
+                let label = readable_label(node)?;
+                if !rect.is_positive() {
                     return None;
                 }
                 Some(Control {
                     label: label.chars().take(256).collect(),
                     role: format!("{:?}", node.role()),
                     rect,
-                    enabled: !node.is_disabled(),
+                    enabled: node.role() != egui::Role::Label && !node.is_disabled(),
                 })
             })
             .collect();
@@ -461,6 +473,22 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_labels_are_readable_without_exposing_input_values() {
+        use egui::{Role, accesskit::Node};
+        let mut label = Node::new(Role::Label);
+        label.set_value("  Compare both displays  ");
+        assert_eq!(readable_label(&label), Some("Compare both displays"));
+        let mut entry = Node::new(Role::TextInput);
+        entry.set_value("field contents");
+        assert_eq!(readable_label(&entry), None);
+        entry.set_label("Name");
+        assert_eq!(readable_label(&entry), Some("Name"));
+        let mut password = Node::new(Role::PasswordInput);
+        password.set_value("private");
+        assert_eq!(readable_label(&password), None);
+    }
 
     #[test]
     fn studio_viewport_limits_keep_small_and_large_profiles_usable() {

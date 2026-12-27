@@ -280,7 +280,7 @@ impl SueApplet for SuePaint {
     fn bar_ui(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
         self.follow_language(cx);
         let theme = cx.theme.clone();
-        let rect = ui.max_rect();
+        let rect = self.companion_bar(ui, ui.max_rect(), &theme);
         if cx.view.form_factor != sue_platform::FormFactor::Desktop
             && !crate::simple::studio_mode(cx)
         {
@@ -340,6 +340,7 @@ impl SueApplet for SuePaint {
     }
 
     fn project_replaced(&mut self, arena: &sue_core::Arena, path: Option<&Path>) {
+        self.companion_unlink();
         self.history_tips.clear();
         self.files.close();
         // Two saves of the same comic commonly reuse all picture and layer
@@ -692,6 +693,8 @@ impl SueApplet for SuePaint {
     fn tick(&mut self, cx: &mut AppletContext<'_>) -> sue_wm::Tick {
         if cx.view.page.as_ref().map(AppletId::as_str) != Some(ID) {
             self.shown = false;
+            // A tap sent at START must never undo a drawing on return.
+            self.companion_unlink();
             self.pause_storyboard(cx);
             self.settle(cx);
         }

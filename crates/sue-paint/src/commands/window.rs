@@ -456,6 +456,20 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .keys("Ctrl+Shift+Tab"),
     c(
+        "window.companion",
+        "companion-command",
+        "link",
+        |paint, _, _| paint.companion_open(),
+        |paint, facts, call| {
+            if paint.companion_linked() {
+                flag(true)
+            } else {
+                doc_open(paint, facts, call)
+            }
+        },
+    )
+    .with(Flags::PALETTE),
+    c(
         "window.new",
         "new-window",
         "duplicate",
@@ -997,6 +1011,7 @@ mod tests {
                             | "window.workspace.back"
                             | "window.layout.undo"
                             | "window.layout.redo"
+                            | "window.companion"
                     ),
                 "{name}"
             );

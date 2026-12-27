@@ -50,6 +50,7 @@ pub mod clip_io;
 mod colorsets;
 mod comic;
 mod commands;
+mod companion;
 mod dialogs;
 mod dock;
 mod extras;

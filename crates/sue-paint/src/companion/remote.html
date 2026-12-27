@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#17181b">
+<meta name="referrer" content="no-referrer">
+<title>{{title}}</title>
+<style>
+:root {
+    color-scheme: dark;
+    --base: #17181b;
+    --key: #303237;
+    --ink: #f5f5f7;
+    --mute: #adb1bb;
+    --accent: #99efd0;
+    --line: #42454c;
+    --pad: clamp(12px, 4vw, 24px);
+    --gap: clamp(7px, 1.2dvh, 12px);
+    --space: clamp(12px, 2.2dvh, 22px);
+    --icon: clamp(23px, 3.6dvh, 33px);
+    --type: clamp(13px, 1.8dvh, 16px);
+    --radius: clamp(12px, 1.9dvh, 17px);
+    --swatch: #ff8466;
+    font: 15px/1.25 system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    background: var(--base);
+    color: var(--ink);
+    -webkit-text-size-adjust: 100%;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body, h1, h2, p { margin: 0; }
+body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    padding: max(9px, env(safe-area-inset-top)) max(var(--pad), env(safe-area-inset-right))
+             max(var(--pad), env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    overscroll-behavior: none;
+}
+svg {
+    width: var(--icon);
+    height: var(--icon);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+    flex-shrink: 0;
+}
+.solid { fill: currentColor; stroke: none; }
+.defs { position: absolute; width: 0; height: 0; }
+h1 { font-size: clamp(17px, 2.5dvh, 22px); font-weight: 650; letter-spacing: -.03em; }
+h2 { color: var(--mute); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; font-weight: 650; }
+button, input {
+    font: inherit;
+    color: inherit;
+    border: 0;
+    padding: 0;
+    margin: 0;
+}
+button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    touch-action: manipulation;
+    cursor: pointer;
+    color: var(--ink);
+    background: var(--key);
+    border: 1px solid #ffffff0c;
+    border-top-color: #ffffff21;
+    border-radius: var(--radius);
+    box-shadow: 0 2px 1px #0007, inset 0 -2px #0002;
+    font-weight: 560;
+    font-size: var(--type);
+    overflow-wrap: anywhere;
+    position: relative;
+}
+button:disabled { opacity: .5; cursor: auto; }
+button:active:enabled { filter: brightness(1.2); transform: translateY(1px); box-shadow: none; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.primary { background: var(--accent); color: #11382d; }
+.quiet {
+    color: var(--mute);
+    min-height: 44px;
+    padding: 0 10px;
+    gap: 6px;
+    border: 1px solid var(--line);
+    background: transparent;
+    box-shadow: none;
+    border-radius: 12px;
+    font-size: 13px;
+}
+.quiet svg { width: 18px; height: 18px; }
+.row { display: flex; gap: var(--gap); align-items: center; }
+.spread { justify-content: space-between; }
+.mark { color: var(--accent); width: 36px; height: 36px; }
+
+/* Pairing and connection recovery */
+#gate {
+    width: 100%;
+    max-width: 340px;
+    margin: auto;
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    gap: 22px;
+    padding-block: 12px;
+}
+#gate .mark { width: 58px; height: 58px; }
+#gate h1 { font-size: 28px; margin-top: 10px; }
+#gate h2, dialog h2 { font-size: 19px; color: var(--ink); letter-spacing: -.02em; text-transform: none; }
+#gate p { font-size: 16px; color: var(--mute); line-height: 1.45; text-wrap: balance; }
+.stack { display: grid; gap: 16px; }
+.stack button { min-height: 54px; font-size: 16px; }
+#code, #check {
+    width: 100%;
+    text-align: center;
+    font: 600 32px/1.5 ui-monospace, monospace;
+    background: #222428;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 10px 0 10px .35em;
+    letter-spacing: .35em;
+    -webkit-user-select: text;
+    user-select: text;
+}
+#code::placeholder { color: #82868f; }
+#check { color: var(--accent); }
+#gate #message { color: #ffd3aa; }
+#message:empty { display: none; }
+dialog { color: inherit; border: 1px solid var(--line); background: #212327; border-radius: 22px; padding: 20px; width: min(94vw, 410px); max-height: 94dvh; }
+dialog::backdrop { background: #030508bd; }
+#confirm .row { margin-top: 22px; }
+#confirm button { flex: 1; min-height: 48px; }
+
+/* Shortcut pad */
+#pad {
+    margin: auto;
+    height: 100%;
+    width: 100%;
+    flex-shrink: 0;
+    max-height: 960px;
+    max-width: 520px;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    gap: var(--space);
+}
+header { min-height: 48px; }
+.brand { flex: 1; }
+.connected { display: flex; align-items: center; gap: 6px; color: var(--mute); font-size: 12px; margin-top: 2px; }
+.connected::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+#wait { color: #ffd3aa; font-size: 12px; }
+#feedback { text-align: right; color: var(--mute); font-size: 12px; }
+#feedback b { display: block; margin-top: 2px; font-size: 13px; color: var(--accent); font-weight: 600; }
+#feedback:has(b:empty) { display: none; }
+#keys {
+    display: grid;
+    grid-template-areas: "history" "tools" "view" "animation";
+    grid-template-rows: minmax(58px, 1fr) minmax(213px, 3.55fr) minmax(85px, 1.29fr) minmax(85px, 1.38fr);
+    gap: var(--space);
+}
+.group { display: grid; grid-template-rows: auto 1fr; gap: var(--gap); }
+.group h2 { padding-left: 3px; }
+.grid { display: grid; gap: var(--gap); grid-auto-rows: 1fr; }
+.grid button { padding: 4px; }
+.grid button[data-last] {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: #243c36;
+}
+.history { grid-area: history; grid-template-columns: 1.25fr 1fr; }
+.history button { font-size: 1.1em; gap: 12px; background: #393c43; }
+.history svg { width: 30px; height: 30px; }
+.tools { grid-area: tools; }
+.draw { grid-template-columns: repeat(3, 1fr); }
+.draw > button, .view button { flex-direction: column; gap: 5px; }
+#size {
+    grid-column: span 2;
+    display: grid;
+    grid-template-columns: 1fr 1.5fr 1fr;
+    align-items: stretch;
+    border-radius: var(--radius);
+    background: #222428;
+    color: var(--mute);
+    text-align: center;
+    font-size: var(--type);
+    font-weight: 550;
+}
+#size span { align-self: center; padding: 2px; }
+#size svg { width: 22px; height: 22px; }
+#open-color i, #preview {
+    background: var(--swatch);
+    border: 1px solid #ffffff4d;
+    border-radius: 50%;
+    width: var(--icon);
+    height: var(--icon);
+}
+#open-color i {
+    background: var(--applied, conic-gradient(#fa787f, #ffd275, #8cdcaf, #78c6ff, #b292fb, #fa787f));
+}
+.view { grid-area: view; }
+.view .grid { grid-template-columns: repeat(4, 1fr); }
+.animation { grid-area: animation; }
+.animation .grid { grid-template-columns: 1fr 1.4fr 1fr; }
+.animation button { flex-direction: column; gap: 3px; }
+.animation svg { width: 22px; height: 22px; }
+.animation .row { gap: 3px; font-size: 18px; font-weight: 600; }
+.animation .primary svg { width: 28px; height: 24px; }
+.animation .primary[data-last] { background: var(--accent); color: #11382d; box-shadow: inset 0 0 0 3px #11382d; }
+
+/* One color picker, docked on a tablet or opened from the Color key. */
+#dock { display: none; }
+#picker { display: grid; gap: var(--space); }
+#palette { width: min(94vw, 440px); padding: 16px; }
+#picker #color-title { font-size: 18px; text-transform: none; letter-spacing: -.02em; color: var(--ink); flex: 1; }
+#picker output { font: 600 15px ui-monospace, monospace; }
+#picker .quiet { width: 44px; }
+#preview { width: 28px; height: 28px; }
+#wheel {
+    width: min(70vw, 39dvh, max(135px, 94dvh - 410px), 340px);
+    max-width: 94%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    justify-self: center;
+    align-self: center;
+    position: relative;
+    touch-action: none;
+    background: radial-gradient(circle closest-side, #fff, #fff0),
+                conic-gradient(#f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+#wheel::before { content: ""; position: absolute; inset: 0; background: black; opacity: var(--shade, 0); border-radius: 50%; }
+#cursor {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 3px solid white;
+    box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0009;
+    transform: translate(-50%, -50%);
+}
+#options h2 { font-size: 11px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
+#options { display: grid; gap: var(--gap); }
+#options label { color: var(--mute); font-weight: 550; }
+#value { width: 100%; height: 44px; background: linear-gradient(to right, #000, var(--bright)) center / 100% 20px no-repeat; appearance: none; touch-action: pan-y; }
+#value::-webkit-slider-thumb { appearance: none; width: 17px; height: 32px; border-radius: 6px; background: white; box-shadow: 0 0 0 2px #0005; }
+#value::-moz-range-thumb { width: 17px; height: 32px; border: none; border-radius: 6px; background: white; box-shadow: 0 0 0 2px #0005; }
+.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.swatches button { height: 44px; background: transparent; box-shadow: none; border: none; }
+.swatches button::after { content: ""; width: min(85%, 42px); aspect-ratio: 1; border-radius: 50%; background: var(--chip); border: 1px solid #fff3; }
+.swatches [aria-pressed="true"]::after { outline: 2px solid var(--ink); outline-offset: 2px; }
+#send-color { min-height: 50px; font-size: 16px; }
+#send-color svg { width: 21px; height: 21px; }
+#dock #close { display: none; }
+
+@media (min-width: 740px) and (min-height: 620px) {
+    #pad { max-width: 980px; grid-template-columns: 1.16fr 1fr; }
+    header { grid-column: span 2; }
+    #dock { display: grid; padding: 2dvh; border-radius: 21px; background: #212327; border: 1px solid #ffffff0d; }
+    #picker { grid-template-rows: auto 1fr auto auto; }
+    #size { grid-column: span 3; grid-template-columns: 1fr 1.7fr 1fr; }
+    #open-color { display: none; }
+    #wheel { width: min(34vw, 100dvh - 490px, 340px); }
+}
+@media (max-height: 710px) {
+    :root { --space: 12px; --gap: 7px; }
+    body { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+    #options { gap: 5px; }
+    #palette #wheel { width: min(70vw, max(135px, 94dvh - 378px)); }
+    #dock #wheel { width: min(34vw, 100dvh - 440px); }
+}
+@media (max-width: 539px) and (max-height: 610px) {
+    :root { --space: 8px; --gap: 5px; --icon: 21px; }
+    #keys {
+        grid-template-rows: minmax(46px, 1fr) minmax(178px, 3.45fr) minmax(73px, 1.3fr) minmax(77px, 1.35fr);
+    }
+    #picker { gap: 8px; }
+    #palette { padding: 12px; }
+    #options { gap: 3px; }
+    #palette #wheel { width: min(70vw, max(120px, 94dvh - 344px)); }
+}
+@media (max-width: 355px) {
+    header .quiet { font-size: 0; gap: 0; width: 44px; }
+    h1 { font-size: 16px; }
+}
+@media (min-width: 540px) and (max-height: 619px) {
+    :root { --pad: 14px; --space: 11px; --gap: 6px; --icon: 23px; }
+    body { padding-block: max(5px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-bottom)); }
+    #pad { max-width: 1000px; }
+    #keys {
+        grid-template-columns: 1fr 1fr;
+        grid-template-areas: "tools history" "tools view" "tools animation";
+        grid-template-rows: minmax(48px, 1fr) minmax(77px, 1.33fr) minmax(79px, 1.36fr);
+        column-gap: 20px;
+    }
+    #gate { gap: 12px; max-width: 410px; }
+    #gate .mark { width: 34px; height: 34px; vertical-align: middle; margin-right: 8px; }
+    #gate h1 { display: inline; font-size: 22px; vertical-align: middle; }
+    #gate .stack { gap: 10px; }
+    #gate .stack button { min-height: 44px; }
+    #gate p { font-size: 14px; }
+    #code, #check { padding-block: 3px; }
+    #palette { width: min(94vw, 680px); padding: 12px 18px; }
+    #picker { grid-template-columns: .9fr 1.1fr; grid-template-rows: auto 1fr auto; gap: 6px 22px; }
+    #palette #wheel { grid-row: 1 / 4; width: min(35vw, 72dvh); }
+    #options { align-content: center; gap: 4px; }
+    #send-color { min-height: 44px; }
+}
+@media (min-width: 540px) and (max-width: 645px) and (max-height: 619px) {
+    :root { --type: 12px; }
+    .view .grid { grid-template-columns: 1.18fr 1.1fr .86fr .86fr; }
+    .grid button { padding-inline: 1px; }
+}
+@media (min-width: 540px) and (max-height: 350px) {
+    :root { --space: 7px; --gap: 5px; }
+    #palette { padding: 6px 14px; }
+    #picker { row-gap: 3px; }
+    #options { gap: 2px; }
+    #options > div:first-child { display: grid; grid-template-columns: 84px 1fr; gap: 6px; font-size: 12px; }
+}
+</style>
+<body>
+<svg class="defs" aria-hidden="true">
+  <symbol id="mark" viewBox="0 0 36 36">
+    <rect x="2" y="3" width="13" height="13" rx="4" class="solid"/>
+    <rect x="21" y="3" width="12" height="12" rx="4"/>
+    <rect x="3" y="21" width="12" height="12" rx="4"/>
+    <path d="m21 25 8-6 6 6-6 8-10 2z" class="solid"/>
+    <path d="m19 35 7-7" stroke="#17181b"/>
+    <circle cx="26" cy="28" r="2" fill="#17181b" stroke="none"/>
+  </symbol>
+  <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+<main id="gate">
+  <div><svg class="mark" aria-hidden="true"><use href="#mark"/></svg><h1>{{title}}</h1></div>
+  <form id="pair" class="stack" autocomplete="off" novalidate>
+    <p><label for="code">{{enter-code}}</label></p>
+    <input id="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+           aria-label="{{code}}" placeholder="000000" spellcheck="false" required>
+    <button id="submit" class="primary" data-pair="{{pair}}" data-pairing="{{pairing}}" disabled>{{pair}}</button>
+  </form>
+  <section id="pending" class="stack" hidden>
+    <h2>{{approve}}</h2>
+    <output id="check"></output>
+    <p>{{compare}}</p>
+    <button data-leave>{{cancel}}</button>
+  </section>
+  <section id="interrupted" class="stack" hidden>
+    <h2>{{interrupted}}</h2>
+    <p>{{uncertain}}</p>
+    <button id="retry" class="primary">{{retry}}</button>
+    <button data-leave>{{leave}}</button>
+  </section>
+  <p role="alert" id="message" data-rejected="{{pair-error}}" data-ended="{{ended}}"
+     data-unreachable="{{unreachable}}" data-rate="{{rate}}"></p>
+</main>
+
+<main id="pad" hidden>
+  <header class="row">
+    <svg class="mark" aria-hidden="true"><use href="#mark"/></svg>
+    <div class="brand">
+      <h1>{{title}}</h1>
+      <div class="connected">{{connected}}</div>
+    </div>
+    <output id="feedback" aria-live="polite">{{last-sent}}<b id="sent"></b></output>
+    <output id="wait" hidden>{{busy}}</output>
+    <button class="quiet" id="leave" aria-label="{{leave}}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8m-3-8h11m-4-4 4 4-4 4"/></svg>
+      {{leave}}
+    </button>
+  </header>
+
+  <div id="keys">
+    <div class="history grid">
+      <button data-cmd="undo">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="m10 5-6 6 6 6M4 11h12a8 8 0 0 1 8 8v3" stroke-width="2.3"/></svg>
+        {{undo}}
+      </button>
+      <button data-cmd="redo">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="m18 5 6 6-6 6m6-6H12a8 8 0 0 0-8 8v3" stroke-width="2.3"/></svg>
+        {{redo}}
+      </button>
+    </div>
+    <section class="tools group">
+      <h2>{{tools}}</h2>
+      <div class="draw grid">
+        <button data-cmd="pen">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="m3 25 3-13 9-4 5 5-4 9zM3 25l7-7M14 7l4-4 7 7-4 4z"/>
+            <circle cx="11.5" cy="16.5" r="2.2"/>
+          </svg>
+          {{pen}}
+        </button>
+        <button data-cmd="pencil">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M3 25l2-7L20 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L10 23zM5 18l5 5m7-17 5 5M8 20 19.5 8.5"/>
+          </svg>
+          {{pencil}}
+        </button>
+        <button data-cmd="brush">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M11 15c2.5-4 12-14 14-12s-8 11.5-12 14m-4-3c-6 .5-2 7-7 9 8 4 13-1 11-6a4.5 4.5 0 0 0-4-3z"/>
+            <path d="M3 23c3 1 5-1 6-4 0 4-1 5-2 5" class="solid"/>
+          </svg>
+          {{brush}}
+        </button>
+        <button data-cmd="eraser">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="m3 15 12-12a2 2 0 0 1 3 0l7 7a2 2 0 0 1 0 3L14 24H9l-6-6a2 2 0 0 1 0-3zm6-6 10 10m-5 5h11"/>
+          </svg>
+          {{eraser}}
+        </button>
+        <button data-cmd="blend">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M14 2c-1 4-9 10-9 15a9 9 0 1 0 18 0c0-5-8-11-9-15z"/>
+            <path d="M5 17q5-4 9 0t9 0M9 20q2 3 6 3"/>
+          </svg>
+          {{blend}}
+        </button>
+        <button data-cmd="fill">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="m2 15 11-11 10 10-11 11zM6 3l7 9M4 16h16"/>
+            <path d="M24 17c-1 2-3 4-3 6a3 3 0 0 0 6 0c0-2-2-4-3-6z" class="solid"/>
+          </svg>
+          {{fill}}
+        </button>
+        <div id="size">
+          <button data-cmd="size_down" aria-label="{{size-down}}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16" stroke-width="2.4"/></svg>
+          </button>
+          <span>{{size}}</span>
+          <button data-cmd="size_up" aria-label="{{size-up}}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16" stroke-width="2.4"/></svg>
+          </button>
+        </div>
+        <button id="open-color" aria-haspopup="dialog"><i></i>{{color}}</button>
+      </div>
+    </section>
+    <section class="view group">
+      <h2>{{view}}</h2>
+      <div class="grid">
+        <button data-cmd="zoom_out">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m19 19 6 6M8 12h8"/></svg>
+          {{zoom-out}}
+        </button>
+        <button data-cmd="zoom_in">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m19 19 6 6M8 12h8m-4-4v8"/></svg>
+          {{zoom-in}}
+        </button>
+        <button data-cmd="fit">
+          <svg viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M3 9V5h5m12 0h5v4m0 10v4h-5M8 23H3v-4"/><rect x="7" y="9" width="14" height="10" rx="1"/>
+          </svg>
+          {{fit}}
+        </button>
+        <button data-cmd="flip">
+          <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 3v22M3 21h7V7zm22 0h-7V7z"/></svg>
+          {{flip}}
+        </button>
+      </div>
+    </section>
+    <section class="animation group">
+      <h2>{{animation}}</h2>
+      <div class="grid">
+        <button data-cmd="previous">
+          <span class="row" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 5v14m13-14L8 12l10 7z"/></svg>&minus;1</span>
+          {{previous}}
+        </button>
+        <button data-cmd="play" class="primary">
+          <svg viewBox="0 0 28 24" aria-hidden="true"><path d="M2 4v16l12-8zM18 4h3v16h-3zm6 0h3v16h-3z" class="solid"/></svg>
+          {{play}}
+        </button>
+        <button data-cmd="next">
+          <span class="row" aria-hidden="true">+1<svg viewBox="0 0 24 24"><path d="M19 5v14M6 5l10 7-10 7z"/></svg></span>
+          {{next}}
+        </button>
+      </div>
+    </section>
+  </div>
+  <aside id="dock"></aside>
+</main>
+
+<dialog id="confirm" aria-labelledby="disconnect">
+  <h2 id="disconnect">{{disconnect}}</h2>
+  <div class="row">
+    <button id="cancel" autofocus>{{cancel}}</button>
+    <button class="primary" data-leave>{{leave}}</button>
+  </div>
+</dialog>
+<dialog id="palette" aria-labelledby="color-title">
+  <div id="picker">
+    <div class="row">
+      <h2 id="color-title">{{color}}</h2>
+      <i id="preview"></i><output id="hex"></output>
+      <button id="close" aria-label="{{close}}" class="quiet" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cross"/></svg>
+      </button>
+    </div>
+    <div id="wheel" role="group" tabindex="0" aria-label="{{wheel}}" aria-description="{{adjust}}">
+      <i id="cursor"></i>
+    </div>
+    <div id="options">
+      <div>
+        <div class="row spread"><label for="value">{{value}}</label><output id="percent" for="value"></output></div>
+        <input type="range" id="value" min="0" max="255" value="255">
+      </div>
+      <h2 hidden id="recent-title">{{recent}}</h2>
+      <div id="recent" class="swatches"></div>
+      <h2>{{swatches}}</h2>
+      <div id="swatches" class="swatches"></div>
+    </div>
+    <button class="primary" id="send-color">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 9-18 9 3-9zM6 12h14"/></svg>
+      <span id="send-label">{{send-color}}</span>
+    </button>
+  </div>
+</dialog>
+<!-- local-slot -->
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const form = byId("pair"), code = byId("code"), submit = byId("submit");
+const message = byId("message"), retry = byId("retry"), check = byId("check");
+const pad = byId("pad"), palette = byId("palette"), confirmLeave = byId("confirm");
+const keys = byId("keys"), feedback = byId("feedback"), sent = byId("sent"), wait = byId("wait");
+const sendLabel = byId("send-label"), sendText = sendLabel.textContent;
+let session = null;
+let pollTimer, busyTimer;
+
+// All credentials live only on this page. Never redirect or replay an action.
+async function post(path, token, command) {
+    if (typeof globalThis.localSuePair === 'function') return globalThis.localSuePair(path, token, command);
+    const headers = path === "/pair" ? {"X-Sue-Code": token} : {"X-Sue-Ticket": token};
+    if (path === "/send") headers["Content-Type"] = "text/plain";
+    return fetch(path, {
+        method: "POST", mode: "same-origin", redirect: "error", credentials: "omit",
+        cache: "no-store", headers, body: command, signal: AbortSignal.timeout(5000),
+        keepalive: path === "/leave"
+    });
+}
+
+function show(id, reason) {
+    if (id !== "pad") {
+        palette.close();
+        confirmLeave.close();
+        clearTimeout(pollTimer);
+    }
+    byId("gate").hidden = id === "pad";
+    for (const view of [form, byId("pending"), byId("interrupted"), pad]) {
+        view.hidden = view.id !== id;
+    }
+    message.textContent = message.dataset[reason] || "";
+}
+
+function prepare() {
+    code.value = code.value.replace(/[^0-9]/g, "");
+    submit.disabled = code.value.length !== 6;
+    message.textContent = "";
+}
+
+function end(reason, release = false) {
+    const current = session;
+    session = null;
+    if (release && current?.ticket) post("/leave", current.ticket).catch(() => {});
+    check.textContent = code.value = sent.textContent = "";
+    document.querySelector("[data-last]")?.removeAttribute("data-last");
+    clearBusy();
+    code.disabled = false;
+    submit.textContent = submit.dataset.pair;
+    resetColors();
+    prepare();
+    show("pair", reason);
+}
+
+function schedule() {
+    clearTimeout(pollTimer);
+    if (session && !document.hidden && byId("interrupted").hidden) {
+        pollTimer = setTimeout(readState, pad.hidden ? 1200 : 15000);
+    }
+}
+
+async function readState() {
+    const current = session;
+    if (!current?.ticket || current.checking || current.sending || document.hidden) return;
+    // A slow poll must not dismiss the warning from a newer failed send.
+    const before = current.ready;
+    current.checking = true;
+    retry.disabled = true;
+    try {
+        const response = await post("/state", current.ticket);
+        const state = response.ok ? await response.json() : null;
+        if (current !== session) return;
+        if (response.status === 403) return end("ended");
+        if (before !== current.ready) return;
+        if (state?.status === "connected") {
+            current.approved = true;
+            check.textContent = "";
+            show("pad");
+        } else if (state?.status === "pending" && !current.approved) {
+            if (Date.now() >= current.expires) return end("ended", true);
+            show("pending");
+        } else {
+            show("interrupted", response.status === 429 ? "rate" : "unreachable");
+            return;
+        }
+        schedule();
+    } catch {
+        if (current === session && before === current.ready) show("interrupted", "unreachable");
+    } finally {
+        current.checking = false;
+        retry.disabled = false;
+    }
+}
+
+async function pair() {
+    if (session || !/^[0-9]{6}$/.test(code.value)) return;
+    const current = {};
+    session = current;
+    code.disabled = submit.disabled = true;
+    submit.textContent = submit.dataset.pairing;
+    try {
+        const response = await post("/pair", code.value);
+        const data = response.ok ? await response.json() : null;
+        if (session !== current) return;
+        if (!response.ok) return end(response.status === 429 ? "rate" : "rejected");
+        if (typeof data?.ticket !== "string" || !/^[!-~]{1,256}$/.test(data.ticket) ||
+            typeof data.check !== "string" || !/^[0-9]{4}$/.test(data.check)) {
+            return end("unreachable");
+        }
+        code.value = "";
+        current.ticket = data.ticket;
+        current.expires = Date.now() + 60000;
+        check.textContent = data.check;
+        show("pending");
+        schedule();
+    } catch {
+        if (session === current) end("unreachable");
+    }
+}
+
+function clearBusy() {
+    clearTimeout(busyTimer);
+    wait.hidden = true;
+    feedback.hidden = false;
+    sendLabel.textContent = sendText;
+}
+
+function busy() {
+    clearTimeout(busyTimer);
+    feedback.hidden = true;
+    wait.hidden = false;
+    if (palette.open) sendLabel.textContent = wait.textContent;
+    busyTimer = setTimeout(clearBusy, 800);
+}
+
+// One flight, no queue. A selection means "last sent", never desktop state.
+async function send(command, label, button) {
+    const current = session;
+    if (!current?.approved || pad.hidden || document.hidden) return;
+    const now = performance.now();
+    if (current.sending || now < current.ready) return busy();
+    current.sending = true;
+    current.ready = now + 50;
+    clearTimeout(pollTimer);
+    try {
+        const response = await post("/send", current.ticket, command);
+        if (session !== current) return;
+        if (response.status === 403) return end("ended");
+        if (response.status === 429) {
+            current.ready = performance.now() + 800;
+            busy();
+        } else if (response.status === 204) {
+            clearBusy();
+            sent.textContent = label;
+            keys.querySelector("[data-last]")?.removeAttribute("data-last");
+            button.setAttribute("data-last", "");
+            if (command.startsWith("color=")) {
+                rememberColor(label);
+                if (hex.value === label) palette.close();
+            }
+        } else {
+            return show("interrupted", "unreachable");
+        }
+        schedule();
+    } catch {
+        if (session === current) show("interrupted", "unreachable");
+    } finally {
+        current.sending = false;
+    }
+}
+
+form.addEventListener("submit", event => {
+    event.preventDefault();
+    pair();
+});
+code.addEventListener("input", prepare);
+retry.addEventListener("click", readState);
+byId("leave").addEventListener("click", () => confirmLeave.showModal());
+byId("cancel").addEventListener("click", () => confirmLeave.close());
+document.querySelectorAll("[data-leave]").forEach(button => {
+    button.addEventListener("click", () => end(undefined, true));
+});
+document.addEventListener("visibilitychange", () => {
+    clearTimeout(pollTimer);
+    if (!document.hidden && byId("interrupted").hidden) readState();
+});
+window.addEventListener("pagehide", () => end(undefined, true));
+document.addEventListener("keydown", event => {
+    if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+});
+keys.querySelectorAll("[data-cmd]").forEach(button => {
+    const command = button.dataset.cmd;
+    const label = button.getAttribute("aria-label") || button.lastChild.textContent.trim();
+    button.addEventListener("click", () => send(command, label, button));
+});
+
+// Hue runs clockwise from red at the top. The wheel and swatches only
+// edit the draft. One explicit tap sends a single opaque sRGB color.
+const docked = matchMedia("(min-width: 740px) and (min-height: 620px)");
+const openColor = byId("open-color"), wheel = byId("wheel"), cursor = byId("cursor");
+const value = byId("value"), hex = byId("hex"), recent = byId("recent");
+const colors = ["#F7F5F1", "#202128", "#FF8466", "#FFCF5A", "#70D3BB", "#99A5FF"];
+let hue, saturation;
+function layout() {
+    if (docked.matches) palette.close();
+    (docked.matches ? byId("dock") : palette).append(byId("picker"));
+}
+docked.addEventListener("change", layout);
+layout();
+openColor.addEventListener("click", () => palette.showModal());
+byId("close").addEventListener("click", () => palette.close());
+
+function rgb(brightness) {
+    function channel(offset) {
+        const k = (offset + hue / 60) % 6;
+        const c = brightness * (1 - saturation * Math.max(0, Math.min(k, 4 - k, 1)));
+        return Math.round(c).toString(16).padStart(2, "0");
+    }
+    return ("#" + channel(5) + channel(3) + channel(1)).toUpperCase();
+}
+
+function updateColor() {
+    const level = value.valueAsNumber;
+    const angle = hue * Math.PI / 180;
+    cursor.style.left = (50 + 50 * saturation * Math.sin(angle)) + "%";
+    cursor.style.top = (50 - 50 * saturation * Math.cos(angle)) + "%";
+    wheel.style.setProperty("--shade", 1 - level / 255);
+    value.style.setProperty("--bright", rgb(255));
+    byId("percent").value = Math.round(level * 100 / 255) + "%";
+    hex.value = rgb(level);
+    document.documentElement.style.setProperty("--swatch", hex.value);
+    document.querySelectorAll(".swatches button").forEach(button => {
+        button.setAttribute("aria-pressed", String(button.getAttribute("aria-label") === hex.value));
+    });
+}
+
+function choose(color) {
+    const [r, g, b] = color.slice(1).match(/../g).map(n => parseInt(n, 16));
+    const v = Math.max(r, g, b);
+    const delta = v - Math.min(r, g, b);
+    const sector = v === r ? g - b : v === g ? b - r : r - g;
+    const offset = v === r ? 0 : v === g ? 120 : 240;
+    hue = delta ? (offset + sector / delta * 60 + 360) % 360 : 0;
+    saturation = v ? delta / v : 0;
+    value.value = v;
+    updateColor();
+}
+
+function swatch(color) {
+    const button = document.createElement("button");
+    button.style.setProperty("--chip", color);
+    button.setAttribute("aria-label", color);
+    button.addEventListener("click", () => choose(color));
+    return button;
+}
+
+function rememberColor(color) {
+    openColor.style.setProperty("--applied", color);
+    const other = Array.from(recent.children).filter(b => b.getAttribute("aria-label") !== color);
+    recent.replaceChildren(swatch(color), ...other.slice(0, 5));
+    byId("recent-title").hidden = false;
+    updateColor();
+}
+
+function resetColors() {
+    openColor.style.removeProperty("--applied");
+    recent.replaceChildren();
+    byId("recent-title").hidden = true;
+    choose(colors[2]);
+}
+
+function point(event) {
+    const box = wheel.getBoundingClientRect();
+    const x = (event.clientX - box.left) * 2 / box.width - 1;
+    const y = (event.clientY - box.top) * 2 / box.height - 1;
+    hue = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+    saturation = Math.min(1, Math.hypot(x, y));
+    updateColor();
+}
+wheel.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    wheel.setPointerCapture(event.pointerId);
+    point(event);
+});
+wheel.addEventListener("pointermove", event => {
+    if (wheel.hasPointerCapture(event.pointerId)) point(event);
+});
+wheel.addEventListener("keydown", event => {
+    switch (event.key) {
+        case "ArrowLeft": hue = (hue + 359) % 360; break;
+        case "ArrowRight": hue = (hue + 1) % 360; break;
+        case "ArrowUp": saturation = Math.min(1, saturation + .01); break;
+        case "ArrowDown": saturation = Math.max(0, saturation - .01); break;
+        default: return;
+    }
+    event.preventDefault();
+    updateColor();
+});
+value.addEventListener("input", updateColor);
+byId("send-color").addEventListener("click", () => send("color=" + hex.value, hex.value, openColor));
+byId("swatches").append(...colors.map(swatch));
+resetColors();
+
+function pairFromHash() {
+    const fragment = location.hash;
+    if (fragment) history.replaceState(null, "", location.href.split("#")[0]);
+    if (!session && /^#[0-9]{6}$/.test(fragment)) {
+        code.value = fragment.slice(1);
+        pair();
+    }
+}
+window.addEventListener("hashchange", pairFromHash);
+pairFromHash();
+</script>
+</body>
+</html>

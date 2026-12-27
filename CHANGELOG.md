@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Add Window > Companion for a paired shortcut pad. Choose tools and
+  colors, change brush size, undo, adjust the view and control playback.
+  Desktop and mobile size and opacity commands now respect brush locks.
+
 - Share painting brushes and groups with their artwork in .suebrush files.
   Review imports, keep duplicates separate and protect desktop .sue saves
   against changes by another editor, including after recovery.

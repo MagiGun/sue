@@ -10,6 +10,7 @@ license.workspace = true
 
 [dependencies]
 egui.workspace = true
+qrcode = { version = "0.14.1", default-features = false }
 sue-ai.workspace = true
 sue-brush.workspace = true
 sue-core.workspace = true

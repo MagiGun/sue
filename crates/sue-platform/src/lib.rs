@@ -26,6 +26,11 @@
 pub mod android;
 mod audio;
 pub mod camera;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod companion;
+#[cfg(target_arch = "wasm32")]
+#[path = "web/companion.rs"]
+pub mod companion;
 mod desktop;
 mod device;
 pub mod fs;

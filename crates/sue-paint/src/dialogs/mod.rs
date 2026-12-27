@@ -200,6 +200,7 @@ pub(crate) enum Dialog {
     /// Edit, Colorize: the line art, the hint layer and the blur.
     Colorize(ColorizeDialog),
     Shade(Box<shading::Review>),
+    Companion,
     /// The Hand Scanner: the camera poses the 3D hand (its camera,
     /// tracker and the pose to go back to live on the studio).
     HandScanner,
@@ -579,6 +580,9 @@ impl Dialog {
             )
             .fixed(sue_wm::fonts::MANAGE_SIZE.y)
             .enter_is_the_bodys(),
+            Dialog::Companion => {
+                Look::new(tr!("companion-title"), Form, Footer::close()).enter_is_the_bodys()
+            }
             Dialog::Shade(review) => Look::new(tr!("shade-title"), Form, review.footer()),
             Dialog::Colorize(_) => Look::new(tr!("colorize"), Form, Footer::none()),
             Dialog::HandScanner => Look::new(tr!("hand-scanner-title"), Wide, ok()),
@@ -792,6 +796,7 @@ impl SuePaint {
             Dialog::Timelapse(dialog) => dialog.ui(ui, theme),
             Dialog::Perspective(perspective) => perspective_ui(ui, perspective, theme),
             Dialog::Correction(_, filter, ..) => self.correction_dialog_ui(ui, filter, cx, theme),
+            Dialog::Companion => self.companion_panel(ui, cx, theme),
             Dialog::Shade(review) => review.show(ui, theme),
             Dialog::Colorize(colorize) => colorize_ui(ui, colorize, theme),
             Dialog::HandScanner => self.hand_scanner_ui(ui, cx, theme),
@@ -905,6 +910,10 @@ impl SuePaint {
             Dialog::SimpleTone(tone) => self.simple_tone_ok(cx, &tone),
             Dialog::Anim(dialog) => self.anim_dialog_ok(cx, *dialog),
             Dialog::Color(color) => self.color_dialog_ok(cx, color),
+            Dialog::Companion => {
+                self.companion_dismiss();
+                cx.notify(tr!("companion-on"));
+            }
             Dialog::Shade(_) => unreachable!("shade completes before recording"),
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
             Dialog::HandScanner => self.hand_scanner_end(cx, true),
@@ -981,6 +990,7 @@ impl SuePaint {
             | Dialog::Anim(_)
             | Dialog::Shade(_)
             | Dialog::Colorize(_) => {}
+            Dialog::Companion => self.companion_dismiss(),
             Dialog::Color(color) => self.color_dialog_cancel(cx, color),
             Dialog::HandScanner => self.hand_scanner_end(cx, false),
         }

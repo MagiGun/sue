@@ -646,6 +646,7 @@ pub(crate) struct Clip {
 /// Sue Paint.
 pub struct SuePaint {
     pub(crate) toolbox: Toolbox,
+    pub(crate) companion: crate::companion::Companion,
     pub(crate) main: [u8; 3],
     pub(crate) sub: [u8; 3],
     pub(crate) sub_active: bool,
@@ -1174,6 +1175,7 @@ impl Default for SuePaint {
         );
         Self {
             toolbox: Toolbox::default(),
+            companion: crate::companion::Companion::default(),
             main: [0, 0, 0],
             sub: [255, 255, 255],
             sub_active: false,

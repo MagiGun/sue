@@ -2348,3 +2348,25 @@ the destination, use Save As to preserve both sets of work. Recovery
 keeps the version you actually opened, even after an autosave. Earlier
 recovery notes with no version ask for a destination. These checks do
 not merge edits or cover file provider and browser downloads.
+
+### Use a phone or a second window as a controller
+
+Open a canvas and choose Window > Companion. The installed studio can
+use a phone's browser on trusted private Wi-Fi. Choose the local address
+for that network or This device only, then Start pairing. Scan the QR
+code on the phone or enter the address and six digits. Check that both
+screens show the same four digits before choosing Allow controller.
+Connections to the installed app use plain HTTP. Keep the code private.
+Use a different connection if you do not trust everyone on this network.
+
+In web Sue, start pairing and choose Open controller. Put that window
+beside the canvas or on a second display in the same browser. The canvas
+must stay visible. This mode stays in the browser, so use an installed
+studio to pair a separate phone.
+
+Tap the tool, size, view, undo or playback controls. Drag on the color
+wheel and tap Send color when ready. Recent colors last for this session.
+The pad shows the last control it sent. If Sue is busy drawing, typing,
+picking colors or showing a dialog, finish the edit and tap again. Locked
+brushes keep their size. Use the link in the top bar or Window > Companion
+to stop. A different canvas or leaving Paint also ends the connection.

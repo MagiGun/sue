@@ -5120,3 +5120,23 @@ checks use the current page's virtual filesystem, without cross-tab locks.
 Headless drops that open a brush review set pending_review. The agent
 reads the error serial from Shell for each operation, independently of
 notice expiry or repeated copies of the same message.
+
+### Use a phone or a second window as a controller
+
+Companion is opt in. Opening the panel lists addresses. Start pairing
+creates one temporary host. The installed host binds one loopback or
+private IPv4 address, serves a fixed localized page and takes a bounded
+set of taps. Headless sessions use loopback only. A phone submits a
+six-digit code and the studio checks a four-digit approval identifier.
+The controller receives no document or project path. LAN traffic is
+unencrypted. Use a trusted private network.
+
+Web uses a Blob and BroadcastChannel in the same storage partition.
+A visibility change clears the queue and advances a dispatch cutoff.
+The invitation rotates after five minutes. Pending approval times out
+after one minute. The host expires after ten idle minutes. A tap expires
+after one second. The studio maps fixed words or a six-digit RGB color
+to local operations. Other commands, filenames and shortcuts are not
+accepted. Sessions are bound to one picture and end on project or page
+replacement. The controller does not mirror the desktop or confirm
+that a delivered command changed the document.

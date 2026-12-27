@@ -172,6 +172,8 @@ continue. A successful dispatch alone does not mean the document changed.
 Use `{"action":"list","query":"OK"}` to find a button and
 `{"action":"click","control":"ID"}` with its current token. Controls belong
 to one layout. Search again after editing, resizing or switching panels.
+Static text such as instructions or warnings appears as read-only
+`Label` rows. The value of a text field is not used as its name.
 UI positions are window points. The initial viewport is 1440 by 900. Use `canvas_bounds`
 from `sue_state` when positioning a drop. Use `sue_file` to answer or cancel
 a pending picker. Folder selection is unsupported.

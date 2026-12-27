@@ -621,6 +621,9 @@ impl SuePaint {
     }
 
     fn close_picture(&mut self, picture: EntityId) {
+        if self.picture() == Some(picture) {
+            self.companion_unlink();
+        }
         self.files.close_question = None;
         self.closed.insert(picture);
         self.docs.retain(|doc| doc.picture != picture);

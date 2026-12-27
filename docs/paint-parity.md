@@ -702,6 +702,20 @@ color areas on a separate transparent layer. The controls and results
 differ from Clip Studio. Multi-layer analysis and separate lights are
 still work to do.
 
+## Companion and brush library update
+
+The original Connect to smartphone and Companion Mode entries are
+now partial. In the installed app, Window > Companion pairs a phone
+browser on trusted private Wi-Fi. In web Sue, use a second window in
+the same browser. Tools, color, size, view, history and timeline
+controls are available. The controller does not mirror the canvas or
+manage files. The shortcut layout is fixed.
+
+Sub Tool can import and export a .suebrush file with one preset or a
+group and its tip and texture data. Save checks the open desktop Sue
+project for competing changes. Sharing these files does not provide
+live collaboration or a cloud account.
+
 ## The plan
 
 Work goes by how much people miss each feature, and by what unblocks

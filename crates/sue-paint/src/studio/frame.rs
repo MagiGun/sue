@@ -279,6 +279,7 @@ impl SuePaint {
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);
+        self.companion_tick(ui, cx);
         // The palette is drawn after the canvas is prepared. It renews
         // its preview each pass. Closing the entire palette cancels too.
         let preview = self.layer_palette.take_blend_preview();

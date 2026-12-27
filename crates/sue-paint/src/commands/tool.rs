@@ -35,7 +35,10 @@ impl SuePaint {
     /// Changes the brush size of the current sub tool by one step: a
     /// fifth of it, at least one pixel.
     fn step_brush(&mut self, bigger: bool) {
-        let tip = &mut self.toolbox.current_mut().tip;
+        let Some(row) = self.toolbox.settings_mut() else {
+            return;
+        };
+        let tip = &mut row.tip;
         tip.size = if bigger {
             (tip.size * 1.2).max(tip.size + 1.0)
         } else {
@@ -49,7 +52,10 @@ impl SuePaint {
     /// 1 to 100 percent, as Clip Studio Paint's Reduce and Increase
     /// opacity do.
     fn step_opacity(&mut self, more: bool) {
-        let tip = &mut self.toolbox.current_mut().tip;
+        let Some(row) = self.toolbox.settings_mut() else {
+            return;
+        };
+        let tip = &mut row.tip;
         tip.opacity = stepped_opacity(tip.opacity, more);
         self.readout = Some(Readout::of(ReadoutOf::Opacity));
     }

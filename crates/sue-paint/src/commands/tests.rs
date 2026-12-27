@@ -514,6 +514,7 @@ fn the_palette_offers_what_it_offered() {
             "anim.cel.assign_many",
             "anim.cel.create_supported",
             "anim.key.edit_keyed",
+            "window.companion",
             "window.workspace.manage",
             "window.interface.auto",
             "window.interface.desktop",
@@ -580,7 +581,7 @@ fn the_palette_offers_what_it_offered() {
     // the File menu keeps the short "Open...".
     assert_eq!(palette[1].label, "Open Picture...");
     assert_eq!(palette[2].label, "Open Comic Pages...");
-    assert_eq!(palette[3].label, "Recover imported lettering...");
+    assert_eq!(palette[3].label, "Recover Imported Lettering...");
     assert_eq!(palette[4].label, "Import Report");
     assert_eq!(palette[5].label, "Export as PNG...");
     let menus = crate::menus::menus();

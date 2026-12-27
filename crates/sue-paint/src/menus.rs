@@ -377,6 +377,8 @@ pub fn menus() -> Vec<Menu> {
         sub(&tr!("workspace"), workspace_items(&[], None)),
         item("window.layout.undo"),
         item("window.layout.redo"),
+        SEP,
+        item("window.companion"),
     ];
     window.extend(palette_items());
     // One Material palette entry per folder: the palette open at it.
