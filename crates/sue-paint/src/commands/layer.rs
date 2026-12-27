@@ -47,6 +47,15 @@ fn overlap_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState 
 /// folder alone (it is baked into one layer), or a layer alone in a
 /// folder cel (the cel is merged).
 fn merge_selected_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    // On a blank timing the selected folder represents the whole track.
+    if paint.doc().is_some_and(|doc| {
+        doc.layer
+            .into_iter()
+            .chain(doc.picked.iter().copied())
+            .any(|id| crate::anim::is_animation_folder(facts.arena, id))
+    }) {
+        return when(false);
+    }
     let folder = paint
         .layer()
         .is_some_and(|layer| doc::is_folder(facts.arena, layer));
@@ -86,7 +95,7 @@ fn merge_down_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemSta
     let arena = facts.arena;
     let picture = paint.picture().unwrap_or_default();
     let below_raster = paint.layer_info(arena).is_some_and(|info| {
-        if info.kind == LayerKind::Paper {
+        if info.kind == LayerKind::Paper || crate::anim::is_animation_folder(arena, info.id) {
             return false;
         }
         let stack = doc::layers(arena, picture);

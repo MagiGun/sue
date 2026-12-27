@@ -14,6 +14,9 @@ use crate::composite::{RenderOptions, render_view};
 #[cfg(test)]
 mod mergelight;
 
+#[cfg(test)]
+mod cel_merge;
+
 // ----- Text layers -------------------------------------------------------------------
 
 /// The class of a text layer.
@@ -216,17 +219,43 @@ pub fn add_vector_layer(
 /// The edit that merges the picked `ids` of `picture` (Merge Selected
 /// Layers): what they show together, effects, masks, modes and folders
 /// baked, in the lowest picked raster layer, or with a folder picked in a
-/// new layer in the topmost one's place (see [`super::merge_picked`]).
+/// new layer in the topmost one's place.
 /// Hidden layers are left out. Returns the merged layer.
 ///
 /// # Errors
-/// If fewer than two layers and no folder are picked, or one is locked.
+/// If fewer than two layers and no folder are picked, a layer is locked,
+/// or the operation would flatten an animation folder.
 pub fn merge_layers(
     arena: &Arena,
     picture: EntityId,
     ids: &[EntityId],
 ) -> Result<(Edit, EntityId), String> {
-    super::merge_picked(arena, picture, ids)
+    let members = ids
+        .iter()
+        .any(|&id| is_folder(arena, id))
+        .then(|| super::with_members(arena, picture, ids));
+    check_cel_merge(arena, members.as_deref().unwrap_or(ids).iter().copied())?;
+    super::picked::merge_picked(arena, picture, ids)
+}
+
+// A folder cel is a drawing and can be merged. The animation folder
+// containing all the drawings may be selected on a blank frame. It
+// must survive both manual merges and recorded actions, including a
+// merge of an enclosing group.
+fn check_cel_merge(arena: &Arena, ids: impl IntoIterator<Item = EntityId>) -> Result<(), String> {
+    use crate::anim;
+
+    for id in ids {
+        if anim::is_animation_folder(arena, id) {
+            return Err(tr!("merge-animation-folder"));
+        }
+        if anim::outside_animation(arena, Some(id)) != Some(id)
+            && !anim::editing::range::layer_editable(arena, id)
+        {
+            return Err(tr!("timeline-locked-rows"));
+        }
+    }
+    Ok(())
 }
 
 /// A new vector layer right above `below` (or at the top) holding
@@ -292,6 +321,7 @@ pub fn delete(layer: EntityId) -> DespawnEntity {
 /// opacity, and removes it. Returns the edit and the layer merged into.
 ///
 /// # Errors
+/// If the selection contains an animation folder or a locked drawing.
 /// If there is no raster layer right below, either is not 8-bit RGBA,
 /// or the merge would overwrite a live world, split one up or separate
 /// a generated light from its drawing.
@@ -319,6 +349,7 @@ pub fn merge_down(
     if below.locked {
         return Err(tr!("is-locked", name = below.name));
     }
+    check_cel_merge(arena, block.iter().copied().chain([below.id]))?;
     super::picked::standalone_pixels(arena, below.id)?;
     super::check_world_selection(arena, picture, &block)?;
     let light = merge_light(arena, &stack, index, below)?;

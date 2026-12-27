@@ -38,6 +38,8 @@ pub use kinds::{
     MATERIAL_TILE, MATERIAL_X, MATERIAL_Y, Placement, material_image, new_fill_layer,
     new_gradient_layer, new_material_layer, set_gradient,
 };
+// Keep the older entry point subject to the same cel guards.
+pub use layers::merge_layers as merge_picked;
 pub use layers::{
     CORRECTION, CORRECTION_FILTER, REFERENCE, TEXT, add_layer_pixels, add_layers_pixels, add_paper,
     add_raster_layer, add_raster_layer_at, add_vector_layer, add_vector_lines, delete, duplicate,
@@ -56,8 +58,8 @@ pub use palette::{
 };
 pub(crate) use picked::duplicate_block;
 pub use picked::{
-    check_world_selection, delete_layers, duplicate_layers, folder_insert, merge_picked,
-    move_layers, outermost, rasterize_any, rasterizes, set_layers, with_members,
+    check_world_selection, delete_layers, duplicate_layers, folder_insert, move_layers, outermost,
+    rasterize_any, rasterizes, set_layers, with_members,
 };
 
 use sue_core::txn::{Batch, RasterEdit, RasterPatch, Relate, SetProperty, SpawnEntity};

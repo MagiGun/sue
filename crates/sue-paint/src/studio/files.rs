@@ -5,6 +5,7 @@ mod comic;
 mod photo;
 mod photoshop;
 mod replace;
+pub(super) mod review;
 mod world_drop;
 
 use std::collections::HashMap;
@@ -46,6 +47,8 @@ pub(crate) struct Files {
     comic: Option<comic::Loading>,
     import_details: bool,
     issues_only: bool,
+    /// File > Import Report. Does not enqueue announcements or open windows.
+    pub(super) review: review::Review,
     /// The canvas and revision that asked for a duplicate's destination.
     clip_pick: Option<(EntityId, u64)>,
     photoshop_pick: Option<(EntityId, u64, bool)>,
@@ -855,8 +858,11 @@ impl SuePaint {
             (Some(picture), Some(Landing::World(world, point))) => {
                 let mut layer = Entity::new(name, rgba).with_class(class::LAYER);
                 metadata.attach(&mut layer);
-                if self.drop_drawing(cx, picture, world, layer, point)? && place {
-                    cx.notify(tr!("comic-placed"));
+                if self.drop_drawing(cx, picture, world, layer, point)? {
+                    self.files.review.placed(picture, &file, place, ignored);
+                    if place {
+                        cx.notify(tr!("comic-placed"));
+                    }
                 }
             }
             (Some(picture), _) => {
@@ -883,6 +889,7 @@ impl SuePaint {
                 let id = layer.id();
                 let spawn = doc::landed(&cx.world.arena, picture, self.layer(), layer);
                 if Self::apply(cx, spawn) {
+                    self.files.review.placed(picture, &file, place, ignored);
                     if let Some(doc) = self.doc_mut() {
                         doc.layer = Some(id);
                         doc.picked.clear();
@@ -953,8 +960,8 @@ impl SuePaint {
     }
 
     /// Opens a Clip Studio file as a new canvas with its layers, or into
-    /// the current canvas. Save on the new canvas asks once where to go; the status bar says what
-    /// became of layers that did not convert exactly.
+    /// the current canvas. File > Import Report retains conversion details
+    /// even when the destination already has its own report.
     pub(super) fn open_clip(
         &mut self,
         cx: &mut AppletContext<'_>,
@@ -973,11 +980,9 @@ impl SuePaint {
                 crate::clip_io::into_picture(&cx.world.arena, picture, current, &doc, &label)
                     .map_err(failed)?;
             if Self::apply(cx, edit) && !report.exact() {
-                cx.notify(tr!(
-                    "clip-report-opened",
-                    file = file,
-                    summary = report.summary()
-                ));
+                let summary = report.summary();
+                self.files.review.clip(picture, file, &summary);
+                cx.notify(tr!("clip-report-opened", file = file, summary = summary));
             }
             return Ok(());
         }
@@ -1033,7 +1038,9 @@ impl SuePaint {
         if let Some(picture) = self.picture().filter(|_| as_layer) {
             let below = self.doc().and_then(|doc| doc.layer);
             let edit = crate::psd_io::import(&cx.world.arena, picture, below, psd)?;
-            Self::apply(cx, edit);
+            if Self::apply(cx, edit) {
+                self.files.review.photoshop(picture, file, &source);
+            }
             return Ok(None);
         }
         let image = Entity::empty(name.to_owned(), class::IMAGE)
@@ -1137,6 +1144,9 @@ impl SuePaint {
                         self.panels.timeline = true;
                     }
                     if ignored {
+                        self.files
+                            .review
+                            .placed(picture, &file_name(path), false, ignored);
                         cx.notify(tr!("photo-profile-ignored", file = file_name(path)));
                     }
                     if let Some(layer) = layer

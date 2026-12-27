@@ -629,12 +629,13 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         },
     )
     .with(Flags::PALETTE),
-    c(
+    on(
         "file.import_report",
         "open-comic-report",
         "info",
         |paint, _, _| paint.show_import_report(),
     )
+    .state(|paint, _, _| when(paint.doc().is_some() || paint.files.has_brush_report()))
     .with(Flags::PALETTE),
     c(
         "file.recent.clear",

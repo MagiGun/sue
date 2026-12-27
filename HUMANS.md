@@ -2580,3 +2580,15 @@ Ask the agent to check the eye highlights before and after a color
 change. For a transparent PNG, request `sue_preview` with the new file
 name and `paper` set to false. Hide any painted background layers too.
 A still can be saved directly without a timeline.
+
+### Protecting drawings and checking imports
+
+Use File > Import Report to review conversion issues. An information
+button beside Float indicates unread items. Opening the report clears
+the indicator. A brush warning stays available even before opening a
+picture. Routine success notifications remain optional.
+
+When a blank exposure selects the whole animation folder, step to the
+drawing you want to work on before merging. Merge Selected Layers can
+still turn one unlocked drawing folder into a single cel. The rest of
+the drawings and their timing stay available. Undo restores the group.

@@ -74,7 +74,18 @@ impl SuePaint {
         // Float stays fixed. A narrow split view can pan the controls, while
         // their paint and hit targets stay entirely inside the free interval.
         let pad = theme.space(Space::P8);
-        let right = strip.right() - if self.bare { gap } else { side + gap * 2.0 };
+        let review = !self.bare
+            && strip.width() >= pad + 3. * (side + gap)
+            && self
+                .picture()
+                .is_some_and(|id| self.files.import_attention(&cx.world.arena, id));
+        let reserved = if review { side + gap } else { 0. };
+        let right = strip.right()
+            - if self.bare {
+                gap
+            } else {
+                side + gap * 2.0 + reserved
+            };
         let left = (strip.left() + pad).min(right);
         let available = Rect::from_min_max(pos2(left, strip.top()), pos2(right, strip.bottom()));
         let mut inner = crate::panels::child(ui, available, "status-strip");
@@ -219,9 +230,30 @@ impl SuePaint {
         {
             self.toggle_canvas_window(cx);
         }
+        // Import details stay available from File after the first read.
+        // Neither a successful import nor a narrow strip needs more chrome.
+        if review
+            && keyed_icon_button(
+                ui,
+                float.translate(Vec2::new(-reserved, 0.)),
+                "sue-paint-import-report",
+                sue_wm::icons::Icon::Info,
+                (
+                    &tr!("import-review-ready"),
+                    &self.shortcut_of("file.import_report"),
+                ),
+                theme,
+            )
+            .clicked()
+        {
+            self.run("file.import_report", cx);
+        }
         let bar = Rect::from_min_max(
             pos2(controls + gap, strip.center().y - SCROLLBAR / 2.0),
-            pos2(float.left() - gap, strip.center().y + SCROLLBAR / 2.0),
+            pos2(
+                float.left() - gap - reserved,
+                strip.center().y + SCROLLBAR / 2.0,
+            ),
         );
         let salt = match column {
             Column::Main => "sue-paint-scroll-h",

@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Review conversion warnings under File > Import Report. Keep brush,
+  profile and placed layer details in reach without a stream of pop-ups.
+  Prevent Merge Down and Merge Selected Layers from flattening an
+  animation folder on a blank exposure.
+
 - Draw curves and fills with pressure, organize editable layers and
   inspect artwork through the local MCP. Agents can read color samples,
   bounds, coverage and a text grid or request a preview. Export a

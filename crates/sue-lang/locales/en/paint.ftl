@@ -5990,3 +5990,18 @@ material-library-conflict = Another window changed the material library. Sue wil
 material-kept-copy = The library could not finish removing a file. A copy remains at { $name }.
 
 tip-nib = Nib
+
+merge-animation-folder = Select a drawing inside the animation folder. Merging the folder would erase its other drawings.
+
+## On-demand import review
+import-review-ready = Import Report has items to check
+import-review-heading = Recent import details
+import-review-brush-file = Brush import this session / { $file }
+import-review-placed = Imported into this canvas / { $file }
+import-review-brush-preview = Some materials use low-resolution previews. For sharper marks, import the brush again with its full-size tip or paper.
+import-review-brush-missing = A brush tip or paper was missing. Check the strokes and reimport with the missing material.
+import-review-brush-save = Some brush pictures could not be saved for next time. Check that you can write to the materials folder and import again.
+import-review-brush-skip = These brushes could not be added. Check the source package for usable presets and tips.
+import-review-check-clip = Open the original as a separate canvas to check its layers and any settings that belong to the whole picture.
+import-review-check-psd = Compare the imported layers with the original Photoshop file before editing.
+import-review-check-profile = Sue could not apply the embedded color profile. Check the colors against the original before exporting.

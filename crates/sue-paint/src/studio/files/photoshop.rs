@@ -30,7 +30,7 @@ pub(super) struct Review {
     details: Vec<String>,
 }
 
-fn details(features: PsdFeatures) -> Vec<String> {
+pub(super) fn details(features: PsdFeatures) -> Vec<String> {
     let mut names = Vec::new();
     if features.text {
         names.push(tr!("psd-text"));
@@ -93,6 +93,7 @@ impl Source<'_> {
             (f.objects, "ps-objects"),
             (f.adjustments, "ps-adjustments"),
             (f.other, "ps-other"),
+            (f.profile_ignored, "ps-profile"),
             (self.deep, "ps-depth"),
         ] {
             if set {

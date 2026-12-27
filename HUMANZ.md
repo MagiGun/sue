@@ -5348,3 +5348,16 @@ Window inspection uses the offscreen image only when available.
 The command, input and file boundaries of the private session still
 apply. Tests cover locked ancestors, stale revisions, ambiguous names,
 atomicity and transparent PNGs.
+
+### Protecting drawings and checking imports
+
+Picture edits check the selected layers, enclosed layers and the
+Merge Down target before constructing a destructive transaction. This
+also protects actions played from the palette. Locks on a drawing,
+a parent or an associated timing row are checked at edit time.
+
+The session keeps import notes for up to 24 recent groups, grouped by
+destination picture, and separately records issues with brush imports.
+The project replacement path clears the old picture references. The
+existing report and copy action include these details even when routine
+notifications are hidden.

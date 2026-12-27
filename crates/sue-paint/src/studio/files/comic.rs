@@ -14,7 +14,7 @@ use sue_platform::fs;
 use sue_wm::ui::{Answer, Dialog, Space, checkbox};
 use sue_wm::{AppletContext, Theme};
 
-use super::{SuePaint, file_name, has_extension};
+use super::{SuePaint, file_name, has_extension, review};
 use crate::{clip_io, doc, story};
 
 const FILE_LIMIT: usize = 128 << 20;
@@ -271,6 +271,8 @@ impl SuePaint {
     }
 
     pub(crate) fn show_import_report(&mut self) {
+        let picture = self.picture();
+        self.files.review.read(picture);
         self.files.import_details = true;
         self.files.issues_only = false;
     }
@@ -292,49 +294,28 @@ impl SuePaint {
             dialog = dialog.alternate(tr!("import-details-pages"));
         }
         let mut copied = false;
+        let sheet = Sheet::new(picture, &self.files.review);
         let result = dialog
             .show(ctx, |ui| {
-                let Some(image) = picture else { return };
-                let psd = image.property("sue.paint.psd_import");
-                let Some(Value::List(rows)) =
-                    psd.or_else(|| image.property("sue.paint.clip_import"))
-                else {
+                let Some(sheet) = &sheet else {
                     ui.label(tr!("import-details-empty"));
                     return;
                 };
-                let labels = rows.iter().filter_map(Entry::of).collect::<Vec<_>>();
-                let editable = labels.iter().filter(|line| line.text).count();
-                let review = labels.iter().filter(|line| line.review).count();
-                let heading = tr!(
-                    "import-details-for",
-                    page = image.name(),
-                    count = labels.len()
-                );
-                let total = tr!("import-details-body", count = editable, review = review);
-                ui.strong(&heading);
-                ui.label(&total);
-                ui.weak(if psd.is_some() {
-                    tr!("import-photoshop-intro")
-                } else {
-                    tr!("import-details-intro")
-                });
+                ui.strong(&sheet.heading);
+                if let Some((total, intro)) = &sheet.description {
+                    ui.label(total);
+                    ui.weak(intro);
+                }
                 ui.add_space(theme.space(Space::P8));
                 ui.horizontal_wrapped(|ui| {
                     if sue_wm::ui::button("copy-report", &tr!("import-details-copy"))
                         .show(ui, theme)
                         .clicked()
                     {
-                        let mut report = format!("{heading}\n{total}\n");
-                        for entry in &labels {
-                            report.push_str(&format!(
-                                "{}  |  {}  |  {}\n",
-                                entry.name, entry.kind, entry.status
-                            ));
-                        }
-                        ctx.copy_text(report);
+                        ctx.copy_text(sheet.text());
                         copied = true;
                     }
-                    if review > 0
+                    if sheet.can_filter()
                         && checkbox(
                             "issues",
                             &tr!("import-details-review"),
@@ -347,7 +328,13 @@ impl SuePaint {
                     }
                 });
                 ui.add_space(theme.space(Space::P8));
-                for item in labels
+                for note in &sheet.notes {
+                    ui.separator();
+                    ui.add(egui::Label::new(egui::RichText::new(&note.title).strong()).wrap());
+                    ui.add(egui::Label::new(&note.detail).wrap());
+                }
+                for item in sheet
+                    .labels
                     .iter()
                     .filter(|item| !self.files.issues_only || item.review)
                 {
@@ -374,6 +361,74 @@ impl SuePaint {
     }
 }
 
+/// A view of the active page and the relevant recent imports, created
+/// only on demand. Copy uses these same rows, including extra caveats.
+pub(super) struct Sheet<'a> {
+    heading: String,
+    description: Option<(String, String)>,
+    labels: Vec<Entry<'a>>,
+    notes: Vec<review::Note>,
+}
+
+impl<'a> Sheet<'a> {
+    pub(super) fn new(picture: Option<&'a Entity>, recent: &review::Review) -> Option<Self> {
+        let notes = recent.notes(picture);
+        let Some((image, (rows, psd))) =
+            picture.and_then(|image| review::rows(image).map(|rows| (image, rows)))
+        else {
+            return (!notes.is_empty()).then(|| Self {
+                heading: tr!("import-review-heading"),
+                description: None,
+                labels: Vec::new(),
+                notes,
+            });
+        };
+        let labels = rows.iter().filter_map(Entry::of).collect::<Vec<_>>();
+        let editable = labels.iter().filter(|line| line.text).count();
+        let review = labels.iter().filter(|line| line.review).count() + notes.len();
+        let heading = tr!(
+            "import-details-for",
+            page = image.name(),
+            count = labels.len()
+        );
+        let total = tr!("import-details-body", count = editable, review = review);
+        let intro = if psd {
+            tr!("import-photoshop-intro")
+        } else {
+            tr!("import-details-intro")
+        };
+        Some(Self {
+            heading,
+            description: Some((total, intro)),
+            labels,
+            notes,
+        })
+    }
+
+    pub(super) fn can_filter(&self) -> bool {
+        self.labels.iter().any(|entry| entry.review)
+            || (!self.notes.is_empty() && !self.labels.is_empty())
+    }
+
+    pub(super) fn text(&self) -> String {
+        let mut report = format!("{}\n", self.heading);
+        if let Some((total, _)) = &self.description {
+            report.push_str(total);
+            report.push('\n');
+        }
+        for note in &self.notes {
+            report.push_str(&format!("{}\n{}\n", note.title, note.detail));
+        }
+        for entry in &self.labels {
+            report.push_str(&format!(
+                "{}  |  {}  |  {}\n",
+                entry.name, entry.kind, entry.status
+            ));
+        }
+        report
+    }
+}
+
 struct Entry<'a> {
     name: &'a str,
     kind: String,
@@ -384,21 +439,10 @@ struct Entry<'a> {
 
 impl<'a> Entry<'a> {
     fn of(row: &'a Value) -> Option<Self> {
-        let Value::List(columns) = row else {
-            return None;
-        };
-        let [
-            Value::Text(name),
-            Value::Text(kind),
-            Value::Text(status),
-            Value::Bool(approx),
-        ] = columns.as_slice()
-        else {
-            return None;
-        };
+        let (name, kind, status, review) = review::columns(row)?;
         let text = kind == "text";
-        let review = *approx || status != "ok" || kind == "pixels";
-        let kind = match kind.as_str() {
+        let profile = kind == "ps-profile";
+        let kind = match kind {
             "text" => tr!("import-details-text"),
             "vector" => tr!("import-details-vector"),
             "pixels" => tr!("import-details-pixels"),
@@ -413,9 +457,11 @@ impl<'a> Entry<'a> {
             "ps-effects" => tr!("psd-effects"),
             "ps-objects" => tr!("psd-objects"),
             "ps-depth" => tr!("psd-depth"),
+            "ps-profile" => tr!("psd-profile-ignored"),
             _ => tr!("import-details-layer"),
         };
-        let status = match status.as_str() {
+        let status = match status {
+            _ if profile => tr!("import-review-check-profile"),
             "font" => tr!("import-details-font"),
             "kept" => tr!("import-details-kept"),
             "missing" => tr!("import-details-lost"),

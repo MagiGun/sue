@@ -424,6 +424,7 @@ impl SueApplet for SuePaint {
         self.files.project_marks.clear();
         self.files.reverted = None;
         self.files.written.clear();
+        self.files.reset_import_review();
         self.save_ask = None;
         self.saved_at.clear();
         self.save_targets.clear();

@@ -287,6 +287,15 @@ impl SuePaint {
                 return;
             }
         };
+        self.add_imported_brushes(cx, &file, brushes);
+    }
+
+    pub(super) fn add_imported_brushes(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        file: &str,
+        brushes: Vec<sue_io::brushes::ImportedBrush>,
+    ) {
         let tool = self.toolbox.tool();
         let tool = if tool.paints() && tool != crate::tools::Tool::Eraser {
             tool
@@ -296,11 +305,14 @@ impl SuePaint {
         let folder = crate::materials::location(cx);
         let mut added = 0;
         let mut status = sue_io::brushes::sut::MaterialStatus::default();
+        let mut issues = super::files::review::Brushes::default();
         let mut saved = true;
         for brush in brushes {
             let Some((sub, kept)) = downloaded_sub_tool(tool, &brush, folder.as_deref()) else {
+                issues.skipped(&brush.name);
                 continue;
             };
+            issues.added(&brush.name, brush.status, kept);
             status.thumbnail |= brush.status.thumbnail;
             status.missing |= brush.status.missing;
             saved &= kept;
@@ -308,13 +320,10 @@ impl SuePaint {
             added += 1;
         }
         if added == 0 {
-            cx.fail(tr!("no-brush-in-file", file = file.as_str()));
+            cx.fail(tr!("no-brush-in-file", file = file));
         } else {
-            let mut notes = vec![tr!(
-                "brushes-added-from",
-                count = added,
-                file = file.as_str()
-            )];
+            self.files.review.brushes(file, issues);
+            let mut notes = vec![tr!("brushes-added-from", count = added, file = file)];
             if status.thumbnail {
                 notes.push(tr!("brush-import-thumbnail"));
             }
