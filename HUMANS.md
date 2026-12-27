@@ -2291,3 +2291,15 @@ in that file are readable in Sue. Keep the original for Clip Studio.
 For older pages imported into Sue, choose File > Recover imported lettering.
 Check the list and restore the emphasis in one undoable edit. Layers where
 the original lettering cannot be matched safely are left alone.
+
+### Previewing layer modes and switching screens
+
+Open the blend list in the Layer palette. Move over an item or use the
+arrow keys to see the effect on the canvas. Choose one to apply it, or
+press Escape to return to the original mode. This works on a folder too.
+
+If the whole page was fitted to the canvas, it stays fitted when you
+resize the workspace or turn the phone. A custom zoom, pan or rotation
+stays yours. Use the shortcut button on a phone. In wider touch layouts
+a finger can also reveal the edge bar. Pens can draw to the edge.
+Switching to Simple releases any held shortcut keys.

@@ -41,6 +41,9 @@ pub struct FrameView {
     /// Layers and folders whose opacity their keyframes set at this frame
     /// (0 to 1), in place of their own.
     pub opacities: Vec<(EntityId, f32)>,
+    /// A mode under consideration in the Layer palette. Only the canvas
+    /// carries this override, so exports and the layer itself stay intact.
+    pub blend_preview: Option<(EntityId, sue_model::BlendMode)>,
     /// Each layer with a palette color shows its drawing in that color,
     /// as its layer color would, the picture itself unchanged (Layer
     /// Settings, Display palette colors on canvas).
@@ -225,6 +228,13 @@ pub fn flatten_view(
 }
 
 impl Compositor {
+    /// Whether the last sync already saw these document revisions. A
+    /// palette preview may repaint a clean tab without editing the picture.
+    #[must_use]
+    pub fn same_document(&mut self, arena: &Arena) -> bool {
+        self.signature(arena) == self.seen
+    }
+
     /// How the layers show now: the animation frame's view, if one is set.
     #[must_use]
     pub fn view(&self) -> Option<&FrameView> {

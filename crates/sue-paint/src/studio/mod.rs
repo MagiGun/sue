@@ -124,8 +124,8 @@ pub(crate) fn opens(path: &Path) -> bool {
 pub(crate) struct Doc {
     pub picture: EntityId,
     pub view: View,
-    /// Last room available while the page was on a touch device.
-    pub touch_viewport: Option<egui::Vec2>,
+    /// Last size of this view, including desktop to touch transitions.
+    pub fit_viewport: Option<egui::Vec2>,
     pub compositor: Compositor,
     pub layer: Option<EntityId>,
     /// The animation frame shown (from 0).
@@ -167,7 +167,7 @@ impl Doc {
         Self {
             picture,
             view: View::default(),
-            touch_viewport: None,
+            fit_viewport: None,
             compositor: Compositor::new(picture),
             layer: None,
             frame: 0,

@@ -172,7 +172,7 @@ continue. A successful dispatch alone does not mean the document changed.
 Use `{"action":"list","query":"OK"}` to find a button and
 `{"action":"click","control":"ID"}` with its current token. Controls belong
 to one layout. Search again after editing, resizing or switching panels.
-UI positions are window points in a 1440 by 900 viewport. Use `canvas_bounds`
+UI positions are window points. The initial viewport is 1440 by 900. Use `canvas_bounds`
 from `sue_state` when positioning a drop. Use `sue_file` to answer or cancel
 a pending picker. Folder selection is unsupported.
 
@@ -246,3 +246,22 @@ with other cels hidden and retained. A Clip Studio cover can show one frame
 while Sue keeps the live exposures. New timing edits are stored for Sue.
 Other applications may interpret a different set of layers or timing.
 Render a World Space shot with `sue_preview` before exchanging its pixels.
+
+## Checking another layout
+
+The initial viewport is 1440 by 900. A `sue_ui` viewport change resizes
+only the private session. The same picture stays open. Use
+`{"action":"viewport","width":390,"height":844,"interface":"phone","mode":"studio"}`
+to inspect Studio at phone width, or switch to a tablet at 1180 by 820.
+Use a width and height between 240 and 2560 and no more than 4,194,304
+pixels. Omit interface and mode to keep the current choices. Restore the
+desktop with `{"action":"viewport","width":1440,"height":900,"interface":"desktop"}`.
+This simulates the layout. Input remains a single pointer. Use
+`sue_state.project_revision` to check for artwork changes. The session
+`revision` used by `if_revision` also tracks layout settings.
+
+List the controls again after resizing. To inspect a menu before choosing
+an item, send `{"action":"hover","control":"ID"}`. Hover also accepts
+window coordinates. Use `{"action":"leave"}` to move off the window or the
+Escape key to dismiss a menu. GPU sessions can capture the window with
+`sue_preview`. CPU sessions can still list controls and render the artwork.

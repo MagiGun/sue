@@ -156,9 +156,10 @@ impl<P: DockPanel> DockLayout<P> {
         {
             // Reordering within a tab strip is handled by TabStrip.
             // This is a new arrival over a different floating group.
-            let mut tabs = self
-                .stack_tabs(anchor)
-                .into_iter()
+            let order = self.stack_tabs(anchor);
+            let mut tabs = order
+                .iter()
+                .copied()
                 .filter_map(|p| {
                     let pass = ui.ctx().cumulative_pass_nr();
                     let (_, r) = ui
@@ -168,7 +169,7 @@ impl<P: DockPanel> DockLayout<P> {
                 })
                 .collect::<Vec<_>>();
             tabs.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
-            if let Some((target, marker)) = tab_insertion(hint, &tabs, at) {
+            if let Some((target, marker)) = tab_insertion(hint, &order, &tabs, at) {
                 drop = target;
                 hint = marker;
             }

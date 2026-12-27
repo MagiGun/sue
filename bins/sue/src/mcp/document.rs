@@ -37,8 +37,9 @@ pub(super) fn preview_tool() -> Tool {
 
 impl Session {
     pub(super) fn state(&mut self, a: &Json) -> Answer {
-        let mut status = json!({"applet":self.runtime.shell.page().map(AppletId::as_str),
+        let mut status = json!({"viewport":self.viewport,"applet":self.runtime.shell.page().map(AppletId::as_str),
             "window_capture":self.painter.textures.is_some(),
+            "project_revision":self.runtime.engine.world.arena.revision(),
             "undo_steps":self.runtime.engine.history.depth()});
         if let Ok(pic) = self.picture() {
             let arena = &self.runtime.engine.world.arena;
@@ -60,7 +61,7 @@ impl Session {
             let end = (start + 80).min(layers.len());
             status["layers"]=Json::Array(layers[start..end].iter().map(|l|json!({
                 "id":l.id.to_string(),"name":l.name,"kind":format!("{:?}",l.kind),"visible":l.style.visible,
-                "locked":l.locked,"opacity":l.style.opacity,"world_camera":three::world::is_world(arena,l.id),
+                "locked":l.locked,"opacity":l.style.opacity,"blend":l.style.blend.name(),"world_camera":three::world::is_world(arena,l.id),
                 "world":three::world::owner(arena,l.id).map(|id|id.to_string())
             })).collect());
             if end < layers.len() {

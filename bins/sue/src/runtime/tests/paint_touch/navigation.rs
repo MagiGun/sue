@@ -164,6 +164,129 @@ fn a_pinch_delivered_in_one_batch_uses_only_the_canvas_pair() {
 }
 
 #[test]
+fn lift_only_pinch_uses_both_final_positions_and_respects_cancel() {
+    let mut d = PaintDriver::new("pinch-lift-only");
+    let mid = paint_middle(&d.runtime);
+    let depth = d.runtime.engine.history.depth();
+    let was = zoom_in_title(&d);
+    let near = vec2(28., 0.);
+    let far = near * 2.;
+    let pinch = |d: &mut PaintDriver, from, to, last| {
+        d.step(vec![
+            touch(91, Start, mid - from, None),
+            touch(92, Start, mid + from, None),
+            touch(92, End, mid + to, None),
+            egui::Event::PointerGone,
+            touch(91, last, mid - to, None),
+        ]);
+        d.settle(4);
+    };
+    pinch(&mut d, near, far, Cancel);
+    assert_eq!(zoom_in_title(&d), was);
+    pinch(&mut d, near, far, End);
+    assert_ne!(zoom_in_title(&d), was);
+    // A partial update to just one finger would not be reversible here.
+    pinch(&mut d, far, near, End);
+    assert_eq!(zoom_in_title(&d), was);
+    assert_eq!(d.runtime.engine.history.depth(), depth);
+}
+
+#[test]
+fn edge_strokes_use_pen_and_mouse_while_a_finger_reveals_shortcuts() {
+    use egui::{Event::PointerMoved, TouchPhase::Move};
+    use sue_platform::stylus;
+    for (form, size) in [("phone", vec2(844., 390.)), ("tablet", vec2(1180., 820.))] {
+        let mut d = TouchDriver::new(&format!("edge-strokes-{form}"), form, "studio", size);
+        if form == "tablet" {
+            d.tap(&sue_lang::text("paint", "studio-fullscreen"));
+        }
+        let view = d
+            .ctx
+            .read_response(egui::Id::unique("sue-paint-canvas"))
+            .unwrap()
+            .rect;
+        let mid = view.center();
+        // Enlarge the artwork until ink reaches both edges of the view.
+        let a = vec2(20., 0.);
+        let b = a * 4.;
+        d.step(vec![
+            touch(103, Start, mid - a, None),
+            touch(104, Start, mid + a, None),
+            touch(103, Move, mid - b, None),
+            touch(104, Move, mid + b, None),
+            touch(103, End, mid - b, None),
+            touch(104, End, mid + b, None),
+        ]);
+        d.settle(4);
+        let depth = d.runtime.engine.history.depth();
+        let from = view.right_center() - vec2(6., 12.);
+        let to = from - vec2(85., 0.);
+        stylus::mark_touch_for_test(105, true);
+        d.step(touch_down(105, from, Some(0.8)));
+        d.step(touch_move(105, to, Some(0.8)));
+        d.step(touch_up(105, to));
+        d.settle(10);
+        stylus::forget_for_test();
+        assert_eq!(d.runtime.engine.history.depth(), depth + 1, "{form} pen");
+        assert!(d.find("Esc").is_none());
+
+        let left = view.left_center() + vec2(6., 12.);
+        let end = left + vec2(85., 0.);
+        d.step(vec![PointerMoved(left)]);
+        d.step(vec![button(left, true)]);
+        d.step(vec![PointerMoved(end)]);
+        d.step(vec![button(end, false)]);
+        d.settle(10);
+        assert_eq!(d.runtime.engine.history.depth(), depth + 2, "{form} mouse");
+        assert!(d.find("Esc").is_none());
+
+        let before = layer_bytes(&d.runtime).0;
+        d.finger(106, from, to);
+        assert!(d.find("Esc").is_some(), "{form} swipe");
+        assert_eq!(d.runtime.engine.history.depth(), depth + 2);
+        assert_eq!(layer_bytes(&d.runtime).0, before);
+    }
+}
+
+#[test]
+fn a_settings_change_to_simple_releases_hidden_studio_keys() {
+    for (form, size, key) in [
+        ("phone", vec2(390., 844.), "studio-key-alt"),
+        ("tablet", vec2(1180., 820.), "studio-key-space"),
+    ] {
+        let mut d = TouchDriver::new(&format!("simple-release-{form}"), form, "studio", size);
+        let label = sue_lang::text("paint", key);
+        let bar = sue_lang::text("paint", "edge-key-bar");
+        d.tap(&bar);
+        d.tap(&label);
+        assert_eq!(d.on(&label), Some(true));
+        // Change the same setting as the Settings window, bypassing the
+        // menu action that already closes the keyboard.
+        let switch = |d: &mut TouchDriver, mode: &str| {
+            d.runtime
+                .engine
+                .world
+                .rice
+                .set(
+                    sue_paint::simple::MODE_KEY,
+                    sue_rice::RiceValue::Text(mode.to_owned()),
+                )
+                .unwrap();
+            d.settle(10);
+        };
+        switch(&mut d, "simple");
+        let depth = d.runtime.engine.history.depth();
+        let mid = paint_middle(&d.runtime);
+        d.finger(107, mid, mid + vec2(48., 6.));
+        assert_eq!(d.runtime.engine.history.depth(), depth + 1, "{form}");
+        switch(&mut d, "studio");
+        assert!(d.find("Esc").is_none());
+        d.tap(&bar);
+        assert_eq!(d.on(&label), Some(false));
+    }
+}
+
+#[test]
 fn rotation_and_focus_loss_discard_live_ink_even_without_a_native_cancel() {
     let mut d = TouchDriver::new("touch-interrupt", "phone", "studio", vec2(390., 844.));
     let before = layer_bytes(&d.runtime).0;

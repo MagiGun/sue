@@ -1583,6 +1583,10 @@ struct ListState {
     /// The highlight moved by keyboard this frame: the list scrolls to
     /// show it.
     follow: bool,
+    /// A preview follows keyboard navigation until the pointer moves.
+    keyboard: bool,
+    /// A hidden preview control must not reopen on a different page.
+    preview_pass: Option<u64>,
 }
 
 fn list_state(ctx: &egui::Context, id: Id) -> ListState {
@@ -1724,6 +1728,8 @@ fn paint_row(
 /// What an open list did in one frame.
 #[derive(Clone, Copy, Debug, Default)]
 struct ListOutcome {
+    /// The pointer is on a row, even after it stops moving.
+    over_row: bool,
     /// The row that was clicked.
     picked: Option<usize>,
     /// Where the list lies.
@@ -1758,6 +1764,7 @@ fn show_list(
         },
     ));
     let mut outcome = ListOutcome {
+        over_row: false,
         picked: None,
         rect: Some(place),
     };
@@ -1781,12 +1788,22 @@ fn show_list(
                     let moved = ui.input(|input| input.pointer.is_moving());
                     for (index, option) in options.iter().enumerate() {
                         let rect = ui.allocate_space(vec2(inner.width(), metrics.row)).1;
-                        let row = ui.interact(rect, row_id(id, index), Sense::CLICK);
-                        if row.hovered() && moved {
-                            state.highlight = index;
-                        }
                         if follow && index == state.highlight {
                             ui.scroll_to_rect(rect, None);
+                        }
+                        // Keep the accessible choice and its pointer target
+                        // within the menu. The keyboard can still scroll to
+                        // a choice beyond either end.
+                        let visible = rect.intersect(ui.clip_rect()).intersect(inner);
+                        if !visible.is_positive() {
+                            continue;
+                        }
+                        let row = ui.interact(visible, row_id(id, index), Sense::CLICK);
+                        if row.hovered() {
+                            outcome.over_row = true;
+                            if !state.keyboard && (moved || state.preview_pass.is_some()) {
+                                state.highlight = index;
+                            }
                         }
                         paint_row(
                             ui.painter(),
@@ -1904,10 +1921,14 @@ fn list_keys(
 /// `anchor` and the list `list`. Returns `true` when it did.
 fn pressed_outside(ui: &Ui, anchor: Rect, list: Option<Rect>) -> bool {
     ui.input(|input| {
-        input.pointer.any_pressed()
-            && input.pointer.press_origin().is_some_and(|at| {
-                !anchor.contains(at) && list.is_none_or(|list| !list.contains(at))
-            })
+        // A short tap can end in the same pass as its press. egui
+        // clears press_origin on release, but retains the input events.
+        input.events.iter().any(|event| {
+            matches!(event,
+                Event::PointerButton {pressed:true,pos,..}
+                if !anchor.contains(*pos)&&list.is_none_or(|list|!list.contains(*pos))
+            )
+        })
     })
 }
 
@@ -2022,6 +2043,7 @@ pub(super) fn wheel_is_ours(ui: &Ui, id: Id, rect: Rect, hovered: bool) -> bool 
 pub struct Dropdown<'a, S> {
     salt: IdSalt,
     chosen: &'a mut usize,
+    preview: Option<&'a mut Option<usize>>,
     options: &'a [S],
     label: &'a str,
     enabled: bool,
@@ -2045,6 +2067,7 @@ pub fn dropdown<'a, S: AsRef<str>>(
     Dropdown {
         salt: IdSalt::new(salt),
         chosen,
+        preview: None,
         options,
         label: "",
         enabled: true,
@@ -2053,6 +2076,15 @@ pub fn dropdown<'a, S: AsRef<str>>(
 }
 
 impl<'a, S: AsRef<str>> Dropdown<'a, S> {
+    /// Reports the hovered row or keyboard highlight while the list is
+    /// open. Leaving the rows restores the current choice. Closing the
+    /// list, including after a pick, returns this to `None`.
+    /// Only a pick changes the choice while the list is open.
+    pub fn preview(mut self, row: &'a mut Option<usize>) -> Self {
+        self.preview = Some(row);
+        self
+    }
+
     /// The name assistive technology reads out for it.
     pub fn label(mut self, label: &'a str) -> Self {
         self.label = label;
@@ -2103,7 +2135,11 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
     pub fn show_at(self, ui: &mut Ui, rect: Rect, theme: &Theme) -> Response {
         let density = Density::of(ui);
         let id = control_id(ui, self.salt);
-        let enabled = self.enabled && ui.is_enabled() && !self.options.is_empty();
+        let previewing = self.preview.is_some();
+        let enabled = self.enabled
+            && ui.is_enabled()
+            && !self.options.is_empty()
+            && (!previewing || ui.input(|i| i.focused));
         let options: Vec<&str> = self.options.iter().map(AsRef::as_ref).collect();
         let last = options.len().saturating_sub(1);
         let sense = if enabled {
@@ -2116,7 +2152,11 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
             .with_new_rect(rect);
         let old = *self.chosen;
         let mut state = list_state(ui.ctx(), id);
-        if !enabled {
+        if !enabled
+            || state
+                .preview_pass
+                .is_some_and(|pass| ui.ctx().cumulative_pass_nr() > pass + 1)
+        {
             state.open = false;
         }
         if enabled && state.open {
@@ -2178,6 +2218,7 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
                     open: true,
                     highlight: (*self.chosen).min(last),
                     follow: true,
+                    ..ListState::default()
                 };
             }
         } else if pointer_click {
@@ -2191,12 +2232,34 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
                     open: true,
                     highlight: (*self.chosen).min(last),
                     follow: true,
+                    ..ListState::default()
                 }
             };
         }
         let opacity = if state.open { 1.0 } else { 0.0 };
+        let mut preview = None;
         if state.open {
+            state.preview_pass = previewing.then(|| ui.ctx().cumulative_pass_nr());
+            let before = state.highlight;
             let keys = list_keys(ui, &mut state, &options, true, true);
+            if previewing {
+                if before != state.highlight {
+                    state.keyboard = true;
+                } else if state.keyboard
+                    && ui.input(|i| {
+                        i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                Event::PointerMoved(_)
+                                    | Event::PointerGone
+                                    | Event::MouseWheel { .. }
+                            )
+                        })
+                    })
+                {
+                    state.keyboard = false;
+                }
+            }
             let outcome = show_list(
                 ui,
                 id,
@@ -2208,10 +2271,15 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
                 density,
                 opacity,
             );
+            if previewing && !state.keyboard && !outcome.over_row {
+                state.highlight = (*self.chosen).min(last);
+            }
             let pick = outcome
                 .picked
                 .or_else(|| keys.pick.then_some(state.highlight));
-            if let Some(index) = pick {
+            if let Some(index) = pick
+                && (!previewing || !keys.close)
+            {
                 *self.chosen = index.min(last);
                 state.open = false;
                 ui.memory_mut(|memory| memory.request_focus(id));
@@ -2229,6 +2297,12 @@ impl<'a, S: AsRef<str>> Dropdown<'a, S> {
                 // Escape closes the list, and focus stays on the dropdown.
                 ui.memory_mut(|memory| memory.request_focus(id));
             }
+            if previewing && state.open {
+                preview = Some(state.highlight);
+            }
+        }
+        if let Some(row) = self.preview {
+            *row = preview;
         }
         store_list(ui.ctx(), id, state);
         if *self.chosen != old {
@@ -2465,6 +2539,7 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
                     open: true,
                     highlight: first_match(&options, self.text).unwrap_or(0),
                     follow: true,
+                    ..ListState::default()
                 };
             }
         }
@@ -2537,6 +2612,7 @@ impl<'a, S: AsRef<str>> Combo<'a, S> {
                     open: true,
                     highlight: first_match(&options, self.text).unwrap_or(0),
                     follow: true,
+                    ..ListState::default()
                 }
             };
             ui.memory_mut(|memory| memory.request_focus(id));

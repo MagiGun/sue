@@ -5072,3 +5072,13 @@ keys. Poster exports share the animation frame view. Nonintegral raster
 transforms are sampled at canvas size for Photoshop, with masks kept in
 their own channels. Source keys and hidden drawings stay in the project.
 The local agent accepts import_frames and export through sue_file.
+
+### Previewing layer modes and switching screens
+
+A blend choice under review is held in the canvas frame view. The
+compositor clears it on dismissal or when a different view takes focus.
+Exports use the document. Repainting the view preserves a clean tab only
+while the document signature also matches. Dock target indices refer
+to the actual visible tabs. Contact release coordinates are sampled
+together when a gesture ends. See the viewport and hover commands in
+[the local agent guide](docs/local-mcp.md) for testing layouts.

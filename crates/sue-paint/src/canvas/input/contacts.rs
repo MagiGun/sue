@@ -102,18 +102,52 @@ impl Pair {
         })
     }
 
+    /// A fast gesture may report its final positions only on lift. If
+    /// both fingers lift together, measure both endpoints before removing
+    /// either. Leave the original positions intact for tap travel.
+    pub(super) fn at_lift(
+        touches: &[(u64, Pos2)],
+        id: u64,
+        pos: Pos2,
+        remaining: &[Event],
+    ) -> Option<Self> {
+        let &[a, b] = touches else { return None };
+        let mut pair = [a, b];
+        let first = usize::from(a.0 != id);
+        pair[first].1 = pos;
+        let other = &mut pair[1 - first];
+        for event in remaining {
+            let Event::Touch { id, phase, pos, .. } = *event else {
+                continue;
+            };
+            if phase == TouchPhase::Start {
+                break;
+            }
+            if id.0 == other.0 {
+                match phase {
+                    TouchPhase::End => other.1 = pos,
+                    TouchPhase::Cancel => return None,
+                    _ => {}
+                }
+                break;
+            }
+        }
+        Self::read(&pair)
+    }
+
     /// Measure once per batch, also flushing just before the count
     /// changes. This keeps the final move in a move-and-lift batch and
     /// avoids interpreting one half of a swipe as a rotation.
     pub(super) fn advance(
         previous: Option<Self>,
+        current: Option<Self>,
         paint: &mut SuePaint,
         viewport: Rect,
         size: [u32; 2],
         gestures: Gestures,
         covered: &impl Fn(Pos2) -> bool,
     ) {
-        let (Some(was), Some(now)) = (previous, Self::read(&paint.touches)) else {
+        let (Some(was), Some(now)) = (previous, current) else {
             return;
         };
         if !viewport.contains(now.center) || covered(now.center) {

@@ -248,6 +248,31 @@ mod tests {
     }
 
     #[test]
+    fn studio_viewport_changes_keep_a_fitted_drawing_inside_every_layout() {
+        let size = [960, 664];
+        let mut view = View::default();
+        let mut old = Rect::from_min_size(Pos2::ZERO, vec2(732., 778.));
+        view.fit(old, size);
+        for [w, h] in [
+            [338., 740.],
+            [792., 286.],
+            [360., 584.],
+            [648., 666.],
+            [732., 778.],
+        ] {
+            let current = Rect::from_min_size(pos2(52., 52.), vec2(w, h));
+            view.refit_if_needed(old.size(), current, size);
+            assert!(
+                view.corners(current, size)
+                    .into_iter()
+                    .all(|p| current.contains(p))
+            );
+            assert_eq!(view.zoom, View::fit_zoom(current, size));
+            old = current;
+        }
+    }
+
+    #[test]
     fn touch_zoom_and_turn_anchor_the_same_picture_point_while_dragging() {
         let size = [2600, 3200];
         let mut view = View::default();

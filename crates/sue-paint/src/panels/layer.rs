@@ -36,6 +36,12 @@ const GHOST: f32 = 0.7;
 /// What the Layer palette keeps between frames.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LayerPalette {
+    /// A temporary canvas override renewed only while the list is drawn.
+    pub(crate) blend_preview: Option<(EntityId, BlendMode)>,
+    /// Whether the list was drawn open. Its keyboard and dismissal
+    /// events belong to the list for the following pass.
+    blend_open: bool,
+    pub(crate) blend_was_open: bool,
     /// Reveal this layer once when jumping to a search result or source.
     pub(crate) reveal: Option<EntityId>,
     /// The list shows in two panes, one over the other, each scrolled on
@@ -58,6 +64,13 @@ pub(crate) struct LayerPalette {
     pub(crate) eye_sweep: Option<EyeSweep>,
 }
 
+impl LayerPalette {
+    pub(crate) fn take_blend_preview(&mut self) -> Option<(EntityId, BlendMode)> {
+        self.blend_was_open = std::mem::take(&mut self.blend_open);
+        self.blend_preview.take()
+    }
+}
+
 /// A press on a layer's eye held and moved over the eyes of other
 /// layers: each shows or hides as the first one did, and the whole sweep
 /// is one step to undo.
@@ -72,6 +85,8 @@ pub(crate) struct EyeSweep {
     old: Vec<(EntityId, Option<Value>)>,
 }
 
+#[cfg(test)]
+mod blend_tests;
 mod toolbar;
 mod touch;
 
@@ -197,14 +212,21 @@ fn header(area: Rect, density: Density, gap: f32) -> Header {
     let least = density.min_hit();
     let field = density.number_box();
     let span = |left, right| Rect::from_min_max(pos2(left, area.top()), pos2(right, area.bottom()));
-    let color = (area.width() >= swatch + field * 2.0 + gap * 2.0)
+    // Give the blend label room for Normal and Multiply plus the
+    // chevron before offering a second opacity control.
+    let readable = if density == Density::Touch {
+        114.
+    } else {
+        102.
+    };
+    let color = (area.width() >= swatch + field + 92.0 + gap * 2.0)
         .then(|| span(area.left(), area.left() + swatch));
     let start = color.map_or(area.left(), |rect| rect.right() + gap);
     let field_width = field.min((area.right() - start - gap - least).max(least));
     let number = span(area.right() - field_width, area.right());
     let end = number.left() - gap;
     let room = end - start;
-    let blend_width = (room * 0.58).max(field);
+    let blend_width = (room * 0.58).max(readable);
     let track = (room >= blend_width + gap + least).then(|| span(start + blend_width + gap, end));
     let blend = span(start, track.map_or(end, |rect| rect.left() - gap));
     Header {
@@ -460,17 +482,25 @@ impl SuePaint {
             Density::Compact
         };
         let controls = header(area, density, gap);
+        let mut preview = None;
         let mut opacity = current.map_or(100.0, |info| f64::from(info.style.opacity) * 100.0);
         let (changed, number, slider) = density.scope(ui, |ui| {
             if let Some(color) = controls.color {
                 self.palette_color_button(ui, color, cx, theme);
             }
             let label = tr!("blending-mode");
-            let changed = sue_wm::ui::dropdown("sue-paint-blend", &mut chosen, &names)
-                .label(&label)
-                .enabled(can_blend)
-                .show_at(ui, controls.blend, theme)
-                .changed();
+            let changed = sue_wm::ui::dropdown(
+                ("sue-paint-blend", current.map(|info| info.id)),
+                &mut chosen,
+                &names,
+            )
+            .label(&label)
+            .preview(&mut preview)
+            .enabled(can_blend)
+            .show_at(ui, controls.blend, theme)
+            .changed();
+            let dismissing =
+                self.layer_palette.blend_was_open && ui.input(|i| i.pointer.any_pressed());
             let name = tr!("opacity");
             let number = sue_wm::ui::number_field(
                 ("layer-opacity-percent", current.map(|info| info.id)),
@@ -482,7 +512,7 @@ impl SuePaint {
             .decimals(0)
             .suffix(&tr!("lt-percent"))
             .default_value(100.0)
-            .enabled(current.is_some())
+            .enabled(current.is_some() && !dismissing)
             .show_at(ui, controls.number, theme);
             let help = tr!("layer-opacity-type-hint");
             let number = tooltip(number, &Tip::new(&name).help(&help), theme);
@@ -492,18 +522,27 @@ impl SuePaint {
                     .name(&name)
                     .decimals(0)
                     .default_value(100.0)
-                    .enabled(current.is_some())
+                    .enabled(current.is_some() && !dismissing)
                     .show_at(ui, track, theme)
             });
             (changed, number, slider)
         });
+        self.layer_palette.blend_open = preview.is_some();
+        self.layer_palette.blend_preview = current.and_then(|info| {
+            let mode = *modes.get(preview?)?;
+            (mode != blend).then_some((info.id, mode))
+        });
         let Some(info) = current else {
             return controls.color;
         };
-        // The wheel over the list steps it, and each step shows on the
-        // canvas at once (the dropdown changes as it is stepped).
-        if changed && let Some(mode) = modes.get(chosen) {
-            Self::apply(cx, doc::set(info.id, picture::BLEND, mode.name()));
+        // Confirming the preview can leave exactly the same pixels on
+        // screen. Saving must still include this property change.
+        if changed
+            && let Some(mode) = modes.get(chosen)
+            && Self::apply(cx, doc::set(info.id, picture::BLEND, mode.name()))
+            && let Some(picture) = self.picture()
+        {
+            self.clean.insert(picture, u64::MAX);
         }
         let response = slider
             .as_ref()
@@ -1542,13 +1581,24 @@ impl SuePaint {
                         } else {
                             (pos2(left, mid), Align2::LEFT_BOTTOM)
                         };
-                        painter.with_clip_rect(text_clip).text(
-                            at,
-                            align,
-                            name,
+                        let mut title = egui::text::LayoutJob::simple_singleline(
+                            name.clone(),
                             font,
-                            if visible { theme.text } else { muted },
+                            theme.text,
                         );
+                        title.wrap = egui::text::TextWrapping::truncate_at_width(width);
+                        let galley = painter.layout_job(title);
+                        if galley.elided && ui.rect_contains_pointer(text_clip) {
+                            tooltip(response.clone(), &Tip::new(&name), theme);
+                        }
+                        let origin = align.anchor_size(at, galley.size()).min;
+                        painter
+                            .with_clip_rect(text_clip)
+                            .galley_with_override_text_color(
+                                origin,
+                                galley,
+                                if visible { theme.text } else { muted },
+                            );
                     }
                     if info.style.clip {
                         // Clipped to the layer below: a line down the left
@@ -2251,6 +2301,9 @@ mod tests {
                 }
                 assert_eq!(right, area.right());
                 assert!(layout.number.width() >= density.number_box());
+                if width >= 208. && density == Density::Compact {
+                    assert!(layout.blend.width() >= 92., "{:?}", layout.blend);
+                }
                 if width >= 236.0 {
                     assert!(layout.color.is_some());
                 }

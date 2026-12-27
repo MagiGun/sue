@@ -207,6 +207,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         let mut run = None;
+        self.edge_swipes(ui, full, theme);
         let mut area = full;
         let strip = self.key_strip(full);
         if let Some(keys) = strip {
@@ -229,9 +230,6 @@ impl SuePaint {
             self.key_strip_ui(ui, strip, cx, theme, &mut run);
         } else {
             self.key_bar_body(ui, full, cx, theme, &mut run);
-        }
-        if self.sheet.is_none() && !self.touch_popup() && full.width() >= 540. {
-            self.edge_swipes(ui, full, theme);
         }
         if let Some(sheet) = self.sheet {
             self.phone_sheet(ui, area, sheet, cx, theme, &mut run);

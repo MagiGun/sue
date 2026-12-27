@@ -4,7 +4,21 @@ use super::*;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use std::time::Duration;
 
-const SIZE: [u32; 2] = [1440, 900];
+/// Keep captures within a four-megapixel budget even on CPU-only agents.
+fn viewport(args: &Json) -> Result<[u32; 2], String> {
+    let side = |name: &str| {
+        args[name]
+            .as_u64()
+            .filter(|n| (240..=2560).contains(n))
+            .map(|n| n as u32)
+            .ok_or_else(|| format!("Choose {name} from 240 through 2560."))
+    };
+    let size = [side("width")?, side("height")?];
+    if size[0] * size[1] > 4 * 1024 * 1024 {
+        return Err("Use a viewport up to 4 megapixels.".into());
+    }
+    Ok(size)
+}
 
 pub(super) struct Control {
     label: String,
@@ -16,9 +30,11 @@ pub(super) struct Control {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_ui",
-        "Search live controls or interact with the headless window. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
+        "List, hover or interact with live controls. Set the private viewport with width, height and optional interface and mode for Studio, tablet or phone layouts. Use control IDs from the latest listing, or absolute viewport coordinates. Search again after a change. Key names use egui spelling such as Enter and Escape.",
         json!({
-            "action":{"enum":["list","click","drag","key","text","scroll","wait"]},
+            "action":{"enum":["list","click","hover","leave","drag","key","text","scroll","wait","viewport"]},
+            "width":{"type":"integer","minimum":240,"maximum":2560},"height":{"type":"integer","minimum":240,"maximum":2560},
+            "interface":{"enum":["auto","desktop","tablet","phone"]},"mode":{"enum":["simple","studio"]},
             "query":{"type":"string"},"offset":{"type":"integer","minimum":0},
             "control":{"type":"string"},"x":{"type":"number"},"y":{"type":"number"},"to_x":{"type":"number"},"to_y":{"type":"number"},
             "key":{"type":"string"},"text":{"type":"string"},"ctrl":{"type":"boolean"},"shift":{"type":"boolean"},"alt":{"type":"boolean"},
@@ -104,7 +120,10 @@ impl Session {
     ) -> Result<Option<Vec<u8>>, String> {
         self.now += Duration::from_millis(16);
         self.elapsed += 0.016;
-        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32));
+        let bounds = Rect::from_min_size(
+            Pos2::ZERO,
+            vec2(self.viewport[0] as f32, self.viewport[1] as f32),
+        );
         let raw = egui::RawInput {
             screen_rect: Some(bounds),
             time: Some(self.elapsed),
@@ -144,13 +163,17 @@ impl Session {
             if screen {
                 let pixels = painter.paint_offscreen(
                     &self.ctx,
-                    SIZE,
+                    self.viewport,
                     self.runtime.theme().void,
                     output.shapes,
                     output.textures_delta,
                     output.pixels_per_point,
                 )?;
-                png = Some(sue_io::encode_png_rgba(SIZE[0], SIZE[1], &pixels)?);
+                png = Some(sue_io::encode_png_rgba(
+                    self.viewport[0],
+                    self.viewport[1],
+                    &pixels,
+                )?);
             } else {
                 painter.apply_textures(output.textures_delta)
             }
@@ -282,7 +305,7 @@ impl Session {
             json!({"control":format!("{}-{i}",self.generation),"label":c.label,"role":c.role,"enabled":c.enabled,"bounds":[r.left(),r.top(),r.right(),r.bottom()]})
         }).collect();
         let mut result = page(items, a);
-        result["viewport"] = json!(SIZE);
+        result["viewport"] = json!(self.viewport);
         Ok(result)
     }
 
@@ -302,7 +325,11 @@ impl Session {
                 a[x].as_f64().ok_or("Missing x coordinate")? as f32,
                 a[y].as_f64().ok_or("Missing y coordinate")? as f32,
             );
-            if p.x < 0. || p.y < 0. || p.x >= SIZE[0] as f32 || p.y >= SIZE[1] as f32 {
+            if p.x < 0.
+                || p.y < 0.
+                || p.x >= self.viewport[0] as f32
+                || p.y >= self.viewport[1] as f32
+            {
                 return Err("Point outside window".into());
             }
             Ok(p)
@@ -313,6 +340,27 @@ impl Session {
                 return self.controls_page(a);
             }
             "wait" => self.frames(steps),
+            "leave" => {
+                self.frame(vec![Event::PointerGone], false)?;
+            }
+            "viewport" => {
+                let size = viewport(a)?;
+                let mode = sue_paint::simple::MODE_KEY;
+                let rice = &mut self.runtime.engine.world.rice;
+                for (field, key) in [("interface", "display.interface"), ("mode", mode)] {
+                    if let Some(value) = a[field].as_str() {
+                        rice.set(key, sue_rice::RiceValue::Text(value.into()))
+                            .map_err(err)?;
+                    }
+                }
+                self.viewport = size;
+                self.frame(vec![Event::PointerGone], false)?;
+                self.frames(8);
+                let rice = &self.runtime.engine.world.rice;
+                return Ok(
+                    json!({"viewport":size,"interface":rice.get_str("display.interface"),"mode":rice.get_str(mode)}),
+                );
+            }
             "text" => {
                 let text = a["text"]
                     .as_str()
@@ -338,7 +386,7 @@ impl Session {
                     )?;
                 }
             }
-            "click" | "drag" | "scroll" => {
+            "click" | "hover" | "drag" | "scroll" => {
                 let start = if let Some(token) = a["control"].as_str() {
                     let c = self
                         .controls
@@ -347,7 +395,7 @@ impl Session {
                         .find(|(i, _)| token == format!("{}-{i}", self.generation))
                         .map(|(_, c)| c)
                         .ok_or("Stale control. Search again.")?;
-                    if !c.enabled {
+                    if !c.enabled && action != "hover" {
                         return Err("Control disabled".into());
                     }
                     c.rect.center()
@@ -378,7 +426,7 @@ impl Session {
                         }],
                         false,
                     )?;
-                } else {
+                } else if action != "hover" {
                     self.frame(vec![button(start, true)], false)?;
                     if action == "drag" {
                         for i in 1..=steps {
@@ -403,6 +451,26 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_viewport_limits_keep_small_and_large_profiles_usable() {
+        for [w, h] in [
+            [320, 568],
+            [844, 390],
+            [1180, 820],
+            [1440, 900],
+            [2560, 1440],
+        ] {
+            assert_eq!(viewport(&json!({"width":w,"height":h})), Ok([w, h]));
+        }
+        for size in [
+            json!({"width":0,"height":844}),
+            json!({"width":2560,"height":2560}),
+            json!({"width":1024}),
+        ] {
+            assert!(viewport(&size).is_err());
+        }
+    }
 
     #[test]
     fn exact_controls_come_before_names_that_contain_them() {

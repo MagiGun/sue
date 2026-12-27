@@ -220,6 +220,8 @@ impl SuePaint {
     ) {
         let ctx = ui.ctx().clone();
         let blocked = !ctx.input(|input| input.focused)
+            // The press that dismisses the mode list must not start a stroke.
+            || self.layer_palette.blend_was_open
             || self.checking_cels()
             || self.dialog.is_some()
             || self.sheet.is_some()
@@ -299,15 +301,18 @@ impl SuePaint {
         // nor shows its brush (see sue_wm::cover).
         let layer = ui.layer_id();
         let launchers = crate::launchers::take(&ctx);
+        let swipe_press = self.touch.swipe_press;
         let covered = |pos: Pos2| {
-            sue_wm::cover::covered(&ctx, layer, pos)
+            swipe_press == Some(pos)
+                || sue_wm::cover::covered(&ctx, layer, pos)
                 || launchers.iter().any(|bar| bar.expand(2.0).contains(pos))
         };
         self.pointer = response.hover_pos().filter(|pos| !covered(*pos));
         let gestures = crate::studio_mode::Gestures::of(cx.rice());
         let mut pair = Pair::read(&self.touches);
         let mut lifted = false;
-        for event in events {
+        let mut events = events.into_iter();
+        while let Some(event) = events.next() {
             let event = match event {
                 Event::Touch {
                     id,
@@ -335,7 +340,12 @@ impl SuePaint {
                         continue;
                     }
                     if !blocked && matches!(phase, TouchPhase::Start | TouchPhase::End) {
-                        Pair::advance(pair, self, viewport, size, gestures, &covered);
+                        let now = if phase == TouchPhase::End {
+                            Pair::at_lift(&self.touches, id.0, pos, events.as_slice())
+                        } else {
+                            Pair::read(&self.touches)
+                        };
+                        Pair::advance(pair, now, self, viewport, size, gestures, &covered);
                     }
                     self.track_touch(id.0, phase, pos, time, viewport, size, cx);
                     self.touch_seen(id.0, phase, force);
@@ -487,7 +497,8 @@ impl SuePaint {
             self.pressure = None;
         }
         if !blocked {
-            Pair::advance(pair, self, viewport, size, gestures, &covered);
+            let now = Pair::read(&self.touches);
+            Pair::advance(pair, now, self, viewport, size, gestures, &covered);
         }
         // egui's zoom_delta also includes the whole window's pinch.
         // Only read it as a wheel or touchpad gesture without that pinch.

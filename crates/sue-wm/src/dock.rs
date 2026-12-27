@@ -773,14 +773,19 @@ fn has_header<P: DockPanel>(tabs: &[P]) -> bool {
 /// A drop at `at` on `group`'s header: between the tabs, before the
 /// first whose middle lies right of `at`, else after the last. The line
 /// shows where the tab goes.
-fn header_drop<P: Copy>(group: &LaidGroup<P>, at: Pos2) -> Option<(Target<P>, Rect)> {
-    tab_insertion(group.rect, &group.tab_rects, at)
+fn header_drop<P: Copy + Eq>(group: &LaidGroup<P>, at: Pos2) -> Option<(Target<P>, Rect)> {
+    tab_insertion(group.rect, &group.tabs, &group.tab_rects, at)
 }
 
 /// Use the actual drawn tabs, including any visible portion of a long
 /// strip. A drop on a floating window should use the same insertion
 /// point as one over a docked group.
-fn tab_insertion<P: Copy>(header: Rect, tabs: &[(P, Rect)], at: Pos2) -> Option<(Target<P>, Rect)> {
+fn tab_insertion<P: Copy + Eq>(
+    header: Rect,
+    order: &[P],
+    tabs: &[(P, Rect)],
+    at: Pos2,
+) -> Option<(Target<P>, Rect)> {
     let (first, last) = (tabs.first()?, tabs.last()?);
     let strip = Rect::from_min_max(
         pos2(header.left(), first.1.top()),
@@ -798,13 +803,22 @@ fn tab_insertion<P: Copy>(header: Rect, tabs: &[(P, Rect)], at: Pos2) -> Option<
             },
             line(rect.left()),
         ),
-        None => (
-            Target::Join {
-                anchor: last.0,
-                before: false,
-            },
-            line(last.1.right()),
-        ),
+        None => {
+            // The insertion line follows the last *drawn* tab. When the
+            // strip overflows, insert before its offscreen neighbour.
+            // A plain append would skip every remaining tab.
+            let next = order
+                .windows(2)
+                .find(|pair| pair[0] == last.0)
+                .map(|pair| pair[1]);
+            (
+                Target::Join {
+                    anchor: next.unwrap_or(last.0),
+                    before: next.is_some(),
+                },
+                line(last.1.right()),
+            )
+        }
     })
 }
 
@@ -2735,6 +2749,47 @@ mod tests {
             .unwrap();
         assert_eq!(group.active, Pane::Color);
         assert!(group.tab_rects.is_empty(), "one tab left: no strip");
+    }
+
+    #[test]
+    fn a_drop_after_the_last_drawn_tab_precedes_the_next_offscreen_tab() {
+        use Pane::*;
+        let mut dock = classic();
+        for panel in [Color, Layers, History] {
+            dock.put(
+                panel,
+                Target::Join {
+                    anchor: Brush,
+                    before: false,
+                },
+            );
+        }
+        dock.choose(Color);
+        let mut laid = dock.layout(body(), &all, 0.0);
+        let group = laid.groups.iter_mut().find(|g| g.active == Color).unwrap();
+        // Only the two middle tabs fit. The preview must stay on the
+        // right edge of Layers even though History is its anchor.
+        group.tab_rects = group.tab_rects[1..3].to_vec();
+        let edge = group.tab_rects[1].1.right_center();
+        let center = group.body.center();
+        let (target, marker) = dock.drop_at(&laid, edge - vec2(3.0, 0.0), Nav);
+        assert_eq!(marker.center(), edge);
+        assert_eq!(
+            target,
+            Target::Join {
+                anchor: History,
+                before: true
+            }
+        );
+        assert_eq!(
+            dock.drop_at(&laid, center, Nav).0,
+            Target::Join {
+                anchor: Color,
+                before: false
+            }
+        );
+        dock.put(Nav, target);
+        assert_eq!(dock.stack_tabs(Nav), [Brush, Color, Layers, Nav, History]);
     }
 
     #[test]

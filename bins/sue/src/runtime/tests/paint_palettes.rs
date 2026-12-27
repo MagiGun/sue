@@ -646,6 +646,85 @@ fn sue_paint_drags_a_tab_to_another_place_in_its_header() {
     );
 }
 
+#[test]
+fn sue_paint_drops_inside_the_color_tabs_at_the_end_of_the_visible_strip() {
+    let mut paint = PaintDriver::fresh("paint-tab-overflow-drop");
+    let tab = |paint: &PaintDriver, key: &str| {
+        sue_wm::dock::tab_place(&paint.ctx, key).unwrap_or_else(|| panic!("the {key} tab"))
+    };
+    // Four of the six color tabs fit beside the overflow button.
+    let column = sue_paint::palette_place(&paint.ctx, "sub_tool").unwrap();
+    let edge = column.right_center();
+    let width = 258.0 + sue_wm::dock::TAB_STRIP;
+    paint.drag(
+        edge,
+        egui::pos2(column.left() + width, edge.y),
+        egui::PointerButton::Primary,
+    );
+    let last = tab(&paint, "intermediate_color");
+    assert!(sue_wm::dock::tab_place(&paint.ctx, "approximate_color").is_none());
+    let drop = last.right_center() - vec2(4.0, 0.0);
+    paint.drag(
+        tab(&paint, "history").center(),
+        drop,
+        egui::PointerButton::Primary,
+    );
+    let active = sue_paint::palette_place(&paint.ctx, "history").unwrap();
+    assert!(active.contains(drop), "History joined the color group");
+    let previous = tab(&paint, "intermediate_color");
+    let moved = tab(&paint, "history");
+    let next = tab(&paint, "approximate_color");
+    assert_eq!(previous.right_center(), moved.left_center());
+    assert_eq!(moved.right_center(), next.left_center());
+    click(&mut paint, next.center());
+    assert_eq!(
+        sue_paint::palette_place(&paint.ctx, "approximate_color"),
+        Some(active)
+    );
+}
+
+#[test]
+fn sue_paint_drops_after_the_last_visible_floating_tab() {
+    let mut paint = PaintDriver::fresh("paint-floating-overflow-drop");
+    let applet = paint
+        .runtime
+        .applets
+        .get_mut(&AppletId::new(sue_paint::ID).unwrap())
+        .unwrap();
+    assert!(applet.navigate("dock/float/color"));
+    for key in [
+        "color_slider",
+        "color_set",
+        "intermediate_color",
+        "approximate_color",
+        "color_history",
+    ] {
+        assert!(applet.navigate(&format!("dock/put/{key}/tab/color")));
+    }
+    // Choose the first tab without changing the stack order.
+    assert!(applet.navigate("dock/menu/color"));
+    assert!(applet.navigate("dock/menu"));
+    paint.settle(5);
+    let tab = |paint: &PaintDriver, key: &str| sue_wm::dock::tab_place(&paint.ctx, key);
+    assert!(tab(&paint, "color_set").is_none());
+    let edge = tab(&paint, "color_slider").unwrap().right_center();
+    let drop = edge - vec2(4.0, 0.0);
+    paint.drag(
+        tab(&paint, "history").unwrap().center(),
+        drop,
+        egui::PointerButton::Primary,
+    );
+    assert!(
+        sue_paint::palette_place(&paint.ctx, "history")
+            .unwrap()
+            .contains(drop)
+    );
+    let previous =
+        tab(&paint, "color_slider").expect("the visible neighbour stayed beside History");
+    let history = tab(&paint, "history").unwrap();
+    assert_eq!(previous.right_center(), history.left_center());
+}
+
 /// Where the button `index` of a floating palette's header is (roll up,
 /// dock again, close), as the last frame drew it.
 fn float_button(paint: &PaintDriver, key: &str, index: usize) -> Pos2 {
@@ -670,6 +749,57 @@ fn click(paint: &mut PaintDriver, at: Pos2) {
     paint.step(vec![press(true)]);
     paint.step(vec![press(false)]);
     paint.settle(4);
+}
+
+#[test]
+fn sue_paint_switches_away_from_tools_in_a_floating_stack() {
+    let mut paint = PaintDriver::fresh("paint-tools-floating-tabs");
+    let applet = paint
+        .runtime
+        .applets
+        .get_mut(&AppletId::new(sue_paint::ID).unwrap())
+        .unwrap();
+    assert!(applet.navigate("dock/float/sub_tool"));
+    assert!(applet.navigate("dock/put/tool/tab/sub_tool"));
+    paint.settle(5);
+    let tabs = |paint: &PaintDriver, active: &str| {
+        let sub = sue_wm::dock::tab_place(&paint.ctx, "sub_tool").expect("Sub Tool tab");
+        let tool = sue_wm::dock::tab_place(&paint.ctx, "tool").expect("Tool tab");
+        let roll = float_button(paint, active, 0);
+        assert!(sub.is_positive() && tool.is_positive());
+        assert_eq!(sub.right_center(), tool.left_center());
+        assert!(tool.right() <= roll.x - sue_wm::ui::Density::Compact.icon_button() / 2.0);
+        (sub, tool, roll)
+    };
+    let place = |paint: &PaintDriver, key: &str| sue_paint::palette_place(&paint.ctx, key);
+    let (sub, tool, _) = tabs(&paint, "tool");
+    let window = place(&paint, "tool").unwrap();
+    assert!(window.contains_rect(sub.union(tool)));
+    click(&mut paint, sub.center());
+    assert_eq!(place(&paint, "sub_tool"), Some(window));
+    assert!(place(&paint, "tool").is_none());
+
+    // Hide Sub Tool, then bring it back. A lone tool strip has no tab.
+    paint.command("window.sub_tool");
+    paint.settle(4);
+    assert!(place(&paint, "tool").is_some());
+    assert!(sue_wm::dock::tab_place(&paint.ctx, "tool").is_none());
+    paint.command("window.sub_tool");
+    paint.settle(4);
+    let (_, tool, _) = tabs(&paint, "sub_tool");
+    click(&mut paint, tool.center());
+    assert_eq!(place(&paint, "tool"), Some(window));
+
+    // In a rolled-up window the menu and roll button must also stay
+    // clear of both tabs. Switch back before opening the window.
+    let (_, _, roll) = tabs(&paint, "tool");
+    click(&mut paint, roll);
+    assert!(place(&paint, "tool").is_none());
+    let (sub, _, _) = tabs(&paint, "tool");
+    click(&mut paint, sub.center());
+    let (_, _, roll) = tabs(&paint, "sub_tool");
+    click(&mut paint, roll);
+    assert_eq!(place(&paint, "sub_tool"), Some(window));
 }
 
 /// A floating palette's header is its title bar: its name once, its

@@ -43,6 +43,7 @@ fn phone_bars_keep_the_canvas_clear_and_image_edits_reachable_after_rotation() {
     let sizes = [
         vec2(320.0, 568.0),
         vec2(640.0, 320.0),
+        vec2(360.0, 740.0),
         vec2(390.0, 844.0),
         vec2(844.0, 390.0),
     ];
@@ -75,6 +76,9 @@ fn phone_bars_keep_the_canvas_clear_and_image_edits_reachable_after_rotation() {
                     "studio-lasso",
                     "studio-object",
                 ]);
+            }
+            if size.x >= 360. {
+                keys.push("fit-to-screen");
             }
             targets(&phone, &keys, 44.0);
             let viewport = canvas(&phone);

@@ -55,6 +55,60 @@ enum Column {
 }
 
 impl SuePaint {
+    /// On a phone the Layers sheet is drawn after the canvas. Until
+    /// the list has seen its dismissal, it owns Enter and Escape.
+    pub(crate) fn draft_keys(&mut self, ui: &Ui, size: [u32; 2], cx: &mut AppletContext<'_>) {
+        if self.layer_palette.blend_was_open {
+            return;
+        }
+        let (enter, escape) = ui.input(|input| {
+            (
+                input.key_pressed(Key::Enter),
+                input.key_pressed(Key::Escape),
+            )
+        });
+        if !self.polyline.is_empty() {
+            // The corners belong to the sub tool that started them.
+            let owner = self.polyline_for.unwrap_or((Tool::Select, 3));
+            let now = (self.toolbox.tool(), self.toolbox.current().mode);
+            let least = if owner.0 == Tool::Figure { 2 } else { 3 };
+            if enter && self.polyline.len() >= least {
+                self.finish_corners(self.select_op, cx);
+            } else if escape || now != owner {
+                self.polyline.clear();
+                self.polyline_for = None;
+            }
+        }
+        if let Some(bend) = &self.figure_draft.bend {
+            // A Curve waiting for its bend: Esc, another sub tool, or
+            // another picture drops it.
+            let now = (self.toolbox.tool(), self.toolbox.current().mode);
+            let elsewhere = self.picture() != Some(bend.picture);
+            if escape || elsewhere || now != (Tool::Figure, crate::tools::CURVE) {
+                self.figure_draft.bend = None;
+            }
+        }
+        if let Some(turn) = &self.select_turn {
+            // A selection waiting for its angle: Esc, another sub tool or
+            // another picture drops it; Enter fixes it as it was dragged.
+            let now = (self.toolbox.tool(), self.toolbox.current().mode);
+            let elsewhere = self.picture() != Some(turn.picture);
+            if enter && !elsewhere {
+                self.fix_select_turn(None, size);
+            } else if escape || elsewhere || now.0 != Tool::Select || !matches!(now.1, 0 | 1) {
+                self.select_turn = None;
+            }
+        }
+        if !self.curve_points.is_empty() {
+            // Enter lays the curve ruler, Esc drops it.
+            if enter {
+                self.finish_curve(cx);
+            } else if escape || self.toolbox.tool() != Tool::Ruler {
+                self.curve_points.clear();
+            }
+        }
+    }
+
     /// The canvas column: tabs, view and status strip.
     pub(crate) fn canvas_area(
         &mut self,
@@ -173,14 +227,9 @@ impl SuePaint {
             return;
         };
         let (hide, ready, leaving) = (self.hide, self.ready, self.leaving());
-        let touch = density(ui) == Density::Touch;
         if let Some(doc) = self.doc_mut() {
-            if touch {
-                if let Some(previous) = doc.touch_viewport.replace(viewport.size()) {
-                    doc.view.refit_if_needed(previous, viewport, size);
-                }
-            } else {
-                doc.touch_viewport = None;
+            if let Some(previous) = doc.fit_viewport.replace(viewport.size()) {
+                doc.view.refit_if_needed(previous, viewport, size);
             }
             if !ready && hide > 0.0 && !leaving {
                 // Coming in, the picture fits the room the palettes leave
@@ -230,65 +279,7 @@ impl SuePaint {
         if self.ruler_bar {
             self.ruler_bars(ui, viewport, size, theme);
         }
-        if !self.polyline.is_empty() {
-            let (enter, escape) = ui.input(|input| {
-                (
-                    input.key_pressed(Key::Enter),
-                    input.key_pressed(Key::Escape),
-                )
-            });
-            // The corners belong to the sub tool that started them.
-            let owner = self.polyline_for.unwrap_or((Tool::Select, 3));
-            let now = (self.toolbox.tool(), self.toolbox.current().mode);
-            let least = if owner.0 == Tool::Figure { 2 } else { 3 };
-            if enter && self.polyline.len() >= least {
-                self.finish_corners(self.select_op, cx);
-            } else if escape || now != owner {
-                self.polyline.clear();
-                self.polyline_for = None;
-            }
-        }
-        if let Some(bend) = &self.figure_draft.bend {
-            // A Curve waiting for its bend: Esc, another sub tool, or
-            // another picture drops it.
-            let escape = ui.input(|input| input.key_pressed(Key::Escape));
-            let now = (self.toolbox.tool(), self.toolbox.current().mode);
-            let elsewhere = self.picture() != Some(bend.picture);
-            if escape || elsewhere || now != (Tool::Figure, crate::tools::CURVE) {
-                self.figure_draft.bend = None;
-            }
-        }
-        if let Some(turn) = &self.select_turn {
-            // A selection waiting for its angle: Esc, another sub tool or
-            // another picture drops it; Enter fixes it as it was dragged.
-            let (escape, enter) = ui.input(|input| {
-                (
-                    input.key_pressed(Key::Escape),
-                    input.key_pressed(Key::Enter),
-                )
-            });
-            let now = (self.toolbox.tool(), self.toolbox.current().mode);
-            let elsewhere = self.picture() != Some(turn.picture);
-            if enter && !elsewhere {
-                self.fix_select_turn(None, size);
-            } else if escape || elsewhere || now.0 != Tool::Select || !matches!(now.1, 0 | 1) {
-                self.select_turn = None;
-            }
-        }
-        if !self.curve_points.is_empty() {
-            // Enter lays the curve ruler, Esc drops it.
-            let (enter, escape) = ui.input(|input| {
-                (
-                    input.key_pressed(Key::Enter),
-                    input.key_pressed(Key::Escape),
-                )
-            });
-            if enter {
-                self.finish_curve(cx);
-            } else if escape || self.toolbox.tool() != Tool::Ruler {
-                self.curve_points.clear();
-            }
-        }
+        self.draft_keys(ui, size, cx);
         if self.transform.is_some() {
             self.transform_ui(ui, viewport, size, cx, theme);
         }

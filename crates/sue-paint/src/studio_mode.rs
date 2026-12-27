@@ -297,8 +297,10 @@ pub(crate) struct Touch {
     /// The touch the pointer follows is a finger, until a press on the
     /// canvas reads it.
     pub(crate) finger: bool,
-    /// A swipe in from an edge under way: the edge and where it began.
-    swipe: Option<(Edge, f32)>,
+    /// The finger, edge and starting coordinate of a shortcut bar swipe.
+    swipe: Option<(u64, Edge, f32)>,
+    /// Its press and the matching emulated pointer press belong to the bar.
+    pub(crate) swipe_press: Option<egui::Pos2>,
 }
 
 impl Touch {
@@ -322,9 +324,14 @@ impl Touch {
         self.space = false;
     }
 
+    pub(crate) fn cancel_swipe(&mut self) {
+        self.swipe = None;
+        self.swipe_press = None;
+    }
+
     pub(crate) fn hide_keys(&mut self) {
         self.release();
-        self.swipe = None;
+        self.cancel_swipe();
         self.bar = KeyBar::Hidden;
     }
 
@@ -506,6 +513,10 @@ impl SuePaint {
             bottom.max.x -= key_width;
             self.touch.strip = StripFit::new(bottom, column);
         }
+        let mut swipe = area;
+        swipe.min.y = swipe.top().max(self.viewport.top());
+        swipe.max.y = swipe.bottom().min(self.viewport.bottom());
+        self.edge_swipes(ui, swipe, theme);
         let mut canvas = area;
         if self.touch.bar != KeyBar::Hidden && strip.is_none() {
             let width = Self::key_grid(ui, area, theme).width;
@@ -540,14 +551,6 @@ impl SuePaint {
             self.key_strip_ui(ui, strip, cx, theme, &mut run);
         } else {
             self.key_bar_body(ui, area, cx, theme, &mut run);
-            if full.width() >= 540. && self.sheet.is_none() && !self.touch_popup() {
-                let mut swipe = area;
-                swipe.min.y = swipe.top().max(self.viewport.top());
-                swipe.max.y = swipe.bottom().min(self.viewport.bottom());
-                if swipe.is_positive() {
-                    self.edge_swipes(ui, swipe, theme);
-                }
-            }
         }
         if !self.touch.fullscreen {
             let cell = Rect::from_min_max(bottom.right_top(), full.max);
@@ -971,51 +974,94 @@ impl SuePaint {
         }
     }
 
-    /// The swipes in from the left and right edges of `canvas`.
+    /// Only a finger can claim an edge. Painting an invisible drag widget
+    /// over the edge would also steal pen and mouse strokes from the canvas.
     fn edge_swipes(&mut self, ui: &Ui, canvas: Rect, theme: &Theme) {
-        let reach = theme.space(EDGE);
-        for edge in [Edge::Left, Edge::Right] {
-            // A pinned bar's own side has no canvas edge to swipe from.
-            if self.touch.bar == KeyBar::Pinned && self.touch.edge == edge {
-                continue;
-            }
-            let strip = match edge {
-                Edge::Left => {
-                    Rect::from_min_max(canvas.min, pos2(canvas.left() + reach, canvas.bottom()))
-                }
-                Edge::Right => {
-                    Rect::from_min_max(pos2(canvas.right() - reach, canvas.top()), canvas.max)
-                }
+        if ui.max_rect().width() < 540.
+            || !canvas.is_positive()
+            || !ui.is_enabled()
+            || !ui.input(|input| input.focused)
+            || self.sheet.is_some()
+            || self.touch_popup()
+            || self.dialog.is_some()
+            || self.menubar.is_open()
+            || self.files.dialog_open()
+            || self.touch.pen.is_some()
+            || !self.touches.is_empty()
+        {
+            self.touch.cancel_swipe();
+            return;
+        }
+        if self.touch.swipe.is_none() {
+            let start = ui.input(|input| {
+                input.events.iter().find_map(|event| match *event {
+                    egui::Event::Touch {
+                        id,
+                        phase: TouchPhase::Start,
+                        pos,
+                        force,
+                        ..
+                    } => Some((id.0, pos, force)),
+                    _ => None,
+                })
+            });
+            let Some((id, pos, force)) = start else {
+                return;
             };
-            sue_wm::cover::cover(ui.ctx(), ui.layer_id(), strip);
-            let response = ui.interact(
-                strip,
-                ui.scope_id().with(("sue-paint-edge", edge)),
-                Sense::drag(),
-            );
-            if response.drag_started()
-                && let Some(from) = ui.input(|input| input.pointer.press_origin())
+            let reach = theme.space(EDGE);
+            let edge = if pos.x <= canvas.left() + reach {
+                Edge::Left
+            } else if pos.x >= canvas.right() - reach {
+                Edge::Right
+            } else {
+                return;
+            };
+            let layer = ui.layer_id();
+            if !canvas.contains(pos)
+                || !is_finger(id, force)
+                || (self.touch.bar == KeyBar::Pinned && self.touch.edge == edge)
+                || ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_some_and(|top| top != layer && top.order >= layer.order)
             {
-                self.touch.swipe = Some((edge, from.x));
+                return;
             }
-            if response.dragged()
-                && let (Some((from_edge, from)), Some(at)) =
-                    (self.touch.swipe, response.interact_pointer_pos())
-                && from_edge == edge
-            {
-                let inward = match edge {
-                    Edge::Left => at.x - from,
-                    Edge::Right => from - at.x,
-                };
-                if inward >= theme.space(SWIPE) {
-                    self.touch.swipe = None;
-                    self.touch.swiped_in(edge);
-                }
-            }
-            if response.drag_stopped() {
-                self.touch.swipe = None;
+            self.touch.swipe = Some((id, edge, pos.x));
+            self.touch.swipe_press = Some(pos);
+            if ui.input(|i| i.pointer.primary_down() && i.pointer.press_origin() == Some(pos)) {
+                // Keep the pointer emulated by this finger off dock dividers.
+                ui.ctx()
+                    .set_dragged_id(ui.scope_id().with("sue-paint-edge"));
             }
         }
+        let Some((finger, edge, from)) = self.touch.swipe else {
+            return;
+        };
+        let distance = theme.space(SWIPE);
+        ui.input(|input| {
+            for event in &input.events {
+                let egui::Event::Touch { id, phase, pos, .. } = *event else {
+                    continue;
+                };
+                if id.0 != finger {
+                    continue;
+                }
+                let inward = match edge {
+                    Edge::Left => pos.x - from,
+                    Edge::Right => from - pos.x,
+                };
+                if phase != TouchPhase::Cancel && inward >= distance {
+                    self.touch.swiped_in(edge);
+                    self.touch.swipe = None;
+                    break;
+                }
+                if matches!(phase, TouchPhase::End | TouchPhase::Cancel) {
+                    self.touch.swipe = None;
+                    break;
+                }
+            }
+        });
     }
 
     /// Opens Settings on Sue Paint's page, where the touch settings and

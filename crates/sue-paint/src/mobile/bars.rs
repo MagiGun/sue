@@ -52,8 +52,10 @@ impl SuePaint {
         studio: bool,
     ) -> Option<String> {
         let creating = self.new_canvas.category.is_some();
-        let reference = !studio && bar.width() >= 7.0 * TARGET;
-        let fit = bar.width() >= 8.0 * TARGET;
+        // A portrait phone has space for one extra control. Keep Fit
+        // beside drawing input. Simple also offers Reference under More.
+        let fit = bar.width() >= 7. * TARGET;
+        let reference = !studio && bar.width() >= 8. * TARGET;
         let count = 6 + usize::from(reference) + usize::from(fit);
         let cell = (bar.width() / count as f32).clamp(0.0, ROW);
         let at = |left| {

@@ -197,7 +197,12 @@ impl SuePaint {
 
     /// Keeps the shown frame up to date: plays, and tells the compositor
     /// which cels this frame shows.
-    pub(crate) fn animate(&mut self, cx: &mut AppletContext<'_>, ctx: &egui::Context) {
+    pub(crate) fn animate(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        ctx: &egui::Context,
+        blend_preview: Option<(EntityId, sue_model::BlendMode)>,
+    ) {
         let now = cx.view.now;
         self.anim_ui.cels.next_frame();
         self.sound_export_ui(cx, ctx);
@@ -221,7 +226,10 @@ impl SuePaint {
         }
         let Some((picture, sequence, length)) = timeline.filter(|_| self.timeline_on) else {
             self.cel_peek = None;
-            let still = self.static_world_view(&cx.world.arena);
+            let mut still = self.static_world_view(&cx.world.arena);
+            if blend_preview.is_some() {
+                still.get_or_insert_default().blend_preview = blend_preview;
+            }
             if let Some(doc) = self.doc_mut() {
                 doc.playing = None;
                 doc.compositor.set_view(still);
@@ -392,6 +400,7 @@ impl SuePaint {
             let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(false))
                 .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
             view.cameras = cameras_at(shown);
+            view.blend_preview = blend_preview;
             if playing {
                 world::preview(arena, doc.picture, &mut view, preview_step);
             }

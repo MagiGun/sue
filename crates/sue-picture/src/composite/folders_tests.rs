@@ -93,6 +93,39 @@ fn byte(value: f32) -> u8 {
 }
 
 #[test]
+fn blend_preview_changes_folder_isolation_and_respects_keyed_opacity() {
+    use sue_model::BlendMode;
+    let (mut arena, picture, mut history) = blank(1, None);
+    layer(&mut arena, &mut history, picture, &[[255, 0, 0, 255]]);
+    let blue = layer(&mut arena, &mut history, picture, &[[0, 0, 255, 255]]);
+    set(&mut arena, &mut history, blue, picture::BLEND, "multiply");
+    let folder = folder_around(&mut arena, &mut history, picture, blue);
+    let mut compositor = super::Compositor::new(picture);
+    let render = |compositor: &mut super::Compositor, arena: &Arena, blend_preview| {
+        compositor.set_view(Some(super::FrameView {
+            opacities: vec![(folder, 0.5)],
+            blend_preview,
+            ..Default::default()
+        }));
+        compositor.sync(arena);
+        compositor.display().0.to_vec()
+    };
+    let through = render(&mut compositor, &arena, None);
+    assert_eq!(through, [128, 0, 0, 255]);
+    let normal = render(&mut compositor, &arena, Some((folder, BlendMode::Normal)));
+    assert_eq!(normal, [128, 0, 128, 255]);
+    assert_eq!(render(&mut compositor, &arena, None), through);
+    assert_eq!(doc::folder_blend(&arena, folder), BlendMode::Through);
+    set(&mut arena, &mut history, folder, picture::BLEND, "normal");
+    assert_eq!(render(&mut compositor, &arena, None), normal);
+    assert_eq!(
+        render(&mut compositor, &arena, Some((folder, BlendMode::Through))),
+        through
+    );
+    assert_eq!(render(&mut compositor, &arena, None), normal);
+}
+
+#[test]
 fn a_folder_is_through_until_it_takes_a_mode_of_its_own() {
     let (mut arena, picture, mut history) = blank(1, None);
     layer(&mut arena, &mut history, picture, &[[255, 0, 0, 255]]);

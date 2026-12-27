@@ -746,6 +746,43 @@ fn row_center(theme: &Theme, index: usize) -> Pos2 {
 }
 
 #[test]
+fn blend_preview_tracks_pointer_and_keys_and_expires_with_the_list() {
+    let mut harness = Harness::new();
+    let mut chosen = 0;
+    let mut draw = |ui: &mut Ui, theme: &Theme| {
+        let mut peek = None;
+        let response = dropdown("blend", &mut chosen, &BLENDS)
+            .preview(&mut peek)
+            .show_at(ui, place(), theme);
+        (chosen, peek, response.changed())
+    };
+    let row = row_center(&harness.theme, 2);
+    let outside = pos2(600., 500.);
+    let original = (0, Some(0), false);
+    for close in 0..3 {
+        assert_eq!(harness.click(place().center(), &mut draw), original);
+        harness.frame(vec![], &mut draw);
+        harness.frame(vec![moved(row)], &mut draw);
+        assert_eq!(harness.frame(vec![], &mut draw), (0, Some(2), false));
+        assert_eq!(harness.frame(vec![moved(outside)], &mut draw), original);
+        assert_eq!(harness.key(Key::ArrowDown, &mut draw), (0, Some(1), false));
+        assert_eq!(harness.frame(vec![], &mut draw), (0, Some(1), false));
+        let result = match close {
+            0 => harness.key(Key::Escape, &mut draw),
+            1 => harness.click(outside, &mut draw),
+            _ => {
+                harness.frame(vec![], |_, _| ());
+                harness.frame(vec![moved(row)], &mut draw)
+            }
+        };
+        assert_eq!(result, (0, None, false));
+    }
+    harness.click(place().center(), &mut draw);
+    harness.frame(vec![], &mut draw);
+    assert_eq!(harness.click(row, &mut draw), (2, None, true));
+}
+
+#[test]
 fn a_click_opens_a_dropdown_and_the_keys_pick_from_its_list() {
     let mut harness = Harness::new();
     let mut chosen = 1;

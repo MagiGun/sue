@@ -65,7 +65,12 @@ impl SuePaint {
         let height = density.control_height().min(strip.height());
         let field = density.number_box();
         // The dials: as tall as the strip leaves room for.
-        let dial = (height - theme.space(Space::P4)).max(12.0);
+        let touch = density == sue_wm::ui::Density::Touch;
+        let dial = if touch {
+            height
+        } else {
+            (height - theme.space(Space::P4)).max(12.0)
+        };
         // Float stays fixed. A narrow split view can pan the controls, while
         // their paint and hit targets stay entirely inside the free interval.
         let pad = theme.space(Space::P8);
@@ -73,7 +78,16 @@ impl SuePaint {
         let left = (strip.left() + pad).min(right);
         let available = Rect::from_min_max(pos2(left, strip.top()), pos2(right, strip.bottom()));
         let mut inner = crate::panels::child(ui, available, "status-strip");
-        let total = field * 2.0 + dial * 2.0 + side * 7.0 + pad + gap * 12.0;
+        // On touch displays keep complete tap targets for the buttons
+        // before adding a second way to adjust zoom and rotation.
+        let basic = side * 7. + pad + gap * 10.;
+        let dials = !touch || available.width() >= basic + 2. * (field + dial + gap);
+        let (field, total) = if dials {
+            (field, basic + field * 2. + (dial + gap) * 2.)
+        } else {
+            let narrow = ((available.width() - basic) * 0.5).clamp(64., field);
+            (narrow, basic + narrow * 2.)
+        };
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
@@ -103,16 +117,18 @@ impl SuePaint {
                 .label(&zoom_name)
                 .show_at(ui, next(field, height), theme)
                 .changed();
-            zoomed |= knob("sue-paint-status-zoom-dial", &mut percent, 1.0..=6400.0)
-                .id(egui::Id::unique(("sue-paint-status-zoom-dial", window)))
-                .logarithmic()
-                .stops(&crate::panels::ZOOM_STOPS)
-                .decimals(1)
-                .default_value(100.0)
-                .label(&zoom_name)
-                .show_at(ui, next(dial, dial), theme)
-                .response
-                .changed();
+            if dials {
+                zoomed |= knob("sue-paint-status-zoom-dial", &mut percent, 1.0..=6400.0)
+                    .id(egui::Id::unique(("sue-paint-status-zoom-dial", window)))
+                    .logarithmic()
+                    .stops(&crate::panels::ZOOM_STOPS)
+                    .decimals(1)
+                    .default_value(100.0)
+                    .label(&zoom_name)
+                    .show_at(ui, next(dial, dial), theme)
+                    .response
+                    .changed();
+            }
             for (command, icon) in ZOOM_BUTTONS {
                 if self.status_button(ui, next(side, side), command, icon, None, theme) {
                     run = Some(command);
@@ -126,13 +142,15 @@ impl SuePaint {
                 .label(&turn_name)
                 .show_at(ui, next(field, height), theme)
                 .changed();
-            turned |= angle_dial("sue-paint-status-turn-dial", &mut rotation)
-                .id(egui::Id::unique(("sue-paint-status-turn-dial", window)))
-                .default_value(0.0)
-                .label(&turn_name)
-                .show_at(ui, next(dial, dial), theme)
-                .response
-                .changed();
+            if dials {
+                turned |= angle_dial("sue-paint-status-turn-dial", &mut rotation)
+                    .id(egui::Id::unique(("sue-paint-status-turn-dial", window)))
+                    .default_value(0.0)
+                    .label(&turn_name)
+                    .show_at(ui, next(dial, dial), theme)
+                    .response
+                    .changed();
+            }
             for (command, icon) in TURN_BUTTONS {
                 let on = (command == "view.flip_h").then_some(flipped);
                 if self.status_button(ui, next(side, side), command, icon, on, theme) {

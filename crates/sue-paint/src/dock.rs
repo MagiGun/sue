@@ -622,10 +622,12 @@ const STRIP_MENU: &str = "sue-paint-strip-menu";
 /// palette along a row, have a grip at their left end instead; a tool
 /// palette in a column is grabbed by the bar above it (`above`, its
 /// column's), or its top.
-fn title_bar(palette: Palette, rect: Rect, above: Option<Rect>) -> Rect {
-    if palette.sideways(rect) {
+fn title_bar(group: &LaidGroup<Palette>, above: Option<Rect>) -> Rect {
+    let palette = group.active;
+    let rect = chrome_rect(group);
+    if group.tabs.len() == 1 && palette.sideways(rect) {
         Rect::from_min_size(rect.min, vec2(GRIP, rect.height()))
-    } else if palette.headed() {
+    } else if !group.tab_rects.is_empty() {
         Rect::from_min_max(
             pos2(rect.left() + palette.header_inset(), rect.top()),
             pos2(rect.right(), rect.top() + TAB_STRIP),
@@ -644,7 +646,7 @@ fn menu_button(group: &LaidGroup<Palette>) -> Rect {
     let rect = chrome_rect(group);
     let tabbed = !group.tab_rects.is_empty() && palette.header_inset() > 0.0;
     let side = Density::Compact.icon_button();
-    let at = if palette.sideways(rect) {
+    let at = if !tabbed && palette.sideways(rect) {
         pos2(
             rect.right() - side,
             rect.top() + (rect.height().min(STRIP) - side) / 2.0,
@@ -689,11 +691,15 @@ fn chrome_rect(group: &LaidGroup<Palette>) -> Rect {
     }
 }
 
-/// A lone palette in `rect` as a group of its own, for a window or a
-/// pop-up: the header [`DockLayout::tabs_ui`](sue_wm::dock::DockLayout)
-/// draws is `header` wide (room for buttons at its right).
-fn lone_group(palette: Palette, rect: Rect, header: f32) -> LaidGroup<Palette> {
-    let headed = palette.headed();
+/// A floating or popped-up group. The header leaves room for the window
+/// buttons. Even the tool strip needs a header when it shares a window.
+fn detached_group(
+    palette: Palette,
+    tabs: Vec<Palette>,
+    rect: Rect,
+    header: f32,
+) -> LaidGroup<Palette> {
+    let headed = tabs.len() > 1 || palette.headed();
     let strip = if headed { TAB_STRIP } else { 0.0 };
     let tab = Rect::from_min_size(
         pos2(rect.left() + palette.header_inset(), rect.top()),
@@ -704,7 +710,7 @@ fn lone_group(palette: Palette, rect: Rect, header: f32) -> LaidGroup<Palette> {
         // Apart from every docked group, and from each other.
         index: usize::MAX - palette as usize,
         rect: Rect::from_min_size(rect.min, vec2(header, rect.height())),
-        tabs: vec![palette],
+        tabs,
         active: palette,
         body: Rect::from_min_max(pos2(rect.left(), rect.top() + strip), rect.max),
         tab_rects: if headed {
@@ -863,7 +869,7 @@ impl SuePaint {
         // The grip first, so what is drawn over it (tabs, buttons) stays
         // on top and keeps its clicks.
         if self.ready {
-            let grab = title_bar(group.active, chrome_rect(group), above);
+            let grab = title_bar(group, above);
             self.dock.grip(ui, grab, group.active, salt);
         }
         let headed = !group.tab_rects.is_empty();
@@ -1839,7 +1845,7 @@ impl SuePaint {
                 let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                 ui.painter()
                     .rect_filled(rect.expand(1.0), 0.0, theme.border);
-                let group = lone_group(palette, rect, rect.width());
+                let group = detached_group(palette, vec![palette], rect, rect.width());
                 self.mark_palette(ui, palette, rect);
                 Density::desktop_workspace(ui, |ui| {
                     self.group_ui(ui, &group, None, "popped", cx, theme);
@@ -2056,12 +2062,21 @@ impl SuePaint {
             // Its header is its title bar: the name once, its menu at the
             // left, roll up, dock again and close at the right. Dragging
             // the header moves the window and, over the dock, docks it.
-            let members = self.dock.stack_tabs(palette);
+            let mut members = self.dock.stack_tabs(palette);
             let window_key = members.first().copied().unwrap_or(palette).key();
+            let single = members.len() == 1;
+            members.retain(|tab| visible(*tab));
+            // Keep the tabs reachable when switching to the narrow tool
+            // strip, even if the window is rolled up.
+            let buttons = Density::Compact.icon_button() * 3.0;
+            let min_width = members
+                .iter()
+                .map(|tab| tab.min_width().min(180.0))
+                .fold(buttons + 44.0, f32::max);
             let rolled = self.dock.rolled.contains(&palette);
             let start_id = Id::unique(("sue-paint-float-from", palette.key()));
             let moved = match self.dock.panel_drag() {
-                Some((dragged, by)) if dragged == palette && members.len() == 1 => {
+                Some((dragged, by)) if dragged == palette && single => {
                     let from = ui
                         .data_mut(|data| *data.get_temp_mut_or_insert_with(start_id, || rect.min));
                     Some(from + by)
@@ -2086,7 +2101,7 @@ impl SuePaint {
                 .default_rect(rect)
                 .current_pos(moved.unwrap_or(rect.min))
                 .constrain_to(body)
-                .movable(!self.dock.locked && members.len() == 1)
+                .movable(!self.dock.locked && single)
                 .title_bar(false)
                 .collapsible(false);
             window = if rolled {
@@ -2094,16 +2109,12 @@ impl SuePaint {
                 // window's margins: egui's sizes are the window's outer
                 // ones.
                 let margins = ui.ctx().global_style().spacing.window_margin.sum().y;
-                window.fixed_size(vec2(rect.width(), TAB_STRIP + margins))
+                window.fixed_size(vec2(rect.width().max(min_width), TAB_STRIP + margins))
             } else {
                 // Never narrower than its header's menu, roll up, dock
                 // again and close buttons, so a narrow palette (the tools,
                 // Tool Sliders) can still be closed by its X.
-                let buttons = Density::Compact.icon_button() * 3.0 + 44.0;
-                let least = vec2(
-                    palette.min_width().min(180.0).max(buttons),
-                    palette.min_height().min(120.0),
-                );
+                let least = vec2(min_width, palette.min_height().min(120.0));
                 if restore_size {
                     // Seed this window with the chosen workspace's size
                     // for one frame, then allow its edges to resize again.
@@ -2134,8 +2145,10 @@ impl SuePaint {
                 if !rolled {
                     self.mark_palette(ui, palette, area);
                 }
+                let header = (area.width() - buttons).max(0.0);
+                let group = detached_group(palette, members, area, header);
                 Density::desktop_workspace(&mut inner, |ui| {
-                    self.floating_palette(ui, palette, area, rolled, cx, theme)
+                    self.floating_palette(ui, group, area, rolled, cx, theme)
                 })
             });
             let action = shown_window
@@ -2166,12 +2179,13 @@ impl SuePaint {
     fn floating_palette(
         &mut self,
         ui: &mut Ui,
-        palette: Palette,
+        mut group: LaidGroup<Palette>,
         area: Rect,
         rolled: bool,
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) -> FloatAction {
+        let palette = group.active;
         let side = Density::Compact.icon_button();
         let buttons = [
             (
@@ -2194,27 +2208,12 @@ impl SuePaint {
                 tr!("hide-palette", title = palette.title()),
             ),
         ];
-        let header = (area.width() - side * buttons.len() as f32).max(0.0);
-        let shown = if rolled {
-            Rect::from_min_size(area.min, vec2(area.width(), TAB_STRIP))
-        } else {
-            area
-        };
-        let mut group = lone_group(palette, shown, header);
-        group.tabs = self
-            .dock
-            .stack_tabs(palette)
-            .into_iter()
-            .filter(|tab| tab.shown(&self.panels))
-            .collect();
-        if group.tabs.is_empty() {
-            group.tabs.push(palette);
-        }
+        let header = group.rect.width();
         // A palette without a header of its own (the tools, the command
         // bar) gets one here, a row above it, so its first buttons are
         // never under roll up, dock again and close; the row's free part
         // moves the window.
-        let headless = !palette.headed() && !rolled;
+        let headless = group.tab_rects.is_empty() && !rolled;
         if headless {
             group.body.min.y = (area.top() + TAB_STRIP).min(group.body.max.y);
         }
@@ -2234,7 +2233,7 @@ impl SuePaint {
         }
         if rolled {
             if self.ready {
-                let grab = title_bar(palette, chrome_rect(&group), None);
+                let grab = title_bar(&group, None);
                 self.dock.grip(ui, grab, palette, "floating");
             }
             let faces: Vec<_> = group.tabs.iter().map(|p| (*p, self.tab_face(*p))).collect();
@@ -2621,12 +2620,12 @@ mod tests {
         dock.put(Palette::Tools, Target::Bottom);
         let laid = dock.layout(body(), &all, 0.0);
         let tools = laid
-            .docked()
-            .find(|(palette, _)| *palette == Palette::Tools)
-            .unwrap()
-            .1;
-        assert!(Palette::Tools.sideways(tools));
-        assert_eq!(title_bar(Palette::Tools, tools, None).width(), GRIP);
+            .groups
+            .iter()
+            .find(|group| group.active == Palette::Tools)
+            .unwrap();
+        assert!(Palette::Tools.sideways(tools.rect));
+        assert_eq!(title_bar(tools, None).width(), GRIP);
         let back = Dock::from_lines(&dock.to_lines()).unwrap();
         assert_eq!(back, dock);
     }

@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Try blend modes in the Layer palette without changing the project.
+  Restore the fit of a page when changing screen layout. Improve tab
+  placement and switching in docked and floating groups.
+
 - Read verified native Clip Studio cel assignments and blank exposures.
   Choose frame rate and hold matching frames when importing pictures.
   Export the selected frame with layered Photoshop or Clip Studio copies.

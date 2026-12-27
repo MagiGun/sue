@@ -446,10 +446,15 @@ struct Gathering<'v> {
     dpi: f64,
 }
 
-/// How a folder lays its layers on: Through (the default, and what every
-/// folder of 0.0.75 did) or as one composite of their own with its mode.
-fn isolated(arena: &Arena, folder: EntityId) -> bool {
-    crate::doc::folder_blend(arena, folder) != sue_model::BlendMode::Through
+fn preview_mode(view: Option<&FrameView>, id: EntityId) -> Option<sue_model::BlendMode> {
+    let (target, mode) = view?.blend_preview?;
+    (target == id).then_some(mode)
+}
+
+/// Isolation and inherited masks and opacity must all follow the mode
+/// being previewed, including when the folder changes to or from Through.
+fn folder_mode(arena: &Arena, folder: EntityId, view: Option<&FrameView>) -> sue_model::BlendMode {
+    preview_mode(view, folder).unwrap_or_else(|| crate::doc::folder_blend(arena, folder))
 }
 
 /// `style` of layer `id` as the Through folders around it pass it on:
@@ -477,7 +482,7 @@ fn passed_through<'a>(
         if !through {
             continue;
         }
-        if isolated(arena, folder) {
+        if folder_mode(arena, folder, view) != sue_model::BlendMode::Through {
             through = false;
             continue;
         }
@@ -539,6 +544,9 @@ fn gather_layer<'a>(
         return None;
     }
     let mut style = LayerStyle::of(entity);
+    if let Some(mode) = preview_mode(how.view, entity.id()) {
+        style.blend = mode;
+    }
     if let Some(opacity) = how.view.and_then(|view| view.opacity_of(entity.id())) {
         style.opacity = opacity;
     }
@@ -644,7 +652,7 @@ fn gather_group<'a>(
 ) -> Option<Layer<'a>> {
     let entity = arena.get_by_id(folder).ok()?;
     let mut style = LayerStyle::of(entity);
-    style.blend = crate::doc::folder_blend(arena, folder);
+    style.blend = folder_mode(arena, folder, how.view);
     style.offset = [0, 0];
     if let Some(opacity) = how.view.and_then(|view| view.opacity_of(folder)) {
         style.opacity = opacity;
@@ -799,7 +807,7 @@ pub(super) fn gather_stack<'a>(
         // The folders composited on their own around it, outermost first.
         let mut chain: Vec<EntityId> = crate::doc::folders_around(arena, id)
             .into_iter()
-            .filter(|folder| isolated(arena, *folder))
+            .filter(|folder| folder_mode(arena, *folder, view) != sue_model::BlendMode::Through)
             .collect();
         chain.reverse();
         let shared = open[1..]

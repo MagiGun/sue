@@ -220,6 +220,7 @@ impl SuePaint {
         self.check_camera_strip(ui, interrupted, cx);
         if interrupted {
             self.interrupt_canvas_contacts(cx);
+            self.touch.cancel_swipe();
             self.dock.cancel_drag();
             if blurred || !present {
                 self.touch.release();
@@ -278,8 +279,44 @@ impl SuePaint {
         self.poll_scans(cx);
         self.poll_hand_scanner(cx);
         self.poll_exports(cx);
-        self.animate(cx, &ui.ctx().clone());
-        self.record_timelapse(cx, &ui.ctx().clone());
+        // The palette is drawn after the canvas is prepared. It renews
+        // its preview each pass. Closing the entire palette cancels too.
+        let preview = self.layer_palette.take_blend_preview();
+        let shown = preview.filter(|(layer, _)| {
+            !interrupted
+                && Some(*layer) == self.layer()
+                && !ui.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::Tab))
+        });
+        self.sync_canvas_frame(ui, cx, shown);
+        self.frame_controls(ui, cx);
+        if interrupted
+            || self
+                .layer_palette
+                .blend_preview
+                .is_some_and(|(layer, _)| Some(layer) != self.layer())
+        {
+            self.layer_palette.blend_preview = None;
+        }
+        if shown != self.layer_palette.blend_preview {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(crate) fn sync_canvas_frame(
+        &mut self,
+        ui: &Ui,
+        cx: &mut AppletContext<'_>,
+        preview: Option<(EntityId, sue_model::BlendMode)>,
+    ) {
+        // The display still holds the preceding frame until bring_screen.
+        // A temporary blend must never enter a recorded timelapse.
+        let previous = self
+            .doc()
+            .and_then(|doc| doc.compositor.view()?.blend_preview);
+        self.animate(cx, &ui.ctx().clone(), preview);
+        if previous.is_none() {
+            self.record_timelapse(cx, &ui.ctx().clone());
+        }
         // Layer Settings, Display palette colors on canvas.
         let palette = cx
             .rice()
@@ -305,11 +342,28 @@ impl SuePaint {
                 .set_tile_memory(if index == active { kept } else { 0 });
         }
         self.sweep_gpu(cx);
+        // A tab switch can consume the same input that dismisses the list.
+        // Tiled documents use cached pixels even when another tile has focus.
+        for index in 0..self.docs.len() {
+            if index != self.active {
+                self.clear_inactive_blend(index, cx);
+            }
+        }
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor.set_palette_colors(palette);
+            // A preview changes the display version used by tabs and
+            // Save. Carry a clean mark across the repaint only when all
+            // document revisions still match, even on the GPU path.
+            let clean = previous != preview
+                && self.clean.get(&doc.picture) == Some(&doc.compositor.display().2)
+                && doc.compositor.same_document(&cx.world.arena);
             let within =
                 (held && doc.playing.is_none()).then_some((visible, step, FRAME_COMPOSITE));
             self.bring_screen(self.active, within, cx);
+            if clean {
+                let doc = &self.docs[self.active];
+                self.clean.insert(doc.picture, doc.compositor.display().2);
+            }
         }
         if self.gpu.take_waiting() {
             // The GPU program is being made beside the interface.
@@ -324,6 +378,31 @@ impl SuePaint {
                 cx.fail(tr!("canvas-no-memory"));
             }
         }
+    }
+
+    fn clear_inactive_blend(&mut self, index: usize, cx: &mut AppletContext<'_>) {
+        let doc = &mut self.docs[index];
+        let Some(view) = doc
+            .compositor
+            .view()
+            .filter(|view| view.blend_preview.is_some())
+        else {
+            return;
+        };
+        let mut view = view.clone();
+        view.blend_preview = None;
+        let clean = self.clean.get(&doc.picture) == Some(&doc.compositor.display().2)
+            && doc.compositor.same_document(&cx.world.arena);
+        doc.compositor
+            .set_view((view != Default::default()).then_some(view));
+        self.bring_screen(index, None, cx);
+        if clean {
+            let doc = &self.docs[index];
+            self.clean.insert(doc.picture, doc.compositor.display().2);
+        }
+    }
+
+    fn frame_controls(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
         // File, New's template, on the canvas New just made.
         if let Some(key) = self.pending_template.take() {
             self.new_from_template(cx, &key);
@@ -334,7 +413,7 @@ impl SuePaint {
             self.auto_continue(cx);
         }
         let ctx = ui.ctx().clone();
-        if self.ready {
+        if self.ready && !self.layer_palette.blend_was_open {
             self.keys(&ctx, cx);
         }
         let theme = cx.theme.clone();
@@ -350,6 +429,12 @@ impl SuePaint {
         }
         // Simple Mode, unless Studio Mode was chosen.
         self.bare = form != sue_platform::FormFactor::Desktop && !crate::simple::studio_mode(cx);
+        // Settings and a reloaded rice can switch modes without the Studio
+        // menu. The hidden keyboard must never keep a modifier pressed.
+        if self.bare {
+            self.touch.hide_keys();
+        }
+        self.touch.swipe_press = None;
         let was_handheld = self.touch.handheld;
         self.touch.handheld = !self.bare
             && form != sue_platform::FormFactor::Desktop
