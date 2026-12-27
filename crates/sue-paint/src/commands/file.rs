@@ -273,23 +273,34 @@ fn import_batch(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     ));
 }
 
-/// Import or export an exposure sheet: a CSV of the timeline's cels.
+/// Choose a timing format even on platforms without a file type menu.
 fn exposure_sheet(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     if paint.timeline_here(&cx.world.arena).is_none() {
         cx.fail(tr!("make-timeline-first-animation-timeline-new"));
         return;
     }
-    let types = vec![FileType::new(&tr!("exposure-sheet-csv"), &["csv"])];
-    let pick = if call.name == "file.export.exposure_sheet" {
+    let csv = FileType::new(&tr!("exposure-sheet-csv"), &["csv"]);
+    let digital = FileType::new(&tr!("xdts-file"), &["xdts"]);
+    let (types, pick) = if call.name == "file.import.exposure_sheet" {
+        (
+            vec![FileType::new(&tr!("exposure-sheet"), &["csv", "xdts"])],
+            FilePick::open(Some(me_id()), "exposure-sheet-in", &tr!("exposure-sheet")),
+        )
+    } else {
+        let xdts = call.name == "file.export.xdts";
         let name = picture_name(paint, cx, &tr!("animation"));
-        FilePick::save(
+        let (kind, ext) = if xdts {
+            (digital, "xdts")
+        } else {
+            (csv, "csv")
+        };
+        let pick = FilePick::save(
             Some(me_id()),
             "exposure-sheet-out",
             &tr!("exposure-sheet"),
-            &format!("{name}.csv"),
-        )
-    } else {
-        FilePick::open(Some(me_id()), "exposure-sheet-in", &tr!("exposure-sheet"))
+            &format!("{name}.{ext}"),
+        );
+        (vec![kind], pick)
     };
     cx.request(ShellRequest::PickFile(
         pick.types(types).starting_in(paint.last_dir.clone()),
@@ -768,9 +779,10 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "film",
         export_animation,
     ),
+    c("file.export.xdts", "export-xdts", "table", exposure_sheet),
     c(
         "file.export.exposure_sheet",
-        "exposure-sheet-ellipsis",
+        "export-sheet-csv",
         "table",
         exposure_sheet,
     ),

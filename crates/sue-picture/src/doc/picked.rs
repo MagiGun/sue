@@ -188,69 +188,11 @@ pub fn duplicate_layers(
     for top in picked {
         let block = with_members(arena, picture, &[top]);
         let keys = keys_above(arena, picture, Some(top), block.len());
-        let mut map: HashMap<EntityId, EntityId> = HashMap::new();
-        for id in &block {
-            map.insert(*id, EntityId::new());
-            for attached in attached(arena, *id) {
-                map.insert(attached, EntityId::new());
-            }
-        }
-        for (id, order) in block.iter().zip(keys) {
-            let source = arena.get_by_id(*id).map_err(|error| error.to_string())?;
-            let new = map[id];
-            let mut copy = source.clone().with_id(new);
-            if *id == top {
-                copy.set_name(tr!("copy", source = source.name()));
-            }
-            edit = edit.then(
-                SpawnEntity::new(copy)
-                    .with_relation(Relation::new(picture, CHILD, new).ordered(order)),
-            );
-            for (kind, attached) in attachments(arena, *id) {
-                let source = arena
-                    .get_by_id(attached)
-                    .map_err(|error| error.to_string())?;
-                edit = edit.then(
-                    SpawnEntity::new(source.clone().with_id(map[&attached]))
-                        .with_relation(Relation::new(new, kind, map[&attached])),
-                );
-            }
-        }
-        // Once every copy is there: each in the folder its original is in
-        // (the copied folder inside the block, the original's own outside
-        // it), with the other ties of its original (a light table, a
-        // reference).
-        for id in &block {
-            let new = map[id];
-            if let Some(folder) = folder_of(arena, *id) {
-                edit = edit.then(Relate::new(Relation::new(
-                    map.get(&folder).copied().unwrap_or(folder),
-                    MEMBER,
-                    new,
-                )));
-            }
-            for relation in arena.relations().involving(*id) {
-                if relation.from != *id
-                    || [CHILD, MEMBER, MASK, super::MATERIAL_IMAGE]
-                        .contains(&relation.kind.as_str())
-                {
-                    continue;
-                }
-                let mut tie = relation.clone();
-                tie.from = new;
-                tie.to = map.get(&relation.to).copied().unwrap_or(relation.to);
-                // A duplicated 3D layer has its own pose, paint and
-                // placement. Independent references keep their old links.
-                if relation.kind == sue_core::REF
-                    && crate::three::is_3d(arena, *id)
-                    && crate::three::model_of(arena, *id) == Some(relation.to)
-                {
-                    edit = crate::three::scene::duplicate_model(arena, edit, tie)?;
-                    continue;
-                }
-                edit = edit.then(Relate::new(tie));
-            }
-        }
+        let source = arena.get_by_id(top).map_err(|error| error.to_string())?;
+        let name = tr!("copy", source = source.name());
+        let roots = HashMap::from([(top, (folder_of(arena, top), name))]);
+        let (duplicate, map) = duplicate_block(arena, picture, &block, keys, &roots)?;
+        edit = edit.then(duplicate);
         if let Some(sequence) = &mut timeline {
             copy_tracks(sequence, &block, &map);
         }
@@ -262,6 +204,96 @@ pub fn duplicate_layers(
         edit = edit.then(SetExtension::set(picture, sequence));
     }
     Ok((edit, copies))
+}
+
+/// Copy ordered layers and their owned assets in two passes. Each root
+/// supplies its new parent and name. Callers handle timeline changes.
+pub(crate) fn duplicate_block(
+    arena: &Arena,
+    picture: EntityId,
+    block: &[EntityId],
+    keys: Vec<sue_core::OrderKey>,
+    roots: &HashMap<EntityId, (Option<EntityId>, String)>,
+) -> Result<(Edit, HashMap<EntityId, EntityId>), String> {
+    let mut edit = Edit::new(tr!("duplicate-layer"));
+    let mut map: HashMap<EntityId, EntityId> = HashMap::new();
+    for id in block {
+        map.insert(*id, EntityId::new());
+        for attached in attached(arena, *id) {
+            map.insert(attached, EntityId::new());
+        }
+    }
+    let mut remap = |old: EntityId| map.get(&old).copied().unwrap_or(old);
+    let mut spawned = BTreeSet::new();
+    for (id, order) in block.iter().zip(keys) {
+        let source = arena.get_by_id(*id).map_err(|error| error.to_string())?;
+        let new = map[id];
+        let mut copy = source.clone().with_id(new);
+        copy.remap_entities(&mut remap);
+        if let Some((_, name)) = roots.get(id) {
+            copy.set_name(name.clone());
+        }
+        edit = edit.then(
+            SpawnEntity::new(copy).with_relation(Relation::new(picture, CHILD, new).ordered(order)),
+        );
+        for (kind, attached) in attachments(arena, *id) {
+            let mut link = arena
+                .relations()
+                .get(*id, kind, attached)
+                .ok_or_else(|| tr!("layer-not-picture"))?;
+            link.from = new;
+            link.to = map[&attached];
+            for value in link.properties.values_mut() {
+                value.remap_entities(&mut remap);
+            }
+            if spawned.insert(attached) {
+                let source = arena
+                    .get_by_id(attached)
+                    .map_err(|error| error.to_string())?;
+                let mut asset = source.clone().with_id(link.to);
+                asset.remap_entities(&mut remap);
+                edit = edit.then(SpawnEntity::new(asset).with_relation(link));
+            } else {
+                edit = edit.then(Relate::new(link));
+            }
+        }
+    }
+    // Once every copy is there: restore folder membership and
+    // redirect internal ties (including light tables) to the new layers.
+    for id in block {
+        let new = map[id];
+        let parent = match roots.get(id) {
+            Some((folder, _)) => *folder,
+            None => folder_of(arena, *id).map(|folder| map.get(&folder).copied().unwrap_or(folder)),
+        };
+        if let Some(folder) = parent {
+            edit = edit.then(Relate::new(Relation::new(folder, MEMBER, new)));
+        }
+        for relation in arena.relations().involving(*id) {
+            if relation.from != *id
+                || [CHILD, MEMBER, MASK, super::MATERIAL_IMAGE].contains(&relation.kind.as_str())
+            {
+                continue;
+            }
+            let mut tie = relation.clone();
+            tie.from = new;
+            tie.to = remap(relation.to);
+            for value in tie.properties.values_mut() {
+                value.remap_entities(&mut remap);
+            }
+            // A duplicated 3D layer has its own pose, paint and
+            // placement. Independent references keep their old links.
+            if relation.kind == sue_core::REF
+                && crate::three::is_3d(arena, *id)
+                && crate::three::model_of(arena, *id) == Some(relation.to)
+            {
+                edit = crate::three::scene::duplicate_model(arena, edit, tie)?;
+                continue;
+            }
+            edit = edit.then(Relate::new(tie));
+        }
+    }
+    Ok((edit, map))
 }
 
 /// Adds to `sequence`, right after each, a copy of the track of every

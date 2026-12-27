@@ -54,11 +54,19 @@ impl SuePaint {
                 doc.compositor.park();
                 doc.compositor.sync(arena);
             }
-            let stack = doc::layers(arena, doc.picture);
-            if doc
-                .layer
-                .is_none_or(|layer| !stack.iter().any(|info| info.id == layer))
-            {
+            if let Some(follow) = doc.timing_target {
+                doc.timing_target = if self.timeline_on {
+                    follow.refresh(arena, doc)
+                } else {
+                    None
+                };
+            }
+            // A valid current layer needs only its membership relation.
+            if doc.layer.is_none_or(|layer| {
+                arena.get_by_id(layer).is_err()
+                    || picture::picture_of(arena, layer) != Some(doc.picture)
+            }) {
+                let stack = doc::layers(arena, doc.picture);
                 doc.layer = stack
                     .iter()
                     .rev()

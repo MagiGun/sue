@@ -29,7 +29,13 @@ impl SuePaint {
     pub(crate) fn stage_frame(&self, arena: &Arena) -> Option<FrameView> {
         let doc = self.doc()?;
         if self.timeline_on {
-            crate::anim::frame_view(arena, doc.picture, doc.frame, None, None)
+            let mut view = crate::anim::frame_view(arena, doc.picture, doc.frame, None, None)?;
+            if doc.playing.is_none()
+                && let Some(cel) = self.displayed_lock(arena)
+            {
+                crate::panels::timeline::show_target(arena, doc.picture, &mut view, cel);
+            }
+            Some(view)
         } else {
             None
         }

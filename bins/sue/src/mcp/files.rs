@@ -29,9 +29,9 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, or answer/cancel the pending file picker. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
-            "action":{"enum":["list","open","drop","save","export","import_frames","answer","cancel"]},"name":{"type":"string"},
+            "action":{"enum":["list","open","drop","save","export","import_frames","export_sheet","import_sheet","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
             "frame":{"type":"integer","minimum":0,"description":"Zero-based preview frame on export. Defaults to the playback range start."},
             "files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4096,"description":"Workspace filenames for import_frames. Use name as the animation folder name."},
@@ -159,6 +159,9 @@ impl Session {
             return self.state(&json!({}));
         }
         match action {
+            "export_sheet" | "import_sheet" => {
+                self.exchange_sheet(a, name, action == "import_sheet")
+            }
             "open" => {
                 let before = self.runtime.revision();
                 let target = self.input_copy(name)?;

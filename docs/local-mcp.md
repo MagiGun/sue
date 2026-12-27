@@ -65,7 +65,7 @@ tool errors without a separate library.
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
-| `sue_file` | List files, open a private copy, drop a file, import frames, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
+| `sue_file` | List files, open a private copy, drop a file, import frames, exchange exposure sheets, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
 | `sue_batch` | Run up to 64 ordered calls. Each edit keeps its native undo boundaries. |
 
 Search accepts multiple words in any order. Exact control labels and
@@ -290,3 +290,30 @@ light source and run clockwise from the right. Use zero bands, detail
 near 0.5 and regions false for a photograph. The layer action works on
 all the raster's painted pixels subject to its mask. To work inside a
 live canvas selection use the command `edit.shading` and its dialog.
+
+## Exchange cel timing
+
+On an open Paint canvas use `sue_file`. Start with an export to learn
+the exact folder and drawing names. Use a fresh output filename. Change
+timing in a copy and import either Sue CSV or a single XDTS table.
+
+```json
+{"action":"export_sheet","name":"Take 1.xdts"}
+```
+```json
+{"action":"import_sheet","name":"Retimed.xdts"}
+```
+
+The suffix selects the format. The export response gives `frames` and
+`omitted_marks`. On XDTS output review this count for in-between drawing
+roles or completed ticks without a standard symbol. CSV carries timing
+alone. Import changes only the listed folders. It resolves existing cels
+by name, keeps the picture rate, and never shortens a longer timeline.
+Check `changed` before using Undo. A matching sheet makes no undo step.
+
+Use one-based frames in Sue CSV and zero-based frames in XDTS. For CSV
+use a Frame header followed by folder names. Empty cells and skipped
+rows hold. A lowercase x clears the cel. Prefix a drawing literally
+named x with an apostrophe. XDTS can exchange key and breakdown marks
+and timing ticks. Send cel tracks only. Dialogue and camera instructions
+cannot be applied. Sheets are limited to 16 MiB.

@@ -562,6 +562,7 @@ impl SuePaint {
             item("anim.edit.cut"),
             item("anim.edit.copy"),
             item("anim.edit.paste"),
+            item("anim.edit.paste_copies"),
             item("anim.edit.repeat"),
             item("anim.motion"),
             MenuItem::Separator,

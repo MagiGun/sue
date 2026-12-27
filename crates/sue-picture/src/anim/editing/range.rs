@@ -8,6 +8,8 @@ use motion::range as movement;
 use std::collections::BTreeSet;
 use sue_model::{SequenceEdit, picture};
 
+mod copied;
+
 /// Extra passes inserted immediately after the picked frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cycle {
@@ -94,6 +96,22 @@ pub struct Frames {
 }
 
 impl Frames {
+    /// A quick menu check. The paste itself checks the live layer links,
+    /// track locks and destination types before copying any drawing.
+    #[must_use]
+    pub fn has_copied_cels(&self) -> bool {
+        self.span > 0
+            && self
+                .rows
+                .iter()
+                .all(|row| row.target.kind == Kind::Cels && row.target.layer.is_some())
+            && self.rows.iter().any(|row| {
+                row.runs
+                    .iter()
+                    .any(|(_, clip)| anim::key_cel(clip).is_some())
+            })
+    }
+
     /// Whether it has neither cel exposures nor animation keys.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -181,6 +199,8 @@ pub enum Operation<'a> {
     Move(u32),
     /// Paste the copied rows from this frame.
     Paste(u32, &'a Frames),
+    /// Paste exposures onto animation folders using independent drawings.
+    PasteCopies(u32, &'a Frames),
     /// Insert one or more passes after the selection.
     Repeat(Cycle),
 }
@@ -192,6 +212,7 @@ impl Operation<'_> {
             Self::Delete => tr!("delete-frames"),
             Self::Move(_) => tr!("timeline-move-frames"),
             Self::Paste(..) => tr!("paste-frames"),
+            Self::PasteCopies(..) => tr!("paste-copied-cels"),
             Self::Repeat(_) => tr!("repeat-selection"),
         }
     }
@@ -432,7 +453,7 @@ pub fn can_repeat(arena: &Arena, picture: EntityId, selection: &Selection) -> Re
 }
 
 /// Prepare the entire operation before committing any part of it. Undo
-/// holds just the modified sequence rows and the affected layer curves.
+/// holds the modified rows, affected curves and any newly copied layers.
 pub fn change(
     arena: &Arena,
     picture: EntityId,
@@ -443,7 +464,13 @@ pub fn change(
     let length = length(arena, picture);
     validate(sequence, length, selection)?;
     let moved;
-    let destination = match operation {
+    let mut destination = match operation {
+        Operation::PasteCopies(at, frames) => {
+            if !frames.has_copied_cels() || at >= length {
+                return Err(tr!("paste-copied-cels-selection"));
+            }
+            Some((at, frames))
+        }
         Operation::Paste(at, frames) => Some((at, frames)),
         Operation::Move(at) => {
             if at == selection.start {
@@ -458,13 +485,19 @@ pub fn change(
         return Ok(None);
     }
     let frames = destination.map(|(_, frames)| frames);
-    let indices = destinations(sequence, selection, frames)?;
+    let indices = destinations(sequence, selection, frames).map_err(|reason| {
+        if matches!(operation, Operation::PasteCopies(..)) {
+            tr!("paste-copied-cels-selection")
+        } else {
+            reason
+        }
+    })?;
     if let Operation::Repeat(cycle) = operation {
         if cycle.copies == 0 {
             return Ok(None);
         }
         can_repeat(arena, picture, selection)?;
-    } else {
+    } else if !matches!(operation, Operation::PasteCopies(..)) {
         check_targets(arena, sequence, &indices, frames)?;
     }
     let new_length = match operation {
@@ -479,6 +512,13 @@ pub fn change(
     let rate = sequence.rate;
     let label = operation.label();
     let mut edit = Edit::new(&label);
+    let remapped;
+    if let Operation::PasteCopies(at, frames) = operation {
+        let (layers, copies) = copied::prepare(arena, picture, sequence, &indices, at, frames)?;
+        edit = edit.then(layers);
+        remapped = copies;
+        destination = Some((at, &remapped));
+    }
     let remove = matches!(
         operation,
         Operation::Cut | Operation::Delete | Operation::Move(_)

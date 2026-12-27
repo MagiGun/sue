@@ -102,6 +102,21 @@ impl SuePaint {
         {
             return;
         }
+        if matches!(
+            tool,
+            Tool::Pen
+                | Tool::Pencil
+                | Tool::Brush
+                | Tool::Airbrush
+                | Tool::Eraser
+                | Tool::Decoration
+                | Tool::Fill
+                | Tool::Gradient
+                | Tool::Blend
+                | Tool::Figure
+        ) {
+            self.begin_cel_drawing(&cx.world.arena);
+        }
         if self.projected_tool_blocked(tool, cx) {
             return;
         }

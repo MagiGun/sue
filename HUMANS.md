@@ -2400,3 +2400,27 @@ a quick tap in a run of lines. Try a faint line followed by a heavy one.
 Save and Undo can wait for pending work. Selections, mask painting, vector
 layers and drawing through a World Space camera still finish edits in
 order before the next stroke starts.
+
+### Timing and exposure sheets
+
+In Animation > Timeline > Exposure Sheet, tap a frame number to seek
+or tap a cell to choose a drawing. A vertical line and name show a hold.
+A diamond means key drawing, a triangle means breakdown and a dot means
+in-between. Change the frame in the footer, tap Locate to find it, or use
+Up, Down, Home and End. The row and column headers stay in view.
+
+On the Timeline, lock a cel to keep editing it while checking another
+frame. Unlock to follow the playhead. Use Animation > Edit Track > Copy
+Frames, select another animation folder and use Paste as Copied Cels to
+paint on an independent copy. Holds within the copy share its drawing.
+Paste Frames keeps links to the originals.
+
+Use File > Export Animation to save a timing sheet. To try another
+timing pass, save a copy of the picture and use File > Import > Exposure
+Sheet. Match existing folder and drawing names. Each imported column
+replaces its timing in full. One Undo restores the previous timing.
+Sue CSV starts at frame 1. Leave a cell empty to hold or type x to clear
+it. Use 'x for a drawing named x. XDTS can also carry key and breakdown
+marks and ticks for one cut. Export cel tracks alone. Camera and dialogue
+instructions cannot be imported. Check the notice for skipped marks.
+Keep the .sue project for the artwork and all of its drawing marks.

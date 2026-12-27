@@ -13,7 +13,7 @@ use crate::doc::{self, Edit};
 #[cfg(test)]
 mod tests;
 
-fn raster(arena: &Arena, id: EntityId) -> bool {
+pub(crate) fn raster(arena: &Arena, id: EntityId) -> bool {
     arena
         .get_by_id(id)
         .is_ok_and(|entity| matches!(entity.class(), class::LAYER | class::IMAGE))

@@ -24,6 +24,7 @@ mod view;
 pub(crate) use bar::icon;
 pub(crate) use edit::Action;
 pub(crate) use playback::CelPeek;
+pub(crate) use playback::target::{TimingTarget, show_target};
 pub(crate) use view::TimelineView;
 
 use std::collections::HashMap;
@@ -53,8 +54,10 @@ pub(crate) const MENU: &[&str] = &[
     "anim.edit.cut",
     "anim.edit.copy",
     "anim.edit.paste",
+    "anim.edit.paste_copies",
     "anim.edit.repeat",
     "anim.motion",
+    "anim.cel.lock",
     "anim.cel.assign",
     "anim.cel.assign_many",
     "anim.cel.create_supported",

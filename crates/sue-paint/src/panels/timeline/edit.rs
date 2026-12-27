@@ -101,26 +101,12 @@ impl SuePaint {
         };
         match action {
             Action::Go { track, frame } | Action::GoKey { track, frame } => {
-                if let Some(doc) = self.doc_mut() {
-                    doc.track = track;
-                }
-                self.go_to_frame(&cx.world.arena, i64::from(frame));
-                // A blank there picks the folder itself, as the Layer
-                // palette does, so the two stay in step; a layer track
-                // picks its layer.
-                let current = self.layer();
-                let target = sequence.tracks.get(track).and_then(|row| {
-                    anim::cel_at(row, sequence.rate, frame)
-                        .filter(|_| row.kind == anim::CELS && matches!(action, Action::Go { .. }))
-                        .map(|cel| {
-                            super::playback::drawn_in(&cx.world.arena, picture, cel, current)
-                        })
-                        .or_else(|| anim::track_folder(row))
-                        .or_else(|| anim::setup::track_layer(row))
-                });
-                if let (Some(target), Some(doc)) = (target, self.doc_mut()) {
-                    doc.layer = Some(target);
-                }
+                self.pick_timing(
+                    &cx.world.arena,
+                    track,
+                    frame,
+                    matches!(action, Action::GoKey { .. }),
+                );
             }
             Action::Assign { track, frame, cel } => {
                 if !sequence
@@ -140,7 +126,7 @@ impl SuePaint {
                     let changed = anim::assign(&sequence, track, frame, cel, picture, length);
                     Self::apply(cx, anim::set(picture, changed, &tr!("specify-cels")));
                 }
-                self.go_to_frame(&cx.world.arena, i64::from(frame));
+                self.pick_timing(&cx.world.arena, track, frame, false);
             }
             Action::Select(selection) => {
                 self.anim_ui.selection_picture = Some(picture);
@@ -317,14 +303,21 @@ impl SuePaint {
             "delete" => {
                 Self::apply_frame_range(cx, picture, &selection, Operation::Delete);
             }
-            "paste" => {
+            "paste" | "paste_copies" => {
                 let at = self.doc().map_or(selection.start, |doc| doc.frame);
-                Self::apply_frame_range(
-                    cx,
-                    picture,
-                    &selection,
-                    Operation::Paste(at, &self.anim_ui.clipboard),
-                );
+                let op = if what == "paste_copies" {
+                    Operation::PasteCopies(at, &self.anim_ui.clipboard)
+                } else {
+                    Operation::Paste(at, &self.anim_ui.clipboard)
+                };
+                if Self::apply_frame_range(cx, picture, &selection, op)
+                    && let Some(&track) = selection.tracks.first()
+                {
+                    if what == "paste_copies" {
+                        self.clear_cel_lock();
+                    }
+                    self.pick_timing(&cx.world.arena, track, at, false);
+                }
             }
             "repeat" => {
                 if let Err(reason) = range::can_repeat(arena, picture, &selection) {

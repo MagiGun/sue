@@ -447,6 +447,36 @@ fn sue_paint_exposure_sheet_goes_out_and_back_as_csv() {
     let text = std::fs::read_to_string(&again).expect("written again");
     let rows: Vec<&str> = text.lines().collect();
     assert_eq!((rows[1], rows[3]), ("1,2", "3,1"));
+    // Digital sheet uses the native dialog path as well, including
+    // choosing a format on devices without extension filters.
+    let digital = root.join("timing.xdts");
+    command(&mut runtime, "file.export.xdts");
+    let pick = runtime.pending_pick().expect("choose digital sheet");
+    assert!(
+        pick.save_as
+            .as_ref()
+            .is_some_and(|name| name.ends_with(".xdts"))
+    );
+    let _ = runtime.answer_pick(&digital, &mut NoTextures, start);
+    step(&mut runtime, Vec::new());
+    let data = std::fs::read_to_string(&digital).expect("written digital sheet");
+    let (head, body) = data.split_once('\n').unwrap();
+    assert_eq!(head.trim_end(), "exchangeDigitalTimeSheet Save Data");
+    let tree: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(tree["timeTables"][0]["duration"], 24);
+    command(&mut runtime, "anim.first");
+    command(&mut runtime, "anim.cel.show.blank");
+    step(&mut runtime, Vec::new());
+    let depth = runtime.engine.history.depth();
+    command(&mut runtime, "file.import.exposure_sheet");
+    let _ = runtime.answer_pick(&digital, &mut NoTextures, start);
+    step(&mut runtime, Vec::new());
+    assert_eq!(runtime.engine.history.depth(), depth + 1);
+    command(&mut runtime, "file.export.exposure_sheet");
+    let restored = root.join("restored.csv");
+    let _ = runtime.answer_pick(&restored, &mut NoTextures, start);
+    assert_eq!(std::fs::read_to_string(&restored).unwrap(), text);
+
     let _ = std::fs::remove_dir_all(&root);
 }
 

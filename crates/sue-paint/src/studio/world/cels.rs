@@ -27,6 +27,14 @@ impl SuePaint {
             return Some(member);
         }
         let doc = self.doc()?;
+        if self.timeline_on
+            && doc.playing.is_none()
+            && let Some(cel) = self
+                .displayed_lock(arena)
+                .filter(|cel| anim::cel_folder(arena, *cel) == Some(member))
+        {
+            return Some(cel);
+        }
         cels::held(arena, doc.picture, member, self.world_frame())
     }
 
@@ -122,7 +130,7 @@ impl SuePaint {
             return cx.fail(tr!("not-an-animation-folder"));
         };
         self.timeline_on = true;
-        self.cel_lock = None;
+        self.clear_cel_lock();
         self.cel_peek = None;
         self.anim_ui.selection = None;
         self.anim_ui.press = None;

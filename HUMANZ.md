@@ -5179,3 +5179,21 @@ those edges to map packets onto each stroke. Keep the continuous mapping
 for partial packets. Test paired pen downs with test_canvas_input.py and
 run the ignored rapid_brush_frames test in sue for latency and completion
 times. Set SUE_BRUSH_BENCH_HZ to 60 for paced input.
+
+### Timing and exposure sheets
+
+The timeline editing target lives in each open document. Explicit layer
+choices survive studio frame synchronization. Scrubbing resolves locked
+drawings by entity and checks track, owner and effective locks. The
+playback view still follows the requested time. The copied range command
+resolves all destinations first and remaps cloned cel trees and links in
+one edit.
+
+The exposure grid creates widgets for the visible intersection and seeks
+into sorted keys for the hold at the top edge. The CSV and XDTS codecs in
+sue-picture build validated edits before writing. Both limit input to
+16 MiB and 100,000 frames. Sue CSV switches to sparse records for large
+grids and retains the final frame. XDTS accepts a single timesheet, uses
+zero-based records and reports unsupported marks on output. Both import
+paths leave omitted folders, the frame rate and longer timelines intact.
+The picker and sue_file use the same codecs. See docs/local-mcp.md.

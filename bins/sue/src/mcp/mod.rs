@@ -312,7 +312,15 @@ impl Session {
             || (name == "sue_file"
                 && matches!(
                     args["action"].as_str(),
-                    Some("save" | "open" | "drop" | "import_frames" | "export")
+                    Some(
+                        "save"
+                            | "open"
+                            | "drop"
+                            | "import_frames"
+                            | "export"
+                            | "import_sheet"
+                            | "export_sheet"
+                    )
                 ));
         if data_edit
             && (self.runtime.applets.holds_preview() || self.runtime.applets.captures_keys())

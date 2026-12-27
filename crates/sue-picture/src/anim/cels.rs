@@ -112,7 +112,11 @@ pub fn in_between_name(before: &str, taken: &HashSet<String>) -> String {
 }
 
 /// `count` order keys between `low` and `high` in the stack, bottom first.
-fn keys_between(low: Option<&OrderKey>, high: Option<&OrderKey>, count: usize) -> Vec<OrderKey> {
+pub(super) fn keys_between(
+    low: Option<&OrderKey>,
+    high: Option<&OrderKey>,
+    count: usize,
+) -> Vec<OrderKey> {
     let mut out = Vec::with_capacity(count);
     let mut low = low.cloned();
     for _ in 0..count {
@@ -248,7 +252,7 @@ pub fn duplicate_cel(
     add_cel(arena, picture, folder, frame, true)
 }
 
-fn duplicate_source(
+pub(super) fn duplicate_source(
     arena: &Arena,
     picture: EntityId,
     folder: EntityId,

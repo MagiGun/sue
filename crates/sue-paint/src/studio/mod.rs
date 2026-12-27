@@ -132,6 +132,11 @@ pub(crate) struct Doc {
     pub frame: u32,
     /// The animation folder (timeline track) being edited.
     pub track: usize,
+    /// The drawing held for editing while the playhead moves in this picture.
+    pub cel_lock: Option<EntityId>,
+    pub(crate) timing_target: Option<crate::panels::timeline::TimingTarget>,
+    /// Reveal the locked drawing on a stroke until the next seek.
+    pub show_lock: bool,
     /// Playing since then, from that frame.
     pub playing: Option<(sue_platform::time::Instant, u32)>,
     /// Strokes follow the special, perspective and symmetrical rulers
@@ -172,6 +177,9 @@ impl Doc {
             layer: None,
             frame: 0,
             track: 0,
+            cel_lock: None,
+            timing_target: None,
+            show_lock: false,
             playing: None,
             ruler_on: true,
             snap_ruler: true,
@@ -980,9 +988,6 @@ pub struct SuePaint {
     /// Copy stamp: where Alt and click set it to copy from, and how far
     /// from the brush that is once a stroke starts (picture pixels).
     pub(crate) stamp: Option<([f32; 2], Option<[f32; 2]>)>,
-    /// The cel kept as the one being drawn whatever the frame (Lock
-    /// current animation cel as editing target).
-    pub(crate) cel_lock: Option<sue_core::EntityId>,
     /// Pictures whose older animation folders were gathered this session.
     pub(crate) gathered: std::collections::HashSet<EntityId>,
     /// The layer being dragged in the Layer palette.
@@ -1310,7 +1315,6 @@ impl Default for SuePaint {
             light_tint: crate::anim::LIGHT_TABLE_TINT
                 .map(|channel| (channel * 255.0).round() as u8),
             stamp: None,
-            cel_lock: None,
             gathered: std::collections::HashSet::new(),
             layer_drag: None,
             looping: true,
@@ -1633,6 +1637,8 @@ impl SuePaint {
         doc::mask_of(arena, info.id)?;
         Some(if info.locked {
             Err(tr!("is-locked", name = info.name))
+        } else if !self.drawing_exposed(arena, info.id) {
+            Err(tr!("cel-off-frame", name = info.name))
         } else if !info.style.visible {
             Err(tr!("is-hidden", name = info.name))
         } else {
@@ -1653,12 +1659,13 @@ impl SuePaint {
     }
 
     fn drawable_on(&self, arena: &Arena, masks: bool) -> Result<doc::LayerInfo, String> {
-        if let Some(info) = self.layer_info(arena)
-            && crate::three::is_3d(arena, info.id)
-        {
+        let info = self.layer_info(arena).ok_or(tr!("pick-layer-draw-first"))?;
+        if crate::three::is_3d(arena, info.id) {
             return Err(tr!("n-3d-layer-draw-layer-above-use", name = info.name));
         }
-        let info = self.layer_info(arena).ok_or(tr!("pick-layer-draw-first"))?;
+        if !self.drawing_exposed(arena, info.id) {
+            return Err(tr!("cel-off-frame", name = info.name));
+        }
         // A File Object layer shows its file: it is rasterized first.
         if !(masks && self.editing_mask_of(arena, info.id)) && Self::is_file_object(arena, info.id)
         {

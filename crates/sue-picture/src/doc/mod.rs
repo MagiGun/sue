@@ -54,6 +54,7 @@ pub use order::{key_below, keys_above, landing, move_block, reorder};
 pub use palette::{
     PALETTE_COLOR, PALETTE_COLORS, named_palette_color, palette_color, set_palette_color,
 };
+pub(crate) use picked::duplicate_block;
 pub use picked::{
     check_world_selection, delete_layers, duplicate_layers, folder_insert, merge_picked,
     move_layers, outermost, rasterize_any, rasterizes, set_layers, with_members,

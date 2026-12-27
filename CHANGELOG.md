@@ -13,6 +13,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Lock an animation cel while scrubbing and paste frames as independent
+  drawings. Jump through long exposure sheets and exchange timing with
+  Sue CSV and XDTS.
+
 - Start another raster stroke while wet brushes finish earlier marks.
   Rapid pen contacts keep their pressure and can be undone one by one.
 

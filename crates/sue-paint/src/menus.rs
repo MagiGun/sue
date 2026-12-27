@@ -452,6 +452,7 @@ pub fn menus() -> Vec<Menu> {
                         item("file.export.audio"),
                         item("file.export.cels"),
                         item("file.export.exposure_sheet"),
+                        item("file.export.xdts"),
                     ],
                 ),
                 sub(
@@ -685,6 +686,7 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.edit.cut"),
                         item("anim.edit.copy"),
                         item("anim.edit.paste"),
+                        item("anim.edit.paste_copies"),
                         item("anim.edit.repeat"),
                         item("anim.motion"),
                         SEP,
@@ -696,6 +698,7 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.key.edit_keyed"),
                         item("anim.key.delete_all"),
                         SEP,
+                        item("anim.cel.lock"),
                         item("anim.cel.assign"),
                         item("anim.cel.assign_many"),
                         item("anim.cel.create_supported"),

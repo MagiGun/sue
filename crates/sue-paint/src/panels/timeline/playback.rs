@@ -1,6 +1,7 @@
 //! The timeline in the studio: the cel being drawn, the frame shown,
 //! playing with its sound, and the light table's file.
 
+pub(super) mod target;
 pub(super) mod world;
 
 use std::path::Path;
@@ -20,7 +21,7 @@ impl SuePaint {
     /// current frame.
     pub(crate) fn editing_cel(&self, arena: &sue_core::Arena) -> Option<EntityId> {
         // A locked cel stays the one being drawn on every frame.
-        if let Some(cel) = self.cel_lock.filter(|cel| arena.get_by_id(*cel).is_ok()) {
+        if let Some(cel) = self.locked_cel(arena) {
             return Some(cel);
         }
         let doc = self.doc()?;
@@ -133,68 +134,6 @@ impl SuePaint {
         }
     }
 
-    /// Moves to `frame` (wrapped into the timeline) and makes the cel it
-    /// shows in the current folder the current layer (in a folder cel, a
-    /// layer of it: see [`drawn_in`]).
-    pub(crate) fn go_to_frame(&mut self, arena: &sue_core::Arena, frame: i64) {
-        let Some((picture, sequence, length)) = self.current_timeline(arena) else {
-            return;
-        };
-        let frame = frame.rem_euclid(i64::from(length)) as u32;
-        if self.world_stroke_active() {
-            return;
-        }
-        let exposure = if self.timeline_on { frame } else { 0 };
-        let Some(doc) = self.doc_mut() else {
-            return;
-        };
-        doc.frame = frame;
-        doc.track = doc.track.min(sequence.tracks.len().saturating_sub(1));
-        // In a projected track the keys act on the folder while the pen
-        // edits the exposed raster. Never keep writing to a previous cel.
-        if let Some(layer) = doc.layer {
-            let folder = crate::three::world::member(arena, layer);
-            if crate::anim::is_animation_folder(arena, folder)
-                && crate::three::world::owner(arena, folder).is_some()
-            {
-                let held = crate::three::world::cels::held(arena, picture, folder, exposure);
-                doc.layer = Some(held.unwrap_or(folder));
-                if doc.layer != Some(layer) {
-                    doc.picked.clear();
-                    doc.mask_edit = false;
-                    if self.extras.world.projected == Some(layer) {
-                        self.extras.world.projected = Some(held.unwrap_or(folder));
-                        self.extras.world.ink_map = None;
-                    }
-                }
-                return;
-            }
-        }
-        // A camera, or a layer or folder moved by its keyframes, stays
-        // picked from frame to frame, so the Object tool keys it on each
-        // (as in Clip Studio Paint). Else the cel shown becomes the
-        // current layer while the current layer is in that track's folder
-        // (or none is): a layer picked outside it, a 2D camera folder
-        // say, stays picked as the frame moves.
-        let keyed = doc.layer.is_some_and(|layer| {
-            crate::camera::is_camera(arena, layer)
-                || arena.get_by_id(layer).is_ok_and(anim::motion::keyframes_on)
-        });
-        let on_track = |layer: EntityId| {
-            anim::track_folder(&sequence.tracks[doc.track]).is_some_and(|folder| {
-                layer == folder || doc::members(arena, picture, folder).contains(&layer)
-            })
-        };
-        if !keyed
-            && let Some(track) = sequence.tracks.get(doc.track)
-            && track.kind == anim::CELS
-            && let Some(cel) = anim::cel_at(track, sequence.rate, frame)
-            && doc.layer.is_none_or(on_track)
-        {
-            doc.layer = Some(drawn_in(arena, picture, cel, doc.layer));
-        }
-    }
-
     /// Keeps the shown frame up to date: plays, and tells the compositor
     /// which cels this frame shows.
     pub(crate) fn animate(
@@ -204,6 +143,11 @@ impl SuePaint {
         blend_preview: Option<(EntityId, sue_model::BlendMode)>,
     ) {
         let now = cx.view.now;
+        if self.doc().is_some_and(|doc| doc.cel_lock.is_some())
+            && self.locked_cel(&cx.world.arena).is_none()
+        {
+            self.clear_cel_lock();
+        }
         self.anim_ui.cels.next_frame();
         self.sound_export_ui(cx, ctx);
         // An older project's cels go into their animation folders once a
@@ -269,7 +213,7 @@ impl SuePaint {
                 at.frame
             };
             if frame != doc.frame {
-                self.go_to_frame(&cx.world.arena, i64::from(frame));
+                self.play_frame(&cx.world.arena, frame);
             }
             self.measure_playback(now, frame, sequence.rate.as_f64());
             ctx.request_repaint();
@@ -342,7 +286,6 @@ impl SuePaint {
             .and_then(|picture| arena.get_by_id(picture).ok())
             .and_then(sue_model::picture::size)
             .unwrap_or([0, 0]);
-        let rate = sequence.rate;
         // The camera being set up shows its layers as they are, with its
         // frame over them, as in Clip Studio Paint.
         let editing = (self.toolbox.tool() == crate::tools::Tool::Operation)
@@ -352,31 +295,18 @@ impl SuePaint {
         // cameras' frames over it.
         let render_camera =
             picture.is_some_and(|picture| anim::setup::Playback::of(arena, picture).render_camera);
-        let cameras_at = |frame: u32| {
-            picture
-                .filter(|_| render_camera)
-                .map_or_else(Vec::new, |picture| {
-                    let mut views = crate::camera::views(
-                        arena,
-                        picture,
-                        Some(crate::camera::time_of(frame, rate)),
-                        size,
-                    );
-                    views.retain(|(folder, _)| Some(*folder) != editing);
-                    views
-                })
-        };
         // Check Cel Motion and Check Surrounding Cels by Key Input:
         // another frame shows a moment, the playhead staying where it is.
         let peeked = self.peek_frame(now, sequence, ctx);
         // Show Edited Cel Only: the cel being drawn shows in its folder
         // in place of the frame's.
-        let edited_only = (self.edited_cel_only && peeked.is_none())
-            .then(|| self.editing_cel(arena))
-            .flatten()
-            .and_then(|cel| Some((cel, anim::cel_folder(arena, cel)?)))
-            .zip(picture)
-            .map(|((cel, folder), picture)| (cel, anim::cels(arena, picture, folder)));
+        let edited_only = if peeked.is_some() {
+            None
+        } else if self.edited_cel_only {
+            self.editing_cel(arena)
+        } else {
+            self.displayed_lock(arena)
+        };
         let preview = self
             .quick_shown
             .map(|(layer, _)| layer)
@@ -397,9 +327,11 @@ impl SuePaint {
             let onion = (onion && !playing && peeked.is_none()).then_some(&settings);
             // The frame as it plays: layer keyframes, clips and folder
             // cels, with onion skin while it stands still.
-            let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(false))
+            let mut view = anim::frame_view(arena, doc.picture, shown, onion, Some(render_camera))
                 .unwrap_or_else(|| anim::view_in(arena, doc.picture, sequence, shown, onion));
-            view.cameras = cameras_at(shown);
+            // Keep the animated camera opacity in step with export.
+            // Only the transform being edited has an overlay.
+            view.cameras.retain(|(folder, _)| Some(*folder) != editing);
             view.blend_preview = blend_preview;
             if playing {
                 world::preview(arena, doc.picture, &mut view, preview_step);
@@ -417,14 +349,8 @@ impl SuePaint {
             } else if let Some(layer) = preview {
                 view.views_3d.retain(|(id, _)| *id != layer);
             }
-            if !playing && let Some((cel, cels)) = &edited_only {
-                for other in cels {
-                    if other == cel {
-                        view.hidden.remove(other);
-                    } else {
-                        view.hidden.insert(*other);
-                    }
-                }
+            if !playing && let Some(cel) = edited_only {
+                target::show_target(arena, doc.picture, &mut view, cel);
             }
             if !playing && peeked.is_none() {
                 view = view

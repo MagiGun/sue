@@ -61,7 +61,7 @@ fn every_menu_command_is_registered() {
 /// Animation Cels and light table palettes, and the 3D drawing figure's
 /// tool property, and Quick Access's palette menu. Named one by one, so a command no one can reach cannot
 /// hide behind a prefix.
-const IN_PALETTES: [&str; 88] = [
+const IN_PALETTES: [&str; 87] = [
     "anim.camera.key",
     "anim.camera.unkey",
     "anim.light_table.reverse",
@@ -74,7 +74,6 @@ const IN_PALETTES: [&str; 88] = [
     "anim.light_table.file",
     "anim.light_table.register_general",
     "anim.light_table.deregister",
-    "anim.cel.lock",
     "figure.register_pose",
     "figure.pose_scanner",
     "figure.hand_scanner",
@@ -473,6 +472,7 @@ fn the_palette_offers_what_it_offered() {
             "anim.edit.cut",
             "anim.edit.copy",
             "anim.edit.paste",
+            "anim.edit.paste_copies",
             "anim.edit.repeat",
             "anim.motion",
             "anim.edit.delete",

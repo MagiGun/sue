@@ -92,7 +92,8 @@ impl SuePaint {
                 .get_by_id(layer)
                 .is_ok_and(anim::motion::keyframes_on)
         });
-        let buttons: [Button; 25] = [
+        let lock = self.locked_cel(&cx.world.arena);
+        let buttons: [Button; 26] = [
             Some(("timeline-new", "anim.timeline.new", false)),
             Some((
                 "graph",
@@ -116,6 +117,7 @@ impl SuePaint {
             None,
             Some(("cel-new", "anim.cel.new", false)),
             Some(("cel-specify", "anim.cel.list", false)),
+            Some(("cel-lock", "anim.cel.lock", lock.is_some())),
             Some(("minus", "anim.key.delete", false)),
             Some(("plus", "anim.frame.insert", false)),
             Some(("delete", "anim.frame.delete", false)),
@@ -161,6 +163,27 @@ impl SuePaint {
             text
         });
         let font = theme.text_font(TextRole::Caption);
+        // Show the held drawing as well as the frame number when both
+        // fit. Reserve enough space to reach the overflow on a phone.
+        let readout = readout.and_then(|mut text| {
+            let width = |s: &str| {
+                ui.painter()
+                    .layout_no_wrap(s.to_owned(), font.clone(), theme.text)
+                    .size()
+                    .x
+                    + 2. * group
+            };
+            if let Some(cel) = lock
+                && !playing
+                && let Ok(layer) = cx.world.arena.get_by_id(cel)
+            {
+                let named = format!("{text}   {}", tr!("timeline-held-cel", name = layer.name()));
+                if width(&named) < bar.width() * 0.42 {
+                    text = named;
+                }
+            }
+            (width(&text) + 2. * side + 2. * group <= bar.width()).then_some(text)
+        });
         let readout_width = readout.as_ref().map_or(0.0, |text| {
             ui.painter()
                 .layout_no_wrap(text.clone(), font.clone(), theme.text)

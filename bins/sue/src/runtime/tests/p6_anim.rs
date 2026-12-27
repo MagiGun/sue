@@ -947,3 +947,116 @@ fn trv_8_a_stroke_under_a_rendered_2d_camera_lands_where_the_cel_shows() {
         "shown under the pen: {seen:?}"
     );
 }
+
+/// Inspect the actual color layer so an editor-only lock, photo or
+/// onion-skin preview cannot mask ink written to the wrong drawing.
+fn cel_pixels(paint: &PaintDriver, id: sue_core::EntityId) -> Vec<u8> {
+    sue_paint::doc::raster(arena(paint), id)
+        .unwrap()
+        .bytes()
+        .unwrap()
+        .to_vec()
+}
+
+#[test]
+fn timing_lock_scrub_and_blank_route_brush_edits_to_the_right_drawing() {
+    let mut paint = PaintDriver::new("timing-locked-cel");
+    folder_with_cels(&mut paint, 2, 3);
+    let a = shown_at(&paint, 0).unwrap();
+    let b = shown_at(&paint, 3).unwrap();
+    assert_ne!(a, b);
+    let p = cel_pixels(&paint, a);
+    let q = cel_pixels(&paint, b);
+    paint.command("anim.cel.lock");
+    for _ in 0..3 {
+        paint.command("anim.next");
+    }
+    paint.settle(4);
+    assert_eq!(sue_paint_frame(&paint), 3);
+    assert_eq!(shown_at(&paint, 3), Some(b));
+    assert!(sue_paint::last_view().unwrap().hidden.contains(&a));
+    line_on_canvas(&mut paint, 8.);
+    paint.settle(4);
+    assert!(p != cel_pixels(&paint, a), "lock ignored");
+    assert!(q == cel_pixels(&paint, b), "changed the other cel");
+    let shown = sue_paint::last_view().unwrap();
+    assert!(
+        !shown.hidden.contains(&a) && shown.hidden.contains(&b),
+        "the ink should show immediately"
+    );
+    paint.command("anim.cel.lock");
+    paint.settle(3);
+    let first = cel_pixels(&paint, a);
+    line_on_canvas(&mut paint, 30.);
+    paint.settle(3);
+    assert!(first == cel_pixels(&paint, a) && q != cel_pixels(&paint, b));
+    paint.command("anim.next");
+    paint.command("anim.cel.show.blank");
+    paint.command("anim.prev");
+    paint.command("anim.next");
+    paint.settle(3);
+    assert_eq!(shown_at(&paint, 4), None);
+    let before = arena_bytes(&paint);
+    let depth = paint.runtime.engine.history.depth();
+    line_on_canvas(&mut paint, 42.);
+    paint.settle(4);
+    assert_eq!(paint.runtime.engine.history.depth(), depth);
+    assert!(
+        before == arena_bytes(&paint),
+        "drew into the preceding exposure"
+    );
+}
+
+#[test]
+fn timing_paste_copies_targets_the_new_track_and_selects_its_drawing() {
+    let mut paint = PaintDriver::new("timing-unique-cel");
+    folder_with_cels(&mut paint, 1, 2);
+    let old = shown_at(&paint, 0).unwrap();
+    let original = cel_pixels(&paint, old);
+    paint.command("anim.edit.copy");
+    paint.command("anim.layer.folder");
+    paint.settle(4);
+    let seq = timeline(&paint);
+    let new_track = sue_paint::anim::folders(&seq)
+        .into_iter()
+        .find(|&i| sue_paint::anim::cel_at(&seq.tracks[i], seq.rate, 0).is_none())
+        .expect("a destination track");
+    undo_pair(&mut paint, "independent timing paste", |paint| {
+        paint.command("anim.edit.paste_copies")
+    });
+    let seq = timeline(&paint);
+    let new = sue_paint::anim::cel_at(&seq.tracks[new_track], seq.rate, 0).expect("new cel");
+    assert_ne!(old, new);
+    assert!(original == cel_pixels(&paint, new));
+    line_on_canvas(&mut paint, 20.);
+    paint.settle(4);
+    assert!(
+        original != cel_pixels(&paint, new),
+        "new drawing was not selected"
+    );
+    assert!(
+        original == cel_pixels(&paint, old),
+        "paste linked the source drawing"
+    );
+}
+
+#[test]
+fn timing_clicking_the_ruler_during_playback_leaves_the_cursor_there() {
+    let mut paint = PaintDriver::new("timing-playhead");
+    folder_with_cels(&mut paint, 2, 3);
+    let one = paint
+        .texts
+        .iter()
+        .filter(|(t, r)| t == "7" && r.top() > 700. && r.left() < 1150.)
+        .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
+        .unwrap()
+        .1;
+    paint.command("anim.play");
+    paint.settle(7);
+    click_at(&mut paint, one.center());
+    paint.settle(3);
+    let held = sue_paint_frame(&paint);
+    assert_eq!(held, 6);
+    paint.settle(25);
+    assert_eq!(sue_paint_frame(&paint), held);
+}

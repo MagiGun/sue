@@ -243,6 +243,9 @@ fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
                 // The old range must not keep targeting a different cel.
                 paint.anim_ui.selection = None;
                 if let Some(doc) = paint.doc_mut() {
+                    doc.playing = None;
+                    doc.cel_lock = None;
+                    doc.show_lock = false;
                     doc.layer = Some(cel);
                     doc.frame = frame;
                     doc.track = track.unwrap_or(doc.track);
@@ -336,7 +339,7 @@ fn key_drawing_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> Ite
 
 fn go_key_drawing(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     if let Some((track, frame)) = key_drawing_near(paint, &cx.world.arena, call.name) {
-        paint.cel_lock = None;
+        paint.clear_cel_lock();
         paint.cel_peek = None;
         paint.timeline_on = true;
         paint.timeline_action(cx, crate::panels::timeline::Action::Go { track, frame });
@@ -381,7 +384,7 @@ fn cel_duplicate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) 
         // The image can look identical despite the new layer and key.
         paint.clean.insert(picture, u64::MAX);
         paint.timeline_on = true;
-        paint.cel_lock = None;
+        paint.clear_cel_lock();
         paint.cel_peek = None;
         paint.anim_ui.selection = None;
         paint.anim_ui.press = None;
@@ -515,7 +518,7 @@ fn cel_step(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
             keys.iter().find(|(key, _)| *key > at)
         };
         if let Some((frame, _)) = to {
-            paint.cel_lock = None;
+            paint.clear_cel_lock();
             paint.go_to_frame(&cx.world.arena, i64::from(*frame));
         }
     }
@@ -526,10 +529,7 @@ fn cel_lock(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     if paint.here(&cx.world.arena).is_none() {
         return;
     }
-    paint.cel_lock = match paint.cel_lock {
-        Some(_) => None,
-        None => paint.editing_cel(&cx.world.arena),
-    };
+    paint.toggle_cel_lock(&cx.world.arena);
 }
 
 // ----- Run: the 2D camera ----------------------------------------------------
@@ -1029,8 +1029,15 @@ fn light_tool_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
 }
 
 /// Checked while a cel is locked as the editing target.
-fn cel_locked(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
-    flag(paint.cel_lock.is_some())
+fn cel_locked(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    let active = paint.locked_cel(facts.arena).is_some();
+    ItemState {
+        checked: Some(active),
+        enabled: active
+            || paint
+                .editing_cel(facts.arena)
+                .is_some_and(|cel| anim::cel_folder(facts.arena, cel).is_some()),
+    }
 }
 
 // ----- Run: the Timeline palette's own (P4-7) --------------------------------
@@ -1274,7 +1281,9 @@ fn has_sound(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
 
 /// Paste works once something was cut or copied.
 fn can_paste(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
-    if paint.anim_ui.clipboard.is_empty() {
+    if paint.anim_ui.clipboard.is_empty()
+        || (call.name == "anim.edit.paste_copies" && !paint.anim_ui.clipboard.has_copied_cels())
+    {
         ItemState::off()
     } else {
         on_timeline(paint, facts, call)
@@ -1615,6 +1624,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("anim.edit.paste", "paste-frames", "paste", edit_frames)
         .state(can_paste)
         .with(Flags::PALETTE),
+    c(
+        "anim.edit.paste_copies",
+        "paste-copied-cels",
+        "paste",
+        edit_frames,
+    )
+    .state(can_paste)
+    .with(Flags::PALETTE),
     c(
         "anim.edit.repeat",
         "repeat-selection-ellipsis",
