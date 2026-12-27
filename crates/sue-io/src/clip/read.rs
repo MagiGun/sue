@@ -645,6 +645,7 @@ pub fn read(bytes: &[u8]) -> Result<ClipDocument, String> {
 
     // Sue's own parts of the document.
     let mut document_parts = rows("SueDocumentPart");
+    let mut annotations = None;
     let (mut comps, mut timeline, mut preview): (
         Option<Vec<ClipComp>>,
         Option<ClipTimeline>,
@@ -664,6 +665,10 @@ pub fn read(bytes: &[u8]) -> Result<ClipDocument, String> {
                 "timeline" if timeline.is_none() => parts::decode_timeline(data)
                     .ok()
                     .map(|value| timeline = Some(value)),
+                "timeline-annotations" if annotations.is_none() => parts::decode_annotations(data)
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .map(|value| annotations = Some(value)),
                 "preview" if preview.is_none() => parts::decode_picture(data)
                     .ok()
                     .map(|value| preview = Some(value)),
@@ -735,6 +740,7 @@ pub fn read(bytes: &[u8]) -> Result<ClipDocument, String> {
         foreign,
         comps: comps.unwrap_or_default(),
         timeline,
+        annotations,
         preview,
     })
 }

@@ -4,8 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use super::replace::{Guard, Step};
 use sue_core::EntityId;
-use sue_platform::fs::{self, Metadata};
+use sue_platform::fs::project::Stamp;
 use sue_wm::ui::{Answer, Dialog, Space};
 use sue_wm::{AppletContext, FilePick, ShellRequest, Theme};
 
@@ -31,13 +32,14 @@ struct Output {
     path: PathBuf,
     intent: Intent,
     bytes: Vec<u8>,
+    stamp: Stamp,
     report: Report,
 }
 
 #[derive(Debug)]
 pub(super) struct Review {
     output: Output,
-    previous: Option<Metadata>,
+    guard: Guard,
     copy: Option<PathBuf>,
     groups: Vec<Group>,
 }
@@ -76,6 +78,23 @@ fn warnings(report: &Report) -> Vec<Group> {
         }
     }
     let mut groups = Vec::new();
+    if report.timing_conflict {
+        groups.push(Group {
+            heading: tr!("clip-review-conflict"),
+            detail: tr!("clip-report-timing-conflict"),
+        });
+    } else if report.native_timing == Some(sue_io::clip::NativeTiming::Unsupported) {
+        groups.push(Group {
+            heading: tr!("clip-review-timing"),
+            detail: tr!("clip-review-timing-detail"),
+        });
+    }
+    if report.timing_loss {
+        groups.push(Group {
+            heading: tr!("clip-review-timing-loss"),
+            detail: tr!("clip-review-timing-loss-detail"),
+        });
+    }
     if report.canvas_dropped {
         groups.push(Group {
             heading: tr!("clip-review-canvas"),
@@ -109,15 +128,6 @@ fn warnings(report: &Report) -> Vec<Group> {
     add(pixels, || tr!("clip-review-pixels"));
     add(approximate, || tr!("clip-review-approximate"));
     groups
-}
-
-/// Distinguish a new name from a path Sue cannot inspect.
-fn destination(path: &Path) -> std::io::Result<Option<Metadata>> {
-    match fs::metadata(path) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 impl SuePaint {
@@ -193,6 +203,35 @@ impl SuePaint {
         if self.files.clip_review.is_some() {
             return;
         }
+        // Capture the proposed destination before doing expensive rendering.
+        // Identical size and modification time are insufficient after a review.
+        let mut guard = if intent == Intent::Duplicate && !cx.view.interactive {
+            Guard::new_only(&path)
+        } else {
+            let opened = self
+                .files
+                .clip_stamps
+                .get(&picture)
+                .filter(|(source, _)| source == &path)
+                .map(|(_, stamp)| *stamp);
+            match opened.map_or_else(
+                || Guard::capture(&path),
+                |stamp| Guard::observed(&path, stamp),
+            ) {
+                Ok(guard) => guard,
+                Err(error) => {
+                    fail_save(
+                        cx,
+                        &tr!(
+                            "cannot-write",
+                            path = path.display(),
+                            error = crate::why(&error)
+                        ),
+                    );
+                    return;
+                }
+            }
+        };
         let playhead = self
             .doc()
             .filter(|doc| self.timeline_on && doc.picture == picture)
@@ -213,63 +252,82 @@ impl SuePaint {
             }
         };
         let groups = warnings(&report);
-        let output = Output {
+        let mut output = Output {
             picture,
             revision: cx.world.arena.revision(),
             path,
             intent,
+            stamp: Stamp::of_bytes(&bytes),
             bytes,
             report,
         };
-        if groups.is_empty() {
-            let new_only = intent == Intent::Duplicate && !cx.view.interactive;
-            self.finish_clip(cx, output, new_only);
-            return;
-        }
-        let previous = match destination(&output.path) {
-            Ok(value) => value,
-            Err(error) => {
-                fail_save(
-                    cx,
-                    &tr!(
-                        "cannot-write",
-                        path = output.path.display(),
-                        error = crate::why(&error)
-                    ),
-                );
-                return;
+        // Offer a new copy only when the native mixer cannot follow the
+        // edits. This never changes Save's target or the saved revision.
+        if output.report.timing_copy() {
+            if guard.exists() {
+                output.path = free_path(&output.path);
             }
-        };
-        let copy = previous
-            .map(|_| free_path(&output.path))
-            .filter(|copy| copy != &output.path);
-        // Headless use follows the same rule: no lossy write without a
-        // deliberate answer. An unanswered review leaves the file alone.
-        self.files.clip_review = Some(Review {
+            output.intent = Intent::Duplicate;
+            guard = Guard::new_only(&output.path);
+        }
+        let copy = guard
+            .exists()
+            .then(|| free_path(&output.path))
+            .filter(|path| path != &output.path);
+        let review = Review {
             output,
-            previous,
+            guard,
             copy,
             groups,
-        });
+        };
+        if review.groups.is_empty() && review.guard.ready() {
+            self.start_clip_write(cx, review);
+        } else {
+            self.files.clip_review = Some(review);
+        }
     }
 
-    /// An explicit write, or a conversion that needs no review.
-    fn finish_clip(&mut self, cx: &mut AppletContext<'_>, output: Output, new_only: bool) {
+    fn start_clip_write(&mut self, cx: &mut AppletContext<'_>, mut review: Review) {
+        let bytes = std::mem::take(&mut review.output.bytes);
+        let step = review.guard.write(bytes);
+        self.complete_clip_step(cx, review, step);
+    }
+
+    fn complete_clip_step(&mut self, cx: &mut AppletContext<'_>, review: Review, step: Step) {
+        let Step::Finished(length, result) = step else {
+            if !matches!(step, Step::Cancel) {
+                self.files.clip_review = Some(review);
+            }
+            return;
+        };
         let Output {
             picture,
             path,
+            revision,
+            stamp,
             intent,
-            bytes,
             report,
             ..
-        } = output;
+        } = review.output;
         let saving = intent != Intent::Duplicate;
-        let result = if new_only {
-            fs::write_new(&path, &bytes)
-        } else {
-            fs::write_atomic(&path, &bytes)
-        };
-        if !self.export_result(cx, &path, bytes.len(), saving, result) {
+        if result.is_ok() && saving && cx.world.arena.get_by_id(picture).is_ok() {
+            self.files
+                .clip_stamps
+                .insert(picture, (path.clone(), stamp));
+        }
+        if self.picture() != Some(picture) || cx.world.arena.get_by_id(picture).is_err() {
+            // The file still belongs to the picture that was exported.
+            match result {
+                Ok(()) => cx.saved(&path, tr!("kib", value = length.div_ceil(1024))),
+                Err(error) => cx.fail(tr!(
+                    "cannot-write",
+                    path = path.display(),
+                    error = crate::why(&error)
+                )),
+            }
+            return;
+        }
+        if !self.export_result(cx, &path, length, saving, result) {
             return;
         }
         if !report.exact() {
@@ -287,7 +345,8 @@ impl SuePaint {
             self.save_targets
                 .insert(picture, SaveTarget::Clip(path.clone()));
         }
-        if matches!(self.save_targets.get(&picture), Some(SaveTarget::Clip(target)) if target == &path)
+        if revision == cx.world.arena.revision()
+            && matches!(self.save_targets.get(&picture), Some(SaveTarget::Clip(target)) if target == &path)
         {
             self.saved_now(cx, picture);
         }
@@ -302,39 +361,33 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) -> bool {
-        let Some(review) = self.files.clip_review.take() else {
+        let Some(mut review) = self.files.clip_review.take() else {
             return false;
         };
-        if self.picture() != Some(review.output.picture)
-            || cx.world.arena.revision() != review.output.revision
-            || cx.world.arena.get_by_id(review.output.picture).is_err()
+        if !review.guard.writing()
+            && (self.picture() != Some(review.output.picture)
+                || cx.world.arena.revision() != review.output.revision
+                || cx.world.arena.get_by_id(review.output.picture).is_err())
         {
             cx.fail(tr!("clip-review-stale"));
             return true;
         }
-        match review.show(ctx, theme) {
-            None => self.files.clip_review = Some(review),
-            Some(Answer::Accept) => {
-                if destination(&review.output.path).is_ok_and(|now| now == review.previous) {
-                    self.finish_clip(cx, review.output, review.previous.is_none());
-                } else {
-                    cx.fail(tr!("clip-review-file-changed"));
+        match review.guard.poll(ctx, theme) {
+            Step::Ready if review.groups.is_empty() => self.start_clip_write(cx, review),
+            Step::Ready => match review.show(ctx, theme) {
+                None => self.files.clip_review = Some(review),
+                Some(Answer::Accept) => self.start_clip_write(cx, review),
+                Some(Answer::Alternate) => {
+                    if let Some(path) = review.copy.take() {
+                        review.guard = Guard::new_only(&path);
+                        review.output.path = path;
+                        review.output.intent = Intent::Duplicate;
+                        self.start_clip_write(cx, review);
+                    }
                 }
-            }
-            Some(Answer::Alternate) => {
-                if let Some(path) = review.copy {
-                    self.finish_clip(
-                        cx,
-                        Output {
-                            path,
-                            intent: Intent::Duplicate,
-                            ..review.output
-                        },
-                        true,
-                    );
-                }
-            }
-            Some(Answer::Cancel | Answer::Extra) => {}
+                Some(Answer::Cancel | Answer::Extra) => {}
+            },
+            step => self.complete_clip_step(cx, review, step),
         }
         true
     }
@@ -348,11 +401,13 @@ impl Review {
             return Some(Answer::Cancel);
         }
         let title = tr!("clip-review-title");
-        let replace = self.previous.is_some();
+        let replace = self.guard.exists();
         let mut dialog = Dialog::new("sue-paint-clip-review", &title, theme)
             .width(540.0)
             .danger()
-            .accept(if replace {
+            .accept(if self.output.report.timing_copy() {
+                tr!("clip-review-copy")
+            } else if replace {
                 tr!("clip-review-replace")
             } else {
                 tr!("clip-review-write")
@@ -365,7 +420,9 @@ impl Review {
         // outside the scroll area even on a phone.
         dialog
             .show(ctx, |ui| {
-                let intro = if replace {
+                let intro = if self.output.report.timing_copy() {
+                    tr!("clip-review-timing-copy")
+                } else if replace {
                     tr!("clip-review-existing")
                 } else {
                     tr!("clip-review-new")
@@ -392,6 +449,26 @@ impl Review {
 mod tests {
     use super::*;
     use crate::clip_io::Line;
+
+    #[test]
+    fn native_timing_warnings_take_precedence_and_protect_the_source() {
+        use sue_io::clip::NativeTiming as Status;
+        let mut report = Report {
+            native_timing: Some(Status::Changed),
+            ..Default::default()
+        };
+        assert!(warnings(&report).is_empty());
+        assert!(report.exact());
+        report.native_timing = Some(Status::Unsupported);
+        assert!(!report.exact() && report.timing_copy());
+        assert!(report.summary().contains(&tr!("clip-report-stale-timing")));
+        report.canvas_dropped = true;
+        assert_eq!(warnings(&report)[0].heading, tr!("clip-review-timing"));
+        report.timing_loss = true;
+        report.native_timing = Some(Status::Identical);
+        assert_eq!(warnings(&report)[0].heading, tr!("clip-review-timing-loss"));
+        assert!(report.timing_copy());
+    }
 
     #[test]
     fn clip_review_lists_every_loss_and_skips_exact_and_native() {

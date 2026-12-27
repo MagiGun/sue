@@ -354,17 +354,34 @@ fn poster_frame_matches_animated_opacity_offsets_rotation_scale_and_mask() {
                     .apply(&mut back)
                     .unwrap();
                 let shown = crate::composite::flatten(&back, id, options).unwrap();
+                // Compare layer reconstruction with the original straight
+                // colors. The merged PSD image stores RGB composited over
+                // white, where a one-step change at alpha 64 represents
+                // four steps in straight RGB. Check that storage exactly.
+                let original = document(&arena, picture, Some(i)).unwrap().0.merged;
+                let pixels = shown.bytes().unwrap();
+                assert_eq!(pixels.len(), original.len());
+                assert_eq!(psd.merged.len(), original.len());
                 assert!(
-                    shown
-                        .bytes()
-                        .unwrap()
+                    pixels
                         .iter()
-                        .zip(&psd.merged)
+                        .zip(&original)
                         .all(|(x, y)| x.abs_diff(*y) <= 1),
-                    "Frame {i}, masked {masked}, PSB {big}: {:?} vs {:?}",
-                    shown.bytes(),
-                    psd.merged
+                    "Frame {i}, masked {masked}, PSB {big}: {pixels:?} vs {original:?}"
                 );
+                let on_white = |rgb: &[u8]| {
+                    let a = f64::from(rgb[3]) / 255.0;
+                    [0, 1, 2].map(|c| (f64::from(rgb[c]) * a + 255.0 * (1.0 - a)).round() as u8)
+                };
+                for (src, dst) in original
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(psd.merged.as_chunks::<4>().0)
+                {
+                    assert_eq!(src[3], dst[3]);
+                    assert_eq!(on_white(src), on_white(dst));
+                }
             }
         }
         assert_eq!(revision, arena.revision());

@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 use sue_core::{PixelFormat, RasterTile2D};
 
-use super::{PSB_MAX_SIDE, Reader, unpackbits, unpredict};
+use super::{PSB_MAX_SIDE, Reader, matte, unpackbits, unpredict};
 
 /// A downsampled PSD/PSB composite and its original size. Raw and
 /// PackBits files need only the row index and one scanline at a time.
@@ -49,22 +49,63 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
         return None;
     }
 
-    // Color mode data, image resources, layer and mask information.
-    for wide in [false, false, big] {
-        let mut data = [0; 8];
-        input
-            .read_exact(&mut data[if wide { 0 } else { 4 }..])
-            .ok()?;
-        let skip = i64::try_from(u64::from_be_bytes(data)).ok()?;
-        if input.seek(SeekFrom::Current(skip)).ok()? >= end {
+    // Inspect only enough of the layer directory to identify the
+    // merged alpha plane. Broken layer data need not break a preview.
+    let mut legacy = channels == 4;
+    let mut profile = super::profile::Profile::default();
+    for section in 0..2 {
+        let mut data = [0; 4];
+        input.read_exact(&mut data).ok()?;
+        let skip = i64::from(u32::from_be_bytes(data));
+        legacy &= skip == 0 || (section == 1 && skip == 28);
+        let pos = input.stream_position().ok()?;
+        let next = pos.checked_add(skip as u64)?;
+        if next >= end {
+            return None;
+        }
+        if section == 1 && skip > 0 {
+            profile = super::profile::Profile::read(input, skip as u64, &cancelled);
+            if cancelled() {
+                return None;
+            }
+        }
+        if input.seek(SeekFrom::Start(next)).ok()? >= end {
             return None;
         }
     }
+    let mut size_bytes = [0; 8];
+    input
+        .read_exact(&mut size_bytes[if big { 0 } else { 4 }..])
+        .ok()?;
+    let length = u64::from_be_bytes(size_bytes);
+    let directory = input.stream_position().ok()?;
+    let composite = directory.checked_add(length)?;
+    if composite >= end {
+        return None;
+    }
+    input.seek(SeekFrom::Start(composite)).ok()?;
     let mut kind = [0; 2];
     input.read_exact(&mut kind).ok()?;
-    let size = [width, height];
     let compression = u16::from_be_bytes(kind);
-    let used = usize::from(channels.min(4));
+    let alpha = if channels >= 4 {
+        input.seek(SeekFrom::Start(directory)).ok()?;
+        let transparency = matte::inspect(
+            input,
+            length,
+            big,
+            depth,
+            legacy && compression == 1,
+            &cancelled,
+        )
+        .unwrap_or_default()
+        .alpha;
+        input.seek(SeekFrom::Start(composite + 2)).ok()?;
+        transparency
+    } else {
+        matte::Alpha::Opaque
+    };
+    let size = [width, height];
+    let used = usize::from(alpha.channels());
     let bytes = usize::from(depth / 8);
     if matches!(compression, 2 | 3) {
         let decoded =
@@ -88,7 +129,8 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
         let rows = Rows {
             size,
             bytes,
-            used,
+            alpha,
+            profile,
             count_size: 0,
             counts: Vec::new(),
             from: 0,
@@ -117,7 +159,8 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
     let rows = Rows {
         size,
         bytes,
-        used,
+        alpha,
+        profile,
         count_size,
         counts,
         from,
@@ -129,7 +172,8 @@ pub fn merged_preview<R: Read + Seek + ?Sized>(
 struct Rows {
     size: [u32; 2],
     bytes: usize,
-    used: usize,
+    alpha: matte::Alpha,
+    profile: super::profile::Profile,
     count_size: usize,
     counts: Vec<u8>,
     from: u64,
@@ -165,7 +209,7 @@ impl Rows {
         let mut buf = Vec::new();
         let mut at = self.from;
         let mut position = input.stream_position().ok()?;
-        for channel in 0..self.used {
+        for channel in 0..usize::from(self.alpha.channels()) {
             let mut out_y = 0;
             for y in 0..h as usize {
                 let len = self.count(channel * h as usize + y)?;
@@ -205,6 +249,10 @@ impl Rows {
                 at = next;
             }
         }
+        self.alpha.restore(&mut rgba);
+        self.profile
+            .convert(std::iter::once(rgba.as_mut_slice()))
+            .ok()?;
         RasterTile2D::from_bytes(width as u32, height as u32, PixelFormat::Rgba8, rgba).ok()
     }
 }
@@ -263,9 +311,10 @@ mod tests {
             let (tile, size) = merged_preview(&mut input, 4, || false).unwrap();
             assert_eq!(size, [16, 8]);
             assert_eq!([tile.width(), tile.height()], [4, 2]);
+            // Eight-bit white matting rounds these RGB values by one.
             assert_eq!(
                 &tile.bytes().unwrap()[..8],
-                &[34, 61, 113, 124, 38, 61, 113, 124]
+                &[35, 62, 113, 124, 37, 62, 113, 124]
             );
             let reads = std::cell::Cell::new(0);
             assert!(

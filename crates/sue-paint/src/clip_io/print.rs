@@ -31,7 +31,16 @@ fn entity(print: &mut Fingerprint, entity: &Entity, name: &str, style: &Properti
     print.text(name);
     print.text(entity.class());
     let mut properties = Writer::new();
-    style.encode(&mut properties);
+    // Drawing roles are exposure sheet annotations. Marking a drawing
+    // must not discard its original native pixels or unknown columns.
+    let key = crate::anim::cels::drawing::PROPERTY;
+    if style.get(key).is_some() {
+        let mut layer = style.clone();
+        layer.remove(key);
+        layer.encode(&mut properties);
+    } else {
+        style.encode(&mut properties);
+    }
     print.bytes(properties.as_bytes());
     if let Some(marks) = entity.ext::<sue_model::TextMarks>() {
         let mut data = Writer::new();

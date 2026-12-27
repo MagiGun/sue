@@ -8,7 +8,8 @@ pub(super) enum Data<'a> {
     Empty,
     Text,
     Number(f64),
-    Numbers(Vec<f64>),
+    // Decoded numbers and the offset of the first value in the raw CMT.
+    Numbers(Vec<f64>, usize),
     Strings(Vec<&'a str>),
     Bytes(&'a [u8]),
 }
@@ -40,6 +41,7 @@ impl<'a> Node<'a> {
 }
 
 struct Reader<'a> {
+    len: usize,
     rest: &'a [u8],
     strings: Vec<&'a str>,
     wide: bool,
@@ -97,7 +99,11 @@ impl<'a> Reader<'a> {
                     return None;
                 }
                 let n = self.count(MAX_KEYS)?;
-                Data::Numbers((0..n).map(|_| self.number(wide)).collect::<Option<_>>()?)
+                let offset = self.len - self.rest.len();
+                Data::Numbers(
+                    (0..n).map(|_| self.number(wide)).collect::<Option<_>>()?,
+                    offset,
+                )
             }
             "String[]" => {
                 let n = self.count(MAX_KEYS)?;
@@ -164,6 +170,7 @@ pub(super) fn parse(bytes: &[u8], wide: bool) -> Option<Node<'_>> {
         b"cmt 0100binc"
     };
     let mut r = Reader {
+        len: bytes.len(),
         rest: bytes.strip_prefix(header)?,
         strings: Vec::new(),
         wide,

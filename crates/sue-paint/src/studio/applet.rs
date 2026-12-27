@@ -377,6 +377,7 @@ impl SueApplet for SuePaint {
         self.saved_at.clear();
         self.save_targets.clear();
         self.clip_paths.clear();
+        self.files.clip_stamps.clear();
         self.clean.clear();
         if path.is_some() {
             for (_, entity) in arena

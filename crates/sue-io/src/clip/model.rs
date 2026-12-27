@@ -19,8 +19,8 @@
 //! [`ClipBitmap::color`] and [`ClipBitmap::gray`] pack new ones.
 
 use super::kinds::{
-    ClipComp, ClipContent, ClipEffects, ClipLayerPath, ClipNative, ClipPicture, ClipRuler,
-    ClipTimeline,
+    ClipAnnotations, ClipComp, ClipContent, ClipEffects, ClipLayerPath, ClipNative, ClipPicture,
+    ClipRuler, ClipTimeline,
 };
 use super::offscreen::{AttributePart, BlockList};
 use super::schema::{blend_of, composite_of};
@@ -73,6 +73,8 @@ pub struct ClipDocument {
     pub comps: Vec<ClipComp>,
     /// The timeline, when the document has one.
     pub timeline: Option<ClipTimeline>,
+    /// Sue's optional notes and drawing marks on this timeline.
+    pub annotations: Option<ClipAnnotations>,
     /// A small picture of the whole canvas.
     pub preview: Option<ClipPicture>,
 }
@@ -97,6 +99,7 @@ impl ClipDocument {
             foreign: ClipForeign::default(),
             comps: Vec::new(),
             timeline: None,
+            annotations: None,
             preview: None,
         }
     }

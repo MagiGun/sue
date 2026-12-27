@@ -2,6 +2,8 @@ use super::*;
 use crate::clip::{self, ClipBitmap, ClipChunk};
 use crate::sqlite::Value::{Blob, Integer, Text};
 
+mod retiming;
+
 // A two-key CMT fixture made from scratch. The child order is deliberately
 // the opposite of the exposure order. Include a raster and a folder cel.
 const STRINGS: &[&str] = &[
@@ -53,6 +55,14 @@ fn index(text: &str) -> [u8; 4] {
 }
 
 fn binary(wide: bool, second: f64) -> Vec<u8> {
+    binary_at(wide, second, 60.)
+}
+
+fn binary_at(wide: bool, second: f64, rate: f64) -> Vec<u8> {
+    document(wide, second, rate, "document", 1)
+}
+
+fn document(wide: bool, second: f64, rate: f64, root: &str, branches: usize) -> Vec<u8> {
     let node = |name, ty, payload: Vec<u8>, attrs: &[(&str, &str)], children: Vec<Vec<u8>>| {
         let mut data = Vec::new();
         if wide {
@@ -78,7 +88,11 @@ fn binary(wide: bool, second: f64) -> Vec<u8> {
     let range = |name| {
         group(
             name,
-            vec![number("Start", 0.), number("End", 90.), number("Rate", 60.)],
+            vec![
+                number("Start", 0.),
+                number("End", 90.),
+                number("Rate", rate),
+            ],
         )
     };
     let numbers = |name, second: f64| {
@@ -148,16 +162,20 @@ fn binary(wide: bool, second: f64) -> Vec<u8> {
                     node("BlendEnable", "Byte", vec![0], &[], vec![]),
                 ],
             ),
-            group("TimeInfo", vec![number("Rate", 60.)]),
+            group("TimeInfo", vec![number("Rate", rate)]),
             group("AnimInfo", vec![param, curve]),
         ],
     );
     let mut body = word(STRINGS.len()).to_vec();
     for s in STRINGS {
+        let s = if *s == "document" { root } else { *s };
         body.push(s.len() as u8);
         body.extend(s.as_bytes());
     }
-    body.extend(group("document", vec![group("General", vec![action])]));
+    body.extend(group(
+        "document",
+        vec![group("General", vec![action]); branches],
+    ));
     let mut data = if wide {
         b"cmt 0110binc"
     } else {
@@ -180,6 +198,10 @@ fn table(name: &str, row: Vec<(&str, Value)>) -> ClipTable {
 }
 
 fn sample(wide: bool, second: f64) -> ClipDocument {
+    with_mixer(wide, &binary(wide, second))
+}
+
+fn with_mixer(wide: bool, data: &[u8]) -> ClipDocument {
     let mut doc = ClipDocument::new(8, 8, 72.);
     let mut folder = ClipLayer::folder("Ink");
     folder.uuid = "1111111111-1111-1111-1111-1111111111".into();
@@ -223,7 +245,7 @@ fn sample(wide: bool, second: f64) -> ClipDocument {
             ("TrackNextIndex", Integer(0)),
         ],
     ));
-    add_mixer(&mut doc, wide, &binary(wide, second));
+    add_mixer(&mut doc, wide, data);
     doc
 }
 
@@ -315,10 +337,56 @@ fn stale_or_ambiguous_native_assignments_never_replace_existing_data() {
     add_mixer(&mut bad, false, &binary(false, 30.));
     reject(bad);
     let mut bad = doc.clone();
-    bad.timeline = Some(plan(&doc).unwrap().0);
+    bad.timeline = Some(plan(&doc, false).unwrap().timeline);
     reject(bad);
     for second in [0., -5., 13., 90., f64::NAN] {
         reject(sample(true, second));
+    }
+}
+
+#[test]
+fn only_document_roots_with_one_general_branch_are_mixer_trees() {
+    for wide in [false, true] {
+        for name in ["document", "studiodocument"] {
+            let data = document(wide, 15., 60., name, 1);
+            assert_eq!(tree::parse(&data, wide).unwrap().name, name);
+            let mut doc = with_mixer(wide, &data);
+            assert!(doc.import_native_timeline());
+            let Some(ClipContent::AnimationFolder(folder)) = &mut doc.root.children[0].content
+            else {
+                panic!("missing folder");
+            };
+            folder.cels[1].frame = 11;
+            assert_eq!(doc.sync_native_timing(), NativeTiming::Changed);
+            let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(
+                &doc.foreign.chunks[0].data[60..],
+                8192,
+            )
+            .unwrap();
+            assert_eq!(raw, document(wide, 27.5, 60., name, 1));
+        }
+        for name in [
+            "",
+            "drawing",
+            "documentary",
+            "Document",
+            "a2document",
+            "StudioDocument",
+            "doc-document",
+            "abc\0document",
+            "édocument",
+            "documentdocument",
+            "toolongdocument",
+        ] {
+            let data = document(wide, 15., 60., name, 1);
+            assert!(tree::parse(&data, wide).is_none(), "{name:?}");
+            reject(with_mixer(wide, &data));
+        }
+        for count in [0, 2] {
+            let data = document(wide, 15., 60., "document", count);
+            assert!(tree::parse(&data, wide).is_none());
+            reject(with_mixer(wide, &data));
+        }
     }
 }
 

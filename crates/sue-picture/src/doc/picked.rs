@@ -230,6 +230,14 @@ pub(crate) fn duplicate_block(
         let new = map[id];
         let mut copy = source.clone().with_id(new);
         copy.remap_entities(&mut remap);
+        // A duplicate may keep the native artwork, but its source row
+        // and the links to that row still belong to the original.
+        if let Some(foreign) = copy.ext_mut::<sue_model::Foreign>()
+            && foreign.format == "clip"
+            && foreign.part == "layer"
+        {
+            foreign.part = "layer-copy".into();
+        }
         if let Some((_, name)) = roots.get(id) {
             copy.set_name(name.clone());
         }

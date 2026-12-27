@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use sue_core::EntityId;
 use sue_io::psd::{self, PsdFeatures};
-use sue_platform::fs::{self, Metadata};
 use sue_wm::ui::{Answer, Dialog};
 use sue_wm::{AppletContext, FilePick, ShellRequest, Theme};
 
+use super::replace::{Guard, Step};
 use super::{SuePaint, export_dir, fail_save, file_name, free_path, me_id};
 
 #[derive(Debug)]
@@ -25,18 +25,9 @@ struct Output {
 pub(super) struct Review {
     output: Output,
     adjustments: bool,
-    previous: Option<Metadata>,
+    guard: Guard,
     sibling: Option<PathBuf>,
     details: Vec<String>,
-}
-
-fn destination(path: &Path) -> std::io::Result<Option<Metadata>> {
-    match fs::metadata(path) {
-        Ok(meta) if meta.is_file() => Ok(Some(meta)),
-        Ok(_) => Err(std::io::Error::other(tr!("psd-not-file"))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 fn details(features: PsdFeatures) -> Vec<String> {
@@ -55,6 +46,9 @@ fn details(features: PsdFeatures) -> Vec<String> {
     }
     if features.adjustments {
         names.push(tr!("psd-adjustments"));
+    }
+    if features.profile_ignored {
+        names.push(tr!("psd-profile-ignored"));
     }
     if features.other {
         names.push(tr!("psd-other"));
@@ -202,8 +196,8 @@ impl SuePaint {
         if self.files.photoshop_review.is_some() {
             return;
         }
-        let previous = match destination(path) {
-            Ok(previous) => previous,
+        let guard = match Guard::capture(path) {
+            Ok(guard) => guard,
             Err(error) => {
                 fail_save(
                     cx,
@@ -252,36 +246,56 @@ impl SuePaint {
             bytes,
             save_as,
         };
-        if previous.is_none() && details.is_empty() {
-            self.finish_photoshop(cx, output, true);
-            return;
-        }
-        let sibling = previous
-            .map(|_| free_path(path))
+        let sibling = guard
+            .exists()
+            .then(|| free_path(path))
             .filter(|sibling| sibling != path);
-        self.files.photoshop_review = Some(Review {
+        let review = Review {
             output,
             adjustments: features.adjustments,
-            previous,
+            guard,
             sibling,
             details,
-        });
+        };
+        if !review.guard.exists() && review.details.is_empty() {
+            self.write_photoshop(cx, review);
+        } else {
+            self.files.photoshop_review = Some(review);
+        }
     }
 
-    fn finish_photoshop(&mut self, cx: &mut AppletContext<'_>, output: Output, new_only: bool) {
+    fn write_photoshop(&mut self, cx: &mut AppletContext<'_>, mut review: Review) {
+        debug_assert!(review.guard.ready());
+        match review.guard.write(std::mem::take(&mut review.output.bytes)) {
+            Step::Finished(length, result) => {
+                self.finish_photoshop(cx, review.output, length, result)
+            }
+            Step::Pending => self.files.photoshop_review = Some(review),
+            Step::Ready | Step::Cancel => {}
+        }
+    }
+
+    fn finish_photoshop(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        output: Output,
+        length: usize,
+        result: std::io::Result<()>,
+    ) {
         let Output {
             picture,
             path,
-            bytes,
             save_as,
             ..
         } = output;
-        let result = if new_only {
-            fs::write_new(&path, &bytes)
-        } else {
-            fs::write_atomic(&path, &bytes)
-        };
-        if !self.export_result(cx, &path, bytes.len(), save_as, result) {
+        // A completed worker belongs to the original canvas, even if a
+        // command switched tabs in the meantime.
+        if result.is_ok() && self.picture() != Some(picture) {
+            if cx.world.arena.get_by_id(picture).is_ok() {
+                self.files.written.insert(picture, path.clone());
+            }
+            cx.saved(&path, tr!("kib", value = length.div_ceil(1024)));
+        } else if !self.export_result(cx, &path, length, save_as, result) {
             return;
         }
         if save_as {
@@ -307,36 +321,38 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) -> bool {
-        let Some(review) = self.files.photoshop_review.take() else {
+        let Some(mut review) = self.files.photoshop_review.take() else {
             return false;
         };
-        if self.picture() != Some(review.output.picture)
-            || cx.world.arena.revision() != review.output.revision
-            || cx.world.arena.get_by_id(review.output.picture).is_err()
+        if !review.guard.writing()
+            && (self.picture() != Some(review.output.picture)
+                || cx.world.arena.revision() != review.output.revision
+                || cx.world.arena.get_by_id(review.output.picture).is_err())
         {
             cx.fail(tr!("clip-review-stale"));
             return true;
         }
+        match review.guard.poll(ctx, theme) {
+            Step::Pending => {
+                self.files.photoshop_review = Some(review);
+                return true;
+            }
+            Step::Finished(length, result) => {
+                self.finish_photoshop(cx, review.output, length, result);
+                return true;
+            }
+            Step::Cancel => return true,
+            Step::Ready => {}
+        }
         match review.show(ctx, theme) {
             None => self.files.photoshop_review = Some(review),
-            Some(Answer::Accept) => {
-                if destination(&review.output.path).is_ok_and(|now| now == review.previous) {
-                    self.finish_photoshop(cx, review.output, review.previous.is_none());
-                } else {
-                    cx.fail(tr!("clip-review-file-changed"));
-                }
-            }
+            Some(Answer::Accept) => self.write_photoshop(cx, review),
             Some(Answer::Alternate) => {
-                if let Some(path) = review.sibling {
-                    self.finish_photoshop(
-                        cx,
-                        Output {
-                            path,
-                            save_as: false,
-                            ..review.output
-                        },
-                        true,
-                    );
+                if let Some(path) = review.sibling.take() {
+                    review.guard = Guard::new_only(&path);
+                    review.output.path = path;
+                    review.output.save_as = false;
+                    self.write_photoshop(cx, review);
                 }
             }
             Some(Answer::Cancel | Answer::Extra) => {}
@@ -354,7 +370,7 @@ impl Review {
         let mut dialog = Dialog::new("sue-paint-photoshop-copy", &title, theme)
             .width(520.0)
             .cancel();
-        if self.previous.is_some() {
+        if self.guard.exists() {
             dialog = dialog.danger().accept(tr!("psd-replace"));
         } else {
             dialog = dialog.accept(tr!("psd-create"));
@@ -370,7 +386,7 @@ impl Review {
                     )
                     .wrap(),
                 );
-                if self.previous.is_some() {
+                if self.guard.exists() {
                     ui.add(egui::Label::new(tr!("psd-replace-details")).wrap());
                 }
                 if !self.details.is_empty() {

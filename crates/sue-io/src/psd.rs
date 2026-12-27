@@ -11,6 +11,7 @@
 
 #[cfg(test)]
 mod coverage;
+mod matte;
 
 /// What a layer record is: pixels, or one end of a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,7 +136,9 @@ pub struct Psd {
     pub height: u32,
     /// The layers, bottom first.
     pub layers: Vec<PsdLayer>,
-    /// The whole picture merged, straight RGBA8.
+    /// The whole picture merged, straight RGBA8. The file stores this
+    /// RGB over white, so a round trip can quantize partially transparent
+    /// colors. The separate layer and mask samples stay exact.
     pub merged: Vec<u8>,
 }
 
@@ -164,6 +167,10 @@ pub struct PsdFeatures {
     pub objects: bool,
     /// Extra channels, partial locks, unsupported blending or mask options.
     pub other: bool,
+    /// The embedded RGB profile was applied to layer and merged samples.
+    pub profile_converted: bool,
+    /// Color resources were unreadable or used an unsupported profile.
+    pub profile_ignored: bool,
 }
 
 impl PsdFeatures {
@@ -286,6 +293,7 @@ fn resolution_block(dpi: f64) -> Vec<u8> {
 }
 
 mod preview;
+mod profile;
 pub use preview::merged_preview;
 
 /// The largest side of a `.psd`; `.psb` goes to 300,000.
@@ -529,9 +537,14 @@ pub fn encode_psd_at(psd: &Psd, big: bool, dpi: Option<f64>) -> Result<Vec<u8>, 
     }
     out.fill_long(info);
     out.u32(0); // No global layer mask.
+    // With no layers there is no negative count available to distinguish
+    // transparency from a saved selection. Mark it explicitly in both
+    // cases so the composite is also distinct from older straight RGB.
+    out.bytes.extend_from_slice(b"8BIMMtrn");
+    out.long(0);
     out.fill_long(section);
 
-    // The merged picture, RLE, planar: red, green, blue, alpha.
+    // The merged picture, RLE, planar: RGB over white, then alpha.
     out.rle(&psd.merged, psd.width, psd.height, 4, &[0, 1, 2, 3])?;
     Ok(out.bytes)
 }
@@ -585,27 +598,48 @@ pub fn decode_psd_with_features(bytes: &[u8]) -> Result<(Psd, PsdFeatures), Stri
     }
     let mut budget = PixelBudget::default();
     budget.reserve(width, height, 4)?;
-    let mut features = PsdFeatures {
-        other: channels > 4,
-        ..Default::default()
-    };
-    let skip = r.u32()? as usize;
-    r.take(skip)?;
-    let skip = r.u32()? as usize;
-    r.take(skip)?;
+    let mut features = PsdFeatures::default();
+    let color = r.u32()? as usize;
+    r.take(color)?;
+    let resources = r.u32()? as usize;
+    let resource_block = r.take(resources)?;
+    let profile = profile::Profile::read(
+        &mut std::io::Cursor::new(resource_block),
+        resources as u64,
+        || false,
+    );
     let section = r.length()?;
+    let mut section = r.block(section)?;
+    let layout = matte::inspect(
+        &mut std::io::Cursor::new(section.bytes),
+        section.bytes.len() as u64,
+        section.big,
+        depth,
+        channels == 4
+            && color == 0
+            && matches!(resources, 0 | 28)
+            && r.bytes[r.at..].starts_with(&1_u16.to_be_bytes()),
+        || false,
+    )?;
     let mut layers = Vec::new();
-    if section > 0 {
-        let mut section = r.block(section)?;
-        let info = section.length()?;
-        if info > 0 {
-            layers = read_layers(&mut section.block(info)?, depth, &mut budget, &mut features)?;
-        }
-        if layers.is_empty() && depth == 16 {
-            layers = tagged_layers(&mut section, depth, &mut budget, &mut features)?;
-        }
+    if !layout.layers.is_empty() {
+        let end = usize::try_from(layout.layers.end).map_err(|_| "the document is damaged")?;
+        section.at = layout.layers.start as usize;
+        let mut layer_data = section.block(end - section.at)?;
+        layers = read_layers(&mut layer_data, depth, &mut budget, &mut features)?;
     }
-    let merged = read_merged(&mut r, width, height, channels, depth)?;
+    features.other |= channels > layout.alpha.channels();
+    let mut merged = read_merged(&mut r, width, height, channels, depth)?;
+    if channels >= 4 {
+        layout.alpha.restore(&mut merged);
+    }
+    features.profile_converted = profile.convert(
+        layers
+            .iter_mut()
+            .map(|layer| layer.pixels.as_mut_slice())
+            .chain(std::iter::once(merged.as_mut_slice())),
+    )?;
+    features.profile_ignored = profile.present() && !features.profile_converted;
     Ok((
         Psd {
             width,
@@ -615,60 +649,6 @@ pub fn decode_psd_with_features(bytes: &[u8]) -> Result<(Psd, PsdFeatures), Stri
         },
         features,
     ))
-}
-
-/// The layers of a 16-bit document as Photoshop writes them: its layer
-/// info is empty and the layers are in an `Lr16` block among the tagged
-/// blocks after the global mask info.
-fn tagged_layers(
-    r: &mut Reader<'_>,
-    depth: u16,
-    budget: &mut PixelBudget,
-    features: &mut PsdFeatures,
-) -> Result<Vec<PsdLayer>, String> {
-    let end = r.bytes.len();
-    // Blocks whose length is 8 bytes in a `.psb`.
-    const LONG: [&[u8; 4]; 13] = [
-        b"LMsk", b"Lr16", b"Lr32", b"Layr", b"Mt16", b"Mt32", b"Mtrn", b"Alph", b"FMsk", b"lnk2",
-        b"FEid", b"FXid", b"PxSD",
-    ];
-    if r.at.saturating_add(4) > end {
-        return Ok(Vec::new());
-    }
-    let global = r.u32()? as usize;
-    r.take(global)?;
-    loop {
-        // Some writers pad a block to a multiple of four.
-        while r.at < end && r.bytes.get(r.at) == Some(&0) {
-            r.at += 1;
-        }
-        if r.at.saturating_add(12) > end {
-            return Ok(Vec::new());
-        }
-        let signature = r.take(4)?;
-        if signature != b"8BIM" && signature != b"8B64" {
-            return Ok(Vec::new());
-        }
-        let key = r.take(4)?;
-        let size = if r.big && LONG.iter().any(|long| long.as_slice() == key) {
-            usize::try_from(r.u64()?).map_err(|_| "the document is damaged")?
-        } else {
-            r.u32()? as usize
-        };
-        let start = r.at;
-        let block_end = start
-            .checked_add(size)
-            .filter(|block_end| *block_end <= end)
-            .ok_or("the document is cut short")?;
-        if key == b"Lr16" {
-            return if size == 0 {
-                Ok(Vec::new())
-            } else {
-                read_layers(&mut r.block(size)?, depth, budget, features)
-            };
-        }
-        r.at = block_end;
-    }
 }
 
 #[expect(
@@ -766,11 +746,7 @@ fn read_layers(
             }
             let mut key = [0; 4];
             key.copy_from_slice(r.take(4)?);
-            let long_keys: [&[u8; 4]; 13] = [
-                b"LMsk", b"Lr16", b"Lr32", b"Layr", b"Mt16", b"Mt32", b"Mtrn", b"Alph", b"FMsk",
-                b"lnk2", b"FEid", b"FXid", b"PxSD",
-            ];
-            let size = if r.big && long_keys.contains(&&key) {
+            let size = if r.big && matte::LONG.contains(&&key) {
                 usize::try_from(r.u64()?).map_err(|_| "the document is damaged")?
             } else {
                 r.u32()? as usize
@@ -1155,7 +1131,17 @@ impl Writer {
         for &slot in slots {
             for source in pixels.chunks_exact(width * step) {
                 row.clear();
-                row.extend(source.iter().skip(slot).step_by(step).copied());
+                if slots.len() == 4 && slot != 3 {
+                    row.extend(
+                        source
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|p| matte::over_white(p[slot], p[3])),
+                    );
+                } else {
+                    row.extend(source.iter().skip(slot).step_by(step).copied());
+                }
                 let packed = packbits(&row);
                 if self.big {
                     self.bytes[at..at + 4].copy_from_slice(&(packed.len() as u32).to_be_bytes());

@@ -4,6 +4,7 @@ mod clip_review;
 mod comic;
 mod photo;
 mod photoshop;
+mod replace;
 mod world_drop;
 
 use std::collections::HashMap;
@@ -32,6 +33,8 @@ pub(super) use world_drop::Landing;
 /// in Folder).
 #[derive(Debug, Default)]
 pub(crate) struct Files {
+    /// Last Clip Studio file loaded or written successfully for each canvas.
+    pub(super) clip_stamps: HashMap<EntityId, (PathBuf, sue_platform::fs::project::Stamp)>,
     /// Closing a changed canvas pauses here until Save or an explicit discard.
     pub(super) close_question: Option<EntityId>,
     /// Positions and display versions of the snapshot being written.
@@ -801,9 +804,12 @@ impl SuePaint {
             rgba,
             metadata,
         } = if place {
+            let mut metadata = sue_io::PhotoInfo::default();
             let rgba = if bytes.starts_with(b"8BPS") {
-                let source = sue_io::psd::decode_psd(bytes)
+                let (source, features) = sue_io::psd::decode_psd_with_features(bytes)
                     .map_err(|error| tr!("cannot-open", file = file, error = crate::why(&error)))?;
+                metadata.icc_ignored = features.profile_ignored;
+                metadata.dpi = sue_io::psd::psd_info(bytes).ok().and_then(|info| info.dpi);
                 RasterTile2D::from_bytes(
                     source.width,
                     source.height,
@@ -833,7 +839,7 @@ impl SuePaint {
             photo::Photo {
                 format: rgba.format(),
                 rgba,
-                metadata: sue_io::PhotoInfo::default(),
+                metadata,
             }
         } else {
             photo::read(path, &file, bytes)?
@@ -979,6 +985,13 @@ impl SuePaint {
             self.opened_from(
                 picture,
                 super::saving::SaveTarget::ClipAsk(path.to_path_buf()),
+            );
+            self.files.clip_stamps.insert(
+                picture,
+                (
+                    path.to_path_buf(),
+                    sue_platform::fs::project::Stamp::of_bytes(bytes),
+                ),
             );
             if let Some(top) = doc::layers(&cx.world.arena, picture)
                 .iter()

@@ -8,6 +8,9 @@
 
 use sue_core::codec::{CodecError, Reader, Writer};
 
+mod annotations;
+pub use annotations::{decode_annotations, encode_annotations};
+
 use super::kinds::{
     ClipAlign, ClipAnimationFolder, ClipAudio, ClipBalloon, ClipBalloonShape, ClipCamera, ClipCel,
     ClipComp, ClipCompState, ClipContent, ClipCorrection, ClipEffects, ClipFill, ClipFrame,

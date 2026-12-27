@@ -127,6 +127,7 @@ bytes holding its straight RGBA pixels, row by row, zlib compressed.
 | Kind | Data |
 | --- | --- |
 | `comps` | count of layer comps; per comp: text name, count of layers, per layer a path, flag shown, float opacity (0 to 1), signed blend number (Clip Studio's numbering) |
+| `timeline-annotations` | a count and its ordered entries as described below |
 | `timeline` | text name, float frames per second, number frame count, number first and number last frame played; count of tracks (per track: path of the layer, text property name, count of keyframes, per keyframe number frame, double value, byte how it goes on: 0 hold, 1 linear, 2 smooth); count of sounds (per sound: text name, number start frame, float volume, flag muted, bytes the sound file as imported) |
 | `preview` | a small picture of the whole canvas |
 
@@ -153,6 +154,26 @@ How Sue Paint fills these in (since 0.0.8):
   they belong to the whole picture (then each is shown on every
   layer). A parallel ruler's two points give its direction, and a
   symmetrical ruler's two points lie on its mirror line.
+
+### Timeline annotations
+
+Version 1 permits at most 65,536 entries, 4 MiB in total, 64 path
+components and 4,096 UTF-8 bytes per name. Frame numbers start at zero.
+Each entry starts with one byte.
+
+| Byte | Data |
+| --- | --- |
+| 0 | Frame number and label text |
+| 1 | Track target, frame number and tick byte (0 in-between, 1 completed, 2 reverse sheet) |
+| 2 | Track target, frame number, positive span in frames and note text |
+| 3 | Animation folder path, blank frame number and requested drawing name |
+| 4 | Drawing path and role byte (0 key, 1 breakdown, 2 in-between) |
+
+A track target starts with byte 0, 1 or 2 and the path of an animation
+folder, layer or camera respectively, or byte 3 and the sound slot as
+a number. Entries sort by variant and then fields. The decoder rejects
+conflicting entries for the same slot. The editor skips stale references
+and reports missing details. A file without annotations needs no row.
 
 ## What Clip Studio sees
 
@@ -188,9 +209,18 @@ For any other content part (a circle or ellipse gradient, a gradient
 that repeats, a correction, a frame, a balloon, a 3D layer, an animation
 folder, the camera), Clip Studio sees a raster layer (a folder for
 `frame`, `animation-folder` and `camera`) holding the pixels Sue drew for
-it. Rulers, the other effects, comps and the timeline are not live in
-Clip Studio until Sue writes them in Clip Studio's own storage, which
-needs that storage observed first.
+it. A new timeline uses Sue parts. Rulers, other effects and comps can
+also depend on those parts.
+
+A previously imported single Clip Studio timeline can retain its own
+active cel assignments. Sue updates a native frame array only after
+validating the whole bank, track chain, unique layer links, drawing
+names, sequence order and timing. Both mixer encodings must agree
+when present. The native update supports moving an existing assignment
+between its neighbors. Other changes can leave the native version
+unchanged, even if the timeline in Sue changed. In that case the editor
+offers a copy and reports the difference. See [how Sue retains the
+source](clip-foreign.md).
 
 Whether Clip Studio opens the layers Sue writes in its own storage the
 way the survey's files open is not yet checked by hand: the test files

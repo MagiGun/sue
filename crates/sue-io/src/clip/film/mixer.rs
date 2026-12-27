@@ -2,15 +2,20 @@
 //! mixer's clock, which can differ from the document frame rate.
 
 use super::tree::{self, Data, Node};
-use super::{ClipCel, ClipDocument, ClipLayer, ClipTimeline, Row};
+use super::{ClipCel, ClipContent, ClipDocument, ClipLayer, Row, retime};
 use crate::sqlite::Value;
+use miniz_oxide::inflate::{
+    TINFLStatus,
+    core::{DecompressorOxide, decompress, inflate_flags},
+};
 use std::collections::HashMap;
 
 const MAX_MIXER: usize = 1 << 20;
 
 pub(super) struct Mixers<'a> {
-    chunks: HashMap<&'a [u8], &'a [u8]>,
+    chunks: HashMap<&'a [u8], (usize, &'a [u8])>,
     remaining: usize,
+    pub changes: Vec<retime::Replacement>,
 }
 
 impl<'a> Mixers<'a> {
@@ -19,7 +24,7 @@ impl<'a> Mixers<'a> {
         if doc.foreign.chunks.len() > 65_536 {
             return None;
         }
-        for chunk in &doc.foreign.chunks {
+        for (index, chunk) in doc.foreign.chunks.iter().enumerate() {
             let data = &chunk.data;
             if chunk.kind != *b"Exta" || !data.starts_with(&40_u64.to_be_bytes()) {
                 continue;
@@ -28,22 +33,23 @@ impl<'a> Mixers<'a> {
             if !id.starts_with(b"extrnlid") {
                 continue;
             }
-            if chunks.insert(id, &data[48..]).is_some() {
+            if chunks.insert(id, (index, &data[48..])).is_some() {
                 return None;
             }
         }
         Some(Self {
             chunks,
             remaining: 16 << 20,
+            changes: Vec::new(),
         })
     }
 
-    fn unpack(&mut self, id: &[u8], size: i64) -> Option<Vec<u8>> {
+    fn unpack(&mut self, id: &[u8], size: i64) -> Option<(usize, Vec<u8>)> {
         let size = usize::try_from(size).ok()?;
         if !(20..=MAX_MIXER).contains(&size) || id.len() != 40 {
             return None;
         }
-        let data = self.chunks.get(id)?;
+        let &(index, data) = self.chunks.get(id)?;
         // Exta uses a big-endian payload size. The action mixer itself
         // prefixes its zlib stream with a little-endian byte count.
         let payload = u64::from_be_bytes(data.get(..8)?.try_into().ok()?);
@@ -56,8 +62,16 @@ impl<'a> Mixers<'a> {
             return None;
         }
         self.remaining = self.remaining.checked_sub(size + stream.len())?;
-        let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stream, size).ok()?;
-        (raw.len() == size).then_some(raw)
+        // Check both lengths. A complete first stream followed by opaque
+        // data must never be replaced by just a re-encoded first stream.
+        let mut raw = vec![0; size + 1];
+        let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+            | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+        let (status, consumed, produced) =
+            decompress(&mut DecompressorOxide::new(), stream, &mut raw, 0, flags);
+        raw.truncate(size);
+        (status == TINFLStatus::Done && consumed == stream.len() && produced == size)
+            .then_some((index, raw))
     }
 
     // Where both precisions are present they must describe the same
@@ -65,7 +79,8 @@ impl<'a> Mixers<'a> {
     pub fn track(
         &mut self,
         row: Row<'_>,
-        timeline: &ClipTimeline,
+        fps: f64,
+        frames: u32,
         folder: Option<&ClipLayer>,
     ) -> Option<Vec<ClipCel>> {
         let mut result = None;
@@ -79,11 +94,35 @@ impl<'a> Mixers<'a> {
                 }
                 continue;
             };
-            let raw = self.unpack(id.bytes()?, row.int(size)?)?;
+            let id = id.bytes()?;
+            let (index, mut raw) = self.unpack(id, row.int(size)?)?;
             let root = tree::parse(&raw, wide)?;
-            let keys = exposures(&root, timeline, folder)?;
+            let keys = exposures(&root, fps, frames, folder)?;
             if result.as_ref().is_some_and(|other| other != &keys) {
                 return None;
+            }
+            if let Some(ClipContent::AnimationFolder(target)) =
+                folder.and_then(|layer| layer.content.as_ref())
+                && target.cels != keys
+            {
+                let layout = retime::Layout::of(&root)?;
+                drop(root);
+                layout.move_keys(&mut raw, wide, fps, &keys, &target.cels)?;
+                let check = tree::parse(&raw, wide)?;
+                if exposures(&check, fps, frames, folder)? != target.cels {
+                    return None;
+                }
+                let packed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+                if packed.len() > MAX_MIXER {
+                    return None;
+                }
+                // Preserve the aggregate budget on a subsequent read.
+                let old_len = self.chunks.get(id)?.1.len().checked_sub(12)?;
+                self.remaining = self
+                    .remaining
+                    .checked_sub(packed.len().saturating_sub(old_len))?;
+                self.changes
+                    .push(retime::Replacement::new(index, id, &packed));
             }
             result = Some(keys);
         }
@@ -93,7 +132,8 @@ impl<'a> Mixers<'a> {
 
 fn exposures(
     root: &Node<'_>,
-    timeline: &ClipTimeline,
+    fps: f64,
+    frames: u32,
     folder: Option<&ClipLayer>,
 ) -> Option<Vec<ClipCel>> {
     let general = root.child("General")?;
@@ -124,14 +164,14 @@ fn exposures(
         return None;
     }
     let frame = |t: f64| {
-        let f = t * f64::from(timeline.fps) / rate;
+        let f = t * fps / rate;
         let rounded = f.round();
-        (t >= 0. && (f - rounded).abs() < 0.001 && rounded <= f64::from(timeline.frames))
+        (t >= 0. && (f - rounded).abs() < 0.001 && rounded <= f64::from(frames))
             .then_some(rounded as u32)
     };
     let end = frame(clip.number("End")?)?;
     let Some(folder) = folder else {
-        return (anim.children.is_empty() && end == timeline.frames).then(Vec::new);
+        return (anim.children.is_empty() && end == frames).then(Vec::new);
     };
     let param = anim.child("Param")?;
     let curve = anim.child("FCurve")?;
@@ -142,10 +182,10 @@ fn exposures(
     {
         return None;
     }
-    let Data::Numbers(times) = &curve.child("Frame")?.value else {
+    let Data::Numbers(times, _) = &curve.child("Frame")?.value else {
         return None;
     };
-    let Data::Numbers(values) = &curve.child("Value")?.value else {
+    let Data::Numbers(values, _) = &curve.child("Value")?.value else {
         return None;
     };
     let Data::Strings(tags) = &curve.child("Tag")?.value else {
@@ -169,7 +209,7 @@ fn exposures(
         return None;
     }
     for name in ["LeftSlope", "RightSlope"] {
-        let Data::Numbers(slopes) = &curve.child(name)?.value else {
+        let Data::Numbers(slopes, _) = &curve.child(name)?.value else {
             return None;
         };
         if slopes.len() != n || !slopes.iter().all(|&s| s == 0.) {
@@ -213,7 +253,7 @@ fn exposures(
     if default.fract() != 0. || *names.get(&(default as i32))? != param.attr("Tag")? {
         return None;
     }
-    if end < timeline.frames {
+    if end < frames {
         cels.push(ClipCel {
             frame: end,
             child: None,

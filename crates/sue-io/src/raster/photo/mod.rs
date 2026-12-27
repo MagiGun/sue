@@ -2,6 +2,7 @@
 //! once, before the tile enters an arena or is used as a material.
 
 mod icc;
+pub(crate) use icc::{LIMIT as PROFILE_LIMIT, profiles_to_srgb};
 mod tags;
 
 #[cfg(test)]

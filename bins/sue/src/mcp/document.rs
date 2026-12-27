@@ -1,5 +1,6 @@
 //! Narrow data tools complement the general registry. Never put an
 //! arena copy or an encoded document in the protocol state.
+mod exposures;
 mod shading;
 use super::*;
 use std::io::Write;
@@ -10,12 +11,15 @@ use sue_wm::ArenaEdit;
 pub(super) fn canvas_tool() -> Tool {
     tool(
         "sue_canvas",
-        "Create a custom picture, add a raster layer, apply Shading Assist to a layer by ID or add a timeline to a still. For a ready-to-draw world use sue_action kind template with id world.",
+        "Create a custom picture, add a raster layer, apply Shading Assist to a layer by ID or add a timeline to a still. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
         json!({
-            "action":{"enum":["new","layer","timeline","shade"]},"name":{"type":"string"},
+            "action":{"enum":["new","layer","timeline","shade","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},"fps":{"type":"integer","minimum":1,"maximum":120},
-        "layer":{"type":"string","description":"Source raster UUID for shade. Uses the named layer, ignoring any UI selection."},
+        "layer":{"type":"string","description":"Source raster UUID for shade or animation folder UUID for exposures and move_exposure."},
+            "offset":{"type":"integer","minimum":0,"description":"Page offset returned by exposures."},
+            "frame":{"type":"integer","minimum":0,"description":"Zero-based exposure start for move_exposure."},
+            "to_frame":{"type":"integer","minimum":0,"description":"Exact new zero-based start without crossing or replacing another assignment."},
         "angle":{"type":"number","minimum":0,"maximum":360,"description":"Degrees clockwise to the light from the right. Upper left is 225."},
         "elevation":{"type":"number","minimum":0,"maximum":90},"reach":{"type":"number","minimum":1,"maximum":2048},
         "strength":{"type":"number","minimum":0,"maximum":1},"detail":{"type":"number","minimum":0,"maximum":1},
@@ -57,7 +61,7 @@ impl Session {
             if let Some(seq) = anim::timeline(arena, pic) {
                 let frames = anim::length(arena, pic);
                 let settings = anim::setup::Settings::of(arena, pic);
-                status["timeline"] = json!({"frames":frames,"fps":seq.rate.as_f64(),"tracks":seq.tracks.len(),"playback":settings.range(frames),"cel_tracks":anim::folders(seq).len()});
+                status["timeline"] = json!({"frames":frames,"fps":seq.rate.as_f64(),"tracks":seq.tracks.len(),"playback":settings.range(frames),"cel_tracks":anim::folders(seq).len(),"scene":settings.scene,"shot":settings.shot,"division":settings.division,"output_frame":anim::setup::OutputFrame::of(arena,pic).map(|r|r.rect())});
             }
             let layers = doc::layers(arena, pic);
             status["layer_count"] = layers.len().into();
@@ -86,6 +90,7 @@ impl Session {
         let name = a["name"].as_str().unwrap_or("Drawing");
         files::filename(name)?;
         match a["action"].as_str() {
+            Some("exposures" | "move_exposure") => return self.exposures(a),
             Some("new") => {
                 let width = a["width"].as_u64().unwrap_or(1280) as u32;
                 let height = a["height"].as_u64().unwrap_or(720) as u32;

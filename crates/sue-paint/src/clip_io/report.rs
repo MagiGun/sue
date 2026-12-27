@@ -74,9 +74,25 @@ pub struct Report {
     /// What the file held beyond its layers had to be left behind (the
     /// canvas changed size).
     pub canvas_dropped: bool,
+    /// Compatibility of frame assignments with the retained native mixer.
+    /// Only export reports populate this field.
+    pub native_timing: Option<sue_io::clip::NativeTiming>,
+    /// The writer could not keep some of the animation settings.
+    pub timing_loss: bool,
+    /// The file already contained contradictory timing at import.
+    pub timing_conflict: bool,
 }
 
 impl Report {
+    /// Avoid replacing the source when native timing and Sue disagree, or
+    /// timing details would be lost on reopening even in Sue.
+    #[must_use]
+    pub fn timing_copy(&self) -> bool {
+        self.timing_conflict
+            || self.timing_loss
+            || self.native_timing == Some(sue_io::clip::NativeTiming::Unsupported)
+    }
+
     /// The names of the layers that came out as `outcome`.
     #[must_use]
     pub fn names(&self, outcome: Outcome) -> Vec<&str> {
@@ -91,7 +107,8 @@ impl Report {
     /// Whether every layer came out exactly.
     #[must_use]
     pub fn exact(&self) -> bool {
-        !self.canvas_dropped
+        !self.timing_copy()
+            && !self.canvas_dropped
             && self
                 .lines
                 .iter()
@@ -103,6 +120,14 @@ impl Report {
     #[must_use]
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
+        match self.native_timing {
+            _ if self.timing_conflict => parts.push(tr!("clip-report-timing-conflict")),
+            Some(sue_io::clip::NativeTiming::Unsupported) => {
+                parts.push(tr!("clip-report-stale-timing"))
+            }
+            Some(sue_io::clip::NativeTiming::Changed) => parts.push(tr!("clip-report-retimed")),
+            _ => {}
+        }
         let exact = self
             .lines
             .iter()

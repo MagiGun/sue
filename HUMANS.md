@@ -2474,3 +2474,19 @@ the session and leave exports and saved keys alone.
 
 When the drawings are close together on a timeline, the names can use
 two rows. Point at an exposure to see its full name.
+
+### Exchanging animation timing and layered color
+
+On an existing Clip Studio animation, drag the start of a cel without
+crossing its neighbors, then export a copy. Reopen the copy and check
+the timing. New .clip files keep a live timeline for Sue. For timelines
+that cannot be represented in native tracks, keep a .sue master and
+send a rendered sequence or an exposure sheet with the artwork. The
+review distinguishes conflicting timing from a conversion that would
+lose settings. A changed file on disk will block the original save.
+
+A Photoshop file may keep a saved selection beside its colors. Sue
+leaves that selection out of the displayed transparency. A supported
+embedded RGB profile is converted to sRGB for the layers and preview.
+An unreadable or unsupported profile gets a warning. The source profile
+is not carried through the next export.

@@ -17,12 +17,16 @@ use super::report::{Line, Outcome, Report};
 use super::{FORMAT, composite_of, extras, keep, layers, print};
 use crate::doc;
 
+#[cfg(test)]
+mod rows;
+
 /// The kept data of `part` on `entity`, when it is the `.clip`
 /// converter's.
 fn kept<'a>(entity: &'a Entity, part: &str) -> Option<&'a Foreign> {
-    entity
-        .ext::<Foreign>()
-        .filter(|foreign| foreign.format == FORMAT && foreign.part == part)
+    entity.ext::<Foreign>().filter(|foreign| {
+        foreign.format == FORMAT
+            && (foreign.part == part || (part == "layer" && foreign.part == "layer-copy"))
+    })
 }
 
 /// `value` 0 to 1 as 0 to 255.
@@ -70,16 +74,32 @@ fn lost(layer: &ClipLayer) -> Outcome {
 /// A rename, a lock or other row-only edit must not strip native
 /// adjustments, extra text boxes, embedded effects or unknown columns.
 /// Compare the whole layer and mask with only these fields restored.
-fn row_edit(
+/// Return the composite number to write if the row can be reused.
+fn row_composite(
     entity: &Entity,
     mask: Option<&Entity>,
     foreign: &Foreign,
     original: &ClipLayer,
-) -> bool {
+) -> Option<i64> {
     let mut properties = entity.properties().clone();
     super::to_sue::apply_style(&mut properties, original);
-    (entity.name() != original.name || properties != *entity.properties())
-        && foreign.unchanged(&print::layer_as(entity, mask, &original.name, &properties))
+    if (entity.name() == original.name && properties == *entity.properties())
+        || !foreign.unchanged(&print::layer_as(entity, mask, &original.name, &properties))
+    {
+        return None;
+    }
+    // Closing a folder must preserve a native mode that Sue could only
+    // approximate when the file was opened.
+    let blend = entity.property(picture::BLEND);
+    if blend == properties.get(picture::BLEND) {
+        return Some(original.composite);
+    }
+    let mode = match blend {
+        Some(value) => BlendMode::from_name(value.as_str()?)?,
+        None if original.is_folder() => BlendMode::Through,
+        None => BlendMode::Normal,
+    };
+    (original.is_folder() || mode != BlendMode::Through).then(|| composite_of(mode))
 }
 
 /// Import pads a mask to cover at least its layer. Compare the actual
@@ -127,6 +147,11 @@ fn unchanged_mask(original: &ClipLayer, raster: &RasterTile2D, at: [i64; 2]) -> 
 /// Transfer independent native fields. Preserve the primary text
 /// records across unrelated changes, but never reuse stale render ids.
 fn preserve_details(layer: &mut ClipLayer, original: ClipLayer, dpi: f64) -> bool {
+    // A brush mark needs fresh tiles, but the timeline targets the row.
+    if original.layer_type == RASTER && layer.layer_type == RASTER {
+        layer.id = original.id;
+        layer.uuid.clone_from(&original.uuid);
+    }
     let mut same_text = false;
     let mut text = false;
     let mut approximate = false;
@@ -226,10 +251,31 @@ impl Writing<'_> {
             if let Some(foreign) = kept(entity, "layer")
                 && let Ok(mut layer) = keep::layer_from(&foreign.data)
             {
+                if foreign.part == "layer-copy" {
+                    // Even if a copy is now below the original, the
+                    // writer must not allot it the original native IDs.
+                    layer.id = 0;
+                    layer.uuid.clear();
+                    for bitmap in layer
+                        .pixels
+                        .iter_mut()
+                        .chain(layer.mask.iter_mut().map(|mask| &mut mask.bitmap))
+                    {
+                        bitmap.ids = [0; 3];
+                        bitmap.external.clear();
+                    }
+                    self.all_kept = false;
+                }
                 let unchanged = foreign.unchanged(&print::layer(entity, mask));
-                if unchanged || row_edit(entity, mask, foreign, &layer) {
+                let composite = if unchanged {
+                    Some(layer.composite)
+                } else {
+                    row_composite(entity, mask, foreign, &layer)
+                };
+                if let Some(composite) = composite {
                     if !unchanged {
                         layer.name.clone_from(&info.name);
+                        layer.composite = composite;
                         self.style(info, &mut layer);
                         self.all_kept = false;
                     }
@@ -298,6 +344,13 @@ impl Writing<'_> {
     }
 
     fn style(&self, info: &doc::LayerInfo, layer: &mut ClipLayer) {
+        if layer.is_folder() {
+            layer.set_open(doc::is_open(self.arena, info.id));
+            // An imported folder may have had only its closed bit set.
+            if !layer.is_folder() {
+                layer.folder = 1;
+            }
+        }
         layer.opacity = (f64::from(info.style.opacity.clamp(0.0, 1.0)) * 256.0).round() as i64;
         layer.set_visible(info.style.visible);
         layer.lock = (layer.lock & !(super::LOCK_EDIT | super::LOCK_ALPHA))
@@ -312,7 +365,6 @@ impl Writing<'_> {
 
     fn folder(&self, info: &doc::LayerInfo, children: Vec<ClipLayer>) -> ClipLayer {
         let mut layer = ClipLayer::folder(&info.name);
-        layer.set_open(doc::is_open(self.arena, info.id));
         layer.composite = composite_of(doc::folder_blend(self.arena, info.id));
         self.style(info, &mut layer);
         layer.children = children;
@@ -517,8 +569,15 @@ pub(super) fn document_at(
     // What belongs to the picture as a whole: while Sue makes of it what
     // it made when the file was opened, it goes back as the file held it;
     // otherwise Sue's model says it.
-    let parts = extras::parts(arena, picture, &writing.paths);
+    super::timing::guides::update(&mut doc, arena, picture);
+    let parts = extras::parts(&doc, arena, picture, &writing.paths);
     let unchanged = kept_parts == Some(parts.print());
+    if let Some(start) = parts.timing_line {
+        writing.report.timing_loss = parts.lines[start..]
+            .iter()
+            .any(|line| line.approximated || line.outcome == Outcome::LeftOut);
+    }
+    let timeline = parts.timing_line.filter(|_| !unchanged);
     if unchanged {
         // Guides, scale marks and other unsupported settings do not
         // change the encoded parts. Their omission still needs reporting.
@@ -546,5 +605,10 @@ pub(super) fn document_at(
     }
     // Sue's own style is in the layers now: no hidden copy of the project.
     doc.sue = None;
+    let conflict = entity
+        .property(super::timing::CONFLICT)
+        .and_then(sue_core::Value::as_bool)
+        == Some(true);
+    super::timing::reconcile(&mut doc, &mut writing.report, timeline, conflict);
     Ok((doc, writing.report))
 }

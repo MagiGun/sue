@@ -4,7 +4,7 @@
 use moxcms::{ColorProfile, DataColorSpace, Layout, ParsingOptions, TransformOptions};
 
 /// Enough for an RGB matrix and three 65,536-entry tone curves.
-pub(super) const LIMIT: usize = 1024 * 1024;
+pub(crate) const LIMIT: usize = 1024 * 1024;
 
 /// Bound table count, range and aliasing before handing the profile to
 /// the color library. A printer or LUT profile cannot safely be treated
@@ -66,6 +66,14 @@ fn input_profile(bytes: &[u8]) -> Option<ColorProfile> {
 /// to prepare the transform leaves the original bytes intact. An error
 /// during execution aborts the decode to prevent a partly converted image.
 pub(super) fn to_srgb(bytes: &[u8], rgba: &mut [u8]) -> Result<bool, String> {
+    profiles_to_srgb(bytes, std::iter::once(rgba))
+}
+
+/// Prepare the color transform once for all the layers in one image.
+pub(crate) fn profiles_to_srgb<'a>(
+    bytes: &[u8],
+    planes: impl IntoIterator<Item = &'a mut [u8]>,
+) -> Result<bool, String> {
     let Some(profile) = input_profile(bytes) else {
         return Ok(false);
     };
@@ -80,7 +88,10 @@ pub(super) fn to_srgb(bytes: &[u8], rgba: &mut [u8]) -> Result<bool, String> {
     const STRIP: usize = 1024;
     let mut input = [0u8; STRIP * 3];
     let mut output = [0u8; STRIP * 3];
-    for strip in rgba.chunks_mut(STRIP * 4) {
+    for strip in planes
+        .into_iter()
+        .flat_map(|rgba| rgba.chunks_mut(STRIP * 4))
+    {
         let len = strip.len() / 4 * 3;
         for (rgb, pixel) in input
             .as_chunks_mut::<3>()

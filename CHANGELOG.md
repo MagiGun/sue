@@ -13,6 +13,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Retime existing .clip drawings in their original order. Sue checks
+  the native cel links before writing and offers a separate copy if the
+  editor cannot safely reproduce the timing. Keep scene and shot names,
+  output bounds and timeline annotations with a project.
+- Open supported RGB Photoshop profiles in sRGB. Handle transparency
+  separately from saved selections in PSD and PSB previews. Detect a
+  file changed by another artist during a save or replacement review.
+- Inspect cel holds and adjust one exposure in a single undo step
+  through the local MCP server.
+
 - Drop a model into a selected World Space camera. The new model lands
   at the pointer with its colors, bones and timeline track. Undo the
   import in one step.

@@ -36,13 +36,14 @@ mod write;
 
 pub use container::{Chunk, Layout, layout, sniff};
 pub use cover::set_canvas_preview;
+pub use film::NativeTiming;
 pub use kinds::{
-    ClipAlign, ClipAnimationFolder, ClipAudio, ClipBalloon, ClipBalloonShape, ClipCamera, ClipCel,
-    ClipComp, ClipCompState, ClipContent, ClipCorrection, ClipEffects, ClipFill, ClipFrame,
-    ClipGradient, ClipGradientRepeat, ClipGradientShape, ClipInterpolation, ClipKey, ClipLayerPath,
-    ClipLine, ClipNative, ClipPanel, ClipPicture, ClipPoint, ClipRuler, ClipRulerKind, ClipStop,
-    ClipTail, ClipText, ClipTextRun, ClipThreeD, ClipTimeline, ClipTone, ClipTrack, ClipVector,
-    Rgba,
+    ClipAlign, ClipAnimationFolder, ClipAnnotation, ClipAnnotations, ClipAudio, ClipBalloon,
+    ClipBalloonShape, ClipCamera, ClipCel, ClipComp, ClipCompState, ClipContent, ClipCorrection,
+    ClipDrawingRole, ClipEffects, ClipFill, ClipFrame, ClipGradient, ClipGradientRepeat,
+    ClipGradientShape, ClipInterpolation, ClipKey, ClipLayerPath, ClipLine, ClipNative, ClipPanel,
+    ClipPicture, ClipPoint, ClipRuler, ClipRulerKind, ClipStop, ClipTail, ClipText, ClipTextRun,
+    ClipThreeD, ClipTick, ClipTimeline, ClipTone, ClipTrack, ClipTrackTarget, ClipVector, Rgba,
 };
 pub use model::{
     ClipAttribute, ClipBitmap, ClipBlock, ClipBlocks, ClipChunk, ClipDocument, ClipDrawColor,

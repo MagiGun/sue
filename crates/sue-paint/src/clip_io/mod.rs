@@ -22,6 +22,7 @@ mod layers;
 pub mod lettering;
 mod print;
 mod report;
+mod timing;
 mod to_clip;
 mod to_sue;
 

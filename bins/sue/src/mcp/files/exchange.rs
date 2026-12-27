@@ -30,7 +30,14 @@ impl Session {
             "clip" => {
                 let (bytes, r) = clip_io::encode_with_report_at(arena, pic, frame)?;
                 let line = |l: &clip_io::Line| json!({"name":l.name,"outcome":format!("{:?}",l.outcome),"approximated":l.approximated});
+                let native = r.native_timing.map(|value| match value {
+                    sue_io::clip::NativeTiming::Changed => "retimed",
+                    sue_io::clip::NativeTiming::Identical => "unchanged",
+                    sue_io::clip::NativeTiming::NoNative => "sue_only",
+                    sue_io::clip::NativeTiming::Unsupported => "unsupported",
+                });
                 let summary = json!({
+                    "native_timing":native,"timing_loss":r.timing_loss,"timing_conflict":r.timing_conflict,
                     "summary":r.summary(),"exact":r.exact(),"canvas_dropped":r.canvas_dropped,
                     "layers":r.lines.iter().take(256).map(line).collect::<Vec<_>>(),
                     "truncated":r.lines.len()>256,"parts":r.parts.iter().map(line).collect::<Vec<_>>()

@@ -568,6 +568,78 @@ pub struct ClipTimeline {
     pub audio: Vec<ClipAudio>,
 }
 
+/// A track in the timeline. Sounds refer to their slot in `ClipTimeline::audio`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClipTrackTarget {
+    /// The cels of an animation folder.
+    Cels(ClipLayerPath),
+    /// An ordinary layer outside an animation folder.
+    Layer(ClipLayerPath),
+    /// A camera folder.
+    Camera(ClipLayerPath),
+    /// A sound, counted from zero.
+    Audio(u32),
+}
+
+/// A tick in the exposure sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClipTick {
+    /// An open circle.
+    InBetween,
+    /// A filled circle.
+    InBetweenDone,
+    /// A reverse sheet mark.
+    ReverseSheet,
+}
+
+/// The function of a drawing, independent of where it is exposed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClipDrawingRole {
+    /// A principal pose.
+    Key,
+    /// A transition between poses.
+    Breakdown,
+    /// An in-between.
+    Between,
+}
+
+/// One timeline annotation. Frame numbers start at zero.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClipAnnotation {
+    /// A label on the timeline (frame, name).
+    Label(u32, String),
+    /// A track tick (track, frame, kind).
+    Tick(ClipTrackTarget, u32, ClipTick),
+    /// A named track label (track, start, frame count, name).
+    Note(ClipTrackTarget, u32, u32, String),
+    /// An explicit blank waiting for a drawing (folder, frame, name).
+    Wanted(ClipLayerPath, u32, String),
+    /// A drawing role on a direct child of an animation folder.
+    Drawing(ClipLayerPath, ClipDrawingRole),
+}
+
+/// The optional timeline annotations part. Build with `try_from` to check
+/// size, text, paths and uniqueness before attaching it to a document.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClipAnnotations(pub(super) Vec<ClipAnnotation>);
+
+impl ClipAnnotations {
+    /// The most entries in a single part.
+    pub const LIMIT: usize = 65_536;
+
+    /// Whether the part can be omitted altogether.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The entries in file order.
+    #[must_use]
+    pub fn entries(&self) -> &[ClipAnnotation] {
+        &self.0
+    }
+}
+
 /// The original bytes of a generated layer. Sue can read some records
 /// as typed content while keeping each of these columns intact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

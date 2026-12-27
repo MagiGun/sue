@@ -128,6 +128,9 @@ fn document_parts(doc: &ClipDocument) -> Vec<(&'static str, Vec<u8>)> {
     if let Some(timeline) = &doc.timeline {
         out.push(("timeline", parts::encode_timeline(timeline)));
     }
+    if let Some(notes) = doc.annotations.as_ref().filter(|notes| !notes.is_empty()) {
+        out.push(("timeline-annotations", parts::encode_annotations(notes)));
+    }
     if let Some(picture) = &doc.preview {
         out.push(("preview", parts::encode_picture(picture)));
     }

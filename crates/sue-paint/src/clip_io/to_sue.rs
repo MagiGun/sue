@@ -99,18 +99,12 @@ impl Making<'_> {
 
     /// A folder and its mask.
     fn folder(&mut self, layer: &ClipLayer) -> Result<(Entity, Option<Entity>), String> {
-        let mut entity = Entity::empty(layer.name.clone(), class::FOLDER)
-            .with_property(doc::OPEN, layer.is_open());
-        let mut outcome = Outcome::Exact;
-        match blend_of(layer.composite) {
-            Some(BlendMode::Through) => {}
-            Some(mode) => entity = entity.with_property(picture::BLEND, mode.name()),
-            None => {
-                entity = entity.with_property(picture::BLEND, BlendMode::Normal.name());
-                outcome = Outcome::Approximated;
-            }
-        }
-        apply_style(entity.properties_mut(), layer);
+        let mut entity = Entity::empty(layer.name.clone(), class::FOLDER);
+        let outcome = if apply_style(entity.properties_mut(), layer) {
+            Outcome::Exact
+        } else {
+            Outcome::Approximated
+        };
         let entity = if self.timeline {
             extras::folder_in(entity, layer.content.as_ref())
         } else {
@@ -247,12 +241,9 @@ impl Making<'_> {
             }
             (entity, [x0, y0, x1, y1])
         };
-        match blend_of(layer.composite) {
-            Some(BlendMode::Normal | BlendMode::Through) => {}
-            Some(mode) => entity = entity.with_property(picture::BLEND, mode.name()),
-            None => outcome = outcome.max(Outcome::Approximated),
+        if !apply_style(entity.properties_mut(), layer) {
+            outcome = outcome.max(Outcome::Approximated);
         }
-        apply_style(entity.properties_mut(), layer);
         let (entity, styles_lost) = layers::styles_in(entity, layer);
         let mask = self.mask(layer, area)?;
         Ok(self.finish(layer, entity, mask, outcome, lost || styles_lost))
@@ -357,7 +348,22 @@ pub(super) fn drawn_by_clip_studio(columns: &Columns) -> bool {
 
 /// The properties backed directly by Clip Studio's layer row. Also used
 /// during export to check if these were the only edits to a native layer.
-pub(super) fn apply_style(properties: &mut sue_core::Properties, layer: &ClipLayer) {
+/// Return whether the native composite number was recognized.
+pub(super) fn apply_style(properties: &mut sue_core::Properties, layer: &ClipLayer) -> bool {
+    // A missing blend means Through on folders and Normal on other layers.
+    // Unknown native modes display as Normal in both cases.
+    let blend = blend_of(layer.composite);
+    if layer.is_folder() {
+        properties.set(doc::OPEN, layer.is_open());
+    }
+    match (layer.is_folder(), blend.unwrap_or(BlendMode::Normal)) {
+        (_, BlendMode::Through) | (false, BlendMode::Normal) => {
+            properties.remove(picture::BLEND);
+        }
+        (_, mode) => {
+            properties.set(picture::BLEND, mode.name());
+        }
+    }
     if layer.opacity != 256 {
         properties.set(picture::OPACITY, layer.opacity.clamp(0, 256) as f64 / 256.0);
     } else {
@@ -381,6 +387,7 @@ pub(super) fn apply_style(properties: &mut sue_core::Properties, layer: &ClipLay
             properties.set(key, value);
         }
     }
+    blend.is_some()
 }
 
 /// A new picture named `name` made from `doc`: the edit (labelled
@@ -405,6 +412,13 @@ pub fn new_picture(
         .with_property(picture::WIDTH, i64::from(doc.width))
         .with_property(picture::HEIGHT, i64::from(doc.height))
         .with_property(picture::DPI, doc.dpi);
+    let conflict =
+        doc.timeline.is_some() && doc.native_timing_state() == sue_io::clip::NativeTiming::Changed;
+    let image = if conflict {
+        image.with_property(super::timing::CONFLICT, true)
+    } else {
+        image
+    };
     let fingerprint = print::picture(&image);
     let picture = image.id();
     let mut making = Making {
@@ -413,7 +427,10 @@ pub fn new_picture(
         low: None,
         high: None,
         edit: Edit::new(label).then(SpawnEntity::new(image)),
-        report: Report::default(),
+        report: Report {
+            timing_conflict: conflict,
+            ..Report::default()
+        },
         paths: Vec::new(),
         timeline: doc.timeline.is_some(),
         defer_originals: true,
@@ -435,7 +452,7 @@ pub fn new_picture(
         .map_err(|error| error.to_string())?;
     let written: Vec<(EntityId, ClipLayerPath)> =
         paths.iter().map(|(path, id)| (*id, path.clone())).collect();
-    let parts = extras::parts(&made, picture, &written).print();
+    let parts = extras::parts(doc, &made, picture, &written).print();
     // Fingerprint each layer once after assigning all the tracks.
     // layer_bytes ignores children and picture_bytes ignores the layer
     // stack. Borrow the input tree, including large compressed bitmaps.

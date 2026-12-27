@@ -4,6 +4,7 @@
 mod photo;
 
 pub use photo::PhotoInfo;
+pub(crate) use photo::{PROFILE_LIMIT, profiles_to_srgb};
 
 use sue_core::{PixelFormat, PixelStorage, RasterTile2D};
 use zune_core::bit_depth::BitDepth;

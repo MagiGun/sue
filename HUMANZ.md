@@ -5242,3 +5242,21 @@ camera and layer keys, cels, preview resolution changes, stop and
 export on the same picture. A direct model drop uses the sampled view,
 its current transforms and the same transaction as the World layer
 and track. Keep the unowned model route for an ordinary canvas.
+
+### Exchanging animation timing and layered color
+
+Clip links follow native layer identity. Validate the final tree,
+mixer layouts, checksums, drawing order, precision and playback bounds
+before publishing a native time edit. Use the versioned annotation
+part for Sue-specific timing notes. See docs/clip-sue-tables.md and
+docs/clip-foreign.md for the exact limits. The editor remembers the
+input file stamp outside the arena. Existing approved destinations
+are checked again at publish time. New copies use exclusive creation.
+
+The seekable Photoshop reader shares the signed layer-count and
+transparency-tag logic with thumbnails. It removes the white matte
+on merged colors before profile conversion. Layers keep straight RGB.
+Color resources 1039 and 1041 follow the Adobe Photoshop File Formats
+Specification. The writer stores RGB over white only for the merged
+preview. Tests compare the editable result with straight pixels and
+the merged image with its separately quantized representation.

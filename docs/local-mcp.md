@@ -61,7 +61,7 @@ tool errors without a separate library.
 | `sue_catalog` | Search the installed commands, templates or applets. Use `offset` for another page. |
 | `sue_action` | Dispatch an exact command ID, open an applet, start a template, undo or redo. |
 | `sue_ui` | Find controls by label, click, drag, scroll, type or send keys in the private window. |
-| `sue_canvas` | Start a picture of a specific size, add a raster layer or add a timeline. |
+| `sue_canvas` | Start a picture of a specific size, add a raster layer or add a timeline. Inspect folders and holds or move a cel boundary. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
@@ -311,8 +311,21 @@ range start. Save and export both refuse to overwrite an existing file.
 
 Read `report` and `poster_frame` in the answer. Photoshop receives a still
 with other cels hidden and retained. A Clip Studio cover can show one frame
-while Sue keeps the live exposures. New timing edits are stored for Sue.
-Other applications may interpret a different set of layers or timing.
+while Sue keeps the live exposures. For Clip Studio files, check
+`report.native_timing` before handing the file to another artist.
+
+| Status | What the file contains |
+| --- | --- |
+| `unchanged` | The native assignments match the editor. |
+| `retimed` | Sue updated the existing native cel times and checked both precisions when present. |
+| `sue_only` | Only Sue has the live timeline, as on a fresh .clip export. |
+| `unsupported` | The original native animation could differ. Use a separate review copy. |
+| null | No relevant animation timing was found. |
+
+A true `timing_conflict` flags disagreement already present at import.
+A true `timing_loss` flags details the export cannot reproduce. Keep
+the .sue project for all of those cases. Timeline labels, drawing roles
+and track notes use Sue's extension. Other applications can ignore it.
 Render a World Space shot with `sue_preview` before exchanging its pixels.
 
 ## Checking another layout
@@ -343,6 +356,29 @@ light source and run clockwise from the right. Use zero bands, detail
 near 0.5 and regions false for a photograph. The layer action works on
 all the raster's painted pixels subject to its mask. To work inside a
 live canvas selection use the command `edit.shading` and its dialog.
+
+## Inspect and move one exposure
+
+Use `sue_canvas` with `{"action":"exposures"}` to list linked animation
+folders. Use the returned folder UUID for `layer`. Both list forms
+return up to 80 rows. Continue with `offset` set to `next_offset`
+until the latter is null. `sue_state.timeline` also gives the scene,
+shot and guide division. Its optional `output_frame` is the left,
+top, width and height of the output in canvas pixels.
+
+```json
+{"action":"exposures","layer":"FOLDER"}
+{"action":"move_exposure","layer":"FOLDER","frame":12,"to_frame":11}
+```
+
+Each exposure includes the inclusive zero-based `frame` and
+`last_frame`, the drawing UUID or null for a blank, the drawing name,
+an optional drawing role and the inclusive `move_range`. The example
+moves the assignment on displayed frame 13 to frame 12 in one undo
+step. A hold, an occupied destination, crossing a neighbor, a locked
+track or a stale `if_revision` rejects the edit. Use an actual start
+frame and an available destination. The same actions work on a World
+drawing plane converted to animation cels.
 
 ## Exchange cel timing
 

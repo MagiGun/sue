@@ -5862,3 +5862,22 @@ preview-3d-half = Half Resolution 3D Preview
 preview-3d-draft = Draft 3D Preview
 
 world-model-size = This model is too large or small for this camera. Adjust the camera distance or export the model at a different scale.
+
+clip-report-annotations = Timeline annotations
+
+clip-report-stale-timing = Clip Studio Paint may show earlier timing or missing drawings
+clip-report-retimed = updated the native cel timing
+clip-review-timing = Check the timing in Clip Studio Paint
+clip-review-timing-detail = The original timeline uses drawing links or timing that Sue cannot update safely. Clip Studio Paint may show earlier timing or missing drawings.
+clip-review-timing-loss = Some animation details will be lost
+clip-review-timing-loss-detail = Keep a .sue project to retain all timing and track settings. Review the converted copy before using it in production.
+clip-review-timing-copy = Write a separate .clip copy. Your original file and current save destination will stay the same.
+
+file-copy-checking = Checking the existing file
+file-copy-writing = Writing and verifying the replacement
+file-copy-worker-failed = Sue could not finish the file operation. Check the destination before trying again.
+
+psd-profile-ignored = colors from an unsupported or unreadable profile
+
+clip-review-conflict = This file contains two versions of the timing
+clip-report-timing-conflict = Sue and Clip Studio Paint have different cel timing in this file. Sue shows its own timeline. The Clip Studio Paint timing stays unchanged in the copy.

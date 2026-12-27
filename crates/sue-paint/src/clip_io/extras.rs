@@ -10,12 +10,14 @@
 
 use std::collections::HashMap;
 
+mod annotations;
+
 use sue_core::txn::{SetExtension, SetProperty, SpawnEntity};
 use sue_core::{Arena, Entity, EntityId, Rate, Time, Value};
 use sue_io::clip::{
-    ClipAnimationFolder, ClipAudio, ClipCamera, ClipCel, ClipComp, ClipCompState, ClipContent,
-    ClipDocument, ClipInterpolation, ClipKey, ClipLayerPath, ClipPicture, ClipRuler, ClipRulerKind,
-    ClipTimeline, ClipTrack,
+    ClipAnimationFolder, ClipAnnotations, ClipAudio, ClipCamera, ClipCel, ClipComp, ClipCompState,
+    ClipContent, ClipDocument, ClipInterpolation, ClipKey, ClipLayerPath, ClipPicture, ClipRuler,
+    ClipRulerKind, ClipTimeline, ClipTrack,
 };
 use sue_model::{Animation, Curve, Key};
 use sue_model::{BlendMode, Clip, Sequence, Track};
@@ -58,12 +60,16 @@ pub(super) struct Parts {
     pub comps: Vec<ClipComp>,
     /// The timeline.
     pub timeline: Option<ClipTimeline>,
+    /// Timeline labels, ticks, requests and drawing roles.
+    pub annotations: Option<ClipAnnotations>,
     /// What the animation folders and the camera folder hold.
     pub folders: Vec<(ClipLayerPath, ClipContent)>,
     /// The rulers, on the layer they hang on.
     pub rulers: Option<(ClipLayerPath, Vec<ClipRuler>)>,
     /// How each came out.
     pub lines: Vec<Line>,
+    /// First timing line, followed by any annotation diagnostics.
+    pub timing_line: Option<usize>,
 }
 
 impl Parts {
@@ -89,6 +95,10 @@ impl Parts {
                 print.bytes(&sue_io::clip::parts::encode_rulers(rulers));
             }
             None => print.word(0),
+        }
+        // Old files without annotations retain their original fingerprint.
+        if let Some(notes) = &self.annotations {
+            print.bytes(&sue_io::clip::parts::encode_annotations(notes));
         }
         print.finish()
     }
@@ -119,6 +129,7 @@ impl Parts {
         }
         doc.comps = self.comps;
         doc.timeline = self.timeline;
+        doc.annotations = self.annotations;
     }
 
     /// Puts into the layers of `doc` at `remade` (written again from
@@ -127,6 +138,9 @@ impl Parts {
     /// other layers and the picture's own parts stay as the file held
     /// them; for parts that did not change since the file was opened.
     pub fn put_on(self, doc: &mut ClipDocument, remade: &[ClipLayerPath]) {
+        // The picture cache predates the annotations part. Rebuild it
+        // from the live timeline even when only a layer was changed.
+        doc.annotations = self.annotations;
         for (path, content) in self.folders {
             if remade.contains(&path)
                 && let Some(layer) = doc.layer_at_mut(&path)
@@ -153,6 +167,7 @@ fn path_print(print: &mut sue_model::foreign::Fingerprint, path: &ClipLayerPath)
 /// What Sue makes of `picture`'s comps, rulers and timeline, its layers
 /// lying in the file where `paths` says.
 pub(super) fn parts(
+    doc: &ClipDocument,
     arena: &Arena,
     picture: EntityId,
     paths: &[(EntityId, ClipLayerPath)],
@@ -162,7 +177,7 @@ pub(super) fn parts(
     let mut out = Parts::default();
     comps_out(arena, picture, &mut out, &path_of);
     rulers_out(arena, picture, &mut out, paths, &path_of);
-    timeline_out(arena, picture, &mut out, &path_of);
+    timeline_out(doc, arena, picture, &mut out, &path_of);
     out
 }
 
@@ -386,6 +401,7 @@ fn shown_keys(track: &Track, rate: Rate, length: u32) -> (Vec<ClipKey>, bool) {
     reason = "one pass from top to bottom; split up, its steps would be read out of order"
 )]
 fn timeline_out(
+    doc: &ClipDocument,
     arena: &Arena,
     picture: EntityId,
     out: &mut Parts,
@@ -401,7 +417,8 @@ fn timeline_out(
     let mut lost = false;
     let mut tracks = Vec::new();
     let mut audio = Vec::new();
-    for track in &sequence.tracks {
+    let mut audio_slots = HashMap::new();
+    for (index, track) in sequence.tracks.iter().enumerate() {
         match track.kind.as_str() {
             anim::CELS => {
                 let Some(folder) = anim::track_folder(track) else {
@@ -507,6 +524,11 @@ fn timeline_out(
                         continue;
                     };
                     lost |= matches!(&sound, std::borrow::Cow::Owned(_)) || !clip.enabled;
+                    if track.clips().len() == 1
+                        && let Ok(slot) = u32::try_from(audio.len())
+                    {
+                        audio_slots.insert(index, slot);
+                    }
                     audio.push(ClipAudio {
                         name: track.name.clone(),
                         start: u32::try_from(crate::anim::frame_index(clip.start, rate).max(0))
@@ -555,16 +577,13 @@ fn timeline_out(
     }
     // The same tracks in the same order, whatever order the map gave.
     tracks.sort_by(|a, b| (&a.layer, &a.property).cmp(&(&b.layer, &b.property)));
-    // Other timelines, labels, the output frame, scene and shot numbers,
+    // Other timelines, the output frame, scene and shot numbers,
     // onion skin and playback settings have no place in the file yet.
     let picture_entity = arena.get_by_id(picture).ok();
-    let defaults = setup::Settings::named("");
-    lost |= settings.scene != defaults.scene
-        || settings.shot != defaults.shot
-        || settings.division != defaults.division
+    lost |= super::timing::guides::unmatched(doc, arena, picture, &settings)
         || setup::timelines(arena, picture).len() > 1
         || picture_entity.is_some_and(|entity| {
-            [setup::LABELS, setup::OUTPUT, setup::PLAYBACK, anim::ONION]
+            [setup::PLAYBACK]
                 .iter()
                 .any(|key| entity.property(key).is_some())
         });
@@ -576,8 +595,10 @@ fn timeline_out(
         tracks,
         audio,
     });
+    out.timing_line = Some(out.lines.len());
     out.lines
         .push(Line::new(tr!("clip-report-timeline"), Outcome::Live).lost(lost));
+    annotations::out(arena, picture, sequence, out, path_of, &audio_slots);
 }
 
 /// A small picture of the whole canvas, at most [`PREVIEW_SIDE`] a side.
@@ -699,6 +720,8 @@ pub(super) fn into(
     edit = rulers_into(doc, picture, &id_of, edit, parts);
     if let Some(timeline) = &doc.timeline {
         edit = timeline_into(doc, timeline, picture, &id_of, edit, parts);
+    } else if doc.annotations.is_some() {
+        parts.push(Line::new(tr!("clip-report-annotations"), Outcome::LeftOut));
     }
     edit
 }
@@ -990,7 +1013,8 @@ fn timeline_into(
         }
     }
     // Sound.
-    for sound in &timeline.audio {
+    let mut audio_tracks = HashMap::new();
+    for (slot, sound) in timeline.audio.iter().enumerate() {
         let Ok((decoded, _)) = sue_io::decode_audio(sound.file.clone(), None) else {
             lost = true;
             continue;
@@ -1011,10 +1035,27 @@ fn timeline_into(
             lost |= !(0.0..=2.0).contains(&sound.volume);
         }
         track.insert(clip);
+        if let Ok(slot) = u32::try_from(slot) {
+            audio_tracks.insert(slot, sequence.tracks.len());
+        }
         sequence.tracks.push(track);
         edit = edit.then(SpawnEntity::new(entity));
     }
+    if let Some(notes) = &doc.annotations {
+        let (with_notes, report) = annotations::restore(
+            notes,
+            picture,
+            &mut sequence,
+            length,
+            id_of,
+            &audio_tracks,
+            edit,
+        );
+        edit = with_notes;
+        parts.push(report);
+    }
     let mut settings = setup::Settings::named(timeline.name.clone());
+    edit = super::timing::guides::restore(doc, picture, &mut settings, edit);
     let last = length - 1;
     settings.start = timeline.playback[0].min(last);
     settings.end = (timeline.playback[1] < last).then_some(timeline.playback[1]);

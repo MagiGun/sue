@@ -135,6 +135,76 @@ fn save_on_a_canvas_from_a_clip_asks_once_and_then_exports_back() {
 }
 
 #[test]
+fn clip_save_compares_the_file_opened_even_before_the_first_confirmation() {
+    for confirm_first in [false, true] {
+        let name = if confirm_first {
+            "clip-swap-during"
+        } else {
+            "clip-swap-before"
+        };
+        let mut driver = save_driver(name);
+        let path = driver.root.join("Scene.clip");
+        let first = a_clip(160, 160);
+        let other = a_clip(161, 160);
+        std::fs::write(&path, &first).unwrap();
+        open(&mut driver, &path);
+        save_stroke(&mut driver, 1.0);
+        let dirty = dirty_pictures(&driver);
+        assert!(!dirty.is_empty());
+        if confirm_first {
+            save(&mut driver);
+        }
+        std::fs::write(&path, &other).unwrap();
+        if !confirm_first {
+            save(&mut driver);
+        }
+        driver.click_text("Export to the .clip");
+        driver.settle(8);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            other,
+            "preserve another artist's work"
+        );
+        assert_eq!(dirty_pictures(&driver), dirty);
+        save(&mut driver);
+        assert!(driver.rect_of("Export to the .clip").is_some());
+    }
+}
+
+#[test]
+fn clip_save_advances_the_approved_version_only_after_a_successful_save() {
+    let mut driver = save_driver("clip-save-version");
+    let path = driver.root.join("Scene.clip");
+    let first = a_clip(160, 160);
+    std::fs::write(&path, &first).unwrap();
+    open(&mut driver, &path);
+    save_stroke(&mut driver, -14.0);
+    save(&mut driver);
+    driver.click_text("Export to the .clip");
+    driver.settle(8);
+    let second = std::fs::read(&path).unwrap();
+    assert_ne!(second, first);
+    save_stroke(&mut driver, 14.0);
+    save(&mut driver);
+    assert!(driver.rect_of("Export to the .clip").is_none());
+    let third = std::fs::read(&path).unwrap();
+    assert_ne!(third, second, "our own second save should succeed");
+    save_stroke(&mut driver, 0.0);
+    let dirty = dirty_pictures(&driver);
+    assert!(!dirty.is_empty());
+    std::fs::write(&path, &second).unwrap();
+    for _ in 0..2 {
+        save(&mut driver);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            second,
+            "do not adopt another writer's version"
+        );
+        assert_eq!(dirty_pictures(&driver), dirty);
+    }
+}
+
+#[test]
 fn keeping_a_clip_canvas_in_a_project_asks_where_beside_it() {
     let mut driver = PaintDriver::new("save-clip-keep");
     std::fs::create_dir_all(&driver.root).unwrap();

@@ -37,7 +37,7 @@ fn lines(words: &str) -> String {
 /// text. Only a single uniform run with missing emphasis is unambiguous.
 /// In particular, never infer emphasis from the name of a layer or font.
 fn original(foreign: &Foreign) -> Option<(ClipTextRun, bool, bool)> {
-    if foreign.format != FORMAT || foreign.part != "layer" {
+    if foreign.format != FORMAT || !matches!(foreign.part.as_str(), "layer" | "layer-copy") {
         return None;
     }
     let layer = keep::layer_from(&foreign.data).ok()?;

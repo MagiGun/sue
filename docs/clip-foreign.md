@@ -22,7 +22,7 @@ LEB128, a string or byte run is a varint length and then the bytes.
 | Field | Encoding | Meaning |
 | --- | --- | --- |
 | `format` | string | The converter that kept it: `clip` |
-| `part` | string | What part of the file: `layer` or `picture` |
+| `part` | string | Which part of the file, either `layer`, `layer-copy` or `picture` |
 | `fingerprint` | 32 raw bytes | A SHA-256 of the entity, in the converter's terms, as it was right after the import |
 | `data` | byte run | What was kept, in the converter's own encoding (below) |
 
@@ -56,7 +56,7 @@ as a little-endian 64-bit number):
 `crates/sue-paint/src/clip_io/keep.rs`. Both encodings start with a
 version byte, 2 (Sue still reads 1, which lacks the typed parts below).
 
-A **layer** (`part` = `layer`) is one row of the `.clip`'s layer tree as
+A **layer** (`part` = `layer` or `layer-copy`) is one row of the `.clip`'s layer tree as
 it was read, without what a folder holds: its `MainId`, name, the type,
 folder, lock, clip, opacity, blend, visibility, offset, pixel offset and
 draw color numbers as the file has them, its uuid, Sue's draft and
@@ -68,6 +68,12 @@ encodings of `sue_io::clip::parts` (`docs/clip-sue-tables.md`): whether
 it has content and, if so, the content's kind and bytes; its effects,
 palette color and thumbnail, each as present-or-not and bytes; and its
 rulers as bytes.
+
+A duplicate uses `layer-copy` with the same layout. The writer assigns it
+new layer, bitmap and external IDs so an animation track can still find
+the original after a repaint or a reorder. The original raster keeps its
+layer ID and UUID when repainted. Drawing roles are stored separately in
+the timeline annotations and do not invalidate a native layer's pixels.
 
 A **picture** (`part` = `picture`) is what belongs to no layer: the
 canvas size and resolution, the canvas row's id and other columns, the
@@ -82,6 +88,28 @@ present-or-not and bytes.
 
 Values from the database are a kind byte and then the value: 0 null, 1
 whole number (zigzag varint), 2 real (64-bit float), 3 text, 4 bytes.
+
+## Animation links and external changes
+
+Keep the native timeline and its mixer chunks with the canvas. The
+source layer identity follows the original raster even when its ink
+changes. A duplicate gets fresh identities. The writer validates the
+final assembled tree on every export, including a rename that leaves
+the paths and timeline fingerprint unchanged. A supported time move
+updates only the corresponding frame scalars and checksums before
+recompressing. All proposed arrays must parse back to the requested
+exposures before any native chunk is replaced.
+
+If both the Sue assignments and native frame arrays are present and
+disagree on an otherwise valid timing move, the picture remembers
+`clip.source_timing_conflict`. A conversion cannot overwrite those
+native arrays while they disagree. The writer keeps both versions,
+returns a conflict in the report and restricts the editor to a copy.
+
+For a document opened from disk the editor remembers the stamp of the
+input bytes outside the picture. A successful save advances it. When a
+writer has changed the destination in the meantime, keep that version
+and the unsaved local edits. A review copy uses exclusive creation.
 
 ## Writing another converter
 
