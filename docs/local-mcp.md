@@ -95,6 +95,12 @@ settings changes. It does not identify the current pointer, dialog or playhead.
     "points":[[40,100,0.2],[112,64,1],[185,108,0.3]]}
    ```
 
+   A paint response includes a `seed`. To reuse the same texture and pressure
+   variations on another layer, send that integer back at the top level with
+   the same points, style and stroke order. A seed can be 0 to 4294967295.
+   Mixing brushes also depend on the underlying pixels. Leave the seed out
+   for a fresh deposit on each edit.
+
 4. Call `sue_world` with `{"action":"animate_plane","member":"LAYER"}`.
    The returned member now denotes the folder. Use it for placement, facing,
    and `new_cel`. Use the returned cel UUID for ink. A held drawing is shared

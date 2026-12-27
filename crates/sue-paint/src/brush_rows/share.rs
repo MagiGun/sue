@@ -395,9 +395,6 @@ impl Row {
             preset: self.preset.clone(),
         });
         sub.name.clone_from(&self.name);
-        if has_behaviours == 0 {
-            sub.behaviours = None;
-        }
         let mut ids = Vec::new();
         for hash in self.tips() {
             let id = *tips.get(&hash).ok_or_else(|| missing(&self.name))?;
@@ -412,6 +409,16 @@ impl Row {
             }
         } else if has_rows == 0 {
             sub.brush_rows.preset = None;
+        }
+        if has_behaviours == 0 {
+            // "No overrides" referred to the sending version's defaults.
+            // Keep those defaults if the receiving brush has since changed.
+            let saved = sub.behaviours.take();
+            if let Some(original) = saved
+                && original != crate::canvas::engine::behaviours_of(&sub)
+            {
+                sub.behaviours = Some(original);
+            }
         }
         Ok(sub)
     }

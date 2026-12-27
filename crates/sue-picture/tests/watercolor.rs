@@ -386,3 +386,35 @@ fn ink_response_sheet() {
         sue_io::encode_png_rgba((WIDTH * 2) as u32, (HEIGHT * cases.len()) as u32, &sheet).unwrap();
     std::fs::write(dir.join("ink-response.png"), png).unwrap();
 }
+
+#[test]
+fn variable_wet_paper_and_edge_round_trip_in_vectors_and_sue_sut() {
+    for id in [
+        "sue.brush.round_watercolor",
+        "sue.brush.flat_watercolor",
+        "sue.brush.oil_paint",
+        "sue.brush.thick_oil_paint",
+    ] {
+        let mut brush = sue_brush::presets::find(id).unwrap();
+        brush.set(sue_model::brush::param::SIZE, 21.);
+        let expected = Behaviours::from_preset(&brush);
+        let file = brushes::sut::export(&brush, &|_| None).unwrap();
+        let back = brushes::read("Paint.sut", &file)
+            .unwrap()
+            .remove(0)
+            .preset
+            .unwrap();
+        assert_eq!(Behaviours::from_preset(&back), expected, "{id}");
+        let mut line = wash(&[[20., 39.], [122., 42.], [197., 55.]], "Study", 0., false);
+        let engine = line.engine.as_mut().unwrap();
+        let stored = Arc::make_mut(engine.brush.as_mut().unwrap());
+        stored.preset = brush;
+        engine.brush_hash = stored.hash();
+        let draw = |lines: &[Line]| vector::render(lines, 218, 91).unwrap();
+        let pixels = draw(std::slice::from_ref(&line));
+        assert!(pixels.bytes().unwrap().iter().any(|&b| b != 0));
+        let restored = vector::lines(&vector::to_geometry(&[line]));
+        assert_eq!(Behaviours::from_preset(preset(&restored[0])), expected);
+        assert!(draw(&restored).bytes() == pixels.bytes(), "{id}");
+    }
+}

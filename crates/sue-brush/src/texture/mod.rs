@@ -19,6 +19,7 @@
 mod generate;
 mod paper;
 mod tooth;
+mod wet;
 
 pub use generate::BUILTIN;
 pub use paper::{LARGEST, Paper};
@@ -26,6 +27,7 @@ pub use tooth::DryMedium;
 
 use crate::paint::math::{cos_sin, smoothstep, unit};
 use tooth::Deposit;
+use wet::Wash;
 
 /// How a texture meets the stroke's coverage. The stored names are in
 /// [`TextureMode::name`]; a name is never taken back.
@@ -104,8 +106,12 @@ pub struct TextureSettings {
     pub per_dab: bool,
     /// Adjust the authored scale with the selected diameter in layer pixels.
     pub follow_size: bool,
-    /// Choose a texture position once, from the recorded stroke seed.
+    /// Vary the deposit once, from the recorded stroke seed. On wet
+    /// papers the pigment moves while the underlying sheet stays put.
     pub vary_stroke: bool,
+    /// Deposit varying pigment over a stationary sheet. Older saved strokes
+    /// moved the sheet itself and must still replay that way.
+    pub wet_deposit: bool,
 }
 
 impl Default for TextureSettings {
@@ -122,11 +128,19 @@ impl Default for TextureSettings {
             per_dab: false,
             follow_size: false,
             vary_stroke: false,
+            wet_deposit: false,
         }
     }
 }
 
 impl TextureSettings {
+    /// Whether this built-in sheet gives a varying wash. A dry medium
+    /// or a picture chosen by the artist has its own sampling instead.
+    #[must_use]
+    pub fn wet_paper(&self, name: &str) -> bool {
+        self.wet_deposit && self.vary_stroke && matches!(name, "cold-press" | "canvas")
+    }
+
     /// Effective texel scale for a brush whose selected size is `diameter`
     /// layer pixels. Grow more slowly than the tip so broad strokes still
     /// have fine detail. The original graphite sample is at 22.5 px.
@@ -165,6 +179,13 @@ impl Grain {
     }
 }
 
+#[derive(Clone, Debug)]
+enum Surface {
+    Plain,
+    Drawing(Grain),
+    Wet(Wash),
+}
+
 /// Prepared once at press. Workers and predictions share the same
 /// paper and texture coordinates, including on a re-planned tail.
 #[derive(Clone, Debug)]
@@ -172,7 +193,7 @@ pub struct StrokeTexture {
     paper: std::sync::Arc<Paper>,
     settings: TextureSettings,
     origin: [f32; 2],
-    grain: Option<Grain>,
+    surface: Surface,
 }
 
 impl StrokeTexture {
@@ -197,8 +218,6 @@ impl StrokeTexture {
         medium: Option<DryMedium>,
     ) -> Self {
         let mut settings = choice.settings;
-        let grain =
-            matches!(&choice.paper, crate::paint::PaperChoice::Builtin(name) if name == "grain");
         settings.scale = settings.scale_at(diameter);
         let origin = if settings.vary_stroke {
             use crate::math::chance;
@@ -209,15 +228,28 @@ impl StrokeTexture {
         } else {
             [0.0; 2]
         };
-        let grain = (grain && settings.vary_stroke).then(|| {
-            let deposit = medium.map(|m| Deposit::new(m, seed, settings.scale));
-            Grain::new(&paper, settings.scale, diameter, deposit)
-        });
+        let surface = match &choice.paper {
+            crate::paint::PaperChoice::Builtin(name) if settings.vary_stroke && name == "grain" => {
+                let deposit = medium.map(|m| Deposit::new(m, seed, settings.scale));
+                Surface::Drawing(Grain::new(&paper, settings.scale, diameter, deposit))
+            }
+            crate::paint::PaperChoice::Builtin(name)
+                if medium.is_none() && settings.wet_paper(name) =>
+            {
+                Surface::Wet(Wash::new(
+                    name == "canvas",
+                    choice.settings.scale,
+                    settings.scale,
+                    seed,
+                ))
+            }
+            _ => Surface::Plain,
+        };
         Self {
             paper,
             settings,
             origin,
-            grain,
+            surface,
         }
     }
 
@@ -226,9 +258,15 @@ impl StrokeTexture {
     }
 
     pub(crate) fn texture(&self) -> Texture<'_> {
+        let (grain, wash) = match &self.surface {
+            Surface::Plain => (None, None),
+            Surface::Drawing(grain) => (Some(*grain), None),
+            Surface::Wet(wash) => (None, Some(wash)),
+        };
         Texture {
             origin: self.origin,
-            grain: self.grain,
+            grain,
+            wash,
             ..Texture::new(&self.paper, self.settings)
         }
     }
@@ -245,6 +283,7 @@ pub struct Texture<'a> {
     inverse_scale: f32,
     origin: [f32; 2],
     grain: Option<Grain>,
+    wash: Option<&'a Wash>,
     gain: f32,
 }
 
@@ -278,6 +317,7 @@ impl<'a> Texture<'a> {
             inverse_scale: 1.0 / scale,
             origin: [0.0; 2],
             grain: None,
+            wash: None,
             gain,
         }
     }
@@ -294,8 +334,10 @@ impl<'a> Texture<'a> {
     #[must_use]
     pub fn height(&self, p: [f32; 2]) -> f32 {
         let (x, y) = (p[0], p[1]);
-        let u = (self.cos * x + self.sin * y) * self.inverse_scale;
-        let v = (-self.sin * x + self.cos * y) * self.inverse_scale;
+        let across = self.cos * x + self.sin * y;
+        let down = -self.sin * x + self.cos * y;
+        let u = across * self.inverse_scale;
+        let v = down * self.inverse_scale;
         let x = u + self.origin[0];
         let y = v + self.origin[1];
         let mut t = if let Some(Grain {
@@ -319,6 +361,8 @@ impl<'a> Texture<'a> {
                 let shifted = self.paper.sample(x, y, self.inverse_scale.max(1.30));
                 mean + 0.74 * (shifted - mean) + 0.67 * (tooth - mean)
             }
+        } else if let Some(wash) = self.wash {
+            wash.sample(self.paper, across, down, self.origin)
         } else {
             self.paper.sample(x, y, self.inverse_scale)
         };

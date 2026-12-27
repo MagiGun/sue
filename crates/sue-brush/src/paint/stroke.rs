@@ -214,18 +214,46 @@ impl PaintStroke {
         } else {
             None
         };
+        let registry = super::settings::registry();
+        let size = registry
+            .value(preset, sue_model::brush::param::SIZE)
+            .filter(|size| size.is_finite() && *size > 0.0)
+            .unwrap_or(10.0);
+        let diameter = if preset.size_on_screen && scale.is_finite() && scale > 0.0 {
+            size / scale
+        } else {
+            size
+        };
+        // Resolve once, before the wet and dry paths diverge. Basing the
+        // filter on the most recent dab would reshape earlier tiles as
+        // pressure changes. The mask itself protects narrow passages.
+        let mut behaviours = behaviours.clone();
+        if behaviours.edge_follows_size {
+            let aspect = registry
+                .value(preset, sue_model::brush::param::ASPECT)
+                .filter(|v| v.is_finite())
+                .unwrap_or(1.0)
+                .clamp(0.01, 1.0);
+            behaviours.watercolor = behaviours.effective_watercolor(diameter * aspect);
+        }
+        let bristles = behaviours.texture.as_ref().filter(|choice| {
+            !preset.erase && !matches!(preset.engine, EngineKind::Blend(_)) && behaviours.dry_medium.is_none()
+                && matches!(&choice.paper, super::settings::PaperChoice::Builtin(name) if name == "canvas" && choice.settings.wet_paper(name))
+        }).map_or(0., |choice| choice.settings.strength);
         let target = match wet {
             Some(wet) => Target::Wet(Box::new(
                 // A brush with paint of its own lays it once a stroke,
                 // unless it builds up; a blend tool's dabs stack.
                 WetCanvas::with_space(wet, jitter.main(), MixingSpace::of_preset(preset))
                     .loaded(load, colors.sub)
+                    .bristles(seed, diameter, bristles)
                     .pooling(
                         behaviours.watercolor.filter(|_| {
                             !preset.erase && !matches!(preset.engine, EngineKind::Blend(_))
                         }),
                         behaviours.pooling,
                         behaviours.vivid,
+                        behaviours.edge_follows_size,
                     )
                     .capped(
                         !preset.build_up
@@ -239,7 +267,7 @@ impl PaintStroke {
             None => Target::Coverage(StrokeBuffer::new(combine)),
         };
         // The stroke's own opacity, before the pen drives it.
-        let opacity = super::settings::registry()
+        let opacity = registry
             .value(preset, sue_model::brush::param::OPACITY)
             .map_or(1.0, |o| {
                 if o.is_finite() {
@@ -294,26 +322,17 @@ impl PaintStroke {
         });
         let edge = edge_of(preset.antialias);
         let texture = match (&behaviours.texture, resources.paper) {
-            (Some(choice), Some(paper)) => {
-                let mut diameter = super::settings::registry()
-                    .value(preset, sue_model::brush::param::SIZE)
-                    .filter(|size| size.is_finite() && *size > 0.0)
-                    .unwrap_or(10.0);
-                if preset.size_on_screen && scale.is_finite() && scale > 0.0 {
-                    diameter /= scale;
-                }
-                Some(StrokeTexture::for_medium(
-                    paper,
-                    choice,
-                    diameter,
-                    seed,
-                    behaviours.dry_medium,
-                ))
-            }
+            (Some(choice), Some(paper)) => Some(StrokeTexture::for_medium(
+                paper,
+                choice,
+                diameter,
+                seed,
+                behaviours.dry_medium,
+            )),
             _ => None,
         };
         Self {
-            behaviours: behaviours.clone(),
+            behaviours,
             reveal_pooling: false,
             lay,
             target,
@@ -324,10 +343,7 @@ impl PaintStroke {
             scratch: Vec::new(),
             ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty()).then(|| {
                 RibbonPath {
-                    size: super::settings::registry()
-                        .value(preset, sue_model::brush::param::SIZE)
-                        .filter(|size| size.is_finite() && *size > 0.0)
-                        .unwrap_or(10.0),
+                    size,
                     ..RibbonPath::default()
                 }
             }),
@@ -793,7 +809,7 @@ impl PaintStroke {
         self.waiting.clear();
         self.context = 0;
         self.reveal_pooling = !self.is_wet()
-            && (self.behaviours.pooling > 0.0 || self.behaviours.vivid.is_some())
+            && self.finishing(false).masks_rim()
             && self
                 .behaviours
                 .watercolor
@@ -822,6 +838,7 @@ impl PaintStroke {
                 .behaviours
                 .watercolor
                 .filter(|edge| !(live && edge.after_stroke)),
+            edge_follows_size: self.behaviours.edge_follows_size,
             vivid: self
                 .behaviours
                 .vivid
@@ -967,7 +984,7 @@ impl PaintStroke {
         let finish = self.finishing(false);
         match &self.target {
             Target::Wet(canvas) => keys.extend(canvas.keys()),
-            _ if finish.pooling <= 0.0 && finish.vivid.is_none() && finish.apron() != 0 => {
+            _ if !finish.masks_rim() && finish.apron() != 0 => {
                 return false;
             }
             Target::Coverage(buffer) => keys.extend(buffer.keys()),

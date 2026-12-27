@@ -35,6 +35,7 @@ pub(super) fn schema() -> Value {
     properties["action"] = json!({"type":"string", "enum":["paint","list"], "default":"paint"});
     properties["query"] = json!({"type":"string", "maxLength":128, "description":"For list only, match words in a preset's name, group or ID."});
     properties["layer"] = json!({"type":"string", "format":"uuid", "description":"Visible, unlocked raster layer in the current picture."});
+    properties["seed"] = json!({"type":"integer", "minimum":0, "maximum":u32::MAX, "description":"Optional batch seed for reproducible texture and dynamics. Use the returned seed on another layer to repeat the same stroke or batch."});
     properties["strokes"] = json!({
         "type":"array", "minItems":1, "maxItems":STROKES,
         "description":"Instead of points, paint several strokes in order. Each can override preset, size or color.",
@@ -285,7 +286,7 @@ fn draw(
     picture: EntityId,
     layer: EntityId,
     args: &Value,
-) -> Result<(RasterEdit, usize), String> {
+) -> Result<(RasterEdit, usize, u32), String> {
     if picture::picture_of(arena, layer) != Some(picture) {
         return Err("Choose a layer of the current picture.".into());
     }
@@ -312,6 +313,15 @@ fn draw(
         return Err("The source layer is too large for a local ink batch.".into());
     }
     let strokes = strokes(args, size)?;
+    // Two new layers often have the same revision. Their first marks
+    // should still pick up different grain, just like two pen presses.
+    let seed = match args.get("seed") {
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("seed must be a whole number from 0 to 4294967295.")?,
+        None => (layer.to_u128() as u32).wrapping_add(entity.revision() as u32),
+    };
     let keep_alpha = picture::is_alpha_locked(entity);
     let mut after = before.clone();
     let mut rects = Vec::new();
@@ -320,7 +330,9 @@ fn draw(
     for (index, stroke) in strokes.into_iter().enumerate() {
         let brush = stroke.style.brush()?;
         let mut settings = Settings::new(stroke.device);
-        settings.seed = entity.revision().wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ index as u64;
+        settings.seed = ((u64::from(seed) << 16) | index as u64)
+            .wrapping_add(1)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let rgb = stroke.style.rgb;
         let mut input = StoredStroke::new(
             replay::ENGINE,
@@ -363,6 +375,7 @@ fn draw(
     Ok((
         engine::edit_between(layer, &label, before, &after, &rects),
         count,
+        seed,
     ))
 }
 
@@ -379,7 +392,7 @@ pub(super) fn run(
     fields(
         args,
         &[
-            "action", "layer", "points", "strokes", "color", "size", "preset",
+            "action", "layer", "points", "strokes", "color", "size", "preset", "seed",
         ],
     )?;
     let layer = args["layer"]
@@ -390,13 +403,13 @@ pub(super) fn run(
                 .filter(|id| s.eq_ignore_ascii_case(&id.to_string()))
         })
         .ok_or("Provide the raster layer UUID.")?;
-    let (edit, count) = draw(cx.arena(), picture, layer, args)?;
+    let (edit, count, seed) = draw(cx.arena(), picture, layer, args)?;
     let changed = !edit.is_empty();
     if changed {
         cx.apply(ArenaEdit(edit)).map_err(|e| e.to_string())?;
     }
     Ok(
-        json!({"picture":picture.to_string(), "layer":layer.to_string(), "strokes":count, "changed":changed}),
+        json!({"picture":picture.to_string(), "layer":layer.to_string(), "strokes":count, "changed":changed, "seed":seed}),
     )
 }
 
@@ -429,7 +442,7 @@ mod tests {
             {"points":[[15,24,0.1],[225,24,1.0]]},
             {"preset":preset, "color":"#2050f0", "points":[[15,88],[225,88]]}
         ]});
-        let (edit, count) = draw(&arena, picture, layer, &batch).unwrap();
+        let (edit, count, _) = draw(&arena, picture, layer, &batch).unwrap();
         assert_eq!(count, 2);
         let bytes = |arena: &Arena| doc::raster(arena, layer).unwrap().bytes().unwrap().to_vec();
         let before = bytes(&arena);
@@ -453,6 +466,52 @@ mod tests {
         assert!(bytes(&arena) == before);
         history.redo(&mut arena).unwrap();
         assert!(bytes(&arena) == after);
+    }
+
+    #[test]
+    fn ink_varies_identical_washes_across_fresh_layers_and_can_repeat_a_seed() {
+        let (mut arena, picture, first) = canvas();
+        let new = |arena: &mut Arena| {
+            let raster = doc::raster(arena, first).unwrap().clone();
+            let (mut add, layer) =
+                doc::add_layer_pixels(arena, picture, None, "Paint".into(), raster).unwrap();
+            add.apply(arena).unwrap();
+            layer
+        };
+        let second = new(&mut arena);
+        let copy = new(&mut arena);
+        let mut batch = json!({"preset":"sue.brush.round_watercolor","size":33,"color":"#c45936",
+            "strokes":[{"points":[[25,36],[220,36]]},{"points":[[25,93],[220,93]]}]});
+        let mut paint = |layer, args: &Value| {
+            let (mut edit, _, seed) = draw(&arena, picture, layer, args).unwrap();
+            edit.apply(&mut arena).unwrap();
+            (
+                doc::raster(&arena, layer)
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec(),
+                seed,
+            )
+        };
+        let (a, seed) = paint(first, &batch);
+        let (b, other) = paint(second, &batch);
+        assert_ne!(seed, other);
+        assert!(a.iter().zip(b).filter(|(x, y)| **x != *y).count() > 600);
+        batch["seed"] = json!(seed);
+        let (c, replay) = paint(copy, &batch);
+        assert_eq!(seed, replay);
+        assert!(a == c);
+        for bad in [
+            json!(-1),
+            json!(1.5),
+            json!(1_u64 << 32),
+            json!("0"),
+            Value::Null,
+        ] {
+            batch["seed"] = bad;
+            assert!(draw(&arena, picture, first, &batch).is_err());
+        }
     }
 
     #[test]

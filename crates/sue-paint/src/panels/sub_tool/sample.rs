@@ -124,6 +124,11 @@ impl Sample {
             let mut b = crate::canvas::engine::behaviours_of(sub);
             if let Some(t) = &mut b.texture
                 && t.settings.follow_size
+                // For wet media the sheet stays registered. Let the pigment
+                // and the rim scale with the preview's narrower tip.
+                && !(b.dry_medium.is_none()
+                    && matches!(&t.paper, sue_brush::paint::PaperChoice::Builtin(name)
+                        if t.settings.wet_paper(name)))
             {
                 t.settings.scale = t.settings.scale_at(sub.tip.size);
                 t.settings.follow_size = false;

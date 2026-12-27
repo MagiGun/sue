@@ -784,3 +784,46 @@ fn shared_brush_preflight_rejects_stale_full_or_conflicting_profiles_before_pick
     assert_eq!(sue_platform::fs::read(&path).unwrap(), saved);
     sue_platform::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn shared_wet_brush_keeps_the_senders_paper_even_after_factory_changes() {
+    use sue_brush::paint::field as paint;
+    for name in [
+        "Round watercolor brush",
+        "Flat watercolor brush",
+        "Oil paint",
+        "Thick oil paint",
+    ] {
+        let mut factory = SubTool::builtin(Tool::Brush, name).unwrap();
+        factory.tip.size = 13.;
+        let bytes = export(std::slice::from_ref(&factory)).unwrap();
+        let mut package = inspect(&bytes).unwrap();
+        let current = package.rows[0].materialize(&BTreeMap::new()).unwrap();
+        assert!(
+            sample(&current).bytes() == sample(&factory).bytes(),
+            "{name}"
+        );
+        // Recreate an exchange row from before the responsive fields existed.
+        let p = Arc::make_mut(&mut package.rows[0].preset);
+        p.extra.retain(|(key, _)| {
+            !matches!(
+                key.as_str(),
+                paint::TEXTURE_FOLLOW_SIZE
+                    | paint::TEXTURE_VARY
+                    | paint::WATERCOLOR_FOLLOW_SIZE
+                    | paint::WET_DEPOSIT
+            )
+        });
+        assert_eq!(p.extra(STYLE).unwrap()[2], 0);
+        let old = file::encode(&package).unwrap();
+        let restored = inspect(&old).unwrap();
+        let prior = restored.rows[0].materialize(&BTreeMap::new()).unwrap();
+        let settings = Behaviours::from_preset(&brush_of(&prior, false, false).unwrap().preset);
+        let texture = settings.texture.as_ref().unwrap();
+        assert!(!texture.settings.vary_stroke && !texture.settings.follow_size);
+        assert!(!settings.edge_follows_size);
+        assert!(!texture.settings.wet_deposit);
+        assert!(sample(&current).bytes() != sample(&prior).bytes(), "{name}");
+        assert_eq!(export(&[prior]).unwrap(), old);
+    }
+}

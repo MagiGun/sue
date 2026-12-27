@@ -5140,3 +5140,22 @@ to local operations. Other commands, filenames and shortcuts are not
 accepted. Sessions are bound to one picture and end on project or page
 replacement. The controller does not mirror the desktop or confirm
 that a delivered command changed the document.
+
+### Oil and watercolor on paper
+
+The optional paint.wet_deposit flag selects stationary paper with two
+seeded pigment bands. It requires varying texture on the built-in canvas
+or cold-press papers. Wet oil uses its own cross section of bristle gaps
+oriented by consecutive dab centers. The provisional tail shares this
+load. Turning variation off returns to the previous sampler. Old textures
+that varied paper coordinates retain that behavior when the flag is absent.
+
+The optional paint.watercolor_follow_size flag scales the finish by the
+smaller dimension of the tip in layer pixels. The maximum range and blur
+are 48 and 12 px. A local slope limit protects the inner color of fine
+tapers. The standard edge softens the pigment mask within the stroke.
+Vector geometry, shared brushes and Sue's own fields in SUT round-trip
+these choices. An imported tool uses its stored behavior when the shipping
+defaults have changed. No third-party interpretation of these fields is
+assumed. The ink tool exposes a 32-bit seed independent of the layer when
+explicitly supplied.

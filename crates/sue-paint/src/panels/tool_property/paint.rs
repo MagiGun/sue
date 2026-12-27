@@ -472,14 +472,32 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
             Some(&tr!("texture-follow-size-hint")),
             &mut s.follow_size,
         );
+        let wet = b.dry_medium.is_none()
+            && matches!(&texture.paper, PaperChoice::Builtin(name)
+                if matches!(name.as_str(), "cold-press" | "canvas"));
+        let hint = if wet && s.wet_deposit {
+            tr!("texture-wet-deposit-hint")
+        } else {
+            tr!("texture-vary-hint")
+        };
         rows.check(
             ui,
             "texture-vary",
             Category::Texture,
             &tr!("texture-vary"),
-            Some(&tr!("texture-vary-hint")),
+            Some(&hint),
             &mut s.vary_stroke,
         );
+        if s.vary_stroke && wet {
+            rows.check(
+                ui,
+                "texture-wet-deposit",
+                Category::Texture,
+                &tr!("texture-wet-deposit"),
+                Some(&tr!("texture-wet-deposit-hint")),
+                &mut s.wet_deposit,
+            );
+        }
         if s.vary_stroke && matches!(&texture.paper, PaperChoice::Builtin(name) if name == "grain")
         {
             use sue_brush::texture::DryMedium;
@@ -586,6 +604,7 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
         &mut edge_on,
     ) {
         b.watercolor = edge_on.then(WatercolorEdge::default);
+        b.edge_follows_size = false;
         b.vivid = None;
         b.pooling = 0.0;
     }
@@ -609,12 +628,20 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
                 ui,
                 "watercolor-pooling",
                 Category::WatercolorEdge,
-                &tr!("watercolor-pooling"),
+                &tr!("watercolor-pooling-short"),
                 &mut b.pooling,
                 0.0,
                 100.0,
             );
         }
+        rows.check(
+            ui,
+            "watercolor-follow-size",
+            Category::WatercolorEdge,
+            &tr!("watercolor-follow-size"),
+            Some(&tr!("watercolor-follow-size-hint")),
+            &mut b.edge_follows_size,
+        );
         rows.slider(
             ui,
             "watercolor-range",
@@ -682,6 +709,24 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
             Some(&tr!("watercolor-process-after-stroke-hint")),
             &mut edge.after_stroke,
         );
+    }
+    // Keep the sliders editable at the reference size even with a narrow tip.
+    if b.edge_follows_size
+        && matches!(
+            rows.view,
+            super::View::Detail { .. } | super::View::Property { .. }
+        )
+        && rows.draws("watercolor-follow-size", Category::WatercolorEdge)
+    {
+        let width = crate::brush_rows::preset_rows_of(sub).thickness;
+        if let Some(edge) = b.effective_watercolor(sub.tip.size * width) {
+            let text = tr!(
+                "watercolor-current",
+                range = format!("{:.2}", edge.range),
+                blur = format!("{:.2}", edge.blur)
+            );
+            ui.label(super::small_text(rows.theme)(&text));
+        }
     }
     // The dual brush: a second round tip the stroke is laid through.
     let mut dual_on = b.dual.is_some();

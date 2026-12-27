@@ -5761,3 +5761,10 @@ companion-launch = Open controller
 companion-popup = The controller could not open. Allow pop-ups for Sue or use the controller address in a new tab.
 companion-web-peer = this browser
 companion-loop = Open the control page in another window on this device.
+
+watercolor-follow-size = Scale edge with tip
+watercolor-follow-size-hint = Range and blur are set for a 60 px round tip. Smaller or flatter tips use a finer rim.
+watercolor-current = At this size, range { $range } px and blur { $blur } px
+texture-wet-deposit = Vary pigment only
+texture-wet-deposit-hint = Keep the paper in place and vary how wet pigment settles into it on each stroke.
+watercolor-pooling-short = Pooling

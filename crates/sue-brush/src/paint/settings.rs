@@ -107,6 +107,8 @@ pub mod field {
     pub const TEXTURE_FOLLOW_SIZE: &str = "paint.texture_follow_size";
     /// Use the recorded stroke seed to vary the texture.
     pub const TEXTURE_VARY: &str = "paint.texture_vary";
+    /// Wet pigment on a stationary sheet, absent for the original texture sampling.
+    pub const WET_DEPOSIT: &str = "paint.wet_deposit";
     /// The material carried by a varying grain, absent on older strokes.
     pub const DRY_MEDIUM: &str = "paint.dry_medium";
     /// The dual brush is on: a flag.
@@ -121,6 +123,8 @@ pub mod field {
     pub const DUAL_PICTURES: &str = "paint.dual_pictures";
     /// The watercolor edge is on: a flag.
     pub const WATERCOLOR: &str = "paint.watercolor";
+    /// Scale the edge range and blur with the brush diameter.
+    pub const WATERCOLOR_FOLLOW_SIZE: &str = "paint.watercolor_follow_size";
     /// The edge is made once the pen lifts, not while drawing: a flag.
     pub const WATERCOLOR_AFTER: &str = "paint.watercolor_after";
     /// Vivid style, as two space-separated fractions, strength and vividness.
@@ -468,6 +472,9 @@ pub struct Behaviours {
     pub dual: Option<DualBrush>,
     /// The watercolor edge.
     pub watercolor: Option<WatercolorEdge>,
+    /// Measure watercolor range and blur at a reference diameter of 60 px.
+    /// Older presets and imports use fixed pixel widths.
+    pub edge_follows_size: bool,
     /// The Vivid style, in place of the standard watercolor finish.
     pub vivid: Option<VividEdge>,
     /// Pigment pooling at the watercolor edge. Zero keeps the original
@@ -498,6 +505,7 @@ impl Default for Behaviours {
             dry_medium: None,
             dual: None,
             watercolor: None,
+            edge_follows_size: false,
             vivid: None,
             pooling: 0.0,
             sharp_angles: true,
@@ -514,6 +522,26 @@ fn flag(on: bool) -> Vec<u8> {
 }
 
 impl Behaviours {
+    /// The watercolor edge at a brush diameter in canvas pixels. For a flat
+    /// brush use its narrow dimension. Values in the preset stay unchanged.
+    /// Keep room for the lighter middle and bound the filter's reach to
+    /// less than one tile, even on a very large brush.
+    #[must_use]
+    pub fn effective_watercolor(&self, size: f32) -> Option<WatercolorEdge> {
+        let mut edge = self.watercolor?;
+        if self.edge_follows_size {
+            let diameter = if size.is_finite() { size.max(0.0) } else { 0.0 };
+            let scale = diameter / 60.0;
+            edge.range = (edge.range * scale)
+                .max(0.0)
+                .min((diameter * 0.25).min(48.0));
+            edge.blur = (edge.blur * scale)
+                .max(0.0)
+                .min((diameter * 0.0625).min(12.0));
+        }
+        Some(edge)
+    }
+
     /// The behaviours `preset` holds. What it does not say is at its
     /// default; a field with a value this build does not know is read
     /// as the default and left in the preset untouched.
@@ -604,6 +632,7 @@ impl Behaviours {
                     per_dab: on(field::TEXTURE_PER_DAB),
                     follow_size: on(field::TEXTURE_FOLLOW_SIZE),
                     vary_stroke: on(field::TEXTURE_VARY),
+                    wet_deposit: matches!(preset.extra(field::WET_DEPOSIT), Some([1])),
                 },
             });
         }
@@ -629,6 +658,8 @@ impl Behaviours {
             });
         }
         if on(field::WATERCOLOR) {
+            behaviours.edge_follows_size =
+                preset.extra(field::WATERCOLOR_FOLLOW_SIZE) == Some(&[1]);
             behaviours.vivid = name(field::WATERCOLOR_VIVID).and_then(|text| {
                 let (strength, vividness) = text.split_once(' ')?;
                 Some(VividEdge {
@@ -671,6 +702,23 @@ impl Behaviours {
                 .extra
                 .retain(|(k, v)| k != field::DRY_MEDIUM || DryMedium::read(v).is_none());
         }
+        // Clear known values when a fixed-width preset replaces a factory
+        // brush. Unknown future encodings survive an unrelated edit.
+        let wet = self
+            .texture
+            .as_ref()
+            .is_some_and(|t| t.settings.wet_deposit);
+        if !wet {
+            preset
+                .extra
+                .retain(|(k, v)| k != field::WET_DEPOSIT || !matches!(v.as_slice(), [0] | [1]));
+        }
+        let follow = self.watercolor.is_some() && self.edge_follows_size;
+        if !follow {
+            preset.extra.retain(|(k, v)| {
+                k != field::WATERCOLOR_FOLLOW_SIZE || !matches!(v.as_slice(), [0] | [1])
+            });
+        }
         let vivid = self.watercolor.and(self.vivid);
         if vivid.is_none() {
             preset.extra.retain(|(k, _)| k != field::WATERCOLOR_VIVID);
@@ -710,6 +758,9 @@ impl Behaviours {
             put(field::DUAL_PICTURES, dual.pictures.concat());
         }
         put(field::WATERCOLOR, flag(self.watercolor.is_some()));
+        if follow {
+            put(field::WATERCOLOR_FOLLOW_SIZE, flag(true));
+        }
         if let Some(edge) = &self.watercolor {
             put(field::WATERCOLOR_AFTER, flag(edge.after_stroke));
             if let Some(vivid) = vivid {
@@ -731,6 +782,9 @@ impl Behaviours {
             put(field::TEXTURE_PER_DAB, flag(s.per_dab));
             put(field::TEXTURE_FOLLOW_SIZE, flag(s.follow_size));
             put(field::TEXTURE_VARY, flag(s.vary_stroke));
+            if wet {
+                put(field::WET_DEPOSIT, flag(true));
+            }
             if let PaperChoice::Builtin(name) = &texture.paper {
                 put(field::TEXTURE_PAPER, name.as_bytes().to_vec());
             }
@@ -824,6 +878,7 @@ mod tests {
                     per_dab: true,
                     follow_size: true,
                     vary_stroke: true,
+                    wet_deposit: true,
                 },
             }),
             dual: Some(DualBrush {
@@ -842,6 +897,7 @@ mod tests {
                 blur: 2.0,
                 after_stroke: true,
             }),
+            edge_follows_size: true,
             vivid: Some(VividEdge::default()),
             pooling: 0.65,
             sharp_angles: false,

@@ -35,6 +35,27 @@ impl Level {
         top + (bottom - top) * ty
     }
 
+    /// All mip levels have power-of-two sides. Wrap each axis once and
+    /// keep the same arithmetic as sample(), including left of the origin.
+    /// The original image during import can still have arbitrary sides.
+    #[inline]
+    fn tiled(&self, x: f32, y: f32) -> f32 {
+        let (fx, fy) = (x - 0.5, y - 0.5);
+        let (ix, iy) = (fx.floor(), fy.floor());
+        let (tx, ty) = (fx - ix, fy - iy);
+        let x0 = ix as i64 as usize & (self.width - 1);
+        let y0 = iy as i64 as usize & (self.height - 1);
+        let x1 = (x0 + 1) & (self.width - 1);
+        let y1 = (y0 + 1) & (self.height - 1);
+        let row = |y: usize| {
+            let start = y * self.width;
+            let a = self.texels[start + x0];
+            a + (self.texels[start + x1] - a) * tx
+        };
+        let top = row(y0);
+        top + (row(y1) - top) * ty
+    }
+
     /// The level half as large each way (a side of 1 stays 1), each
     /// texel the mean of the ones it covers.
     fn halved(&self) -> Self {
@@ -171,7 +192,7 @@ impl Paper {
             return 0.5;
         }
         if footprint.is_nan() || footprint <= 1.0 {
-            return self.levels[0].sample(x, y);
+            return self.levels[0].tiled(x, y);
         }
         let mut level = 0;
         let mut scale = 1.0_f32;
@@ -195,7 +216,7 @@ impl Paper {
         let (base, this) = (&self.levels[0], &self.levels[level]);
         let sx = this.width as f32 / base.width as f32;
         let sy = this.height as f32 / base.height as f32;
-        this.sample(x * sx, y * sy)
+        this.tiled(x * sx, y * sy)
     }
 
     /// The mean height of the whole paper.
@@ -208,6 +229,20 @@ impl Paper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_wrap_matches_the_original_sampler_at_every_mip() {
+        let texels: Vec<_> = (0..27 * 13).map(|i| (i % 19) as f32 / 19.0).collect();
+        let paper = Paper::from_texels(27, 13, &texels).unwrap();
+        for level in paper.levels.iter() {
+            for x in -71..71 {
+                for y in [-38.23, -0.5, 0., 0.5, 12.9, 31.75] {
+                    let x = x as f32 * 1.75;
+                    assert_eq!(level.tiled(x, y).to_bits(), level.sample(x, y).to_bits());
+                }
+            }
+        }
+    }
 
     #[test]
     fn builtins_reuse_their_pyramids_but_user_pictures_stay_independent() {

@@ -45,6 +45,7 @@ use crate::raster::{PixelRect, Shape};
 use crate::texture::{StrokeTexture, Texture};
 
 mod artist;
+mod bristles;
 mod load;
 pub use artist::MixingSpace;
 pub use load::SplitLoad;
@@ -541,6 +542,14 @@ fn cover_rows(shape: &impl Shape, rect: PixelRect, rows: std::ops::Range<i32>, o
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Pooling {
+    edge: WatercolorEdge,
+    strength: f32,
+    vivid: Option<VividEdge>,
+    follow: bool,
+}
+
 /// The picture under a wet stroke, as the stroke has left it so far.
 #[derive(Clone, Debug)]
 pub struct WetCanvas {
@@ -554,6 +563,7 @@ pub struct WetCanvas {
     reservoir: Reservoir,
     /// Only brushes deliberately loaded with a second color carry this.
     secondary: Option<Secondary>,
+    bristles: Option<bristles::Bristles>,
     /// Where the last dab fell: a smearing brush pushes by the step from
     /// there.
     last_at: Option<[f32; 2]>,
@@ -569,7 +579,7 @@ pub struct WetCanvas {
     /// [`Self::capped`]).
     capped: bool,
     /// An optional finish. Pickup always reads the original wet paint.
-    pooling: Option<(WatercolorEdge, f32, Option<VividEdge>)>,
+    pooling: Option<Pooling>,
     /// The last dab's buffers, kept for the next one.
     scratch: Scratch,
 }
@@ -638,6 +648,7 @@ impl WetCanvas {
             bands: vec![Band::default()],
             reservoir: Reservoir::default(),
             secondary: None,
+            bristles: None,
             last_at: None,
             dirty: BTreeSet::new(),
             touched_bounds: None,
@@ -646,6 +657,13 @@ impl WetCanvas {
             pooling: None,
             scratch: Scratch::default(),
         }
+    }
+
+    pub(super) fn bristles(mut self, seed: u64, diameter: f32, strength: f32) -> Self {
+        if strength > 0. && diameter > 4. {
+            self.bristles = Some(bristles::Bristles::new(seed, diameter, strength));
+        }
+        self
     }
 
     pub(super) fn loaded(mut self, load: Option<SplitLoad>, sub: [f32; 3]) -> Self {
@@ -836,16 +854,22 @@ impl WetCanvas {
         edge: Option<WatercolorEdge>,
         strength: f32,
         vivid: Option<VividEdge>,
+        follow: bool,
     ) -> Self {
         if self.wet.amount > 0.0 && (strength > 0.0 || vivid.is_some()) {
-            self.pooling = edge.map(|e| (e, unit(strength), vivid));
+            self.pooling = edge.map(|edge| Pooling {
+                edge,
+                strength: unit(strength),
+                vivid,
+                follow,
+            });
         }
         self
     }
 
     pub(super) fn finish(&mut self) {
         self.clear_preview();
-        if let Some((edge, _, _)) = &mut self.pooling
+        if let Some(Pooling { edge, .. }) = &mut self.pooling
             && edge.after_stroke
         {
             edge.after_stroke = false;
@@ -857,11 +881,16 @@ impl WetCanvas {
     /// Gather a tile plus the filter support from the stroke, never
     /// from a layer that might already contain earlier merged tiles.
     fn pooled_tile(&self, key: TileKey, live: bool) -> Option<PoolTile> {
-        let (edge, strength, vivid) = self.pooling?;
+        let Pooling {
+            edge,
+            strength,
+            vivid,
+            follow,
+        } = self.pooling?;
         if live && edge.after_stroke {
             return None;
         }
-        let pad = edge.pooling_apron();
+        let pad = edge.pooling_apron(follow);
         let side = (TILE + 2 * pad) as usize;
         let mut coverage = vec![0.0; side * side];
         let [ox, oy] = key.origin();
@@ -883,8 +912,13 @@ impl WetCanvas {
                 }
             }
         }
+        let style = if vivid.is_some() {
+            super::finish::Rim::Vivid
+        } else {
+            super::finish::Rim::Pooling
+        };
         Some(PoolTile {
-            mask: super::finish::rim(&coverage, side, edge, [x0, y0], vivid.is_some()),
+            mask: super::finish::rim(&coverage, side, edge, [x0, y0], style, follow),
             vivid,
             side,
             pad: pad as usize,
@@ -994,6 +1028,7 @@ impl WetCanvas {
         tail.scratch = std::mem::take(&mut self.scratch);
         tail.reservoir = self.reservoir;
         tail.secondary = self.secondary;
+        tail.bristles.clone_from(&self.bristles);
         tail.last_at = self.last_at;
         // A very large brush or a long percentage taper can leave most
         // of the stroke pending. Limit the work spent on a preview to
@@ -1216,6 +1251,9 @@ impl WetCanvas {
         work.cover.clear();
         work.cover.resize(w * h, 0.0);
         cover(&mut work.cover);
+        if let (Some(bristles), Some(from)) = (&mut self.bristles, self.last_at) {
+            bristles.comb(from, at, radius, rect, &mut work.cover);
+        }
         // A brush with paint of its own takes up the paint it meets: the
         // pixels its stroke has not laid paint on yet (its leading edge,
         // as the hairs meet the wet paint ahead), not what it laid a dab
@@ -1805,7 +1843,7 @@ mod tests {
             for strength in [0.0, 0.5, 1.0] {
                 let mut paint = WetCanvas::new(Wet::new(Mixing::new(0.5), 0.08), ink)
                     .capped(capped)
-                    .pooling(Some(edge), strength, None);
+                    .pooling(Some(edge), strength, None, false);
                 paint.dab(&ground, &dab, [64.0, 24.0], 16.0, [1.0; 3]);
                 let _ = paint.take_dirty();
                 let sample = |paint: &WetCanvas, x, y| paint.laid(&ground, x, y, None, None, false);
@@ -1830,7 +1868,14 @@ mod tests {
                             .map_or(0., |tile| tile.held[(y * TILE + x % TILE) as usize])
                     })
                     .collect();
-                let mask = super::super::finish::rim(&coverage, 136, edge, [0, 0], false);
+                let mask = super::super::finish::rim(
+                    &coverage,
+                    136,
+                    edge,
+                    [0, 0],
+                    super::super::finish::Rim::Pooling,
+                    false,
+                );
                 for x in 62..=65 {
                     let pool = paint.pooled_tile(TileKey::of_pixel(x, 8), false).unwrap();
                     let at = (8 + pool.pad) * pool.side + pool.pad + (x % TILE) as usize;

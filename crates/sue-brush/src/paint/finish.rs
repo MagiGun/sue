@@ -312,6 +312,8 @@ pub struct Finish<'a> {
     pub overflow: Option<&'a Region>,
     /// The watercolor edge.
     pub watercolor: Option<WatercolorEdge>,
+    /// The edge widths have been scaled and should adapt to narrow marks.
+    pub edge_follows_size: bool,
     /// When present, color the rim in the Vivid style.
     pub vivid: Option<VividEdge>,
     /// Amount of pigment pooling at the edge.
@@ -321,12 +323,18 @@ pub struct Finish<'a> {
 }
 
 impl Finish<'_> {
+    /// A mask softens only the pigment, keeping the original footprint.
+    /// Legacy unpooled brushes blur the coverage itself instead.
+    pub(super) fn masks_rim(&self) -> bool {
+        self.edge_follows_size || self.pooling > 0.0 || self.vivid.is_some()
+    }
+
     /// How far past a rectangle the shaping reads, in pixels.
     #[must_use]
     pub fn apron(&self) -> i32 {
         self.watercolor.map_or(0, |edge| {
-            if self.pooling > 0.0 || self.vivid.is_some() {
-                return edge.pooling_apron();
+            if self.masks_rim() {
+                return edge.pooling_apron(self.edge_follows_size);
             }
             let reach = |v: f32| {
                 if v.is_finite() {
@@ -399,17 +407,32 @@ impl Finish<'_> {
             }
         }
         if let Some(edge) = self.watercolor {
+            if self.masks_rim() {
+                let style = if self.vivid.is_some() {
+                    Rim::Vivid
+                } else if self.pooling > 0.0 {
+                    Rim::Pooling
+                } else {
+                    Rim::Standard
+                };
+                field.dark = rim(
+                    &field.alpha,
+                    width,
+                    edge,
+                    [rect.x0, rect.y0],
+                    style,
+                    self.edge_follows_size,
+                );
+            }
             if let Some(vivid) = self.vivid {
                 field.vividness = Some(unit(vivid.vividness));
-                field.dark = rim(&field.alpha, width, edge, [rect.x0, rect.y0], true);
                 let strength = unit(vivid.strength);
                 for (amount, &alpha) in field.dark.iter_mut().zip(&field.alpha) {
                     // An empty pixel must not shade a symmetry copy.
                     *amount = if alpha > 0.0 { *amount * strength } else { 0.0 };
                 }
-            } else if self.pooling > 0.0 {
+            } else if self.masks_rim() {
                 field.pooling = unit(self.pooling);
-                field.dark = rim(&field.alpha, width, edge, [rect.x0, rect.y0], false);
                 let opacity = unit(edge.opacity);
                 let darkness = unit(edge.darkness);
                 for (a, dark) in field.alpha.iter_mut().zip(&mut field.dark) {
@@ -449,7 +472,7 @@ pub fn dual_mix(mode: DualMode, a: f32, d: f32) -> f32 {
 }
 
 impl WatercolorEdge {
-    fn pooling_radii(self) -> (usize, usize) {
+    fn pooling_radii(self, follow: bool) -> (usize, usize) {
         let radius = |value: f32, max: f32| {
             if value.is_finite() {
                 value.clamp(0.0, max).round() as usize
@@ -457,13 +480,28 @@ impl WatercolorEdge {
                 0
             }
         };
-        (radius(self.range, 200.0), radius(self.blur, 50.0))
+        let range = radius(self.range, 200.0);
+        // Below a pixel, sample one neighbour and fade the rim's strength.
+        let range = if follow && self.range > 0.0 {
+            range.max(1)
+        } else {
+            range
+        };
+        (range, radius(self.blur, 50.0))
     }
 
-    pub(super) fn pooling_apron(self) -> i32 {
-        let (range, blur) = self.pooling_radii();
-        (range + blur) as i32
+    pub(super) fn pooling_apron(self, follow: bool) -> i32 {
+        let (range, blur) = self.pooling_radii(follow);
+        // The pressure limit reads a neighbour of the smoothed coverage.
+        (range + blur.max(usize::from(follow))) as i32
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rim {
+    Standard,
+    Pooling,
+    Vivid,
 }
 
 /// Relative variation of coverage around the pixel. On a flat wash
@@ -476,39 +514,55 @@ pub(super) fn rim(
     width: usize,
     edge: WatercolorEdge,
     origin: [i32; 2],
-    vivid: bool,
+    style: Rim,
+    follow: bool,
 ) -> Vec<f32> {
-    let (range, blur) = edge.pooling_radii();
+    let (range, blur) = edge.pooling_radii(follow);
     let mut mask = vec![0.0; alpha.len()];
     if range == 0 || width == 0 {
         return mask;
     }
     let mut mean = alpha.to_vec();
-    for (v, &a) in mask.iter_mut().zip(alpha) {
-        *v = a * a;
-    }
     let mut scratch = vec![0.0; alpha.len()];
-    for values in [&mut mean, &mut mask] {
+    let mut average = |values: &mut [f32]| {
         for r in [range.div_ceil(2), range / 2] {
             smooth(values, width, r, &mut scratch);
         }
-    }
-    for (square, m) in mask.iter_mut().zip(mean) {
-        if *square > 0.0 {
-            let rim = unit(2.0 * (1.0 - m * m / *square));
-            // Tighten the transition before blurring. A gradient at a
-            // feathered tip still forms a rim, even on a pale wash.
-            *square = if vivid {
-                smoothstep(0.10, 0.68, rim)
+    };
+    average(&mut mean);
+    if style == Rim::Standard {
+        // The classic shading at the centre of a pixel, without letting
+        // the final blur spread paint beyond a narrow line.
+        for ((value, &a), &m) in mask.iter_mut().zip(alpha).zip(&mean) {
+            if a > 0.0 {
+                *value = unit(2.0 * (a - m) / a);
+            }
+        }
+    } else {
+        for (v, &a) in mask.iter_mut().zip(alpha) {
+            *v = a * a;
+        }
+        average(&mut mask);
+        for (square, &m) in mask.iter_mut().zip(&mean) {
+            if *square > 0.0 {
+                let rim = unit(2.0 * (1.0 - m * m / *square));
+                // Tighten the transition before blurring. A gradient at a
+                // feathered tip still forms a rim, even on a pale wash.
+                *square = if style == Rim::Vivid {
+                    smoothstep(0.10, 0.68, rim)
+                } else {
+                    rim
+                };
             } else {
-                rim
-            };
-        } else {
-            *square = 0.0;
+                *square = 0.0;
+            }
         }
     }
     smooth(&mut mask, width, blur, &mut scratch);
-    if vivid {
+    if follow {
+        protect_body(&mut mask, alpha, &mean, width, range, unit(edge.range));
+    }
+    if style != Rim::Pooling {
         return mask;
     }
     // Pooling follows the tooth of the paper. Sample in canvas space:
@@ -523,6 +577,37 @@ pub(super) fn rim(
         }
     }
     mask
+}
+
+/// On a thin taper the filter may see both sides at once and shade the
+/// entire stroke. The slope of the same smoothed coverage is steep on
+/// the outside and falls to zero in the middle. Its size relative to the
+/// local mean is independent of the amount of paint. No extra blur or
+/// per-dab pressure buffer is needed.
+fn protect_body(
+    mask: &mut [f32],
+    alpha: &[f32],
+    mean: &[f32],
+    width: usize,
+    range: usize,
+    strength: f32,
+) {
+    let scale = 0.5 * range.max(2) as f32;
+    let height = mean.len() / width;
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width - 1 {
+            let i = y * width + x;
+            if alpha[i] <= 0.0 {
+                // A softened rim must not shade a symmetry copy outside the mark.
+                mask[i] = 0.0;
+            } else if mask[i] > 0.0 {
+                let dx = mean[i + 1] - mean[i - 1];
+                let dy = mean[i + width] - mean[i - width];
+                let slope = (dx * dx + dy * dy).sqrt();
+                mask[i] = strength * mask[i].min(scale * slope / mean[i].max(1.0e-8));
+            }
+        }
+    }
 }
 
 /// Smoothly sample adjacent cells of the same paper at different scales.
@@ -642,6 +727,9 @@ fn watercolor(field: &mut Field, edge: &WatercolorEdge) {
         box_blur(&mut field.dark, width, blur);
     }
 }
+
+#[cfg(test)]
+mod proportional;
 
 #[cfg(test)]
 mod tests {

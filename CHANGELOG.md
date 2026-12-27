@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Round and flat watercolor can scale their edge with the tip. The two oils and watercolors vary the pigment while the paper stays in place. Oil leaves fine streaks along the hand's path. The local ink tool returns a seed for repeating brushwork.
+
 - Add Window > Companion for a paired shortcut pad. Choose tools and
   colors, change brush size, undo, adjust the view and control playback.
   Desktop and mobile size and opacity commands now respect brush locks.

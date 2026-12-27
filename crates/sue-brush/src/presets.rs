@@ -394,6 +394,14 @@ impl Make {
             paint_field::DRY_MEDIUM,
             medium.name().as_bytes(),
         );
+        self.variable_paper()
+    }
+
+    fn wet_paper(self) -> Self {
+        self.variable_paper().flag(paint_field::WET_DEPOSIT)
+    }
+
+    fn variable_paper(self) -> Self {
         self.flag(paint_field::TEXTURE_FOLLOW_SIZE)
             .flag(paint_field::TEXTURE_VARY)
     }
@@ -720,14 +728,15 @@ fn make_builtin() -> Vec<BrushPreset> {
             .pressure_min(0.7)
             .opacity_pressure_min(0.5)
             .stabilization(10),
-        // The Brush tool: watercolor, thick paint and ink brushes, with
-        // Clip Studio Paint's default settings.
+        // The Brush tool: watercolor, thick paint and ink brushes.
         watercolor("sue.brush.round_watercolor", "Round watercolor brush", 60.0)
             .hardness(0.75)
             .opacity(0.8)
             .aa(Weak)
             .grain(0.3)
             .paper("cold-press", Subtract, 1.5)
+            .wet_paper()
+            .flag(paint_field::WATERCOLOR_FOLLOW_SIZE)
             .watercolor(10.0, 0.6, 0.5, 1.5)
             .pressure_min(0.35)
             .opacity_pressure_min(0.6)
@@ -737,9 +746,14 @@ fn make_builtin() -> Vec<BrushPreset> {
             .hardness(0.8)
             .opacity(0.8)
             .flat(0.35, 70.0)
+            // Place dabs by the narrow dimension to keep a tilted brush's
+            // outside curve smooth at real drawing sizes.
+            .spacing(0.03)
             .aa(Weak)
             .grain(0.3)
             .paper("cold-press", Subtract, 1.5)
+            .wet_paper()
+            .flag(paint_field::WATERCOLOR_FOLLOW_SIZE)
             .watercolor(8.0, 0.6, 0.5, 1.0)
             .pressure_min(0.5)
             .opacity_pressure_min(0.6)
@@ -761,6 +775,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .grain(0.12)
             .paper("canvas", Subtract, 1.0)
+            .wet_paper()
             .pressure_min(0.6)
             .stabilization(2),
         thick("sue.brush.thick_oil_paint", "Thick oil paint", 60.0)
@@ -771,6 +786,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Weak)
             .grain(0.2)
             .paper("canvas", Subtract, 1.5)
+            .wet_paper()
             .pressure_min(0.6)
             .stabilization(2),
         watercolor("sue.brush.wet_wash", "Wet wash", 40.0)
@@ -1322,6 +1338,22 @@ mod tests {
         ] {
             let s = behaviours(id).texture.expect("paper grain").settings;
             assert!(s.follow_size && s.vary_stroke, "{id}");
+        }
+        // Fixed paper stays registered across presses. Only the pigment wanders.
+        for id in [
+            "sue.brush.round_watercolor",
+            "sue.brush.flat_watercolor",
+            "sue.brush.oil_paint",
+            "sue.brush.thick_oil_paint",
+        ] {
+            let settings = behaviours(id);
+            assert!(settings.dry_medium.is_none(), "{id}");
+            let texture = settings.texture.unwrap().settings;
+            assert!(
+                texture.follow_size && texture.vary_stroke && texture.wet_deposit,
+                "{id}"
+            );
+            assert_eq!(settings.edge_follows_size, id.ends_with("watercolor"));
         }
         // Watercolor pools at its edge and is transparent.
         for id in ["sue.brush.round_watercolor", "sue.brush.flat_watercolor"] {

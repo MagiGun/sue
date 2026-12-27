@@ -187,6 +187,7 @@ const DETAIL_ONLY: &[&str] = &[
     "texture-scale",
     "texture-follow-size",
     "texture-vary",
+    "texture-wet-deposit",
     "texture-medium",
     "texture-rotation",
     "texture-brightness",
@@ -200,6 +201,7 @@ const DETAIL_ONLY: &[&str] = &[
     "watercolor-strength",
     "watercolor-vividness",
     "watercolor-pooling",
+    "watercolor-follow-size",
     "watercolor-range",
     "watercolor-opacity",
     "watercolor-darkness",
@@ -603,7 +605,13 @@ impl<'h> Rows<'h> {
         let default = self.default_of(id, f64::from(*value));
         self.named_row(ui, id, category, label, |ui, theme, enabled| {
             let mut shown = f64::from(*value);
-            let decimals = if log && *range.start() < 10.0 { 1 } else { 0 };
+            let decimals = if (log && *range.start() < 10.0)
+                || matches!(id, "watercolor-range" | "watercolor-blur")
+            {
+                1
+            } else {
+                0
+            };
             let mut slider = sue_wm::ui::slider(
                 ("sue-paint-tool-slider", id),
                 &mut shown,

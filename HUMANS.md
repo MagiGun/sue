@@ -2370,3 +2370,21 @@ The pad shows the last control it sent. If Sue is busy drawing, typing,
 picking colors or showing a dialog, finish the edit and tap again. Locked
 brushes keep their size. Use the link in the top bar or Window > Companion
 to stop. A different canvas or leaving Paint also ends the connection.
+
+### Oil and watercolor on paper
+
+Choose Round watercolor brush, Flat watercolor brush, Oil paint or
+Thick oil paint. Press twice over the same place on different layers.
+Compare the color in the middle of the marks and their edges. Oil follows
+the direction of your hand. Try a fine line and a wash the width of a
+thumb, then compare them with Test brush in Sub Tool Detail.
+
+In Texture, Vary each stroke gives every mark its own deposit. Vary pigment
+only keeps the underlying Canvas or Cold press paper in place. Scale with
+brush size adjusts the size of the pigment pattern. Paper grain controls
+its strength. Older brushes retain their settings.
+
+In Watercolor edge, Scale edge with tip gives narrow tips a finer rim.
+Set Range and Blurring width for a round 60 px tip. The line below the
+settings shows the adjusted range and blur for the current size and
+thickness. Turn scaling off to keep a fixed width.
