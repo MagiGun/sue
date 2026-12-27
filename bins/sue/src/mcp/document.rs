@@ -11,14 +11,14 @@ use sue_wm::ArenaEdit;
 pub(super) fn canvas_tool() -> Tool {
     tool(
         "sue_canvas",
-        "Create a custom picture, add a raster layer, apply Shading Assist to a layer by ID or add a timeline to a still. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
+        "Create a custom picture, add a raster layer, apply Shading Assist to a layer by ID or add a timeline to a still. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
         json!({
-            "action":{"enum":["new","layer","timeline","shade","exposures","move_exposure"]},"name":{"type":"string"},
+            "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},"fps":{"type":"integer","minimum":1,"maximum":120},
         "layer":{"type":"string","description":"Source raster UUID for shade or animation folder UUID for exposures and move_exposure."},
             "offset":{"type":"integer","minimum":0,"description":"Page offset returned by exposures."},
-            "frame":{"type":"integer","minimum":0,"description":"Zero-based exposure start for move_exposure."},
+            "frame":{"type":"integer","minimum":0,"description":"Zero-based position for seek or exposure start for move_exposure."},
             "to_frame":{"type":"integer","minimum":0,"description":"Exact new zero-based start without crossing or replacing another assignment."},
         "angle":{"type":"number","minimum":0,"maximum":360,"description":"Degrees clockwise to the light from the right. Upper left is 225."},
         "elevation":{"type":"number","minimum":0,"maximum":90},"reach":{"type":"number","minimum":1,"maximum":2048},
@@ -63,6 +63,19 @@ impl Session {
                 let settings = anim::setup::Settings::of(arena, pic);
                 status["timeline"] = json!({"frames":frames,"fps":seq.rate.as_f64(),"tracks":seq.tracks.len(),"playback":settings.range(frames),"cel_tracks":anim::folders(seq).len(),"scene":settings.scene,"shot":settings.shot,"division":settings.division,"output_frame":anim::setup::OutputFrame::of(arena,pic).map(|r|r.rect())});
             }
+            if let Some(applet) = self.runtime.applets.get(&self.paint) {
+                status["active_layer"] = json!(
+                    applet
+                        .active_item()
+                        .filter(|&id| picture::picture_of(arena, id) == Some(pic))
+                        .map(|id| id.to_string())
+                );
+                if let Some(cursor) = applet.playhead(arena) {
+                    status["timeline"]["frame"] = cursor.frame.into();
+                    status["timeline"]["playing"] = cursor.playing.into();
+                    status["timeline"]["enabled"] = cursor.enabled.into();
+                }
+            }
             let layers = doc::layers(arena, pic);
             status["layer_count"] = layers.len().into();
             let start = a["offset"]
@@ -90,6 +103,7 @@ impl Session {
         let name = a["name"].as_str().unwrap_or("Drawing");
         files::filename(name)?;
         match a["action"].as_str() {
+            Some("seek") => return self.seek(a),
             Some("exposures" | "move_exposure") => return self.exposures(a),
             Some("new") => {
                 let width = a["width"].as_u64().unwrap_or(1280) as u32;

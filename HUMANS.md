@@ -2490,3 +2490,17 @@ leaves that selection out of the displayed transparency. A supported
 embedded RGB profile is converted to sRGB for the layers and preview.
 An unreadable or unsupported profile gets a warning. The source profile
 is not carried through the next export.
+
+### Touch Studio and the playhead
+
+Tap the frame readout to jump to a drawing. Type a frame number starting
+at 1, or use the buttons at either end of the field for the first or last
+frame. Enter accepts a valid number and Escape closes the dialog. Jumping
+does not add a step to Undo.
+
+In Studio on a phone, use Timeline in the bottom bar on an animation.
+With Object and a figure selected, the side controls step between pose
+keys. The middle button keys the pose. Tap the frame number above the
+buttons when present to jump to a particular time. The World controls
+offer separate actions for a figure pose, placement and camera. Look in
+More when the whole row will not fit.

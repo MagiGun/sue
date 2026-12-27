@@ -108,6 +108,8 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.prev"),
             Item("anim.next"),
             Item("anim.last"),
+            Line,
+            Item("anim.goto"),
         ],
     ),
     Sub(

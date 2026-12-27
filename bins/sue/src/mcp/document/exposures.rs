@@ -17,6 +17,33 @@ fn check_keys(a: &Json, allowed: &[&str]) -> Result<(), String> {
 }
 
 impl Session {
+    pub(super) fn seek(&mut self, args: &Json) -> Answer {
+        check_keys(args, &["action", "frame"])?;
+        let pic = self.active_picture()?;
+        let arena = &self.runtime.engine.world.arena;
+        let applet = self
+            .runtime
+            .applets
+            .get_mut(&self.paint)
+            .ok_or("Open the Paint workspace.")?;
+        let cursor = applet
+            .playhead(arena)
+            .ok_or("Select a picture with a timeline.")?;
+        if !cursor.enabled {
+            return Err("Enable the timeline before seeking with anim.timeline.enable.".into());
+        }
+        let frame = args["frame"]
+            .as_u64()
+            .and_then(|f| u32::try_from(f).ok())
+            .filter(|&f| f < anim::length(arena, pic))
+            .ok_or("Choose a zero-based frame inside this timeline.")?;
+        if !applet.set_playhead(arena, frame) {
+            return Err("Finish the active edit before seeking.".into());
+        }
+        self.frames(3);
+        self.state(&json!({}))
+    }
+
     pub(super) fn exposures(&mut self, a: &Json) -> Answer {
         let moving = a["action"] == "move_exposure";
         if moving {
@@ -120,6 +147,38 @@ fn more(offset: usize, total: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seeking_follows_the_editor_without_creating_history_or_wrapping() {
+        let workspace = super::super::super::files::Private::new().unwrap();
+        let mut s = Session::boot(&workspace.0, true).unwrap();
+        let run = |s: &mut Session, a: Json| s.execute("sue_canvas", &a).unwrap();
+        let seek = |frame: u64| json!({"action":"seek","frame":frame});
+        run(&mut s, json!({"action":"new","width":64,"height":32}));
+        assert!(s.execute("sue_canvas", &seek(0)).is_err());
+        run(&mut s, json!({"action":"timeline","frames":240}));
+        let before = s.state(&json!({})).unwrap();
+        assert_eq!(before["timeline"]["frame"], 0);
+        let picked = run(&mut s, seek(239));
+        assert_eq!(picked["timeline"]["frame"], 239);
+        assert_eq!(picked["timeline"]["enabled"], true);
+        assert_eq!(picked["timeline"]["playing"], false);
+        assert_eq!(picked["undo_steps"], before["undo_steps"]);
+        assert_eq!(picked["project_revision"], before["project_revision"]);
+        for wrong in [
+            seek(240),
+            seek(1_u64 << 32),
+            json!({"action":"seek"}),
+            json!({"action":"seek","frame":1,"to_frame":2}),
+        ] {
+            assert!(s.execute("sue_canvas", &wrong).is_err());
+        }
+        assert_eq!(s.state(&json!({})).unwrap()["timeline"]["frame"], 239);
+        s.execute("sue_action", &json!({"kind":"command","id":"anim.prev"}))
+            .unwrap();
+        assert_eq!(s.state(&json!({})).unwrap()["timeline"]["frame"], 238);
+        assert_eq!(run(&mut s, seek(0))["timeline"]["frame"], 0);
+    }
+
     #[test]
     fn exposure_boundaries_are_exact_preserve_art_and_fail_without_an_edit() {
         let workspace = super::super::super::files::Private::new().unwrap();

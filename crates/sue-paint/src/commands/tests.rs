@@ -451,6 +451,7 @@ fn the_palette_offers_what_it_offered() {
             "story.webtoon.right_to_left",
             "story.webtoon.left_to_right",
             "anim.graph",
+            "anim.goto",
             "anim.pins",
             "anim.storyboard",
             "anim.storyboard.add",

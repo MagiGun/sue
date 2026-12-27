@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Go to Frame opens from the timeline readout, Move Frame menus and
+  command search. On a phone, Studio keeps the timeline close while
+  animating and offers previous and next pose keys beside the drawing.
+  World camera and object controls leave room for the fitted picture.
+
 - Retime existing .clip drawings in their original order. Sue checks
   the native cel links before writing and offers a separate copy if the
   editor cannot safely reproduce the timing. Keep scene and shot names,

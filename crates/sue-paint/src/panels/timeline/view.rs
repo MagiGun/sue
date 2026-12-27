@@ -19,14 +19,27 @@ pub(crate) struct TimelineView {
     pub first: f32,
     /// How far the tracks are scrolled down, in points.
     pub down: f32,
-    /// The current frame the view last made sure to show.
-    seen: Option<u32>,
+    /// The frame and horizontal layout last checked for visibility.
+    seen: Option<Playhead>,
     /// Points per frame the frames were last drawn at while they fit, so
     /// the zoom buttons start from what people see.
     pub fitted: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Playhead {
+    frame: u32,
+    width: f32,
+    step: f32,
+}
+
 impl TimelineView {
+    /// An explicit Go to Frame also reveals the frame when a pan hid it
+    /// and the requested number is still the current one.
+    pub(crate) fn reveal_current(&mut self) {
+        self.seen = None;
+    }
+
     /// The narrowest a frame gets.
     pub const MIN_STEP: f32 = 4.0;
     /// The widest a frame gets.
@@ -76,15 +89,21 @@ impl TimelineView {
             self.pan(delta.x + delta.y, step);
             step
         } else if delta.y + delta.x != 0.0 {
-            self.zoom_at(step, at, ((delta.y + delta.x) * 0.004).exp())
+            let zoomed = self.zoom_at(step, at, ((delta.y + delta.x) * 0.004).exp());
+            // The wheel explicitly focuses the frame under the pointer.
+            // Preserve that anchor unless the frame or pane changed too.
+            if let Some(seen) = &mut self.seen {
+                seen.step = zoomed;
+            }
+            zoomed
         } else {
             step
         }
     }
 
     /// Keeps the view on the timeline (and the few frames before it) and
-    /// its tracks, and brings `frame`
-    /// into view when it changed (playing, stepping). `width` and
+    /// its tracks. Check the playhead after a step, resize or toolbar
+    /// zoom, leaving deliberate pans alone on a stable view. `width` and
     /// `visible` are the frames' width and the tracks' height, `content`
     /// the height of every track. Returns how many frames show.
     pub fn settle(
@@ -98,20 +117,36 @@ impl TimelineView {
     ) -> u32 {
         let shown = ((width / step).ceil() as u32).max(1);
         let most = length.saturating_sub(shown.saturating_sub(1)) as f32;
-        if self.seen != Some(frame) {
-            self.seen = Some(frame);
-            let now = self.first.max(0.0);
-            let end = now + shown.saturating_sub(1).max(1) as f32;
-            if (frame as f32) < now.floor() || frame as f32 >= end {
-                self.first = frame.saturating_sub(shown.saturating_sub(4)) as f32;
-            }
-        }
         // Never so far left that the frames leave most of the width.
         let before = Self::BEFORE.min((shown as f32 / 3.0).floor().max(1.0));
         self.first = self.first.clamp(-before, most);
+        let current = Playhead { frame, width, step };
+        if self.seen.replace(current) != Some(current) {
+            // A partial last frame, a fractional pan or the lead-in before
+            // frame one can put the bar outside the actual visible span.
+            let x = (frame as f32 - self.first) * step;
+            if x < 0.0 || x + step > width {
+                let start = frame.saturating_sub(shown.saturating_sub(4));
+                self.first = (start as f32).min(most);
+            }
+        }
         self.down = self.down.clamp(0.0, (content - visible).max(0.0));
         shown
     }
+}
+
+/// The number can be wider than its frame. Slide only its tab inward at
+/// the right edge. A frame deliberately panned away has no floating tab.
+pub(super) fn playhead_tab(ruler: Rect, x: f32, width: f32) -> Option<Rect> {
+    if !(ruler.left()..ruler.right()).contains(&x) {
+        return None;
+    }
+    let width = width.min(ruler.width());
+    let left = x.min(ruler.right() - width);
+    Some(Rect::from_min_max(
+        pos2(left, ruler.center().y),
+        pos2(left + width, ruler.bottom()),
+    ))
 }
 
 /// The Timeline's scrollbars, as Clip Studio Paint's: along the bottom of
@@ -192,8 +227,68 @@ fn thumb(length: f32, share: f32, offset: f32, span: f32, least: f32) -> (f32, f
 
 #[cfg(test)]
 mod tests {
-    use super::TimelineView;
-    use egui::vec2;
+    use super::{TimelineView, playhead_tab};
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn rotation_and_split_resize_follow_the_same_frame_once() {
+        let mut view = TimelineView::default();
+        // Frame space in the landscape and portrait phone sheets.
+        view.settle(39, 120, 444., 10., 400., 200.);
+        assert_eq!(view.first, 0.);
+        view.settle(39, 120, 145., 10., 400., 200.);
+        assert!((0.0..=135.).contains(&((39. - view.first) * 10.)));
+        view.pan(-400., 10.);
+        let panned = view.first;
+        assert!(panned > 39.);
+        // The user can inspect other frames. A height change alone is
+        // unrelated to the horizontal pan.
+        view.settle(39, 120, 145., 10., 400., 180.);
+        assert_eq!(view.first, panned);
+        view.settle(39, 120, 504., 10., 400., 180.);
+        assert!((0.0..=494.).contains(&((39. - view.first) * 10.)));
+    }
+
+    #[test]
+    fn a_partial_frame_counts_even_if_the_number_of_columns_is_unchanged() {
+        let mut view = TimelineView::default();
+        view.settle(19, 120, 300., 10., 400., 200.);
+        view.pan(97.5, 10.);
+        let shown = view.settle(19, 120, 300., 10., 400., 200.);
+        assert_eq!(view.first, -9.75);
+        // Its right edge is at 297.5. Both widths round up to 30 frames.
+        assert_eq!(view.settle(19, 120, 294., 10., 400., 200.), shown);
+        assert!((0.0..=284.).contains(&((19. - view.first) * 10.)));
+    }
+
+    #[test]
+    fn toolbar_zoom_follows_the_playhead_but_wheel_zoom_keeps_the_pointer_anchor() {
+        let mut view = TimelineView::default();
+        view.settle(25, 120, 300., 10., 400., 200.);
+        let step = view.zoom_at(10., 0., 2.);
+        view.settle(25, 120, 300., step, 400., 200.);
+        assert!((0.0..=280.).contains(&((25. - view.first) * step)));
+
+        let mut view = TimelineView::default();
+        view.settle(0, 120, 300., 10., 400., 200.);
+        let step = view.wheel(10., 60., vec2(0., 60.), false, false);
+        view.settle(0, 120, 300., step, 400., 200.);
+        assert!((view.first + 60. / step - 6.).abs() < 1e-3);
+        view.settle(1, 120, 300., step, 400., 200.);
+        assert!(view.first <= 1., "stepping resumes following");
+    }
+
+    #[test]
+    fn number_tab_fits_at_the_right_edge_and_never_fakes_a_visible_frame() {
+        let ruler = Rect::from_min_size(pos2(100., 20.), vec2(145., 66.));
+        let tab = playhead_tab(ruler, 238., 44.).unwrap();
+        assert_eq!(tab.right(), ruler.right());
+        assert_eq!(tab.width(), 44.);
+        assert_eq!(tab.top(), ruler.center().y);
+        assert_eq!(playhead_tab(ruler, 124., 44.).unwrap().left(), 124.);
+        assert!(playhead_tab(ruler, 99., 44.).is_none());
+        assert!(playhead_tab(ruler, 245., 44.).is_none());
+    }
 
     #[test]
     fn the_wheel_zooms_the_timeline_around_the_pointer() {

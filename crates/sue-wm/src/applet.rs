@@ -845,6 +845,18 @@ pub struct StartSample {
     pub preview: fn() -> Option<crate::files::Thumb>,
 }
 
+/// Current view of a timeline. Scrubbing changes the view without
+/// creating a document edit or changing the project's undo history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaybackCursor {
+    /// Zero-based frame index within the open document.
+    pub frame: u32,
+    /// Whether the document is playing.
+    pub playing: bool,
+    /// Whether timeline evaluation is enabled for the view.
+    pub enabled: bool,
+}
+
 /// The trait every studio, tool and window implements.
 pub trait SueApplet: Send {
     /// Static facts about the applet.
@@ -910,6 +922,22 @@ pub trait SueApplet: Send {
     /// The entity this studio or tool works on, for the Sue menu's Send To.
     fn focus(&self) -> Option<sue_core::EntityId> {
         None
+    }
+
+    /// Primary item under edit inside the focused document, if any.
+    fn active_item(&self) -> Option<sue_core::EntityId> {
+        None
+    }
+
+    /// The active document's timeline cursor, if it has a timeline.
+    fn playhead(&self, _arena: &Arena) -> Option<PlaybackCursor> {
+        None
+    }
+
+    /// Stop playback and navigate, following the same selection rules
+    /// as scrubbing the timeline. Return false for unavailable positions.
+    fn set_playhead(&mut self, _arena: &Arena, _frame: u32) -> bool {
+        false
     }
 
     /// The document whose undo history is in use: each gets its own, so

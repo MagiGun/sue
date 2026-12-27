@@ -6,6 +6,7 @@
 //! click opens the commands for that frame.
 
 mod exposure;
+mod names;
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,7 +20,7 @@ use sue_wm::ui::{self as wm_ui, Density, Space, TextRole};
 use sue_wm::{AppletContext, Theme};
 
 use super::bar::icon;
-use super::view::timeline_scrollbars;
+use super::view::{playhead_tab, timeline_scrollbars};
 use super::{Action, Press, Thumbs};
 use crate::anim;
 use crate::anim::editing::{Selection, TrackLabel};
@@ -620,12 +621,17 @@ impl SuePaint {
         let quarter_row = density.row() / 4.0;
         let line_width = theme.hairline().width;
         let thick = line_width * 2.0;
-        let names_width = row_size * 7.0;
+        let touch = density == Density::Touch || sue_wm::widgets::is_touch(ui.ctx());
+        let shown = self.timeline_shown(&cx.world.arena);
+        let names_width = if touch && shown.is_none() {
+            area.width()
+        } else {
+            names::width(area.width(), density, touch)
+        };
         let names = Rect::from_min_max(area.min, pos2(area.left() + names_width, area.bottom()));
         ui.painter()
             .vline(names.right(), area.y_range(), theme.hairline());
-        let Some((picture, sequence, length, previewing)) = self.timeline_shown(&cx.world.arena)
-        else {
+        let Some((picture, sequence, length, previewing)) = shown else {
             // No timeline yet: say how to make one, with the button.
             let inner = names.shrink(pad);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
@@ -1126,10 +1132,15 @@ impl SuePaint {
                     tint,
                 );
             }
-            let icon_side = density.icon();
-            let eye_rect = Rect::from_center_size(
-                pos2(names.left() + pad + icon_side / 2.0, line),
-                egui::Vec2::splat(row_size),
+            let folder = target.filter(|folder| parents.contains(folder));
+            let header = names::Header::new(
+                name_rect,
+                density,
+                pad,
+                row,
+                !parents.is_empty(),
+                folder.is_some(),
+                locked,
             );
             if row.kind != Kind::Audio {
                 let eye = wm_ui::icon_button(
@@ -1142,28 +1153,12 @@ impl SuePaint {
                     },
                 )
                 .quiet()
-                .show_at(ui, eye_rect.intersect(rows_area), theme);
+                .show_at(ui, header.eye.intersect(rows_area), theme);
                 if eye.clicked() {
                     actions.push(Action::Eye(row.track, !visible));
                 }
             }
-            let kind_icon = match row.kind {
-                Kind::Camera => "film",
-                Kind::Cels => "animation-folder",
-                Kind::Layer => "layers",
-                Kind::Audio => "audio",
-            };
-            // Inside a folder the rest is indented; a folder holding other
-            // rows has its fold arrow, which folds it in the Layer palette
-            // too.
-            let indent = row.depth as f32 * icon_side;
-            // The fold arrows' room, while any row has one.
-            let fold_room = if parents.is_empty() { 0.0 } else { icon_side };
-            let fold_rect = Rect::from_center_size(
-                pos2(eye_rect.right() + indent + fold_room / 2.0, line),
-                egui::Vec2::splat(icon_side),
-            );
-            if let Some(folder) = target.filter(|folder| parents.contains(folder)) {
+            if let Some(folder) = folder {
                 let open = crate::doc::is_open(&cx.world.arena, folder);
                 let fold = wm_ui::icon_button(
                     ("timeline-fold", row.track),
@@ -1171,24 +1166,11 @@ impl SuePaint {
                     &tr!("fold-or-unfold-folder"),
                 )
                 .quiet()
-                .show_at(ui, fold_rect.intersect(rows_area), theme);
+                .show_at(ui, header.fold.intersect(rows_area), theme);
                 if fold.clicked() {
                     actions.push(Action::Fold(folder, !open));
                 }
             }
-            let kind_rect = Rect::from_center_size(
-                pos2(
-                    eye_rect.right() + indent + fold_room + icon_side / 2.0,
-                    line,
-                ),
-                egui::Vec2::splat(icon_side),
-            );
-            sue_wm::icons::paint(
-                &names_painter,
-                kind_rect,
-                icon(kind_icon),
-                theme.text_muted(),
-            );
             let cel_now = (row.kind == Kind::Cels)
                 .then(|| anim::cel_at(track, sequence.rate, frame))
                 .flatten();
@@ -1198,57 +1180,22 @@ impl SuePaint {
                 .or_else(|| anim::track_folder(track))
                 .and_then(|layer| cx.world.arena.get_by_id(layer).ok())
                 .is_some_and(anim::motion::keyframes_on);
-            let title = match (row.kind, cel_now) {
-                (Kind::Cels | Kind::Layer, _) if keyed => format!(
-                    "{} : {}",
-                    anim::track_name(&cx.world.arena, track),
-                    tr!("transform")
-                ),
-                (Kind::Cels, Some(cel)) => format!(
-                    "{} : {}",
-                    anim::track_name(&cx.world.arena, track),
+            let name = match row.kind {
+                Kind::Audio if track.muted => format!("{}{}", track.name, tr!("muted")),
+                Kind::Audio => track.name.clone(),
+                _ => anim::track_name(&cx.world.arena, track),
+            };
+            let detail = match (row.kind, cel_now) {
+                (Kind::Cels | Kind::Layer, _) if keyed => Some(tr!("transform")),
+                (Kind::Cels, Some(cel)) => Some(
                     cx.world
                         .arena
                         .get_by_id(cel)
-                        .map_or_else(|_| "?".to_owned(), exposure::marked_name)
+                        .map_or_else(|_| "?".to_owned(), exposure::marked_name),
                 ),
-                (Kind::Audio, _) if track.muted => format!("{}{}", track.name, tr!("muted")),
-                (Kind::Audio, _) => track.name.clone(),
-                _ => anim::track_name(&cx.world.arena, track),
+                _ => None,
             };
-            let mut title_rect = name_rect;
-            title_rect.min.x = kind_rect.right() + pad;
-            title_rect.max.x -= if locked {
-                icon_side + pad * 2.
-            } else {
-                half_pad
-            };
-            names_painter.with_clip_rect(title_rect).text(
-                pos2(title_rect.left(), line),
-                Align2::LEFT_CENTER,
-                &title,
-                font.clone(),
-                // A locked layer reads as such: its name in the danger
-                // color, with the lock beside it.
-                if locked {
-                    theme.danger()
-                } else if chosen {
-                    theme.text
-                } else {
-                    theme.text_muted()
-                },
-            );
-            if locked {
-                sue_wm::icons::paint(
-                    &names_painter,
-                    Rect::from_center_size(
-                        pos2(names.right() - pad - icon_side / 2.0, line),
-                        egui::Vec2::splat(icon_side),
-                    ),
-                    icon("lock"),
-                    theme.text_muted(),
-                );
-            }
+            let title = header.paint(&names_painter, theme, row.kind, name, detail, chosen);
             let thumb_height = row_size * thumbs.rows();
             if let Some(cel) = cel_now
                 && thumb_height > 0.0
@@ -1256,14 +1203,14 @@ impl SuePaint {
                 // The cel's picture keeps the canvas's shape.
                 let height = thumb_height - pad;
                 let rect = Rect::from_min_size(
-                    pos2(kind_rect.left(), top + row_size + row.band),
+                    pos2(header.start, top + row_size + row.band),
                     vec2(height * aspect, height),
                 )
                 .intersect(rows_area);
                 self.track_thumb(&names_painter, rect, cel, arena, cx.textures, theme);
             }
             let name_click = ui.interact(
-                Rect::from_min_max(pos2(kind_rect.left(), name_rect.top()), name_rect.max)
+                Rect::from_min_max(pos2(header.start, name_rect.top()), name_rect.max)
                     .intersect(rows_area),
                 ui.scope_id().with(("timeline-name", row.track)),
                 Sense::click(),
@@ -2015,21 +1962,9 @@ impl SuePaint {
             pos2(column(frame), half_ruler),
             vec2(step.max(half_pad), frames_area.bottom() - half_ruler),
         );
-        let head = Rect::from_min_max(
-            current.min,
-            pos2(
-                current.left() + current.width().max(row_size),
-                half_ruler + ruler_half,
-            ),
-        );
         painter.rect_filled(
             Rect::from_min_size(current.min, vec2(thick, current.height())),
             CornerRadius::ZERO,
-            theme.border_active,
-        );
-        painter.rect_filled(
-            head,
-            CornerRadius::same(theme.radius(wm_ui::Radius::Xs) as u8),
             theme.border_active,
         );
         // Its number in whichever of the text and the panel colors reads
@@ -2041,13 +1976,20 @@ impl SuePaint {
         } else {
             theme.panel
         };
-        painter.text(
-            head.center(),
-            Align2::CENTER_CENTER,
-            self.anim_ui.unit.show(frame, fps),
-            micro,
-            ink,
-        );
+        let number = painter.layout_no_wrap(self.anim_ui.unit.show(frame, fps), micro, ink);
+        let width = current
+            .width()
+            .max(row_size)
+            .max(number.size().x + 2.0 * half_pad);
+        if let Some(head) = playhead_tab(ruler_rect, current.left(), width) {
+            painter.rect_filled(
+                head,
+                CornerRadius::same(theme.radius(wm_ui::Radius::Xs) as u8),
+                theme.border_active,
+            );
+            let label = Align2::CENTER_CENTER.anchor_size(head.center(), number.size());
+            painter.galley(label.min, number, ink);
+        }
 
         timeline_scrollbars(
             ui,

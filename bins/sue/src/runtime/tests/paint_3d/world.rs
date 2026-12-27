@@ -2,6 +2,14 @@
 use super::*;
 use sue_paint::three::{self, world};
 
+// The desktop World action rail now has a lane of its own below the
+// drawing. An optional member picker can occupy the row between them.
+fn in_rail(view: egui::Rect, control: egui::Rect) -> bool {
+    view.x_range().contains(control.center().x)
+        && control.top() >= view.bottom() - 1.
+        && control.center().y <= view.bottom() + 3. * control.height()
+}
+
 fn click(paint: &mut PaintDriver, name: &str) {
     let controls = step_named(paint, Vec::new());
     let canvas = paint
@@ -13,7 +21,7 @@ fn click(paint: &mut PaintDriver, name: &str) {
     let at = controls
         .iter()
         .filter(|(n, r)| n == name && (0.0..900.).contains(&r.center().y))
-        .max_by_key(|(_, r)| canvas.is_some_and(|c| c.contains(r.center())))
+        .max_by_key(|(_, r)| canvas.is_some_and(|c| in_rail(c, *r) || c.contains(r.center())))
         .map(|(_, r)| *r)
         .or_else(|| paint.rect_of(name))
         .unwrap_or_else(|| {
@@ -281,7 +289,7 @@ fn world_space_strip_follows_and_restores_a_turned_plane_without_moving_it() {
             .rect;
         if !controls
             .iter()
-            .any(|(n, r)| n == label && viewport.contains(r.center()))
+            .any(|(n, r)| n == label && in_rail(viewport, *r))
         {
             click(&mut d, "More");
             d.settle(5);
@@ -517,7 +525,7 @@ fn world_space_camera_mode_keys_travel_and_leaves_the_plane_alone() {
     let keys = step_named(&mut d, Vec::new());
     let key = keys
         .iter()
-        .find(|(name, rect)| name == "Key Camera" && viewport.contains(rect.center()))
+        .find(|(name, rect)| name == "Key Camera" && in_rail(viewport, *rect))
         .expect("the camera key is reachable on the shot");
     click_property_at(&mut d, key.1.center());
     d.settle(4);
@@ -545,7 +553,7 @@ fn world_space_camera_mode_keys_travel_and_leaves_the_plane_alone() {
     assert!(
         step_named(&mut d, Vec::new())
             .iter()
-            .any(|(name, rect)| name == "Key layer" && viewport.contains(rect.center()))
+            .any(|(name, rect)| name == "Key layer" && in_rail(viewport, *rect))
     );
 }
 

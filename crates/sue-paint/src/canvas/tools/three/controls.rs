@@ -10,9 +10,11 @@ use sue_wm::{AppletContext, Theme};
 use super::FigureSight;
 use super::camera;
 use super::rig::Hit;
+use crate::canvas::stage::{CameraBar, Stage};
 use crate::figure;
 use crate::launchers::{Button, Slot, touch::Kind};
 use crate::studio::{Gesture, SuePaint};
+use crate::studio_mode::PoseKey;
 use crate::tools::{PICKS_3D, Tool};
 use crate::view::{View, ZOOM_RANGE};
 
@@ -132,7 +134,7 @@ enum Action {
     Pose,
     Camera,
     Library,
-    Key,
+    Key(PoseKey),
     Views,
     Orbit,
     Pan,
@@ -180,7 +182,7 @@ impl Action {
             Self::Pose => "figure.pose",
             Self::Camera => "figure.camera",
             Self::Library => "figure.library",
-            Self::Key => "figure.key",
+            Self::Key(_) => "figure.key",
             Self::Views => "figure.views",
             Self::Orbit => "figure.orbit",
             Self::Pan => "figure.pan",
@@ -202,7 +204,7 @@ impl Action {
             Self::Pose => (Icon::ToolOperation, tr!("pose"), camera.is_none()),
             Self::Camera => (Icon::Cube, tr!("camera-view"), camera.is_some()),
             Self::Library => (Icon::MaterialPose, tr!("pose-lib-title"), false),
-            Self::Key => (Icon::KeyframeAdd, tr!("key-figure"), false),
+            Self::Key(state) => (state.icon(), tr!("key-figure"), state.keyed()),
             Self::Views => (Icon::Cube, tr!("views-3d-title"), false),
             Self::Orbit => (Icon::ToolRotateView, tr!("drag-orbit"), camera == Some(0)),
             Self::Pan => (Icon::ToolHand, tr!("drag-pan"), camera == Some(1)),
@@ -340,11 +342,12 @@ impl SuePaint {
     pub(in crate::canvas) fn pose_controls_ui(
         &mut self,
         ui: &mut Ui,
-        viewport: Rect,
+        stage: &Stage,
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) -> bool {
+        let viewport = stage.canvas;
         if !self.ready || self.transform.is_some() || self.warp.is_some() || self.light_tool {
             return false;
         }
@@ -401,8 +404,28 @@ impl SuePaint {
                 }
                 self.touch_3d_bar(ui, theme, cx, &CAMERA, selected, false)
             } else if self.gesture.is_none() {
-                let actions: &[Action] = if world { &WORLD_CAMERA } else { &CAMERA };
-                toolbar(ui, area, actions, selected, false, None, theme)
+                if world {
+                    stage.camera.as_ref().and_then(|bar| {
+                        let draw = |ui: &Ui| {
+                            toolbar(
+                                ui,
+                                Room::World(bar),
+                                &WORLD_CAMERA,
+                                selected,
+                                false,
+                                None,
+                                theme,
+                            )
+                        };
+                        if touch {
+                            stage.density.scope(ui, |ui| draw(ui))
+                        } else {
+                            draw(ui)
+                        }
+                    })
+                } else {
+                    toolbar(ui, Room::Free(area), &CAMERA, selected, false, None, theme)
+                }
             } else {
                 None
             };
@@ -507,10 +530,11 @@ impl SuePaint {
         }
         if camera.is_none()
             && (touch || show)
-            && self.timeline_time_3d(arena).is_some()
+            && let Some(time) = self.timeline_time_3d(arena)
             && crate::anim::motion::figure::editable(arena, layer)
         {
-            commands.push(Action::Key);
+            let timing = crate::anim::motion::figure::timing(arena, layer, time);
+            commands.push(Action::Key(PoseKey::at(timing)));
         }
         let hand = rig
             .as_ref()
@@ -543,7 +567,7 @@ impl SuePaint {
         } else {
             toolbar(
                 ui,
-                area,
+                Room::Free(area),
                 &commands,
                 camera,
                 pinned,
@@ -562,7 +586,7 @@ impl SuePaint {
         match action {
             Action::Pose => self.pose_controls.camera = None,
             Action::Library => self.open_poses(cx),
-            Action::Key => self.key_figure(cx),
+            Action::Key(_) => self.key_figure(cx),
             Action::Views => self.open_3d_views(cx),
             Action::Camera | Action::Orbit => self.pose_controls.camera = Some((layer, 0)),
             Action::Pan => self.pose_controls.camera = Some((layer, 1)),
@@ -704,15 +728,40 @@ fn draw_caption(ui: &Ui, area: Rect, caption: &str, theme: &Theme) {
     }
 }
 
+enum Room<'a> {
+    Free(Rect),
+    World(&'a CameraBar),
+}
+
+impl SuePaint {
+    pub(in crate::canvas) fn world_camera_widths(
+        ui: &Ui,
+        theme: &Theme,
+        density: ui::Density,
+    ) -> [f32; 6] {
+        WORLD_CAMERA.map(|action| {
+            let (_, label, _) = action.appearance(None, false);
+            ui::button(action.id(), &label)
+                .size(ui.painter(), theme, density)
+                .x
+                .max(density.min_hit().max(30.))
+        })
+    }
+}
+
 fn toolbar(
     ui: &Ui,
-    area: Rect,
+    place: Room<'_>,
     actions: &[Action],
     camera: Option<u8>,
     pinned: bool,
     caption: Option<&str>,
     theme: &Theme,
 ) -> Option<Control> {
+    let area = match place {
+        Room::Free(area) => area,
+        Room::World(top) => top.bounds,
+    };
     if actions.is_empty() {
         if let Some(caption) = caption {
             draw_caption(ui, area, caption, theme);
@@ -721,7 +770,11 @@ fn toolbar(
     }
     let density = ui::Density::of(ui);
     let side = density.min_hit().max(30.);
-    let pad = 3.;
+    let pad = if matches!(place, Room::World(_)) {
+        0.
+    } else {
+        3.
+    };
     let room = area.shrink(pad);
     if room.width() < side || room.height() < side {
         return None;
@@ -746,50 +799,44 @@ fn toolbar(
         })
         .collect::<Vec<_>>();
     // On a phone, keep the six camera actions in two balanced rows.
-    let half = items.len().div_ceil(2);
-    let total: f32 = items.iter().map(|item| item.4).sum();
-    let wrap = actions == WORLD_CAMERA
-        && total > room.width()
-        && items
-            .chunks(half)
-            .all(|row| row.iter().map(|item| item.4).sum::<f32>() <= room.width());
-    let layout = |compact: bool| {
-        let mut at = room.min;
-        let mut bounds = Rect::NOTHING;
-        let mut buttons = Vec::with_capacity(items.len());
-        for &(_, _, _, _, width) in &items {
-            let width = if compact || width > room.width() {
-                side
-            } else {
-                width
-            };
-            if at.x + width > room.right() || (!compact && wrap && buttons.len() == half) {
-                at.x = room.left();
-                at.y += side;
+    let (bar, buttons) = if let Room::World(top) = place {
+        (top.bounds, top.buttons.to_vec())
+    } else {
+        let layout = |compact: bool| {
+            let mut at = room.min;
+            let mut bounds = Rect::NOTHING;
+            let mut buttons = Vec::with_capacity(items.len());
+            for &(_, _, _, _, width) in &items {
+                let width = if compact || width > room.width() {
+                    side
+                } else {
+                    width
+                };
+                if at.x + width > room.right() {
+                    at.x = room.left();
+                    at.y += side;
+                }
+                let rect = Rect::from_min_size(at, vec2(width, side));
+                bounds = bounds.union(rect);
+                buttons.push(rect);
+                at.x += width;
             }
-            let rect = Rect::from_min_size(at, vec2(width, side));
-            bounds = bounds.union(rect);
-            buttons.push(rect);
-            at.x += width;
+            (bounds.expand(pad), buttons)
+        };
+        let (mut bar, mut buttons) = layout(false);
+        if !area.contains_rect(bar) {
+            (bar, buttons) = layout(true);
         }
-        (bounds.expand(pad), buttons)
+        if !area.contains_rect(bar) {
+            return None;
+        }
+        (bar, buttons)
     };
-    let (mut bar, mut buttons) = layout(false);
-    if !area.contains_rect(bar) {
-        (bar, buttons) = layout(true);
-    }
-    if !area.contains_rect(bar) {
-        return None;
-    }
     let painter = ui.painter().with_clip_rect(area);
     let radius = theme.corner(Radius::Lg);
     painter.rect_filled(bar, radius, theme.panel);
     painter.rect_stroke(bar, radius, theme.hairline(), StrokeKind::Inside);
     sue_wm::cover::cover(ui.ctx(), ui.layer_id(), bar);
-    if actions == WORLD_CAMERA {
-        let slot = ui.scope_id().with("sue-world-camera-area");
-        ui.data_mut(|data| data.insert_temp(slot, Some(bar)));
-    }
     let mut picked = None;
     for ((action, icon, label, selected, _), rect) in items.into_iter().zip(buttons) {
         if matches!(action, Action::Focus | Action::Restore) || WORLD_CAMERA.contains(&action) {
@@ -806,6 +853,7 @@ fn toolbar(
             let hint = match action {
                 Action::Pose => tr!("pose-manipulate-hint"),
                 Action::Camera => tr!("pose-camera-hint"),
+                Action::Key(_) => tr!("figure-key-help"),
                 Action::Orbit => tr!("pose-camera-orbit"),
                 Action::Pan => tr!("pose-camera-pan"),
                 Action::Dolly => tr!("pose-camera-zoom"),

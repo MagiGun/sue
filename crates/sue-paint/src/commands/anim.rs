@@ -688,6 +688,10 @@ fn looping(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
+fn goto_frame(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.ask_goto_frame(&cx.world.arena);
+}
+
 /// Go to Start, Go to End, Previous Frame and Next Frame.
 fn go(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
     let Some(here) = paint.here(&cx.world.arena) else {
@@ -1341,6 +1345,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     c("anim.graph", "graph-editor", "graph", graph)
         .state(graph_state)
         .with(Flags::PALETTE),
+    c(
+        "anim.goto",
+        "go-to-frame-ellipsis",
+        "palette-timeline",
+        goto_frame,
+    )
+    .state(on_timeline)
+    .with(Flags::PALETTE),
     c("anim.pins", "anim-pins-open", "pin", pins)
         .state(doc_open)
         .with(Flags::PALETTE),

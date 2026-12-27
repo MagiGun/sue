@@ -567,10 +567,13 @@ impl Dialog {
             Dialog::Anim(dialog) => Look::new(
                 dialog.title(),
                 Width::Points(dialog.size().x),
-                if matches!(**dialog, AnimDialog::StopTimelapse(..)) {
-                    Footer::none()
-                } else {
-                    ok()
+                match **dialog {
+                    AnimDialog::StopTimelapse(..) => Footer::none(),
+                    AnimDialog::GoToFrame(_) => Footer {
+                        accept: Some(tr!("go-to-frame-go")),
+                        ..Footer::ok_cancel()
+                    },
+                    _ => ok(),
                 },
             ),
             Dialog::Fonts(_) => Look::new(
@@ -637,7 +640,7 @@ impl SuePaint {
         // window would come up behind the working window.
         .host(
             if matches!(dialog, Dialog::Pressure(_))
-                || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_)))
+                || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_)))
             {
                 DialogHost::Embedded
             } else {
@@ -650,6 +653,11 @@ impl SuePaint {
         .resizable();
         if let Some(label) = &look.footer.accept {
             host = host.accept(label.clone());
+        }
+        if let Dialog::Anim(anim) = &dialog
+            && let AnimDialog::GoToFrame(form) = anim.as_ref()
+        {
+            host = host.accept_enabled(form.valid());
         }
         if let Some(label) = &look.footer.extra {
             host = host.extra(label.clone());

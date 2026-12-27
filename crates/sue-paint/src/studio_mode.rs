@@ -15,7 +15,10 @@
 //! with Fingers off, a finger moves the view and only the pen draws;
 //! two fingers pan, pinch and turn the view as the settings allow.
 
+mod pose;
 mod workspace;
+
+pub(crate) use pose::PoseKey;
 
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, TouchPhase, Ui, Vec2, pos2, vec2};
 use sue_rice::{RiceDeclaration, RiceParameter, RiceSchema, RiceValue, SetRiceValue};
@@ -69,6 +72,8 @@ const SELECTION: [Action; 2] = [
 struct StripFit {
     row: usize,
     selection: usize,
+    pen_in_row: bool,
+    timing: bool,
 }
 
 /// Wrap the modifier keys and shortcuts into columns in landscape.
@@ -109,12 +114,14 @@ impl StripFit {
         Self {
             row: (row.width() / TARGET).floor() as usize,
             selection: tools.saturating_sub(4).min(SELECTION.len()),
+            pen_in_row: false,
+            timing: false,
         }
     }
 
     fn actions(self) -> impl Iterator<Item = Action> {
         use Action::{Command, Panel};
-        [
+        let mut panels = [
             Panel(
                 Sheet::ToolSettings,
                 Icon::PaletteToolProperty,
@@ -137,19 +144,29 @@ impl StripFit {
                 "studio-layer-property",
             ),
             Panel(Sheet::Timeline, Icon::PaletteTimeline, "timeline"),
-        ]
-        .into_iter()
-        .chain(SELECTION.into_iter().skip(self.selection))
-        .chain(
-            [
-                "select.all",
-                "edit.copy",
-                "edit.cut",
-                "edit.paste",
-                "file.timelapse.record",
-            ]
-            .map(Command),
-        )
+        ];
+        // Keep timing one tap away on narrow animation canvases. Navigator
+        // moves to the same overflow menu that would hold the timeline.
+        if self.timing && self.row < panels.len() {
+            panels.swap(1, 9);
+        }
+        panels
+            .into_iter()
+            .chain(
+                self.pen_in_row
+                    .then_some(Panel(Sheet::Tools, Icon::ToolPen, "simple-pens")),
+            )
+            .chain(SELECTION.into_iter().skip(self.selection))
+            .chain(
+                [
+                    "select.all",
+                    "edit.copy",
+                    "edit.cut",
+                    "edit.paste",
+                    "file.timelapse.record",
+                ]
+                .map(Command),
+            )
     }
 }
 
@@ -512,6 +529,10 @@ impl SuePaint {
             let key_width = (bottom.width() / 7.).min(ROW);
             bottom.max.x -= key_width;
             self.touch.strip = StripFit::new(bottom, column);
+            self.touch.strip.timing = self.timeline_on
+                && self
+                    .picture()
+                    .is_some_and(|page| crate::anim::timeline(&cx.world.arena, page).is_some());
         }
         let mut swipe = area;
         swipe.min.y = swipe.top().max(self.viewport.top());
@@ -533,7 +554,7 @@ impl SuePaint {
         self.bare = false;
         if !self.touch.fullscreen {
             let facts = Facts::of(cx);
-            self.tool_column(ui, column, &facts, theme);
+            self.tool_column(ui, column, &facts, theme, &mut run);
             bars::band(ui, bottom, theme);
             let fit = self.touch.strip;
             let count = fit.actions().count().min(fit.row);
@@ -629,13 +650,30 @@ impl SuePaint {
 
     /// Buttons take their own space before allocating the pair of sliders.
     /// The color button is anchored to the foot of the column.
-    fn tool_column(&mut self, ui: &mut Ui, column: Rect, facts: &Facts<'_>, theme: &Theme) {
+    fn tool_column(
+        &mut self,
+        ui: &mut Ui,
+        column: Rect,
+        facts: &Facts<'_>,
+        theme: &Theme,
+        run: &mut Option<String>,
+    ) {
         ui.painter()
             .rect_filled(column, CornerRadius::ZERO, theme.panel);
         sue_wm::cover::cover(ui.ctx(), ui.layer_id(), column);
         ui.painter()
             .vline(column.right(), column.y_range(), theme.hairline());
-        let (pad, gap) = (4.0, 2.0);
+        let rail = self.pose_rail(facts.arena, column);
+        let layout = rail.as_ref().map(|rail| rail.fit);
+        if let Some(fit) = layout {
+            self.touch.strip.selection = fit.selection;
+            self.touch.strip.pen_in_row = !fit.pen;
+        }
+        let (pad, gap) = if layout.is_some() {
+            pose::Fit::spacing(column.height())
+        } else {
+            (4., 2.)
+        };
         let button = ((column.height() - pad * 2.0 - gap * 3.0) / 4.0).clamp(0.0, TARGET);
         let x = column.center().x;
         let mut y = column.top() + pad;
@@ -658,19 +696,21 @@ impl SuePaint {
         {
             self.toggle_sheet(Sheet::Menu);
         }
-        if ui::icon_button("sue-paint-studio-swap", Icon::Swap, &tr!("simple-swap"))
-            .selected(tool == Tool::Eraser)
-            .min_icon_size(GLYPH)
-            .show_at(ui, next(button), theme)
-            .clicked()
+        if layout.is_none_or(|fit| fit.swap)
+            && ui::icon_button("sue-paint-studio-swap", Icon::Swap, &tr!("simple-swap"))
+                .selected(tool == Tool::Eraser)
+                .min_icon_size(GLYPH)
+                .show_at(ui, next(button), theme)
+                .clicked()
         {
             self.swap_eraser();
         }
-        if ui::icon_button("sue-paint-studio-pen", tool_glyph(pen), &tr!("simple-pens"))
-            .selected(tool == pen)
-            .min_icon_size(GLYPH)
-            .show_at(ui, next(button), theme)
-            .clicked()
+        if layout.is_none_or(|fit| fit.pen)
+            && ui::icon_button("sue-paint-studio-pen", tool_glyph(pen), &tr!("simple-pens"))
+                .selected(tool == pen)
+                .min_icon_size(GLYPH)
+                .show_at(ui, next(button), theme)
+                .clicked()
         {
             if tool == pen {
                 self.toggle_sheet(Sheet::Tools);
@@ -688,7 +728,15 @@ impl SuePaint {
             pos2(x, column.bottom() - button / 2.0 - pad),
             vec2(TARGET, button),
         );
-        self.color_swatch(ui, color, theme);
+        if layout.is_none_or(|fit| fit.swatch) {
+            self.color_swatch(ui, color, theme);
+        }
+        if let Some(rail) = rail {
+            if let Some(command) = rail.show(ui, theme, || next(button)) {
+                self.choose_action(Action::Command(command), run);
+            }
+            return;
+        }
         let caption = theme.text_size(TextRole::Caption) * 2.0 + gap;
         let remaining = color.top() - column.top() - pad - (button + gap) * (3 + count) as f32;
         let lane = remaining / 2.0 - caption - 2.0 * gap;

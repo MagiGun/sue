@@ -40,6 +40,7 @@ pub(crate) mod puppet;
 mod shape;
 pub(crate) use shape::FigureDraft;
 pub(crate) use tools::three::PoseControls;
+pub(crate) mod stage;
 mod status;
 mod tabs;
 mod tools;
@@ -228,6 +229,9 @@ impl SuePaint {
             }
             return;
         };
+        let stage = self.stage(ui, viewport, &cx.world.arena, theme);
+        let viewport = stage.canvas;
+        self.viewport = viewport;
         let (hide, ready, leaving) = (self.hide, self.ready, self.leaving());
         if let Some(doc) = self.doc_mut() {
             if let Some(previous) = doc.fit_viewport.replace(viewport.size()) {
@@ -270,13 +274,19 @@ impl SuePaint {
         self.warp_ui(ui, viewport, size, cx, theme);
         self.selection_launcher(ui, viewport, size, cx, theme);
         self.text_launcher(ui, viewport, size, cx, theme);
-        if !self.pose_controls_ui(ui, viewport, size, cx, theme) {
+        if !self.pose_controls_ui(ui, &stage, size, cx, theme) {
             self.object_launcher(ui, viewport, size, cx, theme);
         }
         self.light_table_launcher(ui, viewport, size, cx, theme);
         self.placement_ui(ui, viewport, size, cx, theme);
         self.pose_drop_ui(ui, &response, size, cx, theme);
-        self.world_strip(ui, viewport, size, cx, theme);
+        if stage.density == sue_wm::ui::Density::Touch {
+            stage
+                .density
+                .scope(ui, |ui| self.world_strip(ui, &stage, size, cx, theme));
+        } else {
+            self.world_strip(ui, &stage, size, cx, theme);
+        }
         self.world_return_ui(ui, viewport, cx, theme);
         if self.ruler_bar {
             self.ruler_bars(ui, viewport, size, theme);

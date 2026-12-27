@@ -312,6 +312,39 @@ impl SueApplet for SuePaint {
         self.picture()
     }
 
+    fn active_item(&self) -> Option<EntityId> {
+        self.layer()
+    }
+
+    fn playhead(&self, arena: &sue_core::Arena) -> Option<sue_wm::PlaybackCursor> {
+        let doc = self.doc()?;
+        crate::anim::timeline(arena, doc.picture)?;
+        Some(sue_wm::PlaybackCursor {
+            frame: doc.frame,
+            playing: doc.playing.is_some(),
+            enabled: self.timeline_on,
+        })
+    }
+
+    fn set_playhead(&mut self, arena: &sue_core::Arena, frame: u32) -> bool {
+        let Some(picture) = self.picture() else {
+            return false;
+        };
+        if !self.timeline_on
+            || self.captures_keys()
+            || self.holds_preview()
+            || self.world_stroke_active()
+            || crate::anim::timeline(arena, picture).is_none()
+            || frame >= crate::anim::length(arena, picture)
+        {
+            return false;
+        }
+        self.go_to_frame(arena, i64::from(frame));
+        self.timeline_view.reveal_current();
+        self.doc()
+            .is_some_and(|doc| doc.frame == frame && doc.playing.is_none())
+    }
+
     /// Each canvas has its own history; the pages of a story share the
     /// story's, as a comic's pages share their Page Manager.
     fn history_scope(&self, arena: &sue_core::Arena) -> Option<EntityId> {

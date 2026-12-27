@@ -357,6 +357,17 @@ near 0.5 and regions false for a photograph. The layer action works on
 all the raster's painted pixels subject to its mask. To work inside a
 live canvas selection use the command `edit.shading` and its dialog.
 
+## Move the editor playhead
+
+Use `sue_canvas` with `{"action":"seek","frame":47}` to stop playback
+and show displayed frame 48. This follows the same cel or lock as
+scrubbing. It leaves the artwork and undo history alone. Read
+`active_layer`, `timeline.frame`, `timeline.playing` and
+`timeline.enabled` in the reply or in `sue_state`. Positions are
+zero-based. A disabled timeline, unfinished edit or out-of-range
+position rejects the request. For a matching proof pass the returned
+frame to `sue_preview`. Its default remains frame zero.
+
 ## Inspect and move one exposure
 
 Use `sue_canvas` with `{"action":"exposures"}` to list linked animation

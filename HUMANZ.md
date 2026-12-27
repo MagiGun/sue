@@ -5260,3 +5260,13 @@ Color resources 1039 and 1041 follow the Adobe Photoshop File Formats
 Specification. The writer stores RGB over white only for the merged
 preview. Tests compare the editable result with straight pixels and
 the merged image with its separately quantized representation.
+
+### Touch Studio and the playhead
+
+The main canvas stage reserves space for World controls before fitting
+the view or mapping pen input. Short landscape screens can put controls
+at the sides. Temporary pointer gestures keep the same drawing rectangle.
+The handheld Studio column reads figure timing from the current playhead.
+The timeline reveals a requested destination even after a manual pan.
+The editor and local MCP session use the same frame change path. MCP
+frame indices remain zero based. The dialog displays one based numbers.

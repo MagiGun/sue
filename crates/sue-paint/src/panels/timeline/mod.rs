@@ -98,6 +98,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.prev",
     "anim.next",
     "anim.last",
+    "anim.goto",
     "anim.label",
     "anim.drawing.key",
     "anim.drawing.breakdown",
@@ -343,12 +344,21 @@ impl SuePaint {
             0,
             theme,
         );
-        let tall = Density::of(ui).icon_button() + theme.space(sue_wm::ui::Space::P4);
+        let density = if sue_wm::widgets::is_touch(ui.ctx()) {
+            Density::Touch
+        } else {
+            Density::of(ui)
+        };
+        let tall = density.icon_button() + theme.space(sue_wm::ui::Space::P4);
         let bar = Rect::from_min_max(body.min, pos2(body.right(), body.top() + tall));
         ui.painter()
             .hline(body.x_range(), bar.bottom(), theme.hairline());
         let tracks = Rect::from_min_max(pos2(body.left(), bar.bottom()), body.max);
-        self.timeline_bar(ui, bar, cx, theme);
+        if density == Density::Touch {
+            density.scope(ui, |ui| self.timeline_bar(ui, bar, cx, theme));
+        } else {
+            self.timeline_bar(ui, bar, cx, theme);
+        }
         if self.anim_ui.graph.open && self.graph_ui(ui, tracks, cx, theme) {
             self.anim_ui.frames_at = None;
             self.anim_ui.cel_rows.clear();

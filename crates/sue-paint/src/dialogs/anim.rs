@@ -10,6 +10,8 @@ use super::{Outcome, ok_cancel};
 use crate::doc;
 use crate::studio::SuePaint;
 
+mod goto;
+
 /// Onion Skin Settings, as Clip Studio Paint lays them out: how many cels
 /// show before and after, their colors, and how faint they are.
 pub(super) fn onion_ui(ui: &mut Ui, onion: &mut crate::anim::Onion, theme: &Theme) -> Outcome {
@@ -153,6 +155,8 @@ use sue_wm::ui::{self as wm_ui, TextRole};
 /// A dialog of the timeline, kept while it is open.
 #[derive(Clone, Debug)]
 pub(crate) enum AnimDialog {
+    /// Move the playhead without changing the timeline.
+    GoToFrame(goto::Form),
     /// New Timeline, or Change Settings of the one shown.
     Timeline(TimelineForm),
     /// File, Export Animation, Movie.
@@ -190,6 +194,7 @@ impl AnimDialog {
     /// The dialog's title.
     pub(super) fn title(&self) -> String {
         match self {
+            Self::GoToFrame(_) => tr!("go-to-frame"),
             Self::Timeline(form) if form.new => tr!("new-timeline-2"),
             Self::Timeline(_) => tr!("change-settings"),
             Self::Movie(_) => tr!("movie-export-settings"),
@@ -218,6 +223,7 @@ impl AnimDialog {
     pub(super) fn size(&self) -> egui::Vec2 {
         let row = wm_ui::Density::Regular.row();
         let rows: f32 = match self {
+            Self::GoToFrame(_) => return egui::Vec2::new(row * 11., row * 6.),
             Self::Timeline(_) => 11.5,
             Self::Movie(_) => 10.5,
             Self::Sequence(_) => 14.0,
@@ -237,6 +243,7 @@ impl AnimDialog {
     /// Draws it; the answer says whether it stays open.
     pub(super) fn ui(&mut self, ui: &mut Ui, theme: &Theme, arena: &sue_core::Arena) -> Outcome {
         match self {
+            Self::GoToFrame(form) => form.ui(ui, theme),
             Self::Timeline(form) => timeline_form_ui(ui, form, theme),
             Self::Movie(form) => movie_ui(ui, form, theme),
             Self::Sequence(form) => sequence_ui(ui, form, theme),
@@ -272,6 +279,7 @@ impl SuePaint {
     /// What OK does in a dialog of the timeline.
     pub(super) fn anim_dialog_ok(&mut self, cx: &mut AppletContext<'_>, dialog: AnimDialog) {
         match dialog {
+            AnimDialog::GoToFrame(form) => form.apply(self, &cx.world.arena),
             AnimDialog::Timeline(form) => self.timeline_form_ok(cx, &form),
             AnimDialog::Movie(form) => self.ask_movie_file(cx, form),
             AnimDialog::Sequence(form) => self.ask_sequence_file(cx, form),

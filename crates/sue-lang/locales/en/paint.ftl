@@ -5881,3 +5881,20 @@ psd-profile-ignored = colors from an unsupported or unreadable profile
 
 clip-review-conflict = This file contains two versions of the timing
 clip-report-timing-conflict = Sue and Clip Studio Paint have different cel timing in this file. Sue shows its own timeline. The Clip Studio Paint timing stays unchanged in the copy.
+
+pose-rail-prev = Prev
+pose-rail-part = Joint
+pose-rail-keyed = Keyed
+pose-rail-locked = View
+pose-rail-first = Set the first pose key on frame { $frame }.
+pose-rail-here = Frame { $frame } has a pose key. Tap to update it.
+pose-rail-partial = Frame { $frame } has a partial pose key. Tap to key the whole pose.
+pose-rail-protected = Frame { $frame } is read-only. You can still visit pose keys.
+pose-rail-nav-help = Jump to a pose or joint key on this figure. Skip camera and World placement keys.
+pose-rail-world-pose = Key Figure Pose
+pose-rail-world-place = Key World Placement
+go-to-frame = Go to Frame
+go-to-frame-ellipsis = Go to Frame...
+go-to-frame-go = Go
+go-to-frame-range = Frame (1 to { $last })
+go-to-frame-invalid = Enter a whole number from 1 to { $last }.

@@ -747,6 +747,8 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.prev"),
                         item("anim.next"),
                         item("anim.last"),
+                        SEP,
+                        item("anim.goto"),
                     ],
                 ),
                 sub(
@@ -1471,6 +1473,7 @@ mod tests {
             "anim.prev",
             "anim.next",
             "anim.last",
+            "anim.goto",
             "anim.cel.prev",
             "anim.cel.next",
             "anim.cel.rename_timeline",

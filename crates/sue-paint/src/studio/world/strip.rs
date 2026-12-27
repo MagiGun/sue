@@ -7,7 +7,7 @@ use crate::panels::tool_property::world::{CelAction, CelInfo, Mode};
 use crate::three;
 use egui::{Pos2, Rect, StrokeKind, Ui, vec2};
 use sue_core::EntityId;
-use sue_wm::ui::{self, Density, Radius, Space};
+use sue_wm::ui::{self, Radius, Space};
 use sue_wm::{AppletContext, Theme};
 
 struct Item {
@@ -173,23 +173,23 @@ impl SuePaint {
                     )
                     .enabled(writable),
                 );
-                out.push(
-                    Item::new(
-                        tr!("key-figure"),
-                        tr!("figure-key-help"),
-                        Action::KeyFigure(member),
-                    )
-                    .enabled(writable),
-                );
+                let timing = self
+                    .timeline_time_3d(arena)
+                    .and_then(|t| crate::anim::motion::figure::timing(arena, member, t));
+                let mut key_pose = Item::new(
+                    tr!("key-figure"),
+                    tr!("figure-key-help"),
+                    Action::KeyFigure(member),
+                )
+                .enabled(writable);
+                key_pose.active = crate::studio_mode::PoseKey::at(timing).keyed();
+                out.push(key_pose);
                 additional.push(Item::new(
                     tr!("world-panel-edit"),
                     tr!("world-panel-edit-model"),
                     Action::Edit(member),
                 ));
-                if let Some(keys) = self
-                    .timeline_time_3d(arena)
-                    .and_then(|t| crate::anim::motion::figure::timing(arena, member, t))
-                {
+                if let Some(keys) = timing {
                     for (next, label, active) in [
                         (false, tr!("figure-key-prev"), keys.previous.is_some()),
                         (true, tr!("figure-key-next"), keys.next.is_some()),
@@ -197,7 +197,7 @@ impl SuePaint {
                         additional.push(
                             Item::new(
                                 label,
-                                tr!("figure-key-help"),
+                                tr!("pose-rail-nav-help"),
                                 Action::StepPose(member, next),
                             )
                             .enabled(active),
@@ -267,13 +267,12 @@ impl SuePaint {
     pub(crate) fn world_strip(
         &mut self,
         ui: &mut Ui,
-        viewport: Rect,
+        stage: &crate::canvas::stage::Stage,
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
-        let slot = ui.scope_id().with("sue-world-camera-area");
-        let camera_bar = ui.data_mut(|data| data.remove_temp::<Option<Rect>>(slot).flatten());
+        let viewport = stage.canvas;
         if !self.ready
             || self.touch.fullscreen
             || self.dialog.is_some()
@@ -346,20 +345,15 @@ impl SuePaint {
             return;
         }
         let pad = theme.space(Space::P2);
-        let room = viewport.shrink(theme.space(if self.ruler_bar {
-            Space::P32
-        } else {
-            Space::P8
-        }));
-        if room.width() < 70. || room.height() < if layer == world { 150. } else { 116. } {
+        let Some(room) = stage.actions else {
             return;
-        }
+        };
         let mut items = self.stage_items(arena, world, member);
         if items.is_empty() {
             return;
         }
         let id = egui::Id::unique(("world-strip", world, layer));
-        let density = Density::of(ui);
+        let density = stage.density;
         let more = tr!("world-more");
         let width = |title: &str| {
             ui::button("world-size", title)
@@ -417,65 +411,55 @@ impl SuePaint {
             .iter()
             .map(|item| width(&item.title))
             .collect::<Vec<_>>();
-        let mut total = widths.iter().sum::<f32>();
-        while total
-            + if widths.len() < items.len() {
-                more_size
-            } else {
-                0.
-            }
-            > cap
-            && !widths.is_empty()
-        {
-            total -= widths.pop().unwrap_or_default();
-        }
-        let extra = widths.len() < items.len();
-        if extra {
-            total += more_size;
-        }
-        if total > cap {
-            return;
-        }
         let height = density.control_height().max(density.min_hit());
-        let bar = Rect::from_center_size(
-            room.center_bottom() - egui::Vec2::Y * (height * 0.5 + pad),
-            vec2(total, height) + egui::Vec2::splat(pad + pad),
-        );
-        if layer == world
-            && let Some(doc) = self.doc()
-        {
-            let gap = theme.space(Space::P4);
-            let slot = theme.space(Space::P48);
-            let target_size = vec2((slot * 4.).min(room.width()), height);
-            let right = Rect::from_min_size(
-                room.right_top() - egui::Vec2::X * target_size.x,
-                target_size,
-            );
-            let below = Rect::from_center_size(
-                bar.center_top() - egui::Vec2::Y * (height * 0.5 + gap),
-                target_size,
-            );
-            let target = if camera_bar.is_none_or(|top| !top.expand(gap).intersects(right)) {
-                right
-            } else {
-                below
-            };
-            if room.contains_rect(target)
-                && camera_bar.is_none_or(|top| !top.expand(gap).intersects(target))
-            {
-                let mut members = world::members(arena, doc.picture, world);
-                if !members.is_empty() {
-                    members.reverse();
-                    crate::launchers::note(ui.ctx(), target);
-                    sue_wm::cover::cover(ui.ctx(), ui.layer_id(), target);
-                    let chosen =
-                        self.extras
-                            .world
-                            .pick_member_at(ui, theme, arena, &members, Some(target));
-                    if Some(chosen) != member {
-                        self.pose_controls.arrange_world();
-                    }
+        let bar;
+        let extra;
+        if stage.column {
+            let rows = ((room.height() - 2. * pad) / height).floor() as usize;
+            if rows == 0 || more_size > cap {
+                return;
+            }
+            let fit = widths.iter().take(rows).take_while(|&&w| w <= cap).count();
+            extra = fit < items.len();
+            widths.truncate(fit.min(rows - usize::from(extra)));
+            let used = (widths.len() + usize::from(extra)) as f32 * height + 2. * pad;
+            bar = Rect::from_center_size(room.center(), vec2(room.width(), used));
+            widths.fill(cap);
+        } else {
+            let mut total = widths.iter().sum::<f32>();
+            while total
+                + if widths.len() < items.len() {
+                    more_size
+                } else {
+                    0.
                 }
+                > cap
+                && !widths.is_empty()
+            {
+                total -= widths.pop().unwrap_or_default();
+            }
+            extra = widths.len() < items.len();
+            if extra {
+                total += more_size;
+            }
+            if total > cap {
+                return;
+            }
+            let outer = total + 2. * pad;
+            bar = Rect::from_center_size(room.center(), vec2(outer, room.height()));
+        }
+        if layer == world
+            && let Some(target) = stage.picker
+            && !stage.members.is_empty()
+        {
+            crate::launchers::note(ui.ctx(), target);
+            sue_wm::cover::cover(ui.ctx(), ui.layer_id(), target);
+            let chosen =
+                self.extras
+                    .world
+                    .pick_member_at(ui, theme, arena, &stage.members, Some(target));
+            if Some(chosen) != member {
+                self.pose_controls.arrange_world();
             }
         }
         let inner = bar.shrink(pad);
@@ -490,9 +474,9 @@ impl SuePaint {
         crate::launchers::note(ui.ctx(), bar);
         sue_wm::cover::cover(ui.ctx(), ui.layer_id(), bar);
         let mut clicked = None;
-        let mut x = inner.left();
+        let mut origin = inner.min;
         for (i, (&width, item)) in widths.iter().zip(&items).enumerate() {
-            let at = Rect::from_min_size(egui::pos2(x, inner.top()), vec2(width, height));
+            let at = Rect::from_min_size(origin, vec2(width, height));
             let button = if matches!(item.action, Action::Arrange(_)) || item.active {
                 ui::toggle_button(id.with(i), &item.title, item.active)
             } else {
@@ -506,19 +490,32 @@ impl SuePaint {
             {
                 clicked = Some(item.action);
             }
-            x += width;
+            if stage.column {
+                origin.y += height;
+            } else {
+                origin.x += width;
+            }
         }
         if extra {
-            let at = Rect::from_min_max(egui::pos2(x, inner.top()), inner.max);
+            let at = Rect::from_min_max(origin, inner.max);
             let answer = ui::button(id.with("more"), &more).show_at(ui, at, theme);
             self.extras.world.choices(answer, theme, |ui| {
                 for (index, item) in items.iter().enumerate().skip(widths.len()) {
-                    if ui::list_row(index, &item.title)
+                    // The strip's short captions are ambiguous side by side.
+                    let title = match item.action {
+                        Action::KeyFigure(_) => tr!("pose-rail-world-pose"),
+                        Action::KeyMember(_) => tr!("pose-rail-world-place"),
+                        _ => item.title.clone(),
+                    };
+                    let response = ui::list_row(index, &title)
                         .enabled(item.enabled)
+                        .selected(
+                            item.active
+                                && !matches!(item.action, Action::KeyMember(_) | Action::Key),
+                        )
                         .show(ui, theme)
-                        .response
-                        .clicked()
-                    {
+                        .response;
+                    if response.on_hover_text(&item.hint).clicked() {
                         return Some(item.action);
                     }
                 }

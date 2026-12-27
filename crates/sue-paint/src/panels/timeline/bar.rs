@@ -1,12 +1,9 @@
-//! The Timeline palette's bar: its buttons in Clip Studio Paint's order
-//! (the timeline, zoom, playback, cels, onion skin), each with its name
-//! and key on hover; the buttons that do not fit go under a More button;
-//! at the right, the frame shown and the playback range in the chosen
-//! unit, and while it plays, the frames a second it reaches.
+//! The Timeline palette's bar. On touch screens an existing timeline
+//! puts playback first. Other buttons stay available under More.
 
-use egui::{Align2, Rect, pos2};
+use egui::{Rect, pos2, vec2};
 use sue_wm::icons::Icon;
-use sue_wm::ui::{self as wm_ui, Density, Space, TextRole};
+use sue_wm::ui::{self as wm_ui, Density, Space};
 use sue_wm::{AppletContext, Theme};
 
 use super::TimeUnit;
@@ -16,6 +13,76 @@ use crate::studio::SuePaint;
 /// A button of the bar: its icon's stable name, its command, and whether
 /// it is lit. `None` starts a new group.
 type Button = Option<(&'static str, &'static str, bool)>;
+
+#[cfg(test)]
+mod tests;
+
+/// Both layouts use the same commands and selection state. On touch
+/// screens New stays first until the picture has a timeline.
+fn controls(
+    transport_first: bool,
+    graph_open: bool,
+    playing: bool,
+    looping: bool,
+    edits: &[Button],
+) -> impl Iterator<Item = Button> {
+    let new = Some(("timeline-new", "anim.timeline.new", false));
+    let graph = Some(("graph", "anim.graph", graph_open));
+    let settings = Some(("settings", "anim.timeline.settings", false));
+    let folder = Some(("animation-folder", "anim.layer.folder", false));
+    let zoom_out = Some(("zoom-out", "anim.zoom_out", false));
+    let zoom_in = Some(("zoom-in", "anim.zoom_in", false));
+    let first = Some(("frame-first", "anim.first", false));
+    let prev = Some(("frame-prev", "anim.prev", false));
+    let play = Some((if playing { "stop" } else { "play" }, "anim.play", playing));
+    let next = Some(("frame-next", "anim.next", false));
+    let last = Some(("frame-last", "anim.last", false));
+    let repeat = Some(("loop", "anim.loop", looping));
+    let buttons = if transport_first {
+        [
+            prev, play, next, graph, repeat, None, first, last, zoom_out, zoom_in, None, new,
+            settings, folder,
+        ]
+    } else {
+        [
+            new, graph, settings, folder, None, zoom_out, zoom_in, None, first, prev, play, next,
+            last, repeat,
+        ]
+    };
+    // The graph has its own channel-scoped key controls. Keep edits
+    // to hidden cel tracks out of both the bar and its menu.
+    let edits: &[Button] = if graph_open { &[] } else { edits };
+    buttons.into_iter().chain(edits.iter().copied())
+}
+
+/// Reserve the transport and More before measuring text. A stable share
+/// keeps controls still as the frame, held cel and playback rate change.
+fn touch_readout(width: f32, side: f32, gap: f32, group: f32) -> f32 {
+    let controls = group + 3.0 * (side + gap) + side;
+    (width - controls).min(width * 0.34).max(0.0)
+}
+
+/// When a separator fits but its button does not, send both to More.
+/// The last button also needs a gap before More.
+fn touch_fits(button: Button, room: f32, side: f32, gap: f32, group: f32) -> bool {
+    let separator = if button.is_none() { group } else { 0.0 };
+    separator + side + gap <= room
+}
+
+/// Use the chosen unit where possible, falling back to a one-based
+/// frame number on very narrow sheets with a long time code.
+fn fit_readout(
+    full: String,
+    current: String,
+    frame: u32,
+    room: f32,
+    width: impl Fn(&str) -> f32,
+) -> Option<String> {
+    [full, current]
+        .into_iter()
+        .chain(std::iter::once_with(|| TimeUnit::Frames.show(frame, 1)))
+        .find(|text| width(text) <= room)
+}
 
 /// An icon of the shared set by its stable name.
 pub(crate) fn icon(name: &str) -> Icon {
@@ -93,27 +160,11 @@ impl SuePaint {
                 .is_ok_and(anim::motion::keyframes_on)
         });
         let lock = self.locked_cel(&cx.world.arena);
-        let buttons: [Button; 26] = [
-            Some(("timeline-new", "anim.timeline.new", false)),
-            Some((
-                "graph",
-                "anim.graph",
-                self.anim_ui.graph.open && here.is_some(),
-            )),
-            Some(("settings", "anim.timeline.settings", false)),
-            Some(("animation-folder", "anim.layer.folder", false)),
-            None,
-            Some(("zoom-out", "anim.zoom_out", false)),
-            Some(("zoom-in", "anim.zoom_in", false)),
-            None,
-            Some(("frame-first", "anim.first", false)),
-            Some(("frame-prev", "anim.prev", false)),
-            // One button, as in Clip Studio Paint: Play, and Stop while
-            // it plays.
-            Some((if playing { "stop" } else { "play" }, "anim.play", playing)),
-            Some(("frame-next", "anim.next", false)),
-            Some(("frame-last", "anim.last", false)),
-            Some(("loop", "anim.loop", self.looping)),
+        let density = Density::of(ui);
+        let touch = density == Density::Touch;
+        let transport_first = touch && here.is_some();
+        let graph = self.anim_ui.graph.open && here.is_some();
+        let edits: [Button; 12] = [
             None,
             Some(("cel-new", "anim.cel.new", false)),
             Some(("cel-specify", "anim.cel.list", false)),
@@ -129,21 +180,20 @@ impl SuePaint {
             None,
             Some(("onion-skin", "anim.onion", self.onion)),
         ];
-        let density = Density::of(ui);
         let side = density.icon_button();
         let gap = theme.space(Space::P2);
         let group = theme.space(Space::P8);
         // The readout at the right: the frame shown, then the playback
         // range, in the unit chosen.
-        let has_timeline = here.is_some();
-        let readout = here.map(|(picture, sequence, length)| {
+        let (readout, readout_width) = here.map_or((None, 0.0), |(picture, sequence, length)| {
             let fps = anim::fps(sequence).round().max(1.0) as u32;
             let unit = self.anim_ui.unit;
             let frame = self.doc().map_or(0, |doc| doc.frame);
             let (start, end) = anim::setup::Settings::of(&cx.world.arena, picture).range(length);
+            let current = unit.show(frame, fps);
             let mut text = format!(
                 "{}   {} {}  {}",
-                unit.show(frame, fps),
+                current,
                 unit.show(start, fps),
                 tr!("to"),
                 unit.show(end, fps),
@@ -160,69 +210,57 @@ impl SuePaint {
             if unit == TimeUnit::Seconds {
                 text = format!("{text}   ({})", tr!("seconds-and-frames"));
             }
-            text
-        });
-        let font = theme.text_font(TextRole::Caption);
-        // Show the held drawing as well as the frame number when both
-        // fit. Reserve enough space to reach the overflow on a phone.
-        let readout = readout.and_then(|mut text| {
+            // Show the held drawing as well as the frame number when both fit.
+            let reserved = touch_readout(bar.width(), side, gap, group);
             let width = |s: &str| {
-                ui.painter()
-                    .layout_no_wrap(s.to_owned(), font.clone(), theme.text)
-                    .size()
+                wm_ui::button("timeline-goto", s)
+                    .size(ui.painter(), theme, density)
                     .x
-                    + 2. * group
             };
             if let Some(cel) = lock
                 && !playing
                 && let Ok(layer) = cx.world.arena.get_by_id(cel)
             {
                 let named = format!("{text}   {}", tr!("timeline-held-cel", name = layer.name()));
-                if width(&named) < bar.width() * 0.42 {
+                let cap = if touch { reserved } else { bar.width() * 0.42 };
+                if width(&named) < cap {
                     text = named;
                 }
             }
-            (width(&text) + 2. * side + 2. * group <= bar.width()).then_some(text)
-        });
-        let readout_width = readout.as_ref().map_or(0.0, |text| {
-            ui.painter()
-                .layout_no_wrap(text.clone(), font.clone(), theme.text)
-                .size()
-                .x
-                + group * 2.0
+            if touch {
+                return (fit_readout(text, current, frame, reserved, width), reserved);
+            }
+            let measured = width(&text);
+            if measured + 2. * side + 2. * group <= bar.width() {
+                (Some(text), measured)
+            } else {
+                (None, 0.0)
+            }
         });
         let limit = bar.right() - readout_width - side;
         let top = bar.center().y - side / 2.0;
         let mut x = bar.left() + group;
         let mut run = None;
         let mut overflow: Vec<Option<&'static str>> = Vec::new();
-        for button in buttons {
-            // The graph has its own channel-scoped key controls. Edits
-            // to hidden cel tracks do not belong in its toolbar.
-            if self.anim_ui.graph.open
-                && has_timeline
-                && matches!(button, Some((_, "anim.cel.new", _)))
-            {
-                break;
+        for button in controls(transport_first, graph, playing, self.looping, &edits) {
+            let fits = if touch || readout.is_some() {
+                touch_fits(button, limit - x, side, gap, group)
+            } else {
+                button.is_none() || x + side <= limit
+            };
+            if !overflow.is_empty() || !fits {
+                overflow.push(button.map(|(_, command, _)| command));
+                continue;
             }
             let Some((icon_name, command, lit)) = button else {
-                if !overflow.is_empty() {
-                    overflow.push(None);
-                }
-                if overflow.is_empty() {
-                    ui.painter().vline(
-                        x + group / 2.0 - gap,
-                        (top + gap)..=(top + side - gap),
-                        theme.hairline(),
-                    );
-                    x += group;
-                }
+                ui.painter().vline(
+                    x + group / 2.0 - gap,
+                    (top + gap)..=(top + side - gap),
+                    theme.hairline(),
+                );
+                x += group;
                 continue;
             };
-            if x + side > limit || !overflow.is_empty() {
-                overflow.push(Some(command));
-                continue;
-            }
             let rect = Rect::from_min_size(pos2(x, top), egui::Vec2::splat(side));
             // Specify Cels opens the list of the folder's cels; it is the
             // palette's own, not a command.
@@ -258,13 +296,22 @@ impl SuePaint {
             }
         }
         if let Some(text) = readout {
-            ui.painter().text(
-                pos2(bar.right() - group, bar.center().y),
-                Align2::RIGHT_CENTER,
-                text,
-                font,
-                theme.text_muted(),
+            let rect = Rect::from_min_size(
+                pos2(bar.right() - readout_width, top),
+                vec2(readout_width, side),
             );
+            let name = Self::button_name("anim.goto");
+            let keys = self.command_keys("anim.goto", &cx.world.rice);
+            let response = wm_ui::button("timeline-goto", &text)
+                .hint(&name)
+                .shortcut(&keys)
+                .show_at(ui, rect, theme);
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} {text}"))
+            });
+            if response.clicked() {
+                run = Some("anim.goto".to_owned());
+            }
         }
         if let Some(command) = run
             && command != "anim.cel.list"
@@ -308,7 +355,11 @@ impl SuePaint {
                 owner: rect,
                 items: &items,
                 state: &|command: &str| registry.state(self, &facts, command),
-                density: Density::Compact,
+                density: if Density::of(ui) == Density::Touch {
+                    Density::Touch
+                } else {
+                    Density::Compact
+                },
             },
             theme,
         );
