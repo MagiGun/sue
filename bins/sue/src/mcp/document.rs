@@ -11,12 +11,14 @@ use sue_wm::ArenaEdit;
 pub(super) fn canvas_tool() -> Tool {
     tool(
         "sue_canvas",
-        "Create a custom picture, add a raster layer, apply Shading Assist to a layer by ID or add a timeline to a still. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
+        "Create a custom picture, add a raster layer, apply or adjust Shading Assist by layer UUID, or shade neighboring flat colors together or add a timeline to a still. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
         json!({
             "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
             "transparent":{"type":"boolean"},"fps":{"type":"integer","minimum":1,"maximum":120},
-        "layer":{"type":"string","description":"Source raster UUID for shade or animation folder UUID for exposures and move_exposure."},
+        "layer":{"type":"string","description":"Source, generated shadow or isolated Normal folder UUID for shade or animation folder UUID for exposures and move_exposure."},
+            "layers":{"type":"array","items":{"type":"string"},"minItems":2,"maxItems":128,"description":"Neighboring flat raster layer UUIDs to light as a group. Omit layer."},
+            "keep_previous":{"type":"boolean","description":"Add a variation and hide the previous shadow. Required to preserve hand-painted shadow edits."},
             "offset":{"type":"integer","minimum":0,"description":"Page offset returned by exposures."},
             "frame":{"type":"integer","minimum":0,"description":"Zero-based position for seek or exposure start for move_exposure."},
             "to_frame":{"type":"integer","minimum":0,"description":"Exact new zero-based start without crossing or replacing another assignment."},
@@ -88,6 +90,25 @@ impl Session {
                 "locked":l.locked,"opacity":l.style.opacity,"blend":l.style.blend.name(),"world_camera":three::world::is_world(arena,l.id),
                 "world":three::world::owner(arena,l.id).map(|id|id.to_string())
             })).collect());
+            if let Some(rows) = status["layers"].as_array_mut() {
+                for (row, layer) in rows.iter_mut().zip(&layers[start..end]) {
+                    row["folder"] = json!(doc::folder_of(arena, layer.id).map(|id| id.to_string()));
+                    row["clip"] = layer.style.clip.into();
+                    if let Some(mask) = doc::mask_of(arena, layer.id) {
+                        row["mask"] = mask.to_string().into();
+                        row["mask_enabled"] = doc::mask_on(arena, layer.id).into();
+                        row["mask_linked"] = doc::mask_linked(arena, layer.id).into();
+                    }
+                    if let Some((id, light)) = arena
+                        .get_by_id(layer.id)
+                        .ok()
+                        .and_then(sue_paint::shading::layer::link)
+                    {
+                        row["light"] = shading::lighting(light);
+                        row["light_source"] = id.to_string().into();
+                    }
+                }
+            }
             if end < layers.len() {
                 status["next_offset"] = end.into();
             }

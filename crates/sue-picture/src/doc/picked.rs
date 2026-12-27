@@ -459,13 +459,14 @@ fn composite_of(arena: &Arena, picture: EntityId, ids: &[EntityId]) -> Option<Ra
 
 /// The properties a raster layer made from others keeps of the one it
 /// stands for: its name, flags and color, not how it was laid on (the
-/// pixels have that baked in) nor its effects.
+/// pixels have that baked in) nor its effects or lighting recipe.
 fn kept_properties(source: &sue_core::Entity) -> Vec<(String, Value)> {
     source
         .properties()
         .iter()
         .filter(|(key, _)| {
             !key.starts_with("effect.")
+                && !key.starts_with("shade.")
                 && *key != super::linked::SOURCE
                 && *key != super::swatches::LINK
                 && ![
@@ -510,6 +511,27 @@ pub fn merge_picked(
     }
     let all = with_members(arena, picture, &picked);
     check_world_selection(arena, picture, &all)?;
+    // Do not remove a light without its base, or bake an image while leaving
+    // its clipped shadow attached to a different drawing.
+    let mut lighting = false;
+    for id in picture::layers(arena, picture) {
+        let Ok(layer) = arena.get_by_id(id) else {
+            continue;
+        };
+        let Some(source) = layer.property("shade.source").and_then(Value::as_entity) else {
+            if layer.property("shade.version").is_some() && all.contains(&id) {
+                return Err(tr!("shade-light-unlinked"));
+            }
+            continue;
+        };
+        if all.contains(&source) != all.contains(&id) {
+            return Err(tr!("shade-merge-pair"));
+        }
+        if all.contains(&id) {
+            crate::shading::timing::check_bake(arena, picture, source, id, true)?;
+            lighting = true;
+        }
+    }
     if let Some(locked) = all
         .iter()
         .filter_map(|id| arena.get_by_id(*id).ok())
@@ -547,14 +569,14 @@ pub fn merge_picked(
                 ))
                 .then(SetProperty::new(into, picture::VISIBLE, true))
                 .then(SetProperty::new(into, picture::CLIP, keep_clip));
-            // Its effects are in the pixels now.
+            // Effects and lighting are in the replacement pixels now.
             let effects: Vec<String> = arena
                 .get_by_id(into)
                 .map(|entity| {
                     entity
                         .properties()
                         .iter()
-                        .filter(|(key, _)| key.starts_with("effect."))
+                        .filter(|(key, _)| key.starts_with("effect.") || key.starts_with("shade."))
                         .map(|(key, _)| key.to_owned())
                         .collect()
                 })
@@ -575,6 +597,9 @@ pub fn merge_picked(
     };
     let gone: Vec<_> = all.iter().copied().filter(|id| *id != into).collect();
     edit = remove_layers(arena, &gone, None, edit);
+    if lighting {
+        edit = crate::shading::timing::remove_tracks(arena, picture, &gone, edit);
+    }
     if let Some(mask) = mask_of(arena, into) {
         // Its mask is in the pixels now.
         edit = edit.then(DespawnEntity::new(mask));

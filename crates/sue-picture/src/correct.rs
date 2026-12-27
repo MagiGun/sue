@@ -770,7 +770,8 @@ pub fn fill_leftover(
 
 /// Select garbage: the specks Remove dust would clear (or, not `ink`, the
 /// holes Fill leftover would fill), as a mask of 255 for each of their
-/// pixels and 0 elsewhere, and how many there are.
+/// pixels and 0 elsewhere, and how many there are. Pass a whole RGBA8
+/// raster or Gray8 layer mask. The mask's value is its coverage.
 #[must_use]
 pub fn dust_mask(
     pixels: &[u8],
@@ -805,8 +806,10 @@ fn dust(
     let (w, h) = (width as usize, height as usize);
     let [x0, y0, x1, y1] = rect.map(|value| value as usize);
     let (x1, y1) = (x1.min(w), y1.min(h));
+    // Alpha is the last channel in RGBA8 and the only one in Gray8.
+    let stride = if pixels.len() == w * h { 1 } else { 4 };
     let wanted: Vec<bool> = (0..w * h)
-        .map(|index| (pixels[index * 4 + 3] > 0) == ink)
+        .map(|index| (pixels[(index + 1) * stride - 1] > 0) == ink)
         .collect();
     let mut found = vec![false; w * h];
     let mut seen = vec![false; w * h];
@@ -1243,6 +1246,12 @@ mod tests {
         let (holes, count) = dust_mask(&pixels, w, h, [0, 0, w, h], 4, false);
         assert_eq!(count, 1, "the paper round the block touches the edge");
         assert_eq!(holes[(10 * w + 10) as usize], 255);
+        let gray: Vec<u8> = pixels.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        assert_eq!(dust_mask(&gray, w, h, [0, 0, w, h], 4, true), (mask, found));
+        assert_eq!(
+            dust_mask(&gray, w, h, [0, 0, w, h], 4, false),
+            (holes, count)
+        );
         // Fill leftover fills the hole only.
         let mut filled = pixels.clone();
         assert_eq!(

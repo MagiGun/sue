@@ -32,6 +32,16 @@ fn on_raster(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     when(raster)
 }
 
+fn can_shade(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    let Basis { raster, .. } = paint.basis(facts.arena);
+    when(
+        raster
+            || paint
+                .layer()
+                .is_some_and(|id| doc::is_folder(facts.arena, id)),
+    )
+}
+
 /// Works while the canvas has a selection.
 fn with_selection(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
     let Basis { selection, .. } = paint.basis(facts.arena);
@@ -888,7 +898,7 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "tool-gradient",
         |paint, cx, _| paint.open_shading(cx),
     )
-    .state(on_raster),
+    .state(can_shade),
     c("edit.colorize", "colorize-ellipsis", "tool-fill", colorize).state(on_raster),
 ];
 

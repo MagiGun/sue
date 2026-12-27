@@ -11,14 +11,14 @@ use std::time::Duration;
 use super::{Dialog, Footer, Outcome};
 use crate::studio::SuePaint;
 use egui::Ui;
-use sue_core::{JobError, JobHandle, JobPool, RasterTile2D};
+use sue_core::{JobError, JobHandle, JobPool};
 use sue_picture::shading::{
     Settings,
-    layer::{self, Prepared},
+    layer::{self, Prepared, Rendered},
 };
 use sue_wm::{AppletContext, Theme, ui};
 
-struct Pending(JobHandle<RasterTile2D>);
+struct Pending(JobHandle<Rendered>);
 impl Drop for Pending {
     fn drop(&mut self) {
         self.0.cancel();
@@ -32,7 +32,8 @@ pub(crate) struct Review {
     light: light::Card,
     settings: Settings,
     pending: Option<Arc<Mutex<Pending>>>,
-    rendered: Option<RasterTile2D>,
+    rendered: Option<Rendered>,
+    variation: bool,
     error: Option<String>,
 }
 impl std::fmt::Debug for Review {
@@ -45,12 +46,14 @@ impl std::fmt::Debug for Review {
 }
 impl Review {
     fn new(source: Prepared, revision: u64) -> Self {
-        let settings = Settings {
+        let settings = source.settings().unwrap_or_else(|| Settings {
             reach: default_reach(source.size()),
             ..Settings::default()
-        };
+        });
+        let variation = source.edited();
         Self {
-            light: light::Card::new(&source),
+            light: light::Card::new(&source, variation),
+            variation,
             source,
             revision,
             settings,
@@ -61,7 +64,15 @@ impl Review {
     }
     pub(super) fn footer(&self) -> Footer {
         Footer {
-            accept: self.pending.is_none().then(|| tr!("shade-apply")),
+            accept: self.pending.is_none().then(|| {
+                if self.variation {
+                    tr!("shade-variation")
+                } else if self.source.shadow().is_some() {
+                    tr!("shade-relight")
+                } else {
+                    tr!("shade-apply")
+                }
+            }),
             cancel: Some(tr!("cancel")),
             ..Footer::default()
         }
@@ -79,7 +90,7 @@ impl Review {
                 if job.is_cancelled() {
                     return Err(tr!("shade-failed"));
                 }
-                source.render(settings)
+                source.generate(settings)
             });
             self.error = None;
             self.pending = Some(Arc::new(Mutex::new(Pending(job))));
@@ -122,6 +133,25 @@ impl Review {
         self.light.show(ui, &mut self.settings, theme);
         let original_reach = default_reach(self.source.size());
         controls(ui, &mut self.settings, original_reach, theme);
+        if self.source.edited() {
+            super::note(ui, &tr!("shade-light-keep"), theme);
+        } else if self.source.shadow().is_some() {
+            if ui::checkbox("shade-keep", &tr!("shade-keep"), self.variation)
+                .show(ui, theme)
+                .clicked()
+            {
+                self.variation = !self.variation;
+                self.light = light::Card::new(&self.source, self.variation);
+            }
+        } else if self.source.grouping() > 0 {
+            super::note(
+                ui,
+                &tr!("shade-wrap-flats", count = self.source.grouping()),
+                theme,
+            );
+        } else {
+            super::note(ui, &tr!("shade-note"), theme);
+        }
         if self.settings != before {
             self.error = None;
             ui.ctx().request_repaint();
@@ -129,25 +159,17 @@ impl Review {
         Outcome::Open
     }
     pub(crate) fn action(&self) -> String {
-        let Settings {
-            angle,
-            elevation,
-            reach,
-            strength,
-            color: [r, g, b],
-            detail,
-            bands,
-            regions,
-        } = self.settings;
-        format!(
-            "shade:v1,{angle},{elevation},{reach},{strength},{r},{g},{b},{detail},{bands},{regions}"
-        )
+        let mode = if self.variation { "keep," } else { "" };
+        format!("shade:{mode}{}", self.settings.recipe())
     }
     pub(crate) fn replay(&mut self, text: &str) -> bool {
-        let Some(settings) = parse(text) else {
+        let keep = text.strip_prefix("keep,");
+        let Some(settings) = parse(keep.unwrap_or(text)) else {
             return false;
         };
         self.settings = settings;
+        self.variation = self.source.edited() || (keep.is_some() && self.source.shadow().is_some());
+        self.light = light::Card::new(&self.source, self.variation);
         true
     }
 }
@@ -157,42 +179,7 @@ fn default_reach([w, h]: [u32; 2]) -> f32 {
 }
 
 fn parse(text: &str) -> Option<Settings> {
-    if text.len() > 200 {
-        return None;
-    }
-    let parts: Vec<_> = text.split(',').collect();
-    let [
-        "v1",
-        angle,
-        elevation,
-        reach,
-        strength,
-        r,
-        g,
-        b,
-        detail,
-        bands,
-        regions,
-    ] = parts.as_slice()
-    else {
-        return None;
-    };
-    let number =
-        |s: &str, lo: f32, hi: f32| s.parse::<f32>().ok().filter(|v| (lo..=hi).contains(v));
-    let bands = bands.parse::<u8>().ok()?;
-    if bands > 8 {
-        return None;
-    }
-    Some(Settings {
-        angle: number(angle, 0., 360.)?,
-        elevation: number(elevation, 0., 90.)?,
-        reach: number(reach, 1., 2048.)?,
-        strength: number(strength, 0., 1.)?,
-        color: [r.parse().ok()?, g.parse().ok()?, b.parse().ok()?],
-        detail: number(detail, 0., 1.)?,
-        bands,
-        regions: regions.parse().ok()?,
-    })
+    Settings::from_recipe(text)
 }
 
 impl SuePaint {
@@ -201,7 +188,8 @@ impl SuePaint {
             return;
         };
         let arena = &cx.world.arena;
-        match layer::prepare(arena, doc.picture, id, doc.selection.as_ref()) {
+        let picked = self.picked_layers(arena);
+        match layer::prepare_picked(arena, doc.picture, id, &picked, doc.selection.as_ref()) {
             Ok(source) => {
                 self.dialog = Some(Dialog::Shade(Box::new(Review::new(
                     source,
@@ -218,11 +206,15 @@ impl SuePaint {
         if review.revision != cx.world.arena.revision()
             || self.layer() != Some(review.source.layer())
             || self.picture() != Some(review.source.picture())
+            || !review.source.matches_input(
+                &self.picked_layers(&cx.world.arena),
+                self.doc().and_then(|doc| doc.selection.as_ref()),
+            )
         {
             cx.fail(tr!("shade-changed"));
             return false;
         }
-        match review.source.insert(&cx.world.arena, tile) {
+        match review.source.apply(&cx.world.arena, tile, review.variation) {
             Ok((edit, id)) => {
                 if Self::apply(cx, edit)
                     && let Some(doc) = self.doc_mut()
@@ -365,6 +357,5 @@ fn controls(ui: &mut Ui, settings: &mut Settings, reach: f32, theme: &Theme) {
                 }
             });
         });
-        form.wide(|ui| super::note(ui, &tr!("shade-note"), theme));
     });
 }

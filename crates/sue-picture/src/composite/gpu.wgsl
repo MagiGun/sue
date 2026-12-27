@@ -30,6 +30,7 @@ const GRADIENT: u32 = 6u;
 const MIXING: u32 = 7u;
 
 const CLIP: u32 = 1u;
+const SHADE: u32 = 2u;
 const MASK: u32 = 4u;
 const TINT: u32 = 8u;
 const EFFECT: u32 = 16u;
@@ -669,6 +670,7 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
         // inlines its 27 modes once, not three times (Direct3D's takes a
         // third less time for it).
         let corrects = kind == CORRECTION || kind == MIXING;
+        let shade = (flags & SHADE) != 0u;
         let strength = opacity * cover * outer;
         var front = vec3<f32>(0.0);
         if (corrects) {
@@ -696,15 +698,18 @@ fn stack(pixel: vec2<i32>, first: u32, count: u32) -> vec4<f32> {
             source.w = source.w * opacity;
             if ((flags & CLIP) != 0u) {
                 source.w = source.w * base_alpha;
-            } else {
+            } else if (!shade) {
                 base_alpha = source.w;
             }
             front = select(source.xyz, source.xyz * source.w, glows(mode));
         }
         let mixed = mix_mode(mode, color.xyz, front);
-        if (corrects) {
-            if (color.w > 0.0 && strength > 0.0) {
-                color = vec4<f32>(color.xyz + (mixed - color.xyz) * strength, color.w);
+        if (corrects || shade) {
+            // A generated light is inside the base's isolated group.
+            // Its alpha already includes the mask and layer opacity.
+            let amount = select(strength, source.w, shade);
+            if (color.w > 0.0 && amount > 0.0) {
+                color = vec4<f32>(color.xyz + (mixed - color.xyz) * amount, color.w);
             }
         } else {
             color = blend_mixed(mode, color, source, mixed);

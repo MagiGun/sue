@@ -155,6 +155,8 @@ pub struct PsdInfo {
 /// data. Keep the list independent of the translated UI reporting it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PsdFeatures {
+    /// A Sue light exported as ordinary clipped pixels without its recipe.
+    pub relight: bool,
     /// Editable text layers.
     pub text: bool,
     /// Layer styles and effects.

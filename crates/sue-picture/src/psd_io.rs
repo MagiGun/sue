@@ -137,6 +137,8 @@ fn emit(
             .map_err(|error| error.to_string())?;
         let effects = !crate::effects::Effects::of(entity, 72.0).is_plain();
         out.features.effects |= effects;
+        out.features.relight |=
+            entity.property("shade.version").is_some() || entity.property("shade.source").is_some();
         out.features.other |= matches!(info.style.blend, BlendMode::GlowDodge | BlendMode::AddGlow);
         let off_frame = view.is_some_and(|frame| frame.hidden.contains(&info.id));
         let active = view.filter(|_| !off_frame);

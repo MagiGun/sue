@@ -19,6 +19,8 @@ struct Input {
     rgba: Vec<u8>,
     mask: Option<Vec<u8>>,
     shown: Vec<u8>,
+    opacity: f32,
+    shadow: Vec<u8>,
     size: [u32; 2],
     scale: f32,
 }
@@ -31,6 +33,7 @@ impl Input {
         let [width, height] = size;
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
         let mut shown = Vec::with_capacity((width * height) as usize);
+        let mut shadow = Vec::with_capacity((width * height) as usize);
         let mut mask = source
             .selection()
             .map(|_| Vec::with_capacity((width * height) as usize));
@@ -46,6 +49,10 @@ impl Input {
                 rgba.extend_from_slice(&input[at]);
                 let opacity = source.mask_at((at % w as usize) as u32, (at / w as usize) as u32);
                 shown.push((opacity * f32::from(input[at][3])).round() as u8);
+                shadow.push(
+                    (255. * source.shadow_at((at % w as usize) as u32, (at / w as usize) as u32))
+                        .round() as u8,
+                );
                 if let (Some(out), Some(sample)) = (&mut mask, source.selection()) {
                     out.push(sample[at]);
                 }
@@ -54,6 +61,8 @@ impl Input {
         Self {
             rgba,
             shown,
+            shadow,
+            opacity: source.base_opacity(),
             mask,
             size,
             scale,
@@ -69,11 +78,12 @@ impl Input {
             && let Some(shadow) =
                 shading::render(&self.rgba, self.size, self.mask.as_deref(), settings)
         {
-            for (dest, src) in bytes
+            for ((dest, src), &existing) in bytes
                 .as_chunks_mut::<4>()
                 .0
                 .iter_mut()
                 .zip(shadow.as_chunks::<4>().0)
+                .zip(&self.shadow)
             {
                 let base = u32::from(dest[3]);
                 if base == 0 {
@@ -81,10 +91,16 @@ impl Input {
                 }
                 // This is a clipped layer. The base supplies alpha once.
                 let alpha = ((u32::from(src[3]) * 255 + base / 2) / base).min(255);
+                let alpha = (alpha * u32::from(existing) + 127) / 255;
                 for k in 0..3 {
                     let mix = 255 * 255 - alpha * (255 - u32::from(src[k]));
                     dest[k] = ((u32::from(dest[k]) * mix + 32512) / 65025) as u8;
                 }
+            }
+        }
+        if self.opacity < 1.0 {
+            for pixel in bytes.as_chunks_mut::<4>().0 {
+                pixel[3] = (f32::from(pixel[3]) * self.opacity).round() as u8;
             }
         }
         ColorImage::from_rgba_unmultiplied(self.size.map(|i| i as usize), &bytes)
@@ -106,9 +122,13 @@ fn aim(config: &mut Settings, vector: Vec2, snap: bool) {
 }
 
 impl Card {
-    pub(super) fn new(source: &Prepared) -> Self {
+    pub(super) fn new(source: &Prepared, variation: bool) -> Self {
+        let mut input = Input::new(source);
+        if variation {
+            input.shadow.fill(255);
+        }
         Self {
-            input: Arc::new(Input::new(source)),
+            input: Arc::new(input),
             original: false,
             current: None,
         }

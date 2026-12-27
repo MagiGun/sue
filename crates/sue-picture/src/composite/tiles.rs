@@ -60,6 +60,7 @@ fn own_key(arena: &Arena, layer: &Layer<'_>) -> u64 {
     )
     .hash(&mut hasher);
     layer.live.is_some().hash(&mut hasher);
+    layer.shade.hash(&mut hasher);
     if let Some(bend) = &layer.bend {
         bend.stamp(&mut hasher);
     }

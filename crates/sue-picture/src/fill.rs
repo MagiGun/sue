@@ -504,11 +504,13 @@ fn dilate(mask: &[bool], width: u32, height: u32, radius: u32) -> Vec<bool> {
     if radius == 0 {
         return mask.to_vec();
     }
-    let (w, h, r) = (width as usize, height as usize, radius as usize);
+    let (w, h) = (width as usize, height as usize);
+    let r = (radius as usize).min(w.max(h));
+    // Each scan rewrites every prefix after the initial zero.
+    let mut prefix = vec![0_u32; w.max(h) + 1];
     let mut across = vec![false; mask.len()];
     for y in 0..h {
         let row = &mask[y * w..(y + 1) * w];
-        let mut prefix = vec![0_u32; w + 1];
         for x in 0..w {
             prefix[x + 1] = prefix[x] + u32::from(row[x]);
         }
@@ -519,7 +521,6 @@ fn dilate(mask: &[bool], width: u32, height: u32, radius: u32) -> Vec<bool> {
     }
     let mut out = vec![false; mask.len()];
     for x in 0..w {
-        let mut prefix = vec![0_u32; h + 1];
         for y in 0..h {
             prefix[y + 1] = prefix[y] + u32::from(across[y * w + x]);
         }
@@ -536,6 +537,7 @@ fn dilate(mask: &[bool], width: u32, height: u32, radius: u32) -> Vec<bool> {
 /// like the seed) count as `gap` pixels thicker while flooding, so small
 /// breaks hold the fill in; the area then grows back up to the lines it
 /// was kept from, and `spread` pixels further, under them.
+/// An ambiguous click between sealed regions leaves the mask empty.
 #[must_use]
 pub fn flood_closing(
     reference: &[u8],
@@ -545,99 +547,20 @@ pub fn flood_closing(
     gap: u32,
     spread: i32,
 ) -> Vec<u8> {
-    let plain = flood(reference, size, seed, tolerance);
-    let [width, height] = size;
     if gap == 0 && spread == 0 {
-        return plain;
+        return flood(reference, size, seed, tolerance);
     }
-    // The area itself, before the one pixel tucked under the lines that
-    // the spread below adds, so a spread of n reaches n pixels further.
+    let [width, height] = size;
+    // Compare once against the actual click, including when the nearest
+    // surviving pixel is a slightly different color within tolerance.
     let joined = flood_joined(reference, size, seed, tolerance);
-    let count = (width * height) as usize;
-    let premultiplied = |index: usize| {
-        let p = &reference[index * 4..index * 4 + 4];
-        let alpha = u32::from(p[3]);
-        [
-            u32::from(p[0]) * alpha / 255,
-            u32::from(p[1]) * alpha / 255,
-            u32::from(p[2]) * alpha / 255,
-            alpha,
-        ]
-    };
-    if seed[0] >= width || seed[1] >= height || reference.len() < count * 4 {
-        return plain;
+    if seed[0] >= width || seed[1] >= height || reference.len() < joined.len() * 4 {
+        return joined;
     }
-    let target = premultiplied((seed[1] * width + seed[0]) as usize);
-    let limit = (tolerance.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let open: Vec<bool> = (0..count)
-        .map(|index| {
-            premultiplied(index)
-                .iter()
-                .zip(target)
-                .all(|(a, b)| a.abs_diff(b) <= limit)
-        })
-        .collect();
-    let mut region: Vec<bool> = if gap > 0 {
-        // Flood where even the thickened lines leave room.
-        let walls: Vec<bool> = open.iter().map(|open| !open).collect();
-        let blocked = dilate(&walls, width, height, gap);
-        let start = (seed[1] * width + seed[0]) as usize;
-        if blocked[start] {
-            joined.iter().map(|value| *value != 0).collect()
-        } else {
-            let mut region = vec![false; count];
-            let mut stack = vec![start];
-            while let Some(index) = stack.pop() {
-                if region[index] || blocked[index] {
-                    continue;
-                }
-                region[index] = true;
-                let (x, y) = (index as u32 % width, index as u32 / width);
-                if x > 0 {
-                    stack.push(index - 1);
-                }
-                if x + 1 < width {
-                    stack.push(index + 1);
-                }
-                if y > 0 {
-                    stack.push(index - width as usize);
-                }
-                if y + 1 < height {
-                    stack.push(index + width as usize);
-                }
-            }
-            // Back out to the lines, through open pixels only.
-            let mut frontier: Vec<usize> = (0..count).filter(|index| region[*index]).collect();
-            for _ in 0..=gap {
-                let mut next = Vec::new();
-                for index in frontier {
-                    let (x, y) = (index as u32 % width, index as u32 / width);
-                    let mut near = Vec::with_capacity(4);
-                    if x > 0 {
-                        near.push(index - 1);
-                    }
-                    if x + 1 < width {
-                        near.push(index + 1);
-                    }
-                    if y > 0 {
-                        near.push(index - width as usize);
-                    }
-                    if y + 1 < height {
-                        near.push(index + width as usize);
-                    }
-                    for neighbor in near {
-                        if !region[neighbor] && open[neighbor] {
-                            region[neighbor] = true;
-                            next.push(neighbor);
-                        }
-                    }
-                }
-                frontier = next;
-            }
-            region
-        }
+    let mut region = if gap == 0 {
+        joined.into_iter().map(|v| v != 0).collect()
     } else {
-        joined.iter().map(|value| *value != 0).collect()
+        close_from_seed(joined, size, seed, gap)
     };
     // Under the lines: one pixel always (as the plain fill), more by a
     // spread above nothing; a spread below nothing pulls the area back
@@ -647,6 +570,137 @@ pub fn flood_closing(
         .into_iter()
         .map(|inside| if inside { 255 } else { 0 })
         .collect()
+}
+
+/// A surviving center has a completely open square of radius r. Every
+/// click in that square can reach it by side steps, even in a corner.
+/// One extra side step reaches curved edges. Remember whether a line
+/// backs that step before allowing a fill out to the canvas boundary.
+fn nearby_centers(
+    walls: &[bool],
+    blocked: &[bool],
+    [width, height]: [u32; 2],
+    [sx, sy]: [u32; 2],
+    gap: u32,
+) -> (Vec<usize>, bool) {
+    let (w, h) = (width as usize, height as usize);
+    let (x, y) = (sx as usize, sy as usize);
+    let start = y * w + x;
+    if !blocked[start] {
+        return (vec![start], true);
+    }
+    let r = gap as usize;
+    let reach = r.saturating_add(1);
+    let mut nearest = Vec::new();
+    let mut allow_exterior = false;
+    let mut best = (usize::MAX, usize::MAX);
+    for cy in y.saturating_sub(reach)..=y.saturating_add(reach).min(h - 1) {
+        for cx in x.saturating_sub(reach)..=x.saturating_add(reach).min(w - 1) {
+            let index = cy * w + cx;
+            if blocked[index] {
+                continue;
+            }
+            let dx = x.abs_diff(cx);
+            let dy = y.abs_diff(cy);
+            if dx > r && dy > r {
+                continue;
+            }
+            let against_line = if dx > r {
+                if cx > x {
+                    x == 0 || walls[start - 1]
+                } else {
+                    x + 1 == w || walls[start + 1]
+                }
+            } else if dy > r {
+                if cy > y {
+                    y == 0 || walls[start - w]
+                } else {
+                    y + 1 == h || walls[start + w]
+                }
+            } else {
+                true
+            };
+            let distance = (dx.max(dy), dx + dy);
+            if distance < best {
+                best = distance;
+                nearest.clear();
+                allow_exterior = false;
+            }
+            if distance == best {
+                nearest.push(index);
+                allow_exterior |= against_line;
+            }
+        }
+    }
+    (nearest, allow_exterior)
+}
+
+/// Take one connected center, then undo the same square thickening.
+/// No flood through the original open break is allowed on an edge click.
+fn close_from_seed(joined: Vec<u8>, size: [u32; 2], seed: [u32; 2], gap: u32) -> Vec<bool> {
+    let [width, height] = size;
+    let (w, h) = (width as usize, height as usize);
+    let walls: Vec<bool> = joined.into_iter().map(|v| v == 0).collect();
+    let blocked = dilate(&walls, width, height, gap);
+    let (centers, allow_exterior) = nearby_centers(&walls, &blocked, size, seed, gap);
+    let Some(&start) = centers.first() else {
+        // The original connected component can be restored whole only
+        // when it is enclosed and completely erased by thickening. A
+        // small pocket open to the background must not flood the canvas.
+        let enclosed = blocked.iter().all(|&v| v)
+            && walls[..w].iter().all(|&v| v)
+            && walls[w * (h - 1)..].iter().all(|&v| v)
+            && walls.chunks_exact(w).all(|row| row[0] && row[w - 1]);
+        return walls.into_iter().map(|wall| enclosed && !wall).collect();
+    };
+    let mut region = vec![false; walls.len()];
+    let mut queue = std::collections::VecDeque::from([start]);
+    region[start] = true;
+    while let Some(i) = queue.pop_front() {
+        let (x, y) = (i % w, i / w);
+        // At a break a small pocket may have vanished under the lines.
+        // Do not take the lone background center across its opening.
+        if !allow_exterior && (x == 0 || y == 0 || x + 1 == w || y + 1 == h) {
+            region.fill(false);
+            return region;
+        }
+        let mut visit = |next: usize| {
+            if !blocked[next] && !region[next] {
+                region[next] = true;
+                queue.push_back(next);
+            }
+        };
+        if x > 0 {
+            visit(i - 1);
+        }
+        if x + 1 < w {
+            visit(i + 1);
+        }
+        if y > 0 {
+            visit(i - w);
+        }
+        if y + 1 < h {
+            visit(i + w);
+        }
+    }
+    // Ties within one region are harmless. Across different regions a
+    // choice based on traversal order would change on reflecting the art.
+    if centers.iter().any(|&i| !region[i]) {
+        region.fill(false);
+        return region;
+    }
+    drop(blocked);
+    let restored = dilate(&region, width, height, gap);
+    for (i, inside) in region.iter_mut().enumerate() {
+        let (x, y) = (i % w, i / w);
+        *inside = restored[i]
+            || !walls[i]
+                && (x > 0 && restored[i - 1]
+                    || x + 1 < w && restored[i + 1]
+                    || y > 0 && restored[i - w]
+                    || y + 1 < h && restored[i + w]);
+    }
+    region
 }
 
 /// `region` tucked one pixel under the lines it stops at, then grown by
@@ -1407,6 +1461,14 @@ mod tests {
             "without close gap it leaks out"
         );
         let held = flood_closing(&pixels, [width, height], inside, 0.1, gap_radius(2), 0);
+        for click in [[10, 20], [20, 10], [20, 30], [13, 13], [30, 20]] {
+            let near = flood_closing(&pixels, [width, height], click, 0.1, gap_radius(2), 0);
+            assert_eq!(near[(click[1] * width + click[0]) as usize], 255);
+            assert_eq!(near, held, "same island from {click:?}");
+        }
+        let outside = flood_closing(&pixels, [width, height], [6, 20], 0.1, gap_radius(2), 0);
+        assert_eq!(outside[(2 * width + 2) as usize], 255);
+        assert_eq!(outside[(20 * width + 20) as usize], 0);
         assert_eq!(
             held[(2 * width + 2) as usize],
             0,
@@ -1601,13 +1663,8 @@ mod tests {
                 ..AreaSettings::default()
             },
         );
-        // The inside less its corners (the way back to the lines goes
-        // straight, a pixel a step), kept a pixel back from the lines.
-        assert!(
-            (16 * 16 - 4..=16 * 16).contains(&count(&held)),
-            "{}",
-            count(&held)
-        );
+        // Restoration reaches the square corners before area scaling.
+        assert_eq!(count(&held), 16 * 16);
         assert_eq!(held[at(11, 20)], 0);
         assert_eq!(held[at(12, 20)], 255);
     }
@@ -1682,6 +1739,96 @@ mod tests {
         };
         let held = area(&pixels, size, [20, 20], &settings);
         assert!(count(&held) < 20 * 20, "{}", count(&held));
+        for click in [[12, 12], [27, 12], [12, 27], [27, 27], [12, 19], [12, 20]] {
+            assert_eq!(area(&pixels, size, click, &settings), held, "{click:?}");
+            assert_eq!(held[(click[1] * size[0] + click[0]) as usize], 255);
+        }
+        assert_eq!(held[20 * 40 + 3], 0);
+    }
+
+    #[test]
+    fn close_gap_chooses_the_clicked_side_without_a_directional_bias() {
+        let mut pixels = vec![0; 33 * 33 * 4];
+        for y in 0..33 {
+            if !(15..=17).contains(&y) {
+                pixels[(y * 33 + 16) * 4 + 3] = 255;
+            }
+        }
+        let fill = |x| flood_closing(&pixels, [33, 33], [x, 16], 0., gap_radius(2), 0);
+        let left = fill(15);
+        let right = fill(17);
+        assert_eq!(left[16 * 33 + 3], 255);
+        assert_eq!(left[16 * 33 + 29], 0);
+        assert_eq!(fill(6), left);
+        assert_eq!(fill(26), right);
+        for (a, b) in left
+            .as_chunks::<33>()
+            .0
+            .iter()
+            .zip(right.as_chunks::<33>().0)
+        {
+            assert!(a.iter().eq(b.iter().rev()));
+        }
+        assert_eq!(count(&fill(16)), 0, "the slit belongs to neither side");
+        // Seal both halves inside a frame. Neither reaches the canvas
+        // boundary, so only the equal-distance tie protects the slit.
+        for i in 0..33 {
+            for (x, y) in [(0, i), (32, i), (i, 0), (i, 32)] {
+                pixels[(y * 33 + x) * 4 + 3] = 255;
+            }
+        }
+        let between = flood_closing(&pixels, [33, 33], [16, 16], 0., gap_radius(2), 0);
+        assert_eq!(count(&between), 0);
+    }
+
+    #[test]
+    fn close_gap_preserves_tiny_closed_pockets_but_never_snaps_them_to_the_background() {
+        let size = [32, 24];
+        let mut pixels = vec![0; 32 * 24 * 4];
+        for y in 6..=12 {
+            for x in 9..=13 {
+                if x == 9 || x == 13 || y == 6 || y == 12 {
+                    pixels[(y * 32 + x) * 4 + 3] = 255;
+                }
+            }
+        }
+        let fill = |image: &[u8], x| flood_closing(image, size, [x, 9], 0., gap_radius(2), 0);
+        let closed = fill(&pixels, 12);
+        assert_eq!(closed, flood(&pixels, size, [12, 9], 0.));
+        assert_eq!(count(&closed), 5 * 7);
+        pixels[(9 * 32 + 13) * 4 + 3] = 0;
+        assert_eq!(flood(&pixels, size, [12, 9], 0.)[0], 255);
+        for x in 10..=13 {
+            assert_eq!(count(&fill(&pixels, x)), 0, "no safe center at {x}");
+        }
+        let outside = fill(&pixels, 14);
+        assert_eq!(outside[9 * 32 + 28], 255);
+        assert_eq!(outside[9 * 32 + 10], 0);
+    }
+
+    #[test]
+    fn close_gap_tests_color_tolerance_against_the_click_instead_of_the_center() {
+        let mut pixels = [43_u8, 71, 109, 255].repeat(33 * 33);
+        let mut set = |x: usize, y: usize, rgb: [u8; 3]| {
+            pixels[(y * 33 + x) * 4..][..3].copy_from_slice(&rgb);
+        };
+        for y in 0..33 {
+            if !(15..=17).contains(&y) {
+                set(16, y, [0; 3]);
+            }
+        }
+        // The swatch would match the nearest core, but misses the click
+        // by six levels. The surrounding color differs by only one.
+        for y in 13..=19 {
+            for x in 2..=6 {
+                set(x, y, [38, 66, 104]);
+            }
+        }
+        set(15, 16, [44, 72, 110]);
+        let mask = flood_closing(&pixels, [33, 33], [15, 16], 5. / 255., gap_radius(2), 0);
+        assert_eq!(mask[16 * 33 + 10], 255);
+        assert_eq!(mask[16 * 33 + 4], 0);
+        assert_eq!(mask[16 * 33 + 27], 0);
     }
 
     /// Five layers: a plain one, a draft, a text layer, paper, a locked

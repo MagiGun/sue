@@ -291,7 +291,7 @@ fn shade_shared_cel_updates_every_timeline_and_preserves_holds_and_blanks() {
         .unwrap();
     let input = prepare(&arena, page, cel, None).unwrap();
     let (edit, shadow) = input
-        .insert(&arena, input.render(light()).unwrap())
+        .apply(&arena, input.generate(light()).unwrap(), false)
         .unwrap();
     let mut history = UndoStack::new();
     history.apply(&mut arena, edit).unwrap();
@@ -315,6 +315,15 @@ fn shade_shared_cel_updates_every_timeline_and_preserves_holds_and_blanks() {
     check(&arena, cel);
     assert!(history.redo(&mut arena).unwrap());
     check(&arena, group);
+    assert!(prepare(&arena, page, shadow, None).is_ok());
+    let mut locked = anim::timeline(&arena, aside).unwrap().clone();
+    locked.tracks[0].locked = true;
+    history
+        .apply(&mut arena, anim::set(aside, locked, "Lock take"))
+        .unwrap();
+    assert!(prepare(&arena, page, shadow, None).is_err());
+    assert!(history.undo(&mut arena).unwrap());
+    assert!(prepare(&arena, page, shadow, None).is_ok());
     anim::setup::switch_timeline(&arena, page, aside)
         .unwrap()
         .apply(&mut arena)
@@ -324,5 +333,389 @@ fn shade_shared_cel_updates_every_timeline_and_preserves_holds_and_blanks() {
         let shown = anim::view_in(&arena, page, first, frame, None);
         assert_eq!(shown.hidden.contains(&shadow), frame >= 2);
         assert_eq!(shown.hidden.contains(&cel), frame >= 2);
+    }
+}
+
+// Relighting works through the same transaction as the first light.
+fn pixels(arena: &Arena, layer: EntityId) -> Vec<u8> {
+    doc::raster(arena, layer).unwrap().bytes().unwrap().to_vec()
+}
+
+fn lit(arena: &Arena, page: EntityId) -> Vec<u8> {
+    crate::composite::flatten(
+        arena,
+        page,
+        crate::composite::RenderOptions {
+            paper: false,
+            drafts: true,
+        },
+    )
+    .unwrap()
+    .bytes()
+    .unwrap()
+    .to_vec()
+}
+
+fn alpha(rgba: &[u8]) -> Vec<u8> {
+    rgba.as_chunks::<4>().0.iter().map(|c| c[3]).collect()
+}
+
+#[test]
+fn relight_uses_the_same_layer_and_preserves_the_feathered_selection_and_mask() {
+    use sue_core::txn::Rename;
+    let (mut arena, page, base) = drawing();
+    let mut selection = vec![255; 256];
+    for row in selection.as_chunks_mut::<16>().0 {
+        row[..5].fill(0);
+        row[12] = 128;
+    }
+    let selection = Selection::from_mask(16, 16, selection).unwrap();
+    let mut history = UndoStack::new();
+    let original = pixels(&arena, base);
+    let input = prepare(&arena, page, base, Some(&selection)).unwrap();
+    assert!(input.matches_input(&[base], Some(&selection)));
+    assert!(!input.matches_input(&[base], None));
+    let changed = Selection::from_mask(16, 16, vec![41; 256]).unwrap();
+    assert!(!input.matches_input(&[base], Some(&changed)));
+    let (edit, shadow) = input
+        .apply(&arena, input.generate(light()).unwrap(), false)
+        .unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    assert_eq!(
+        link(arena.get_by_id(shadow).unwrap()),
+        Some((base, light()))
+    );
+    assert_eq!(alpha(&lit(&arena, page)), alpha(&original));
+    let first = pixels(&arena, shadow);
+    let (mut mask, mask_id) =
+        doc::new_mask(&arena, shadow, |x, _| if x == 11 { 0.5 } else { 1. }).unwrap();
+    mask.apply(&mut arena).unwrap();
+    Rename::new(shadow, "Dusk").apply(&mut arena).unwrap();
+    doc::set(shadow, picture::OPACITY, 0.625)
+        .apply(&mut arena)
+        .unwrap();
+    let input = prepare(&arena, page, shadow, None).unwrap();
+    assert!(!input.edited());
+    assert_eq!(input.settings(), Some(light()));
+    assert_eq!(input.selection(), Some(selection.mask()));
+    assert!((input.shadow_at(11, 6) - 0.3125).abs() < 0.003);
+    assert_eq!(
+        prepare(&arena, page, base, None).unwrap().shadow(),
+        Some(shadow)
+    );
+    let next = Settings {
+        angle: 0.,
+        color: [12, 190, 228],
+        ..light()
+    };
+    let (edit, updated) = input
+        .apply(&arena, input.generate(next).unwrap(), false)
+        .unwrap();
+    assert_eq!(shadow, updated);
+    history.apply(&mut arena, edit).unwrap();
+    let second = pixels(&arena, shadow);
+    assert_ne!(first, second);
+    assert_eq!(pixels(&arena, base), original);
+    assert_eq!(alpha(&lit(&arena, page)), alpha(&original));
+    assert_eq!(picture::layers(&arena, page), [base, shadow]);
+    assert_eq!(doc::mask_of(&arena, shadow), Some(mask_id));
+    let item = arena.get_by_id(shadow).unwrap();
+    assert_eq!(item.name(), "Dusk");
+    assert!((LayerStyle::of(item).opacity - 0.625).abs() < 0.001);
+    assert_eq!(link(item), Some((base, next)));
+    assert!(history.undo(&mut arena).unwrap());
+    assert_eq!(pixels(&arena, shadow), first);
+    assert_eq!(
+        prepare(&arena, page, base, None).unwrap().settings(),
+        Some(light())
+    );
+    assert!(history.redo(&mut arena).unwrap());
+    assert_eq!(pixels(&arena, shadow), second);
+}
+
+#[test]
+fn painting_on_a_shadow_requires_a_variation_and_never_erases_the_artists_work() {
+    let (mut arena, page, base) = drawing();
+    let mut history = UndoStack::new();
+    let input = prepare(&arena, page, base, None).unwrap();
+    let (edit, shadow) = input
+        .apply(&arena, input.generate(light()).unwrap(), false)
+        .unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    doc::raster_mut(&mut arena, shadow)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()[300..304]
+        .copy_from_slice(&[5, 14, 123, 201]);
+    let custom = pixels(&arena, shadow);
+    let input = prepare(&arena, page, shadow, None).unwrap();
+    assert!(input.edited());
+    let revision = arena.revision();
+    let result = input
+        .generate(Settings {
+            angle: 0.,
+            ..light()
+        })
+        .unwrap();
+    assert!(input.apply(&arena, result.clone(), false).is_err());
+    assert_eq!(arena.revision(), revision);
+    let (edit, fresh) = input.apply(&arena, result, true).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    assert_ne!(fresh, shadow);
+    assert_eq!(picture::layers(&arena, page), [base, fresh, shadow]);
+    assert!(!LayerStyle::of(arena.get_by_id(shadow).unwrap()).visible);
+    assert_eq!(pixels(&arena, shadow), custom);
+    assert_eq!(
+        prepare(&arena, page, base, None).unwrap().shadow(),
+        Some(fresh)
+    );
+    assert!(history.undo(&mut arena).unwrap());
+    assert!(LayerStyle::of(arena.get_by_id(shadow).unwrap()).visible);
+    assert_eq!(pixels(&arena, shadow), custom);
+    assert!(arena.get_by_id(fresh).is_err());
+    doc::set(shadow, picture::LOCKED, true)
+        .apply(&mut arena)
+        .unwrap();
+    assert!(prepare(&arena, page, base, None).is_err());
+    assert!(prepare(&arena, page, shadow, None).is_err());
+}
+
+#[test]
+fn group_flats_in_one_undo_and_relight_the_folder_above_them() {
+    let (mut arena, page, base) = drawing();
+    let add = |arena: &mut Arena, above, name: &str| {
+        let (mut edit, id) =
+            doc::add_raster_layer(arena, page, Some(above), name.into(), None).unwrap();
+        edit.apply(arena).unwrap();
+        id
+    };
+    let trim = add(&mut arena, base, "Trim");
+    let ink = add(&mut arena, trim, "Free ink");
+    let body = pixels(&arena, base);
+    paint(&mut arena, trim);
+    let data = doc::raster_mut(&mut arena, trim)
+        .unwrap()
+        .bytes_mut()
+        .unwrap();
+    for color in data.as_chunks_mut::<4>().0 {
+        color[0] = 32;
+    }
+    doc::set(trim, picture::X, 2_i64).apply(&mut arena).unwrap();
+    let (mut mask, mask_id) =
+        doc::new_mask(&arena, trim, |x, _| if x < 5 { 0. } else { 1. }).unwrap();
+    mask.apply(&mut arena).unwrap();
+    let trim_first = pixels(&arena, trim);
+    // Leave a separate ink mark out of the light even where it overlaps.
+    doc::raster_mut(&mut arena, ink)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()[336..340]
+        .copy_from_slice(&[28, 27, 24, 255]);
+    let stack = picture::layers(&arena, page);
+    let original = lit(&arena, page);
+    let mut history = UndoStack::new();
+    assert!(prepare_picked(&arena, page, base, &[ink], None).is_err());
+    let input = prepare_picked(&arena, page, trim, &[trim, base], None).unwrap();
+    assert_eq!(input.grouping(), 2);
+    assert!(input.matches_input(&[base, trim], None));
+    assert!(!input.matches_input(&[trim], None));
+    let different = prepare(&arena, page, trim, None).unwrap();
+    assert!(
+        input
+            .apply(&arena, different.generate(light()).unwrap(), false)
+            .is_err()
+    );
+    assert!(
+        input
+            .apply(&arena, input.clone().generate(light()).unwrap(), false)
+            .is_ok()
+    );
+    assert_ne!(input.source()[336..340], original[336..340]);
+    let (edit, shadow) = input
+        .apply(&arena, input.generate(light()).unwrap(), false)
+        .unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let folder = doc::folder_of(&arena, base).unwrap();
+    assert_eq!(doc::members(&arena, page, folder), [base, trim]);
+    assert_eq!(
+        picture::layers(&arena, page),
+        [base, trim, folder, shadow, ink]
+    );
+    assert_eq!(doc::folder_blend(&arena, folder), BlendMode::Normal);
+    assert_eq!(doc::folder_of(&arena, shadow), None);
+    assert_eq!(doc::mask_of(&arena, trim), Some(mask_id));
+    assert_eq!(pixels(&arena, base), body);
+    assert_eq!(pixels(&arena, trim), trim_first);
+    assert_eq!(alpha(&lit(&arena, page)), alpha(&original));
+    assert_eq!(lit(&arena, page)[336..340], original[336..340]);
+    for target in [shadow, folder] {
+        let next = prepare(&arena, page, target, None).unwrap();
+        assert_eq!(next.settings(), Some(light()));
+        assert_eq!(next.source(), input.source());
+        assert_eq!(next.source_id(), folder);
+    }
+    assert!(history.undo(&mut arena).unwrap());
+    assert_eq!(picture::layers(&arena, page), stack);
+    assert_eq!(doc::folder_of(&arena, trim), None);
+    assert_eq!(lit(&arena, page), original);
+    assert!(history.redo(&mut arena).unwrap());
+    assert_eq!(doc::folder_of(&arena, base), Some(folder));
+    doc::set(folder, picture::LOCKED, true)
+        .apply(&mut arena)
+        .unwrap();
+    assert!(prepare(&arena, page, shadow, None).is_err());
+}
+
+#[test]
+fn choosing_a_variation_preserves_shadow_offset_and_a_moving_source_stays_linked() {
+    let (mut a, page, base) = drawing();
+    let input = prepare(&a, page, base, None).unwrap();
+    let (mut light_edit, shadow) = input
+        .apply(&a, input.generate(light()).unwrap(), false)
+        .unwrap();
+    light_edit.apply(&mut a).unwrap();
+    doc::set(base, picture::X, 2_i64).apply(&mut a).unwrap();
+    let relight = prepare(&a, page, shadow, None).unwrap();
+    assert!(!relight.edited());
+    let (mut update, id) = relight
+        .apply(&a, relight.generate(light()).unwrap(), false)
+        .unwrap();
+    assert_eq!(id, shadow);
+    update.apply(&mut a).unwrap();
+    let offset = |a: &Arena, id| LayerStyle::of(a.get_by_id(id).unwrap()).offset;
+    assert_eq!(offset(&a, shadow), [2, 0]);
+    doc::set(shadow, picture::Y, 3_i64).apply(&mut a).unwrap();
+    let edited = prepare(&a, page, shadow, None).unwrap();
+    assert!(edited.edited());
+    let result = edited.generate(light()).unwrap();
+    assert!(edited.apply(&a, result.clone(), false).is_err());
+    let (mut variation, new) = edited.apply(&a, result, true).unwrap();
+    variation.apply(&mut a).unwrap();
+    assert_eq!(offset(&a, shadow), [2, 3]);
+    assert_eq!(offset(&a, new), [2, 0]);
+}
+
+#[test]
+fn translucent_through_folders_do_not_lose_their_overlapping_coverage() {
+    let (mut a, page, base) = drawing();
+    let (mut create, second) =
+        doc::add_raster_layer(&a, page, Some(base), "Sleeve".into(), None).unwrap();
+    create.apply(&mut a).unwrap();
+    paint(&mut a, second);
+    let (mut insert, group) = doc::folder_insert(&a, page, &[base, second]).unwrap();
+    insert.apply(&mut a).unwrap();
+    let (mut outer, container) = doc::new_folder(&a, page, Some(group), true);
+    outer.apply(&mut a).unwrap();
+    let batch = |a: &Arena| prepare_picked(a, page, second, &[base], None);
+    assert!(batch(&a).is_ok());
+    doc::set(container, picture::OPACITY, 0.5)
+        .apply(&mut a)
+        .unwrap();
+    let before = lit(&a, page);
+    assert_eq!(before[(4 * 16 + 4) * 4 + 3], 191);
+    assert!(batch(&a).is_err());
+    assert_eq!(lit(&a, page), before);
+    doc::set(container, picture::OPACITY, 1.)
+        .apply(&mut a)
+        .unwrap();
+    let (mut mask, _) = doc::new_mask(&a, container, |_, _| 0.5).unwrap();
+    mask.apply(&mut a).unwrap();
+    assert!(batch(&a).is_err());
+    doc::set(group, picture::BLEND, "normal")
+        .apply(&mut a)
+        .unwrap();
+    let unlit = lit(&a, page);
+    let input = batch(&a).unwrap();
+    let (mut edit, shadow) = input
+        .apply(&a, input.generate(light()).unwrap(), false)
+        .unwrap();
+    edit.apply(&mut a).unwrap();
+    doc::set(shadow, picture::VISIBLE, false)
+        .apply(&mut a)
+        .unwrap();
+    assert_eq!(lit(&a, page), unlit);
+}
+
+#[test]
+fn grouped_lighting_adds_both_new_layers_to_an_existing_timeline_in_one_step() {
+    let (mut a, page, base) = drawing();
+    let (mut create, second) =
+        doc::add_raster_layer(&a, page, Some(base), "Sleeve".into(), None).unwrap();
+    create.apply(&mut a).unwrap();
+    paint(&mut a, second);
+    anim::new_timeline(&a, page, 12, 6).apply(&mut a).unwrap();
+    let before = anim::timeline(&a, page).unwrap().tracks.len();
+    let input = prepare_picked(&a, page, second, &[base], None).unwrap();
+    let (edit, shadow) = input
+        .apply(&a, input.generate(light()).unwrap(), false)
+        .unwrap();
+    let mut history = UndoStack::new();
+    history.apply(&mut a, edit).unwrap();
+    let folder = doc::folder_of(&a, base).unwrap();
+    for redo in [false, true] {
+        if redo {
+            history.undo(&mut a).unwrap();
+            assert_eq!(anim::timeline(&a, page).unwrap().tracks.len(), before);
+            history.redo(&mut a).unwrap();
+        }
+        let sequence = anim::timeline(&a, page).unwrap();
+        assert_eq!(sequence.tracks.len(), before + 2);
+        assert_eq!(anim::setup::track_of_layer(sequence, folder), Some(before));
+        assert_eq!(
+            anim::setup::track_of_layer(sequence, shadow),
+            Some(before + 1)
+        );
+    }
+}
+
+#[test]
+fn grouping_never_extends_a_clip_across_through_folders_or_corrections() {
+    for through in [false, true] {
+        let (mut a, page, first) = drawing();
+        let (mut create, second) =
+            doc::add_raster_layer(&a, page, Some(first), "Badge".into(), None).unwrap();
+        create.apply(&mut a).unwrap();
+        paint(&mut a, second);
+        doc::set(second, picture::X, 9_i64).apply(&mut a).unwrap();
+        let next = if through {
+            let (mut wrap, group) = doc::folder_insert(&a, page, &[first, second]).unwrap();
+            wrap.apply(&mut a).unwrap();
+            assert_eq!(doc::folder_blend(&a, group), BlendMode::Through);
+            // None lands at the root, above the entire Through group.
+            None
+        } else {
+            let (mut correction, id) =
+                doc::new_correction(&a, page, Some(second), "Invert", "invert");
+            correction.apply(&mut a).unwrap();
+            Some(id)
+        };
+        let (mut create, clip) =
+            doc::add_raster_layer(&a, page, next, "Badge color".into(), Some([255, 0, 0, 255]))
+                .unwrap();
+        create.apply(&mut a).unwrap();
+        doc::set(clip, picture::CLIP, true).apply(&mut a).unwrap();
+        assert_eq!(doc::folder_of(&a, clip), None);
+        let before = lit(&a, page);
+        assert_ne!(before[4 * (16 * 4 + 4)..4 * (16 * 4 + 5)], [255, 0, 0, 255]);
+        assert_eq!(
+            before[4 * (16 * 4 + 13)..4 * (16 * 4 + 14)],
+            [255, 0, 0, 255]
+        );
+        let rev = a.revision();
+        assert!(prepare_picked(&a, page, first, &[second], None).is_err());
+        assert_eq!(rev, a.revision());
+        assert_eq!(before, lit(&a, page));
+        if through {
+            let group = doc::folder_of(&a, first).unwrap();
+            doc::set(group, picture::BLEND, "normal")
+                .apply(&mut a)
+                .unwrap();
+        } else {
+            // Another ordinary base between our flats and the clip is safe.
+            let (mut intervening, _) =
+                doc::add_raster_layer(&a, page, next, "Other".into(), None).unwrap();
+            intervening.apply(&mut a).unwrap();
+        }
+        assert!(prepare_picked(&a, page, first, &[second], None).is_ok());
     }
 }

@@ -3,12 +3,18 @@
 //! widened and redrawn; and Remove dust. Each drag is one undo step.
 
 use egui::{Pos2, Rect};
+use sue_core::Arena;
+use sue_model::picture::{self, LayerStyle};
 use sue_wm::{AppletContext, ArenaEdit};
 
 use super::Press;
+use crate::canvas::fill::AreaTarget;
 use crate::doc;
 use crate::studio::{Gesture, SuePaint};
-use crate::tools::{SubTool, Tool};
+use crate::tools::{FILL_LEFTOVER, SELECT_GARBAGE, SubTool, Tool};
+
+#[cfg(test)]
+mod dust_tests;
 
 impl SuePaint {
     /// The Correct line tool pressed.
@@ -26,7 +32,7 @@ impl SuePaint {
         if matches!(sub.mode, 7..=9) {
             // Remove dust, Fill leftover, Select garbage: drag a box, or
             // click for the whole layer.
-            if let Err(error) = self.paintable(&cx.world.arena) {
+            if let Err(error) = self.dust_target(&cx.world.arena, &sub) {
                 cx.fail(error);
                 return;
             }
@@ -352,6 +358,35 @@ impl SuePaint {
         cx.record(ArenaEdit(edit));
     }
 
+    /// Both corrections change coverage by definition, so neither can
+    /// run on locked alpha. Select garbage only reads the target.
+    fn dust_target(&self, arena: &Arena, sub: &SubTool) -> Result<AreaTarget, String> {
+        let target = self.area_target(arena)?;
+        if self.doc().is_some_and(|doc| doc.mask_edit) && !target.mask {
+            return Err(tr!("why-needs-a-mask"));
+        }
+        if let Some(layer) = self.layer() {
+            for folder in doc::folders_around(arena, layer) {
+                let entity = arena
+                    .get_by_id(folder)
+                    .map_err(|_| tr!("pick-layer-draw-first"))?;
+                if picture::is_locked(entity) {
+                    return Err(tr!("is-locked", name = entity.name()));
+                }
+                if !LayerStyle::of(entity).visible {
+                    return Err(tr!("is-hidden", name = entity.name()));
+                }
+            }
+        }
+        if target.alpha_lock && sub.mode != SELECT_GARBAGE {
+            return Err(tr!("dust-alpha-locked"));
+        }
+        if sub.mode == FILL_LEFTOVER && target.color.is_none() {
+            return Err(tr!("leftover-needs-color"));
+        }
+        Ok(target)
+    }
+
     /// Remove dust, Fill leftover or Select garbage over the box from
     /// `from` to `to` (picture pixels), or the whole layer for a click.
     pub(super) fn remove_dust(
@@ -361,11 +396,15 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) {
-        let Ok(info) = self.paintable(&cx.world.arena) else {
-            return;
+        let target = match self.dust_target(&cx.world.arena, sub) {
+            Ok(target) => target,
+            Err(error) => {
+                cx.fail(error);
+                return;
+            }
         };
-        let offset = info.style.offset;
-        let Some(raster) = doc::raster(&cx.world.arena, info.id) else {
+        let offset = target.offset;
+        let Some(raster) = doc::raster(&cx.world.arena, target.id) else {
             return;
         };
         let (width, height) = (raster.width(), raster.height());
@@ -383,35 +422,52 @@ impl SuePaint {
                 local(max.y, offset[1], height),
             ]
         };
-        let Some(before) = raster.bytes().map(<[u8]>::to_vec) else {
+        let Some(pixels) = raster.bytes() else {
+            cx.fail(tr!("layer-not-8-bit"));
             return;
         };
-        let mut after = before.clone();
         let size = sub.amount.round().max(1.0) as u32;
-        if sub.mode == crate::tools::SELECT_GARBAGE {
-            // The specks become the selection; the layer is left alone.
-            let (mask, found) = crate::correct::dust_mask(&before, width, height, rect, size, true);
-            if found == 0 {
-                cx.notify(tr!("no-dust-that-small-there"));
-                return;
+        // Measure whole connected components before taking the selection
+        // into account. Its edge must never cut a line into specks.
+        let fill = sub.mode == FILL_LEFTOVER;
+        let (mut mask, found) = crate::correct::dust_mask(pixels, width, height, rect, size, !fill);
+        if found == 0 {
+            cx.notify(if fill {
+                tr!("no-leftover-that-small-there")
+            } else {
+                tr!("no-dust-that-small-there")
+            });
+            return;
+        }
+        let placed = |i: usize, [pw, ph]: [u32; 2]| {
+            let x = offset[0].saturating_add((i % width as usize) as i64);
+            let y = offset[1].saturating_add((i / width as usize) as i64);
+            if x < 0 || y < 0 || x >= i64::from(pw) || y >= i64::from(ph) {
+                return None;
             }
+            Some(y as usize * pw as usize + x as usize)
+        };
+        if sub.mode == SELECT_GARBAGE {
+            // The specks become the selection; the layer is left alone.
             let Some(picture_size) = self
-                .docs
-                .get(self.active)
-                .map(|doc| doc.compositor.display().1)
+                .picture()
+                .and_then(|id| cx.world.arena.get_by_id(id).ok())
+                .and_then(picture::size)
             else {
                 return;
             };
             let [pw, ph] = picture_size;
-            let mut shown = vec![0_u8; (pw * ph) as usize];
-            for y in 0..height {
-                for x in 0..width {
-                    let (px, py) = (i64::from(x) + offset[0], i64::from(y) + offset[1]);
-                    if px >= 0 && py >= 0 && px < i64::from(pw) && py < i64::from(ph) {
-                        shown[(py as u32 * pw + px as u32) as usize] =
-                            mask[(y * width + x) as usize];
-                    }
+            let mut shown = vec![0_u8; pw as usize * ph as usize];
+            for (i, value) in mask.into_iter().enumerate() {
+                if value != 0
+                    && let Some(at) = placed(i, picture_size)
+                {
+                    shown[at] = value;
                 }
+            }
+            if !shown.contains(&255) {
+                cx.notify(tr!("no-dust-that-small-there"));
+                return;
             }
             if let Some(shape) = crate::select::Selection::from_mask(pw, ph, shown) {
                 self.select_shape(
@@ -423,35 +479,40 @@ impl SuePaint {
             cx.notify(tr!("garbage-selected", count = found));
             return;
         }
-        let done = if sub.mode == crate::tools::FILL_LEFTOVER {
-            let [r, g, b] = self.drawing_color();
-            crate::correct::fill_leftover(&mut after, width, height, rect, size, [r, g, b, 255])
-        } else {
-            crate::correct::remove_dust(&mut after, width, height, rect, size)
-        };
-        if done == 0 {
-            cx.notify(if sub.mode == crate::tools::FILL_LEFTOVER {
-                tr!("no-leftover-that-small-there")
-            } else {
-                tr!("no-dust-that-small-there")
-            });
-            return;
+        let label = crate::localize(&sub.name);
+        if let Some(selection) = self.doc().and_then(|doc| doc.selection.as_ref()) {
+            for (i, value) in mask.iter_mut().enumerate() {
+                if *value != 0 {
+                    *value = placed(i, selection.size()).map_or(0, |at| selection.mask()[at]);
+                }
+            }
+            if !mask.iter().any(|&value| value != 0) {
+                cx.notify(tr!("nothing-changed", label = label));
+                return;
+            }
         }
-        if let Some(raster) = doc::raster_mut(&mut cx.world.arena, info.id)
-            && let Some(bytes) = raster.bytes_mut()
-        {
-            bytes.copy_from_slice(&after);
-        }
-        if let Some(patch) = doc::diff_patch(&before, &after, width, height) {
-            cx.record(ArenaEdit(sue_core::txn::RasterEdit::new(
-                info.id,
-                crate::localize(&sub.name),
-                vec![patch],
-            )));
-        }
-        if let Some(doc) = self.docs.get_mut(self.active) {
-            doc.compositor
-                .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
+        let color = if fill { target.color } else { None };
+        let edit = doc::rewrite(&cx.world.arena, target.id, &label, |pixels, _, _| {
+            for (pixel, cover) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
+                if cover == 0 {
+                    continue;
+                }
+                if let Some([r, g, b]) = color {
+                    // A hole starts clear. Keep straight color at soft edges.
+                    pixel.copy_from_slice(&doc::bytes([r, g, b, f32::from(cover) / 255.0]));
+                } else if cover == 255 {
+                    pixel.fill(0);
+                } else {
+                    pixel[3] = ((u16::from(pixel[3]) * u16::from(255 - cover) + 127) / 255) as u8;
+                }
+            }
+        });
+        match edit {
+            Ok(Some(edit)) => {
+                Self::apply(cx, edit);
+            }
+            Ok(None) => cx.notify(tr!("nothing-changed", label = label)),
+            Err(error) => cx.fail(error),
         }
     }
 }

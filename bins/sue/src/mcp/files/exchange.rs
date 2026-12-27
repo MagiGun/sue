@@ -49,6 +49,7 @@ impl Session {
                 let converted = [
                     (flags.text, "text"),
                     (flags.effects, "effects"),
+                    (flags.relight, "relight"),
                     (flags.shapes, "shapes"),
                     (flags.objects, "objects"),
                     (flags.adjustments, "adjustments"),

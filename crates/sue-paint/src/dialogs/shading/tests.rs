@@ -109,7 +109,7 @@ fn shade_delayed_completion_never_clears_a_different_layer() {
         let Some(Dialog::Shade(mut review)) = paint.dialog.take() else {
             panic!("expected light review")
         };
-        review.rendered = Some(review.source.render(review.settings).unwrap());
+        review.rendered = Some(review.source.generate(review.settings).unwrap());
         paint.doc_mut().unwrap().layer = Some(ids[0]);
         paint.dialog_ok(cx, Dialog::Shade(review));
         paint.auto_continue(cx);
@@ -117,4 +117,31 @@ fn shade_delayed_completion_never_clears_a_different_layer() {
         assert_eq!(cx.history.len(), depth);
         assert_eq!(&before, doc::raster(&cx.world.arena, ids[0]).unwrap());
     });
+}
+
+#[test]
+fn recorded_variations_never_replace_a_previous_light() {
+    let (mut arena, page, id) = example();
+    let source = layer::prepare(&arena, page, id, None).unwrap();
+    let (mut edit, shadow) = source
+        .apply(&arena, source.generate(Settings::default()).unwrap(), false)
+        .unwrap();
+    edit.apply(&mut arena).unwrap();
+    let input = layer::prepare(&arena, page, shadow, None).unwrap();
+    let mut review = Review::new(input, arena.revision());
+    assert!(!review.variation);
+    let replace = review.action();
+    review.variation = true;
+    let keep = review.action();
+    assert!(review.replay(replace.strip_prefix("shade:").unwrap()));
+    assert!(!review.variation);
+    assert!(review.replay(keep.strip_prefix("shade:").unwrap()));
+    assert!(review.variation);
+    doc::set(shadow, sue_model::picture::X, 5i64)
+        .apply(&mut arena)
+        .unwrap();
+    let moved = layer::prepare(&arena, page, shadow, None).unwrap();
+    let mut shifted = Review::new(moved, arena.revision());
+    assert!(shifted.replay(replace.strip_prefix("shade:").unwrap()));
+    assert!(shifted.variation);
 }

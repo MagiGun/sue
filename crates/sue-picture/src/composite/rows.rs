@@ -115,6 +115,18 @@ pub(super) fn fold_picked(layers: &[Layer<'_>], picks: &[Pick], x: u32, y: u32) 
     state.color
 }
 
+/// The base is already isolated. Interpolate its straight RGB toward
+/// Multiply by the light's own coverage only. Keep the base alpha for
+/// compositing the result over the backdrop and for later clips.
+#[inline]
+pub(crate) fn shade(color: &mut [f32; 4], light: [f32; 4], opacity: f32) {
+    let strength = light[3] * opacity;
+    for channel in 0..3 {
+        let mixed = color[channel] * light[channel];
+        color[channel] += (mixed - color[channel]) * strength;
+    }
+}
+
 /// One layer of [`fold`] that is neither a correction nor known to be
 /// empty at `(x, y)`, laid over `state`; `group` composites a folder's
 /// members.
@@ -126,7 +138,16 @@ fn lay(
     state: &mut Stack,
     group: impl FnOnce(&[Layer<'_>]) -> [f32; 4],
 ) {
-    if let Some(source) = laid(layer, x, y, state, group) {
+    if layer.shade {
+        if layer.style.visible && state.color[3] > 0.0 {
+            let light = unblended(layer, x, y, group);
+            shade(
+                &mut state.color,
+                light,
+                layer.effects.laid_opacity(layer.style.opacity),
+            );
+        }
+    } else if let Some(source) = laid(layer, x, y, state, group) {
         state.color = layer.style.blend.composite(state.color, source);
     }
 }
@@ -553,6 +574,12 @@ fn lay_plain(
             group(members, rows)
         }
     };
+    if layer.shade {
+        if state.color[3] > 0.0 {
+            shade(&mut state.color, source, layer.style.opacity);
+        }
+        return;
+    }
     source[3] *= layer.style.opacity;
     if layer.style.clip {
         source[3] *= state.base_alpha;

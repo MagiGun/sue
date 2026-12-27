@@ -2522,3 +2522,9 @@ picker.
 ### Quiet confirmations
 
 Save a file or register several images in the Material palette. The canvas stays clear. To see a popup after routine actions, open Settings (Ctrl+,), select Display and turn on Show routine notifications under Interface. Switch it off to clear those cards right away. Errors, recovery prompts, undo buttons and transfer controls remain available.
+
+### Editable Shading Assist
+
+Under Edit, open Shading Assist on one drawing, an isolated Normal folder or neighboring flat color layers. Aim the light on the preview. Applying to multiple layers puts their originals in a Normal folder. Open the same command on its shadow to adjust the light without adding another layer. Keep the previous shadow to save a variation. Sue protects hand-painted edits from replacement.
+
+Save a .sue master. Sue can read its lighting settings back from a .clip file it wrote, while other editors can drop the extra data or render edges differently. Photoshop exports keep the result as painted layers and report the conversion.

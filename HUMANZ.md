@@ -5284,3 +5284,7 @@ separate hit areas. The pose key and frame jump both use the displayed time.
 ### Quiet confirmations
 
 `display.show_notifications` defaults to false on new and existing profiles. The shared shell records its last status before deciding whether to queue a passive card. Turning it off prunes queued confirmations, including file shortcuts. Turning it on only affects future messages. The shell test `routine_notifications_start_off_and_the_switch_works_without_a_restart` covers saves, material notices and errors together.
+
+### Editable Shading Assist
+
+The versioned lighting recipe links a clipped Multiply layer to its source. A pixel stamp protects local edits and a bounded coverage mask preserves the selection. The compositor multiplies against the isolated source, then applies its original alpha once. The editing transaction also preserves the exposure when shading an animation cel. The CLIP reader reconnects a recipe only after validating its owner, mapped layer, stamps and decoded coverage. The PSD and PSB conversion reports flag the lost recipe. See [the local MCP guide](docs/local-mcp.md) for commands and state fields.

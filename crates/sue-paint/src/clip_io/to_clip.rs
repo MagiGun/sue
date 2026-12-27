@@ -595,6 +595,7 @@ pub(super) fn document_at(
         writing.report.parts = parts.lines.clone();
         parts.put(&mut doc);
     }
+    super::relight::write(arena, &mut doc, &writing.paths, &mut writing.report);
     // Never bake a cel's exposure into a live layer's visibility. The
     // playhead changes only the preview. Keep a foreign file's preview
     // untouched when there is no editable timeline or no new frame.

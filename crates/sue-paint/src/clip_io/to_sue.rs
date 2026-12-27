@@ -35,6 +35,7 @@ struct Making<'a> {
     /// When opening the whole file, wait for the keys, rulers and other
     /// picture-level parts before recording each layer's fingerprint.
     defer_originals: bool,
+    lights: super::relight::Lights<'a>,
 }
 
 impl Making<'_> {
@@ -87,7 +88,7 @@ impl Making<'_> {
                 self.paths.push((path, id));
                 ids.push(id);
             } else {
-                let (entity, mask) = self.layer(layer)?;
+                let (entity, mask) = self.layer(layer, &path, &ids)?;
                 let id = self.spawn(entity, mask);
                 self.paths.push((path, id));
                 ids.push(id);
@@ -124,7 +125,12 @@ impl Making<'_> {
     }
 
     /// A layer that is not a folder, and its mask.
-    fn layer(&mut self, layer: &ClipLayer) -> Result<(Entity, Option<Entity>), String> {
+    fn layer(
+        &mut self,
+        layer: &ClipLayer,
+        path: &ClipLayerPath,
+        siblings: &[EntityId],
+    ) -> Result<(Entity, Option<Entity>), String> {
         let (width, height) = (self.doc.width, self.doc.height);
         let mut outcome = Outcome::Exact;
         let mut lost = false;
@@ -150,7 +156,7 @@ impl Making<'_> {
             (paper, [0, 0, i64::from(width), i64::from(height)])
         } else {
             let generated = drawn_by_clip_studio(&layer.columns) && layer.content.is_none();
-            let decoded = match &layer.pixels {
+            let mut decoded = match &layer.pixels {
                 Some(bitmap) if !generated => Some(bitmap.decode()?),
                 _ => None,
             };
@@ -181,9 +187,20 @@ impl Making<'_> {
                     p.channels == 4 && p.data.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0)
                 });
             let [left, top] = layer.pixels_at();
-            // At least the canvas, and every pixel the file has beyond it.
-            let (x0, y0) = (left.min(0), top.min(0));
+            // A linked drawing and its lights need the exact raster bounds.
+            // Padding would move the saved selection and invalidate the
+            // generated pixel stamp, making an untouched light look painted.
+            let exact = self.lights.uses(path);
+            let (x0, y0) = if exact {
+                (left, top)
+            } else {
+                (left.min(0), top.min(0))
+            };
             let (x1, y1) = match &decoded {
+                Some(pixels) if exact => (
+                    left + i64::from(pixels.width),
+                    top + i64::from(pixels.height),
+                ),
                 Some(pixels) => (
                     (left + i64::from(pixels.width)).max(i64::from(width)),
                     (top + i64::from(pixels.height)).max(i64::from(height)),
@@ -197,7 +214,11 @@ impl Making<'_> {
             if u64::from(w) * u64::from(h) > 1 << 28 {
                 return Err(tr!("clip-layer-too-big"));
             }
-            let mut rgba = vec![0_u8; w as usize * h as usize * 4];
+            let mut rgba = if let Some(pixels) = decoded.take_if(|p| exact && p.channels == 4) {
+                pixels.data
+            } else {
+                vec![0_u8; w as usize * h as usize * 4]
+            };
             if let Some(pixels) = &decoded {
                 if pixels.channels != 4 {
                     // A gray or monochrome layer: Sue paints in color.
@@ -227,6 +248,7 @@ impl Making<'_> {
                 layer.name.clone()
             };
             let mut entity = Entity::new(name, raster).with_class(class::LAYER);
+            self.lights.restore(path, siblings, &mut entity);
             if x0 != 0 {
                 entity = entity.with_property(picture::X, x0);
             }
@@ -434,14 +456,17 @@ pub fn new_picture(
         paths: Vec::new(),
         timeline: doc.timeline.is_some(),
         defer_originals: true,
+        lights: super::relight::Lights::read(doc),
     };
     making.layers(&doc.root.children, &mut Vec::new())?;
     let Making {
         edit,
         mut report,
         paths,
+        lights,
         ..
     } = making;
+    lights.report(&mut report);
     // What belongs to the picture as a whole, once its layers are there.
     let mut edit = extras::into(doc, picture, &paths, edit, &mut report.parts);
     // Made once, the picture says what Sue makes of its comps, rulers and
@@ -545,7 +570,7 @@ pub fn new_picture(
             FORMAT,
             "picture",
             fingerprint,
-            keep::picture_bytes(doc, Some(&parts)),
+            keep::picture_bytes(doc, Some(&parts), &lights.restored),
         )));
     }
     Ok((settled(made, label), picture, report))
@@ -603,8 +628,10 @@ pub fn into_picture(
         paths: Vec::new(),
         timeline: false,
         defer_originals: false,
+        lights: super::relight::Lights::read(doc),
     };
     let top = making.layers(&doc.root.children, &mut Vec::new())?;
+    making.lights.report(&mut making.report);
     // What belongs to the file's picture as a whole does not come with
     // its layers into another picture: said so.
     let rulers = doc

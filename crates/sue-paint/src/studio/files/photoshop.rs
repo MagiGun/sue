@@ -35,6 +35,9 @@ fn details(features: PsdFeatures) -> Vec<String> {
     if features.text {
         names.push(tr!("psd-text"));
     }
+    if features.relight {
+        names.push(tr!("psd-relight"));
+    }
     if features.effects {
         names.push(tr!("psd-effects"));
     }

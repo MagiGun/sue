@@ -211,6 +211,107 @@ struct Ray {
     horizon: f32,
 }
 
+/// If the two colors on either side of an antialiased pixel have
+/// the same lighting, the mixed color should keep it. Check that the
+/// center lies on the RGB segment, so a third ink stays independent.
+fn between(a: Pixel, b: Pixel, c: Pixel) -> bool {
+    let span = contrast(a, c);
+    if span < COLOR_EDGE {
+        return false;
+    }
+    let offset = contrast(a, b);
+    if offset == 0 || offset >= span {
+        return false;
+    }
+    let span = i32::from(span);
+    let offset = i32::from(offset);
+    (0..3).all(|k| {
+        let u = i32::from(b[k]) - i32::from(a[k]);
+        let v = i32::from(c[k]) - i32::from(a[k]);
+        (u * span - v * offset).abs() <= 2 * span
+    })
+}
+
+/// Remove spikes caused by small stairs in a smooth contour. Vote
+/// within one connected patch only. Keep ties, single-pixel strokes
+/// and free gradients. Slots two and three are free until tinting.
+fn refine_bands(src: &[Pixel], field: &[u16], width: usize, out: &mut [Pixel], levels: f32) {
+    debug_assert!(width >= 3 && out.len() >= width * 3 && levels > 0.);
+    for pixel in &mut *out {
+        let band =
+            (f32::from(u16::from_le_bytes([pixel[0], pixel[1]])) / 65532. * levels).round() as u8;
+        pixel[2..4].fill(band);
+    }
+    for (read, write) in [(2, 3), (3, 2)] {
+        for i in width + 1..out.len() - width - 1 {
+            let here = out[i][read];
+            out[i][write] = here;
+            if field[i] == 0 || i.is_multiple_of(width) || i % width + 1 == width {
+                continue;
+            }
+            if [i - 1, i + 1, i - width, i + width]
+                .into_iter()
+                .all(|j| out[j][read] == here)
+            {
+                continue;
+            }
+            let near = |j| field[j] != 0 && contrast(src[i], src[j]) < COLOR_EDGE;
+            let (u, d, l, r) = (near(i - width), near(i + width), near(i - 1), near(i + 1));
+            let mut low = 0;
+            let mut high = 0;
+            let mut count = 0_u8;
+            for (j, ok) in [
+                (i - width, u),
+                (i + width, d),
+                (i - 1, l),
+                (i + 1, r),
+                (i - width - 1, (u || l) && near(i - width - 1)),
+                (i - width + 1, (u || r) && near(i - width + 1)),
+                (i + width - 1, (d || l) && near(i + width - 1)),
+                (i + width + 1, (d || r) && near(i + width + 1)),
+            ] {
+                if ok {
+                    low += u8::from(out[j][read] < here);
+                    high += u8::from(out[j][read] > here);
+                    count += 1;
+                }
+            }
+            // Near a cut or the edge of a small shape, keep the end of
+            // a shadow unless at least two more neighbors disagree.
+            let threshold = count.div_ceil(2).max(2);
+            if low > threshold {
+                out[i][write] = here - 1;
+            } else if high > threshold {
+                out[i][write] = here + 1;
+            }
+        }
+    }
+    for i in 0..out.len() {
+        let mut band = out[i][2];
+        if field[i] != 0
+            && i >= width
+            && i + width < out.len()
+            && !i.is_multiple_of(width)
+            && i % width + 1 < width
+        {
+            for step in [1, width] {
+                let (a, c) = (i - step, i + step);
+                let edge = out[a][2];
+                if edge != band
+                    && out[c][2] == edge
+                    && field[a] != 0
+                    && field[c] != 0
+                    && between(src[a], src[i], src[c])
+                {
+                    band = edge;
+                    break;
+                }
+            }
+        }
+        out[i][3] = band;
+    }
+}
+
 /// Walk away from the light in both coordinates. At each step along its
 /// dominant axis the incoming ray lies between the axial and diagonal
 /// samples. Neither can bring a shadow across a cut in the silhouette.
@@ -303,11 +404,24 @@ fn illuminate(
         }
         feather(src, [width, rows], heights, radius, out);
     }
-    for (i, pixel) in out.iter_mut().enumerate() {
-        let mut shade = f32::from(u16::from_le_bytes([pixel[0], pixel[1]])) / 65532.;
-        if levels > 0. {
-            shade = (shade * levels).round() / levels;
+    let refine = levels > 0. && radius >= 2 && width >= 3 && rows >= 3;
+    if refine {
+        if radius >= 3 {
+            feather(src, [width, rows], heights, radius - 2, out);
         }
+        refine_bands(src, heights, width, out, levels);
+    }
+    for (i, pixel) in out.iter_mut().enumerate() {
+        let shade = if refine {
+            f32::from(pixel[3]) / levels
+        } else {
+            let shade = f32::from(u16::from_le_bytes([pixel[0], pixel[1]])) / 65532.;
+            if levels > 0. {
+                (shade * levels).round() / levels
+            } else {
+                shade
+            }
+        };
         let coverage = f32::from(src[i][3]) * selection.map_or(1., |s| f32::from(s[i]) / 255.);
         let alpha = (coverage * settings.strength * shade).round() as u8;
         let [r, g, b] = settings.color;
@@ -441,6 +555,7 @@ pub fn render(
 }
 
 pub mod layer;
+pub(crate) mod timing;
 
 #[cfg(test)]
 mod tests {
@@ -696,6 +811,57 @@ mod tests {
             }
         }
         assert!(jumps <= 120, "{jumps} transitions in 48 scanlines");
+    }
+
+    fn full_shade() -> Pixel {
+        let [lo, hi] = 65532_u16.to_le_bytes();
+        [lo, hi, 0, 0]
+    }
+
+    #[test]
+    fn cel_cleanup_repairs_antialiased_glints_but_keeps_real_ink_and_selection_cuts() {
+        let amber = [240, 116, 32, 255];
+        let gold = [240, 220, 112, 255];
+        let mix = [240, 168, 72, 255];
+        let middle = |color: Pixel, connected: bool| {
+            let mut colors = [amber; 9];
+            colors[4] = color;
+            colors[5] = gold;
+            let mut field = [16; 9];
+            if !connected {
+                field[5] = 0;
+            }
+            let mut out = [full_shade(); 9];
+            out[4] = [0; 4];
+            refine_bands(&colors, &field, 3, &mut out, 2.);
+            out[4][3]
+        };
+        assert_eq!(middle(mix, true), 2);
+        assert_eq!(middle([110, 100, 80, 255], true), 0);
+        assert_eq!(middle(mix, false), 0);
+    }
+
+    #[test]
+    fn isolated_stairs_disappear_without_crossing_diagonal_gaps_or_thin_lines() {
+        let mut field = [1; 25];
+        let band = |mask: &[u16], thread: bool| {
+            let mut out = [full_shade(); 25];
+            out[12] = [0; 4];
+            if thread {
+                out[11] = [0; 4];
+                out[13] = [0; 4];
+            }
+            refine_bands(&[INK; 25], mask, 5, &mut out, 2.);
+            out[12][3]
+        };
+        assert_eq!(band(&field, false), 2);
+        for i in [7, 11, 13, 17] {
+            field[i] = 0;
+        }
+        assert_eq!(band(&field, false), 0);
+        let mut line = [0; 25];
+        line[10..15].fill(16);
+        assert_eq!(band(&line, true), 0);
     }
 
     #[test]

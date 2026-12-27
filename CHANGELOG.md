@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Apply one editable shadow to neighboring flat colors, adjust it in place and keep hand-painted versions as hidden layers. Sue can reopen those lighting controls from its own CLIP exports.
+- Remove Dust and Fill Leftover Areas follow moved masks and partial selections. Shading and layer merges now respect the alpha of an isolated source.
+
 - Routine popups for actions such as registering materials or saving a file now start off. Turn on Show routine notifications in Display settings to bring them back.
 
 - Draw, step and play with the Studio timeline docked below the picture on a phone or beside it in landscape. Expand it to inspect more tracks.

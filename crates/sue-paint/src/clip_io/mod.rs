@@ -21,6 +21,7 @@ mod keep;
 mod layers;
 pub mod lettering;
 mod print;
+mod relight;
 mod report;
 mod timing;
 mod to_clip;

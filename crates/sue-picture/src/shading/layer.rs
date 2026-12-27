@@ -11,15 +11,27 @@ use sue_model::{BlendMode, class};
 use super::{MAX_PIXELS, Settings};
 use crate::{anim, doc, select::Selection, three::world};
 
+mod group;
+mod recipe;
 #[cfg(test)]
 mod tests;
+pub use recipe::{Rendered, link, valid_selection};
 
 /// The input shared by preview and final render. The source and mask
 /// tiles share their pixel storage with the layer until the next edit.
 #[derive(Clone, Debug)]
 pub struct Prepared {
+    request: Shared<()>,
+    has_selection: bool,
     picture: EntityId,
     layer: EntityId,
+    base: EntityId,
+    bundle: Vec<EntityId>,
+    existing: Option<recipe::Existing>,
+    area: Option<Shared<Vec<u8>>>,
+    base_opacity: f32,
+    shadow_opacity: f32,
+    shadow_mask: Option<Mask>,
     revision: u64,
     source: RasterTile2D,
     offset: [i64; 2],
@@ -50,7 +62,7 @@ fn check(arena: &Arena, page: EntityId, layer: EntityId) -> Result<LayerStyle, S
     let bad = || tr!("shade-layer-raster");
     let entity = arena.get_by_id(layer).map_err(|_| bad())?;
     if picture::picture_of(arena, layer) != Some(page)
-        || !matches!(entity.class(), class::LAYER | class::IMAGE)
+        || (!matches!(entity.class(), class::LAYER | class::IMAGE) && !doc::is_folder(arena, layer))
     {
         return Err(bad());
     }
@@ -60,15 +72,7 @@ fn check(arena: &Arena, page: EntityId, layer: EntityId) -> Result<LayerStyle, S
             return Err(tr!("shade-layer-world"));
         }
         let member = arena.get_by_id(id).map_err(|_| bad())?;
-        if picture::is_locked(member)
-            || sequence.is_some_and(|s| {
-                s.tracks.iter().any(|t| {
-                    t.locked
-                        && (anim::setup::track_layer(t) == Some(id)
-                            || anim::track_folder(t) == Some(id))
-                })
-            })
-        {
+        if picture::is_locked(member) || super::timing::locked(arena, page, id) {
             return Err(tr!("shade-layer-locked"));
         }
         let style = LayerStyle::of(member);
@@ -80,17 +84,16 @@ fn check(arena: &Arena, page: EntityId, layer: EntityId) -> Result<LayerStyle, S
                 let track = anim::track_of(seq, folder)?;
                 anim::cels::first_frame_of(seq, track, id)
             });
-            if id == layer
-                && anim::setup::timelines(arena, page)
-                    .into_iter()
-                    .filter_map(|entry| entry.aside)
-                    .filter_map(|owner| anim::timeline(arena, owner))
-                    .any(|saved| {
-                        anim::track_of(saved, folder).is_some_and(|at| {
-                            saved.tracks[at].locked
-                                && anim::cels::first_frame_of(saved, at, layer).is_some()
-                        })
+            if anim::setup::timelines(arena, page)
+                .into_iter()
+                .filter_map(|entry| entry.aside)
+                .filter_map(|owner| anim::timeline(arena, owner))
+                .any(|saved| {
+                    anim::track_of(saved, folder).is_some_and(|at| {
+                        saved.tracks[at].locked
+                            && anim::cels::first_frame_of(saved, at, id).is_some()
                     })
+                })
             {
                 return Err(tr!("shade-layer-locked"));
             }
@@ -146,6 +149,26 @@ fn coverage(
     Ok(Some(Shared::new(values)))
 }
 
+fn read_mask(arena: &Arena, base: EntityId, offset: [i64; 2]) -> Result<Option<Mask>, String> {
+    let mask = if let Some(id) = doc::mask_of(arena, base).filter(|_| doc::mask_on(arena, base)) {
+        let bad = || tr!("shade-layer-mask");
+        let tile = doc::raster(arena, id).ok_or_else(bad)?.clone();
+        let mut origin = LayerStyle::of(arena.get_by_id(id).map_err(|_| bad())?).offset;
+        if !doc::mask_linked(arena, base) {
+            for i in 0..2 {
+                origin[i] = origin[i].saturating_sub(offset[i]);
+            }
+        }
+        Some(Mask {
+            tile,
+            offset: origin,
+        })
+    } else {
+        None
+    };
+    Ok(mask)
+}
+
 /// Capture an ordinary raster or animation drawing for a preview or worker.
 /// A selection, if present, covers the picture, including translated layers.
 ///
@@ -158,7 +181,30 @@ pub fn prepare(
     layer: EntityId,
     selection: Option<&Selection>,
 ) -> Result<Prepared, String> {
-    let style = check(arena, picture, layer)?;
+    prepare_picked(arena, picture, layer, &[], selection)
+}
+
+/// Sample a source, a generated light, an isolated folder or a contiguous
+/// set of ordinary flats. The artwork remains untouched until acceptance.
+pub fn prepare_picked(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    selected: &[EntityId],
+    selection: Option<&Selection>,
+) -> Result<Prepared, String> {
+    let bundle = group::selected(arena, picture, layer, selected)?;
+    let existing = if bundle.is_empty() {
+        recipe::find(arena, picture, layer)?
+    } else {
+        None
+    };
+    let base = existing
+        .as_ref()
+        .map(|old| old.base)
+        .or_else(|| bundle.last().copied())
+        .unwrap_or(layer);
+    let style = check(arena, picture, base)?;
     let canvas = arena
         .get_by_id(picture)
         .ok()
@@ -167,7 +213,16 @@ pub fn prepare(
     if selection.is_some_and(|s| s.size() != canvas) {
         return Err(tr!("shade-layer-selection"));
     }
-    let source = doc::raster(arena, layer)
+
+    let grouped = !bundle.is_empty() || doc::is_folder(arena, base);
+    let sampled = if grouped {
+        Some(group::sample(arena, picture, base, &bundle, canvas)?)
+    } else {
+        None
+    };
+    let source = sampled
+        .as_ref()
+        .or_else(|| doc::raster(arena, base))
         .filter(|r| r.format() == PixelFormat::Rgba8 && r.bytes().is_some())
         .ok_or_else(|| tr!("shade-layer-raster"))?;
     let size = [source.width(), source.height()];
@@ -176,30 +231,63 @@ pub fn prepare(
     {
         return Err(tr!("shade-layer-size"));
     }
-    let offset = style.offset;
+    let offset = if grouped { [0, 0] } else { style.offset };
     if (0..2).any(|i| offset[i] >= i64::from(canvas[i]) || offset[i] <= -i64::from(size[i])) {
         return Err(tr!("shade-layer-hidden"));
     }
-    let mask = if let Some(id) = doc::mask_of(arena, layer).filter(|_| doc::mask_on(arena, layer)) {
-        let bad = || tr!("shade-layer-mask");
-        let tile = doc::raster(arena, id).ok_or_else(bad)?.clone();
-        let mut origin = LayerStyle::of(arena.get_by_id(id).map_err(|_| bad())?).offset;
-        if !doc::mask_linked(arena, layer) {
-            for i in 0..2 {
-                origin[i] = origin[i].saturating_sub(offset[i]);
-            }
-        }
-        Some(Mask {
-            tile,
-            offset: origin,
-        })
+    let mask = if grouped {
+        None
+    } else {
+        read_mask(arena, base, offset)?
+    };
+    let (shadow_opacity, shadow_mask) = if let Some(old) = &existing {
+        let item = arena
+            .get_by_id(old.id)
+            .map_err(|_| tr!("shade-layer-stale"))?;
+        (
+            LayerStyle::of(item).opacity,
+            read_mask(arena, old.id, offset)?,
+        )
+    } else {
+        (1.0, None)
+    };
+    let has_selection = selection.is_some();
+    let area = if has_selection {
+        coverage(size, offset, selection, None)?
+    } else if let Some(previous) = &existing {
+        recipe::area(arena, previous.id, size)?
     } else {
         None
     };
-    let selection = coverage(size, offset, selection, mask.as_ref())?;
+    let selection = if let Some(layer_mask) = &mask {
+        let mut shown = coverage(size, offset, None, Some(layer_mask))?;
+        match (shown.take(), area.as_ref()) {
+            (Some(live), Some(local)) => {
+                let values = live
+                    .iter()
+                    .zip(local.iter())
+                    .map(|(&a, &b)| ((u16::from(a) * u16::from(b) + 127) / 255) as u8)
+                    .collect();
+                Some(Shared::new(values))
+            }
+            (Some(live), None) => Some(live),
+            (None, _) => area.clone(),
+        }
+    } else {
+        area.clone()
+    };
     Ok(Prepared {
+        request: Shared::new(()),
+        has_selection,
         picture,
         layer,
+        base,
+        bundle,
+        base_opacity: if grouped { 1.0 } else { style.opacity },
+        shadow_opacity,
+        shadow_mask,
+        existing,
+        area,
         revision: arena.revision(),
         source: source.clone(),
         offset,
@@ -209,6 +297,58 @@ pub fn prepare(
 }
 
 impl Prepared {
+    /// Picks and the selection may change while a worker runs without an
+    /// edit to the arena. Compare only the part of the live selection
+    /// that could change the shadow and reuse the worker's coverage.
+    #[must_use]
+    pub fn matches_input(&self, picked: &[EntityId], selection: Option<&Selection>) -> bool {
+        let expected = if self.bundle.is_empty() {
+            std::slice::from_ref(&self.layer)
+        } else {
+            self.bundle.as_slice()
+        };
+        if picked != expected || self.has_selection != selection.is_some() {
+            return false;
+        }
+        let Some(selection) = selection else {
+            return true;
+        };
+        let [w, h] = self.size();
+        let [sw, sh] = selection.size().map(i64::from);
+        let [x0, y0] = self.offset;
+        let stored = self.area.as_deref();
+        for y in 0..h {
+            let py = i64::from(y) + y0;
+            for x in 0..w {
+                let px = i64::from(x) + x0;
+                let value = if (0..sw).contains(&px) && (0..sh).contains(&py) {
+                    selection.mask()[(py * sw + px) as usize]
+                } else {
+                    0
+                };
+                if value != stored.map_or(255, |a| a[(y * w + x) as usize]) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    #[must_use]
+    pub fn base_opacity(&self) -> f32 {
+        self.base_opacity
+    }
+
+    /// Existing light opacity and layer mask are applied at composition
+    /// time. A new variation starts at full opacity without that mask.
+    #[must_use]
+    pub fn shadow_at(&self, x: u32, y: u32) -> f32 {
+        self.shadow_opacity
+            * self
+                .shadow_mask
+                .as_ref()
+                .map_or(1., |m| m.at(i64::from(x), i64::from(y)))
+    }
     #[must_use]
     pub fn picture(&self) -> EntityId {
         self.picture
@@ -294,6 +434,16 @@ impl Prepared {
         arena: &Arena,
         shadow: RasterTile2D,
     ) -> Result<(doc::Edit, EntityId), String> {
+        self.validate(arena, &shadow)?;
+        // Raw raster insertion has no recipe. Keep existing artist
+        // adjustments intact, and never stack two lighting passes.
+        if self.existing.is_some() {
+            return Err(tr!("shade-light-edited"));
+        }
+        self.spawn(arena, shadow).map(|(edit, id, _)| (edit, id))
+    }
+
+    fn validate(&self, arena: &Arena, shadow: &RasterTile2D) -> Result<(), String> {
         let stale = || tr!("shade-layer-stale");
         if arena.revision() != self.revision
             || [shadow.width(), shadow.height()] != self.size()
@@ -301,7 +451,16 @@ impl Prepared {
         {
             return Err(stale());
         }
-        let (page, source) = (self.picture, self.layer);
+        Ok(())
+    }
+
+    fn spawn(
+        &self,
+        arena: &Arena,
+        shadow: RasterTile2D,
+    ) -> Result<(doc::Edit, EntityId, EntityId), String> {
+        let stale = || tr!("shade-layer-stale");
+        let (page, source) = (self.picture, self.base);
         let style = check(arena, page, source)?;
         let name = tr!("shade-layer-name");
         let entity = Entity::new(&name, shadow)
@@ -313,6 +472,9 @@ impl Prepared {
             .with_property(picture::DRAFT, style.draft);
         let id = entity.id();
         let edit = doc::Edit::new(name);
+        if !self.bundle.is_empty() || doc::is_folder(arena, source) {
+            return group::add(self, arena, entity, edit);
+        }
         let edit = if anim::cel_folder(arena, source).is_some() {
             let (wrap, folder) = doc::new_folder(arena, page, Some(source), true);
             let keys = anim::cels::wrap_cel(arena, page, source, folder).ok_or_else(stale)?;
@@ -331,8 +493,8 @@ impl Prepared {
             edit.then(wrap).then(keys).then(spawn)
         } else {
             let added = edit.then(doc::landed(arena, page, Some(source), entity));
-            anim::setup::with_layer_track(arena, page, id, added)
+            super::timing::expose(arena, page, self.shadow().unwrap_or(source), id, added)
         };
-        Ok((edit, id))
+        Ok((edit, id, source))
     }
 }

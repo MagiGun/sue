@@ -1,15 +1,18 @@
 //! Making, copying, merging and removing layers: raster, vector, paper,
 //! text and correction layers, and reference layers.
 
-use sue_core::txn::{DespawnEntity, RasterEdit, RasterPatch, SpawnEntity};
+use sue_core::txn::{DespawnEntity, RasterEdit, RasterPatch, SetProperty, SpawnEntity};
 use sue_core::{
     Arena, CHILD, Color, Entity, EntityId, OrderKey, PixelFormat, RasterTile2D, Relation, Value,
 };
-use sue_model::class;
 use sue_model::picture::{self, LayerKind, LayerStyle};
+use sue_model::{BlendMode, class};
 
-use super::{Edit, MEMBER, bytes, is_folder, landing, layers, raster, size_of, unit};
+use super::{Edit, LayerInfo, MEMBER, bytes, is_folder, landing, layers, raster, size_of, unit};
 use crate::composite::{RenderOptions, render_view};
+
+#[cfg(test)]
+mod mergelight;
 
 // ----- Text layers -------------------------------------------------------------------
 
@@ -290,7 +293,8 @@ pub fn delete(layer: EntityId) -> DespawnEntity {
 ///
 /// # Errors
 /// If there is no raster layer right below, either is not 8-bit RGBA,
-/// or the merge would overwrite a live world or split one up.
+/// or the merge would overwrite a live world, split one up or separate
+/// a generated light from its drawing.
 pub fn merge_down(
     arena: &Arena,
     picture: EntityId,
@@ -317,7 +321,8 @@ pub fn merge_down(
     }
     super::picked::standalone_pixels(arena, below.id)?;
     super::check_world_selection(arena, picture, &block)?;
-    if !super::picked::merges_plainly(arena, layer) {
+    let light = merge_light(arena, &stack, index, below)?;
+    if light.is_none() && !super::picked::merges_plainly(arena, layer) {
         // A folder, or a layer with a mask or effects: baked.
         let edit = super::picked::merge_down_baked(arena, picture, layer, below.id)?;
         return Ok((edit, below.id));
@@ -330,11 +335,18 @@ pub fn merge_down(
     let style = stack[index].style;
     let mut edit = Edit::new(tr!("merge", name = stack[index].name));
     if style.visible
-        && let Some(patch) = merged_patch(upper, style, lower, below.style.offset)
+        && let Some(patch) = merged_patch(upper, style, lower, below.style.offset, light.as_ref())
     {
         edit = edit.then(RasterEdit::new(below.id, tr!("merge-2"), vec![patch]));
     }
-    Ok((edit.then(DespawnEntity::new(layer)), below.id))
+    // A generated light can have a mask even on this direct pixel path.
+    let edit = if light.is_some() {
+        let edit = super::picked::remove_layers(arena, &[layer], None, edit);
+        crate::shading::timing::remove_tracks(arena, picture, &[layer], edit)
+    } else {
+        edit.then(DespawnEntity::new(layer))
+    };
+    Ok((edit, below.id))
 }
 
 /// Transfer To Lower Layer: `layer`'s pixels are laid onto the raster
@@ -363,6 +375,7 @@ pub fn transfer_down(
     }
     super::picked::standalone_pixels(arena, layer)?;
     super::picked::standalone_pixels(arena, below.id)?;
+    let light = merge_light(arena, &stack, index, below)?;
     let upper = raster(arena, layer).ok_or(tr!("only-raster-layers-merge"))?;
     let lower = raster(arena, below.id).ok_or(tr!("only-raster-layers-merge"))?;
     if upper.format() != PixelFormat::Rgba8 || lower.format() != PixelFormat::Rgba8 {
@@ -370,7 +383,7 @@ pub fn transfer_down(
     }
     let style = stack[index].style;
     let mut edit = Edit::new(tr!("transfer-to-lower-layer"));
-    if let Some(patch) = merged_patch(upper, style, lower, below.style.offset) {
+    if let Some(patch) = merged_patch(upper, style, lower, below.style.offset, light.as_ref()) {
         edit = edit.then(RasterEdit::new(below.id, tr!("merge-2"), vec![patch]));
     }
     // The upper layer, emptied.
@@ -388,7 +401,107 @@ pub fn transfer_down(
         };
         edit = edit.then(RasterEdit::new(layer, tr!("clear"), vec![patch]));
     }
+    // A cleared layer must no longer be found as the drawing's light.
+    if let Some(light) = light {
+        for (key, _) in light.item.properties().iter() {
+            if key.starts_with("shade.") {
+                edit = edit.then(SetProperty::remove(layer, key));
+            }
+        }
+    }
     Ok((edit, below.id))
+}
+
+type Mask<'a> = Option<(&'a RasterTile2D, [i64; 2])>;
+
+struct Light<'a> {
+    item: &'a Entity,
+    drawing: Mask<'a>,
+    shadow: Mask<'a>,
+}
+
+/// Only bake a generated light directly into its own clipping base.
+/// A second light would lose its isolated group on transfer. Effects
+/// and motion cannot be represented by a patch to the drawing's RGB.
+fn merge_light<'a>(
+    arena: &'a Arena,
+    stack: &[LayerInfo],
+    index: usize,
+    below: &LayerInfo,
+) -> Result<Option<Light<'a>>, String> {
+    let top = &stack[index];
+    let item = arena.get_by_id(top.id).map_err(|e| e.to_string())?;
+    let version = item.property("shade.version");
+    let source = item.property("shade.source");
+    // A generated layer affects RGB only inside its own base. Ordinary paint
+    // merged into it could be multiplied or disappear altogether. Removing a
+    // referenced drawing could also retarget the clip to unrelated pixels.
+    if arena.get_by_id(below.id).is_ok_and(|e| {
+        e.property("shade.version").is_some() || e.property("shade.source").is_some()
+    }) || stack.iter().any(|row| {
+        arena
+            .get_by_id(row.id)
+            .is_ok_and(|e| e.property("shade.source").and_then(Value::as_entity) == Some(top.id))
+    }) {
+        return Err(tr!("shade-merge-pair"));
+    }
+    if version.is_none() && source.is_none() {
+        return Ok(None);
+    }
+    if !matches!(version, Some(Value::Int(1)))
+        || source.and_then(Value::as_entity) != Some(below.id)
+        || top.kind != LayerKind::Raster
+        || !top.style.clip
+        || top.style.blend != BlendMode::Multiply
+        || below.style.clip
+        || super::folder_of(arena, top.id) != super::folder_of(arena, below.id)
+    {
+        return Err(tr!("shade-light-unlinked"));
+    }
+    if top.locked || top.alpha_locked {
+        return Err(tr!("shade-layer-locked"));
+    }
+    let page = picture::picture_of(arena, top.id).ok_or_else(|| tr!("layer-not-picture"))?;
+    crate::shading::timing::check_bake(arena, page, below.id, top.id, false)?;
+    let effects = |id| {
+        arena
+            .get_by_id(id)
+            .map(|e| crate::effects::Effects::of(e, 72.0))
+    };
+    for layer in [top, below] {
+        if !layer.style.visible || layer.style.opacity <= 0.0 {
+            return Err(tr!("shade-layer-hidden"));
+        }
+        if effects(layer.id).is_ok_and(|e| !e.is_plain()) {
+            return Err(tr!("shade-merge-complex"));
+        }
+    }
+    if top.style.draft != below.style.draft
+        || super::folders_around(arena, top.id)
+            .into_iter()
+            .any(|id| effects(id).is_ok_and(|e| e.color.is_some()))
+        || stack[index + 1..].iter().any(|row| {
+            arena.get_by_id(row.id).is_ok_and(|entity| {
+                entity.property("shade.source").and_then(Value::as_entity) == Some(below.id)
+            })
+        })
+    {
+        return Err(tr!("shade-merge-complex"));
+    }
+    let mask = |id| -> Result<Mask<'a>, String> {
+        let Some(mask) = super::mask_of(arena, id).filter(|_| super::mask_on(arena, id)) else {
+            return Ok(None);
+        };
+        raster(arena, mask)
+            .zip(super::mask_offset(arena, id))
+            .map(Some)
+            .ok_or_else(|| tr!("shade-layer-mask"))
+    };
+    Ok(Some(Light {
+        item,
+        drawing: mask(below.id)?,
+        shadow: mask(top.id)?,
+    }))
 }
 
 /// The lower layer's pixels with the upper one laid over them, as a patch
@@ -398,6 +511,7 @@ fn merged_patch(
     style: LayerStyle,
     lower: &RasterTile2D,
     lower_offset: [i64; 2],
+    light: Option<&Light<'_>>,
 ) -> Option<RasterPatch> {
     let ub = upper.bytes()?;
     // Where the upper layer's pixels land in the lower layer.
@@ -437,9 +551,29 @@ fn merged_patch(
             }
             let at = ((uy as u32 * upper.width() + ux as u32) * 4) as usize;
             let mut source = unit(&ub[at..at + 4]);
-            source[3] *= style.opacity;
             let here = ((y * width + x) * 4) as usize;
-            let out = style.blend.composite(unit(&after[here..here + 4]), source);
+            let mut out = unit(&after[here..here + 4]);
+            if let Some(light) = light {
+                let shown = |mask: Mask<'_>| {
+                    mask.map_or(1.0, |(tile, offset)| {
+                        super::cover(
+                            tile,
+                            lx + lower_offset[0] - offset[0],
+                            ly + lower_offset[1] - offset[1],
+                        )
+                    })
+                };
+                // The drawing keeps its own alpha, opacity and live mask.
+                // Only the light's coverage controls the change in RGB.
+                if out[3] == 0.0 || shown(light.drawing) == 0.0 {
+                    continue;
+                }
+                source[3] *= shown(light.shadow);
+                crate::composite::shade(&mut out, source, style.opacity);
+            } else {
+                source[3] *= style.opacity;
+                out = style.blend.composite(out, source);
+            }
             after[here..here + 4].copy_from_slice(&bytes(out));
         }
     }

@@ -391,7 +391,11 @@ pub(super) fn layer_from(bytes: &[u8]) -> Result<ClipLayer, CodecError> {
 /// root folder's row and the foreign data; and `print`, the fingerprint
 /// of what Sue made of its comps, rulers and timeline.
 #[must_use]
-pub(super) fn picture_bytes(doc: &ClipDocument, print: Option<&[u8; 32]>) -> Vec<u8> {
+pub(super) fn picture_bytes(
+    doc: &ClipDocument,
+    print: Option<&[u8; 32]>,
+    restored: &std::collections::HashSet<usize>,
+) -> Vec<u8> {
     let mut out = Writer::new();
     out.u8(VERSION);
     out.u32(doc.width);
@@ -428,8 +432,13 @@ pub(super) fn picture_bytes(doc: &ClipDocument, print: Option<&[u8; 32]>) -> Vec
             values(&mut out, row);
         }
     }
-    out.len(foreign.rows.len());
-    for row in &foreign.rows {
+    // Rebuild restored light recipes from the live layers. Keeping a
+    // second copy here would also bring back a light after deletion.
+    out.len(foreign.rows.len() - restored.len());
+    for (index, row) in foreign.rows.iter().enumerate() {
+        if restored.contains(&index) {
+            continue;
+        }
         out.str(&row.table);
         columns(&mut out, &row.columns);
     }
@@ -602,10 +611,10 @@ mod tests {
             let mut canvas = doc.clone();
             canvas.root.children.clear();
             canvas.sue = None;
-            let bytes = picture_bytes(&canvas, None);
+            let bytes = picture_bytes(&canvas, None, &Default::default());
             assert_eq!(picture_from(&bytes).unwrap(), canvas, "{name}");
             let print = [7; 32];
-            let with = picture_bytes(&canvas, Some(&print));
+            let with = picture_bytes(&canvas, Some(&print), &Default::default());
             assert_eq!(
                 picture_and_print(&with).unwrap(),
                 (canvas.clone(), Some(print)),
@@ -622,7 +631,7 @@ mod tests {
         let mut bytes = layer_bytes(&ClipLayer::folder("A"));
         bytes[0] = VERSION + 1;
         assert!(layer_from(&bytes).is_err());
-        let mut bytes = picture_bytes(&ClipDocument::new(4, 4, 72.0), None);
+        let mut bytes = picture_bytes(&ClipDocument::new(4, 4, 72.0), None, &Default::default());
         bytes[0] = VERSION + 1;
         assert!(picture_from(&bytes).is_err());
     }
@@ -635,7 +644,7 @@ mod tests {
             let mut canvas = doc.clone();
             canvas.root.children.clear();
             canvas.sue = None;
-            let mut bytes = picture_bytes(&canvas, None);
+            let mut bytes = picture_bytes(&canvas, None, &Default::default());
             assert_eq!(bytes.pop(), Some(0), "the flag of version 3");
             bytes[0] = 2;
             assert_eq!(picture_and_print(&bytes).unwrap(), (canvas, None), "{name}");

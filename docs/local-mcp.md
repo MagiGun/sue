@@ -347,15 +347,28 @@ window coordinates. Use `{"action":"leave"}` to move off the window or the
 Escape key to dismiss a menu. GPU sessions can capture the window with
 `sue_preview`. CPU sessions can still list controls and render the artwork.
 
-## Shade a named raster
+## Shade, relight and keep variations
 
-Use `sue_canvas` with a source ID from `sue_state`. For example,
+Use `sue_canvas` with the UUID of a drawing or isolated Normal folder.
+For example,
 `{"action":"shade","layer":"LAYER","angle":225,"elevation":35,"bands":2,"color":"#655489","strength":0.72}`.
-The returned layer is the new clipped Multiply layer. Angles name the
+The result identifies the clipped Multiply layer and its source. Angles name the
 light source and run clockwise from the right. Use zero bands, detail
 near 0.5 and regions false for a photograph. The layer action works on
 all the raster's painted pixels subject to its mask. To work inside a
 live canvas selection use the command `edit.shading` and its dialog.
+
+To light adjacent, visible flat colors together, use
+`{"action":"shade","layers":["BODY","TRIM"],"angle":145}`.
+On success the originals sit in a Normal folder with one shadow above.
+Use the shadow UUID in a later request to update it in place. Omitted
+settings keep their previous values. Read the `light` and `light_source`
+fields on a shadow in `sue_state`. Relighting preserves the layer name,
+opacity and masks. Layer rows include `folder` (null for the root),
+`clip`, and, where present, `mask`, `mask_enabled` and `mask_linked`. Use `keep_previous:true` for a variation. This hides
+the previous shadow and keeps it editable. An attempt to replace
+hand-painted pixels without this flag is refused. The reply indicates
+whether the existing layer was updated or an earlier one was kept.
 
 ## Move the editor playhead
 

@@ -69,6 +69,7 @@ const GRADIENT: u32 = 6;
 const MIXING: u32 = 7;
 
 const CLIP: u32 = 1;
+const SHADE: u32 = 2;
 const MASK: u32 = 4;
 const TINT: u32 = 8;
 const EFFECT: u32 = 16;
@@ -826,6 +827,7 @@ fn total_reach(layer: &Layer<'_>) -> i64 {
 /// Feeds what of `layer` holds everywhere into `hasher`: its settings and
 /// the sizes of its rasters, and of its members for a folder.
 fn bake_settings(layer: &Layer<'_>, hasher: &mut impl Hasher) {
+    layer.shade.hash(hasher);
     format!(
         "{:?}|{:?}|{:?}|{:?}|{:?}",
         layer.style, layer.effects, layer.tint, layer.warp, layer.mask_offset
@@ -2428,7 +2430,7 @@ impl GpuCompositor {
     /// squares, laid with its opacity, clipping and blending only.
     fn record_baked(layer: &Layer<'_>, word: [u32; 4], out: &mut Vec<[u32; 4]>) {
         let style = layer.style;
-        let flags = if style.clip { CLIP } else { 0 };
+        let flags = Self::clipping(layer);
         out.push([
             RASTER | (mode_code(style.blend) << 8) | (flags << 16),
             layer.effects.laid_opacity(style.opacity).to_bits(),
@@ -2436,6 +2438,17 @@ impl GpuCompositor {
             0,
         ]);
         out.push(word);
+    }
+
+    // Baked and live pages use the same post-mask compositing rules.
+    fn clipping(layer: &Layer<'_>) -> u32 {
+        if layer.shade {
+            SHADE
+        } else if layer.style.clip {
+            CLIP
+        } else {
+            0
+        }
     }
 
     /// One layer's record (see `gpu.wgsl`): its first word with `flags`
@@ -2455,10 +2468,7 @@ impl GpuCompositor {
         stamps: &Cell<u64>,
     ) {
         let style = layer.style;
-        let mut flags = flags;
-        if style.clip {
-            flags |= CLIP;
-        }
+        let mut flags = flags | Self::clipping(layer);
         if layer.mask.is_some() {
             flags |= MASK;
         }

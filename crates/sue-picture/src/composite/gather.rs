@@ -11,6 +11,7 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 use super::{Compositor, FrameView, LiveStroke, RenderOptions, split};
 
 mod export;
+mod shade;
 
 /// A correction layer's change, ready for every pixel: a table a channel
 /// for corrections that treat channels apart, else the filter itself.
@@ -104,10 +105,12 @@ pub(super) fn material<'a>(arena: &'a Arena, entity: &sue_core::Entity) -> Optio
 }
 
 pub(super) struct Layer<'a> {
-    /// The layer's entity (none for a thumbnail's stand-in).
+    /// The layer's entity (none for a stand-in or a render-only group).
     pub(super) id: Option<EntityId>,
     pub(super) source: Source<'a>,
     pub(super) style: LayerStyle,
+    /// Generated lighting inside an isolated group, applied to RGB only.
+    pub(super) shade: bool,
     /// Drawn toward this color by this much (onion skin), keeping its
     /// alpha.
     pub(super) tint: Option<([f32; 3], f32)>,
@@ -145,6 +148,7 @@ impl<'a> Layer<'a> {
             id: None,
             source,
             style,
+            shade: false,
             tint: None,
             mask: None,
             mask_offset: style.offset,
@@ -522,6 +526,7 @@ fn gather_layer<'a>(
     arena: &'a Arena,
     entity: &'a sue_core::Entity,
     how: &Gathering<'_>,
+    below: Option<&Layer<'a>>,
 ) -> Option<Layer<'a>> {
     // A member is sampled by its world camera, never also as a flat
     // layer. Only the editing canvas swaps a scene for its source art.
@@ -553,7 +558,12 @@ fn gather_layer<'a>(
         style.opacity = opacity;
     }
     let mut outer = Vec::new();
-    passed_through(arena, entity.id(), how.view, &mut style, &mut outer);
+    let shade = shade::on_base(arena, entity, style, below);
+    // The base already carries the common Through folders' masks,
+    // opacity and visibility. The light has its own mask and opacity.
+    if !shade {
+        passed_through(arena, entity.id(), how.view, &mut style, &mut outer);
+    }
     let mut tint = None;
     let mut placed = None;
     if let Some(view) = how.view
@@ -633,6 +643,7 @@ fn gather_layer<'a>(
     };
     Some(Layer {
         id: Some(entity.id()),
+        shade,
         tint,
         mask,
         mask_offset,
@@ -709,7 +720,7 @@ impl FrameView {
                 .unwrap_or(72.0),
         };
         let entity = arena.get_by_id(id).ok()?;
-        let mut layer = gather_layer(arena, entity, &how)?;
+        let mut layer = gather_layer(arena, entity, &how, None)?;
         if let Source::Raster { raster, .. } = &mut layer.source
             && entity.class() == crate::three::CLASS
             && let Some(camera) = super::scene::isolated_camera(
@@ -833,16 +844,42 @@ pub(super) fn gather_stack<'a>(
         for folder in &chain[shared..] {
             open.push((Some(*folder), Vec::new()));
         }
-        if let Some(layer) = gather_layer(arena, entity, &how)
-            && let Some((_, stack)) = open.last_mut()
+        if let Some((_, stack)) = open.last_mut()
+            && let Some(layer) = gather_layer(arena, entity, &how, stack.last())
         {
-            stack.push(layer);
+            shade::push(stack, layer);
         }
     }
     while open.len() > 1 {
         close(&mut open);
     }
     open.pop().map(|(_, stack)| stack).unwrap_or_default()
+}
+
+/// Is this drawing the clipping base of a later layer? Follow the same
+/// stack as the compositor. Through folders disappear, isolated folders
+/// form a boundary, and corrections leave the last base in place.
+pub(crate) fn has_clipped_layer(arena: &Arena, page: EntityId, base: EntityId) -> bool {
+    fn used(rows: &[Layer<'_>], base: EntityId) -> bool {
+        for (index, row) in rows.iter().enumerate() {
+            if row.id == Some(base) {
+                return rows[index + 1..]
+                    .iter()
+                    .find(|later| !matches!(later.source, Source::Correction(_)))
+                    .is_some_and(|later| later.style.clip);
+            }
+            if let Source::Group(inner) = &row.source
+                && used(inner, base)
+            {
+                return true;
+            }
+        }
+        false
+    }
+    used(
+        &gather_stack(arena, page, RenderOptions::default(), None),
+        base,
+    )
 }
 
 impl Compositor {

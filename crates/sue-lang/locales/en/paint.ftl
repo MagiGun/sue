@@ -5902,3 +5902,32 @@ go-to-frame-invalid = Enter a whole number from 1 to { $last }.
 timeline-expand = Expand Timeline
 
 world-camera-open = Choose a camera control or drag a handle. Select Object to edit the scene again.
+
+shade-relight = Update shadow
+shade-variation = Add variation
+shade-keep = Keep the previous shadow as a hidden layer
+shade-light-keep = You changed this shadow. Adding a variation keeps those edits on a hidden layer.
+shade-light-unlinked = This light no longer sits directly above its source. Put it back as a clipped Multiply layer to adjust it.
+shade-light-edited = This shadow has edits. Choose a variation to keep the existing layer.
+shade-light-selection-size = The saved selection no longer fits. Select the area to shade again.
+shade-flats-select = Select neighboring, visible raster layers in Normal mode in the same folder. Leave out clipped layers, cels and motion tracks.
+shade-flats-fade = A Through folder applies a mask or opacity to each layer. Choose a single drawing to keep the original appearance.
+shade-flats-folder = Choose a Normal folder or select its flat colors together.
+shade-flats-name = Shaded colors
+shade-wrap-flats = Sue will group these { $count } layers and add one editable shadow above them.
+
+dust-alpha-locked = Turn off Lock Transparent Pixels to fill holes or remove dust on this layer.
+leftover-needs-color = Choose a drawing color before using Fill leftover.
+shade-flats-clipping = Another layer clips to the top color. Choose a single layer to keep that clipping intact.
+
+shade-merge-complex = To combine shadows with other lights, effects or different draft settings, select the drawing and its shadows and choose Merge Selected Layers.
+
+shade-merge-pair = Select the drawing and all its shadow layers together to merge them. Keep other paint layers separate from the editable shadow.
+shade-light-ambiguous = Keep one visible shadow clipped directly above the drawing. Hide other variations before adjusting this light.
+shade-bake-exposure = This shadow has different exposure timing. Keep the layers separate or match their exposure on every timeline before merging.
+shade-bake-motion = Merging this shadow under a camera or animated transform can change the image. Keep it editable or move the pair outside the transform first.
+
+clip-report-relight = Relight settings and source links. Clip Studio Paint uses clipped Multiply, which can change translucent edges.
+clip-report-relight-loss = Relight settings and source links that Sue could not verify. Translucent edges may look different.
+
+psd-relight = editable light settings (the shadow becomes a clipped layer and translucent edges may change)
