@@ -413,6 +413,44 @@ fn world_space_camera_mode_keys_travel_and_leaves_the_plane_alone() {
 }
 
 #[test]
+fn duplicate_cel_from_the_world_camera_keeps_the_plane_and_redirects_ink() {
+    let (mut d, camera, first) = arrange_plane("duplicate-world-cel");
+    let pic = picture(&d);
+    click(&mut d, "Draw here");
+    d.settle(4);
+    click(&mut d, "Animate plane");
+    d.settle(7);
+    let folder = world::member(&d.runtime.engine.world.arena, first);
+    let stroke = |d: &mut PaintDriver, y| {
+        let p = stage_center(d) + vec2(0., y);
+        d.drag(
+            p - vec2(28., 0.),
+            p + vec2(28., 0.),
+            egui::PointerButton::Primary,
+        );
+        d.settle(6);
+    };
+    stroke(&mut d, -24.);
+    let original = pixels(&d, first);
+    assert!(original.iter().any(|&v| v != 0));
+    d.command("layer.world.return");
+    d.settle(5);
+    let before = d.runtime.engine.history.depth();
+    d.command("anim.cel.duplicate");
+    d.settle(6);
+    assert_eq!(d.runtime.engine.history.depth(), before + 1);
+    let arena = &d.runtime.engine.world.arena;
+    assert_eq!(world::members(arena, pic, camera), [folder]);
+    assert_eq!(world::cels::held(arena, pic, folder, 0), Some(first));
+    let copy = world::cels::held(arena, pic, folder, 1).unwrap();
+    assert_ne!(copy, first);
+    assert!(pixels(&d, copy) == original);
+    stroke(&mut d, 24.);
+    assert!(pixels(&d, first) == original);
+    assert!(pixels(&d, copy) != original);
+}
+
+#[test]
 fn world_space_animate_plane_strokes_and_track_keys_follow_the_current_exposure() {
     use sue_paint::anim::{self, motion};
     let (mut d, camera, first) = arrange_plane("cel-draw");

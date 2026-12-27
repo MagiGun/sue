@@ -98,7 +98,11 @@ settings changes. It does not identify the current pointer, dialog or playhead.
 4. Call `sue_world` with `{"action":"animate_plane","member":"LAYER"}`.
    The returned member now denotes the folder. Use it for placement, facing,
    and `new_cel`. Use the returned cel UUID for ink. A held drawing is shared
-   by all its frames. Create a new cel to make a different drawing.
+   by all its frames. Use `duplicate_cel` for an independent copy. Give the
+   animated member and a zero-based frame. Check the returned frame before
+   editing, as occupied assignments advance. `mark_cel` takes the same target
+   and a role of `key`, `breakdown`, `between` or `clear`. Check `drawing_role`
+   with `list`. Duplicates begin unmarked.
 5. Use `key_placement` for folder motion and `key_camera` for the shot.
    Frames start at zero, and angles use degrees. Unspecified numeric channels
    retain their evaluated values. Here is a camera move using `sue_batch`.

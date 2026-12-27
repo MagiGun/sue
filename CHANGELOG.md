@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Duplicate an exposed drawing from Animation, the timeline, or World Space. Mark a drawing as a key, breakdown or in-between, and jump between key drawings on its track.
+
 - Try brushes on temporary paper in Sub Tool Detail. Pencil, Mechanical
   pencil, Charcoal, Crayon, Pastel and Chalk have separate deposits, and
   changing paper density in a returned .sut keeps the same paper's Sue

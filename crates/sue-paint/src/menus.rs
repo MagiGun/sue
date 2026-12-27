@@ -673,6 +673,7 @@ pub fn menus() -> Vec<Menu> {
                     ],
                 ),
                 item("anim.cel.new"),
+                item("anim.cel.duplicate"),
                 sub(
                     &tr!("edit-track"),
                     vec![
@@ -736,6 +737,12 @@ pub fn menus() -> Vec<Menu> {
                     &tr!("timeline-menu-label"),
                     vec![
                         item("anim.label"),
+                        item("anim.drawing.key"),
+                        item("anim.drawing.breakdown"),
+                        item("anim.drawing.between"),
+                        item("anim.drawing.clear"),
+                        item("anim.drawing.prev"),
+                        item("anim.drawing.next"),
                         SEP,
                         item("anim.track_note"),
                         item("anim.track_label.inbetween"),

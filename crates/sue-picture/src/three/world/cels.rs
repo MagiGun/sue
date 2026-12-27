@@ -160,6 +160,18 @@ pub fn new_cel(
     folder: EntityId,
     frame: u32,
 ) -> Result<(Edit, EntityId, u32), String> {
+    check_folder(arena, picture, world, folder)?;
+    anim::cels::new_cel_with_frame(arena, picture, folder, frame)
+}
+
+/// Both creating and duplicating a plane cel must respect the same
+/// camera, folder and drawing constraints.
+pub(crate) fn check_folder(
+    arena: &Arena,
+    picture: EntityId,
+    world: EntityId,
+    folder: EntityId,
+) -> Result<(), String> {
     check_world(arena, picture, world)?;
     check_member(arena, world, folder, true)?;
     if !anim::is_animation_folder(arena, folder)
@@ -175,7 +187,7 @@ pub fn new_cel(
     {
         return Err(tr!("world-cels-raster"));
     }
-    anim::cels::new_cel_with_frame(arena, picture, folder, frame)
+    Ok(())
 }
 
 fn drawing(arena: &Arena, picture: EntityId, folder: EntityId, id: EntityId) -> bool {

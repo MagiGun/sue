@@ -30,13 +30,9 @@ impl SuePaint {
         cels::held(arena, doc.picture, member, self.world_frame())
     }
 
-    /// The generic New Animation Cel command also works from the camera
-    /// inspector. A failed request must never fall through to another row.
-    pub(crate) fn new_world_cel(&mut self, cx: &mut AppletContext<'_>) -> bool {
-        let arena = &cx.world.arena;
-        let Some(layer) = self.layer() else {
-            return false;
-        };
+    /// New and Duplicate Animation Cel also work from the camera inspector.
+    pub(crate) fn world_cel_target(&self, arena: &Arena) -> Option<(EntityId, EntityId)> {
+        let layer = self.layer()?;
         let target = if world::is_world(arena, layer) {
             self.extras
                 .world
@@ -45,20 +41,13 @@ impl SuePaint {
         } else {
             Some(layer)
         };
-        let Some(folder) = target
+        let folder = target
             .map(|id| world::member(arena, id))
-            .filter(|&id| anim::is_animation_folder(arena, id))
-        else {
-            return false;
-        };
-        let Some(camera) = world::owner(arena, folder) else {
-            return false;
-        };
-        self.world_cel_action(cx, camera, folder, CelAction::New);
-        true
+            .filter(|&id| anim::is_animation_folder(arena, id))?;
+        Some((world::owner(arena, folder)?, folder))
     }
 
-    pub(super) fn world_cel_action(
+    pub(crate) fn world_cel_action(
         &mut self,
         cx: &mut AppletContext<'_>,
         camera: EntityId,
@@ -100,14 +89,20 @@ impl SuePaint {
                 };
                 (folder, frame)
             }
-            CelAction::New => {
-                let (edit, _, frame) = match cels::new_cel(arena, picture, camera, member, frame) {
+            CelAction::New | CelAction::Duplicate => {
+                let result = if action == CelAction::Duplicate {
+                    anim::cels::duplicate_cel(arena, picture, member, frame)
+                } else {
+                    cels::new_cel(arena, picture, camera, member, frame)
+                };
+                let (edit, _, frame) = match result {
                     Ok(added) => added,
                     Err(error) => return cx.fail(error),
                 };
                 if !Self::apply(cx, edit) {
                     return;
                 }
+                self.clean.insert(picture, u64::MAX);
                 (member, frame)
             }
             CelAction::Previous | CelAction::Next => {

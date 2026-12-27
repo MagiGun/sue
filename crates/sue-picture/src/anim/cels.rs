@@ -4,6 +4,8 @@
 //! a cel made between two is named like `1a`, and the cels can be named
 //! again in timeline or layer order.
 
+pub mod drawing;
+
 use std::collections::HashSet;
 
 use sue_core::txn::{Relate, Rename, SetExtension, SpawnEntity};
@@ -228,6 +230,68 @@ pub fn new_cel_with_frame(
     folder: EntityId,
     frame: u32,
 ) -> Result<(Edit, EntityId, u32), String> {
+    add_cel(arena, picture, folder, frame, false)
+}
+
+/// Copy the drawing exposed at `frame` and assign the independent copy
+/// there on a hold, or at the next free frame on a key. Return the new
+/// cel and its actual frame with the single reversible edit.
+///
+/// # Errors
+/// A blank or stale exposure, a protected track or plane, or no room.
+pub fn duplicate_cel(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+    frame: u32,
+) -> Result<(Edit, EntityId, u32), String> {
+    add_cel(arena, picture, folder, frame, true)
+}
+
+fn duplicate_source(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+    exposure: Option<EntityId>,
+) -> Result<EntityId, String> {
+    use crate::three::world;
+    use sue_model::picture::picture_of;
+
+    let source = exposure
+        .filter(|&id| {
+            picture_of(arena, folder) == Some(picture)
+                && picture_of(arena, id) == Some(picture)
+                && super::cel_folder(arena, id) == Some(folder)
+        })
+        .ok_or_else(|| tr!("duplicate-cel-no-drawing"))?;
+    if let Some(camera) = world::owner(arena, folder) {
+        world::cels::check_folder(arena, picture, camera, folder)?;
+    }
+    // A nested animation track would change the timeline independently
+    // of this assignment. A plane's camera link must stay on its folder.
+    let linked = |id| {
+        super::is_animation_folder(arena, id)
+            || world::is_world(arena, id)
+            || world::direct_owner(arena, id).is_some()
+    };
+    if linked(source)
+        || (crate::doc::is_folder(arena, source)
+            && crate::doc::members(arena, picture, source)
+                .into_iter()
+                .any(linked))
+    {
+        return Err(tr!("duplicate-cel-linked"));
+    }
+    Ok(source)
+}
+
+fn add_cel(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+    frame: u32,
+    duplicate: bool,
+) -> Result<(Edit, EntityId, u32), String> {
     let sequence = timeline(arena, picture)
         .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
     let track = track_of(sequence, folder).ok_or_else(|| tr!("not-an-animation-folder"))?;
@@ -235,6 +299,19 @@ pub fn new_cel_with_frame(
     if !super::editing::range::editable(arena, row) {
         return Err(tr!("timeline-locked-rows"));
     }
+    // Read the original before advancing. A later occupied frame can
+    // belong to another drawing entirely. Never copy a previous drawing
+    // through an explicit blank or a stale link to a different folder.
+    let source = if duplicate {
+        Some(duplicate_source(
+            arena,
+            picture,
+            folder,
+            cel_at(row, sequence.rate, frame),
+        )?)
+    } else {
+        None
+    };
     // A hold can be split exactly where the artist clicked. An actual
     // assignment advances past consecutive keys. Fill a selected blank
     // in place, but never overwrite a planned drawing or a later blank.
@@ -271,11 +348,26 @@ pub fn new_cel_with_frame(
                 .filter_map(|cel| name_of(*cel).trim().parse::<u32>().ok())
                 .max()
                 .unwrap_or(0)
-                .max(existing.len() as u32)
-                + 1;
-            number.to_string()
+                .max(existing.len() as u32);
+            match number.checked_add(1) {
+                Some(next) => next.to_string(),
+                None => in_between_name(&number.to_string(), &taken),
+            }
         }
     };
+    if let Some(source) = source {
+        // Layer duplication remaps the whole hierarchy, masks and attached
+        // images. Preserve every inner name and only name the top cel.
+        let (copy, cel) = crate::doc::duplicate(arena, picture, source)?;
+        let sequence = assign(sequence, track, frame, Some(cel), picture, length);
+        let edit = Edit::new(tr!("duplicate-animation-cel"))
+            .then(copy)
+            // A new drawing starts unmarked, even if based on a key pose.
+            .then(sue_core::txn::SetProperty::remove(cel, drawing::PROPERTY))
+            .then(Rename::new(cel, name))
+            .then(SetExtension::set(picture, sequence));
+        return Ok((edit, cel, frame));
+    }
     // Right above the cel before (and its layers), or on top of the
     // folder's cels: below the folder's own row.
     let stack = crate::doc::layers(arena, picture);
@@ -429,11 +521,16 @@ pub fn wrap_cel(arena: &Arena, picture: EntityId, cel: EntityId, folder: EntityI
     }
     let mut out = sequence.clone();
     out.tracks[track] = kept;
-    Some(
-        Edit::new(tr!("create-folder-and-insert-layer"))
-            .then(Rename::new(folder, name))
-            .then(SetExtension::set(picture, out)),
-    )
+    let mut edit = Edit::new(tr!("create-folder-and-insert-layer"))
+        .then(Rename::new(folder, name))
+        .then(SetExtension::set(picture, out));
+    if let Some(role) = drawing::Role::of(arena.get_by_id(cel).ok()?) {
+        use sue_core::txn::SetProperty;
+        edit = edit
+            .then(SetProperty::new(folder, drawing::PROPERTY, role.name()))
+            .then(SetProperty::remove(cel, drawing::PROPERTY));
+    }
+    Some(edit)
 }
 
 /// The edit that names the cels of `folder` 1, 2, 3 in the order the
@@ -535,6 +632,8 @@ mod wrap_tests {
         let mut history: UndoStack<Arena> = UndoStack::new();
         let (edit, cel) = new_cel(&arena, picture, folder, 0).unwrap();
         history.apply(&mut arena, edit).unwrap();
+        let marked = drawing::mark(&arena, picture, 0, 0, Some(drawing::Role::Key)).unwrap();
+        history.apply(&mut arena, marked).unwrap();
         let (wrap, wrapper) = crate::doc::new_folder(&arena, picture, Some(cel), true);
         let kept = wrap_cel(&arena, picture, cel, wrapper).expect("a cel");
         let before = crate::doc::layers(&arena, picture);
@@ -543,10 +642,19 @@ mod wrap_tests {
         let sequence = timeline(&arena, picture).unwrap();
         assert_eq!(cel_at(&sequence.tracks[0], sequence.rate, 0), Some(wrapper));
         assert_eq!(cels(&arena, picture, folder), [wrapper]);
+        assert_eq!(
+            drawing::Role::of(arena.get_by_id(wrapper).unwrap()),
+            Some(drawing::Role::Key)
+        );
+        assert_eq!(drawing::Role::of(arena.get_by_id(cel).unwrap()), None);
         history.undo(&mut arena).unwrap();
         let sequence = timeline(&arena, picture).unwrap();
         assert_eq!(cel_at(&sequence.tracks[0], sequence.rate, 0), Some(cel));
         assert_eq!(crate::doc::layers(&arena, picture).len(), before.len());
+        assert_eq!(
+            drawing::Role::of(arena.get_by_id(cel).unwrap()),
+            Some(drawing::Role::Key)
+        );
         // A layer outside any animation folder is no cel.
         let outside = before
             .iter()

@@ -458,7 +458,7 @@ impl SuePaint {
     }
 
     /// The commands a right click on a frame of `row` offers, Clip Studio
-    /// Paint's list: the folder's cels by name, then New Animation Cel,
+    /// Paint's list: the folder's cels by name, then New and Duplicate,
     /// Delete, Cut, Copy, Paste, the clips, labels, keys and frames.
     fn cell_menu(
         &self,
@@ -493,6 +493,18 @@ impl SuePaint {
                 items.push(MenuItem::action(tr!("blank-cel"), "anim.cel.show.blank"));
                 items.push(MenuItem::Separator);
                 items.push(item("anim.cel.new"));
+                items.push(item("anim.cel.duplicate"));
+                items.push(MenuItem::Sub {
+                    label: tr!("cel-drawing-role"),
+                    items: vec![
+                        item("anim.drawing.key"),
+                        item("anim.drawing.breakdown"),
+                        item("anim.drawing.between"),
+                        item("anim.drawing.clear"),
+                        item("anim.drawing.prev"),
+                        item("anim.drawing.next"),
+                    ],
+                });
                 items.push(item("anim.cel.assign"));
                 items.push(MenuItem::action(
                     tr!("delete-cel-assignment"),
@@ -1192,10 +1204,21 @@ impl SuePaint {
                 (Kind::Cels, Some(cel)) => format!(
                     "{} : {}",
                     anim::track_name(&cx.world.arena, track),
-                    cx.world
-                        .arena
-                        .get_by_id(cel)
-                        .map_or_else(|_| "?".to_owned(), |entity| entity.name().to_owned())
+                    cx.world.arena.get_by_id(cel).map_or_else(
+                        |_| "?".to_owned(),
+                        |entity| {
+                            use anim::cels::drawing::Role;
+                            let Some(role) = Role::of(entity) else {
+                                return entity.name().to_owned();
+                            };
+                            let label = match role {
+                                Role::Key => tr!("cel-mark-key"),
+                                Role::Breakdown => tr!("cel-mark-breakdown"),
+                                Role::Between => tr!("cel-mark-between"),
+                            };
+                            tr!("cel-marked-name", name = entity.name(), role = label)
+                        }
+                    )
                 ),
                 (Kind::Audio, _) if track.muted => format!("{}{}", track.name, tr!("muted")),
                 (Kind::Audio, _) => track.name.clone(),
@@ -1304,6 +1327,48 @@ impl SuePaint {
                                     |tint| Stroke::new(thick, tint),
                                 ),
                             );
+                            if let Some(role) = arena
+                                .get_by_id(cel)
+                                .ok()
+                                .and_then(anim::cels::drawing::Role::of)
+                            {
+                                use anim::cels::drawing::Role;
+                                let r = (step * 0.24).min(row_size * 0.14);
+                                let center = pos2(
+                                    x + step.min(row_size) / 2.0,
+                                    top + row_size - pad / 2.0 + row.band,
+                                );
+                                let stroke = Stroke::new(thick, ink);
+                                let p = |dx: f32, dy: f32| center + vec2(dx * r, dy * r);
+                                // Center the mark on the exposure line. It can
+                                // coexist with both timing notes and cel numbers.
+                                match role {
+                                    Role::Key => {
+                                        cells_painter.add(egui::Shape::convex_polygon(
+                                            vec![p(-1., 0.), p(0., -1.), p(1., 0.), p(0., 1.)],
+                                            ink,
+                                            Stroke::NONE,
+                                        ));
+                                    }
+                                    Role::Breakdown => {
+                                        cells_painter.add(egui::Shape::convex_polygon(
+                                            vec![p(-1., 0.8), p(0., -1.), p(1., 0.8)],
+                                            theme.panel,
+                                            stroke,
+                                        ));
+                                    }
+                                    Role::Between => {
+                                        cells_painter.circle(center, r * 0.85, theme.panel, stroke);
+                                    }
+                                }
+                                if below.contains(center) {
+                                    crate::launchers::note_palette_mark(
+                                        ui.ctx(),
+                                        &format!("drawing-{}.{}.{at}", role.name(), row.track),
+                                        center,
+                                    );
+                                }
+                            }
                             if thumb_height > 0.0 {
                                 let width = ((end - at) as f32 * step - pad / 2.0)
                                     .clamp(pad, thumb_height * aspect);

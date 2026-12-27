@@ -4,7 +4,11 @@
 use serde_json::{Value, json};
 use sue_core::{Arena, Entity, EntityId, Time, txn::Rename};
 use sue_model::picture;
-use sue_paint::anim::{self, motion, setup};
+use sue_paint::anim::{
+    self,
+    cels::drawing::{self, Role},
+    motion, setup,
+};
 use sue_paint::doc::{self, Edit};
 use sue_paint::three::{self, Placement, View3D, world};
 use sue_wm::{AppletContext, ArenaEdit};
@@ -19,6 +23,8 @@ const ACTIONS: &[(&str, &str)] = &[
     ("attach", "camera member"),
     ("animate_plane", "camera member"),
     ("new_cel", "camera member frame"),
+    ("duplicate_cel", "camera member frame"),
+    ("mark_cel", "camera member frame role"),
     ("facing", "camera member frame facing"),
     ("place", "camera member frame x y z yaw pitch roll scale"),
     (
@@ -61,7 +67,8 @@ pub(super) fn schema() -> Value {
             "description":ACTIONS.iter().map(|(action,fields)| format!("{action} accepts {fields}")).collect::<Vec<_>>().join(". ")},
         "camera": {"type":"string", "format":"uuid", "description":"World camera ID. Defaults to the topmost camera."},
         "member": {"type":"string", "format":"uuid", "description":"Member ID from list. For attach, an unattached raster or model layer in this picture."},
-        "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys and new_cel. Sampling defaults to frame 0."},
+        "frame": {"type":"integer", "minimum":0, "maximum":99999, "description":"Zero-based. Required for keys, new_cel, duplicate_cel and mark_cel. Sampling defaults to frame 0."},
+        "role": {"type":"string","enum":Role::ALL.into_iter().map(Role::name).chain(["clear"]).collect::<Vec<_>>()},
         "name": {"type":"string", "minLength":1, "maxLength":128, "description":"Optional new layer name."},
         "model": {"type":"string", "enum":models().collect::<Vec<_>>()},
         "facing": {"type":"string", "enum":["camera","fixed","inherit","align"],
@@ -77,7 +84,8 @@ pub(super) fn schema() -> Value {
             "Inspect or edit the active picture's World Space. list returns cameras, evaluated member placements and held_cel IDs. ",
             "Use new_camera, then new_plane, add_model (model required), or attach. ",
             "animate_plane converts a member to a cel folder, preserving its drawing, and starts a 24-frame timeline if absent. ",
-            "Use the returned member for new_cel. Occupied assignments advance to the next free frame. ",
+            "Use the returned member for new_cel or duplicate_cel. Occupied assignments advance to the next free frame. ",
+            "mark_cel sets a role on the exposed drawing across holds and repeats. list returns its drawing_role. ",
             "facing sets the member's facing mode. place edits x/y/z in world units, yaw/pitch/roll in degrees and scale. ",
             "On animated layers specify frame to place a key. key_placement and key_camera require a timeline. ",
             "Camera fields are yaw, pitch (-89 to 89), pan_x, pan_y, distance, fov, travel and manga. ",
@@ -207,7 +215,8 @@ fn inspect(
                 "placement":coordinates(pose(arena, layer, time)),
                 "keyed":motion::placement_keyed(arena, member),
                 "facing":facing, "faces_camera":world::faces_camera(arena, camera, member),
-                "held_cel":held.map(|cel| cel.to_string())
+                "held_cel":held.map(|cel| cel.to_string()),
+                "drawing_role":held.and_then(|id|arena.get_by_id(id).ok()).and_then(Role::of).map(Role::name)
             }))
         })
         .collect()
@@ -237,7 +246,11 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
             .filter(|n| *n < u64::from(length))
             .ok_or_else(|| format!("Expected frame from 0 to {}", length - 1))?
             as u32,
-        None if matches!(action, "key_camera" | "key_placement" | "new_cel") => {
+        None if matches!(
+            action,
+            "key_camera" | "key_placement" | "new_cel" | "duplicate_cel" | "mark_cel"
+        ) =>
+        {
             return Err("Expected frame".into());
         }
         None => 0,
@@ -375,8 +388,26 @@ fn plan(arena: &Arena, pic: EntityId, args: &Value) -> Result<(Option<Edit>, Val
             reply["cel"] = json!(member.to_string());
             edit
         }
-        "new_cel" => {
-            let (edit, cel, at) = world::cels::new_cel(arena, pic, camera, member, frame)?;
+        "mark_cel" => {
+            let seq = timeline.ok_or("Create a timeline first")?;
+            let track = anim::track_of(seq, member).ok_or("Choose an animated plane")?;
+            let cel = drawing::target(arena, pic, track, frame)
+                .ok_or("Choose an unlocked drawing at this frame")?;
+            let role = match args["role"].as_str() {
+                Some("clear") => None,
+                Some(name) => Some(Role::parse(name).ok_or("Unknown drawing role")?),
+                None => return Err("Expected drawing role".into()),
+            };
+            reply["cel"] = json!(cel.id().to_string());
+            reply["drawing_role"] = json!(role.map(Role::name));
+            return Ok((drawing::mark(arena, pic, track, frame, role), reply));
+        }
+        "new_cel" | "duplicate_cel" => {
+            let (edit, cel, at) = if action == "duplicate_cel" {
+                anim::cels::duplicate_cel(arena, pic, member, frame)?
+            } else {
+                world::cels::new_cel(arena, pic, camera, member, frame)?
+            };
             reply["cel"] = json!(cel.to_string());
             reply["frame"] = json!(at);
             edit
@@ -512,6 +543,36 @@ mod tests {
         );
         edit.revert(&mut arena).unwrap();
         assert_eq!(call(&mut arena, pic, list), state);
+    }
+
+    #[test]
+    fn world_tool_marks_and_duplicates_only_the_exposed_drawing() {
+        let mut arena = Arena::new();
+        let pic = scene(&mut arena);
+        let mut ask = |args| call(&mut arena, pic, args);
+        let plane = ask(json!({"action":"new_plane"}));
+        let folder = ask(json!({"action":"animate_plane","member":plane["member"]}));
+        let id = &folder["member"];
+        ask(json!({"action":"mark_cel","member":id,"frame":1,"role":"key"}));
+        let copy = ask(json!({"action":"duplicate_cel","member":id,"frame":3}));
+        assert_eq!(copy["frame"], 3);
+        assert_ne!(copy["cel"], folder["cel"]);
+        assert_eq!(
+            ask(json!({"action":"list","frame":0}))["members"][0]["drawing_role"],
+            "key"
+        );
+        assert!(ask(json!({"action":"list","frame":3}))["members"][0]["drawing_role"].is_null());
+        ask(json!({"action":"mark_cel","member":id,"frame":4,"role":"breakdown"}));
+        assert_eq!(
+            ask(json!({"action":"list","frame":3}))["members"][0]["drawing_role"],
+            "breakdown"
+        );
+        for args in [
+            json!({"action":"mark_cel","member":id,"frame":0,"role":"oops"}),
+            json!({"action":"duplicate_cel","member":id}),
+        ] {
+            assert!(plan(&arena, pic, &args).is_err());
+        }
     }
 
     #[test]

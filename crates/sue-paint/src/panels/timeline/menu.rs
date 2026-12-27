@@ -1,7 +1,8 @@
 //! The Timeline palette's menu (the button at the top left of its
 //! header), in Clip Studio Paint's order: New animation layer, New
-//! animation cel, Edit track, Play, Playback settings, Move frame, Label,
-//! Timeline, Show animation cels, Light table, Thumbnail size, then Sue's
+//! animation cel, Duplicate animation cel, Edit track, Play, Playback
+//! settings, Move frame, Label, Timeline, Show animation cels, Light
+//! table, Thumbnail size, then Sue's
 //! own Time unit and Audio. The dock adds where the palette goes and
 //! "Hide Timeline Palette" under them.
 //!
@@ -34,6 +35,7 @@ pub(crate) const TREE: &[Entry] = &[
         &[Item("anim.layer.folder"), Item("anim.layer.camera")],
     ),
     Item("anim.cel.new"),
+    Item("anim.cel.duplicate"),
     Sub(
         || tr!("edit-track"),
         &[
@@ -100,6 +102,12 @@ pub(crate) const TREE: &[Entry] = &[
         || tr!("timeline-menu-label"),
         &[
             Item("anim.label"),
+            Item("anim.drawing.key"),
+            Item("anim.drawing.breakdown"),
+            Item("anim.drawing.between"),
+            Item("anim.drawing.clear"),
+            Item("anim.drawing.prev"),
+            Item("anim.drawing.next"),
             Line,
             Item("anim.track_note"),
             Item("anim.track_label.inbetween"),
@@ -240,6 +248,7 @@ mod tests {
             [
                 "[New Animation Layer]",
                 "anim.cel.new",
+                "anim.cel.duplicate",
                 "[Edit Track]",
                 "-",
                 "anim.play",
@@ -260,7 +269,7 @@ mod tests {
         // The Timeline submenu as Clip Studio Paint's: Enable, New,
         // previous and next, Change settings, Change frame rate (Edit
         // Timeline), Insert and Delete frame.
-        let Some(Sub(_, timeline)) = TREE.get(9) else {
+        let Some(Sub(_, timeline)) = TREE.get(10) else {
             panic!("a Timeline submenu");
         };
         assert_eq!(

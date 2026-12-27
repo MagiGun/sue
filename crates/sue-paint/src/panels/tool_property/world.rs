@@ -39,6 +39,7 @@ pub(crate) enum Action {
 pub(crate) enum CelAction {
     Animate,
     New,
+    Duplicate,
     Previous,
     Next,
     Draw,
@@ -386,16 +387,24 @@ impl SuePaint {
 
 impl WorldTools {
     fn cel_controls(&mut self, ui: &mut Ui, theme: &Theme, member: EntityId, info: &CelInfo) {
-        let [new] = buttons_enabled(
+        let [new, duplicate] = buttons_enabled(
             ui,
             theme,
-            [(
-                "new-cel",
-                Icon::Plus,
-                tr!("world-cel-new"),
-                tr!("world-cel-new-help"),
-            )],
-            [info.editable],
+            [
+                (
+                    "new-cel",
+                    Icon::Plus,
+                    tr!("world-cel-new"),
+                    tr!("world-cel-new-help"),
+                ),
+                (
+                    "duplicate-cel",
+                    Icon::Duplicate,
+                    tr!("world-cel-duplicate"),
+                    tr!("world-cel-duplicate-help"),
+                ),
+            ],
+            [info.editable, info.editable && info.drawing],
         );
         let [prev, next] = buttons_enabled(
             ui,
@@ -418,6 +427,7 @@ impl WorldTools {
         );
         for (button, action) in [
             (new, CelAction::New),
+            (duplicate, CelAction::Duplicate),
             (prev, CelAction::Previous),
             (next, CelAction::Next),
         ] {

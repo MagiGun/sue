@@ -165,6 +165,122 @@ fn new_cels_preserve_keys_split_holds_and_stop_at_the_last_frame() {
 }
 
 #[test]
+fn duplicate_cel_reads_the_original_before_advancing_and_splits_holds() {
+    let (mut arena, mut history, picture, folder) = animated(8, 8);
+    let (edit, first) = new_cel(&arena, picture, folder, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    fill(&mut arena, first, [206, 30, 70, 255]);
+    let (edit, second) = new_cel(&arena, picture, folder, 1).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    fill(&mut arena, second, [19, 50, 242, 255]);
+    let row = timeline(&arena, picture).unwrap();
+    let later = assign(row, 0, 7, Some(first), picture, 8);
+    history
+        .apply(&mut arena, set(picture, later, "Reuse"))
+        .unwrap();
+
+    let (edit, copy, frame) = cels::duplicate_cel(&arena, picture, folder, 0).unwrap();
+    assert_eq!(frame, 2);
+    undo_pair(&mut arena, &mut history, edit);
+    assert_ne!(copy, first);
+    assert_eq!(seen(&arena, picture, 1, [1, 1]), [19, 50, 242]);
+    assert_eq!(seen(&arena, picture, 2, [1, 1]), [206, 30, 70]);
+    assert_eq!(arena.get_by_id(copy).unwrap().name(), "2a");
+    fill(&mut arena, copy, [40, 210, 160, 255]);
+    let (edit, in_hold, frame) = cels::duplicate_cel(&arena, picture, folder, 5).unwrap();
+    assert_eq!(frame, 5);
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(seen(&arena, picture, 5, [1, 1]), [40, 210, 160]);
+    fill(&mut arena, in_hold, [22, 31, 48, 255]);
+    assert_eq!(seen(&arena, picture, 4, [1, 1]), [40, 210, 160]);
+    assert_eq!(seen(&arena, picture, 6, [1, 1]), [22, 31, 48]);
+    for f in [0, 7] {
+        assert_eq!(seen(&arena, picture, f, [1, 1]), [206, 30, 70]);
+    }
+    let sequence = timeline(&arena, picture).unwrap();
+    assert_eq!(
+        keys(&sequence.tracks[0], sequence.rate),
+        [
+            (0, Some(first)),
+            (1, Some(second)),
+            (2, Some(copy)),
+            (5, Some(in_hold)),
+            (7, Some(first))
+        ]
+    );
+    assert!(cels::duplicate_cel(&arena, picture, folder, 7).is_err());
+}
+
+#[test]
+fn duplicate_cel_preserves_folder_art_and_gives_it_its_own_mask() {
+    use crate::doc;
+    let (mut arena, mut history, picture, folder) = animated(8, 6);
+    let (edit, ink) = new_cel(&arena, picture, folder, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let (edit, cel) = doc::new_folder(&arena, picture, Some(ink), true);
+    history.apply(&mut arena, edit).unwrap();
+    let (edit, inner) = doc::new_folder(&arena, picture, Some(ink), false);
+    history.apply(&mut arena, edit).unwrap();
+    let (spawn, shade) =
+        doc::add_raster_layer(&arena, picture, Some(inner), "Shade".into(), None).unwrap();
+    history
+        .apply(&mut arena, Edit::new("Shade").then(spawn))
+        .unwrap();
+    fill(&mut arena, ink, [51, 90, 140, 255]);
+    fill(&mut arena, shade, [132, 40, 20, 255]);
+    let (edit, mask) = doc::new_mask(&arena, shade, |x, _| if x < 4 { 1. } else { 0. }).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let row = timeline(&arena, picture).unwrap();
+    let sequence = assign(row, 0, 0, Some(cel), picture, 6);
+    history
+        .apply(&mut arena, set(picture, sequence, "Specify"))
+        .unwrap();
+    let (edit, copy, frame) = cels::duplicate_cel(&arena, picture, folder, 2).unwrap();
+    assert_eq!(frame, 2);
+    undo_pair(&mut arena, &mut history, edit);
+    assert_eq!(cel_folder(&arena, copy), Some(folder));
+    let copies = doc::members(&arena, picture, copy);
+    assert_eq!(copies.len(), 3);
+    let copied = *copies
+        .iter()
+        .find(|&&id| arena.get_by_id(id).unwrap().name() == "Shade")
+        .unwrap();
+    assert_ne!(copied, shade);
+    assert_ne!(doc::mask_of(&arena, copied).unwrap(), mask);
+    let sub = doc::folder_of(&arena, copied).unwrap();
+    assert_ne!(sub, inner);
+    assert_eq!(doc::folder_of(&arena, sub), Some(copy));
+    for f in [0, 2] {
+        assert_eq!(seen(&arena, picture, f, [1, 1]), [132, 40, 20]);
+        assert_eq!(seen(&arena, picture, f, [6, 1]), [51, 90, 140]);
+    }
+    fill(&mut arena, copied, [110, 160, 210, 255]);
+    assert_eq!(seen(&arena, picture, 2, [1, 1]), [110, 160, 210]);
+    assert_eq!(seen(&arena, picture, 0, [1, 1]), [132, 40, 20]);
+}
+
+#[test]
+fn duplicate_cel_respects_blank_frames_and_track_locks() {
+    let (mut arena, mut history, picture, folder) = animated(4, 5);
+    let (edit, _) = new_cel(&arena, picture, folder, 0).unwrap();
+    history.apply(&mut arena, edit).unwrap();
+    let row = timeline(&arena, picture).unwrap();
+    let blank = assign(row, 0, 2, None, picture, 5);
+    history
+        .apply(&mut arena, set(picture, blank.clone(), "Blank"))
+        .unwrap();
+    for frame in [2, 3] {
+        assert!(cels::duplicate_cel(&arena, picture, folder, frame).is_err());
+    }
+    let mut locked = blank;
+    locked.tracks[0].locked = true;
+    history
+        .apply(&mut arena, set(picture, locked, "Lock"))
+        .unwrap();
+    assert!(cels::duplicate_cel(&arena, picture, folder, 1).is_err());
+}
+
+#[test]
 fn a_renamed_layer_track_steps_aside_inside_a_folder_cel() {
     let (mut arena, mut history, picture, folder) = animated(4, 6);
     let layer = crate::doc::layers(&arena, picture)

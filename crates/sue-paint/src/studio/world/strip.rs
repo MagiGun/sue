@@ -101,10 +101,19 @@ impl SuePaint {
                 let animated = cel.is_some();
                 let has_source = cel.as_ref().is_none_or(|info| info.drawing);
                 if let Some(info) = cel {
+                    let duplicate = info.editable && info.drawing;
                     cel_items(
                         if editing { &mut out } else { &mut additional },
                         member,
                         info,
+                    );
+                    additional.push(
+                        Item::new(
+                            tr!("world-cel-duplicate"),
+                            tr!("world-cel-duplicate-help"),
+                            Action::Cel(member, CelAction::Duplicate),
+                        )
+                        .enabled(duplicate),
                     );
                 }
                 if editing && self.extras.world.projected == self.layer() {

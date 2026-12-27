@@ -2224,3 +2224,18 @@ Drawing material. The other texture controls still adjust the result.
 Plain grain gives the older treatment. Turn variation off for fixed paper.
 An imported picture texture keeps its own pattern. A brush with a larger
 tip still has fine texture, and redoing a stroke restores the same mark.
+
+### Duplicate a drawing and mark key poses
+
+Select an animation track and use Animation > Duplicate Animation Cel.
+On a hold, the new drawing starts at the selected frame. On an assignment,
+Sue looks for the next free frame. Later assignments stay in place. Edit or
+erase part of the copy, then step back to compare it with the original.
+World Space also has Duplicate cel for animated planes.
+
+Right-click a cel and choose Drawing role, or open the Label submenu in
+Animation. A diamond marks a key drawing, a triangle marks a breakdown
+and a circle marks an in-between. These marks travel with a drawing, even
+when you expose it more than once. Copies start unmarked. Previous key
+drawing and Next key drawing skip repeated exposures of the current key.
+You can assign shortcuts to these commands in Shortcut Settings.

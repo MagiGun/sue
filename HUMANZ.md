@@ -5025,3 +5025,13 @@ There is no arena edit. Run the sub_tool_detail::pad tests and
 brush_test_paper_keeps_ink_and_undo_out_of_the_project. The ignored
 pencil_scale_and_repeat_sheets test writes paired marks and pressure
 ramps to SUE_PENCIL_SHEETS.
+
+### Duplicate a drawing and mark key poses
+
+anim::cels::duplicate_cel returns the copied entity and actual frame
+together with a single reversible edit. It checks track locks and refuses
+nested timelines and world links. World Space reuses this transaction and
+routes further ink into the new drawing. The role property belongs to the
+top cel and moves to its wrapper on folder conversion. It stays separate
+from track labels, exposure notes, and motion keys. The local world tool
+exposes the same operations through duplicate_cel and mark_cel.

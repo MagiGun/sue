@@ -740,6 +740,90 @@ fn timeline_of(paint: &PaintDriver) -> sue_model::Sequence {
         .clone()
 }
 
+#[test]
+fn drawing_roles_navigate_and_do_not_copy_the_source_mark() {
+    use sue_paint::anim::{self, cels::drawing::Role};
+    let mut paint = PaintDriver::new("drawing-roles");
+    paint.command("anim.layer.folder");
+    paint.command("anim.cel.new");
+    paint.command("anim.drawing.key");
+    let role = |paint: &PaintDriver, frame| {
+        let sequence = timeline_of(paint);
+        let id = anim::cel_at(&sequence.tracks[0], sequence.rate, frame).unwrap();
+        Role::of(paint.runtime.engine.world.arena.get_by_id(id).unwrap())
+    };
+    assert_eq!(role(&paint, 0), Some(Role::Key));
+    paint.command("anim.cel.duplicate");
+    assert_eq!(role(&paint, 1), None);
+    paint.command("anim.drawing.breakdown");
+    paint.command("anim.cel.duplicate");
+    paint.command("anim.drawing.key");
+    assert_eq!(role(&paint, 1), Some(Role::Breakdown));
+    assert_eq!(role(&paint, 2), Some(Role::Key));
+    paint.command("anim.drawing.prev");
+    paint.command("anim.drawing.between");
+    assert_eq!(role(&paint, 0), Some(Role::Between));
+    paint.command("anim.drawing.next");
+    paint.command("anim.drawing.clear");
+    assert_eq!(role(&paint, 2), None);
+    paint.command("edit.undo");
+    assert_eq!(role(&paint, 2), Some(Role::Key));
+    assert_eq!(role(&paint, 1), Some(Role::Breakdown));
+}
+
+#[test]
+fn duplicate_cel_shortcut_assigns_and_selects_an_independent_drawing() {
+    use sue_paint::anim;
+    let mut paint = PaintDriver::new("duplicate-cel");
+    paint.command("anim.layer.folder");
+    paint.command("anim.cel.new");
+    paint.settle(4);
+    line_on_canvas(&mut paint, -35.);
+    paint.settle(5);
+    let shown = |paint: &PaintDriver, frame| {
+        let sequence = timeline_of(paint);
+        anim::cel_at(&sequence.tracks[0], sequence.rate, frame).unwrap()
+    };
+    let ink = |paint: &PaintDriver, layer| {
+        sue_paint::doc::raster(&paint.runtime.engine.world.arena, layer)
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .to_vec()
+    };
+    let first = shown(&paint, 0);
+    let original = ink(&paint, first);
+    assert!(original.iter().any(|&v| v != 0));
+    let rice = &mut paint.runtime.engine.world.rice;
+    let (setting, value) = sue_wm::shortcuts::bind(
+        rice,
+        "sue_paint_keys",
+        "anim.cel.duplicate",
+        &"F6".parse().unwrap(),
+    );
+    rice.set(&setting, value).unwrap();
+    let before = paint.runtime.engine.history.depth();
+    press(&mut paint, egui::Key::F6);
+    paint.settle(5);
+    assert_eq!(paint.runtime.engine.history.depth(), before + 1);
+    let copy = shown(&paint, 1);
+    assert_ne!(copy, first);
+    assert!(ink(&paint, copy) == original);
+    line_on_canvas(&mut paint, 35.);
+    paint.settle(5);
+    assert!(ink(&paint, copy) != original);
+    assert!(ink(&paint, first) == original);
+    paint.command("edit.undo");
+    paint.command("edit.undo");
+    paint.settle(4);
+    assert_eq!(shown(&paint, 1), first);
+    assert!(paint.runtime.engine.world.arena.get_by_id(copy).is_err());
+    paint.command("edit.redo");
+    paint.settle(4);
+    assert_eq!(shown(&paint, 1), copy);
+    assert!(ink(&paint, copy) == original);
+}
+
 /// Whether `entity` carries the animation folder flag set to on.
 fn animation_folder(entity: &sue_core::Entity) -> bool {
     entity
@@ -1225,6 +1309,7 @@ fn sue_paint_timeline_picks_moves_copies_and_pastes_frames_by_drag() {
     for name in [
         "1",
         "New Animation Cel",
+        "Duplicate Animation Cel",
         "Split Clip",
         "Paste Frames",
         "Track Label",
@@ -1838,6 +1923,7 @@ fn sue_paint_timeline_menus_insert_frames_and_timelapse_ask_first() {
     for name in [
         "New Animation Layer",
         "New Animation Cel",
+        "Duplicate Animation Cel",
         "Edit Track",
         "Play/Stop",
         "Playback Settings",

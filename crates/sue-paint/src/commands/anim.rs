@@ -14,7 +14,9 @@ use sue_wm::{AppletContext, Call, Command, Facts, FilePick, Flags, ItemState, Sh
 use super::{doc_open, flag};
 use crate::anim;
 use crate::panels::timeline::Edit;
+use crate::panels::tool_property::world::CelAction;
 use crate::studio::SuePaint;
+use crate::three::world;
 
 /// Where an Animation command acts: the open picture, its timeline with
 /// its length (when it has one), and the frame and track shown.
@@ -208,7 +210,8 @@ fn layer_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 /// picked cel is in, or the timeline's current one), as its top cel; with
 /// no folder, into a new one.
 fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    if paint.new_world_cel(cx) {
+    if let Some((camera, folder)) = paint.world_cel_target(&cx.world.arena) {
+        paint.world_cel_action(cx, camera, folder, CelAction::New);
         return;
     }
     let Some(here) = paint.here(&cx.world.arena) else {
@@ -249,6 +252,148 @@ fn cel_new(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
             }
         }
         Err(error) => cx.fail(error),
+    }
+}
+
+/// Resolve the inspector, the selected drawing (even inside a folder
+/// cel), or the current row. A copy must never guess another folder.
+fn drawing_target(paint: &SuePaint, arena: &Arena) -> Option<(EntityId, usize, u32)> {
+    let doc = paint.doc()?;
+    let sequence = anim::timeline(arena, doc.picture)?;
+    let track = if let Some((_, folder)) = paint.world_cel_target(arena) {
+        anim::track_of(sequence, folder)?
+    } else if paint.layer().is_some_and(|id| world::is_world(arena, id)) {
+        return None;
+    } else {
+        paint
+            .layer()
+            .and_then(|id| anim::track_for_layer(arena, sequence, id))
+            .unwrap_or(doc.track)
+    };
+    let row = sequence
+        .tracks
+        .get(track)
+        .filter(|row| row.kind == anim::CELS)?;
+    let folder = anim::track_folder(row)?;
+    let frame = if world::owner(arena, folder).is_some() {
+        paint.world_frame()
+    } else {
+        doc.frame
+    };
+    Some((folder, track, frame))
+}
+
+fn current_drawing<'a>(paint: &SuePaint, arena: &'a Arena) -> Option<&'a sue_core::Entity> {
+    let (_, track, frame) = drawing_target(paint, arena)?;
+    anim::cels::drawing::target(arena, paint.picture()?, track, frame)
+}
+
+fn role_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    use anim::cels::drawing::Role;
+    let Some(cel) = current_drawing(paint, facts.arena) else {
+        return ItemState::off();
+    };
+    let name = call.name.trim_start_matches("anim.drawing.");
+    let role = Role::of(cel);
+    if name == "clear" {
+        super::when(role.is_some())
+    } else {
+        flag(role == Role::parse(name))
+    }
+}
+
+fn mark_drawing(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    use anim::cels::drawing::{self, Role};
+    let arena = &cx.world.arena;
+    let Some((_, track, frame)) = drawing_target(paint, arena) else {
+        return;
+    };
+    let Some(picture) = paint.picture() else {
+        return;
+    };
+    let name = call.name.trim_start_matches("anim.drawing.");
+    let role = Role::parse(name);
+    if (role.is_some() || name == "clear")
+        && let Some(edit) = drawing::mark(arena, picture, track, frame, role)
+        && SuePaint::apply(cx, edit)
+    {
+        paint.clean.insert(picture, u64::MAX);
+    }
+}
+
+fn key_drawing_near(paint: &SuePaint, arena: &Arena, name: &str) -> Option<(usize, u32)> {
+    let (_, track, frame) = drawing_target(paint, arena)?;
+    let sequence = anim::timeline(arena, paint.picture()?)?;
+    Some((
+        track,
+        anim::cels::drawing::jump(arena, sequence, track, frame, name == "anim.drawing.prev")?,
+    ))
+}
+
+fn key_drawing_state(paint: &SuePaint, facts: &Facts<'_>, call: Call<'_>) -> ItemState {
+    super::when(key_drawing_near(paint, facts.arena, call.name).is_some())
+}
+
+fn go_key_drawing(paint: &mut SuePaint, cx: &mut AppletContext<'_>, call: Call<'_>) {
+    if let Some((track, frame)) = key_drawing_near(paint, &cx.world.arena, call.name) {
+        paint.cel_lock = None;
+        paint.cel_peek = None;
+        paint.timeline_on = true;
+        paint.timeline_action(cx, crate::panels::timeline::Action::Go { track, frame });
+    }
+}
+
+fn can_duplicate(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {
+    let arena = facts.arena;
+    let Some((folder, track, frame)) = drawing_target(paint, arena) else {
+        return ItemState::off();
+    };
+    let Some(sequence) = paint.picture().and_then(|pic| anim::timeline(arena, pic)) else {
+        return ItemState::off();
+    };
+    let row = &sequence.tracks[track];
+    super::when(
+        anim::editing::range::editable(arena, row)
+            && anim::cel_at(row, sequence.rate, frame).and_then(|id| anim::cel_folder(arena, id))
+                == Some(folder),
+    )
+}
+
+fn cel_duplicate(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    if paint.gesture.is_some() || paint.transform.is_some() || paint.warp.is_some() {
+        return;
+    }
+    let arena = &cx.world.arena;
+    let Some(picture) = paint.picture() else {
+        return;
+    };
+    let Some((folder, track, frame)) = drawing_target(paint, arena) else {
+        return cx.fail(tr!("duplicate-cel-no-drawing"));
+    };
+    if let Some(camera) = world::owner(arena, folder) {
+        return paint.world_cel_action(cx, camera, folder, CelAction::Duplicate);
+    }
+    let (edit, _, frame) = match anim::cels::duplicate_cel(arena, picture, folder, frame) {
+        Ok(copy) => copy,
+        Err(error) => return cx.fail(error),
+    };
+    if SuePaint::apply(cx, edit) {
+        // The image can look identical despite the new layer and key.
+        paint.clean.insert(picture, u64::MAX);
+        paint.timeline_on = true;
+        paint.cel_lock = None;
+        paint.cel_peek = None;
+        paint.anim_ui.selection = None;
+        paint.anim_ui.press = None;
+        paint.anim_ui.graph.set_open(false);
+        if let Some(doc) = paint.doc_mut() {
+            doc.playing = None;
+            doc.picked.clear();
+            doc.mask_edit = false;
+        }
+        // Use the same layer selection as a timeline click. A folder
+        // copy opens on a drawing inside it, ready for the next stroke.
+        paint.timeline_action(cx, crate::panels::timeline::Action::Go { track, frame });
     }
 }
 
@@ -1229,6 +1374,51 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         layer_camera,
     ),
     c("anim.cel.new", "new-animation-cel", "cel-new", cel_new),
+    c(
+        "anim.cel.duplicate",
+        "duplicate-animation-cel",
+        "duplicate",
+        cel_duplicate,
+    )
+    .state(can_duplicate),
+    c("anim.drawing.key", "cel-mark-key", "tag", mark_drawing)
+        .state(role_state)
+        .with(Flags::PALETTE),
+    c(
+        "anim.drawing.breakdown",
+        "cel-mark-breakdown",
+        "tag",
+        mark_drawing,
+    )
+    .state(role_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.drawing.between",
+        "cel-mark-between",
+        "tag",
+        mark_drawing,
+    )
+    .state(role_state)
+    .with(Flags::PALETTE),
+    c("anim.drawing.clear", "cel-mark-clear", "tag", mark_drawing)
+        .state(role_state)
+        .with(Flags::PALETTE),
+    c(
+        "anim.drawing.prev",
+        "cel-previous-key-drawing",
+        "chevron-left",
+        go_key_drawing,
+    )
+    .state(key_drawing_state)
+    .with(Flags::PALETTE),
+    c(
+        "anim.drawing.next",
+        "cel-next-key-drawing",
+        "chevron-right",
+        go_key_drawing,
+    )
+    .state(key_drawing_state)
+    .with(Flags::PALETTE),
     c(
         "anim.cel.assign",
         "assign-animation-cel",

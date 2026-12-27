@@ -5495,3 +5495,18 @@ brush-medium-charcoal = Charcoal
 brush-medium-crayon = Wax crayon
 brush-medium-pastel = Soft pastel
 brush-medium-chalk = Chalk
+
+duplicate-animation-cel = Duplicate Animation Cel
+duplicate-cel-no-drawing = Choose a frame that shows a drawing in an animation folder.
+duplicate-cel-linked = Choose a cel without nested animation tracks or World Space layers.
+world-cel-duplicate = Duplicate cel
+world-cel-duplicate-help = Copy this drawing here or to the next free frame. Changes to the copy leave the original intact.
+
+cel-drawing-role = Drawing role
+cel-mark-key = Key drawing
+cel-mark-breakdown = Breakdown
+cel-mark-between = In-between drawing
+cel-mark-clear = Clear drawing role
+cel-previous-key-drawing = Previous key drawing
+cel-next-key-drawing = Next key drawing
+cel-marked-name = { $name } ({ $role })
