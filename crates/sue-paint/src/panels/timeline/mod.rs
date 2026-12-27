@@ -344,13 +344,48 @@ impl SuePaint {
             0,
             theme,
         );
+        self.timeline_contents(ui, body, cx, theme, false);
+    }
+
+    pub(crate) fn timeline_contents(
+        &mut self,
+        ui: &mut Ui,
+        body: Rect,
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+        compact: bool,
+    ) {
         let density = if sue_wm::widgets::is_touch(ui.ctx()) {
             Density::Touch
         } else {
             Density::of(ui)
         };
         let tall = density.icon_button() + theme.space(sue_wm::ui::Space::P4);
-        let bar = Rect::from_min_max(body.min, pos2(body.right(), body.top() + tall));
+        let mut bar = Rect::from_min_max(body.min, pos2(body.right(), body.top() + tall));
+        if compact {
+            ui.painter()
+                .rect_filled(body, egui::CornerRadius::ZERO, theme.panel);
+            ui.painter()
+                .hline(body.x_range(), body.top(), theme.hairline());
+            ui.painter()
+                .vline(body.left(), body.y_range(), theme.hairline());
+            let mut expand = bar;
+            expand.min.x = bar.right() - tall;
+            bar.max.x = expand.left();
+            if sue_wm::ui::icon_button(
+                "timing-expand",
+                sue_wm::icons::Icon::Fullscreen,
+                &tr!("timeline-expand"),
+            )
+            .show_at(ui, expand, theme)
+            .clicked()
+            {
+                self.sheet = Some(crate::phone::Sheet::Timeline);
+                // The sheet paints the same track IDs on the foreground layer this pass.
+                // Give it sole access to the tracks, including their keyboard focus.
+                return;
+            }
+        }
         ui.painter()
             .hline(body.x_range(), bar.bottom(), theme.hairline());
         let tracks = Rect::from_min_max(pos2(body.left(), bar.bottom()), body.max);

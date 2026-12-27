@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Draw, step and play with the Studio timeline docked below the picture on a phone or beside it in landscape. Expand it to inspect more tracks.
+- Keep the selected World layer and camera controls in reach on short screens. The compact camera menu supports both tapping a mode and dragging a handle.
+
 - Go to Frame opens from the timeline readout, Move Frame menus and
   command search. On a phone, Studio keeps the timeline close while
   animating and offers previous and next pose keys beside the drawing.

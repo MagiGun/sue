@@ -2504,3 +2504,17 @@ keys. The middle button keys the pose. Tap the frame number above the
 buttons when present to jump to a particular time. The World controls
 offer separate actions for a figure pose, placement and camera. Look in
 More when the whole row will not fit.
+
+### Drawing with the phone timeline
+
+In Studio on a phone, open an animation and tap Timeline to work on the
+picture and its timing together. You can draw, undo and play with the
+timeline open. Turn the phone sideways to move the timeline to the right.
+The diagonal arrows give the tracks more room. Close that larger view to
+return to the dock. Tap Timeline again to give the whole area to the canvas.
+
+When the shot has little room, tap View or Camera to unfold the camera
+controls. Drag a handle for a single move, or tap a mode and drag on the
+canvas. Tap the mode again and choose Object to resume placing drawings
+and models. More includes the commands that did not fit beside the layer
+picker.

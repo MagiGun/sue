@@ -5270,3 +5270,13 @@ The handheld Studio column reads figure timing from the current playhead.
 The timeline reveals a requested destination even after a manual pan.
 The editor and local MCP session use the same frame change path. MCP
 frame indices remain zero based. The dialog displays one based numbers.
+
+### Drawing with the phone timeline
+
+The handheld Studio timeline and the desktop dock use the same toolbar,
+track renderer, curve editor and actions. Studio partitions the viewport
+before mapping input. A sheet gets sole ownership of track widget IDs on
+the opening frame as well as later frames. Modal overlays disable the dock.
+The small World layout shares the same camera handles and gesture path as
+a large viewport. The picker, active camera mode and overflow trigger have
+separate hit areas. The pose key and frame jump both use the displayed time.

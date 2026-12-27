@@ -149,3 +149,42 @@ fn mobile_sheet_color_pages_stay_in_bounds_on_tablets() {
             .is_none()
     );
 }
+
+#[test]
+fn phone_studio_timeline_expands_and_returns_to_the_same_dock_after_rotation() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = TouchDriver::new("phone-timeline-dock", "phone", "studio", vec2(390., 844.));
+    driver.runtime.request(
+        ShellRequest::AppletCommand {
+            applet: AppletId::new(sue_paint::ID).unwrap(),
+            command: "anim.timeline.new".to_owned(),
+        },
+        &mut NoTextures,
+        driver.now,
+    );
+    driver.settle(6);
+    driver.step(vec![key(egui::Key::Enter, egui::Modifiers::NONE)]);
+    driver.settle(12);
+    let expand = sue_lang::text("paint", "timeline-expand");
+    if driver.find(&expand).is_none() {
+        tap(&mut driver, "timeline");
+    }
+    for size in [vec2(390., 844.), vec2(568., 320.), vec2(320., 568.)] {
+        driver.size = size;
+        driver.settle(10);
+        let play = hit(&driver, "play-stop");
+        assert!(play.left() >= 200. || play.top() >= 200., "{play:?}");
+        tap(&mut driver, "go-to-next-frame");
+        tap(&mut driver, "go-to-previous-frame");
+        let before = hit(&driver, "timeline-expand");
+        // The opening click must never paint a track twice across layers.
+        tap(&mut driver, "timeline-expand");
+        assert!(driver.find(&expand).is_none());
+        hit(&driver, "play-stop");
+        close(&mut driver);
+        assert_eq!(hit(&driver, "timeline-expand"), before);
+    }
+    tap(&mut driver, "timeline");
+    assert!(driver.find(&expand).is_none());
+    assert!(driver.find(&sue_lang::text("paint", "play-stop")).is_none());
+}

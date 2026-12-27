@@ -16,6 +16,7 @@
 //! two fingers pan, pinch and turn the view as the settings allow.
 
 mod pose;
+mod timing;
 mod workspace;
 
 pub(crate) use pose::PoseKey;
@@ -295,6 +296,7 @@ pub(crate) struct Touch {
     pub(crate) hide_sliders: bool,
     /// What fit on this frame. The rest of the actions go into Menu.
     strip: StripFit,
+    pub(crate) timeline_open: bool,
     /// Only the canvas shows.
     pub(crate) fullscreen: bool,
     /// The edge key bar.
@@ -534,6 +536,16 @@ impl SuePaint {
                     .picture()
                     .is_some_and(|page| crate::anim::timeline(&cx.world.arena, page).is_some());
         }
+        let time_room = self.touch.time_room(&mut area, &mut column);
+        if time_room.is_some() {
+            self.touch.strip.selection = StripFit::new(bottom, column).selection;
+        } else if self.touch.timing_docked()
+            && self.sheet.is_none()
+            && self.touch.bar == KeyBar::Hidden
+        {
+            self.touch.timeline_open = false;
+            self.sheet = Some(Sheet::Timeline);
+        }
         let mut swipe = area;
         swipe.min.y = swipe.top().max(self.viewport.top());
         swipe.max.y = swipe.bottom().min(self.viewport.bottom());
@@ -552,6 +564,9 @@ impl SuePaint {
         let page_room = self.beside_palette(ui, canvas);
         self.canvas_area(ui, page_room, cx, theme);
         self.bare = false;
+        if let Some(panel) = time_room {
+            self.draw_time_room(ui, panel, cx, theme);
+        }
         if !self.touch.fullscreen {
             let facts = Facts::of(cx);
             self.tool_column(ui, column, &facts, theme, &mut run);
@@ -617,7 +632,10 @@ impl SuePaint {
         match action {
             Action::Panel(sheet, icon, name) => {
                 ui::icon_button(("sue-paint-studio-sheet", sheet), icon, &tr!(name))
-                    .selected(self.sheet == Some(sheet))
+                    .selected(
+                        self.sheet == Some(sheet)
+                            || (sheet == Sheet::Timeline && self.touch.timing_docked()),
+                    )
                     .min_icon_size(GLYPH)
                     .show_at(ui, rect, theme)
                     .clicked()
@@ -636,6 +654,12 @@ impl SuePaint {
 
     fn choose_action(&mut self, action: Action, run: &mut Option<String>) {
         match action {
+            Action::Panel(Sheet::Timeline, ..) if self.touch.strip.timing => {
+                self.touch.hide_keys();
+                self.touch.timeline_open = !self.touch.timeline_open;
+                self.sheet = None;
+                self.timeline_view.reveal_current();
+            }
             Action::Panel(sheet, ..) => self.toggle_sheet(sheet),
             Action::Pick(tool, ..) => {
                 self.toolbox.pick(tool);

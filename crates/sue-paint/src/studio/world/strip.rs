@@ -363,7 +363,12 @@ impl SuePaint {
                 + theme.space(Space::P4)
         };
         let cap = room.width() - pad * 2.;
-        let more_size = width(&more);
+        let compact_more = width(&more) > cap;
+        let more_size = if compact_more {
+            density.min_hit()
+        } else {
+            width(&more)
+        };
         // A phone keeps the chosen transform, drawing and keying in reach.
         // Changing mode in More promotes that mode into the first slot.
         if layer == world && member.is_some() && cap < theme.space(Space::P48) * 12. {
@@ -498,7 +503,13 @@ impl SuePaint {
         }
         if extra {
             let at = Rect::from_min_max(origin, inner.max);
-            let answer = ui::button(id.with("more"), &more).show_at(ui, at, theme);
+            let answer = if compact_more {
+                ui::icon_button(id.with("more"), sue_wm::icons::Icon::More, &more)
+                    .caption(&more)
+                    .show_at(ui, at, theme)
+            } else {
+                ui::button(id.with("more"), &more).show_at(ui, at, theme)
+            };
             self.extras.world.choices(answer, theme, |ui| {
                 for (index, item) in items.iter().enumerate().skip(widths.len()) {
                     // The strip's short captions are ambiguous side by side.

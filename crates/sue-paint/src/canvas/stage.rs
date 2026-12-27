@@ -21,6 +21,7 @@ pub(crate) struct Stage {
     pub canvas: Rect,
     pub density: Density,
     pub camera: Option<CameraBar>,
+    pub camera_menu: Option<Rect>,
     pub picker: Option<Rect>,
     /// Either a row at the bottom or a column at the side.
     pub actions: Option<Rect>,
@@ -118,6 +119,7 @@ impl Stage {
             canvas,
             density,
             camera: None,
+            camera_menu: None,
             picker: None,
             actions: None,
             column: false,
@@ -138,6 +140,16 @@ impl Stage {
             && let Some(labels) = labels
             && actions
             && self.sides(room, m, labels, picker)
+        {
+            return;
+        }
+        // A docked timeline can leave just a few rows on a phone. Keep the
+        // active mode visible and unfold the drag handles only when requested.
+        if self.density == Density::Touch
+            && actions
+            && labels.is_some()
+            && room.height() < 8. * m.side
+            && self.single_row(room, m, picker)
         {
             return;
         }
@@ -165,6 +177,16 @@ impl Stage {
                 && (6 / columns) as f32 * m.side + 2. * pad <= max_height
         };
         let mut widths = labels;
+        // In a tablet dock prefer one shared row of controls over another
+        // row that would force the fitted scene to shrink.
+        if picker
+            && self.density == Density::Touch
+            && room.height() < m.side * 11.
+            && labels.iter().sum::<f32>() + m.gap + m.select > width
+            && 6. * m.side + m.gap + m.select <= width
+        {
+            widths = [m.side; 6];
+        }
         let Some(columns) = [6, 3, 2]
             .into_iter()
             .find(|&n| fits(n, &widths))
@@ -213,6 +235,51 @@ impl Stage {
         }
     }
 
+    fn single_row(&mut self, room: Rect, m: &Metrics, picker: bool) -> bool {
+        let height = m.height + m.pad * 2.;
+        // On the smallest screens, shorten the camera and overflow buttons
+        // before sacrificing the layer name to the dropdown arrow.
+        let compact = picker && room.width() < 7. * m.side;
+        let action_min = if compact {
+            m.side + m.pad * 2.
+        } else {
+            2. * m.side
+        };
+        let picker_min = if picker { m.side + m.gap } else { 0. };
+        let spare = room.width() - m.gap - action_min - picker_min;
+        if spare < m.side || room.height() < height + m.side {
+            return false;
+        }
+        let width = if compact {
+            m.side
+        } else {
+            (spare * 0.45).clamp(m.side, m.side * 2.)
+        };
+        let y = room.top() + m.pad;
+        let camera = Rect::from_min_size(Pos2::new(room.left(), y), vec2(width, m.height));
+        self.camera_menu = Some(camera);
+        let mut left = camera.right() + m.gap;
+        if picker {
+            let cap = room.right() - left - m.gap;
+            let available = (cap - action_min).min(m.select);
+            let w = if compact {
+                available
+            } else {
+                available.min((cap * 0.46).max(m.side * 2.5))
+            };
+            let pick = Rect::from_min_size(Pos2::new(left, y), vec2(w, m.height));
+            self.picker = Some(pick);
+            left = pick.right() + m.gap;
+        }
+        let actions = Rect::from_min_max(
+            Pos2::new(left, room.top()),
+            Pos2::new(room.right(), room.top() + height),
+        );
+        self.actions = Some(actions);
+        self.canvas.min.y = actions.bottom() + m.gap;
+        true
+    }
+
     fn picker_above(&mut self, room: Rect, m: &Metrics) {
         let Some(row) = self.actions else {
             return;
@@ -242,12 +309,22 @@ impl Stage {
         } else {
             room.top()
         };
-        let w = (m.select * 0.82).max(m.side * 3.);
         let margin = egui::Vec2::splat(m.pad);
+        // On a short phone prefer a narrower picker to moving three
+        // rows of controls onto the drawing's vertical axis.
+        let keep = room.height().min(m.side * 5.);
+        let spare = room.width() - (m.gap + m.pad) * 2.;
+        let target = (m.select * 0.82).max(m.side * 3.);
+        let minimum = m.side * 3.;
+        let max = if spare - max * (cols as f32) < minimum + keep {
+            m.side
+        } else {
+            max
+        };
         let size = vec2(max * cols as f32, (6 / cols) as f32 * m.side) + margin * 2.;
-        if room.width() - size.x - w - 2. * m.gap < room.height().min(m.side * 5.)
-            || room.bottom() - top < 2. * m.height + 2. * m.pad
-        {
+        let available = room.width() - size.x - 2. * m.gap;
+        let w = (available - keep).clamp(minimum, target);
+        if available - w < keep || room.bottom() - top < 2. * m.height + 2. * m.pad {
             return false;
         }
         let bounds = Rect::from_center_size(

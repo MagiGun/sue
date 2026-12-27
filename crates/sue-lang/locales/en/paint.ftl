@@ -5898,3 +5898,7 @@ go-to-frame-ellipsis = Go to Frame...
 go-to-frame-go = Go
 go-to-frame-range = Frame (1 to { $last })
 go-to-frame-invalid = Enter a whole number from 1 to { $last }.
+
+timeline-expand = Expand Timeline
+
+world-camera-open = Choose a camera control or drag a handle. Select Object to edit the scene again.

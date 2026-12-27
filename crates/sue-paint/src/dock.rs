@@ -1209,6 +1209,19 @@ impl SuePaint {
     /// A palette with a switch of its own in [`Panels`] keeps its place;
     /// any other leaves the layout and comes back where the style has it.
     pub(crate) fn close_palette(&mut self, closing: Palette) {
+        if closing == Palette::Timeline && self.touch.timing_docked() {
+            self.touch.timeline_open = false;
+            if matches!(
+                self.sheet,
+                Some(
+                    crate::phone::Sheet::Timeline | crate::phone::Sheet::Desktop(Palette::Timeline)
+                )
+            ) {
+                self.sheet = None;
+            }
+            self.dock.menu = None;
+            return;
+        }
         if self.sheet == Some(crate::phone::Sheet::Desktop(closing)) {
             self.sheet = None;
             self.dock.menu = None;
@@ -1233,6 +1246,9 @@ impl SuePaint {
     /// (docked in a row or column that is not folded, floating, in a
     /// window) or opened beside the strip. Only an icon, it is not.
     pub(crate) fn palette_showing(&self, palette: Palette) -> bool {
+        if palette == Palette::Timeline && self.touch.timing_docked() {
+            return true;
+        }
         let sheet = self.sheet == Some(crate::phone::Sheet::Desktop(palette));
         if self.touch.handheld || sheet {
             return sheet;
@@ -1268,8 +1284,15 @@ impl SuePaint {
     /// style in use has it.
     pub(crate) fn show_palette(&mut self, palette: Palette) {
         if self.touch.handheld {
-            self.sheet = Some(crate::phone::Sheet::Desktop(palette));
             self.touch.fullscreen = false;
+            if palette == Palette::Timeline && self.touch.can_dock_timing() {
+                self.touch.hide_keys();
+                self.touch.timeline_open = true;
+                self.sheet = None;
+                self.timeline_view.reveal_current();
+            } else {
+                self.sheet = Some(crate::phone::Sheet::Desktop(palette));
+            }
             return;
         }
         if self

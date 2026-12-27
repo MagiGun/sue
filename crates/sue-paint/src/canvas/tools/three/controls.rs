@@ -22,6 +22,7 @@ pub(crate) struct PoseControls {
     pub(crate) show_camera_bar: bool,
     camera: Option<(EntityId, u8)>,
     strip_press: Option<StripPress>,
+    camera_menu: Option<EntityId>,
     // Each open tab has a unique canvas key, even for a second view
     // of the same picture. No return position crosses tab boundaries.
     previous: std::collections::HashMap<u64, View>,
@@ -34,6 +35,7 @@ impl Default for PoseControls {
             show_camera_bar: true,
             camera: None,
             strip_press: None,
+            camera_menu: None,
             previous: Default::default(),
             parts: None,
         }
@@ -348,6 +350,7 @@ impl SuePaint {
         theme: &Theme,
     ) -> bool {
         let viewport = stage.canvas;
+        let open_menu = self.pose_controls.camera_menu.take();
         if !self.ready || self.transform.is_some() || self.warp.is_some() || self.light_tool {
             return false;
         }
@@ -404,7 +407,14 @@ impl SuePaint {
                 }
                 self.touch_3d_bar(ui, theme, cx, &CAMERA, selected, false)
             } else if self.gesture.is_none() {
-                if world {
+                if let Some(rect) = stage.camera_menu.filter(|_| world) {
+                    let mut open = open_menu == Some(layer);
+                    let picked = stage
+                        .density
+                        .scope(ui, |ui| camera_menu(ui, rect, selected, &mut open, theme));
+                    self.pose_controls.camera_menu = open.then_some(layer);
+                    picked
+                } else if world {
                     stage.camera.as_ref().and_then(|bar| {
                         let draw = |ui: &Ui| {
                             toolbar(
@@ -749,6 +759,88 @@ impl SuePaint {
     }
 }
 
+/// A small Studio viewport has space for one row including the layer picker.
+/// Keep the same direct camera gestures inside the expanded control.
+fn camera_menu(
+    ui: &Ui,
+    rect: Rect,
+    camera: Option<u8>,
+    open: &mut bool,
+    theme: &Theme,
+) -> Option<Control> {
+    let action = WORLD_CAMERA
+        .iter()
+        .copied()
+        .find(|a| camera.is_some() && a.mode() == camera);
+    let (icon, label, active) = action.unwrap_or(Action::Camera).appearance(camera, false);
+    let side = ui::Density::Touch.min_hit();
+    let id = ("world-camera-menu", ui.scope_id());
+    let button = if rect.width() >= side * 1.8 {
+        ui::toggle_button(id, &label, active)
+            .hint(&tr!("world-camera-open"))
+            .show_at(ui, rect, theme)
+    } else {
+        let caption = if active { label.clone() } else { tr!("view") };
+        ui::icon_button(id, icon, &label)
+            .caption(&caption)
+            .selected(active)
+            .show_at(ui, rect, theme)
+    };
+    sue_wm::cover::cover(ui.ctx(), ui.layer_id(), rect);
+    if button.clicked() {
+        *open = !*open;
+    }
+    if !*open {
+        return None;
+    }
+    let picked = ui::popover(ui.ctx(), button.id.with("modes"), rect, open, theme, |ui| {
+        ui::Density::Touch.scope(ui, |ui| {
+            let pad = theme.space(ui::Space::P2);
+            let gap = theme.space(ui::Space::P8);
+            let width = (side * 6.).min(ui.ctx().content_rect().width() * 0.85);
+            let rows = 2;
+            let columns = WORLD_CAMERA.len() / rows;
+            let height = side * rows as f32 + pad * 2.;
+            let column_width = (width - pad * 2.) / columns as f32;
+            let bounds = ui.allocate_space(vec2(width, height)).1;
+            let cell = vec2(column_width, side);
+            let buttons = std::array::from_fn(|i| {
+                let pos = bounds.left_top()
+                    + vec2(
+                        pad + (i % columns) as f32 * cell.x,
+                        pad + (i / columns) as f32 * side,
+                    );
+                Rect::from_min_size(pos, cell)
+            });
+            let bar = CameraBar { bounds, buttons };
+            let response = toolbar(
+                ui,
+                Room::World(&bar),
+                &WORLD_CAMERA,
+                camera,
+                false,
+                None,
+                theme,
+            );
+            ui.add_space(gap);
+            let object = ui.allocate_space(vec2(width, side)).1;
+            if ui::toggle_button("camera-return", &tr!("object"), camera.is_none())
+                .hint(&tr!("world-arrange-help"))
+                .show_at(ui, object, theme)
+                .clicked()
+            {
+                return Some(Control::Pick(Action::Pose));
+            }
+            response
+        })
+    })
+    .flatten();
+    if picked.is_some() {
+        *open = false;
+    }
+    picked
+}
+
 fn toolbar(
     ui: &Ui,
     place: Room<'_>,
@@ -849,6 +941,16 @@ fn toolbar(
             }
             _ => String::new(),
         };
+        // Separate camera reset from neighboring drag handles.
+        let mut rect = rect;
+        if action == Action::Reset && matches!(place, Room::World(_)) {
+            let gap = theme.space(ui::Space::P8);
+            if rect.width() >= side + gap {
+                rect.min.x += gap;
+                let x = rect.left() - gap * 0.5;
+                painter.vline(x, rect.y_range(), theme.hairline());
+            }
+        }
         let button = if rect.width() > side {
             let hint = match action {
                 Action::Pose => tr!("pose-manipulate-hint"),
@@ -869,7 +971,11 @@ fn toolbar(
             };
             widget.hint(&hint).shortcut(&keys).show_at(ui, rect, theme)
         } else {
-            ui::icon_button(id, icon, &label)
+            let mut icon_button = ui::icon_button(id, icon, &label);
+            if density == ui::Density::Touch && matches!(place, Room::World(_)) {
+                icon_button = icon_button.caption(&label);
+            }
+            icon_button
                 .min_icon_size(17.)
                 .selected(selected)
                 .shortcut(&keys)

@@ -84,7 +84,14 @@ impl Form {
         };
         // A single-line text field accepts replacement typing and paste.
         // The mouse wheel never scrubs the destination behind a scroll.
-        let opening = std::mem::take(&mut self.opening);
+        let opening = self.opening;
+        // Opening from the timeline or pose column can put the dialog
+        // on screen during the same click. egui clears the focus of
+        // fields outside that click at the end of the pass.
+        self.opening = opening && ui.input(|i| i.pointer.any_released());
+        if self.opening {
+            ui.ctx().request_repaint();
+        }
         let (escape, enter) = ui.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::Enter)));
         let field = wm_ui::text_field("goto-frame-number", &mut self.text)
             .label(&range)
@@ -174,6 +181,7 @@ mod tests {
                 };
                 ctx.run_ui(input, |ui| {
                     Density::Touch.scope(ui, |ui| paint.timeline_bar(ui, bar, cx, theme));
+                    paint.dialog_ui(ui.ctx(), cx, theme);
                 })
                 .drop_without_applying_deltas();
             }
@@ -184,6 +192,32 @@ mod tests {
                 panic!("Go to Frame")
             };
             assert_eq!((form.text.as_str(), form.last), ("12", 36));
+            // A single tap must suffice. Send typing without clicking the
+            // field a second time, just as a keyboard case on a tablet does.
+            for events in [
+                vec![],
+                vec![],
+                vec![
+                    Event::Text("3".into()),
+                    Event::Key {
+                        key: Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            ] {
+                let input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(320., 568.))),
+                    events,
+                    ..RawInput::default()
+                };
+                ctx.run_ui(input, |ui| paint.dialog_ui(ui.ctx(), cx, theme))
+                    .drop_without_applying_deltas();
+            }
+            assert!(paint.dialog.is_none());
+            assert_eq!(paint.doc().unwrap().frame, 2);
             assert_eq!(cx.history.depth(), depth);
         });
     }

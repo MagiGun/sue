@@ -136,7 +136,11 @@ impl SuePaint {
         }
         if Self::apply(cx, edit) {
             self.panels.timeline = true;
-            cx.notify(tr!("figure-key-ready"));
+            // Touch has a live key indicator beside the drawing. A toast
+            // here would cover the figure on short landscape screens.
+            if cx.view.form_factor == sue_platform::FormFactor::Desktop {
+                cx.notify(tr!("figure-key-ready"));
+            }
         }
     }
 

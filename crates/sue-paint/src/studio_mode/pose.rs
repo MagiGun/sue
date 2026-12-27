@@ -189,7 +189,11 @@ impl Rail {
                 tr!("pose-rail-protected", frame = self.frame),
             )
         };
-        let key_caption = if self.fit.header { caption } else { number };
+        let key_caption = if self.fit.header || !self.writable {
+            caption
+        } else {
+            tr!("pose")
+        };
         for (command, icon, title, caption, enabled) in [
             (
                 "figure.key.previous",
