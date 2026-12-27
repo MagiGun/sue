@@ -201,6 +201,21 @@ impl SuePaint {
         }
         // What a drag is drawing.
         match &self.gesture {
+            Some(Gesture::Bucket { sub, seeds }) if sub.leftover_pen() => {
+                // Show the area checked on release. The stroke has round
+                // ends even when the path consists of a single click.
+                let width = (sub.tip.size * view.zoom).max(1.0);
+                let radius = 0.5 * width;
+                let tint = theme.selection.gamma_multiply(0.35);
+                if let Some((&first, rest)) = seeds.split_first() {
+                    painter.circle_filled(screen(first), radius, tint);
+                    if let Some(&last) = rest.last() {
+                        let path = seeds.iter().copied().map(screen).collect();
+                        painter.add(Shape::line(path, Stroke::new(width, tint)));
+                        painter.circle_filled(screen(last), radius, tint);
+                    }
+                }
+            }
             Some(Gesture::Surface { stroke, offset }) => {
                 // A guide only. Occlusion, lighting and UV seams are
                 // resolved together when the pen lifts.
@@ -611,6 +626,7 @@ impl SuePaint {
             && self.hover_cursor.is_none()
             && (tool.paints()
                 || tool == Tool::Blend
+                || self.toolbox.current().leftover_pen()
                 || (tool == Tool::CorrectLine && matches!(mode, 2 | 3 | 4 | 6)))
             && let Some(pointer) = self.pointer
         {

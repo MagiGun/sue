@@ -226,6 +226,73 @@ fn sue_paint_selection_launcher_buttons_are_arranged_and_kept() {
 }
 
 #[test]
+fn sue_paint_selection_launcher_grip_moves_without_painting_and_resets() {
+    let mut driver = PaintDriver::new("paint-launcher-grip");
+    driver.command("tool.pen");
+    driver.command("select.all");
+    driver.settle(4);
+    let id = egui::Id::unique(("sue-paint-selection-grip", picture(&driver), None::<u64>));
+    let grip = |driver: &PaintDriver| driver.ctx.read_response(id).expect("launcher grip").rect;
+    let start = grip(&driver).center();
+    let target = paint_middle(&driver.runtime);
+    let (before, steps) = (bytes(&driver), depth(&driver));
+    assert!(
+        buttons(&driver)
+            .iter()
+            .all(|(_, r)| r.bottom() < grip(&driver).top())
+    );
+
+    click(&mut driver, start, egui::Modifiers::NONE);
+    assert_eq!(grip(&driver).center(), start);
+    driver.drag(start, target, egui::PointerButton::Primary);
+    let parked = grip(&driver);
+    assert!(parked.center().distance(target) < 1.0);
+    driver.command("view.zoom_in");
+    driver.settle(3);
+    assert_eq!(grip(&driver), parked);
+
+    // Losing the contact discards the preview, keeping the last drop.
+    let away = target + vec2(0., 70.);
+    driver.step(vec![primary(target, true)]);
+    driver.step(vec![egui::Event::PointerMoved(away)]);
+    assert_ne!(grip(&driver), parked);
+    driver.step(vec![egui::Event::PointerGone]);
+    driver.step(vec![primary(away, false)]);
+    driver.settle(2);
+    assert_eq!(grip(&driver), parked);
+
+    // Esc while holding the handle restores automatic placement. Moving
+    // and lifting the same pointer must not pin it again.
+    driver.step(vec![egui::Event::PointerMoved(target)]);
+    driver.step(vec![primary(target, true)]);
+    driver.step(vec![egui::Event::PointerMoved(away)]);
+    driver.step(vec![key(egui::Key::Escape, egui::Modifiers::NONE)]);
+    let reset = grip(&driver);
+    assert_ne!(reset, parked);
+    driver.step(vec![egui::Event::PointerMoved(away)]);
+    driver.step(vec![primary(away, false)]);
+    driver.settle(2);
+    assert_eq!(grip(&driver), reset);
+    driver.drag(reset.center(), target, egui::PointerButton::Primary);
+    assert!(grip(&driver).center().distance(target) < 1.0);
+    click(&mut driver, target, egui::Modifiers::NONE);
+    assert!(grip(&driver).center().distance(target) < 1.0);
+    click(&mut driver, target, egui::Modifiers::NONE);
+    assert_eq!(grip(&driver), reset, "a double-click resets the position");
+    driver.drag(reset.center(), target, egui::PointerButton::Primary);
+    assert!(grip(&driver).center().distance(target) < 1.0);
+    driver.command("select.all");
+    driver.settle(3);
+    assert_eq!(
+        grip(&driver),
+        reset,
+        "a new selection starts in automatic mode"
+    );
+    assert_eq!(depth(&driver), steps);
+    assert_eq!(bytes(&driver), before);
+}
+
+#[test]
 fn sue_paint_cut_and_copy_and_paste_make_a_new_layer_in_one_step() {
     // FG-12, CT-21: the launcher's Cut and Paste and Copy and Paste.
     let mut driver = PaintDriver::new("paint-cut-paste");

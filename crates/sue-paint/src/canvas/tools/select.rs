@@ -198,12 +198,7 @@ impl SuePaint {
         };
         let [width, height] = shape.size();
         let mask = crate::fill::antialias(shape.mask(), width, height, aa);
-        let mut selection = doc
-            .selection
-            .clone()
-            .unwrap_or_else(|| Selection::new(width, height));
-        selection.apply_mask(&mask, op);
-        doc.set_selection(Some(selection));
+        doc.combine_selection(mask, [width, height], op);
     }
 
     /// A rectangle or ellipse selection dragged from `from` to `to`

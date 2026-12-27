@@ -5988,3 +5988,9 @@ material-pick-again = The selection changed. Review the materials and try again.
 pack-local-match = Matches “{ $name }” in this library
 material-library-conflict = Another window changed the material library. Sue will reload it. Review the materials before trying again.
 material-kept-copy = The library could not finish removing a file. A copy remains at { $name }.
+
+leftover-pen-connected-hint = Fill only closed spots covered by the brush. Turn off to paint open gaps along the stroke too.
+leftover-pen-needs-color = Choose a drawing color before using Leftover pen.
+
+selection-launcher-grip = Drag to move the Selection Launcher
+selection-launcher-grip-reset = Double-click the grip or hold it and press Esc to reset its position.

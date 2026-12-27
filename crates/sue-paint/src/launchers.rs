@@ -1,5 +1,5 @@
 //! Clip Studio Paint's launchers: small bars of buttons under what is
-//! being worked on. The Selection launcher sits under the selection, the
+//! being worked on. The Selection launcher starts under the selection, the
 //! Transform launcher under a transform's box, the Text launcher under the
 //! current text layer's words, and the Object launcher under the current
 //! layer's drawing while the Operation tool is out. View (and Select, for
@@ -11,10 +11,12 @@
 //! kept in `selection_launcher.txt` in Sue Paint's data folder, a file a
 //! person can share (`docs/paint-launcher-format.md`).
 
+mod grip;
 pub(crate) mod touch;
 mod touch_settings;
 
 use egui::{Id, Pos2, Rect, Ui, Vec2, pos2, vec2};
+pub(crate) use grip::Placement;
 use sue_wm::icons::Icon;
 use sue_wm::ui::{Density, Elevation, Radius, RowAction, Space, Tip};
 use sue_wm::{AppletContext, Facts, MenuItem, Theme};
@@ -146,16 +148,20 @@ pub(crate) enum Slot {
     Separator,
 }
 
-/// Where a bar of `count` buttons and `lines` separators goes: centered
+/// Where a bar of buttons and separators goes: centered
 /// under `corners` (screen points), kept inside `viewport`.
 fn bar_rect(
     viewport: Rect,
     corners: &[Pos2],
-    count: usize,
-    lines: usize,
+    slots: &[Slot],
     ui: &Ui,
     theme: &Theme,
 ) -> (Rect, f32, f32) {
+    let count = slots
+        .iter()
+        .filter(|slot| matches!(slot, Slot::Button(_)))
+        .count();
+    let lines = slots.len() - count;
     let side = Density::of(ui).icon_button();
     let gap = theme.space(Space::P2);
     let pad = theme.space(Space::P2);
@@ -194,18 +200,28 @@ pub(crate) fn bar(
     slots: &[Slot],
     theme: &Theme,
 ) -> (Option<String>, Rect) {
-    let count = slots
-        .iter()
-        .filter(|slot| matches!(slot, Slot::Button(_)))
-        .count();
-    let lines = slots.len() - count;
-    let (bar, side, line) = bar_rect(viewport, corners, count, lines, ui, theme);
+    let (bar, side, line) = bar_rect(viewport, corners, slots, ui, theme);
+    frame(ui, bar, theme);
+    (controls(ui, bar, side, line, slots, theme), bar)
+}
+
+fn frame(ui: &Ui, bar: Rect, theme: &Theme) {
     note(ui.ctx(), bar);
     let painter = ui.painter();
     let radius = theme.radius(Radius::Lg);
     painter.add(theme.elevation(Elevation::Raised).as_shape(bar, radius));
     painter.rect_filled(bar, radius, theme.surface(2));
     painter.rect_stroke(bar, radius, theme.hairline(), egui::StrokeKind::Inside);
+}
+
+fn controls(
+    ui: &mut Ui,
+    bar: Rect,
+    side: f32,
+    line: f32,
+    slots: &[Slot],
+    theme: &Theme,
+) -> Option<String> {
     let gap = theme.space(Space::P2);
     let pad = theme.space(Space::P2);
     let mut x = bar.left() + pad;
@@ -242,7 +258,10 @@ pub(crate) fn bar(
                 if button.enabled && response.clicked() {
                     clicked = Some(button.id.clone());
                 }
-                placed.push((button.id.clone(), at));
+                let visible = at.intersect(ui.clip_rect());
+                if visible.is_positive() {
+                    placed.push((button.id.clone(), visible));
+                }
             }
         }
     }
@@ -250,7 +269,7 @@ pub(crate) fn bar(
         data.get_temp_mut_or_default::<Vec<(String, Rect)>>(buttons())
             .extend(placed);
     });
-    (clicked, bar)
+    clicked
 }
 
 // ----- The Selection launcher's set ------------------------------------------
@@ -479,10 +498,12 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         theme: &Theme,
     ) {
+        let touch = sue_wm::widgets::is_touch(ui.ctx());
+        let movable = !touch && self.layout_style == crate::layout_style::CLASSIC;
         if !self.launcher
             || self.gesture.is_some()
             || self.transform.is_some()
-            || (sue_wm::widgets::is_touch(ui.ctx())
+            || (touch
                 && !self
                     .touch
                     .actions
@@ -494,22 +515,23 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
-        let Some([x0, y0, x1, y1]) = (if sue_wm::widgets::is_touch(ui.ctx()) {
-            // The docked strip never needs the selection's outline.
-            Some([0; 4])
-        } else {
-            doc.selection
-                .as_ref()
-                .and_then(crate::select::Selection::bounds)
-        }) else {
+        let Some(selection) = doc.selection.as_ref() else {
             self.launcher_set.settings = false;
             return;
         };
-        let view = doc.view;
-        let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-            .map(|[x, y]| view.to_screen(viewport, size, pos2(x as f32, y as f32)));
+        let corners = if touch || (movable && !doc.selection_bar.needs_bounds(ui)) {
+            // A docked or parked bar needs no outline.
+            [viewport.center(); 4]
+        } else {
+            let Some([x0, y0, x1, y1]) = selection.bounds() else {
+                self.launcher_set.settings = false;
+                return;
+            };
+            [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+                .map(|[x, y]| doc.view.to_screen(viewport, size, pos2(x as f32, y as f32)))
+        };
         let items = self.launcher_items(cx);
-        let items = if sue_wm::widgets::is_touch(ui.ctx()) {
+        let items = if touch {
             touch::selection_items(items)
         } else {
             items
@@ -533,14 +555,29 @@ impl SuePaint {
             )
             .lit(self.launcher_set.settings),
         ));
-        let (clicked, rect) = self.action_bar(
-            touch::Kind::Selection,
-            ui,
-            viewport,
-            &corners,
-            &slots,
-            theme,
-        );
+        let (clicked, rect) = if movable {
+            grip::show(
+                ui,
+                viewport,
+                &corners,
+                &slots,
+                theme,
+                &mut self.docs[self.active],
+            )
+        } else {
+            self.action_bar(
+                touch::Kind::Selection,
+                ui,
+                viewport,
+                &corners,
+                &slots,
+                theme,
+            )
+        };
+        if !rect.is_positive() {
+            self.launcher_set.settings = false;
+            return;
+        }
         match clicked.as_deref() {
             Some("launcher.settings") => self.launcher_set.settings = !self.launcher_set.settings,
             Some(command) => {
@@ -551,7 +588,7 @@ impl SuePaint {
             None => {}
         }
         if self.launcher_set.settings {
-            if sue_wm::widgets::is_touch(ui.ctx()) {
+            if touch {
                 touch_settings::show(self, ui, cx, theme);
             } else {
                 self.launcher_settings(ui, rect, cx, theme);

@@ -270,7 +270,7 @@ fn all(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         Some(Selection::all(w, h))
     });
     if let Some(doc) = paint.doc_mut() {
-        doc.set_selection(all);
+        doc.new_selection(all);
     }
 }
 
@@ -285,7 +285,7 @@ fn none(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
 fn again(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     if let Some(doc) = paint.doc_mut() {
         let again = doc.last_selection.clone();
-        doc.set_selection(again);
+        doc.new_selection(again);
     }
 }
 
@@ -419,7 +419,7 @@ fn from_selection_layer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Cal
     {
         let selection = Selection::from_alpha(raster);
         if let Some(doc) = paint.doc_mut() {
-            doc.set_selection(Some(selection));
+            doc.new_selection(Some(selection));
         }
     }
 }
@@ -464,7 +464,7 @@ fn from_layer(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
         Selection::from_mask(size[0], size[1], mask)
     });
     if let Some(doc) = paint.doc_mut() {
-        doc.set_selection(selection.flatten());
+        doc.new_selection(selection.flatten());
     }
 }
 

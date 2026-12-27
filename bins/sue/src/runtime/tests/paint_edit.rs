@@ -477,22 +477,31 @@ fn sue_paint_lasso_fill_close_and_fill_and_copy_stamp_paint() {
             painted(&runtime) - before
         );
     }
-    // Paint unpainted area: a ring of paint on a new layer, then the
-    // gap inside fills, and only that.
+    // Dadotronic, Fill at 5:49: drag the pen straight across a closed
+    // spot. A lasso made from these two points would have no area.
     command(&mut runtime, "layer.new");
     command(&mut runtime, "tool.pen");
     let gap = middle + vec2(-80.0, 160.0);
     // Copy stamp's notice (no source yet) sits on the canvas's view now,
     // where the ring goes: it is put away first, as a person would.
     runtime.shell.clear_notices();
-    drag(&mut runtime, &mut step, &ring(gap, 20.0), plain);
+    let outline = ring(gap, 20.0);
+    let closed: Vec<_> = outline.iter().chain(&outline[1..4]).copied().collect();
+    drag(&mut runtime, &mut step, &closed, plain);
     let before = painted(&runtime);
     // (The Fill tool still has Close and fill, two before.)
     sub(&mut runtime, "tool.fill", 2);
-    drag(&mut runtime, &mut step, &ring(gap, 30.0), plain);
+    // Make the brush wider than the hole at this canvas zoom.
+    for _ in 0..14 {
+        command(&mut runtime, "brush.bigger");
+    }
+    let depth = runtime.engine.history.depth();
+    let reach = vec2(30.0, 0.0);
+    drag(&mut runtime, &mut step, &[gap - reach, gap + reach], plain);
+    assert_eq!(runtime.engine.history.depth(), depth + 1);
     assert!(
         painted(&runtime) > before + 300,
-        "paint unpainted area filled {}",
+        "straight stroke filled {}",
         painted(&runtime) - before
     );
     let _ = std::fs::remove_dir_all(root);

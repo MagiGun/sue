@@ -1176,10 +1176,17 @@ pub fn enclosed(reference: &[u8], size: [u32; 2], lasso: &[u8]) -> Vec<u8> {
 /// Which clear pixels are cut off from the lasso's boundary by ink.
 /// Flood from the outside in, marking each pixel before it is queued.
 /// The queue holds the advancing edge even on a large, empty sheet.
-fn closed_regions(lines: &[bool], [width, height]: [u32; 2], lasso: &[u8]) -> Vec<bool> {
+fn closed_regions(
+    lines: &[bool],
+    [width, height]: [u32; 2],
+    lasso: &[u8],
+    ink_at_edge: bool,
+) -> Vec<bool> {
     let (w, h) = (width as usize, height as usize);
     let mut keep = vec![false; lines.len()];
     let mut queue = std::collections::VecDeque::new();
+    // A pen that just covers a hole need not also cover the ink around it.
+    let open = |i: usize| lasso[i] < 128 && !(ink_at_edge && lines[i]);
     for i in 0..lines.len() {
         if lines[i] || lasso[i] < 128 {
             continue;
@@ -1189,10 +1196,10 @@ fn closed_regions(lines: &[bool], [width, height]: [u32; 2], lasso: &[u8]) -> Ve
             || y == 0
             || x + 1 == w
             || y + 1 == h
-            || lasso[i - 1] < 128
-            || lasso[i + 1] < 128
-            || lasso[i - w] < 128
-            || lasso[i + w] < 128
+            || open(i - 1)
+            || open(i + 1)
+            || open(i - w)
+            || open(i + w)
         {
             queue.push_back(i);
         } else {
@@ -1239,13 +1246,30 @@ pub fn enclosed_with(
     if reference.len() / 4 < count || lasso.len() < count {
         return vec![0; count];
     }
-    let limit = ((settings.tolerance.clamp(0.0, 1.0) * 255.0).round() as u8).min(254);
+    let limit = line_threshold(settings);
     let lines: Vec<bool> = reference.as_chunks::<4>().0[..count]
         .iter()
         .map(|p| p[3] > limit)
         .collect();
+    enclosed_area(&lines, size, lasso, settings, false)
+}
+
+fn line_threshold(settings: &AreaSettings) -> u8 {
+    ((settings.tolerance.clamp(0.0, 1.0) * 255.0).round() as u8).min(254)
+}
+
+/// A loop and a painted stroke share gap closing, scaling and smoothing.
+fn enclosed_area(
+    lines: &[bool],
+    size: [u32; 2],
+    lasso: &[u8],
+    settings: &AreaSettings,
+    ink_at_edge: bool,
+) -> Vec<u8> {
+    let [width, height] = size;
+    let count = lines.len();
     let mut region = if settings.connected_only {
-        closed_regions(&lines, size, lasso)
+        closed_regions(lines, size, lasso, ink_at_edge)
     } else {
         (0..count).map(|i| !lines[i] && lasso[i] >= 128).collect()
     };
@@ -1253,8 +1277,8 @@ pub fn enclosed_with(
     if settings.connected_only && gap > 0 {
         // Keep the original islands too. A strong gap setting can
         // otherwise swallow small closed details such as a pupil.
-        let thick = dilate(&lines, width, height, gap);
-        let sealed = closed_regions(&thick, size, lasso);
+        let thick = dilate(lines, width, height, gap);
+        let sealed = closed_regions(&thick, size, lasso, ink_at_edge);
         drop(thick);
         let restored = dilate(&sealed, width, height, gap);
         for (i, keep) in region.iter_mut().enumerate() {
@@ -1288,7 +1312,11 @@ pub fn enclosed_with(
     for (i, value) in out.iter_mut().enumerate() {
         // Filling the open spaces on both sides of a stroke mustn't
         // cover the ink separating them.
-        if !settings.connected_only && lines[i] {
+        // Under a pen, scaling can extend beneath ink, but not through
+        // that ink into open ground on the other side of a hairline.
+        if (!settings.connected_only && lines[i])
+            || (ink_at_edge && settings.connected_only && !region[i] && !lines[i])
+        {
             *value = 0;
         } else {
             *value = ((u16::from(*value) * u16::from(lasso[i]) + 127) / 255) as u8;
@@ -1297,7 +1325,93 @@ pub fn enclosed_with(
     out
 }
 
-/// Paint unpainted area: inside `lasso`, what the editing layer (`layer`,
+/// Leftover pen. Find closed spots covered by the round tip swept along
+/// an open stroke, including a single tap. Work on the stroke's bounds
+/// with a margin for gap closing. The returned mask is in picture space.
+#[must_use]
+pub fn leftover_pen(
+    reference: &[u8],
+    size: [u32; 2],
+    points: &[[f32; 2]],
+    diameter: f32,
+    settings: &AreaSettings,
+) -> Vec<u8> {
+    let [width, height] = size;
+    let stride = width as usize;
+    let mut out = vec![0; stride * height as usize];
+    if points.is_empty()
+        || !diameter.is_finite()
+        || diameter <= 0.0
+        || reference.len() / 4 < out.len()
+    {
+        return out;
+    }
+    let radius = (diameter * 0.5).max(0.5);
+    // At the smallest sizes a click always takes its own pixel, even
+    // at an exact pixel corner.
+    let center = |p: [f32; 2]| {
+        if radius < 1.0 {
+            p.map(|v| v.floor() + 0.5)
+        } else {
+            p
+        }
+    };
+    let margin = radius + gap_radius(settings.gap) as f32 + 4.0;
+    let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0, 0);
+    for &point in points {
+        let [x, y] = center(point);
+        if !x.is_finite() || !y.is_finite() {
+            return out;
+        }
+        x0 = x0.min((x - margin) as u32);
+        y0 = y0.min((y - margin) as u32);
+        x1 = x1.max(((x + margin).ceil() as u32).min(width));
+        y1 = y1.max(((y + margin).ceil() as u32).min(height));
+    }
+    if x0 >= x1 || y0 >= y1 {
+        return out;
+    }
+    let tile = [x1 - x0, y1 - y0];
+    let row = tile[0] as usize;
+    let mut sweep = vec![0; row * tile[1] as usize];
+    let mut a = center(points[0]);
+    // The same span as a round brush, so even widely spaced samples
+    // cover a continuous line. Overlapping passes count only once.
+    for &point in points {
+        let b = center(point);
+        let top = ((a[1].min(b[1]) - radius) as u32).max(y0);
+        let bottom = ((a[1].max(b[1]) + radius).ceil() as u32).min(y1);
+        for y in top..bottom {
+            if let Some((lo, hi)) = sue_brush::raster::segment_span(a, b, radius, y as f32 + 0.5) {
+                let left = ((lo - 0.5).ceil() as u32).max(x0);
+                let right = ((hi + 0.5).floor() as u32).min(x1);
+                if left < right {
+                    let start = (y - y0) as usize * row;
+                    sweep[start + (left - x0) as usize..start + (right - x0) as usize].fill(255);
+                }
+            }
+        }
+        a = b;
+    }
+    let limit = line_threshold(settings);
+    let mut lines = Vec::with_capacity(sweep.len());
+    let start = |y: u32| y as usize * stride + x0 as usize;
+    let pixels = reference.as_chunks::<4>().0;
+    for y in y0..y1 {
+        lines.extend(
+            pixels[start(y)..start(y) + row]
+                .iter()
+                .map(|p| p[3] > limit),
+        );
+    }
+    let coverage = enclosed_area(&lines, tile, &sweep, settings, true);
+    for (y, values) in (y0..y1).zip(coverage.chunks_exact(row)) {
+        out[start(y)..start(y) + row].copy_from_slice(values);
+    }
+    out
+}
+
+/// Inside `lasso`, what the editing layer (`layer`,
 /// RGBA as it lies on the picture) left unpainted, where no line in
 /// `reference` (RGBA) is either. Lines and paint are pixels at least half
 /// opaque.
@@ -1369,6 +1483,81 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn leftover_pen_follows_the_open_path_and_scales_with_the_tip() {
+        let size = [80, 48];
+        let at = |x: usize, y: usize| y * 80 + x;
+        let mut reference = vec![0; 80 * 48 * 4];
+        for (x, y) in [(12, 10), (32, 10), (32, 14), (58, 24), (39, 18)] {
+            for row in y - 1..=y + 1 {
+                for column in x - 1..=x + 1 {
+                    if (column, row) != (x, y) {
+                        reference[at(column, row) * 4 + 3] = 255;
+                    }
+                }
+            }
+        }
+        let settings = AreaSettings::default();
+        let tap = leftover_pen(&reference, size, &[[12.0, 10.0]], 1.0, &settings);
+        assert_eq!(tap[at(12, 10)], 255);
+        assert_eq!(tap.iter().filter(|&&v| v > 0).count(), 1);
+        let path = [[12.5, 10.5], [58.5, 10.5], [58.5, 31.5]];
+        let thin = leftover_pen(&reference, size, &path, 3.0, &settings);
+        assert_eq!(thin[at(32, 10)], 255, "between events");
+        assert_eq!(thin[at(58, 24)], 255, "after the bend");
+        assert_eq!(thin[at(32, 14)], 0, "outside the tip");
+        let wide = leftover_pen(&reference, size, &path, 10.0, &settings);
+        assert_eq!(wide[at(32, 14)], 255);
+        assert_eq!(wide[at(39, 18)], 0, "no closing line or polygon interior");
+        assert_eq!(wide[at(24, 10)], 0, "open space stays clear");
+        let open = AreaSettings {
+            connected_only: false,
+            ..settings
+        };
+        let wide = leftover_pen(&reference, size, &path, 10.0, &open);
+        assert_eq!(wide[at(24, 10)], 255);
+        assert_eq!(wide[at(39, 18)], 0);
+        assert_eq!(wide[at(31, 10)], 0, "never replace the line");
+    }
+
+    #[test]
+    fn leftover_pen_checks_the_whole_spot_and_never_spreads_through_a_line() {
+        let size = [96, 64];
+        let at = |x: usize, y: usize| y * 96 + x;
+        let mut reference = vec![0; 96 * 64 * 4];
+        for i in 24..=40 {
+            for (x, y) in [(i, 24), (i, 40), (24, i), (40, i)] {
+                reference[at(x, y) * 4 + 3] = 120;
+            }
+        }
+        let tap = [[32.5, 32.5]];
+        let settings = AreaSettings::default();
+        let small = leftover_pen(&reference, size, &tap, 8.0, &settings);
+        assert!(small.iter().all(|&v| v == 0), "spot larger than pen");
+        let faint = AreaSettings {
+            tolerance: 0.6,
+            ..settings
+        };
+        let mask = leftover_pen(&reference, size, &tap, 32.0, &faint);
+        assert!(mask.iter().all(|&v| v == 0));
+        reference[at(32, 24) * 4 + 3] = 0;
+        let open = leftover_pen(&reference, size, &tap, 32.0, &settings);
+        assert!(open.iter().all(|&v| v == 0), "there is a break");
+        let close = AreaSettings {
+            gap: 1,
+            spread: 3,
+            antialias: AntiAlias::Weak,
+            ..settings
+        };
+        let held = leftover_pen(&reference, size, &tap, 32.0, &close);
+        assert_eq!(held[at(32, 32)], 255);
+        assert_eq!(held[at(23, 32)], 0, "the outside stays clear");
+        let bad = leftover_pen(&reference, size, &[[f32::NAN, 24.5]], 10.0, &close);
+        assert!(bad.iter().all(|&v| v == 0));
+        let off = leftover_pen(&reference, size, &[[-1000.0, -1000.0]], 10.0, &close);
+        assert!(off.iter().all(|&v| v == 0));
+    }
 
     #[test]
     fn close_and_fill_respects_gap_level_and_keeps_tiny_closed_details() {

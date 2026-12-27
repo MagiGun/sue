@@ -380,8 +380,15 @@ impl Tool {
                 plain("Refer Only Editing Layer", 0).tolerance(0.1),
                 // Encircle lines: the areas they close off fill.
                 plain("Close and fill", CLOSE_AND_FILL).tolerance(0.1),
-                // Draw round colored areas: the gaps left in them fill.
-                plain("Paint unpainted area", PAINT_UNPAINTED),
+                // Sweep across gaps in the flats and the ink above them.
+                SubTool::new(
+                    self,
+                    "Paint unpainted area",
+                    PAINT_UNPAINTED,
+                    tip(20.0, |t| t.size_by.pressure = false),
+                )
+                .tolerance(0.1)
+                .referring(Refer::All),
             ],
             Self::Gradient => gradients(),
             Self::Figure => {
@@ -1112,6 +1119,12 @@ pub const FIGURE_FILL: u8 = 1;
 pub const FIGURE_LINE_AND_FILL: u8 = 2;
 
 impl SubTool {
+    /// The Fill pen that covers small unpainted spots with a stroke.
+    #[must_use]
+    pub fn leftover_pen(&self) -> bool {
+        self.tool == Tool::Fill && self.mode == PAINT_UNPAINTED
+    }
+
     /// A sub tool.
     #[must_use]
     pub fn new(tool: Tool, name: &str, mode: u8, tip: Tip) -> Self {

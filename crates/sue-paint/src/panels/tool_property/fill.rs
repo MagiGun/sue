@@ -44,6 +44,18 @@ pub(super) fn fill_properties(
     if tool == Tool::AutoSelect {
         select_ops(ui, rows, select_op);
     }
+    if sub.leftover_pen() {
+        rows.slider(
+            ui,
+            "leftover-pen-size",
+            Category::BrushSize,
+            &tr!("brush-size"),
+            &mut sub.tip.size,
+            0.5..=2000.0,
+            &tr!("px"),
+            true,
+        );
+    }
     if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
         let names: Vec<String> = CLOSE_TARGETS
             .iter()
@@ -65,7 +77,9 @@ pub(super) fn fill_properties(
         }
     }
     area_rows(ui, rows, sub);
-    let connected_hint = if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
+    let connected_hint = if sub.leftover_pen() {
+        tr!("leftover-pen-connected-hint")
+    } else if tool == Tool::Fill && sub.mode == CLOSE_AND_FILL {
         tr!("close-and-fill-connected-hint")
     } else {
         tr!("apply-to-connected-pixels-only-hint")

@@ -389,14 +389,26 @@ fn sized_by(size: f32, moved: f32, fine: bool) -> f32 {
 }
 
 /// Whether `sub` has a brush size for Ctrl and Alt to drag: the tools that
-/// paint, Blend (Liquify too) and the selection pens.
+/// paint, Blend (Liquify too), Leftover pen and the selection pens.
 fn sized(sub: &SubTool) -> bool {
-    sub.tool.paints() || sub.tool == Tool::Blend || (sub.tool == Tool::Select && sub.mode >= 4)
+    sub.tool.paints()
+        || sub.tool == Tool::Blend
+        || sub.leftover_pen()
+        || (sub.tool == Tool::Select && sub.mode >= 4)
 }
 
 #[cfg(test)]
 mod tests {
     use super::sized_by;
+
+    #[test]
+    fn ctrl_alt_sizes_the_fill_pen_but_leaves_the_bucket_alone() {
+        use crate::tools::{SubTool, Tool};
+        let pen = SubTool::builtin(Tool::Fill, "Paint unpainted area").unwrap();
+        let bucket = SubTool::builtin(Tool::Fill, "Refer Other Layers").unwrap();
+        assert!(super::sized(&pen));
+        assert!(!super::sized(&bucket));
+    }
 
     #[test]
     fn a_drag_sizes_the_brush_by_e_every_120_points_and_shift_ten_times_finer() {

@@ -11,7 +11,7 @@ use sue_core::{Arena, EntityId};
 use sue_wm::AppletContext;
 
 use crate::color;
-use crate::composite::{self, FrameView, RenderOptions};
+use crate::composite::FrameView;
 use crate::doc;
 use crate::fill;
 use crate::select::{Op, Selection};
@@ -175,7 +175,7 @@ impl SuePaint {
         let paths = self.fill_vector_path && sub.tool == crate::tools::Tool::Fill;
         // Static vector paths omit animation transforms and hidden
         // cels. Keep the displayed frame as the lasso's reference.
-        let frame = if closing || !paths {
+        let frame = if closing || sub.leftover_pen() || !paths {
             self.frame_view(arena)
         } else {
             None
@@ -335,6 +335,19 @@ impl SuePaint {
         }
     }
 
+    /// A brush that fills holes needs the same protections as Fill leftover.
+    pub(in crate::canvas) fn bucket_target(
+        &self,
+        arena: &Arena,
+        sub: &SubTool,
+    ) -> Result<AreaTarget, String> {
+        if sub.leftover_pen() {
+            self.cleanup_target(arena, sub)
+        } else {
+            self.area_target(arena)
+        }
+    }
+
     /// The paint bucket: the areas a click (or a drag, every area it
     /// crosses) at `seeds` reaches fill, as one undo step.
     pub(super) fn bucket(
@@ -344,35 +357,56 @@ impl SuePaint {
         size: [u32; 2],
         cx: &mut AppletContext<'_>,
     ) {
-        let target = match self.area_target(&cx.world.arena) {
+        let target = match self.bucket_target(&cx.world.arena, sub) {
             Ok(target) => target,
             Err(error) => {
                 cx.fail(error);
                 return;
             }
         };
+        let paint = (sub.tip.opacity, sue_model::BlendMode::Normal);
+        if sub.leftover_pen() {
+            if sub.tip.opacity <= 0.0 {
+                return;
+            }
+            let Some(mut mask) = self.enclosed_mask(sub, &target, seeds, size, &cx.world.arena)
+            else {
+                return;
+            };
+            self.clip_area(&mut mask, size);
+            if mask.iter().any(|value| *value > 0) {
+                self.lay_area(target, &mask, size, paint, &crate::localize(&sub.name), cx);
+            }
+            return;
+        }
         let Some(mask) = self.flood_mask(seeds, sub, size, &cx.world.arena, true) else {
             return;
         };
-        let paint = (sub.tip.opacity, sue_model::BlendMode::Normal);
         self.lay_area(target, &mask, size, paint, &tr!("fill"), cx);
     }
 
-    /// Close and fill finds the areas in the chosen references, then
-    /// consults the editing pixels after growth and antialiasing. A
-    /// one-pixel tuck can go under ink on another layer, but must never
-    /// paint over the same layer's lines.
+    /// Both tools find areas in the chosen references, then consult the
+    /// editing pixels after growth and antialiasing. A one-pixel overlap
+    /// can go under ink on another layer, but must never paint over the
+    /// same layer's lines.
     fn enclosed_mask(
         &self,
         sub: &SubTool,
         target: &AreaTarget,
-        lasso: &[u8],
+        points: &[[f32; 2]],
         size: [u32; 2],
         arena: &Arena,
     ) -> Option<Vec<u8>> {
         let reference = self.fill_reference(sub, size, arena)?;
-        let mut mask = fill::enclosed_with(&reference, size, lasso, &sub.area());
-        let recolor = sub.close_target != fill::Target::All;
+        let pen = sub.leftover_pen();
+        let mut mask = if pen {
+            fill::leftover_pen(&reference, size, points, sub.tip.size, &sub.area())
+        } else {
+            let mut shape = Selection::new(size[0], size[1]);
+            shape.polygon(points, Op::Replace);
+            fill::enclosed_with(&reference, size, shape.mask(), &sub.area())
+        };
+        let recolor = !pen && sub.close_target != fill::Target::All;
         let mut protect = sub.referred() == fill::Refer::Editing;
         if !recolor && !protect && !target.mask {
             let layers = fill::ReferLayer::of_picture(arena, self.picture()?);
@@ -401,12 +435,15 @@ impl SuePaint {
             }
         }
         drop(reference);
+        // A stroke can cross existing color on a layer left out of the
+        // references. Leftover pen must still leave that paint alone.
+        protect |= pen;
         if protect || recolor {
             let editing = placed(arena, target.id, target.offset, size)?;
             for (value, pixel) in mask.iter_mut().zip(editing.as_chunks::<4>().0) {
                 if *value > 0
                     && ((protect && pixel[3] != 0)
-                        || !sub.close_target.matches(*pixel, sub.tolerance))
+                        || (recolor && !sub.close_target.matches(*pixel, sub.tolerance)))
                 {
                     *value = 0;
                 }
@@ -432,31 +469,12 @@ impl SuePaint {
         let Ok(target) = self.area_target(&cx.world.arena) else {
             return;
         };
-        let Some(picture_id) = self.picture() else {
-            return;
-        };
-        let mut shape = Selection::new(size[0], size[1]);
-        shape.polygon(points, Op::Replace);
         let mut mask = if !close {
+            let mut shape = Selection::new(size[0], size[1]);
+            shape.polygon(points, Op::Replace);
             shape.mask().to_vec()
-        } else if sub.mode == crate::tools::PAINT_UNPAINTED {
-            let reference = composite::render_view(
-                &cx.world.arena,
-                picture_id,
-                [0, 0, size[0], size[1]],
-                RenderOptions {
-                    paper: false,
-                    drafts: true,
-                },
-                self.frame_view(&cx.world.arena).as_ref(),
-            );
-            let Some(layer) = placed(&cx.world.arena, target.id, target.offset, size) else {
-                return;
-            };
-            fill::unpainted(&layer, &reference, size, shape.mask())
         } else {
-            let Some(mask) = self.enclosed_mask(sub, &target, shape.mask(), size, &cx.world.arena)
-            else {
+            let Some(mask) = self.enclosed_mask(sub, &target, points, size, &cx.world.arena) else {
                 return;
             };
             mask
@@ -489,12 +507,7 @@ impl SuePaint {
             return;
         };
         if let Some(doc) = self.doc_mut() {
-            let mut selection = doc
-                .selection
-                .clone()
-                .unwrap_or_else(|| Selection::new(size[0], size[1]));
-            selection.apply_mask(&mask, op);
-            doc.set_selection(Some(selection));
+            doc.combine_selection(mask, size, op);
         }
     }
 }
@@ -693,6 +706,175 @@ pub(in crate::canvas) mod tests {
             .unwrap();
         let at = ((10 * SIZE[0] + x) * 4) as usize;
         [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    }
+
+    #[test]
+    fn leftover_pen_tap_and_sweep_clip_to_selection_and_undo_as_one_stroke() {
+        use egui::{Modifiers, Rect, pos2, vec2};
+        let mut art = picture(|x, y| !(y == 10 && matches!(x, 8 | 18 | 24 | 37)));
+        for p in art.as_chunks_mut::<4>().0 {
+            p[..3].copy_from_slice(&[20, 80, 190]);
+        }
+        with_layers(vec![(art.clone(), false)], |paint, cx, ids| {
+            let id = ids[0];
+            paint.set_drawing_color([255, 0, 0]);
+            paint.toolbox.pick(Tool::Fill);
+            let pen = paint.toolbox.current_mut();
+            *pen = SubTool::builtin(Tool::Fill, "Paint unpainted area").unwrap();
+            assert!(pen.leftover_pen() && pen.connected_only);
+            assert_eq!(pen.referred(), fill::Refer::All);
+            pen.tip.size = 3.0;
+            let view = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32));
+            let depth = cx.history.depth();
+            paint.press(pos2(8.5, 10.5), Modifiers::NONE, false, view, SIZE, cx);
+            paint.release(view, SIZE, cx);
+            assert_eq!(pixel(cx, id, 8), [255, 0, 0, 255]);
+            assert_eq!(cx.history.depth(), depth + 1);
+            let mut selection = vec![0; SIZE[0] as usize * SIZE[1] as usize];
+            let row = 10 * SIZE[0] as usize;
+            selection[row + 18] = 128;
+            selection[row + 19..=row + 24].fill(255);
+            paint
+                .doc_mut()
+                .unwrap()
+                .set_selection(Selection::from_mask(SIZE[0], SIZE[1], selection));
+            paint.toolbox.current_mut().tip.opacity = 0.5;
+            paint.press(pos2(12.5, 10.5), Modifiers::NONE, false, view, SIZE, cx);
+            for x in [42.5, 12.5, 42.5] {
+                paint.drag(pos2(x, 10.5), view, SIZE, cx);
+            }
+            assert_eq!(cx.history.depth(), depth + 1, "only a guide until release");
+            paint.release(view, SIZE, cx);
+            let mut expected = art.clone();
+            for (x, alpha) in [(8, 255), (18, 64), (24, 128)] {
+                expected[(row + x) * 4..][..4].copy_from_slice(&[255, 0, 0, alpha]);
+            }
+            let bytes = |cx: &AppletContext<'_>| {
+                doc::raster(&cx.world.arena, id)
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .to_vec()
+            };
+            assert_eq!(
+                bytes(cx),
+                expected,
+                "overlaps count once and unselected gaps keep their RGB"
+            );
+            assert_eq!(cx.history.depth(), depth + 2);
+            cx.history.undo(cx.world).unwrap();
+            assert_eq!(pixel(cx, id, 18), [20, 80, 190, 0]);
+            assert_eq!(pixel(cx, id, 8), [255, 0, 0, 255]);
+            cx.history.undo(cx.world).unwrap();
+            assert_eq!(bytes(cx), art);
+            cx.history.redo(cx.world).unwrap();
+            cx.history.redo(cx.world).unwrap();
+            assert_eq!(bytes(cx), expected);
+        });
+    }
+
+    #[test]
+    fn leftover_pen_uses_selected_ink_and_never_recolors_excluded_flats() {
+        let ring = picture(|x, y| {
+            ((x == 12 || x == 20) && (6..=14).contains(&y))
+                || ((y == 6 || y == 14) && (12..=20).contains(&x))
+        });
+        let flats = picture(|x, y| (x, y) == (15, 10));
+        with_layers(vec![(ring, true), (flats, false)], |paint, cx, ids| {
+            let mark = sue_core::txn::SetProperty::new(ids[0], doc::REFERENCE, true);
+            assert!(SuePaint::apply(cx, mark));
+            paint.set_drawing_color([255, 0, 0]);
+            let mut pen = SubTool::builtin(Tool::Fill, "Paint unpainted area").unwrap();
+            let path = [[8.5, 10.5], [24.5, 10.5]];
+            let depth = cx.history.depth();
+            pen.set_referred(fill::Refer::Editing);
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(
+                cx.history.depth(),
+                depth,
+                "no closed ink on the editing layer"
+            );
+            pen.set_referred(fill::Refer::Reference);
+            pen.exclude.drafts = true;
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth, "draft reference skipped");
+            pen.exclude.drafts = false;
+            pen.spread = 2;
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth + 1);
+            assert_eq!(pixel(cx, ids[1], 16), [255, 0, 0, 255]);
+            assert_eq!(pixel(cx, ids[1], 15), [0, 0, 0, 255], "existing flat");
+            assert_eq!(alpha(cx, ids[1], 12), 0, "do not cover ink below");
+            assert_eq!(alpha(cx, ids[1], 11), 0, "no spill");
+        });
+    }
+
+    #[test]
+    fn leftover_pen_respects_mask_editing_and_locked_alpha() {
+        use sue_core::txn::SetProperty;
+        let art = picture(|x, y| (x, y) != (14, 10));
+        with_layers(vec![(art.clone(), false)], |paint, cx, ids| {
+            let layer = ids[0];
+            let pen = SubTool::builtin(Tool::Fill, "Paint unpainted area")
+                .unwrap()
+                .referring(fill::Refer::Editing);
+            let path = [[9.5, 10.5], [24.5, 10.5]];
+            let depth = cx.history.depth();
+            paint.transparent = true;
+            paint.bucket(&path, &pen, SIZE, cx);
+            paint.transparent = false;
+            paint.doc_mut().unwrap().mask_edit = true;
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(
+                cx.history.depth(),
+                depth,
+                "missing mask cannot fall through to art"
+            );
+            paint.doc_mut().unwrap().mask_edit = false;
+            assert!(SuePaint::apply(
+                cx,
+                SetProperty::new(layer, sue_model::picture::ALPHA_LOCKED, true)
+            ));
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(
+                cx.history.depth(),
+                depth + 1,
+                "locked alpha prevents all edits"
+            );
+            let (edit, mask) = doc::new_mask(&cx.world.arena, layer, |x, y| {
+                f32::from(u8::from((x, y) != (18, 10)))
+            })
+            .unwrap();
+            assert!(SuePaint::apply(cx, edit));
+            paint.doc_mut().unwrap().mask_edit = true;
+            let before = doc::raster(&cx.world.arena, mask)
+                .unwrap()
+                .bytes()
+                .unwrap()
+                .to_vec();
+            paint.bucket(&path, &pen, SIZE, cx);
+            assert_eq!(cx.history.depth(), depth + 3);
+            assert!(
+                doc::raster(&cx.world.arena, mask)
+                    .unwrap()
+                    .bytes()
+                    .unwrap()
+                    .iter()
+                    .all(|&v| v == 255)
+            );
+            assert_eq!(
+                doc::raster(&cx.world.arena, layer)
+                    .unwrap()
+                    .bytes()
+                    .unwrap(),
+                art.as_slice()
+            );
+            cx.history.undo(cx.world).unwrap();
+            assert_eq!(
+                doc::raster(&cx.world.arena, mask).unwrap().bytes().unwrap(),
+                before.as_slice()
+            );
+        });
     }
 
     #[test]

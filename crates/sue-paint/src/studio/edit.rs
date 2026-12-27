@@ -227,7 +227,7 @@ impl SuePaint {
         match found.filter(|selection| !selection.is_empty()) {
             Some(selection) => {
                 if let Some(doc) = self.doc_mut() {
-                    doc.set_selection(Some(selection));
+                    doc.new_selection(Some(selection));
                 }
             }
             None => cx.notify(tr!("no-pixels-color-there")),
