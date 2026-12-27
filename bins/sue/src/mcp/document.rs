@@ -1,6 +1,7 @@
 //! Narrow data tools complement the general registry. Never put an
 //! arena copy or an encoded document in the protocol state.
 mod exposures;
+mod probe;
 mod shading;
 use super::*;
 use std::io::Write;
@@ -11,7 +12,7 @@ use sue_wm::ArenaEdit;
 pub(super) fn canvas_tool() -> Tool {
     tool(
         "sue_canvas",
-        "Create a custom picture, add a raster layer, apply or adjust Shading Assist by layer UUID, or shade neighboring flat colors together or add a timeline to a still. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
+        "Create a picture or add a raster layer (both return its ID in layer), apply or adjust Shading Assist by layer UUID, or shade neighboring flat colors together or add a timeline to a still. Use seek with frame to stop and move the displayed playhead. Use exposures to list animation folders, then with layer to list held drawings. move_exposure shifts a single assignment inside its allowed range. For a ready-to-draw world use sue_action kind template with id world.",
         json!({
             "action":{"enum":["new","layer","timeline","shade","seek","exposures","move_exposure"]},"name":{"type":"string"},
             "width":{"type":"integer","minimum":1,"maximum":8192},"height":{"type":"integer","minimum":1,"maximum":8192},
@@ -37,15 +38,54 @@ pub(super) fn canvas_tool() -> Tool {
 pub(super) fn preview_tool() -> Tool {
     tool(
         "sue_preview",
-        "Return PNG image content, or publish a new PNG by name. Canvas samples frame zero unless given a frame. Layer reads raw source pixels. Window captures the current UI (GPU required). Use side for a smaller white-background canvas proof.",
+        "Return a PNG image or export a new PNG by name. Set paper=false to keep transparency, including with side. Stills need no timeline. Canvas defaults to frame zero. Layer reads raw raster pixels by UUID or unique exact name. Window captures the current UI (GPU required).",
         json!({
             "source":{"enum":["canvas","layer","window"]},"frame":{"type":"integer","minimum":0,"maximum":u32::MAX},
-            "layer":{"type":"string"},"side":{"type":"integer","minimum":16,"maximum":4096},"name":{"type":"string"},
-            "paper":{"type":"boolean"}
+            "layer":{"type":"string"},"side":{"type":"integer","minimum":16,"maximum":4096,"description":"Limit longest edge of canvas proof. With paper=true, show transparent areas on a checkerboard or white."},"name":{"type":"string","description":"New .png output name in the workspace. Omit for image content."},
+            "paper":{"type":"boolean","default":true,"description":"Include paper when visible. Use false to export a transparent still or frame."}
         }),
         &[],
         Session::preview,
     )
+}
+
+pub(super) fn inspect_tool() -> Tool {
+    let pixel = json!({"type":"integer","minimum":0,"maximum":u32::MAX});
+    tool(
+        "sue_inspect",
+        "Read pixels as JSON without an image. Reports RGBA8 samples, nontransparent bounds, coverage (fraction with alpha > 0), mean alpha (0 to 1), isolated clear pixels and a summary palette. Coordinates start at the source's top left (0,0), right and down. Use paper=false to check artwork on transparency. Use a small crop for quick checks.",
+        json!({
+            "source":{"enum":["canvas","layer","window"],"default":"canvas","description":"Composited picture, raw layer before transforms and blending, or Sue's current UI (GPU only)."},
+            "frame":{"type":"integer","minimum":0,"maximum":u32::MAX,"description":"Canvas only. Zero-based frame, defaulting to the current playhead or zero for a still."},
+            "paper":{"type":"boolean","default":true,"description":"Include visible paper layers on the canvas."},
+            "layer":{"type":"string","description":"Required with source=layer. Raster UUID or unique exact name. Use local layer pixels as in sue_ink."},
+            "crop":{"type":"array","minItems":4,"maxItems":4,"items":pixel,"description":"[x0,y0,x1,y1] with exclusive right and bottom. Defaults to the whole source. Limit 16777216 pixels."},
+            "samples":{"type":"array","maxItems":probe::MAX_SAMPLES,"items":{"type":"array","minItems":2,"maxItems":2,"items":pixel},"description":"Absolute [x,y] points inside the crop, in source pixels. Returns straight RGBA bytes (0 to 255) in request order. Float rasters round to RGBA8 as in sue_preview."},
+            "grid":{"type":"integer","minimum":1,"maximum":probe::MAX_GRID,"description":"Optional longest grid side in cells. Returns aspect-preserving brightness and alpha rows with a legend."}
+        }),
+        &[],
+        Session::inspect,
+    )
+}
+
+fn picture_frame(
+    arena: &sue_core::Arena,
+    pic: EntityId,
+    args: &Json,
+    default: u32,
+) -> Result<u32, String> {
+    let frame = match args.get("frame") {
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("Invalid frame.")?,
+        None => default,
+    };
+    let frames = anim::timeline(arena, pic).map_or(1, |_| anim::length(arena, pic));
+    if frame >= frames {
+        return Err("Frame outside the picture timeline. Use zero for a still.".into());
+    }
+    Ok(frame)
 }
 
 impl Session {
@@ -150,6 +190,9 @@ impl Session {
                 if self.picture() != Ok(id) {
                     return Err("The new canvas could not take focus.".into());
                 }
+                let mut result = self.state(&json!({}))?;
+                result["layer"] = result["active_layer"].clone();
+                return Ok(result);
             }
             Some("shade") => return self.shade(a),
             Some("layer") => {
@@ -201,23 +244,35 @@ impl Session {
             let pic = self.picture()?;
             let arena = &self.runtime.engine.world.arena;
             if kind == "layer" {
-                let id = a["layer"]
+                let key = a["layer"]
                     .as_str()
-                    .and_then(|s| s.parse::<EntityId>().ok())
-                    .ok_or("Supply a layer UUID.")?;
-                if picture::picture_of(arena, id) != Some(pic) {
-                    return Err("Layer is outside the current picture.".into());
-                }
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Supply a layer UUID or exact name.")?;
+                let id = probe::layer_id(arena, pic, key)?;
                 sue_io::encode_png(
                     doc::raster(arena, id).ok_or("Select a raster or exposed cel.")?,
                 )?
             } else {
-                let frame = a["frame"].as_u64().unwrap_or(0) as u32;
-                if frame >= anim::length(arena, pic).max(1) {
-                    return Err("Frame outside the picture timeline.".into());
-                }
+                let frame = picture_frame(arena, pic, a, 0)?;
                 let view = anim::frame_view(arena, pic, frame, None, Some(true));
-                if let Some(side) = a["side"].as_u64() {
+                let options = composite::RenderOptions {
+                    paper: a["paper"].as_bool().unwrap_or(true),
+                    drafts: false,
+                };
+                if let Some(side) = a["side"].as_u64()
+                    && !options.paper
+                {
+                    let tile = composite::sampled_view(
+                        arena,
+                        pic,
+                        side as u32,
+                        options,
+                        view.as_ref(),
+                        || false,
+                    )
+                    .ok_or("Unable to preview the canvas.")?;
+                    sue_io::encode_png(&tile)?
+                } else if let Some(side) = a["side"].as_u64() {
                     let size = [side as u32; 2];
                     let (pixels, [w, h]) = match view {
                         Some(frame) => composite::preview_frame(arena, pic, size, &frame, None),
@@ -231,10 +286,6 @@ impl Session {
                     if u64::from(size[0]) * u64::from(size[1]) > 33_554_432 {
                         return Err("Use side for large pictures.".into());
                     }
-                    let options = composite::RenderOptions {
-                        paper: a["paper"].as_bool().unwrap_or(true),
-                        drafts: false,
-                    };
                     sue_io::encode_png(
                         &composite::flatten_view(arena, pic, options, view.as_ref())
                             .ok_or("Could not render the canvas.")?,

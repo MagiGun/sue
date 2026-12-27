@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Draw curves and fills with pressure, organize editable layers and
+  inspect artwork through the local MCP. Agents can read color samples,
+  bounds, coverage and a text grid or request a preview. Export a
+  transparent PNG directly from a still or animation frame.
+
 - Gave drawing pencils, dry sticks, markers and paint brushes distinct tips. Brush Tip can restore the original nib after a material change. Graphite responds to the scale and direction of the worn lead. Flat pen strokes close small gaps at normal spacing.
 
 - Adjust Flow, Brush density and Paper grain with pen input. Keep custom

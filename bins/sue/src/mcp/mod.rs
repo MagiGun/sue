@@ -3,6 +3,8 @@
 mod document;
 mod files;
 mod ink;
+mod layers;
+mod paths;
 mod protocol;
 mod ui;
 mod world;
@@ -71,6 +73,9 @@ fn registry() -> Vec<Tool> {
         ),
         document::canvas_tool(),
         document::preview_tool(),
+        document::inspect_tool(),
+        layers::layer_tool(),
+        paths::path_tool(),
         files::tool_spec(),
         ui::tool_spec(),
         Tool {
@@ -302,12 +307,14 @@ impl Session {
         if self.runtime.pending_pick().is_some()
             && !matches!(
                 name,
-                "sue_state" | "sue_file" | "sue_catalog" | "sue_preview"
+                "sue_state" | "sue_file" | "sue_catalog" | "sue_preview" | "sue_inspect"
             )
         {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
-        let data_edit = matches!(name, "sue_canvas" | "sue_action")
+        let data_edit = matches!(name, "sue_canvas" | "sue_action" | "sue_path")
+            || (name == "sue_layer"
+                && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_world" && !matches!(args["action"].as_str(), Some("list" | "rig")))
             || (name == "sue_ink" && args["action"] != "list")
             || (name == "sue_file"
@@ -390,18 +397,25 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn mcp_options(args: &[String]) -> Option<(&str, bool)> {
+    match args {
+        [flag, dir] if flag == "--workspace" && dir != "--cpu" => Some((dir, false)),
+        [flag, dir, cpu] | [cpu, flag, dir]
+            if cpu == "--cpu" && flag == "--workspace" && dir != "--cpu" =>
+        {
+            Some((dir, true))
+        }
+        _ => None,
+    }
+}
+
 /// Start a local MCP subprocess. Never bind a port or attach to another app.
 pub fn cli(args: &[String]) -> ExitCode {
-    let mut rest = args;
-    let cpu = rest.last().is_some_and(|s| s == "--cpu");
-    if cpu {
-        rest = &rest[..rest.len() - 1];
-    }
-    let [flag, dir] = rest else {
+    let Some((dir, cpu)) = mcp_options(args) else {
         eprintln!("Usage: sue-cli mcp --workspace <folder> [--cpu]");
         return ExitCode::FAILURE;
     };
-    if flag != "--workspace" || !Path::new(dir).is_dir() {
+    if !Path::new(dir).is_dir() {
         eprintln!("Choose an existing folder with --workspace.");
         return ExitCode::FAILURE;
     }
@@ -423,4 +437,25 @@ pub fn cli(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[test]
+fn mcp_cli_requires_one_workspace_and_accepts_either_cpu_flag_order() {
+    for args in [
+        ["--cpu", "--workspace", "paint me"],
+        ["--workspace", "paint me", "--cpu"],
+    ] {
+        assert_eq!(
+            mcp_options(&args.map(String::from)),
+            Some(("paint me", true))
+        );
+    }
+    assert_eq!(
+        mcp_options(&["--workspace", "ink"].map(String::from)),
+        Some(("ink", false))
+    );
+    assert!(mcp_options(&["--workspace", "--cpu"].map(String::from)).is_none());
+    assert!(mcp_options(&["--cpu", "--workspace", "ink", "--cpu"].map(String::from)).is_none());
+    assert!(mcp_options(&["--workspace", "ink", "--other"].map(String::from)).is_none());
+    assert!(mcp_options(&["--other", "ink"].map(String::from)).is_none());
 }

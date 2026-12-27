@@ -180,7 +180,7 @@ impl Session {
                 })
             })
             .collect();
-        let mut png = None;
+        let mut rgba = None;
         if let Some(painter) = &mut self.painter.textures {
             if screen {
                 let pixels = painter.paint_offscreen(
@@ -191,11 +191,7 @@ impl Session {
                     output.textures_delta,
                     output.pixels_per_point,
                 )?;
-                png = Some(sue_io::encode_png_rgba(
-                    self.viewport[0],
-                    self.viewport[1],
-                    &pixels,
-                )?);
+                rgba = Some(pixels);
             } else {
                 painter.apply_textures(output.textures_delta)
             }
@@ -206,10 +202,15 @@ impl Session {
         {
             self.runtime.timer(self.painter.upload(), self.now);
         }
-        Ok(png)
+        Ok(rgba)
     }
 
     pub(super) fn screen(&mut self) -> Result<Vec<u8>, String> {
+        let rgba = self.screen_rgba()?;
+        sue_io::encode_png_rgba(self.viewport[0], self.viewport[1], &rgba)
+    }
+
+    pub(super) fn screen_rgba(&mut self) -> Result<Vec<u8>, String> {
         self.frames(3);
         self.frame(vec![], true)?
             .ok_or_else(|| "Window capture unavailable on CPU. Use canvas preview.".into())

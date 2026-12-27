@@ -5329,3 +5329,22 @@ shorter arc across zero degrees.
 The preset catalog supplies named tip metadata. The picture engine constructs each coverage mask once on demand and registers it through the same tip store as other materials. The mask travels with the tool. Dry media add a stationary paper coordinate and seed-dependent deposits at a scale derived from the diameter. Maximum coverage keeps a pass from turning opaque simply because the tip moved slowly.
 
 The stamp planner joins nearby samples for simple flat pens at continuous spacing. It preserves separate stamps for textured tips, spray, scatter and intentional wide spacing. Historical recording tests keep the exact prior preset geometry and their original checksums. The drawing contact proof renders a tap, a pass without paper and a pressure arc from each built-in preset through the live brush conversion.
+
+### Drawing and checking artwork with a local agent
+
+The tool registry lists `sue_path`, `sue_layer` and `sue_inspect`.
+Command discovery, brush metadata, the focused layer and visible
+controls are read from the running app. Curve batches validate before
+painting. Fill contours use even-odd coverage and outline samples
+follow the arc length of each path. A successful batch makes one
+raster edit. Pinholes count only an isolated transparent pixel whose
+four neighbors are opaque inside the crop.
+
+Layer reads use source coordinates. Canvas inspection uses the current
+playhead unless a frame is supplied. Preview keeps its existing default
+of frame zero. Pass the same frame to compare. A reduced preview with
+`paper=false` samples the requested frame view into straight RGBA.
+Window inspection uses the offscreen image only when available.
+The command, input and file boundaries of the private session still
+apply. Tests cover locked ancestors, stale revisions, ambiguous names,
+atomicity and transparent PNGs.

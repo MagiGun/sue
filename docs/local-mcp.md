@@ -62,6 +62,9 @@ tool errors without a separate library.
 | `sue_action` | Dispatch an exact command ID, open an applet, start a template, undo or redo. |
 | `sue_ui` | Find controls by label, click, drag, scroll, type or send keys in the private window. |
 | `sue_canvas` | Start a picture of a specific size, add a raster layer or add a timeline. Inspect folders and holds or move a cel boundary. |
+| `sue_inspect` | Read sample pixels, bounds, coverage, a palette and text grids for a frame, layer or window. |
+| `sue_layer` | Inspect and select layers, rename and adjust them, create folders and change stacking order. |
+| `sue_path` | Paint lines, curves, pressure contours and antialiased fills as one raster edit. |
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
@@ -76,6 +79,101 @@ The first text block in a successful tool result holds a JSON object. A preview
 can add an image block. Pass the returned `revision` back as `if_revision` to
 reject an edit based on stale document state. The revision tracks document and
 settings changes. It does not identify the current pointer, dialog or playhead.
+
+## Inspect a drawing without images
+
+Call `sue_layer` with `{"action":"list"}` to get layer IDs, names, kinds,
+parent folders, offsets, opacity, blend modes, selection, references and
+lock information. Read `layers` from bottom to top. When there is a
+`next_offset`, request another page with that `offset`. Ask for
+`{"action":"inspect","layer":"LAYER"}` to check a single row. An ancestor
+may hide a visible layer or protect its contents. The playhead can hide
+unexposed cels. Check `effective_visible`, `effective_locked` and
+`timeline_hidden` where present.
+
+Use `sue_inspect` to read a small area with exact check points.
+
+```json
+{"source":"layer","layer":"LAYER","crop":[20,20,120,100],
+ "samples":[[24,24],[72,48],[93,72]],"grid":24}
+```
+
+The origin is the top left. Layer pixels are local to the raster before
+placement, blending or camera transforms. The crop excludes the right
+and bottom edges. Samples stay in the original coordinate system. Up
+to 64 points return straight RGBA bytes in request order. A grid of up
+to 96 cells on its long side reports two sets of rows, brightness and
+alpha, with a legend. A dot in brightness means empty. The palette groups
+similar colors. Use the samples for exact comparisons.
+
+Check `content_bounds`, `coverage`, `opaque` and `pinholes` to catch a
+missing cel or isolated clear pixels. The pinhole count includes only
+one-pixel holes with four opaque neighbors inside the crop. A bright
+pixel may also be a deliberate highlight. Keep corrections explicit.
+
+- Use `{"source":"canvas","frame":6,"paper":false,"grid":32}` for the
+  composited artwork on a transparent background. Frame numbers start
+  at zero. Omitting the frame uses the displayed playhead.
+- Use `{"source":"window","grid":40}` for the editor when the session
+  has window capture. Use `sue_ui` with `action=list` for labels and
+  control bounds even without capture.
+- Use `sue_preview` on the same layer or frame to see an image. A
+  text-only client can use the preceding calls by themselves.
+
+### Save a PNG with transparency
+
+Call `sue_preview` with `{"name":"Hair.png","paper":false}` to save the
+canvas as a transparent PNG. Stills need no timeline. Add `"frame":6` to
+select an animation frame and `"side":480` to limit the longest edge.
+Painted background layers remain visible. Use `sue_layer` to hide them
+first or choose `{"source":"layer","layer":"Hair","name":"Ink.png"}`
+to save the original pixels of one named raster. Supply a fresh filename
+each time. Omit the name to return the image to the client.
+
+## Paint curves and organize layers
+
+Make a picture, then call `sue_canvas` with
+`{"action":"layer","name":"Hair"}`. Pass the returned layer ID to
+`sue_path`. The following lock of hair fits a 160 by 140 canvas.
+
+```json
+{"layer":"LAYER","seed":81,"paths":[
+ {"d":"M 18 24 C 67 3 132 30 122 123 Q 91 60 18 24 Z",
+  "fill":"#29223F","stroke":"#19112A","width":2.5},
+ {"d":"M 40 27 Q 96 35 110 85","stroke":"#FF966D",
+  "width":5,"pressure":[[0,0.05],[0.4,1],[1,0.03]]}
+]}
+```
+
+Paths use uppercase absolute commands. M moves, L draws a line, Q and
+C draw quadratic and cubic curves, and Z closes a contour. Fills use
+the even-odd rule and implicitly close open contours. A stroke closes
+only with Z or an explicit return to its start. Fill and stroke accept
+`#RRGGBB` or `#RRGGBBAA`. The optional opacity multiplies each. Pressure
+follows arc length, with two to 64 increasing fraction and pressure
+pairs beginning at fraction zero and ending at one. For a textured
+stroke, pass a `preset` ID from `sue_ink` in the path. Omit it for a
+precise round stroke. Use `sue_ink` for tablet tilt and barrel rotation.
+
+Each successful path batch paints a visible, editable RGBA8 layer,
+reports changed pixel bounds and takes one undo. The result is raster
+art. Keep path descriptions if you plan to revise their control points.
+Split large drawings at natural layer boundaries. The limits are 128
+paths, 512 contours, 8192 segments and 65536 pixels of stroke travel per
+request. Check a crop with `sue_inspect` after painting.
+
+Use these `sue_layer` actions to keep the project editable.
+
+- `{"action":"folder","name":"Character"}` creates a folder.
+- `{"action":"move","layer":"LAYER","folder":"FOLDER"}` places a layer
+  at the top of that folder. Use `"root"` for the document root or
+  supply `above` with a sibling layer ID to control the stacking order.
+- `{"action":"update","layer":"LAYER","name":"Hair ink","opacity":0.85}`
+  changes properties together. The same action accepts `visible`,
+  `blend`, `clip` and `alpha_locked`. Read the available blend names
+  first. Use the timeline controls to change cel exposures.
+- `{"action":"select","layer":"LAYER"}` changes the active layer.
+  Selection alone leaves the undo history alone.
 
 ## Make an animated drawing
 

@@ -316,6 +316,24 @@ impl SueApplet for SuePaint {
         self.layer()
     }
 
+    fn set_active_item(&mut self, arena: &sue_core::Arena, id: EntityId) -> bool {
+        let Some(doc) = self.doc() else {
+            return false;
+        };
+        if doc.playing.is_some()
+            || self.captures_keys()
+            || self.holds_preview()
+            || self.world_stroke_active()
+            || !doc::layers(arena, doc.picture)
+                .iter()
+                .any(|layer| layer.id == id)
+        {
+            return false;
+        }
+        self.pick_layers(arena, &[id], crate::select::Op::Replace);
+        self.layer() == Some(id)
+    }
+
     fn playhead(&self, arena: &sue_core::Arena) -> Option<sue_wm::PlaybackCursor> {
         let doc = self.doc()?;
         crate::anim::timeline(arena, doc.picture)?;

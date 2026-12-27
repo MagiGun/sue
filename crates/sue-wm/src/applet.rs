@@ -929,6 +929,12 @@ pub trait SueApplet: Send {
         None
     }
 
+    /// Select a primary item without modifying the document's contents.
+    /// The owning applet checks membership and unfinished interactions.
+    fn set_active_item(&mut self, _arena: &Arena, _id: sue_core::EntityId) -> bool {
+        false
+    }
+
     /// The active document's timeline cursor, if it has a timeline.
     fn playhead(&self, _arena: &Arena) -> Option<PlaybackCursor> {
         None

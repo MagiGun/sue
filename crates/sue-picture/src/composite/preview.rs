@@ -174,6 +174,19 @@ pub fn sampled(
     options: RenderOptions,
     cancelled: impl Fn() -> bool,
 ) -> Option<sue_core::RasterTile2D> {
+    sampled_view(arena, picture, side, options, None, cancelled)
+}
+
+/// The same straight RGBA sample at a particular animation time. Camera
+/// and cel visibility match the full-size output for this view.
+pub fn sampled_view(
+    arena: &Arena,
+    picture: EntityId,
+    side: u32,
+    options: RenderOptions,
+    view: Option<&FrameView>,
+    cancelled: impl Fn() -> bool,
+) -> Option<sue_core::RasterTile2D> {
     let [w, h] = picture::size(arena.get_by_id(picture).ok()?)?;
     if cancelled() || side == 0 {
         return None;
@@ -181,7 +194,7 @@ pub fn sampled(
     let scale = (f64::from(side) / f64::from(w.max(h))).min(1.0);
     let scaled = |n| ((f64::from(n) * scale).round() as u32).max(1);
     let [width, height] = [scaled(w), scaled(h)];
-    let layers = gather(arena, picture, options);
+    let layers = gather_view(arena, picture, options, view);
     let mut tile = sue_core::RasterTile2D::new(width, height, sue_core::PixelFormat::Rgba8).ok()?;
     let rows = tile.bytes_mut()?.chunks_exact_mut(width as usize * 4);
     let source = |i: usize, size: u32, out: u32| {

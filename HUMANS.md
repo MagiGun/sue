@@ -2567,3 +2567,16 @@ a reproducible seed. These options do not change your saved brush.
 Try a tap and a slow turn with Pencil, Mechanical pencil, Charcoal and Crayon. Lower the texture strength to see the shape by itself. Use the fine lead for a clean eyelid or hatching. A broader pencil leaves longer broken flecks. The dry ink brush fans out into separate hairs. Sumi ink comes to a point.
 
 For a built-in brush with a shaped tip, open Brush Tip in Advanced Tool Settings. Circle uses a plain tip, Nib restores the original contact, and Material lets you choose a different stamp. Picking a material replaces the built-in contact. Use Add to combine tips. A clean G-pen stays round.
+
+### Drawing and checking artwork with a local agent
+
+Use a separate workspace for each job. Start the console with
+`sue-cli mcp --workspace <folder> --cpu` for drawing, layer management
+and inspection. Omit `--cpu` for offscreen window capture. See
+[Local Sue MCP](docs/local-mcp.md) for example requests and limits.
+
+Try keeping ink, shadows, flat colors and highlights in separate layers.
+Ask the agent to check the eye highlights before and after a color
+change. For a transparent PNG, request `sue_preview` with the new file
+name and `paper` set to false. Hide any painted background layers too.
+A still can be saved directly without a timeline.

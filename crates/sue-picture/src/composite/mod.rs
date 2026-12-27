@@ -39,7 +39,7 @@ pub use bend::{PinWarp, SampleMap};
 pub(crate) use gather::has_clipped_layer;
 pub use painted::painted_in;
 pub use preview::{
-    preview, preview_frame, preview_rows, reduced_view, sampled, signature, thumbnail,
+    preview, preview_frame, preview_rows, reduced_view, sampled, sampled_view, signature, thumbnail,
 };
 pub(crate) use rows::shade;
 pub use stroke::view_step;
