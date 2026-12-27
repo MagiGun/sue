@@ -18,11 +18,14 @@
 
 mod generate;
 mod paper;
+mod tooth;
 
 pub use generate::BUILTIN;
 pub use paper::{LARGEST, Paper};
+pub use tooth::DryMedium;
 
 use crate::paint::math::{cos_sin, smoothstep, unit};
+use tooth::Deposit;
 
 /// How a texture meets the stroke's coverage. The stored names are in
 /// [`TextureMode::name`]; a name is never taken back.
@@ -147,15 +150,17 @@ struct Grain {
     fine: f32,
     broad: f32,
     narrow: f32,
+    deposit: Option<Deposit>,
 }
 
 impl Grain {
-    fn new(paper: &Paper, scale: f32, diameter: f32) -> Self {
+    fn new(paper: &Paper, scale: f32, diameter: f32, deposit: Option<Deposit>) -> Self {
         Self {
             mean: paper.mean(),
             fine: (scale * 2.8).max(1.38),
             broad: smoothstep(0.44, 1.12, scale),
             narrow: 1.0 - smoothstep(2.5, 8.0, diameter),
+            deposit,
         }
     }
 }
@@ -179,6 +184,18 @@ impl StrokeTexture {
         diameter: f32,
         seed: u64,
     ) -> Self {
+        Self::for_medium(paper, choice, diameter, seed, None)
+    }
+
+    /// A material only changes the varying deposit on Sue's drawing
+    /// paper. An artist's picture or fixed paper keeps its own surface.
+    pub(crate) fn for_medium(
+        paper: std::sync::Arc<Paper>,
+        choice: &crate::paint::TextureChoice,
+        diameter: f32,
+        seed: u64,
+        medium: Option<DryMedium>,
+    ) -> Self {
         let mut settings = choice.settings;
         let grain =
             matches!(&choice.paper, crate::paint::PaperChoice::Builtin(name) if name == "grain");
@@ -192,8 +209,10 @@ impl StrokeTexture {
         } else {
             [0.0; 2]
         };
-        let grain =
-            (grain && settings.vary_stroke).then(|| Grain::new(&paper, settings.scale, diameter));
+        let grain = (grain && settings.vary_stroke).then(|| {
+            let deposit = medium.map(|m| Deposit::new(m, seed, settings.scale));
+            Grain::new(&paper, settings.scale, diameter, deposit)
+        });
         Self {
             paper,
             settings,
@@ -279,17 +298,27 @@ impl<'a> Texture<'a> {
         let v = (-self.sin * x + self.cos * y) * self.inverse_scale;
         let x = u + self.origin[0];
         let y = v + self.origin[1];
-        let mut t = if let Some(Grain { mean, fine, .. }) = self.grain {
+        let mut t = if let Some(Grain {
+            mean,
+            fine,
+            deposit,
+            ..
+        }) = self.grain
+        {
             // Keep a fine, shared tooth under the varying graphite.
             // Mixing two frequencies breaks up tile repeats. Center
             // both on the real paper mean, with weights whose squares
             // sum to one, so mixing doesn't wash out or fill the grain.
             // Limit magnification of single, unfiltered noise texels.
-            let deposit = self.paper.sample(x, y, self.inverse_scale.max(1.30));
             let tooth = self
                 .paper
                 .sample(-v * fine, u * fine, self.inverse_scale * fine);
-            mean + 0.74 * (deposit - mean) + 0.67 * (tooth - mean)
+            if let Some(deposit) = deposit {
+                deposit.sample(self, u, v, tooth, mean)
+            } else {
+                let shifted = self.paper.sample(x, y, self.inverse_scale.max(1.30));
+                mean + 0.74 * (shifted - mean) + 0.67 * (tooth - mean)
+            }
         } else {
             self.paper.sample(x, y, self.inverse_scale)
         };
@@ -326,7 +355,10 @@ impl<'a> Texture<'a> {
         if s == 0.0 {
             return c;
         }
-        let t = self.height(p);
+        let mut t = self.height(p);
+        if let Some(deposit) = self.grain.and_then(|grain| grain.deposit) {
+            t = deposit.contact(self.settings.mode, t, c);
+        }
         let textured = match self.settings.mode {
             TextureMode::Multiply => c * (1.0 - s * (1.0 - t)),
             TextureMode::Subtract => (c - s * (1.0 - t)).max(0.0),

@@ -302,7 +302,13 @@ impl PaintStroke {
                 if preset.size_on_screen && scale.is_finite() && scale > 0.0 {
                     diameter /= scale;
                 }
-                Some(StrokeTexture::new(paper, choice, diameter, seed))
+                Some(StrokeTexture::for_medium(
+                    paper,
+                    choice,
+                    diameter,
+                    seed,
+                    behaviours.dry_medium,
+                ))
             }
             _ => None,
         };

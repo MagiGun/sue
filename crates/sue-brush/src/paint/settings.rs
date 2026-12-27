@@ -13,7 +13,7 @@ use sue_model::brush::{
     BrushRegistry, ContentHash, ParamDef, TextureMode as ModelTextureMode, TextureSource, Unit,
 };
 
-use crate::texture::{TextureMode, TextureSettings};
+use crate::texture::{DryMedium, TextureMode, TextureSettings};
 
 /// The parameter keys the paint behaviours register. Each is a number a
 /// pen can drive.
@@ -107,6 +107,8 @@ pub mod field {
     pub const TEXTURE_FOLLOW_SIZE: &str = "paint.texture_follow_size";
     /// Use the recorded stroke seed to vary the texture.
     pub const TEXTURE_VARY: &str = "paint.texture_vary";
+    /// The material carried by a varying grain, absent on older strokes.
+    pub const DRY_MEDIUM: &str = "paint.dry_medium";
     /// The dual brush is on: a flag.
     pub const DUAL: &str = "paint.dual";
     /// How the second tip meets the first: [`super::DualMode`].
@@ -460,6 +462,8 @@ pub struct Behaviours {
     pub continuous: Option<f32>,
     /// The paper texture.
     pub texture: Option<TextureChoice>,
+    /// How a loaded lead, stick or crayon meets Sue's grain.
+    pub dry_medium: Option<DryMedium>,
     /// The second tip.
     pub dual: Option<DualBrush>,
     /// The watercolor edge.
@@ -491,6 +495,7 @@ impl Default for Behaviours {
             spray: None,
             continuous: None,
             texture: None,
+            dry_medium: None,
             dual: None,
             watercolor: None,
             vivid: None,
@@ -546,6 +551,7 @@ impl Behaviours {
                 .and_then(|n| TipBlend::from_name(&n))
                 .unwrap_or_default(),
             paint_density: number(key::PAINT_DENSITY),
+            dry_medium: preset.extra(field::DRY_MEDIUM).and_then(DryMedium::read),
             sharp_angles: preset
                 .extra(field::SHARP_ANGLES)
                 .is_none_or(|b| b.first() != Some(&0)),
@@ -658,6 +664,13 @@ impl Behaviours {
     /// are; a setting at its default is still written, so what a person
     /// chose reads back the same in a build whose defaults differ.
     pub fn write_to(&self, preset: &mut BrushPreset) {
+        // Applying an older saved brush over today's factory base must
+        // clear the factory material. Leave unknown future values alone.
+        if self.dry_medium.is_none() {
+            preset
+                .extra
+                .retain(|(k, v)| k != field::DRY_MEDIUM || DryMedium::read(v).is_none());
+        }
         let vivid = self.watercolor.and(self.vivid);
         if vivid.is_none() {
             preset.extra.retain(|(k, _)| k != field::WATERCOLOR_VIVID);
@@ -670,6 +683,9 @@ impl Behaviours {
             }
         };
         put(field::TIP_ORDER, self.tip_order.name().as_bytes().to_vec());
+        if let Some(medium) = self.dry_medium {
+            put(field::DRY_MEDIUM, medium.name().as_bytes().to_vec());
+        }
         put(field::FLIP_X, self.flip[0].name().as_bytes().to_vec());
         put(field::FLIP_Y, self.flip[1].name().as_bytes().to_vec());
         put(field::GAP_DENSITY, flag(self.gap_density));
@@ -780,6 +796,7 @@ mod tests {
 
     fn rich() -> Behaviours {
         Behaviours {
+            dry_medium: Some(DryMedium::Graphite),
             tip_order: TipOrder::BackAndForth,
             flip: [Flip::Random, Flip::On],
             gap_density: true,

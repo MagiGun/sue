@@ -480,6 +480,35 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
             Some(&tr!("texture-vary-hint")),
             &mut s.vary_stroke,
         );
+        if s.vary_stroke && matches!(&texture.paper, PaperChoice::Builtin(name) if name == "grain")
+        {
+            use sue_brush::texture::DryMedium;
+            let mut labels = vec![tr!("brush-medium-grain")];
+            labels.extend(DryMedium::ALL.map(|medium| match medium {
+                DryMedium::Graphite => tr!("brush-medium-graphite"),
+                DryMedium::Mechanical => tr!("brush-medium-mechanical"),
+                DryMedium::Charcoal => tr!("brush-medium-charcoal"),
+                DryMedium::Crayon => tr!("brush-medium-crayon"),
+                DryMedium::Pastel => tr!("brush-medium-pastel"),
+                DryMedium::Chalk => tr!("brush-medium-chalk"),
+            }));
+            let mut index = DryMedium::ALL
+                .iter()
+                .position(|m| Some(*m) == b.dry_medium)
+                .map_or(0, |i| i + 1);
+            if rows.choice(
+                ui,
+                "texture-medium",
+                Category::Texture,
+                &tr!("brush-medium"),
+                &mut index,
+                &labels,
+            ) {
+                b.dry_medium = index
+                    .checked_sub(1)
+                    .and_then(|i| DryMedium::ALL.get(i).copied());
+            }
+        }
         rows.slider(
             ui,
             "texture-rotation",

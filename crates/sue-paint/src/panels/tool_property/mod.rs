@@ -187,6 +187,7 @@ const DETAIL_ONLY: &[&str] = &[
     "texture-scale",
     "texture-follow-size",
     "texture-vary",
+    "texture-medium",
     "texture-rotation",
     "texture-brightness",
     "texture-contrast",

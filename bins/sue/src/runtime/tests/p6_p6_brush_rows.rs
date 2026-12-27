@@ -62,6 +62,10 @@ fn pick(driver: &mut PaintDriver, tool: &str, name: &str) {
 
 /// Every widget with a name the next frame draws, and where.
 fn widgets(driver: &mut PaintDriver) -> Vec<(String, egui::Rect)> {
+    read_widgets(driver, false)
+}
+
+fn read_widgets(driver: &mut PaintDriver, enabled_only: bool) -> Vec<(String, egui::Rect)> {
     driver.ctx.enable_accesskit();
     let raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
@@ -78,6 +82,9 @@ fn widgets(driver: &mut PaintDriver) -> Vec<(String, egui::Rect)> {
     let mut found = Vec::new();
     if let Some(update) = &output.platform_output.accesskit_update {
         for (_, node) in &update.nodes {
+            if enabled_only && node.is_disabled() {
+                continue;
+            }
             if let (Some(label), Some(bounds)) = (node.label(), node.bounds()) {
                 found.push((
                     label.to_owned(),
@@ -1247,4 +1254,40 @@ fn a5_brush_size_drags_and_types_in_one_value_bar() {
     driver.step(vec![Event::ModifiersChanged(Modifiers::NONE)]);
     driver.settle(4);
     assert_eq!(brush_size(&driver), initial, "reset: {:?}", driver.texts);
+}
+
+#[test]
+fn brush_test_paper_keeps_ink_and_undo_out_of_the_project() {
+    let mut driver = open("test-paper");
+    run(&mut driver, "tool.pick.pencil");
+    run(&mut driver, "sub_tool.detail");
+    let toggle = control(&mut driver, "Test brush").center();
+    click(&mut driver, toggle);
+    let ready = |driver: &mut PaintDriver, key: &str| {
+        read_widgets(driver, true)
+            .iter()
+            .any(|(label, _)| label == key)
+    };
+    let undo = control(&mut driver, "Undo test stroke").center();
+    assert!(!ready(&mut driver, "Undo test stroke"));
+    let clear = control(&mut driver, "Clear test paper").center();
+    let revision = arena(&driver).revision();
+    let history = driver.runtime.engine.history.depth();
+    let start = toggle + vec2(0.0, 56.0);
+    stroke(&mut driver, start, start + vec2(148.0, 42.0));
+    assert!(ready(&mut driver, "Undo test stroke"));
+    click(&mut driver, undo);
+    assert!(!ready(&mut driver, "Undo test stroke"));
+    stroke(&mut driver, start, start + vec2(160.0, 16.0));
+    assert!(ready(&mut driver, "Clear test paper"));
+    click(&mut driver, clear);
+    assert!(!ready(&mut driver, "Clear test paper"));
+    assert!(ready(&mut driver, "Undo test stroke"));
+    assert!(!shows(
+        &mut driver,
+        "This brush could not paint on the test paper."
+    ));
+    click(&mut driver, toggle);
+    assert_eq!(driver.runtime.engine.history.depth(), history);
+    assert_eq!(arena(&driver).revision(), revision);
 }

@@ -105,6 +105,9 @@ impl SuePaint {
         controls.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             self.sub_tool_header_buttons(ui, cx.rice(), theme);
         });
+        if tool.paints() || crate::canvas::engine::is_blender(self.toolbox.current()) {
+            self.brush_pad(&mut inner, None, cx, theme);
+        }
         let now = ui.input(|input| input.time);
         let mut reveal = self
             .tool_palettes

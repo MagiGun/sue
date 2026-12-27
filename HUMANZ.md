@@ -5008,3 +5008,20 @@ the diagonal submenu delay and drag actual pivot and pin locations.
 The brush reference checks retain the original fixed paper. Only the
 oil reference changed for the earlier first-contact pigment fix.
 The ignored full-size test accepts SUE_PERF_CASES for targeted runs.
+
+### Brush testing and dry materials
+
+A material is an optional paint.dry_medium field on the brush. With
+varying built-in grain, StrokeTexture derives a deposit from the recorded
+seed and the effective scale once per press. The worker and replay sample
+the same coordinates. Untagged presets, fixed grain, and picture textures
+keep the previous path. The .sut reader retains the same paper's native
+controls across edits to its public fields.
+
+Sub Tool Detail owns a lazily allocated 640 by 128 RGBA test surface and
+one undo snapshot. It uses the canvas's source detection, resources and
+pressure curve, with Stroke::on in replay mode and dirty-tile updates.
+There is no arena edit. Run the sub_tool_detail::pad tests and
+brush_test_paper_keeps_ink_and_undo_out_of_the_project. The ignored
+pencil_scale_and_repeat_sheets test writes paired marks and pressure
+ramps to SUE_PENCIL_SHEETS.

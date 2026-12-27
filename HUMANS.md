@@ -2208,3 +2208,19 @@ In Layer > 3D Scene, the layers icon adds the selected layer to the
 world and the cube returns to its camera. The strip shows Key layer
 (auto) once placement animation is active. In a short Navigator the
 preview keeps its share of the panel when the controls are side by side.
+
+### Brush testing and dry materials
+
+Open Sub Tool Detail with a brush selected and choose Test brush. Draw
+with the active brush and colors, switch tools or settings, and compare
+the marks on light or dark paper. Undo test stroke restores the previous
+sheet, including after Clear. The sheet is temporary. It never becomes a
+layer or an entry in the picture's history. Press Test brush again to
+fold it away. Test marks use up to 128 px, without changing the brush.
+The pad skips the document's masks, rulers, selections and transforms.
+
+Choose Texture, select Grain, and turn on Vary each stroke to try another
+Drawing material. The other texture controls still adjust the result.
+Plain grain gives the older treatment. Turn variation off for fixed paper.
+An imported picture texture keeps its own pattern. A brush with a larger
+tip still has fine texture, and redoing a stroke restores the same mark.

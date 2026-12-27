@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Try brushes on temporary paper in Sub Tool Detail. Pencil, Mechanical
+  pencil, Charcoal, Crayon, Pastel and Chalk have separate deposits, and
+  changing paper density in a returned .sut keeps the same paper's Sue
+  variation settings.
+
 - Give Add Selected Layer to World Space and Back to World Space their
   menu icons, clarify automatic layer keys and keep the Navigator preview
   clear of the dials in short palettes.

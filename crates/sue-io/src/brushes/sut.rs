@@ -1247,25 +1247,31 @@ fn aspects() -> Vec<Aspect> {
                     }
                     return;
                 };
+                // Sue records controls that the public variant fields do
+                // not describe. Editing just density in another editor
+                // should not silently pin the paper or change its mode.
+                let native = behaviours(preset)
+                    .texture
+                    .filter(|old| old.paper == PaperChoice::Picture(hash))
+                    .map(|old| old.settings)
+                    .unwrap_or_default();
+                let scale = ["TextureScale2", "TextureScale"]
+                    .into_iter()
+                    .filter_map(|key| row.real(key))
+                    .find(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or(100.0);
                 let settings = TextureSettings {
-                    scale: (row
-                        .real("TextureScale")
-                        .or_else(|| row.real("TextureScale2"))
-                        .unwrap_or(100.0)
-                        / 100.0) as f32,
+                    scale: (scale / 100.0) as f32,
                     rotation: row.real("TextureRotate").unwrap_or(0.0) as f32,
                     brightness: percent(row, "TextureBrightness").unwrap_or(0.0),
                     contrast: percent(row, "TextureContrast").unwrap_or(0.0),
                     invert: row.on("TextureReverseDensity"),
                     strength: percent(row, "TextureDensity").unwrap_or(1.0),
-                    mode: match row.int("TextureCompositeMode") {
-                        Some(0) | None => PaperMode::Multiply,
-                        // The others are kept in the row.
-                        Some(_) => PaperMode::Multiply,
-                    },
+                    // Unknown composite values are retained in the row.
+                    mode: native.mode,
                     emphasize: row.on("TextureStressDensity"),
                     per_dab: row.on("TextureForPlot"),
-                    ..TextureSettings::default()
+                    ..native
                 };
                 with_behaviours(preset, |b| {
                     b.texture = Some(TextureChoice {
@@ -1297,12 +1303,13 @@ fn aspects() -> Vec<Aspect> {
                     row.set_blob("TextureImage", picture_array(&entries));
                 }
                 let s = texture.settings;
-                let scale_column = if row.get("TextureScale2").is_some() {
-                    "TextureScale2"
-                } else {
-                    "TextureScale"
-                };
-                row.set_real(scale_column, f64::from(s.scale) * 100.0);
+                let percent = f64::from(s.scale) * 100.0;
+                if row.get("TextureScale2").is_some() {
+                    row.set_real("TextureScale2", percent);
+                }
+                if row.get("TextureScale").is_some() || row.get("TextureScale2").is_none() {
+                    row.set_real("TextureScale", percent);
+                }
                 row.set_real("TextureRotate", f64::from(s.rotation));
                 row.set_int("TextureBrightness", int_of(s.brightness));
                 row.set_int("TextureContrast", int_of(s.contrast));

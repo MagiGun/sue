@@ -14,7 +14,7 @@
 use std::sync::LazyLock;
 
 use crate::paint::{field as paint_field, key as paint_key};
-use crate::texture::TextureMode;
+use crate::texture::{DryMedium, TextureMode};
 use sue_model::BrushPreset;
 use sue_model::brush::{
     AntiAlias, Binding, BrushRegistry, EngineKind, Mixing, Pick, PictureRef, Spacing, TaperMode,
@@ -388,6 +388,16 @@ impl Make {
         self
     }
 
+    fn medium(mut self, medium: DryMedium) -> Self {
+        extra(
+            &mut self.preset,
+            paint_field::DRY_MEDIUM,
+            medium.name().as_bytes(),
+        );
+        self.flag(paint_field::TEXTURE_FOLLOW_SIZE)
+            .flag(paint_field::TEXTURE_VARY)
+    }
+
     fn vector_erase(mut self, index: usize) -> Self {
         self.preset.extra.push((
             field::VECTOR_ERASE.to_owned(),
@@ -540,12 +550,8 @@ fn make_builtin() -> Vec<BrushPreset> {
     use TextureMode::{Height, Multiply, Subtract};
     let pen = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pen", size);
     let marker = |id: &str, name: &str, size: f32| Make::csp(id, name, "Marker", size);
-    let lead = |make: Make| {
-        make.flag(paint_field::TEXTURE_FOLLOW_SIZE)
-            .flag(paint_field::TEXTURE_VARY)
-    };
-    let pencil = |id: &str, name: &str, size: f32| lead(Make::csp(id, name, "Pencil", size));
-    let pastel = |id: &str, name: &str, size: f32| lead(Make::csp(id, name, "Pastel", size));
+    let pencil = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pencil", size);
+    let pastel = |id: &str, name: &str, size: f32| Make::csp(id, name, "Pastel", size);
     let watercolor = |id: &str, name: &str, size: f32| Make::csp(id, name, "Watercolor", size);
     let thick = |id: &str, name: &str, size: f32| Make::csp(id, name, "Thick paint", size);
     let ink = |id: &str, name: &str, size: f32| Make::csp(id, name, "Ink", size);
@@ -638,13 +644,14 @@ fn make_builtin() -> Vec<BrushPreset> {
         // Take maximum coverage within a stroke, then apply the tooth
         // once. A little turn breaks up parallel rows of identical dabs.
         // Leave more valleys open even at full pressure. The remaining
-        // 9% of plain coverage keeps a fine, filtered tip legible.
+        // 15% of plain coverage keeps a fine, filtered tip legible.
         pencil("sue.pencil.pencil", "Pencil", 10.0)
+            .medium(DryMedium::Graphite)
             .shape(GRAPHITE)
             .spacing(0.115)
             .turn_jitter(0.14)
             .aa(Weak)
-            .grain(0.91)
+            .grain(0.85)
             .paper("grain", Height, 0.48)
             .paper_angle(23.0)
             .set(paint_key::TEXTURE_BRIGHTNESS, -0.49)
@@ -653,6 +660,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .opacity_pressure_min(0.2)
             .stabilization(10),
         pencil("sue.pencil.mechanical_pencil", "Mechanical pencil", 5.0)
+            .medium(DryMedium::Mechanical)
             .tapered()
             .aa(Weak)
             .grain(0.7)
@@ -662,6 +670,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .opacity_pressure_min(0.25)
             .stabilization(10),
         pencil("sue.pencil.charcoal", "Charcoal", 20.0)
+            .medium(DryMedium::Charcoal)
+            .flat(0.72, 34.0)
+            .turn_jitter(0.08)
             .aa(Weak)
             .hardness(0.6)
             .grain(0.8)
@@ -672,6 +683,9 @@ fn make_builtin() -> Vec<BrushPreset> {
         // Wax and chalk sit on the paper's tooth and skip its valleys:
         // crisp specks of paper show through even a firm stroke.
         pastel("sue.pencil.crayon", "Crayon", 24.0)
+            .medium(DryMedium::Crayon)
+            .flat(0.82, 22.0)
+            .turn_jitter(0.14)
             .tapered()
             .aa(Weak)
             .hardness(0.8)
@@ -682,6 +696,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .opacity_pressure_min(0.5)
             .stabilization(10),
         pastel("sue.pencil.pastel", "Pastel", 40.0)
+            .medium(DryMedium::Pastel)
             .tapered()
             .hardness(0.5)
             .aa(Hard)
@@ -693,6 +708,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .opacity_pressure_min(0.3)
             .stabilization(10),
         pastel("sue.pencil.chalk", "Chalk", 30.0)
+            .medium(DryMedium::Chalk)
+            .flat(0.78, 15.0)
+            .turn_jitter(0.06)
             .hardness(0.85)
             .aa(Weak)
             .grain(1.0)

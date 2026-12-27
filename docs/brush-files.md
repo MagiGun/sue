@@ -146,7 +146,7 @@ What each `Variant` column becomes:
 | `BrushUseRevision`, `BrushRevision` | post correction, a tenth of the number |
 | `BrushUseIn`, `BrushInLength`, `BrushInRatio`, `BrushUseOut`, ... `BrushInOutType`, `BrushInOutBySpeed` | starting and ending: by length (type 0), by percent (1) or fading (2) |
 | `BrushUsePatternImage`, `BrushPatternImageArray`, `BrushPatternOrderType`, `BrushChangePatternColor`, `BrushRibbon`, flips, `BrushBlendPatternByDarken` | the tip's pictures, as the materials the array names; how they are taken; whether they keep their colors; the ribbon |
-| `TextureImage`, `TextureScale`, `TextureRotate`, `TextureDensity`, `TextureBrightness`, `TextureContrast`, `TextureReverseDensity`, `TextureStressDensity`, `TextureForPlot` | the paper |
+| `TextureImage`, `TextureScale`, `TextureScale2`, `TextureRotate`, `TextureDensity`, `TextureBrightness`, `TextureContrast`, `TextureReverseDensity`, `TextureStressDensity`, `TextureForPlot` | the paper |
 | `BrushUseWaterColor`, `BrushMixColor`, `BrushMixAlpha`, `BrushMixColorExtension`, `BrushBlur` | mixing: amount of paint, density of paint, color stretch, blur |
 | `BrushUseSpray`, `BrushSpraySize`, `BrushSpraySizeSyncBrushSize`, `BrushSprayDensity`, `BrushSprayBias`, `BrushRotationEffectorInSpray` | the spraying effect |
 | `BrushUseWaterEdge`, `BrushWaterEdgeRadius`, `...AlphaPower`, `...ValuePower`, `BrushWaterEdgeBlur`, `...AfterDrag` | the watercolor edge |
@@ -173,10 +173,15 @@ Studio meanwhile taken from the file.
 
 What a `.sut` cannot say the same way:
 
-- A material's full picture is in a layer format of Clip Studio's own
-  that Sue does not read. Sue paints with the material's thumbnail (up to
-  300 pixels a side) and keeps the archive, so it goes back unchanged. A
-  picture made in Sue goes out as an archive holding only the thumbnail.
+- Sue looks for an original PNG at the material path or beside it. When
+  only a proprietary layer and a thumbnail are available, Sue paints
+  with the thumbnail, reports the fallback and keeps the original archive.
+  A picture made in Sue goes out as a PNG in the thumbnail slot.
+- For a variant with two scale fields Sue reads the positive
+  `TextureScale2` first, then `TextureScale`. On a paper edit Sue writes
+  the new percentage to both fields if both exist. A density or rotation
+  edit in another program keeps Sue's diameter and stroke variation
+  settings on the same paper when the embedded preset survives.
 - Some numbers have no meaning Sue knows yet (other blend, paper and
   second tip modes, the speed effector's word 10, the start and end
   targets). They are kept, not mapped.

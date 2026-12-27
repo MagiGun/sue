@@ -107,8 +107,8 @@ fn sut_archives(nodes: &[(&str, Vec<(&str, Value)>)], materials: &[(&str, Vec<u8
     }
     columns.extend(["FutureSetting", "FutureBlob"]);
     let kind = |name: &str| match name {
-        "BrushSize" | "BrushInterval" | "BrushRotation" | "TextureScale" | "TextureRotate"
-        | "BrushInLength" | "BrushOutLength" => "REAL",
+        "BrushSize" | "BrushInterval" | "BrushRotation" | "TextureScale" | "TextureScale2"
+        | "TextureRotate" | "BrushInLength" | "BrushOutLength" => "REAL",
         name if name.ends_with("Effector") || name.ends_with("Array") || name == "FutureBlob" => {
             "BLOB"
         }
@@ -455,20 +455,16 @@ fn every_built_in_preset_round_trips_through_sut() {
     }
 }
 
-#[test]
-fn a_sue_brush_edited_in_another_program_keeps_that_edit() {
-    let preset = sue_brush::presets::find("sue.pen.g_pen").unwrap();
-    let file = sut::export(&preset, &no_pictures).unwrap();
-    // Opacity changed to 50 in the file, the rest as Sue wrote it.
-    let tables = sqlite::read(&file).unwrap();
-    let schema = sqlite::Database::open(&file).unwrap().schema().to_vec();
+fn edit_variant(file: &[u8], name: &str, value: Value) -> Vec<u8> {
+    let tables = sqlite::read(file).unwrap();
+    let schema = sqlite::Database::open(file).unwrap().schema().to_vec();
     let edited: Vec<NewTable> = tables
         .into_iter()
         .filter(|t| t.name != "sqlite_sequence")
         .map(|mut table| {
             if table.name == "Variant" {
-                let at = table.column("Opacity").unwrap();
-                table.rows[0].1[at] = Value::Integer(50);
+                let at = table.column(name).unwrap();
+                table.rows[0].1[at] = value.clone();
             }
             for row in &mut table.rows {
                 row.1[0] = Value::Null;
@@ -485,13 +481,71 @@ fn a_sue_brush_edited_in_another_program_keeps_that_edit() {
             }
         })
         .collect();
-    let back = sut::import(&sqlite::write(&edited))
+    sqlite::write(&edited)
+}
+
+#[test]
+fn a_sue_brush_edited_in_another_program_keeps_that_edit() {
+    let preset = sue_brush::presets::find("sue.pen.g_pen").unwrap();
+    let file = sut::export(&preset, &no_pictures).unwrap();
+    let back = sut::import(&edit_variant(&file, "Opacity", Value::Integer(50)))
         .unwrap()
         .remove(0)
         .preset;
     assert_eq!(back.value(param::OPACITY), Some(0.5));
     assert_eq!(back.id, preset.id, "still the Sue brush it was");
     assert_eq!(back.taper, preset.taper);
+}
+
+#[test]
+fn sut_paper_scale_and_dynamics_survive_a_density_edit() {
+    use sue_brush::paint::Behaviours;
+    use sue_brush::texture::TextureMode;
+
+    let path = ".:1:paper:data:material_0.layer";
+    let file = sut_file(
+        &[(
+            "Graphite",
+            vec![
+                ("TextureImage", Value::Blob(array(&[path]))),
+                ("TextureScale", Value::Real(100.0)),
+                ("TextureScale2", Value::Real(32.0)),
+                ("TextureDensity", Value::Integer(89)),
+            ],
+        )],
+        &[(path, png(80, 16))],
+    );
+    let mut preset = sut::import(&file).unwrap().remove(0).preset;
+    let mut b = Behaviours::from_preset(&preset);
+    let s = &mut b.texture.as_mut().unwrap().settings;
+    assert_eq!(s.scale, 0.32);
+    assert!(!s.follow_size && !s.vary_stroke);
+    s.follow_size = true;
+    s.vary_stroke = true;
+    s.mode = TextureMode::Height;
+    s.scale = 0.74;
+    b.write_to(&mut preset);
+    let file = sut::export(&preset, &no_pictures).unwrap();
+    let edited = edit_variant(&file, "TextureDensity", Value::Integer(43));
+    let read = |data: &[u8]| {
+        let brush = sut::import(data).unwrap().remove(0);
+        Behaviours::from_preset(&brush.preset)
+            .texture
+            .unwrap()
+            .settings
+    };
+    let changed = read(&edited);
+    assert_eq!(changed.scale, 0.74);
+    assert_eq!(changed.strength, 0.43);
+    assert_eq!(changed.mode, TextureMode::Height);
+    assert!(changed.follow_size && changed.vary_stroke);
+    let legacy = read(&edit_variant(
+        &without_sue(&edited),
+        "TextureScale2",
+        Value::Real(0.0),
+    ));
+    assert_eq!(legacy.scale, 0.74);
+    assert!(!legacy.follow_size && !legacy.vary_stroke);
 }
 
 #[test]

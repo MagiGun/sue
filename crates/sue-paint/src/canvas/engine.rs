@@ -75,7 +75,7 @@ pub(super) const NEAR: f32 = 24.0;
 /// holds those early samples for the first reading. A force-free finger
 /// needs immediate ink, so only wait on the touch route if there is
 /// evidence of a pen in this contact.
-fn stream_device(down: &PenSample, following: &[PenSample]) -> Device {
+pub(crate) fn stream_device(down: &PenSample, following: &[PenSample]) -> Device {
     match down.source {
         PenSource::Mouse => Device::MOUSE,
         PenSource::Touch => {
@@ -891,7 +891,7 @@ impl SuePaint {
     /// since the latest touch down, for a stroke that starts with it (at
     /// most [`PENDING`], the newest). Keep the tool end of each press
     /// separate from subsequent hover, cancellation and lift packets.
-    pub(super) fn engine_take_samples(&mut self) -> Vec<(Pos2, bool)> {
+    pub(crate) fn engine_take_samples(&mut self) -> Vec<(Pos2, bool)> {
         let mut presses = Vec::new();
         for sample in sue_platform::stylus::take_pen_samples() {
             // (A stroke that has lifted and is only settling is no

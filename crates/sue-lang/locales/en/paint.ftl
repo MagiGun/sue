@@ -5477,3 +5477,21 @@ world-cel-empty-help = This frame is blank. Choose New cel to draw here.
 world-narrow-key = Key
 world-narrow-draw = Draw
 world-toggle-facing-help = Switch between facing the camera and using this plane's saved angles and rotation keys.
+
+# Temporary painting surface in Sub Tool Detail
+brush-pad-open = Test brush
+brush-pad-help = Try the current brush and colors here. These strokes stay out of your drawing.
+brush-pad-dark = Dark test paper
+brush-pad-light = Light test paper
+brush-pad-undo = Undo test stroke
+brush-pad-clear = Clear test paper
+brush-pad-sized = Test size { $size } px
+brush-pad-failed = This brush could not paint on the test paper.
+brush-medium = Drawing material
+brush-medium-grain = Plain grain
+brush-medium-graphite = Graphite
+brush-medium-mechanical = Mechanical lead
+brush-medium-charcoal = Charcoal
+brush-medium-crayon = Wax crayon
+brush-medium-pastel = Soft pastel
+brush-medium-chalk = Chalk

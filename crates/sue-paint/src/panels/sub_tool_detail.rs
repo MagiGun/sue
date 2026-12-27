@@ -8,6 +8,7 @@
 //! the small dialog that names sub tools, groups and tools ([`Naming`]).
 
 mod find;
+mod pad;
 
 use egui::{Rect, RichText, Ui, pos2};
 use sue_wm::icons::Icon;
@@ -26,6 +27,8 @@ pub(crate) struct ToolPalettes {
     pub headings: bool,
     /// The category Sub Tool Detail shows, when it was picked.
     pub detail: Option<Category>,
+    /// A little local test sheet, independent of the picture and undo queue.
+    pad: pad::Pad,
     /// Search is built only while its dialog is open.
     finder: Option<find::Finder>,
     /// The result to bring into view in Sub Tool Detail.
@@ -192,13 +195,14 @@ impl SuePaint {
         // The sub tool's name, and a sample stroke for the painting tools.
         let name = crate::localize(&self.toolbox.current().name);
         inner.spacing_mut().item_spacing.y = pad;
-        inner.label(
-            RichText::new(&name)
-                .font(theme.text_font(TextRole::BodyStrong))
-                .color(theme.text),
-        );
-        if tool.paints() {
-            self.stroke_preview(&mut inner, cx, theme);
+        if tool.paints() || crate::canvas::engine::is_blender(self.toolbox.current()) {
+            self.brush_pad(&mut inner, Some(&name), cx, theme);
+        } else {
+            inner.label(
+                RichText::new(&name)
+                    .font(theme.text_font(TextRole::BodyStrong))
+                    .color(theme.text),
+            );
         }
         // The categories the sub tool's rows fall in.
         let mut found = Vec::new();
