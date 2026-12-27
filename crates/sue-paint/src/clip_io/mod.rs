@@ -19,6 +19,7 @@
 mod extras;
 mod keep;
 mod layers;
+pub mod lettering;
 mod print;
 mod report;
 mod to_clip;
@@ -116,7 +117,19 @@ pub fn composite_of(mode: BlendMode) -> i64 {
 /// # Errors
 /// When the picture has no size, contains a World Space camera or is too large for Clip Studio.
 pub fn encode_with_report(arena: &Arena, picture: EntityId) -> Result<(Vec<u8>, Report), String> {
-    let (doc, report) = document(arena, picture)?;
+    encode_with_report_at(arena, picture, None)
+}
+
+/// Like [`encode_with_report`], with a zero-based preview frame.
+///
+/// # Errors
+/// As with [`encode_with_report`].
+pub fn encode_with_report_at(
+    arena: &Arena,
+    picture: EntityId,
+    playhead: Option<u32>,
+) -> Result<(Vec<u8>, Report), String> {
+    let (doc, report) = to_clip::document_at(arena, picture, playhead)?;
     Ok((sue_io::clip::write(&doc)?, report))
 }
 
@@ -134,8 +147,16 @@ pub fn encode(arena: &Arena, picture: EntityId) -> Result<Vec<u8>, String> {
 /// # Errors
 /// When `bytes` is not a `.clip`, or its database or bitmaps are broken.
 pub fn open(bytes: &[u8], name: &str, label: &str) -> Result<(Edit, EntityId, Report), String> {
-    let doc = sue_io::clip::read(bytes)?;
+    let doc = read_for_editing(bytes)?;
     new_picture(&doc, name, label)
+}
+
+/// Resolve native exposures only for an editor import. Low-level
+/// inspection and untouched file conversions keep the source as-is.
+pub(crate) fn read_for_editing(bytes: &[u8]) -> Result<sue_io::clip::ClipDocument, String> {
+    let mut doc = sue_io::clip::read(bytes)?;
+    doc.import_native_timeline();
+    Ok(doc)
 }
 
 /// The picture in `.clip` `bytes` on its own, as [`open`] makes it. For

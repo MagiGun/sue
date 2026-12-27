@@ -193,7 +193,12 @@ impl SuePaint {
         if self.files.clip_review.is_some() {
             return;
         }
-        let (bytes, report) = match clip_io::encode_with_report(&cx.world.arena, picture) {
+        let playhead = self
+            .doc()
+            .filter(|doc| self.timeline_on && doc.picture == picture)
+            .map(|doc| doc.frame);
+        let encoded = clip_io::encode_with_report_at(&cx.world.arena, picture, playhead);
+        let (bytes, report) = match encoded {
             Ok(written) => written,
             Err(error) => {
                 fail_save(

@@ -5060,3 +5060,15 @@ only row metadata and lays out visible results. Fully opaque spans of an
 unmodified top raster skip lower layers. Translucent pixels, masks,
 clipping and transforms still use compositing. Finished tiles are owned
 by the cache and borrowed when copying to the display.
+
+### Moving animation between applications
+
+The native Clip Studio timeline reader verifies one constant exposure
+track per supported folder before applying any changes. The foreign data
+survives even when the conversion skips a timeline. See
+[the format notes](docs/clip-sue-tables.md) for the limits. Frame imports
+stream into one transaction and allocate a balanced series of layer order
+keys. Poster exports share the animation frame view. Nonintegral raster
+transforms are sampled at canvas size for Photoshop, with masks kept in
+their own channels. Source keys and hidden drawings stay in the project.
+The local agent accepts import_frames and export through sue_file.

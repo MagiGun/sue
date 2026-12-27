@@ -243,6 +243,10 @@ fn an_opened_clip_cannot_be_saved_with_a_world_camera() {
         encode_with_report(&arena, picture).unwrap_err(),
         tr!("world-layered-export")
     );
+    assert_eq!(
+        encode_with_report_at(&arena, picture, Some(1)).unwrap_err(),
+        tr!("world-layered-export")
+    );
     assert_eq!(crate::three::world::owner(&arena, plane), Some(camera));
     assert!(history.undo(&mut arena).unwrap());
     assert_eq!(
@@ -251,6 +255,83 @@ fn an_opened_clip_cannot_be_saved_with_a_world_camera() {
     );
     assert!(history.undo(&mut arena).unwrap());
     assert!(encode(&arena, picture).is_ok());
+}
+
+#[test]
+fn poster_frame_changes_only_the_clip_preview_and_keeps_the_live_exposures() {
+    use crate::anim;
+    let mut arena = Arena::new();
+    let (edit, picture) = doc::create(&NewPicture {
+        width: 4,
+        height: 3,
+        paper: None,
+        ..Default::default()
+    })
+    .unwrap();
+    apply(&mut arena, edit);
+    let timeline = anim::new_timeline(&arena, picture, 12, 6);
+    apply(&mut arena, timeline);
+    let folder = anim::track_folder(&anim::timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+    for (frame, x, rgba) in [(0, 0_usize, [255, 0, 0, 255]), (3, 1, [0, 255, 0, 255])] {
+        let (edit, id) = anim::new_cel(&arena, picture, folder, frame).unwrap();
+        apply(&mut arena, edit);
+        doc::raster_mut(&mut arena, id)
+            .unwrap()
+            .bytes_mut()
+            .unwrap()[x * 4..x * 4 + 4]
+            .copy_from_slice(&rgba);
+    }
+    let sequence = anim::timeline(&arena, picture).unwrap();
+    let blank = anim::assign(sequence, 0, 5, None, picture, 6);
+    apply(&mut arena, anim::set(picture, blank, "Blank"));
+    apply(
+        &mut arena,
+        doc::set(picture, anim::setup::PLAY_START, 4_i64),
+    );
+    let revision = arena.revision();
+    let first = encode(&arena, picture).unwrap();
+    let file = read(&first).unwrap();
+    let preview = file.preview.as_ref().unwrap();
+    assert_eq!((preview.width, preview.height), (4, 3));
+    assert_eq!(&preview.rgba[..8], &[0, 0, 0, 0, 0, 255, 0, 255]);
+
+    // A fresh playhead must update the thumbnail even when the imported
+    // document's layer and timeline fingerprints still match exactly.
+    let (back, page, _) = opened(&first);
+    let (bytes, _) = encode_with_report_at(&back, page, Some(1)).unwrap();
+    let selected = read(&bytes).unwrap();
+    assert_eq!(
+        &selected.preview.as_ref().unwrap().rgba[..8],
+        &[255, 0, 0, 255, 0, 0, 0, 0]
+    );
+    assert_eq!(selected.timeline, file.timeline);
+    assert_eq!(selected.root, file.root);
+    let (bytes, _) = encode_with_report_at(&arena, picture, Some(5)).unwrap();
+    assert!(
+        read(&bytes)
+            .unwrap()
+            .preview
+            .unwrap()
+            .rgba
+            .iter()
+            .all(|&v| v == 0)
+    );
+    assert_eq!(arena.revision(), revision);
+    let (again, page, _) = opened(&bytes);
+    for (frame, poster) in [(1, selected.preview.as_ref().unwrap()), (4, preview)] {
+        let view = anim::frame_view(&again, page, frame, None, None).unwrap();
+        let shown = composite::flatten_view(
+            &again,
+            page,
+            RenderOptions {
+                paper: true,
+                drafts: false,
+            },
+            Some(&view),
+        )
+        .unwrap();
+        assert_eq!(shown.bytes().unwrap(), poster.rgba.as_slice());
+    }
 }
 
 #[test]
@@ -346,9 +427,29 @@ fn an_edited_layer_loses_its_kept_data_and_only_it_across_a_save_and_reopen() {
         doc.foreign.external.retain(|(id, _)| !gone.contains(id));
     }
     *layer_named(&mut got.root.children, "Back").unwrap() = kept;
-    // A layer changed: the canvas preview is drawn again, in Sue's own
-    // table of document parts.
-    assert!(got.preview.is_some());
+    // Both fresh previews must agree exactly at this size. Only the
+    // observed native cover and the Sue thumbnail are new records.
+    assert_eq!(got.foreign.tables.len(), want.foreign.tables.len() + 1);
+    let index = got
+        .foreign
+        .tables
+        .iter()
+        .position(|table| table.name == "CanvasPreview")
+        .unwrap();
+    let native = got.foreign.tables.remove(index);
+    assert_eq!(native.rows.len(), 1);
+    let data = native
+        .columns
+        .iter()
+        .position(|name| name == "ImageData")
+        .unwrap();
+    let image = sue_io::decode_png(native.rows[0].1[data].bytes().unwrap()).unwrap();
+    assert_eq!((image.tile.width(), image.tile.height()), (80, 60));
+    assert_eq!(
+        image.tile.bytes().unwrap(),
+        got.preview.as_ref().unwrap().rgba
+    );
+
     got.preview.clone_from(&want.preview);
     got.foreign
         .shapes

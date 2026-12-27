@@ -947,7 +947,7 @@ impl SuePaint {
         let label = tr!("open-3", file = file);
         let failed = |error: String| tr!("cannot-open", file = file, error = crate::why(&error));
         if let Some(picture) = self.picture().filter(|_| as_layer) {
-            let doc = sue_io::clip::read(bytes).map_err(failed)?;
+            let doc = crate::clip_io::read_for_editing(bytes).map_err(failed)?;
             let current = self.doc().and_then(|doc| doc.layer);
             let (edit, report) =
                 crate::clip_io::into_picture(&cx.world.arena, picture, current, &doc, &label)
@@ -964,6 +964,7 @@ impl SuePaint {
         let (edit, picture, report) = crate::clip_io::open(bytes, name, &label).map_err(failed)?;
         if Self::apply(cx, edit) {
             self.activate(&cx.world.arena, picture);
+            self.show_imported_timeline(&cx.world.arena, picture, None);
             self.saved_at.insert(picture, cx.history.cursor());
             self.opened_from(
                 picture,

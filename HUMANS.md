@@ -2275,3 +2275,19 @@ Under World layers, Find a layer searches both layer and parent names.
 Combine words in either order. The filter narrows the results to drawing
 planes, animations, figures, other models, children or layers with placement
 keys. Select a match to edit it, or press Enter for a single result.
+
+### Moving animation between applications
+
+Open a Clip Studio animation as a document to see compatible cel timing.
+Check the playback range and blank keys. When importing numbered images,
+choose frames and enable Hold identical frames to share a drawing between
+successive matching pictures. The frame rate applies to a new timeline.
+
+For a still handoff, stop on the frame you want and export a PSD or PSB.
+Sue hides other cels in the copy. The merged image shows this frame.
+A Clip Studio export uses the frame for its cover. Changes to the animation
+in that file are readable in Sue. Keep the original for Clip Studio.
+
+For older pages imported into Sue, choose File > Recover imported lettering.
+Check the list and restore the emphasis in one undoable edit. Layers where
+the original lettering cannot be matched safely are left alone.

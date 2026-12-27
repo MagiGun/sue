@@ -65,7 +65,7 @@ tool errors without a separate library.
 | `sue_ink` | Search built-in presets and paint real pressure-sensitive strokes on a raster layer. |
 | `sue_world` | Inspect cameras, planes, models and exposures. Add models and planes, set orientation, animate cels or write keys. |
 | `sue_preview` | Get a PNG of a frame, raster layer or offscreen window, or save a new PNG. |
-| `sue_file` | List files, open a private copy, drop a file onto the canvas, answer a picker, or save a fresh .sue checkpoint. |
+| `sue_file` | List files, open a private copy, drop a file, import frames, answer a picker, save a new .sue checkpoint or export .clip, .psd or .psb. |
 | `sue_batch` | Run up to 64 ordered calls. Each edit keeps its native undo boundaries. |
 
 Search accepts multiple words in any order. Exact control labels and
@@ -211,3 +211,38 @@ The protocol module accepts legacy initialization and per-request discovery
 over stdio. See the official [version negotiation](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
 [stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)
 and [tool contract](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+
+## Moving a shot between applications
+
+On an open canvas use `sue_file` to add an animation folder. List workspace
+filenames in playback order. Consecutive frames with exactly equal source
+pixels can hold the first drawing. A drawing that reappears after a different
+drawing stays independently editable. Omit `hold_identical` for one cel per
+source frame. Existing timelines keep their rate. For new ones, `fps` sets
+the rate from 1 to 120, with 12 as the default.
+
+```json
+{"action":"import_frames","files":["1.png","1.png","2.png"],"name":"Walk","fps":24,"hold_identical":true}
+```
+
+The answer includes the folder ID, track index, frame count, drawing count
+and actual frame rate. Each request accepts up to 4096 entries and 512 MiB
+of retained fitted pixels. Decoding failures leave the old timeline intact.
+`sue_state.timeline.playback` gives the first and last playback frame,
+inclusive. The full timeline can be longer than this range.
+
+For an ordinary layered canvas, save the native project first, then export
+a fresh handoff copy. `frame` is zero based. The default is the playback
+range start. Save and export both refuse to overwrite an existing file.
+
+```json
+{"action":"save","name":"Walk.sue"}
+{"action":"export","name":"Walk.psd","frame":2}
+{"action":"export","name":"Walk.clip","frame":2}
+```
+
+Read `report` and `poster_frame` in the answer. Photoshop receives a still
+with other cels hidden and retained. A Clip Studio cover can show one frame
+while Sue keeps the live exposures. New timing edits are stored for Sue.
+Other applications may interpret a different set of layers or timing.
+Render a World Space shot with `sue_preview` before exchanging its pixels.

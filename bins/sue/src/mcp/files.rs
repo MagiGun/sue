@@ -1,5 +1,6 @@
 //! All native edits target private session files. The client can publish
 //! a new file under its workspace, never replace an existing drawing.
+mod exchange;
 use super::*;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -28,10 +29,14 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas, save a new .sue checkpoint, or answer/cancel the pending file picker. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, or answer/cancel the pending file picker. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
-            "action":{"enum":["list","open","drop","save","answer","cancel"]},"name":{"type":"string"},
-            "x":{"type":"number"},"y":{"type":"number"}
+            "action":{"enum":["list","open","drop","save","export","import_frames","answer","cancel"]},"name":{"type":"string"},
+            "x":{"type":"number"},"y":{"type":"number"},
+            "frame":{"type":"integer","minimum":0,"description":"Zero-based preview frame on export. Defaults to the playback range start."},
+            "files":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4096,"description":"Workspace filenames for import_frames. Use name as the animation folder name."},
+            "fps":{"type":"integer","minimum":1,"maximum":120,"description":"New timeline only. Defaults to 12."},
+            "hold_identical":{"type":"boolean","description":"Retain one drawing per consecutive run of identical frames."}
         }),
         &["action"],
         Session::file,
@@ -124,6 +129,9 @@ impl Session {
         if action == "cancel" {
             return Ok(json!({"cancelled":self.runtime.cancel_pick()}));
         }
+        if action == "import_frames" && self.runtime.pending_pick().is_none() {
+            return self.import_frames(a);
+        }
         let name = filename(a["name"].as_str().ok_or("Supply a filename.")?)?;
         if let Some(pick) = self.runtime.pending_pick() {
             if action != "answer" {
@@ -193,6 +201,7 @@ impl Session {
                 self.drop_on_canvas(target, a)?;
                 self.state(&json!({}))
             }
+            "export" => self.exchange(a, name),
             "save" => {
                 if !name.to_lowercase().ends_with(".sue") {
                     return Err("Choose a new .sue filename.".into());

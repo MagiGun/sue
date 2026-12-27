@@ -47,7 +47,9 @@ impl Session {
             status["name"] = entity.name().into();
             status["size"] = json!(picture::size(entity));
             if let Some(seq) = anim::timeline(arena, pic) {
-                status["timeline"] = json!({"frames":anim::length(arena,pic),"fps":seq.rate.as_f64(),"tracks":seq.tracks.len()});
+                let frames = anim::length(arena, pic);
+                let settings = anim::setup::Settings::of(arena, pic);
+                status["timeline"] = json!({"frames":frames,"fps":seq.rate.as_f64(),"tracks":seq.tracks.len(),"playback":settings.range(frames),"cel_tracks":anim::folders(seq).len()});
             }
             let layers = doc::layers(arena, pic);
             status["layer_count"] = layers.len().into();

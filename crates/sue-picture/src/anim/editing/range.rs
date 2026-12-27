@@ -131,7 +131,7 @@ fn holds(track: &Track, frame: u32, rate: Rate, picture: EntityId) -> Clip {
 fn runs(track: &Track, selection: &Selection, rate: Rate, picture: EntityId) -> Vec<(u32, Clip)> {
     let mut runs = vec![(0, holds(track, selection.start, rate, picture))];
     for clip in track.clips() {
-        let frame = clip.start.frame(rate).max(0) as u32;
+        let frame = crate::anim::key_frame(clip, rate);
         if frame >= selection.end {
             break;
         }
@@ -303,7 +303,7 @@ fn overlay(
     let restore = range.end < length && !track.clips().iter().any(|clip| clip.start == end);
     track
         .clips_mut()
-        .retain(|clip| !range.contains(&(clip.start.frame(rate).max(0) as u32)));
+        .retain(|clip| !range.contains(&crate::anim::key_frame(clip, rate)));
     if restore {
         place(track, after, range.end, rate, picture);
     }

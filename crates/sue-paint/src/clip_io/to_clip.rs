@@ -467,6 +467,14 @@ impl Writing<'_> {
 /// # Errors
 /// When the picture has no size or contains a World Space camera.
 pub fn document(arena: &Arena, picture: EntityId) -> Result<(ClipDocument, Report), String> {
+    document_at(arena, picture, None)
+}
+
+pub(super) fn document_at(
+    arena: &Arena,
+    picture: EntityId,
+    playhead: Option<u32>,
+) -> Result<(ClipDocument, Report), String> {
     let entity = arena
         .get_by_id(picture)
         .map_err(|_| tr!("this-picture-has-no-size"))?;
@@ -528,8 +536,13 @@ pub fn document(arena: &Arena, picture: EntityId) -> Result<(ClipDocument, Repor
         writing.report.parts = parts.lines.clone();
         parts.put(&mut doc);
     }
-    if !(unchanged && writing.all_kept) {
-        doc.preview = extras::preview(arena, picture);
+    // Never bake a cel's exposure into a live layer's visibility. The
+    // playhead changes only the preview. Keep a foreign file's preview
+    // untouched when there is no editable timeline or no new frame.
+    if (!(unchanged && writing.all_kept) || playhead.is_some() && doc.timeline.is_some())
+        && let Some(preview) = extras::preview(&mut doc, arena, picture, playhead)
+    {
+        doc.preview = Some(preview);
     }
     // Sue's own style is in the layers now: no hidden copy of the project.
     doc.sue = None;

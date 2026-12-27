@@ -32,6 +32,9 @@ struct Making<'a> {
     /// The file's timeline comes along, so its animation and camera
     /// folders are made as such.
     timeline: bool,
+    /// When opening the whole file, wait for the keys, rulers and other
+    /// picture-level parts before recording each layer's fingerprint.
+    defer_originals: bool,
 }
 
 impl Making<'_> {
@@ -314,15 +317,15 @@ impl Making<'_> {
         if mask.is_some() {
             entity = entity.with_property(doc::MASK_ON, layer.mask_enabled());
         }
-        let fingerprint = print::layer(&entity, mask.as_ref());
-        let mut alone = layer.clone();
-        alone.children.clear();
-        entity = entity.with_ext(Foreign::new(
-            FORMAT,
-            "layer",
-            fingerprint,
-            keep::layer_bytes(&alone),
-        ));
+        if !self.defer_originals {
+            let fingerprint = print::layer(&entity, mask.as_ref());
+            entity = entity.with_ext(Foreign::new(
+                FORMAT,
+                "layer",
+                fingerprint,
+                keep::layer_bytes(layer),
+            ));
+        }
         // Native adjustments can differ in color math and edge coverage.
         // Additional text boxes stay on the original row but are not
         // individually editable.
@@ -398,20 +401,11 @@ pub fn new_picture(
             MAX_SIDE = doc::MAX_SIDE
         ));
     }
-    let mut canvas = doc.clone();
-    canvas.root.children.clear();
-    canvas.sue = None;
     let image = Entity::empty(name.to_owned(), class::IMAGE)
         .with_property(picture::WIDTH, i64::from(doc.width))
         .with_property(picture::HEIGHT, i64::from(doc.height))
         .with_property(picture::DPI, doc.dpi);
     let fingerprint = print::picture(&image);
-    let image = image.with_ext(Foreign::new(
-        FORMAT,
-        "picture",
-        fingerprint,
-        keep::picture_bytes(&canvas, None),
-    ));
     let picture = image.id();
     let mut making = Making {
         doc,
@@ -422,6 +416,7 @@ pub fn new_picture(
         report: Report::default(),
         paths: Vec::new(),
         timeline: doc.timeline.is_some(),
+        defer_originals: true,
     };
     making.layers(&doc.root.children, &mut Vec::new())?;
     let Making {
@@ -441,26 +436,25 @@ pub fn new_picture(
     let written: Vec<(EntityId, ClipLayerPath)> =
         paths.iter().map(|(path, id)| (*id, path.clone())).collect();
     let parts = extras::parts(&made, picture, &written).print();
-    // The timeline may have keyed a layer after its fingerprint was taken:
-    // each is taken again from the layer as it ends up.
-    for (_, id) in &paths {
+    // Fingerprint each layer once after assigning all the tracks.
+    // layer_bytes ignores children and picture_bytes ignores the layer
+    // stack. Borrow the input tree, including large compressed bitmaps.
+    for (path, id) in &paths {
+        let Some(layer) = doc.layer_at(path) else {
+            continue;
+        };
         let mask = doc::mask_of(&made, *id).and_then(|mask| made.get_by_id(mask).ok());
         let Ok(entity) = made.get_by_id(*id) else {
             continue;
         };
-        let now = print::layer(entity, mask);
-        let Some(foreign) = entity
-            .ext::<Foreign>()
-            .filter(|foreign| foreign.fingerprint != now)
-            .cloned()
-        else {
-            continue;
-        };
+        let fingerprint = print::layer(entity, mask);
         if let Ok(entity) = made.get_by_id_mut(*id) {
-            entity.set_ext(Box::new(Foreign {
-                fingerprint: now,
-                ..foreign
-            }));
+            entity.set_ext(Box::new(Foreign::new(
+                FORMAT,
+                "layer",
+                fingerprint,
+                keep::layer_bytes(layer),
+            )));
         }
     }
     // Store a compact account of the conversion on the picture. Layer
@@ -534,7 +528,7 @@ pub fn new_picture(
             FORMAT,
             "picture",
             fingerprint,
-            keep::picture_bytes(&canvas, Some(&parts)),
+            keep::picture_bytes(doc, Some(&parts)),
         )));
     }
     Ok((settled(made, label), picture, report))
@@ -591,6 +585,7 @@ pub fn into_picture(
         report: Report::default(),
         paths: Vec::new(),
         timeline: false,
+        defer_originals: false,
     };
     let top = making.layers(&doc.root.children, &mut Vec::new())?;
     // What belongs to the file's picture as a whole does not come with

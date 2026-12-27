@@ -264,7 +264,12 @@ impl CameraRasters {
     }
 }
 
-fn draw(arena: &Arena, layer: EntityId, view: &View3D, size: [u32; 2]) -> Option<RasterTile2D> {
+pub(super) fn draw(
+    arena: &Arena,
+    layer: EntityId,
+    view: &View3D,
+    size: [u32; 2],
+) -> Option<RasterTile2D> {
     let buffers = three::buffers_of(arena, layer, view, size)?;
     if view.shrink <= 1 {
         return three::draw(&buffers, view);

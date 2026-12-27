@@ -238,3 +238,35 @@ Each file also has the layer `Layer 1` that a new Sue picture starts
 with. Clip Studio's own Layer Property palette was not opened (the
 check could click but not type), so whether it lists the layer color
 as on was read from the canvas and the layer's icon only.
+
+## Native cover images
+
+A CSP animation supplied for testing stores a PNG at full canvas size in
+`CanvasPreview`, using `ImageType` 1. Sue START can read this picture
+when Sue's smaller preview is absent. Either thumbnail can be read without
+inflating the bitmap tiles of every layer. Sue uses a 16 MiB database
+limit for this shortcut and checks the PNG dimensions before decoding.
+
+For a new or edited canvas, the same poster frame supplies both pictures.
+Sue leaves unknown encodings and other canvas records alone. Images above
+16,777,216 pixels or encoded covers over 12 MiB skip the native update.
+The cover does not encode the timeline. The separate animation parts in
+Sue's own tables remain for Sue.
+
+### Reading cel assignments from a native project
+
+On opening a document, Paint checks the native timeline and track records
+if there is no Sue timeline. It accepts one enabled timeline with a known
+track tree, constant image assignments and a single clip starting at zero
+on each supported track. It translates the mixer's clock into frame
+numbers, the exclusive playback end into the last playable frame, and
+blank assignments into empty exposures. The full length can be longer
+than the playback range. Animation folder children keep their names.
+
+This conversion is all or nothing. Unrecognized mixer data, ambiguous
+names, missing targets, multiple timelines, retimed clips and blends
+leave the native records in the file without inventing track timing.
+The reader does not implement camera or audio transfer. Changes to
+exposures go to Sue's tables. The native mixer has no Sue writer yet.
+Keep a copy of the original and check the result in both programs
+before exchanging edited animation.

@@ -1,4 +1,4 @@
-//! The canvas picture kept in Sue's own document parts.
+//! The picture kept in Sue's document parts or Clip Studio's CanvasPreview.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -57,6 +57,33 @@ pub fn canvas_preview<R: Read + Seek + ?Sized>(
 
 fn saved(bytes: &[u8]) -> Option<(ClipPicture, [u32; 2])> {
     let database = Database::open(bytes).ok()?;
+    let table = database.table("Canvas").ok()??;
+    let canvas = Rows::new(Some(&table), None);
+    let side = |column| {
+        let value = canvas.value(0, column)?.real()?.round();
+        (1.0..=300_000.0).contains(&value).then_some(value as u32)
+    };
+    let size = [side("CanvasWidth")?, side("CanvasHeight")?];
+    if let Some(small) = sue_part(&database) {
+        return Some((small, size));
+    }
+    let id = canvas.int(0, "MainId");
+    let table = database.table("CanvasPreview").ok()??;
+    let covers = Rows::new(Some(&table), None);
+    let cover = (0..table.rows.len()).find_map(|i| {
+        if covers.int(i, "ImageType") != 1 || covers.int(i, "CanvasId") != id {
+            return None;
+        }
+        let w = u32::try_from(covers.int(i, "ImageWidth")).ok()?;
+        let h = u32::try_from(covers.int(i, "ImageHeight")).ok()?;
+        let data = covers.value(i, "ImageData")?.bytes()?;
+        Some((data, w, h))
+    })?;
+    let image = crate::clip::cover::decode(cover.0, cover.1, cover.2)?;
+    Some((image, size))
+}
+
+fn sue_part(database: &Database<'_>) -> Option<ClipPicture> {
     let entry = database
         .schema()
         .iter()
@@ -67,14 +94,5 @@ fn saved(bytes: &[u8]) -> Option<(ClipPicture, [u32; 2])> {
         let (kind, data) = plain_part(&rows, row, &["Kind", "Version", "Data"])?;
         (kind == "preview").then_some(data)
     })?;
-    let canvas = database.table("Canvas").ok()??;
-    let canvas = Rows::new(Some(&canvas), None);
-    let size = |column| {
-        let value = canvas.value(0, column)?.real()?.round();
-        (1.0..=300_000.0).contains(&value).then_some(value as u32)
-    };
-    Some((
-        parts::decode_picture(data).ok()?,
-        [size("CanvasWidth")?, size("CanvasHeight")?],
-    ))
+    parts::decode_picture(data).ok()
 }

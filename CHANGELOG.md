@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Read verified native Clip Studio cel assignments and blank exposures.
+  Choose frame rate and hold matching frames when importing pictures.
+  Export the selected frame with layered Photoshop or Clip Studio copies.
+  Restore missing emphasis on untouched lettering from earlier imports.
+
 - Save camera views in World Space, recall a framing, key a camera move or cut to a new angle. Search world layers by their own or their parent's name. Canvas tiles can now copy fully covered rows directly from an opaque raster.
 
 - Add a drawing figure directly to World Space and attach a prop, drawing or another figure to a layer or joint. Move the parent and key the prop's offset separately. Imported humanoid posing now recognizes straight limb chains with neutral helper bones.

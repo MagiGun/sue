@@ -73,6 +73,7 @@ mod scan;
 pub mod simple;
 mod starter;
 mod studio;
+pub use studio::import_many::read_cel;
 pub mod studio_mode;
 mod subview;
 mod transform_ui;

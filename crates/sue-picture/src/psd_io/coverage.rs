@@ -73,7 +73,99 @@ fn photoshop_refuses_a_hidden_world_inside_a_folder_in_both_sizes() {
             encode(&arena, picture, big).unwrap_err(),
             tr!("world-layered-export")
         );
+        assert_eq!(
+            encode_at(&arena, picture, big, Some(1)).unwrap_err(),
+            tr!("world-layered-export")
+        );
     }
+}
+
+#[test]
+fn poster_frame_matches_the_reopened_layers_without_discarding_other_cels() {
+    use crate::anim::{self, setup};
+    use sue_core::txn::Rename;
+
+    let (mut arena, picture) = blank();
+    anim::new_timeline(&arena, picture, 12, 7)
+        .apply(&mut arena)
+        .unwrap();
+    let folder = anim::track_folder(&anim::timeline(&arena, picture).unwrap().tracks[0]).unwrap();
+    let mut cel = |frame, name: &str, x: usize, rgba: [u8; 4]| {
+        let (mut edit, id) = anim::new_cel(&arena, picture, folder, frame).unwrap();
+        edit.apply(&mut arena).unwrap();
+        Rename::new(id, name).apply(&mut arena).unwrap();
+        doc::raster_mut(&mut arena, id)
+            .unwrap()
+            .bytes_mut()
+            .unwrap()[4 * x..4 * x + 4]
+            .copy_from_slice(&rgba);
+        id
+    };
+    let first = cel(0, "First", 0, [255, 0, 0, 255]);
+    let ink = cel(3, "Ink", 1, [0, 255, 0, 255]);
+    let hidden = cel(6, "Hidden", 2, [0, 0, 255, 255]);
+    doc::set(hidden, picture::VISIBLE, false)
+        .apply(&mut arena)
+        .unwrap();
+    let (mut wrap, group) = doc::new_folder(&arena, picture, Some(ink), true);
+    wrap.apply(&mut arena).unwrap();
+    Rename::new(group, "Second").apply(&mut arena).unwrap();
+    let (mut spawn, short) =
+        doc::add_raster_layer(&arena, picture, None, "Short".into(), Some([255; 4])).unwrap();
+    spawn.apply(&mut arena).unwrap();
+    let sequence = anim::timeline(&arena, picture).unwrap();
+    let sequence = anim::assign(sequence, 0, 3, Some(group), picture, 7);
+    let mut sequence = anim::assign(&sequence, 0, 5, None, picture, 7);
+    sequence
+        .tracks
+        .push(setup::layer_track("Short", short, sequence.rate, 1));
+    anim::set(picture, sequence, "Exposure")
+        .apply(&mut arena)
+        .unwrap();
+    doc::set(picture, setup::PLAY_START, 4_i64)
+        .apply(&mut arena)
+        .unwrap();
+
+    let revision = arena.revision();
+    let options = RenderOptions {
+        paper: true,
+        drafts: false,
+    };
+    for big in [false, true] {
+        // A live playhead can precede the playback range. Frame 5 is
+        // blank and frame 6 shows a manually hidden cel.
+        for (playhead, red, green) in [
+            (None, false, true),
+            (Some(99), false, true),
+            (Some(1), true, false),
+            (Some(5), false, false),
+            (Some(6), false, false),
+        ] {
+            let (bytes, _) = encode_at(&arena, picture, big, playhead).unwrap();
+            let psd = sue_io::psd::decode_psd(&bytes).unwrap();
+            let layer = |name: &str| psd.layers.iter().find(|l| l.name == name).unwrap();
+            assert_eq!(layer("First").visible, red);
+            assert_eq!(layer("Second").visible, green);
+            assert!(
+                layer("Ink").visible,
+                "revealing the group reveals its drawing"
+            );
+            assert!(!layer("Hidden").visible && !layer("Short").visible);
+            assert_eq!(layer("Hidden").pixels, [0, 0, 255, 255]);
+            assert_eq!(psd.merged[3], if red { 255 } else { 0 });
+            assert_eq!(psd.merged[7], if green { 255 } else { 0 });
+            assert!(psd.merged[8..].iter().all(|&v| v == 0));
+            let (mut back, id) = blank();
+            import(&back, id, None, &psd)
+                .unwrap()
+                .apply(&mut back)
+                .unwrap();
+            let shown = crate::composite::flatten(&back, id, options).unwrap();
+            assert_eq!(shown.bytes().unwrap(), psd.merged.as_slice());
+        }
+    }
+    assert_eq!(arena.revision(), revision);
+    assert!(picture::LayerStyle::of(arena.get_by_id(first).unwrap()).visible);
 }
 
 #[test]
@@ -189,8 +281,92 @@ fn photoshop_paint_rendered_layer_effect_matches_the_merged_appearance() {
     )
     .apply(&mut arena)
     .unwrap();
-    let (psd, features) = document(&arena, picture).unwrap();
+    let (psd, features) = document(&arena, picture, None).unwrap();
     assert!(features.effects);
     assert_ne!(psd.merged, source.merged);
     assert_eq!(psd.layers[0].pixels, psd.merged);
+}
+
+#[test]
+fn poster_frame_matches_animated_opacity_offsets_rotation_scale_and_mask() {
+    use crate::anim::{self, motion};
+    use sue_core::{Rate, Time};
+    let (mut arena, picture) = blank();
+    anim::new_timeline(&arena, picture, 12, 4)
+        .apply(&mut arena)
+        .unwrap();
+    let (mut spawn, ink) =
+        doc::add_raster_layer(&arena, picture, None, "Ink".into(), None).unwrap();
+    spawn.apply(&mut arena).unwrap();
+    doc::raster_mut(&mut arena, ink)
+        .unwrap()
+        .bytes_mut()
+        .unwrap()[16..24]
+        .copy_from_slice(&[240, 160, 5, 255, 50, 200, 27, 255]);
+    let options = RenderOptions {
+        paper: true,
+        drafts: false,
+    };
+    let key = |arena: &mut Arena, frame: i64, x: f64, rotation: f64, scale: f64| {
+        motion::key(
+            arena,
+            ink,
+            Time::from_frames(frame, Rate::new(12, 1)),
+            &[
+                (motion::POSITION_X, x),
+                (motion::OPACITY, 0.5),
+                (motion::ROTATION, rotation),
+                (motion::SCALE, scale),
+            ],
+            motion::Ease::Hold,
+        )
+        .apply(arena)
+        .unwrap();
+    };
+    key(&mut arena, 0, 0., 0., 1.);
+    key(&mut arena, 1, 1., 0., 1.);
+    key(&mut arena, 2, 0.5, 0., 1.);
+    key(&mut arena, 3, 0., 90., 1.2);
+    for masked in [false, true] {
+        if masked {
+            doc::new_mask(&arena, ink, |x, _| if x == 0 { 0.0 } else { 1.0 })
+                .unwrap()
+                .0
+                .apply(&mut arena)
+                .unwrap();
+        }
+        let revision = arena.revision();
+        for big in [false, true] {
+            for i in 1..=3 {
+                let (bytes, _) = encode_at(&arena, picture, big, Some(i)).unwrap();
+                let psd = sue_io::psd::decode_psd(&bytes).unwrap();
+                let layer = psd.layers.iter().find(|l| l.name == "Ink").unwrap();
+                assert_eq!(layer.opacity, 128);
+                assert_eq!(layer.mask.is_some(), masked);
+                if i == 1 {
+                    assert_eq!(layer.left, 1);
+                    assert_eq!(psd.merged[23], if masked { 0 } else { 128 });
+                    assert_eq!(psd.merged[27], 128);
+                }
+                let (mut back, id) = blank();
+                import(&back, id, None, &psd)
+                    .unwrap()
+                    .apply(&mut back)
+                    .unwrap();
+                let shown = crate::composite::flatten(&back, id, options).unwrap();
+                assert!(
+                    shown
+                        .bytes()
+                        .unwrap()
+                        .iter()
+                        .zip(&psd.merged)
+                        .all(|(x, y)| x.abs_diff(*y) <= 1),
+                    "Frame {i}, masked {masked}, PSB {big}: {:?} vs {:?}",
+                    shown.bytes(),
+                    psd.merged
+                );
+            }
+        }
+        assert_eq!(revision, arena.revision());
+    }
 }

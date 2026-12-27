@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use egui::Ui;
 use sue_core::{EntityId, NodeId};
-use sue_wm::ui::radio;
+use sue_wm::ui::{checkbox, form_grid, number_field, radio};
 use sue_wm::{AppletContext, Theme};
 
 use super::SuePaint;
@@ -21,7 +21,7 @@ use crate::dialogs::{Dialog, Outcome};
 pub(crate) enum ImportAs {
     /// A layer each, on the canvas open now.
     Layers,
-    /// A cel each, in a new animation folder, one frame after another.
+    /// A frame each, in a new animation folder, optionally holding repeats.
     Frames,
     /// A canvas each.
     Canvases,
@@ -35,6 +35,9 @@ pub(crate) struct ImportMany {
     pub how: ImportAs,
     /// Drop location in picture pixels when placed as layers.
     pub at: Option<egui::Pos2>,
+    /// Only Frames uses these. Existing timelines keep their frame rate.
+    pub timing: anim::SequenceTiming,
+    pub new_timeline: bool,
 }
 
 /// File names in the order people count them: `img2` before `img10`,
@@ -89,7 +92,10 @@ pub(crate) fn natural(a: &str, b: &str) -> Ordering {
 
 /// One picture for Import Pictures as frames: the name it gives its cel
 /// (the file name without extension) and its pixels.
-fn read_cel(path: &Path) -> Result<(String, sue_core::RasterTile2D), String> {
+///
+/// # Errors
+/// Returns the file or decoder error if the picture cannot be read.
+pub fn read_cel(path: &Path) -> Result<(String, sue_core::RasterTile2D), String> {
     let file = path
         .file_name()
         .map(|file| file.to_string_lossy().into_owned())
@@ -126,6 +132,26 @@ pub(crate) fn import_many_ui(ui: &mut Ui, many: &mut ImportMany, theme: &Theme) 
             many.how = choice;
         }
     }
+    if many.how == ImportAs::Frames {
+        let hold = &mut many.timing.hold_identical;
+        if checkbox("import-hold", &tr!("import-pictures-hold-identical"), *hold)
+            .show(ui, theme)
+            .clicked()
+        {
+            *hold = !*hold;
+        }
+        if many.new_timeline {
+            form_grid(ui, "import-frame-options", theme, |grid| {
+                grid.row(&tr!("form-frame-rate"), |ui| {
+                    number_field("import-frame-rate", &mut many.timing.new_fps)
+                        .range(1.0..=120.0)
+                        .decimals(0)
+                        .suffix(&tr!("fps"))
+                        .show(ui, theme);
+                });
+            });
+        }
+    }
     Outcome::Open
 }
 
@@ -146,6 +172,10 @@ impl SuePaint {
             paths,
             how: ImportAs::Layers,
             at,
+            timing: anim::SequenceTiming::default(),
+            new_timeline: self
+                .picture()
+                .is_some_and(|picture| anim::timeline(&cx.world.arena, picture).is_none()),
         };
         many.paths.sort_by(|a, b| natural_order(a, b));
         many.paths.dedup();
@@ -187,9 +217,9 @@ impl SuePaint {
             }
         };
         let label = tr!("import-pictures", count = many.paths.len());
-        let before = self.unkeyed_cels(&cx.world.arena);
-        let (mark, recorded) = (cx.history.cursor(), cx.history.len());
         if many.how == ImportAs::Layers {
+            let before = self.unkeyed_cels(&cx.world.arena);
+            let (mark, recorded) = (cx.history.cursor(), cx.history.len());
             for path in &many.paths {
                 self.open_picked_at(cx, path, true, many.at);
             }
@@ -197,22 +227,29 @@ impl SuePaint {
             self.cel_new_layers(cx, before.as_deref(), recorded);
             return;
         }
-        let loaded: Result<Vec<_>, String> = many.paths.iter().map(|path| read_cel(path)).collect();
-        let cels = match loaded {
-            Ok(cels) => cels,
-            Err(message) => return cx.fail(message),
-        };
         // Name the folder after the first picture, minus its frame number.
-        let folder = cels
+        let folder = many
+            .paths
             .first()
-            .map(|(stem, _)| {
+            .and_then(|first| first.file_stem())
+            .map(|stem| {
                 let numbering = |c: char| c.is_ascii_digit() || matches!(c, ' ' | '_' | '-' | '.');
-                stem.trim_end_matches(numbering).to_owned()
+                stem.to_string_lossy()
+                    .trim_end_matches(numbering)
+                    .to_owned()
             })
             .filter(|base| !base.is_empty())
             .unwrap_or_else(|| tr!("imported"));
         let below = self.doc().and_then(|doc| doc.layer);
-        let built = anim::import_cels(&cx.world.arena, picture, below, &folder, cels, 12.0, &label);
+        let built = anim::import_sequence(
+            &cx.world.arena,
+            picture,
+            below,
+            &folder,
+            many.paths.iter().map(|path| read_cel(path)),
+            many.timing,
+            &label,
+        );
         let (edit, row) = match built {
             Ok(done) => done,
             Err(error) => {
@@ -223,18 +260,82 @@ impl SuePaint {
         if !Self::apply(cx, edit) {
             return;
         }
-        // The new frames should be seen: open the timeline on their track.
-        self.panels = super::Panels {
-            timeline: true,
-            ..self.panels
-        };
-        self.focus_track(row, None);
+        self.show_imported_timeline(&cx.world.arena, picture, Some(row));
         self.last_dir = many
             .paths
             .first()
             .and_then(|first| first.parent())
             .map(Path::to_path_buf)
             .or(self.last_dir.take());
+    }
+
+    /// Start a newly opened timeline at the playback range. An added
+    /// sequence starts at zero. Select a drawing in the exposed cel,
+    /// without unhiding folders or drawing into another exposure.
+    pub(super) fn show_imported_timeline(
+        &mut self,
+        arena: &sue_core::Arena,
+        picture: EntityId,
+        added: Option<usize>,
+    ) {
+        let Some(sequence) = anim::timeline(arena, picture) else {
+            return;
+        };
+        let frame = if added.is_some() {
+            0
+        } else {
+            anim::setup::Settings::of(arena, picture)
+                .range(anim::length(arena, picture))
+                .0
+        };
+        self.panels.timeline = true;
+        self.timeline_on = true;
+        let drawable = |mut layer| {
+            for _ in 0..=65 {
+                let Ok(entity) = arena.get_by_id(layer) else {
+                    return false;
+                };
+                if !sue_model::picture::LayerStyle::of(entity).visible
+                    || sue_model::picture::is_locked(entity)
+                {
+                    return false;
+                }
+                let Some(parent) = crate::doc::folder_of(arena, layer) else {
+                    return true;
+                };
+                layer = parent;
+            }
+            false
+        };
+        let exposed = |index: usize| {
+            let row = sequence.tracks.get(index)?;
+            let cel = anim::cel_at(row, sequence.rate, frame)?;
+            if !drawable(cel) {
+                return None;
+            }
+            let picked = if crate::doc::is_folder(arena, cel) {
+                crate::doc::members(arena, picture, cel)
+                    .into_iter()
+                    .rev()
+                    .find(|id| !crate::doc::is_folder(arena, *id) && drawable(*id))?
+            } else {
+                cel
+            };
+            Some((index, picked))
+        };
+        let choice = match added {
+            Some(index) => exposed(index),
+            None => anim::folders(sequence).into_iter().find_map(exposed),
+        };
+        if let Some((row, layer)) = choice {
+            self.focus_track(row, Some(layer));
+            if let Some(doc) = self.doc_mut() {
+                doc.mask_edit = false;
+            }
+        }
+        if let Some(doc) = self.doc_mut() {
+            doc.frame = frame;
+        }
     }
 
     /// Makes `row` the current timeline track and, when given, `layer`
@@ -422,6 +523,134 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn file_exchange_focuses_the_exposed_cel_after_import() {
+        use crate::{anim, doc};
+        use sue_core::{Arena, ReversibleTransaction};
+        let mut arena = Arena::new();
+        let (mut edit, pic) = doc::create(&doc::NewPicture {
+            width: 6,
+            height: 6,
+            paper: None,
+            ..Default::default()
+        })
+        .unwrap();
+        edit.apply(&mut arena).unwrap();
+        anim::new_timeline(&arena, pic, 24, 12)
+            .apply(&mut arena)
+            .unwrap();
+        let folder = anim::track_folder(&anim::timeline(&arena, pic).unwrap().tracks[0]).unwrap();
+        let (mut first, a) = anim::new_cel(&arena, pic, folder, 0).unwrap();
+        first.apply(&mut arena).unwrap();
+        let (mut next, b) = anim::new_cel(&arena, pic, folder, 6).unwrap();
+        next.apply(&mut arena).unwrap();
+        doc::set(pic, anim::setup::PLAY_START, 8_i64)
+            .apply(&mut arena)
+            .unwrap();
+        let mut paint = super::SuePaint::default();
+        paint.activate(&arena, pic);
+        paint.timeline_on = false;
+        paint.panels.timeline = false;
+        paint.show_imported_timeline(&arena, pic, None);
+        assert!(paint.timeline_on && paint.panels.timeline);
+        assert_eq!(paint.doc().unwrap().frame, 8);
+        assert_eq!(paint.layer(), Some(b));
+        paint.show_imported_timeline(&arena, pic, Some(0));
+        assert_eq!(paint.doc().unwrap().frame, 0);
+        assert_eq!(paint.layer(), Some(a));
+        assert_eq!(paint.editing_cel(&arena), Some(a));
+    }
+
+    #[test]
+    #[ignore = "set SUE_CLIP_TUTORIAL to the 24 fps CSP animation"]
+    fn local_native_tutorial_timing_and_render() {
+        use crate::{anim, clip_io, composite};
+        use sue_core::{Arena, ReversibleTransaction};
+        let path = std::env::var_os("SUE_CLIP_TUTORIAL").unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let mut arena = Arena::new();
+        let (mut edit, pic, report) = clip_io::open(&bytes, "Study", "Open").unwrap();
+        edit.apply(&mut arena).unwrap();
+        let sequence = anim::timeline(&arena, pic).unwrap();
+        assert_eq!(sequence.rate.as_f64(), 24.);
+        let n = anim::length(&arena, pic);
+        assert_eq!(n, 72);
+        assert_eq!(anim::setup::Settings::of(&arena, pic).range(n), (0, 35));
+        let folders = anim::folders(sequence);
+        assert_eq!(folders.len(), 4);
+        let mut assignments = 0;
+        for index in folders {
+            let row = &sequence.tracks[index];
+            let short = match row.name.as_str() {
+                "A" => false,
+                "A_clean" | "A_clean Copy" | "A_clean Copy 2" => true,
+                other => panic!("Unexpected animation folder {other}"),
+            };
+            let starts = if short {
+                vec![0, 6, 9, 12, 15, 17, 20, 23]
+            } else {
+                vec![0, 12, 17, 23]
+            };
+            let keys = anim::keys(row, sequence.rate);
+            assert_eq!(
+                keys.iter()
+                    .filter_map(|(frame, id)| id.map(|_| *frame))
+                    .collect::<Vec<_>>(),
+                starts
+            );
+            assert_eq!(anim::cel_at(row, sequence.rate, 36).is_none(), short);
+            for (i, &frame) in starts.iter().enumerate() {
+                let id = anim::cel_at(row, sequence.rate, frame).unwrap();
+                assert_eq!(arena.get_by_id(id).unwrap().name(), (i + 1).to_string());
+                assignments += 1;
+            }
+        }
+        assert_eq!(assignments, 28);
+        let view = anim::frame_view(&arena, pic, 0, None, None).unwrap();
+        let drawn = composite::flatten_view(
+            &arena,
+            pic,
+            composite::RenderOptions {
+                paper: true,
+                drafts: false,
+            },
+            Some(&view),
+        )
+        .unwrap();
+        let (poster, _) =
+            sue_io::clip::canvas_preview(&mut std::io::Cursor::new(&bytes), || false).unwrap();
+        let pixels = drawn.bytes().unwrap();
+        assert_eq!(pixels.len(), poster.rgba.len());
+        let mut different = 0_u64;
+        let mut foreground = 0_u64;
+        let mut same_ink = 0_u64;
+        for (p, q) in pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(poster.rgba.as_chunks::<4>().0)
+        {
+            let ink = |b: &[u8]| b[3] > 24 && b[..3].iter().any(|&c| c < 240);
+            let delta = p.iter().zip(q).any(|(a, b)| a.abs_diff(*b) > 2);
+            different += u64::from(delta);
+            if ink(q) {
+                foreground += 1;
+                same_ink += u64::from(ink(p));
+            }
+        }
+        eprintln!(
+            "Native project {assignments} assignments. Poster pixels differing by 3+ levels {different}. Same ink {same_ink} of {foreground}. {}",
+            report.summary()
+        );
+        assert!(foreground > 20_000);
+        assert_eq!(same_ink, foreground);
+        assert_eq!(different, 0);
+        edit.revert(&mut arena).unwrap();
+        assert!(arena.get_by_id(pic).is_err());
+        edit.apply(&mut arena).unwrap();
+        assert_eq!(anim::length(&arena, pic), 72);
+    }
+
+    #[test]
     fn file_names_sort_the_way_people_count() {
         let mut names: Vec<PathBuf> = ["img10.png", "img2.png", "IMG1.png", "img02.png", "a.png"]
             .iter()
@@ -436,5 +665,75 @@ mod tests {
             names,
             ["a.png", "IMG1.png", "img2.png", "img02.png", "img10.png"]
         );
+    }
+
+    #[test]
+    #[ignore = "set SUE_HOLD_FRAMES to the 36 PNG drawings from the animation tutorial"]
+    fn held_png_sequence() {
+        use crate::{anim, doc};
+        use sue_core::{Arena, ReversibleTransaction};
+
+        let directory = PathBuf::from(std::env::var_os("SUE_HOLD_FRAMES").unwrap());
+        let mut paths: Vec<_> = sue_platform::fs::list_dir(&directory, false)
+            .unwrap()
+            .into_iter()
+            .filter(|entry| {
+                !entry.is_dir
+                    && entry
+                        .path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+            })
+            .map(|entry| entry.path)
+            .collect();
+        paths.sort_by(|a, b| natural_order(a, b));
+        assert_eq!(paths.len(), 36);
+        let mut files = paths.iter().map(|path| super::read_cel(path));
+        let first = files.next().unwrap().unwrap();
+        let mut arena = Arena::new();
+        let (mut make, picture) = doc::create(&doc::NewPicture {
+            width: first.1.width(),
+            height: first.1.height(),
+            paper: None,
+            ..doc::NewPicture::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let (mut edit, row) = anim::import_sequence(
+            &arena,
+            picture,
+            None,
+            "Frames",
+            std::iter::once(Ok(first)).chain(files),
+            anim::SequenceTiming {
+                hold_identical: true,
+                ..Default::default()
+            },
+            "Import",
+        )
+        .unwrap();
+        edit.apply(&mut arena).unwrap();
+        let sequence = anim::timeline(&arena, picture).unwrap();
+        let track = &sequence.tracks[row];
+        let holds: Vec<_> = track
+            .clips()
+            .iter()
+            .map(|clip| clip.duration.frame(sequence.rate))
+            .collect();
+        eprintln!(
+            "{} frames, {} drawings, holds {holds:?}",
+            paths.len(),
+            holds.len()
+        );
+        assert_eq!(holds, [6, 3, 3, 3, 2, 3, 3, 13]);
+        assert_eq!(anim::length(&arena, picture), 36);
+        // Reopen one PNG at a time. Each frame must show exactly what
+        // was decoded for that frame, including colors under zero alpha.
+        for (i, path) in paths.iter().enumerate() {
+            let (_, source) = super::read_cel(path).unwrap();
+            let id = anim::cel_at(track, sequence.rate, i as u32).unwrap();
+            assert!(doc::raster(&arena, id) == Some(&source), "frame {i}");
+        }
     }
 }

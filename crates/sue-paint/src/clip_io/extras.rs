@@ -25,7 +25,7 @@ use super::{blend_of, composite_of};
 use crate::anim::motion::{self, Ease};
 use crate::anim::{self, setup};
 use crate::camera;
-use crate::composite::{RenderOptions, flatten};
+use crate::composite::{RenderOptions, flatten_view};
 use crate::comps;
 use crate::doc::Edit;
 use crate::rulers::{self, Path, Perspective, Rulers, ShowRange, Special};
@@ -580,16 +580,24 @@ fn timeline_out(
 }
 
 /// A small picture of the whole canvas, at most [`PREVIEW_SIDE`] a side.
-pub(super) fn preview(arena: &Arena, picture: EntityId) -> Option<ClipPicture> {
-    let full = flatten(
+pub(super) fn preview(
+    doc: &mut sue_io::clip::ClipDocument,
+    arena: &Arena,
+    picture: EntityId,
+    playhead: Option<u32>,
+) -> Option<ClipPicture> {
+    let view = setup::poster_view(arena, picture, playhead);
+    let full = flatten_view(
         arena,
         picture,
         RenderOptions {
             paper: true,
             drafts: false,
         },
+        view.as_ref(),
     )?;
     let bytes = full.bytes()?;
+    sue_io::clip::set_canvas_preview(doc, &full);
     let (w, h) = (full.width(), full.height());
     let scale = (f64::from(w.max(h)) / f64::from(PREVIEW_SIDE)).max(1.0);
     let (pw, ph) = (
@@ -870,9 +878,12 @@ fn timeline_into(
         }
         match &layer.content {
             Some(ClipContent::AnimationFolder(cels)) => {
-                sequence = anim::with_linked_folder(&sequence, &layer.name, id);
-                let track = sequence.tracks.len() - 1;
+                let mut entries = Vec::with_capacity(cels.cels.len());
                 for cel in &cels.cels {
+                    if cel.frame >= length {
+                        lost = true;
+                        continue;
+                    }
                     let shown = match cel.child {
                         None => None,
                         Some(child) => {
@@ -887,8 +898,11 @@ fn timeline_into(
                             }
                         }
                     };
-                    sequence = anim::assign(&sequence, track, cel.frame, shown, id, length);
+                    entries.push((cel.frame, shown));
                 }
+                sequence
+                    .tracks
+                    .push(anim::exposure_track(&layer.name, id, rate, length, entries));
             }
             Some(ClipContent::Camera(_)) => {
                 sequence

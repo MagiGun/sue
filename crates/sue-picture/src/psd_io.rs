@@ -12,7 +12,7 @@ use sue_model::BlendMode;
 use sue_model::class;
 use sue_model::picture::{self, LayerKind};
 
-use crate::composite::{RenderOptions, flatten};
+use crate::composite::{FrameView, RenderOptions, flatten_view};
 use crate::doc::{self, Edit, MEMBER};
 
 /// `picture` as a Photoshop document: every layer and folder as it stacks
@@ -20,7 +20,7 @@ use crate::doc::{self, Edit, MEMBER};
 /// layer), each cut to where it has pixels.
 #[must_use]
 pub fn to_psd(arena: &Arena, picture: EntityId) -> Option<Psd> {
-    document(arena, picture).ok().map(|(psd, _)| psd)
+    document(arena, picture, None).ok().map(|(psd, _)| psd)
 }
 
 /// A layered PSD or PSB at the picture's print resolution and which
@@ -34,7 +34,21 @@ pub fn encode(
     picture: EntityId,
     big: bool,
 ) -> Result<(Vec<u8>, PsdFeatures), String> {
-    let (document, features) = document(arena, picture)?;
+    encode_at(arena, picture, big, None)
+}
+
+/// Like [`encode`], with a zero-based playhead for the merged image and
+/// the layer visibility recorded in a still Photoshop document.
+///
+/// # Errors
+/// As for [`encode`].
+pub fn encode_at(
+    arena: &Arena,
+    picture: EntityId,
+    big: bool,
+    playhead: Option<u32>,
+) -> Result<(Vec<u8>, PsdFeatures), String> {
+    let (document, features) = document(arena, picture, playhead)?;
     let dpi = arena
         .get_by_id(picture)
         .ok()
@@ -51,7 +65,11 @@ struct Output {
     features: PsdFeatures,
 }
 
-fn document(arena: &Arena, picture: EntityId) -> Result<(Psd, PsdFeatures), String> {
+fn document(
+    arena: &Arena,
+    picture: EntityId,
+    playhead: Option<u32>,
+) -> Result<(Psd, PsdFeatures), String> {
     let [width, height] = arena
         .get_by_id(picture)
         .ok()
@@ -72,10 +90,19 @@ fn document(arena: &Arena, picture: EntityId) -> Result<(Psd, PsdFeatures), Stri
         paper: true,
         drafts: false,
     };
-    let merged = flatten(arena, picture, options)
+    let view = crate::anim::setup::poster_view(arena, picture, playhead);
+    let merged = flatten_view(arena, picture, options, view.as_ref())
         .and_then(|tile| tile.bytes().map(<[u8]>::to_vec))
         .ok_or_else(|| tr!("this-picture-has-no-size"))?;
-    emit(arena, picture, &stack, None, [width, height], &mut out)?;
+    emit(
+        arena,
+        picture,
+        &stack,
+        None,
+        [width, height],
+        view.as_ref(),
+        &mut out,
+    )?;
     Ok((
         Psd {
             width,
@@ -94,6 +121,7 @@ fn emit(
     stack: &[doc::LayerInfo],
     parent: Option<EntityId>,
     size: [u32; 2],
+    view: Option<&FrameView>,
     out: &mut Output,
 ) -> Result<(), String> {
     for info in stack
@@ -110,10 +138,14 @@ fn emit(
         let effects = !crate::effects::Effects::of(entity, 72.0).is_plain();
         out.features.effects |= effects;
         out.features.other |= matches!(info.style.blend, BlendMode::GlowDodge | BlendMode::AddGlow);
+        let off_frame = view.is_some_and(|frame| frame.hidden.contains(&info.id));
+        let active = view.filter(|_| !off_frame);
         let mut layer = if doc::is_folder(arena, info.id) {
             out.layers
                 .push(PsdLayer::folder("</Layer group>", PsdKind::FolderEnd));
-            emit(arena, picture, stack, Some(info.id), size, out)?;
+            // Hide the group only. Revealing that folder cel restores
+            // each child's original visibility.
+            emit(arena, picture, stack, Some(info.id), size, active, out)?;
             let mut folder = PsdLayer::folder(
                 &info.name,
                 PsdKind::FolderOpen {
@@ -136,21 +168,100 @@ fn emit(
             } else if entity.class() != class::LAYER && info.kind != LayerKind::Paper {
                 out.features.shapes = true;
             }
-            let mut raster = pixels_of(arena, picture, info, size, effects)
-                .ok_or_else(|| tr!("psd-layer-failed", name = info.name))?;
-            out.budget.reserve(raster.width, raster.height, 4)?;
+            let mut raster =
+                poster_raster(arena, picture, info, size, active, effects, &mut out.budget)?;
             raster.blend = blend_key(&camel(info.style.blend));
             raster
         };
-        layer.opacity = unit_byte(info.style.opacity);
-        layer.visible = info.style.visible;
+        layer.opacity = unit_byte(
+            active
+                .and_then(|frame| frame.opacity_of(info.id))
+                .unwrap_or(info.style.opacity),
+        );
+        layer.visible = info.style.visible && !off_frame;
         layer.clip = info.style.clip;
         layer.locked = picture::is_locked(entity);
         layer.alpha_locked = picture::is_alpha_locked(entity);
-        layer.mask = planes::mask_out(arena, info.id, &mut out.budget)?;
+        if layer.mask.is_none() {
+            layer.mask = planes::mask_out(arena, info.id, &mut out.budget)?;
+        }
         out.layers.push(layer);
     }
     Ok(())
+}
+
+// Keep an integer move lossless, including pixels outside the page.
+// For rotations, scaled layers, pin bends and keyed 3D cameras, bake
+// one canvas-sized color plane and a separate transformed mask.
+fn poster_raster(
+    arena: &Arena,
+    picture: EntityId,
+    info: &doc::LayerInfo,
+    [width, height]: [u32; 2],
+    view: Option<&FrameView>,
+    effects: bool,
+    budget: &mut PixelBudget,
+) -> Result<PsdLayer, String> {
+    let mut delta = [0, 0];
+    let failed = || tr!("psd-layer-failed", name = info.name);
+    if let Some(frame) = view {
+        let warp = frame.warp(arena, info.id);
+        let pins = frame.pins.iter().any(|(id, _)| *id == info.id);
+        let camera = frame.view_3d(info.id).is_some();
+        if let Some([a, b, c, d, x, y]) = warp
+            && [a, b, c, d] == [1., 0., 0., 1.]
+            && x.fract() == 0.
+            && y.fract() == 0.
+            && !pins
+            && !camera
+            && !effects
+            && doc::mask_of(arena, info.id).is_none()
+            && info.kind == LayerKind::Raster
+        {
+            delta = [x, y].map(|v| v as i64);
+        } else if (warp.is_some() || pins || camera)
+            && matches!(info.kind, LayerKind::Raster | LayerKind::Paper)
+        {
+            let mut rgba = vec![0; budget.reserve(width, height, 4)?];
+            let mut mask = if doc::mask_of(arena, info.id).is_some() {
+                Some(sue_io::psd::PsdMask {
+                    left: 0,
+                    top: 0,
+                    width,
+                    height,
+                    pixels: vec![0; budget.reserve(width, height, 1)?],
+                    outside: 0,
+                    enabled: doc::mask_on(arena, info.id),
+                    linked: doc::mask_linked(arena, info.id),
+                })
+            } else {
+                None
+            };
+            frame
+                .poster_planes(
+                    arena,
+                    picture,
+                    info.id,
+                    &mut rgba,
+                    mask.as_mut().map(|m| m.pixels.as_mut_slice()),
+                )
+                .ok_or_else(failed)?;
+            let mut layer = trimmed(&info.name, rgba, width, height, [0, 0]).ok_or_else(failed)?;
+            layer.mask = mask;
+            return Ok(layer);
+        }
+    }
+    let mut layer = pixels_of(arena, picture, info, [width, height], effects).ok_or_else(failed)?;
+    budget.reserve(layer.width, layer.height, 4)?;
+    let moved = |x: i32, offset: i64| {
+        i64::from(x)
+            .checked_sub(offset)
+            .and_then(|n| i32::try_from(n).ok())
+            .ok_or_else(|| tr!("psd-offset"))
+    };
+    layer.left = moved(layer.left, delta[0])?;
+    layer.top = moved(layer.top, delta[1])?;
+    Ok(layer)
 }
 
 /// What `layer` of `picture`, a layer of no pixels of its own (a fill,
@@ -207,7 +318,7 @@ fn pixels_of(
     effects: bool,
 ) -> Option<PsdLayer> {
     let entity = arena.get_by_id(info.id).ok()?;
-    let (mut pixels, width, height, [x, y]) = match info.kind {
+    let (pixels, width, height, origin) = match info.kind {
         LayerKind::Raster if effects => drawn(arena, picture_id, info.id)?,
         LayerKind::Raster => {
             let raster = doc::raster(arena, info.id)?;
@@ -239,6 +350,16 @@ fn pixels_of(
         // correction shows nothing of its own and is left out.
         LayerKind::Other => drawn(arena, picture_id, info.id)?,
     };
+    trimmed(&info.name, pixels, width, height, origin)
+}
+
+fn trimmed(
+    name: &str,
+    mut pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    [x, y]: [i64; 2],
+) -> Option<PsdLayer> {
     // Cut to the pixels that show.
     let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0, 0);
     for row in 0..height {
@@ -252,7 +373,7 @@ fn pixels_of(
         }
     }
     if x1 <= x0 || y1 <= y0 {
-        return Some(PsdLayer::pixels(&info.name, 0, 0, 0, 0, Vec::new()));
+        return Some(PsdLayer::pixels(name, 0, 0, 0, 0, Vec::new()));
     }
     if [x0, y0, x1, y1] != [0, 0, width, height] {
         let mut cut = Vec::with_capacity(((x1 - x0) * (y1 - y0) * 4) as usize);
@@ -263,7 +384,7 @@ fn pixels_of(
         pixels = cut;
     }
     Some(PsdLayer::pixels(
-        &info.name,
+        name,
         i32::try_from(x.checked_add(i64::from(x0))?).ok()?,
         i32::try_from(y.checked_add(i64::from(y0))?).ok()?,
         x1 - x0,

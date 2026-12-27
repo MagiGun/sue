@@ -242,11 +242,16 @@ impl Session {
         args: &Json,
         work: fn(&mut AppletContext<'_>, EntityId, &Json) -> Answer,
     ) -> Answer {
+        let id = self.active_picture()?;
+        self.context(|cx| work(cx, id, args))
+    }
+
+    fn active_picture(&self) -> Result<EntityId, String> {
         let id = self.picture()?;
         if self.runtime.shell.page() != Some(&self.paint) {
             return Err("Open the Paint workspace before editing.".into());
         }
-        self.context(|cx| work(cx, id, args))
+        Ok(id)
     }
 
     fn execute(&mut self, name: &str, args: &Json) -> Answer {
@@ -303,7 +308,10 @@ impl Session {
         let data_edit = matches!(name, "sue_canvas" | "sue_action")
             || (matches!(name, "sue_world" | "sue_ink") && args["action"] != "list")
             || (name == "sue_file"
-                && matches!(args["action"].as_str(), Some("save" | "open" | "drop")));
+                && matches!(
+                    args["action"].as_str(),
+                    Some("save" | "open" | "drop" | "import_frames" | "export")
+                ));
         if data_edit
             && (self.runtime.applets.holds_preview() || self.runtime.applets.captures_keys())
         {

@@ -701,6 +701,19 @@ impl OutputFrame {
     }
 }
 
+/// A layered export's still image. Use the playhead when supplied, even
+/// outside a shortened playback range. A missing or stale playhead falls
+/// back to the range start. Keep the camera setting, never editing aids.
+#[must_use]
+pub fn poster_view(arena: &Arena, picture: EntityId, playhead: Option<u32>) -> Option<FrameView> {
+    let sequence = timeline(arena, picture)?;
+    let count = length(arena, picture);
+    let frame = playhead
+        .filter(|&frame| frame < count)
+        .unwrap_or_else(|| Settings::of(arena, picture).range(count).0);
+    Some(frame_on(arena, picture, sequence, frame, None, None))
+}
+
 /// How the layers of `picture` show at `frame` of its timeline, all in
 /// one: the cels each animation folder shows (a folder cel as a whole),
 /// onion skin with `onion`, the layers outside their clips hidden, the

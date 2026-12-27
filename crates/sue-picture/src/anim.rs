@@ -27,6 +27,8 @@ pub mod setup;
 pub mod storyboard;
 
 #[cfg(test)]
+mod import_tests;
+#[cfg(test)]
 mod model_tests;
 
 pub use cels::{new_cel, rename_in_layer_order, rename_in_timeline_order};
@@ -741,7 +743,12 @@ pub fn folders(sequence: &Sequence) -> Vec<usize> {
 }
 
 fn key_frame(clip: &Clip, rate: Rate) -> u32 {
-    clip.start.frame(rate).clamp(0, i64::from(u32::MAX)) as u32
+    // A cel key is placed at a frame boundary, rounded to the nearest
+    // flick. At rates such as 23 fps a boundary may round down. Allow
+    // that half flick so a held cel cannot change a frame too early.
+    let n = i128::from(rate.numerator());
+    let d = i128::from(sue_core::FLICKS_PER_SECOND) * i128::from(rate.denominator());
+    ((i128::from(clip.start.flicks()) * n + n / 2) / d).clamp(0, i128::from(u32::MAX)) as u32
 }
 
 fn key_cel(clip: &Clip) -> Option<EntityId> {
@@ -943,7 +950,7 @@ pub fn retimed(sequence: &Sequence, rate: Rate, length: u32) -> Sequence {
         moved.muted = track.muted;
         moved.locked = track.locked;
         for clip in track.clips() {
-            let frame = clip.start.frame(old);
+            let frame = i64::from(key_frame(clip, old));
             if frame >= i64::from(length) {
                 continue;
             }
@@ -1209,53 +1216,190 @@ pub fn import_cels(
     fps: f64,
     label: &str,
 ) -> Result<(Edit, usize), String> {
-    if pictures.is_empty() {
-        return Err(tr!("the-movie-has-no-frames"));
+    import_sequence(
+        arena,
+        picture,
+        below,
+        name,
+        pictures.into_iter().map(Ok),
+        SequenceTiming {
+            new_fps: fps,
+            ..SequenceTiming::default()
+        },
+        label,
+    )
+}
+
+/// How the source files in an image sequence become cel exposures.
+#[derive(Clone, Copy, Debug)]
+pub struct SequenceTiming {
+    /// Frames per second for a new timeline. Existing timelines keep their rate.
+    pub new_fps: f64,
+    /// Let a run of identical pictures hold the first cel for its full duration.
+    pub hold_identical: bool,
+    /// Bound fitted pixels retained by this import. Repeated exposures are free.
+    pub retained_bytes: Option<u64>,
+}
+
+impl Default for SequenceTiming {
+    fn default() -> Self {
+        Self {
+            new_fps: 12.0,
+            hold_identical: false,
+            retained_bytes: None,
+        }
     }
+}
+
+/// Raster equality checks dimensions, format and bytes, ignoring tile
+/// revisions. Float samples need a bit comparison too, including signed zero.
+fn same_frame(a: &sue_core::RasterTile2D, b: &sue_core::RasterTile2D) -> bool {
+    if let (Some(x), Some(y)) = (a.f32_samples(), b.f32_samples()) {
+        a.width() == b.width()
+            && a.height() == b.height()
+            && x.iter()
+                .map(|v| v.to_bits())
+                .eq(y.iter().map(|v| v.to_bits()))
+    } else {
+        a == b
+    }
+}
+
+// Insert the entire new track beside the selection. Folder cells, the
+// animation folder and any ordinary enclosing group are distinct levels.
+// Bisection keeps key length and call depth logarithmic for long takes.
+fn import_landing(
+    arena: &Arena,
+    picture: EntityId,
+    below: Option<EntityId>,
+    count: usize,
+) -> (Vec<OrderKey>, Option<EntityId>) {
+    fn orders(
+        out: &mut Vec<OrderKey>,
+        low: Option<&OrderKey>,
+        high: Option<&OrderKey>,
+        count: usize,
+    ) {
+        if count == 0 {
+            return;
+        }
+        let middle = OrderKey::between(low, high);
+        let half = count / 2;
+        orders(out, low, Some(&middle), half);
+        out.push(middle.clone());
+        orders(out, Some(&middle), high, count - half - 1);
+    }
+    let stack = crate::doc::layers(arena, picture);
+    let index =
+        outside_animation(arena, below).and_then(|id| stack.iter().position(|l| l.id == id));
+    let parent = index.and_then(|i| crate::doc::folder_of(arena, stack[i].id));
+    let low = index
+        .map(|i| &stack[i])
+        .or_else(|| stack.last())
+        .map(|l| &l.order);
+    let high = index
+        .and_then(|i| stack[i + 1..].iter().find(|l| l.order > stack[i].order))
+        .map(|l| &l.order);
+    let mut keys = Vec::with_capacity(count);
+    orders(&mut keys, low, high, count);
+    (keys, parent)
+}
+
+/// Read named pictures in order, making a single undoable import. Keep
+/// the fitted cels and at most one preceding source for comparison. Each
+/// source file consumes a frame even when its cel is held.
+///
+/// # Errors
+/// Fails without editing the picture if decoding or fitting fails, the
+/// picture has no size, or the sequence cannot fit on a timeline.
+pub fn import_sequence(
+    arena: &Arena,
+    picture: EntityId,
+    below: Option<EntityId>,
+    name: &str,
+    pictures: impl IntoIterator<Item = Result<(String, sue_core::RasterTile2D), String>>,
+    timing: SequenceTiming,
+    label: &str,
+) -> Result<(Edit, usize), String> {
     let size = arena
         .get_by_id(picture)
         .ok()
         .and_then(sue_model::picture::size)
         .ok_or(tr!("the-picture-has-no-size"))?;
-    let cels: Vec<(String, sue_core::RasterTile2D)> = pictures
-        .into_iter()
-        .filter_map(|(cel, frame)| {
-            let tile = if [frame.width(), frame.height()] == size {
-                frame
-            } else {
-                crate::doc::fitted(&frame, size)?
-            };
-            Some((cel, tile))
-        })
-        .collect();
-    let count = cels.len() as u32;
-    // The frames, then their animation folder right above them.
-    let below = outside_animation(arena, below);
-    let folder_key = crate::doc::keys_above(arena, picture, below, cels.len() + 1).pop();
-    let (spawns, ids) = crate::doc::add_layers_pixels(arena, picture, below, cels)?;
-    let (sequence, length) = match timeline(arena, picture) {
-        Some(sequence) => (sequence.clone(), length(arena, picture).max(count)),
-        None => (
-            Sequence::new(Rate::new(fps.round().clamp(1.0, 120.0) as u32, 1), MIX_RATE),
-            count,
-        ),
-    };
-    let (folder_spawn, folder) = spawn_folder(name, folder_key.unwrap_or_default(), picture);
-    let mut sequence = with_linked_folder(&sequence, name, folder);
-    let track = sequence.tracks.len() - 1;
-    for (frame, cel) in ids.iter().enumerate() {
-        sequence = assign(&sequence, track, frame as u32, Some(*cel), picture, length);
+    let mut cels = Vec::new();
+    let mut starts = Vec::new();
+    let mut count = 0_u32;
+    let mut remaining = timing.retained_bytes;
+    let mut previous = None;
+    let pictures = pictures.into_iter();
+    if pictures.size_hint().0 > 100_000 {
+        return Err(tr!("timeline-too-long"));
     }
-    // New cels first, then their folder, then each cel joined to it.
-    let created = spawns
-        .into_iter()
-        .fold(Edit::new(label), |so_far, spawn| so_far.then(spawn))
-        .then(folder_spawn);
-    let edit = ids
-        .iter()
-        .fold(created, |so_far, cel| {
-            so_far.then(Relate::new(Relation::new(folder, MEMBER, *cel)))
-        })
+    for source in pictures {
+        if count >= 100_000 {
+            return Err(tr!("timeline-too-long"));
+        }
+        let (stem, frame) = source?;
+        let start = count;
+        count += 1;
+        if timing.hold_identical {
+            // Compare before scaling. Even a one-channel difference in
+            // a transparent pixel matters. A clone shares its samples.
+            if previous.as_ref().is_some_and(|old| same_frame(old, &frame)) {
+                continue;
+            }
+            previous = Some(frame.clone());
+        }
+        if let Some(left) = &mut remaining {
+            let cost = u64::from(size[0]) * u64::from(size[1]);
+            let bytes = cost.saturating_mul(frame.format().bytes_per_pixel() as u64);
+            *left = left
+                .checked_sub(bytes)
+                .ok_or_else(|| tr!("sequence-pixel-limit"))?;
+        }
+        let tile = if [frame.width(), frame.height()] == size {
+            frame
+        } else {
+            crate::doc::fitted(&frame, size).ok_or_else(|| tr!("layer-not-pictures-size"))?
+        };
+        starts.push(start);
+        cels.push((stem, tile));
+    }
+    drop(previous);
+    if cels.is_empty() {
+        return Err(tr!("the-movie-has-no-frames"));
+    }
+    let (mut orders, outer) = import_landing(arena, picture, below, cels.len() + 1);
+    let (mut folder_spawn, folder) = spawn_folder(name, orders.pop().unwrap_or_default(), picture);
+    if let Some(parent) = outer {
+        folder_spawn = folder_spawn.with_relation(Relation::new(parent, MEMBER, folder));
+    }
+    let mut created = Edit::new(label).then(folder_spawn);
+    let mut entries = Vec::with_capacity(cels.len());
+    for (((stem, raster), order), start) in cels.into_iter().zip(orders).zip(starts) {
+        let layer = Entity::new(stem, raster).with_class(sue_model::class::LAYER);
+        let id = layer.id();
+        let cel = SpawnEntity::new(layer)
+            .with_relation(Relation::new(picture, CHILD, id).ordered(order))
+            .with_relation(Relation::new(folder, MEMBER, id));
+        created = created.then(cel);
+        entries.push((start, Some(id)));
+    }
+    let fresh;
+    let (sequence, length) = match timeline(arena, picture) {
+        Some(sequence) => (sequence, length(arena, picture).max(count)),
+        None => {
+            let rate = (timing.new_fps.round() as u32).clamp(1, 120);
+            fresh = Sequence::new(Rate::new(rate, 1), MIX_RATE);
+            (&fresh, count)
+        }
+    };
+    let mut sequence = sequence.clone();
+    let track = sequence.tracks.len();
+    sequence
+        .tracks
+        .push(exposure_track(name, folder, sequence.rate, length, entries));
+    let edit = created
         .then(SetExtension::set(picture, sequence))
         .then(SetProperty::new(picture, LENGTH, i64::from(length)));
     Ok((edit, track))
@@ -1498,6 +1642,47 @@ pub fn named(arena: &Arena, sequence: &Sequence) -> Sequence {
         out.tracks[index].name = track_name(arena, &sequence.tracks[index]);
     }
     out
+}
+
+/// A linked animation track assembled in one pass from a file's exposure
+/// keys. Each entry replaces any previous entry at its frame, including
+/// explicit blank keys. Clip boundaries share the very same rounded time
+/// even when a frame occupies a fractional number of flicks.
+#[must_use]
+pub fn exposure_track(
+    name: &str,
+    folder: EntityId,
+    rate: Rate,
+    length: u32,
+    mut entries: Vec<(u32, Option<EntityId>)>,
+) -> Track {
+    let mut track = Track::new(name, CELS);
+    track.properties.set(TRACK_FOLDER, Value::Entity(folder));
+    entries.sort_by_key(|entry| entry.0);
+    let clips = track.clips_mut();
+    clips.reserve(entries.len());
+    let mut keys = entries.into_iter().peekable();
+    while let Some((frame, cel)) = keys.next() {
+        if frame >= length {
+            break;
+        }
+        let end = keys.peek().map_or(length, |k| k.0.min(length));
+        if end == frame {
+            continue;
+        }
+        let at = Time::from_frames(i64::from(frame), rate);
+        let until = Time::from_frames(i64::from(end), rate);
+        let mut clip = Clip::new(
+            cel.unwrap_or(folder),
+            at,
+            Time(until.flicks() - at.flicks()),
+        );
+        if cel.is_none() {
+            clip.properties.set(BLANK, true);
+        }
+        clips.push(clip);
+    }
+    track
 }
 
 /// `sequence` with a new animation folder track named `name` standing for

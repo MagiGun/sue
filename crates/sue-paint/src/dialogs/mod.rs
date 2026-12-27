@@ -28,6 +28,7 @@ mod pattern;
 pub(crate) mod poses;
 mod preflight;
 mod pressure;
+mod recover_lettering;
 mod register;
 mod scene_snapshot;
 mod settings;
@@ -102,6 +103,7 @@ pub(crate) enum Dialog {
     Frame(crate::comic::FrameSpec),
     /// Several pictures came in at once: what they become.
     ImportMany(crate::studio::import_many::ImportMany),
+    RecoverLettering(Box<crate::clip_io::lettering::Preview>),
     Canvas(CanvasDialog),
     Resolution(ResolutionDialog),
     /// The Text tool's words: the text layer they go to (new if `None`).
@@ -415,6 +417,18 @@ impl Dialog {
                 .room(14.0)
                 .enter_is_the_bodys(),
             Dialog::Frame(_) => Look::new(tr!("new-frame-border-folder"), Form, ok()),
+            Dialog::RecoverLettering(changes) => Look::new(
+                tr!("lettering-original"),
+                Form,
+                if changes.changes.is_empty() {
+                    Footer::close()
+                } else {
+                    Footer {
+                        accept: Some(tr!("lettering-original-apply")),
+                        ..Footer::ok_cancel()
+                    }
+                },
+            ),
             Dialog::ImportMany(_) => Look::new(tr!("import-pictures-title"), Form, ok()),
             Dialog::Canvas(_) => Look::new(tr!("change-canvas-size"), Narrow, ok()),
             Dialog::Resolution(_) => Look::new(tr!("change-image-resolution"), Narrow, ok()),
@@ -723,6 +737,7 @@ impl SuePaint {
             Dialog::Comps(comps) => self.comps_ui(ui, comps, cx, theme),
             Dialog::Exposure => self.exposure_ui(ui, cx, theme),
             Dialog::Frame(frame) => frame_ui(ui, frame, theme),
+            Dialog::RecoverLettering(preview) => recover_lettering::body(ui, preview, theme),
             Dialog::ImportMany(many) => crate::studio::import_many::import_many_ui(ui, many, theme),
             Dialog::Text(_, lettering) => text_ui(ui, lettering, self.main, self.sub, theme),
             Dialog::Onion(onion) => onion_ui(ui, onion, theme),
@@ -821,6 +836,7 @@ impl SuePaint {
             Dialog::Filter(filter) => self.keep_filter(cx, &filter),
             Dialog::Pressure(pressure) => Self::pressure_ok(cx, &pressure),
             Dialog::Frame(frame) => self.add_frame_layer(cx, frame),
+            Dialog::RecoverLettering(preview) => self.recover_lettering_ok(cx, &preview),
             Dialog::ImportMany(many) => self.import_many_ok(cx, &many),
             Dialog::Text(layer, lettering) => self.put_text(cx, layer, &lettering),
             Dialog::Perspective(perspective) => self.perspective_ok(cx, perspective),
@@ -894,6 +910,7 @@ impl SuePaint {
             | Dialog::Comps(_)
             | Dialog::Exposure
             | Dialog::Frame(_)
+            | Dialog::RecoverLettering(_)
             | Dialog::ImportMany(_)
             | Dialog::Canvas(_)
             | Dialog::Resolution(_)

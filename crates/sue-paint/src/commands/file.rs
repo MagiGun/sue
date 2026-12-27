@@ -607,6 +607,18 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     on("file.open", "open-picture-ellipsis", "file-open", open).with(Flags::PALETTE),
     on("file.comic_pages", "open-comic", "doc-comic", comic_pages).with(Flags::PALETTE),
     c(
+        "file.recover_lettering",
+        "lettering-original-title",
+        "info",
+        |paint, cx, _| {
+            if let Some(pic) = paint.picture() {
+                let review = crate::clip_io::lettering::preview(&cx.world.arena, pic);
+                paint.dialog = Some(Dialog::RecoverLettering(Box::new(review)));
+            }
+        },
+    )
+    .with(Flags::PALETTE),
+    c(
         "file.import_report",
         "open-comic-report",
         "info",

@@ -78,7 +78,7 @@ fn by_frame(track: &Track, rate: Rate) -> Vec<(u32, Clip)> {
     let mut out: Vec<(u32, Clip)> = track
         .clips()
         .iter()
-        .map(|clip| (clip.start.frame(rate).max(0) as u32, clip.clone()))
+        .map(|clip| (super::key_frame(clip, rate), clip.clone()))
         .collect();
     out.sort_by_key(|(frame, _)| *frame);
     out
@@ -319,10 +319,16 @@ pub fn key_moves(
         .filter(|track| track.kind == CELS)?;
     let keys = by_frame(old, rate);
     let index = keys.iter().position(|(at, _)| *at == from)?;
-    let low = index.checked_sub(1).map_or(0, |before| keys[before].0 + 1);
+    if from >= length || keys.get(index + 1).is_some_and(|(next, _)| *next <= from) {
+        return None;
+    }
+    let low = index
+        .checked_sub(1)
+        .map_or(0, |before| keys[before].0.saturating_add(1));
     let high = keys
         .get(index + 1)
-        .map_or(length.max(1) - 1, |(after, _)| after - 1);
+        .map_or(length, |(after, _)| (*after).min(length))
+        .saturating_sub(1);
     Some(low..=high.max(low))
 }
 
@@ -349,7 +355,7 @@ pub fn move_key(
     let index = old
         .clips()
         .iter()
-        .position(|clip| clip.start.frame(rate) == i64::from(from))?;
+        .position(|clip| super::key_frame(clip, rate) == from)?;
     let mut track_out = old.clone();
     let mut clip = track_out.remove(index)?;
     clip.start = Time::from_frames(i64::from(to), rate);
@@ -568,7 +574,7 @@ pub fn shift_tracks(
         moved.muted = old.muted;
         moved.locked = old.locked;
         for clip in old.clips() {
-            let at = clip.start.frame(rate);
+            let at = i64::from(super::key_frame(clip, rate));
             let mut clip = clip.clone();
             if at > i64::from(frame) {
                 let to = at + by;
@@ -916,7 +922,7 @@ pub fn wanted_cels(track: &Track, rate: Rate) -> Vec<(u32, String)> {
         .filter(|clip| clip.properties.get(BLANK).and_then(Value::as_bool) == Some(true))
         .filter_map(|clip| {
             let name = clip.properties.get(WANTED_CEL).and_then(Value::as_str)?;
-            Some((clip.start.frame(rate).max(0) as u32, name.to_owned()))
+            Some((super::key_frame(clip, rate), name.to_owned()))
         })
         .collect();
     out.sort_by_key(|(frame, _)| *frame);

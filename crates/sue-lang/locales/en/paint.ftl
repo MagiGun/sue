@@ -5591,3 +5591,24 @@ world-browser-children = Attached to a parent
 world-browser-keyed = Placement keys
 world-browser-keys = Keys
 world-browser-empty = No matching layers. Try another name or type.
+
+import-pictures-hold-identical = Hold identical frames
+
+clip-lettering-restore = Restore original emphasis
+clip-lettering-none = This page has no unchanged text layers with missing emphasis.
+clip-lettering-stale = The lettering or its protection has changed. Review the page again before restoring emphasis.
+
+lettering-original = Recover imported lettering
+lettering-original-title = Recover imported lettering...
+lettering-original-apply = Restore styles
+lettering-original-summary = Restore the original bold or italic styling on { $count } unchanged text layers on this page. Review the changes below. Undo reverses the whole operation.
+lettering-original-none = No missing bold or italic styles could be verified on this page. Only untouched text with the original Clip Studio records is eligible.
+lettering-original-skip = Skipped { $edited } edited and { $protected } protected layers.
+lettering-original-row = { $name } ({ $style })
+lettering-original-bold = Bold
+lettering-original-italic = Italic
+lettering-original-both = Bold italic
+lettering-original-stale = The active page changed. Review the lettering again.
+lettering-original-done = Restored lettering on { $count } layers.
+
+sequence-pixel-limit = This image sequence exceeds the available pixel budget. Import fewer frames together or hold identical frames.

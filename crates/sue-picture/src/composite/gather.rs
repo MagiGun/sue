@@ -672,6 +672,84 @@ fn gather_group<'a>(
     })
 }
 
+impl FrameView {
+    /// Render a single animated raster for a still layered document.
+    /// Keep the original blend mode, opacity, clipping and mask out of
+    /// the color plane. These belong to the receiving layer. Sample a
+    /// disabled mask too so that turning it on after export still works.
+    pub(crate) fn poster_planes(
+        &self,
+        arena: &Arena,
+        picture: EntityId,
+        id: EntityId,
+        pixels: &mut [u8],
+        mask: Option<&mut [u8]>,
+    ) -> Option<()> {
+        let page = arena.get_by_id(picture).ok()?;
+        let [w, h] = picture::size(page)?;
+        let how = Gathering {
+            options: RenderOptions {
+                paper: false,
+                drafts: false,
+            },
+            view: Some(self),
+            dpi: page
+                .property(picture::DPI)
+                .and_then(sue_core::Value::as_f64)
+                .unwrap_or(72.0),
+        };
+        let entity = arena.get_by_id(id).ok()?;
+        let mut layer = gather_layer(arena, entity, &how)?;
+        if let Source::Raster { raster, .. } = &mut layer.source
+            && entity.class() == crate::three::CLASS
+            && let Some(camera) = self.view_3d(id)
+            && (camera != crate::three::View3D::of(entity) || raster.format() != PixelFormat::Rgba8)
+        {
+            *raster = Cow::Owned(super::scene::draw(
+                arena,
+                id,
+                &camera,
+                [raster.width(), raster.height()],
+            )?);
+        }
+        layer.style.visible = true;
+        layer.style.clip = false;
+        layer.style.blend = sue_model::BlendMode::Normal;
+        layer.style.opacity = 1.0;
+        layer.outer.clear();
+        layer.mask = None;
+        if let Some(gray) = mask {
+            let source = crate::doc::raster(arena, crate::doc::mask_of(arena, id)?)?;
+            let [mx, my] = crate::doc::mask_offset(arena, id)?;
+            for (y, row) in gray.chunks_exact_mut(w as usize).enumerate() {
+                for (x, slot) in row.iter_mut().enumerate() {
+                    *slot = layer.seen(x as u32, y as u32).map_or(0, |(sx, sy)| {
+                        super::rows::to_byte(crate::doc::cover(
+                            source,
+                            i64::from(sx) - mx,
+                            i64::from(sy) - my,
+                        ))
+                    });
+                }
+            }
+        }
+        let mut layers = [layer];
+        prepare(&mut layers, [0, 0, w, h]);
+        super::rows::rows(
+            pixels,
+            w as usize * 4,
+            0,
+            w as usize * h as usize,
+            |y, row| {
+                for (x, slot) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    *slot = super::rows::pixel(&layers, x as u32, y).map(super::rows::to_byte);
+                }
+            },
+        );
+        Some(())
+    }
+}
+
 /// A one-off composite, with each visible 3D camera drawn once.
 pub(super) fn gather_view<'a>(
     arena: &'a Arena,

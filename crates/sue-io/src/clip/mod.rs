@@ -20,6 +20,8 @@
 //! pixels. Gray layers decode as color.
 
 mod container;
+mod cover;
+mod film;
 mod kinds;
 mod model;
 pub mod native;
@@ -33,6 +35,7 @@ pub mod testkit;
 mod write;
 
 pub use container::{Chunk, Layout, layout, sniff};
+pub use cover::set_canvas_preview;
 pub use kinds::{
     ClipAlign, ClipAnimationFolder, ClipAudio, ClipBalloon, ClipBalloonShape, ClipCamera, ClipCel,
     ClipComp, ClipCompState, ClipContent, ClipCorrection, ClipEffects, ClipFill, ClipFrame,

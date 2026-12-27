@@ -498,6 +498,7 @@ pub fn menus() -> Vec<Menu> {
                 ),
                 SEP,
                 item("file.import_report"),
+                item("file.recover_lettering"),
                 item("file.preflight"),
                 item("file.print_settings"),
                 item("file.print"),

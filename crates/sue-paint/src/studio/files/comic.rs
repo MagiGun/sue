@@ -156,7 +156,7 @@ fn prepare(paths: Vec<PathBuf>, job: &JobContext) -> Result<Book, String> {
         budget = budget
             .checked_sub(bytes.len() as u64)
             .ok_or_else(|| tr!("open-comic-heavy"))?;
-        let source = sue_io::clip::read(&bytes).map_err(|e| failure(path, e))?;
+        let source = clip_io::read_for_editing(&bytes).map_err(|e| failure(path, e))?;
         reserve(&source, &mut budget)?;
         if job.is_cancelled() {
             return Err(tr!("open-comic-failed"));

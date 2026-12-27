@@ -220,7 +220,11 @@ impl SuePaint {
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("psb"));
         let arena = &cx.world.arena;
-        let (bytes, features) = match crate::psd_io::encode(arena, picture, big) {
+        let playhead = self
+            .doc()
+            .filter(|doc| self.timeline_on && doc.picture == picture)
+            .map(|doc| doc.frame);
+        let (bytes, features) = match crate::psd_io::encode_at(arena, picture, big, playhead) {
             Ok(encoded) => encoded,
             Err(error) => {
                 fail_save(
