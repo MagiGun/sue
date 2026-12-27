@@ -7,7 +7,6 @@ use egui::Ui;
 use super::brush::{color_jitter, dynamic_row, starting_and_ending};
 use super::shape;
 use super::{Category, Rows};
-use crate::brush::Tip;
 use crate::brush_rows::BrushWork;
 use crate::tools::{SubTool, Tool};
 
@@ -155,7 +154,7 @@ pub(super) fn paint_properties(
         command = shape::shape_rows(ui, rows, sub, work);
         directional = shape::tip_rows(ui, rows, sub, work);
     }
-    tip_properties(ui, rows, &mut sub.tip, directional);
+    tip_properties(ui, rows, sub, directional);
     if tool != Tool::Figure {
         stroke_response(ui, rows, sub);
     }
@@ -203,6 +202,11 @@ fn stroke_response(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
     );
     if sub.tip.size_by.velocity
         || sub.tip.opacity_by.velocity
+        || sub
+            .brush_rows
+            .preset
+            .as_ref()
+            .is_some_and(|r| r.drivers.uses_speed())
         || sub.tip.taper_by_speed
         || response.correct_velocity
     {
@@ -265,7 +269,8 @@ fn stroke_response(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
 
 /// The brush tip: its shape and how it turns and scatters, spacing, build
 /// up, color mixing, paper grain, starting and ending, and color jitter.
-fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip, directional: bool) {
+fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool, directional: bool) {
+    let tip = &mut sub.tip;
     if tip.shape != 0 {
         // Clip Studio Paint's Direction and Spray: how each shape turns
         // and how far it falls from the line.
@@ -354,17 +359,20 @@ fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip, directional: 
         None,
         &mut tip.build_up,
     );
-    if tip.build_up {
-        rows.percent(
-            ui,
-            "flow",
-            Category::Stroke,
-            &tr!("flow"),
-            &mut tip.flow,
-            1.0,
-            100.0,
-        );
+    let mut fresh = crate::tools::brush_rows::Drivers::default();
+    let drivers = sub
+        .brush_rows
+        .preset
+        .as_mut()
+        .map_or(&mut fresh, |r| &mut r.drivers);
+    if super::brush::amount_row(ui, rows, "flow", &tr!("flow"), &mut tip.flow, drivers)
+        && sub.brush_rows.preset.is_none()
+    {
+        let mut stored = crate::brush_rows::preset_rows_of(sub);
+        stored.drivers = fresh;
+        sub.brush_rows.preset = Some(stored);
     }
+    let tip = &mut sub.tip;
     if !tip.eraser {
         rows.percent(
             ui,
@@ -376,15 +384,26 @@ fn tip_properties(ui: &mut Ui, rows: &mut Rows<'_>, tip: &mut Tip, directional: 
             100.0,
         );
     }
-    rows.percent(
+    let mut fresh = crate::tools::brush_rows::Drivers::default();
+    let drivers = sub
+        .brush_rows
+        .preset
+        .as_mut()
+        .map_or(&mut fresh, |r| &mut r.drivers);
+    if super::brush::amount_row(
         ui,
+        rows,
         "paper-grain",
-        Category::Texture,
         &tr!("paper-grain"),
         &mut tip.grain,
-        0.0,
-        100.0,
-    );
+        drivers,
+    ) && sub.brush_rows.preset.is_none()
+    {
+        let mut stored = crate::brush_rows::preset_rows_of(sub);
+        stored.drivers = fresh;
+        sub.brush_rows.preset = Some(stored);
+    }
+    let tip = &mut sub.tip;
     starting_and_ending(ui, rows, tip);
     let stamps = tip.dabbed();
     color_jitter(ui, rows, &mut tip.jitter, stamps);
@@ -448,6 +467,11 @@ fn behaviour_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
             }),
             _ => b.texture.clone(),
         };
+        // Choosing the first paper gives immediate feedback. A saved zero
+        // stays at zero when the panel reopens or the next stroke starts.
+        if before.texture.is_none() && b.texture.is_some() && sub.tip.grain == 0.0 {
+            sub.tip.grain = 1.;
+        }
     }
     if let Some(texture) = &mut b.texture {
         let s = &mut texture.settings;

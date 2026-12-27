@@ -1157,6 +1157,16 @@ fn sue_paint_vector_magnet_joins_a_pen_line_to_a_near_end() {
 #[test]
 fn sue_paint_update_lines_to_the_new_brush_engine_is_one_step() {
     let mut d = PaintDriver::new("paint-vector-update");
+    // This test inspects both optional success messages as well as the edit.
+    d.runtime
+        .engine
+        .world
+        .rice
+        .set(
+            "display.show_notifications",
+            sue_rice::RiceValue::Bool(true),
+        )
+        .unwrap();
     d.command("layer.new.vector");
     d.settle(2);
     let layer = top_layer(&d);

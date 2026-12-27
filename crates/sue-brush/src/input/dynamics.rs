@@ -57,6 +57,7 @@ struct Param {
     base: f32,
     bindings: Vec<Binding>,
     range: Option<(f32, f32)>,
+    wrap_angle: bool,
 }
 
 impl Param {
@@ -65,10 +66,15 @@ impl Param {
         if key == param::SIZE && preset.size_on_screen {
             base /= scale;
         }
+        let bindings: Vec<_> = preset.bindings(key).filter(|b| b.on).cloned().collect();
+        let range = registry.param(key).map(|def| (def.min, def.max));
         Self {
             base,
-            bindings: preset.bindings(key).filter(|b| b.on).cloned().collect(),
-            range: registry.param(key).map(|def| (def.min, def.max)),
+            wrap_angle: key == param::ANGLE
+                && !bindings.is_empty()
+                && range == Some((-360.0, 360.0)),
+            bindings,
+            range,
         }
     }
 
@@ -76,6 +82,11 @@ impl Param {
         let mut value = self.base;
         for binding in &self.bindings {
             value = binding.apply(value, inputs.share(&binding.input));
+        }
+        // A turn added to the tip's offset can cross a full circle.
+        // Keep the original signed angle while it fits, including both ends.
+        if self.wrap_angle && value.abs() > 360.0 && value.is_finite() {
+            return value.rem_euclid(360.0);
         }
         match self.range {
             Some((min, max)) => value.clamp(min, max),

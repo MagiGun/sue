@@ -13,6 +13,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Adjust Flow, Brush density and Paper grain with pen input. Keep custom
+  brush bindings when importing and editing sub tools. Paint ribbon
+  brushes with wet color, jitter and pressure without gaps or double
+  darkening. Send pen tilt, barrel rotation and speed through local MCP.
+
 - Share selected images, brush tips, papers and built-in patterns as a
   `.suepack`. Check thumbnails and names before installing. Preserve
   scale, tiling, layer order, tags and favorites. Confirm removals and

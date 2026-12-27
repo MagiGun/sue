@@ -16,7 +16,7 @@ use super::plan::Planned;
 use super::settings::TipBlend;
 use super::stamp::{Stamp, Tips};
 use crate::buffer::{AREA, Combine, TILE, TileKey};
-use crate::raster::{PixelRect, Ribbon, Shape};
+use crate::raster::{PixelRect, Shape};
 use crate::texture::Texture;
 
 /// One part of a tile: straight color and coverage, four floats a pixel.
@@ -158,16 +158,12 @@ impl ColorBuffer {
         }
     }
 
-    pub(super) fn ribbon(&mut self, tail: bool, ribbon: &Ribbon<'_>) {
-        self.fill_sampled(tail, ribbon, [0.0; 3], |p| ribbon.sample_color(p));
-    }
-
     /// Lays `shape`'s coverage in `color`.
     pub fn fill(&mut self, tail: bool, shape: &impl Shape, color: [f32; 3]) {
         self.fill_sampled(tail, shape, color, |p| (shape.coverage(p), None));
     }
 
-    fn fill_sampled(
+    pub(super) fn fill_sampled(
         &mut self,
         tail: bool,
         shape: &impl Shape,

@@ -29,7 +29,7 @@ use super::stamp::{Tips, stamp_coverage, stamp_coverage_shared};
 use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey};
 use crate::input::{Pipeline, StrokePoint};
-use crate::raster::{Disc, PixelRect, Ribbon, RibbonPoint, TipImage};
+use crate::raster::{PixelRect, TipImage};
 use crate::texture::{Paper, StrokeTexture, Texture};
 
 /// The colors a stroke paints with.
@@ -67,39 +67,8 @@ enum Target {
     Wet(Box<WetCanvas>),
 }
 
-/// A ribbon's path so far: one tip picture bent along the whole stroke.
-#[derive(Clone, Debug, Default)]
-struct RibbonPath {
-    /// The committed points, as the ribbon reads them.
-    points: Vec<RibbonPoint>,
-    /// How many of the segments between them are laid.
-    laid: usize,
-    /// The widest the ribbon has been, in pixels.
-    widest: f32,
-    /// The brush's own size: the ribbon's picture repeats by it, so the
-    /// repeat does not change as the pen presses harder.
-    size: f32,
-}
-
-impl RibbonPath {
-    /// How much arc length a piece reads on either side of what it lays,
-    /// so pieces meet without a seam (see [`Ribbon`]).
-    fn context(&self) -> f32 {
-        2.0 * self.widest + 2.0
-    }
-
-    /// The ribbon's point for stroke point `p`.
-    fn point(p: &StrokePoint) -> RibbonPoint {
-        RibbonPoint {
-            disc: Disc {
-                at: p.pos,
-                radius: (p.size * 0.5).max(0.0),
-                strength: (p.opacity * p.flow).clamp(0.0, 1.0),
-            },
-            arc: p.arc,
-        }
-    }
-}
+mod ribbon;
+use ribbon::RibbonPath;
 
 /// The dual brush's mask and its own plan.
 #[derive(Clone, Debug)]
@@ -321,7 +290,7 @@ impl PaintStroke {
             buffer: StrokeBuffer::new(Combine::Max),
         });
         let edge = edge_of(preset.antialias);
-        let texture = match (&behaviours.texture, resources.paper) {
+        let mut texture = match (&behaviours.texture, resources.paper) {
             (Some(choice), Some(paper)) => Some(StrokeTexture::for_medium(
                 paper,
                 choice,
@@ -331,6 +300,13 @@ impl PaintStroke {
             )),
             _ => None,
         };
+        if let Some(texture) = &mut texture
+            && preset
+                .bindings(sue_model::brush::param::TEXTURE_STRENGTH)
+                .any(|b| b.on)
+        {
+            texture.enable_driver(diameter);
+        }
         Self {
             behaviours,
             reveal_pooling: false,
@@ -341,12 +317,8 @@ impl PaintStroke {
             waiting: Vec::new(),
             context: 0,
             scratch: Vec::new(),
-            ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty()).then(|| {
-                RibbonPath {
-                    size,
-                    ..RibbonPath::default()
-                }
-            }),
+            ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty())
+                .then(|| RibbonPath::new(diameter)),
             pictures,
             dual_pictures: resources.dual_pictures,
             edge,
@@ -431,6 +403,11 @@ impl PaintStroke {
         out.clear();
         self.planner.push_all(points, &mut out);
         self.stamp(false, &out, backdrop);
+        self.scratch = out;
+        self.dual_commit(points);
+    }
+
+    fn dual_commit(&mut self, points: &[StrokePoint]) {
         if let Some(dual) = &mut self.dual {
             let mut marks = Vec::new();
             for p in points {
@@ -447,7 +424,6 @@ impl PaintStroke {
                 None,
             );
         }
-        self.scratch = out;
     }
 
     /// Stamps planned dabs into the committed part or the tail.
@@ -521,100 +497,6 @@ impl PaintStroke {
         }
     }
 
-    /// The ribbon's picture and how often it repeats along the line, for
-    /// a ribbon `width` pixels wide.
-    fn ribbon_tile(pictures: &[TipImage], width: f32) -> Option<(&TipImage, f32)> {
-        let image = pictures.first()?;
-        let tile = width * image.width() as f32 / image.height().max(1) as f32;
-        Some((image, tile.max(1.0)))
-    }
-
-    /// Lays the ribbon along committed `points`: the segments that lie a
-    /// context's length before the newest point (all of them `at_end`),
-    /// each piece reading its neighbours, so the pieces meet without a
-    /// seam.
-    fn ribbon_commit(&mut self, points: &[StrokePoint], at_end: bool) {
-        let Some(mut path) = self.ribbon.take() else {
-            return;
-        };
-        for p in points {
-            path.widest = path.widest.max(p.size);
-            path.points.push(RibbonPath::point(p));
-        }
-        let count = path.points.len();
-        if count >= 2 {
-            let context = path.context();
-            let newest = path.points[count - 1].arc;
-            // Segment `i` is laid once the line has gone a context past
-            // its end.
-            let ready = if at_end {
-                count - 1
-            } else {
-                (path.laid..count - 1)
-                    .take_while(|&i| path.points[i + 1].arc + context <= newest)
-                    .count()
-                    + path.laid
-            };
-            if ready > path.laid {
-                let from = path.points[..path.laid]
-                    .iter()
-                    .rposition(|p| p.arc + context < path.points[path.laid].arc)
-                    .unwrap_or(0);
-                if let Some((image, tile)) = Self::ribbon_tile(&self.pictures, path.size) {
-                    let ribbon = Ribbon::new(&path.points[from..], image, tile)
-                        .painting(path.laid - from..ready - from);
-                    match &mut self.target {
-                        Target::Coverage(buffer) => buffer.committed().ribbon(&ribbon),
-                        Target::Color(buffer) if image.has_color() => buffer.ribbon(false, &ribbon),
-                        _ => {}
-                    }
-                }
-                path.laid = ready;
-            }
-        }
-        self.ribbon = Some(path);
-    }
-
-    /// Draws the ribbon's provisional part: what is not laid yet, then
-    /// `tail`.
-    fn ribbon_tail(&mut self, tail: &[StrokePoint]) {
-        let Some(path) = self.ribbon.take() else {
-            return;
-        };
-        let mut points: Vec<RibbonPoint> = Vec::new();
-        let context = path.context();
-        let from = path
-            .points
-            .iter()
-            .rposition(|p| {
-                path.points
-                    .get(path.laid)
-                    .is_some_and(|laid| p.arc + context < laid.arc)
-            })
-            .unwrap_or(0);
-        points.extend_from_slice(&path.points[from..]);
-        for p in tail {
-            points.push(RibbonPath::point(p));
-        }
-        match &mut self.target {
-            Target::Coverage(buffer) => buffer.clear_tail(),
-            Target::Color(buffer) => buffer.clear_tail(),
-            Target::Wet(_) => {}
-        }
-        if points.len() >= 2
-            && let Some((image, tile)) = Self::ribbon_tile(&self.pictures, path.size)
-        {
-            let start = path.laid.saturating_sub(from);
-            let ribbon = Ribbon::new(&points, image, tile).painting(start..points.len() - 1);
-            match &mut self.target {
-                Target::Coverage(buffer) => buffer.tail().ribbon(&ribbon),
-                Target::Color(buffer) if image.has_color() => buffer.ribbon(true, &ribbon),
-                _ => {}
-            }
-        }
-        self.ribbon = Some(path);
-    }
-
     /// The window of arc length corners are rounded over, at most.
     fn window(points: &[StrokePoint]) -> f32 {
         points
@@ -627,11 +509,15 @@ impl PaintStroke {
     /// pipeline committed since the last call, in order). A wet stroke
     /// reads the picture from `backdrop`, a snapshot of the layer.
     pub fn commit(&mut self, points: &[StrokePoint], backdrop: Option<&dyn Backdrop>) {
+        if let Some(texture) = &mut self.texture {
+            texture.record_driver(points, false);
+        }
         if let Target::Wet(canvas) = &mut self.target {
             canvas.clear_preview();
         }
         if self.ribbon.is_some() {
-            self.ribbon_commit(points, false);
+            self.ribbon_pass(points, false, false, backdrop);
+            self.dual_commit(points);
             return;
         }
         if self.behaviours.sharp_angles {
@@ -700,6 +586,13 @@ impl PaintStroke {
             self.tail(tail);
             return;
         }
+        if let Some(texture) = &mut self.texture {
+            texture.record_driver(tail, true);
+        }
+        if self.ribbon.is_some() {
+            self.ribbon_pass(tail, true, true, Some(backdrop));
+            return;
+        }
         let mut dabs = Vec::new();
         self.planner
             .clone()
@@ -723,8 +616,12 @@ impl PaintStroke {
         if self.is_wet() {
             return;
         }
+        if let Some(texture) = &mut self.texture {
+            texture.record_driver(tail, true);
+        }
         if self.ribbon.is_some() {
-            self.ribbon_tail(tail);
+            self.ribbon_pass(tail, true, true, None);
+            self.dual_tail(tail);
             return;
         }
         let mut planner = self.planner.clone();
@@ -732,6 +629,10 @@ impl PaintStroke {
         let mut out = Vec::new();
         planner.push_all(&points, &mut out);
         self.stamp(true, &out, None);
+        self.dual_tail(&points);
+    }
+
+    fn dual_tail(&mut self, points: &[StrokePoint]) {
         if let Some(dual) = &mut self.dual {
             let mut planner = dual.planner.clone();
             let mut marks = Vec::new();
@@ -801,8 +702,11 @@ impl PaintStroke {
     /// would leave the provisional end (and, building up, paint twice)
     /// where the final one lies.
     pub fn finish(&mut self, backdrop: Option<&dyn Backdrop>) {
+        if let Some(texture) = &mut self.texture {
+            texture.record_driver(&[], true);
+        }
         if self.ribbon.is_some() {
-            self.ribbon_commit(&[], true);
+            self.ribbon_pass(&[], true, false, backdrop);
         }
         let end = self.waiting.len();
         self.flush(end, backdrop);

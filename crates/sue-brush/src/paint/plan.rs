@@ -69,7 +69,7 @@ pub const fn edge_of(antialias: AntiAlias) -> f32 {
 pub struct PlanSettings {
     /// What the spacing number means.
     pub spacing: Spacing,
-    /// Dabs add up (airbrush); their strength is the flow.
+    /// Airbrush overlap accumulates, instead of keeping the strongest dab.
     pub build_up: bool,
     /// How many pictures the tip has; 0 for a round tip.
     pub tips: usize,
@@ -113,8 +113,7 @@ impl Default for PlanSettings {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Planned {
     /// Where, how large and how strong (0 to 1, the most coverage it
-    /// lays: the point's opacity and density, and the flow when dabs add
-    /// up).
+    /// lays from the point's opacity, density and flow).
     pub disc: Disc,
     /// The tip's height over its width.
     pub aspect: f32,
@@ -279,22 +278,36 @@ impl Planner {
         self.index
     }
 
-    fn point(&self, p: &StrokePoint) -> Point {
-        let extra = |slot: Option<usize>, default: f32| {
-            slot.and_then(|i| p.extra.get(i).copied())
-                .unwrap_or(default)
-        };
-        let spray = self.settings.spray.unwrap_or_default();
+    /// Each mark has its own flow and density, including image tips and
+    /// ribbons. Build-up only determines how overlapping marks combine.
+    /// The stroke's opacity is applied once at merge. Wet strokes use
+    /// a base of one because they already carry opacity to the backdrop.
+    pub(super) fn mark_strength(&self, p: &StrokePoint) -> f32 {
         let base = self.settings.opacity;
         let share = if base > 0.0 {
             unit(p.opacity / base)
         } else {
             0.0
         };
-        let mut strength = share * unit(p.density);
-        if self.settings.build_up {
-            strength *= unit(p.flow);
-        }
+        share * unit(p.density) * unit(p.flow)
+    }
+
+    /// A ribbon uses the same pen inputs as a dab, indexed by path
+    /// point so temporary tails and committed strips keep the same color.
+    pub(super) fn ribbon_ink(&self, index: u64, p: &StrokePoint) -> ([f32; 3], [f32; 3]) {
+        (
+            self.jitter.dab(index, p.hue, p.saturation, p.luminosity),
+            self.point(p).wet,
+        )
+    }
+
+    fn point(&self, p: &StrokePoint) -> Point {
+        let extra = |slot: Option<usize>, default: f32| {
+            slot.and_then(|i| p.extra.get(i).copied())
+                .unwrap_or(default)
+        };
+        let spray = self.settings.spray.unwrap_or_default();
+        let strength = self.mark_strength(p);
         Point {
             pos: p.pos,
             time: p.time,

@@ -5306,3 +5306,20 @@ file names, layer names and pixels. It is available only after approval.
 The network transport is local HTTP. The browser version uses a second
 window in the same browser profile. The controller never retries a press
 automatically when the response is missing.
+
+### Brush flow and pen direction
+
+The sub tool keeps engine bindings that the legacy text form cannot
+describe. The stroke planner shares the same discharge calculation
+between tip pictures, dry strips and wet strips. Stroke texture uses
+a sparse, bounded field for driven strength and a replaceable tail.
+Unbound papers need no field. If it fills, new tiles fall back to the
+paper's fixed strength. Very long wet strips can finish their preview
+when the pen lifts.
+
+The optional pen controls on sue_ink are generated from the brush
+registry. A per-stroke override replaces that parameter's bindings
+for the replay only. The schema excludes controls that could expand
+the declared diameter or increase scatter. Time sampling has a lower
+speed bound. Tilt travels in two axes and barrel rotation follows the
+shorter arc across zero degrees.

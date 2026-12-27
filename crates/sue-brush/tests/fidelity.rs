@@ -196,6 +196,170 @@ fn a_colored_ribbon_repeats_its_own_pixels_along_the_path() {
 }
 
 #[test]
+fn a_grayscale_ribbon_uses_ink_jitter_and_keeps_the_pressure_profile() {
+    let mut preset = brush(false);
+    preset.engine = EngineKind::Ribbon;
+    preset.color.tip = true;
+    preset.color.hue = 1.0;
+    let mut points = [80.0, 112.0, 144.0, 176.0, 208.0].map(point);
+    for (p, flow) in points.iter_mut().zip([0.25, 0.5, 0.75, 1.0, 1.0]) {
+        p.flow = flow;
+        p.size *= flow;
+    }
+    let mask = || TipImage::from_coverage(8, 8, &[255; 64]).unwrap();
+    let layer = paint(&preset, mask(), &points, false, false);
+    assert_eq!(
+        layer.bytes(),
+        paint(&preset, tip(), &points, true, false).bytes()
+    );
+    for x in 80..208 {
+        assert!(pixel(&layer, x)[3] >= 63, "missing ink at {x}");
+    }
+    assert!(pixel(&layer, 80)[3].abs_diff(64) <= 2);
+    assert_eq!(pixel(&layer, 189)[3], 255);
+    let bytes = layer.bytes().unwrap();
+    assert_eq!(bytes[(110 * 256 + 84) * 4 + 3], 0);
+    assert!(bytes[(110 * 256 + 189) * 4 + 3] > 0);
+    assert_ne!(&pixel(&layer, 112)[..3], &pixel(&layer, 176)[..3]);
+}
+
+#[test]
+fn wet_ribbons_keep_continuous_picture_color_and_mix_with_existing_paint() {
+    let mut preset = brush(true);
+    preset.engine = EngineKind::Ribbon;
+    preset.mix = Some(Mixing {
+        amount: 1.0,
+        load: 0.5,
+        pull: 0.0,
+        blur: 0.0,
+    });
+    let points = [80.0, 112.0, 144.0, 176.0, 208.0].map(point);
+    let clear = paint(&preset, tip(), &points, false, false);
+    assert_eq!(pixel(&clear, 104), [255, 0, 0, 255]);
+    assert_eq!(pixel(&clear, 152), [0, 0, 255, 255]);
+    assert_eq!(pixel(&clear, 200), [255, 0, 0, 255]);
+    for x in 80..208 {
+        assert_eq!(pixel(&clear, x)[3], 255, "seam at {x}");
+    }
+    let one = paint(&preset, tip(), &points, false, true);
+    let two = paint(&preset, tip(), &points, true, true);
+    assert_eq!(one.bytes(), two.bytes());
+    let [r, g, b, a] = pixel(&one, 104);
+    assert_eq!((r, a), (255, 255));
+    assert!((1..255).contains(&g));
+    assert_eq!(g, b);
+}
+
+#[test]
+fn per_dab_paper_interpolates_pen_strength_on_dry_colored_and_wet_ribbons() {
+    use sue_brush::paint::{PaperChoice, TextureChoice};
+    use sue_brush::texture::{Paper, TextureSettings};
+    let paper = Arc::new(Paper::from_texels(2, 2, &[0.0; 4]).unwrap());
+    let behaviour = Behaviours {
+        texture: Some(TextureChoice {
+            paper: PaperChoice::Picture([1; 32]),
+            settings: TextureSettings {
+                per_dab: true,
+                ..TextureSettings::default()
+            },
+        }),
+        ..Behaviours::default()
+    };
+    let mut points = [point(80.0), point(208.0)];
+    points[1].texture_strength = 1.0;
+    for (keep, wet) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut preset = brush(keep);
+        preset.engine = EngineKind::Ribbon;
+        preset.mix = wet.then_some(Mixing {
+            amount: 1.0,
+            load: 1.0,
+            pull: 0.0,
+            blur: 0.0,
+        });
+        let resources = Resources {
+            pictures: vec![tip()].into(),
+            paper: Some(Arc::clone(&paper)),
+            ..Resources::default()
+        };
+        let mut stroke = PaintStroke::new(
+            &preset,
+            &behaviour,
+            resources,
+            Colors {
+                main: GREEN,
+                sub: GREEN,
+            },
+            7,
+            &[],
+        );
+        let mut layer = RasterTile2D::new(256, 160, PixelFormat::Rgba8).unwrap();
+        let back = RasterBackdrop {
+            raster: &layer,
+            origin: [0; 2],
+        };
+        stroke.commit(&points, Some(&back));
+        stroke.finish(Some(&back));
+        stroke.merge(&mut layer, [0, 0], false).unwrap();
+        for (x, expected) in [(80, 254), (144, 127), (207, 1)] {
+            let a = pixel(&layer, x)[3];
+            assert!(
+                a.abs_diff(expected) <= 2,
+                "keep={keep} wet={wet} x={x} alpha={a}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dual_ribbon_shows_the_same_narrow_mask_in_the_tail_and_final_strip() {
+    use sue_brush::paint::DualBrush;
+    use sue_brush::raster::PixelRect;
+
+    let mut preset = brush(true);
+    preset.engine = EngineKind::Ribbon;
+    let behaviours = Behaviours {
+        dual: Some(DualBrush {
+            size: 0.5,
+            scatter: 0.0,
+            spacing: 0.25,
+            hardness: 1.0,
+            ..DualBrush::default()
+        }),
+        ..Behaviours::default()
+    };
+    let mut stroke = PaintStroke::new(
+        &preset,
+        &behaviours,
+        Resources {
+            pictures: vec![tip()].into(),
+            ..Resources::default()
+        },
+        Colors {
+            main: GREEN,
+            sub: GREEN,
+        },
+        7,
+        &[],
+    );
+    let points = [point(80.0), point(208.0)];
+    let rect = PixelRect {
+        x0: 104,
+        y0: 80,
+        x1: 105,
+        y1: 121,
+    };
+    stroke.tail(&points);
+    let preview = stroke.field(rect, true).unwrap();
+    assert!(preview.alpha[0] > 0.9);
+    assert_eq!(preview.alpha[40], 0.0);
+    stroke.commit(&points, None);
+    stroke.finish(None);
+    let final_strip = stroke.field(rect, false).unwrap();
+    assert_eq!(preview.alpha, final_strip.alpha);
+    assert_eq!(preview.color, final_strip.color);
+}
+
+#[test]
 fn wet_pigment_mixes_with_the_layer_and_matches_two_worker_bands() {
     let mut wet = brush(true);
     wet.mix = Some(Mixing {
@@ -217,4 +381,59 @@ fn wet_pigment_mixes_with_the_layer_and_matches_two_worker_bands() {
     assert_eq!((red, alpha), (255, 255));
     assert!((1..255).contains(&green));
     assert_eq!(green, blue);
+}
+
+#[test]
+fn image_dabs_keep_flow_even_when_marks_do_not_build_up() {
+    for color in [false, true] {
+        let preset = brush(color);
+        for (flow, density, want) in [
+            (0.25, 1.0, 64),
+            (0.5, 0.5, 64),
+            (0.0, 1.0, 0),
+            (1.0, 1.0, 255),
+        ] {
+            let mut at = point(80.0);
+            at.flow = flow;
+            at.density = density;
+            let dab = paint(&preset, tip(), std::slice::from_ref(&at), false, false);
+            let alpha = pixel(&dab, 104)[3];
+            assert!(
+                alpha.abs_diff(want) <= 1,
+                "color {color}, flow {flow}, density {density}, alpha {alpha}, expected {want}"
+            );
+            let again = paint(&preset, tip(), &[at], true, false);
+            assert_eq!(dab.bytes(), again.bytes());
+        }
+    }
+}
+
+#[test]
+fn ribbons_apply_opacity_once_and_keep_tip_density() {
+    for color in [false, true] {
+        let mut ribbon = brush(color);
+        ribbon.engine = EngineKind::Ribbon;
+        ribbon.set(param::OPACITY, 0.5);
+        for (opacity, flow, density, want) in [
+            (0.5, 1.0, 1.0, 128),
+            (0.5, 1.0, 0.25, 32),
+            (0.25, 0.5, 1.0, 32),
+            (0.5, 0.0, 1.0, 0),
+        ] {
+            let points = [80.0, 208.0].map(|x| StrokePoint {
+                opacity,
+                flow,
+                density,
+                ..point(x)
+            });
+            let mark = paint(&ribbon, tip(), &points, false, false);
+            for x in [104, 152, 200] {
+                let alpha = pixel(&mark, x)[3];
+                assert!(
+                    alpha.abs_diff(want) <= 1,
+                    "color {color}, x {x}, opacity {opacity}, flow {flow}, density {density}, alpha {alpha}, expected {want}"
+                );
+            }
+        }
+    }
 }

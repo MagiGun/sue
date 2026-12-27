@@ -346,14 +346,13 @@ pub(super) fn tip_rows(
         r.vertical = direction == 1;
         changed = true;
     }
-    changed |= rows.percent(
+    changed |= super::brush::amount_row(
         ui,
+        rows,
         "brush-density",
-        Category::BrushTip,
         &tr!("brush-density"),
         &mut r.density,
-        0.0,
-        100.0,
+        &mut r.drivers,
     );
     let directional = r.directional();
     if changed {

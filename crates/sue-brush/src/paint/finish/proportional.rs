@@ -267,3 +267,76 @@ fn wet_pooling_preview_matches_the_merged_mark_on_each_side_of_a_tile() {
         assert_eq!(color, result.f32_samples().unwrap()[i..i + 4]);
     }
 }
+
+#[test]
+fn scaled_standard_wet_edge_works_without_pooling_and_keeps_fixed_replay() {
+    let blank = RasterTile2D::new(128, 64, PixelFormat::RgbaF32).unwrap();
+    let ground = RasterBackdrop {
+        raster: &blank,
+        origin: [0, 0],
+    };
+    let samples = [(63, 26), (64, 26), (63, 32), (64, 32)];
+    for build_up in [false, true] {
+        let paint = |settings: &Behaviours| {
+            let mut preset = BrushPreset::new("Custom mixing wash");
+            preset.set(param::SIZE, 12.0).set(param::HARDNESS, 1.0);
+            preset.mix = Some(Mixing::new(0.7));
+            preset.build_up = build_up;
+            settings.write_to(&mut preset);
+            let saved = BrushPreset::from_bytes(&preset.to_bytes()).unwrap();
+            let (mut wet, points) = stroke(&saved, &Behaviours::from_preset(&saved));
+            wet.preview(&points, &ground);
+            let live = samples.map(|(x, y)| wet.wet_pixel(&ground, x, y, false).unwrap());
+            wet.commit(&points, Some(&ground));
+            let _ = wet.take_dirty();
+            wet.finish(Some(&ground));
+            let changed = wet.take_dirty();
+            let mut result = blank.clone();
+            wet.merge(&mut result, [0, 0], false).unwrap();
+            (result, live, changed)
+        };
+        let (plain, raw, _) = paint(&Behaviours::default());
+        let (fixed, old, _) = paint(&Behaviours {
+            edge_follows_size: false,
+            ..wash()
+        });
+        assert_eq!(raw, old);
+        assert!(plain.f32_samples() == fixed.f32_samples());
+
+        let mut settings = wash();
+        let (result, live, _) = paint(&settings);
+        // On clear paper at full paint load the original alpha is the
+        // coverage. Shape it as one field, with no tile boundary.
+        let mut expected = Field::empty(RECT);
+        let before = plain.f32_samples().unwrap().as_chunks::<4>().0;
+        for (alpha, pixel) in expected.alpha.iter_mut().zip(before) {
+            *alpha = pixel[3];
+        }
+        Finish {
+            watercolor: settings.effective_watercolor(12.0),
+            edge_follows_size: true,
+            ..Finish::default()
+        }
+        .shape(&mut expected);
+        let pixels = result.f32_samples().unwrap().as_chunks::<4>().0;
+        for (i, &(x, y)) in samples.iter().enumerate() {
+            assert_eq!(live[i], pixels[(y * 128 + x) as usize]);
+        }
+        for (i, pixel) in pixels.iter().enumerate() {
+            assert!((pixel[3] - expected.alpha[i]).abs() < 1.0e-5, "pixel {i}");
+        }
+        for x in 0..2 {
+            assert!(live[x][0] < raw[x][0], "edge should darken");
+            assert!(live[x][3] > live[x + 2][3], "middle should lighten");
+            assert!(live[x + 2][3] > 0.0);
+        }
+
+        settings.watercolor.as_mut().unwrap().after_stroke = true;
+        let (deferred, preview, changed) = paint(&settings);
+        assert_eq!(preview, raw);
+        assert!(result.f32_samples() == deferred.f32_samples());
+        for x in [63, 64] {
+            assert!(changed.contains(&TileKey::of_pixel(x, 32)));
+        }
+    }
+}

@@ -888,6 +888,137 @@ fn a_sparse_preparation_clips_edges_and_merges_overlapping_copies_once() {
 }
 
 #[test]
+fn ribbon_preview_commit_replay_and_history_match_for_grayscale_and_wet_color() {
+    use sue_brush::paint::{Behaviours, Colors, PaperChoice, TextureChoice};
+    use sue_brush::raster::TipImage;
+    use sue_brush::replay::{self, ENGINE, Recorder};
+    use sue_brush::texture::{Paper, TextureSettings};
+    use sue_brush::worker::Canvas;
+    use sue_model::brush::{EngineKind, Mixing, Pick, PictureRef, TipSource};
+
+    let base = white(240, 96);
+    let path = [
+        Sample::new(Kind::Down, [24.0, 48.0], 0.0),
+        Sample::new(Kind::Move, [48.0, 48.0], 0.015),
+        Sample::new(Kind::Move, [96.0, 48.0], 0.03),
+        Sample::new(Kind::Move, [155.0, 48.0], 0.06),
+        Sample::new(Kind::Move, [216.0, 48.0], 0.09),
+        Sample::new(Kind::Up, [216.0, 48.0], 0.10),
+    ];
+    let rgb: Vec<u8> = (0..64)
+        .flat_map(|i| if i % 8 < 4 { [255, 0, 0] } else { [0, 0, 255] })
+        .collect();
+    for (color, wet) in [(false, false), (false, true), (true, true)] {
+        let mut preset = BrushPreset::new("Ribbon");
+        preset.engine = EngineKind::Ribbon;
+        preset.set(param::SIZE, 24.0);
+        preset.input.stabilization = 0;
+        preset.tip = TipSource::Images {
+            pictures: vec![PictureRef::Hash([1; 32])],
+            pick: Pick::Random,
+            keep_colors: color,
+        };
+        preset.color.tip = !color;
+        preset.color.hue = 0.75;
+        preset.mix = wet.then_some(Mixing {
+            amount: 0.6,
+            load: 0.8,
+            pull: 0.2,
+            blur: 0.0,
+        });
+        Behaviours {
+            texture: Some(TextureChoice {
+                paper: PaperChoice::Picture([2; 32]),
+                settings: TextureSettings {
+                    per_dab: true,
+                    ..TextureSettings::default()
+                },
+            }),
+            ..Behaviours::default()
+        }
+        .write_to(&mut preset);
+        let mut brush = Brush::new(preset.clone(), [0.0, 0.9, 0.0]);
+        brush.resources.pictures =
+            vec![TipImage::from_rgb8(8, 8, &[255; 64], &rgb).unwrap()].into();
+        brush.resources.paper = Some(Arc::new(Paper::from_texels(2, 2, &[0.5; 4]).unwrap()));
+        let mut recorder = Recorder::new(
+            ENGINE,
+            [9; 32],
+            &Settings::new(Device::MOUSE),
+            Colors {
+                main: brush.color,
+                sub: brush.sub_color,
+            },
+            Vec::new(),
+        );
+        let mut stroke = Stroke::on(
+            &brush,
+            recorder.settings(),
+            1,
+            Canvas {
+                snapshot: Some(base.clone()),
+                ..Canvas::default()
+            },
+        );
+        let live = stroke.live();
+        for (index, sample) in path.iter().enumerate() {
+            let mut queue = recorder.take(*sample).into_iter().collect();
+            stroke.update(&mut queue, None, None).unwrap();
+            if index == 1 {
+                // There cannot be a committed segment yet. The tail alone
+                // must show paper and paint, with the square end of a strip.
+                let p = live.pixel(34, 48).expect("visible provisional ribbon");
+                let darkest = *p[..3].iter().min().unwrap();
+                assert!(
+                    (90..250).contains(&darkest),
+                    "color={color}, wet={wet}, live={p:?}"
+                );
+                assert_eq!(live.pixel(18, 48).unwrap_or([255; 4]), [255; 4]);
+            }
+        }
+        let mut arena = Arena::new();
+        let layer = arena.spawn("layer", base.clone());
+        let edit = commit(&mut arena, layer, &stroke, [0, 0]);
+        assert!(!edit.is_empty(), "color={color}, wet={wet}");
+        let drawn = layer_bytes(&arena, layer);
+        for x in 28..210 {
+            let i = (48 * 240 + x) * 4;
+            assert_ne!(&drawn[i..i + 4], &[255; 4], "gap at {x}");
+        }
+        for (i, pixel) in drawn.as_chunks::<4>().0.iter().enumerate() {
+            let shown = live
+                .pixel(i as i64 % 240, i as i64 / 240)
+                .unwrap_or([255; 4]);
+            assert_eq!(
+                shown.as_slice(),
+                pixel,
+                "color={color}, wet={wet}, pixel={i}"
+            );
+        }
+        let mut again = base.clone();
+        replay::paint(
+            &recorder.finish(),
+            &preset,
+            brush.resources,
+            &mut again,
+            [0, 0],
+            false,
+        )
+        .unwrap();
+        assert!(
+            again.bytes().unwrap() == drawn,
+            "replay, color={color}, wet={wet}"
+        );
+        let mut history = UndoStack::new();
+        history.record(edit);
+        history.undo(&mut arena).unwrap();
+        assert!(base.bytes().unwrap() == layer_bytes(&arena, layer));
+        history.redo(&mut arena).unwrap();
+        assert!(drawn == layer_bytes(&arena, layer));
+    }
+}
+
+#[test]
 fn watercolor_pooling_replays_and_undoes_a_prepared_tiled_stroke() {
     use sue_brush::paint::{Behaviours, Colors, Resources, WatercolorEdge};
     use sue_brush::replay::{self, ENGINE, Recorder};

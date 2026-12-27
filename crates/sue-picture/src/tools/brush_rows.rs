@@ -211,6 +211,8 @@ pub struct PresetRows {
     /// (`crate::brush::legacy::shape`), when a person chose them; empty
     /// for the pictures the tip itself names.
     pub tips: Vec<u32>,
+    /// Input curves beyond the tip and thickness controls.
+    pub drivers: Drivers,
 }
 
 impl Default for PresetRows {
@@ -229,6 +231,7 @@ impl Default for PresetRows {
             gap: Gap::Normal,
             fixed_gap: 4.0,
             tips: Vec::new(),
+            drivers: Drivers::default(),
         }
     }
 }
@@ -288,6 +291,7 @@ impl PresetRows {
                 4.0
             },
             tips: Vec::new(),
+            drivers: Drivers::of_preset(preset),
         }
     }
 
@@ -306,6 +310,7 @@ impl PresetRows {
         let thickness = self.thickness.clamp(0.01, 1.0);
         preset.set(param::ASPECT, thickness);
         self.thickness_by.apply(preset);
+        self.drivers.apply(preset, false);
         put(preset, field::VERTICAL, flag(self.vertical));
         if self.vertical && self.directional() {
             // Narrow across: the same low tip turned a quarter.
@@ -455,6 +460,9 @@ impl BrushRows {
     }
 }
 
+mod drivers;
+pub use drivers::Drivers;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,6 +553,7 @@ mod tests {
             gap: Gap::Fixed,
             fixed_gap: 12.0,
             tips: Vec::new(),
+            drivers: Drivers::default(),
         };
         let mut preset = mixing();
         rows.apply(&mut preset, 0.1);

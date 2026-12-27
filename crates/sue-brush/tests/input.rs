@@ -664,6 +664,99 @@ fn a_slow_mouse_stroke_still_tapers_by_speed() {
     );
 }
 
+#[test]
+fn following_the_line_or_the_pen_keeps_the_tip_offset_past_a_full_turn() {
+    let samples = [
+        Sample {
+            tilt: Some([0.0, -0.5]),
+            ..Sample::new(Kind::Down, [0.0, 8.0], 0.0).pressing(1.0)
+        },
+        Sample::new(Kind::Move, [0.0, 0.0], 0.01).pressing(1.0),
+        Sample::new(Kind::Up, [0.0, 0.0], 0.02),
+    ];
+    // Both the stroke and the pen point up (270 degrees).
+    for (text, expected) in [
+        ("angle=135;follow=1", 45.0),
+        ("angle=135;follow_tilt=1", 45.0),
+        ("angle=270;follow=1;follow_tilt=1", 90.0),
+    ] {
+        let preset = BrushPreset::from_legacy_text(text);
+        let (points, frames) = run(&preset, Settings::new(Device::Pen), &samples, 1);
+        for path in [&frames[1], &points] {
+            assert!(path.len() > 1);
+            assert!(path.iter().all(|p| p.angle == expected), "{text}");
+        }
+    }
+}
+
+#[test]
+fn only_driven_tip_angles_outside_their_range_wrap() {
+    let samples = [
+        Sample::new(Kind::Down, [0.0; 2], 0.0),
+        Sample::new(Kind::Up, [0.0; 2], 0.01),
+    ];
+    let angle = |base, turn, on| {
+        let mut preset = BrushPreset::new("Turning tip");
+        preset.set(param::ANGLE, base);
+        preset.dynamics.extend([
+            Binding::new(param::ANGLE, input::PRESSURE)
+                .range(0.0, turn)
+                .added()
+                .switched(on),
+            Binding::new(param::HUE, input::PRESSURE)
+                .range(0.0, 405.0)
+                .added(),
+        ]);
+        let (points, _) = run(&preset, Settings::new(Device::MOUSE), &samples, 2);
+        assert_eq!(points[0].hue, 180.0);
+        points[0].angle
+    };
+    assert_eq!(angle(-135.0, -270.0, true), 315.0);
+    assert_eq!(angle(-135.0, 90.0, true), -45.0);
+    assert_eq!(angle(-90.0, -270.0, true), -360.0);
+    assert_eq!(angle(90.0, 270.0, true), 360.0);
+    assert_eq!(angle(405.0, 0.0, false), 360.0);
+    assert_eq!(angle(0.0, f32::INFINITY, true), 360.0);
+    assert!(angle(0.0, f32::NAN, true).is_nan());
+}
+
+#[test]
+fn dabs_interpolate_across_a_wrapped_tip_angle_by_the_short_turn() {
+    use sue_brush::paint::color::Jitter;
+    use sue_brush::paint::plan::{PlanSettings, Planner};
+
+    let mut preset = BrushPreset::new("Twisting tip");
+    preset.set(param::SIZE, 20.0).set(param::ANGLE, 135.0);
+    preset.dynamics.push(
+        Binding::new(param::ANGLE, input::TWIST)
+            .range(0.0, 360.0)
+            .added(),
+    );
+    let samples = [
+        Sample {
+            twist: Some(180.0),
+            ..Sample::new(Kind::Down, [0.0; 2], 0.0)
+        },
+        Sample {
+            twist: Some(270.0),
+            ..Sample::new(Kind::Move, [10.0, 0.0], 0.01)
+        },
+        Sample::new(Kind::Up, [10.0, 0.0], 0.02),
+    ];
+    // Keep only the two endpoints so the planner interpolates the dabs.
+    let mut settings = Settings::new(Device::MOUSE);
+    settings.step = Some(20.0);
+    let (points, _) = run(&preset, settings, &samples, 3);
+    assert_eq!(points.len(), 2);
+    assert_eq!((points[0].angle, points[1].angle), (315.0, 45.0));
+    let jitter = Jitter::new(preset.color, 0, [0.0; 3], [0.0; 3]);
+    let mut planner = Planner::new(PlanSettings::default(), 0, jitter, &[]);
+    let mut dabs = Vec::new();
+    planner.push_all(&points, &mut dabs);
+    assert_eq!(dabs[5].disc.at, [5.0, 0.0]);
+    assert_eq!(dabs[5].turn, sue_brush::raster::Turn::NONE);
+}
+
 // ---------------------------------------------------------------------
 // The same samples, however they come
 // ---------------------------------------------------------------------

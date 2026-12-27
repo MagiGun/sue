@@ -95,6 +95,28 @@ settings changes. It does not identify the current pointer, dialog or playhead.
     "points":[[40,100,0.2],[112,64,1],[185,108,0.3]]}
    ```
 
+   To model a pen, add both tilt axes after pressure, then optional twist.
+   Each tilt axis ranges from -1 to 1. Twist is in degrees from 0 to 360.
+   Omitted angles retain the last values in the stroke. The first point
+   starts upright unless you give angles. The optional `speed` is in
+   layer pixels per second, from 100 to 12000. The default is 1500.
+
+   ```json
+   {"layer":"LAYER","preset":"sue.pencil.pencil","size":28,
+    "controls":{"size":{"input":"tilt","min":0.2},
+                "flow":{"input":"pressure","min":0.1}},
+    "points":[[18,48,0.2,0,0],[92,25,1,-0.6,0.5],[190,72,0.45,0,0]]}
+   ```
+
+   Look up the available controls and inputs in the live `sue_ink`
+   schema. Each override replaces the preset's bindings for just that
+   parameter. The endpoints multiply the base amount, except for
+   `angle`, which adds degrees. Swap endpoints to reverse a response.
+   A `strokes` entry can change individual controls inherited from a
+   batch. These settings affect this call only. A round, uniform tip
+   can look the same at any rotation. Try `sue.pen.calligraphy` with
+   `"controls":{"angle":{"input":"twist"}}` to see barrel rotation.
+
    A paint response includes a `seed`. To reuse the same texture and pressure
    variations on another layer, send that integer back at the top level with
    the same points, style and stroke order. A seed can be 0 to 4294967295.

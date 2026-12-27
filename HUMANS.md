@@ -2547,3 +2547,17 @@ approve on the drawing screen. The controller shows the active tool,
 colors, size, zoom and animation position. After a tap it tells you if
 Sue applied the change. On the web, use another window in the same
 browser profile. Use the local network option only on a trusted network.
+
+### Brush flow and pen direction
+
+Select a drawing tool and open its detailed settings. Use the dynamics
+button beside Flow, Brush density or Paper grain to choose pen pressure,
+tilt or speed. Lower the minimum and vary your pressure as you draw. A
+paper texture must be active to see grain. Zero removes the grain. With
+the paper applied once per stroke, the strength can still vary from
+one end to the other.
+
+A pressure curve imported with a brush can be more complex than the
+controls in this panel. Editing unrelated settings keeps that curve.
+The local MCP guide has examples of tilting and rotating the pen with
+a reproducible seed. These options do not change your saved brush.

@@ -18,6 +18,7 @@
 
 mod generate;
 mod paper;
+mod strength;
 mod tooth;
 mod wet;
 
@@ -194,6 +195,7 @@ pub struct StrokeTexture {
     settings: TextureSettings,
     origin: [f32; 2],
     surface: Surface,
+    strength: Option<Box<strength::Strength>>,
 }
 
 impl StrokeTexture {
@@ -250,6 +252,19 @@ impl StrokeTexture {
             settings,
             origin,
             surface,
+            strength: None,
+        }
+    }
+
+    pub(crate) fn enable_driver(&mut self, diameter: f32) {
+        if !self.per_dab() {
+            self.strength = Some(Box::new(strength::Strength::new(diameter)));
+        }
+    }
+
+    pub(crate) fn record_driver(&mut self, points: &[crate::input::StrokePoint], tail: bool) {
+        if let Some(field) = self.strength.as_mut() {
+            field.record(points, tail);
         }
     }
 
@@ -265,6 +280,7 @@ impl StrokeTexture {
         };
         Texture {
             origin: self.origin,
+            strength: self.strength.as_deref(),
             grain,
             wash,
             ..Texture::new(&self.paper, self.settings)
@@ -284,6 +300,7 @@ pub struct Texture<'a> {
     origin: [f32; 2],
     grain: Option<Grain>,
     wash: Option<&'a Wash>,
+    strength: Option<&'a strength::Strength>,
     gain: f32,
 }
 
@@ -318,6 +335,7 @@ impl<'a> Texture<'a> {
             origin: [0.0; 2],
             grain: None,
             wash: None,
+            strength: None,
             gain,
         }
     }
@@ -381,7 +399,10 @@ impl<'a> Texture<'a> {
     /// with the settings' strength.
     #[must_use]
     pub fn apply(&self, coverage: f32, p: [f32; 2]) -> f32 {
-        self.apply_with(coverage, p, self.settings.strength)
+        let strength = self.strength.map_or(self.settings.strength, |field| {
+            field.at(p, self.settings.strength)
+        });
+        self.apply_with(coverage, p, strength)
     }
 
     /// [`Self::apply`] with `strength` (0 to 1) in place of the

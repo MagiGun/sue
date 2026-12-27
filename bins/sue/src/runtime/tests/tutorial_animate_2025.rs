@@ -3190,18 +3190,32 @@ fn seen_v20_brush_size_dynamics_offers_pressure_tilt_velocity_random() {
     let mut paint = tutorial("tut25-v20");
     press_key(&mut paint, egui::Key::P, Modifiers::NONE);
     click_named(&mut paint, "Tool Property");
-    let named = look(&mut paint);
-    let dynamics = named
-        .iter()
-        .find(|(name, rect)| name.contains("ynamics") && rect.left() < 400.0)
-        .map(|(_, rect)| *rect)
-        .unwrap_or_else(|| {
-            let names: Vec<&String> = named.iter().map(|(name, _)| name).collect();
-            panic!("the Brush Size dynamics button: {names:?}")
-        });
-    click(&mut paint, dynamics.center());
-    for text in ["Pen pressure", "Tilt", "Velocity", "Random"] {
-        assert!(shows(&paint, text), "{text}: {:?}", paint.texts);
+    for label in ["Brush Size", "Flow", "Paper grain"] {
+        // Query the named input, even when the palette lays out additional
+        // dynamics buttons below the visible part of its scroll area.
+        let named = look(&mut paint);
+        let key = named
+            .iter()
+            .find(|(name, rect)| {
+                name.contains(label) && name.contains("Dynamics") && rect.left() < 400.
+            })
+            .map(|p| p.0.clone())
+            .unwrap_or_else(|| panic!("No {label} dynamics button in {named:?}"));
+        let dynamics = reveal(&mut paint, &key);
+        click(&mut paint, dynamics.center());
+        for text in ["Pen pressure", "Tilt", "Velocity", "Random"] {
+            assert!(
+                shows(&paint, text),
+                "{label} should show {text}: {:?}",
+                paint.texts
+            );
+        }
+        press_key(&mut paint, egui::Key::Escape, Modifiers::NONE);
+        paint.settle(3);
+        assert!(
+            !shows(&paint, "Pen pressure"),
+            "the {label} response panel stays open"
+        );
     }
 }
 

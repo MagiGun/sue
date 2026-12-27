@@ -545,6 +545,45 @@ fn a_stroke_drawn_kept_saved_and_read_back_paints_the_same_bytes() {
 }
 
 #[test]
+fn a_tilt_driven_picture_tip_replays_at_the_wrapped_angle() {
+    let mut preset = BrushPreset::new("Tilted blot");
+    preset.engine = EngineKind::Dab;
+    preset.tip = TipSource::Images {
+        pictures: vec![PictureRef::Hash([7; 32])],
+        pick: Pick::Sequence,
+        keep_colors: false,
+    };
+    preset.set(param::SIZE, 48.0).set(param::ANGLE, 135.0);
+    preset.dynamics.push(
+        Binding::new(param::ANGLE, input::TILT_DIRECTION)
+            .range(0.0, 360.0)
+            .added(),
+    );
+    let mut case = Case::new("Tilted blot", preset);
+    case.pictures = true;
+    let at = [128.0, 48.0];
+    let samples = [
+        Sample {
+            tilt: Some([0.0, -0.5]),
+            ..Sample::new(Kind::Down, at, 0.0).pressing(1.0)
+        },
+        Sample::new(Kind::Up, at, 0.01),
+    ];
+    let mut live = layer(false);
+    let kept = draw_live(&case, &samples, 1, &mut live);
+    let read = StoredStroke::from_bytes(&kept.to_bytes()).expect("the stroke reads");
+    assert_eq!(repaint(&case, &read).bytes(), live.bytes());
+
+    // The asymmetric blot distinguishes 135 + 270 degrees from a tip
+    // that stopped at 360, even if live painting and replay both did so.
+    case.preset.dynamics.clear();
+    case.preset.set(param::ANGLE, 45.0);
+    assert_eq!(repaint(&case, &read).bytes(), live.bytes());
+    case.preset.set(param::ANGLE, 360.0);
+    assert_ne!(repaint(&case, &read).bytes(), live.bytes());
+}
+
+#[test]
 fn how_the_samples_came_in_frames_does_not_change_the_bytes() {
     let case = &cases()[0];
     let samples = wave(24.0, 232.0, 48.0, 0.6, 3.0);

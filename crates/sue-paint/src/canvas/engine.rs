@@ -295,8 +295,13 @@ pub(crate) fn brush_of(sub: &SubTool, eraser: bool, round: bool) -> Option<LineB
     if let Some(behaviours) = &sub.behaviours {
         apply_behaviours(preset, behaviours, sub.tip.grain);
     }
-    if !round && let Some(rows) = &sub.brush_rows.preset {
-        crate::brush_rows::apply_preset_rows(&mut brush, rows, &tip);
+    if let Some(rows) = &sub.brush_rows.preset {
+        if round {
+            rows.drivers.apply(&mut brush.preset, true);
+            brush.preset.set(param::DENSITY, rows.density.clamp(0., 1.));
+        } else {
+            crate::brush_rows::apply_preset_rows(&mut brush, rows, &tip);
+        }
     }
     // A paper and the pictures of the second tip travel with the
     // primary tips, so vector lines replay without the local library.
@@ -414,19 +419,15 @@ fn anti_overflow(
 }
 
 /// `preset` with the paint behaviours Sub Tool Detail set. The texture's
-/// strength stays the tip's Paper grain (`grain`, 0 to 1), the row
-/// Tool Property has always shown for it; a paper chosen where there was
-/// none takes it at full strength while the grain is still 0.
+/// strength comes from the Paper grain row, including a deliberate zero.
 pub(crate) fn apply_behaviours(
     preset: &mut BrushPreset,
     behaviours: &sue_brush::paint::Behaviours,
     grain: f32,
 ) {
-    let had = preset.texture.is_some();
     behaviours.write_to(preset);
     if preset.texture.is_some() {
-        let strength = if had || grain > 0.0 { grain } else { 1.0 };
-        preset.set(param::TEXTURE_STRENGTH, strength);
+        preset.set(param::TEXTURE_STRENGTH, grain.clamp(0., 1.));
     }
 }
 

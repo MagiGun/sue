@@ -1011,7 +1011,8 @@ fn make_builtin() -> Vec<BrushPreset> {
 /// `true` when the 0.0.75 text has a word for `binding` (size and
 /// opacity following pressure, speed, tilt or chance; the turn following
 /// the direction, the pen's lean or chance).
-fn legacy_says(binding: &Binding) -> bool {
+#[must_use]
+pub fn legacy_says(binding: &Binding) -> bool {
     let multiplied = binding.combine != sue_model::brush::Combine::Add;
     match binding.param.as_str() {
         param::SIZE | param::OPACITY => {

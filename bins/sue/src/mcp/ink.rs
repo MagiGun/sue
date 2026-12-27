@@ -13,6 +13,8 @@ use sue_model::{BrushPreset, class, picture};
 use sue_paint::{brush::engine, color, doc, three, tools::Tool, vector};
 use sue_wm::{AppletContext, ArenaEdit};
 
+mod pen;
+
 const STROKES: usize = 64;
 const POINTS: usize = 4096;
 const MAX_SIZE: f64 = 512.;
@@ -24,11 +26,14 @@ pub(super) fn schema() -> Value {
         "preset": {"type":"string", "description":"Exact ID from action=list. Defaults to the first Pen preset."},
         "size": {"type":"number", "minimum":0.1, "maximum":MAX_SIZE, "description":"Diameter in layer pixels. Defaults to preset size."},
         "color": {"type":"string", "pattern":"^#[0-9a-fA-F]{6}$", "description":"sRGB #RRGGBB, default black."},
+        "speed": {"type":"number", "minimum":100, "maximum":12000, "default":1500, "description":"Approximate travel in source pixels per second before tablet sampling."},
+        "controls": pen::controls(),
         "points": {
             "type":"array", "minItems":1, "maxItems":POINTS,
-            "description":"One stroke. Each point is [x,y] or [x,y,pressure] in source layer pixels from top left. X grows right, Y down. Pressure is 0 to 1, default 1. One point makes a dot.",
-            "items":{"type":"array", "minItems":2, "maxItems":3, "items":{"type":"number", "minimum":0},
-                "prefixItems":[{"type":"number", "minimum":0}, {"type":"number", "minimum":0}, {"type":"number", "minimum":0, "maximum":1}]}
+            "description":"One stroke. Use [x,y], [x,y,pressure], [x,y,pressure,tiltX,tiltY] or [x,y,pressure,tiltX,tiltY,twist]. Source pixels start at top left, right and down. Pressure is 0 to 1 (default 1). Tilt is -1 to 1 per axis. Twist is 0 to 360 degrees. Omitted tilt and twist carry forward from upright, 0 degrees. One point makes a dot.",
+            "items":{"type":"array", "minItems":2, "maxItems":6, "not":{"minItems":4,"maxItems":4},"items":{"type":"number"},
+                "prefixItems":[{"type":"number", "minimum":0}, {"type":"number", "minimum":0}, {"type":"number", "minimum":0, "maximum":1},
+                    {"type":"number","minimum":-1,"maximum":1},{"type":"number","minimum":-1,"maximum":1},{"type":"number","minimum":0,"maximum":360}]}
         }
     });
     let mut properties = style.clone();
@@ -38,7 +43,7 @@ pub(super) fn schema() -> Value {
     properties["seed"] = json!({"type":"integer", "minimum":0, "maximum":u32::MAX, "description":"Optional batch seed for reproducible texture and dynamics. Use the returned seed on another layer to repeat the same stroke or batch."});
     properties["strokes"] = json!({
         "type":"array", "minItems":1, "maxItems":STROKES,
-        "description":"Instead of points, paint several strokes in order. Each can override preset, size or color.",
+        "description":"Instead of points, paint several strokes in order. Each can override preset, size, color, speed or individual brush controls.",
         "items":{"type":"object", "properties":style, "additionalProperties":false, "required":["points"]}
     });
     json!({
@@ -72,7 +77,8 @@ fn list(args: &Value) -> Result<Value, String> {
         let text = format!("{} {} {}", p.id, p.name, p.group).to_lowercase();
         query.split_whitespace().all(|word| text.contains(word))
     }).map(|p| json!({
-        "id":p.id, "name":p.name, "group":p.group, "size":p.value(param::SIZE), "erase":p.erase
+        "id":p.id, "name":p.name, "group":p.group, "size":p.value(param::SIZE), "erase":p.erase,
+        "dynamics": p.dynamics.iter().filter(|b| b.on).map(|b| json!({"parameter":b.param,"input":b.input})).collect::<Vec<_>>()
     })).collect();
     Ok(json!({"presets":matches}))
 }
@@ -102,6 +108,7 @@ struct Style {
     preset: BrushPreset,
     size: Option<f32>,
     rgb: [f32; 3],
+    pen: pen::Pen,
 }
 
 impl Style {
@@ -140,7 +147,13 @@ impl Style {
                 .ok_or("color must be #RRGGBB.")?,
             None => parent.map_or([0.; 3], |p| p.rgb),
         };
-        Ok(Self { preset, size, rgb })
+        let pen = pen::Pen::read(args, parent.map(|s| &s.pen))?;
+        Ok(Self {
+            preset,
+            size,
+            rgb,
+            pen,
+        })
     }
 
     fn brush(&self) -> Result<vector::LineBrush, String> {
@@ -158,6 +171,7 @@ impl Style {
         if let Some(size) = self.size {
             brush.preset.set(param::SIZE, size);
         }
+        self.pen.apply(&mut brush.preset);
         Ok(brush)
     }
 }
@@ -199,8 +213,8 @@ impl Stroke {
         for point in points {
             let p = point
                 .as_array()
-                .filter(|p| matches!(p.len(), 2 | 3))
-                .ok_or("Expected [x,y] or [x,y,pressure].")?;
+                .filter(|p| matches!(p.len(), 2 | 3 | 5 | 6))
+                .ok_or("Expected [x,y], with optional pressure, tilt pair and twist.")?;
             let coordinate = |i: usize| {
                 p[i].as_f64()
                     .map(|n| n as f32)
@@ -215,6 +229,7 @@ impl Stroke {
                     .ok_or("Pressure must be between 0 and 1.")? as f32,
                 None => 1.,
             };
+            let pose = pen::Pose::read(p, previous)?;
             if let Some(last) = previous {
                 let distance = f64::from((pos[0] - last.pos[0]).hypot(pos[1] - last.pos[1]));
                 budget.length += distance;
@@ -224,16 +239,24 @@ impl Stroke {
                 }
                 // Supply intermediate packets at Sue's sampling rate. Without
                 // them a two-point pressure ramp is filtered as a single spike.
-                let ticks = (distance * RATE / 1500.).ceil().max(1.) as u32;
+                let ticks = (distance * RATE / style.pen.speed).ceil().max(1.) as u32;
                 let start = last.pressure.unwrap_or(1.);
                 for tick in 1..=ticks {
                     let t = tick as f32 / ticks as f32;
                     let xy = [0, 1].map(|i| last.pos[i] + (pos[i] - last.pos[i]) * t);
                     let sample = Sample::new(Kind::Move, xy, last.time + f64::from(tick) / RATE);
-                    samples.push(sample.pressing(start + (pressure - start) * t));
+                    samples.push(pose.at(
+                        sample.pressing(start + (pressure - start) * t),
+                        previous,
+                        t,
+                    ));
                 }
             } else {
-                samples.push(Sample::new(Kind::Down, pos, 0.).pressing(pressure));
+                samples.push(pose.at(
+                    Sample::new(Kind::Down, pos, 0.).pressing(pressure),
+                    None,
+                    1.,
+                ));
             }
             previous = samples.last().copied();
         }
@@ -267,7 +290,10 @@ fn strokes(args: &Value, size: [u32; 2]) -> Result<Vec<Stroke>, String> {
             batch
                 .iter()
                 .map(|s| {
-                    fields(s, &["points", "color", "size", "preset"])?;
+                    fields(
+                        s,
+                        &["points", "color", "size", "preset", "controls", "speed"],
+                    )?;
                     Stroke::read(
                         Style::read(s, Some(&style))?,
                         &s["points"],
@@ -392,7 +418,8 @@ pub(super) fn run(
     fields(
         args,
         &[
-            "action", "layer", "points", "strokes", "color", "size", "preset", "seed",
+            "action", "layer", "points", "strokes", "color", "size", "preset", "seed", "controls",
+            "speed",
         ],
     )?;
     let layer = args["layer"]
@@ -430,6 +457,105 @@ mod tests {
         create.apply(&mut arena).unwrap();
         let id = picture::layers(&arena, picture)[0];
         (arena, picture, id)
+    }
+
+    #[test]
+    fn ink_interpolates_the_short_turn_and_inherits_only_requested_controls() {
+        let batch = json!({"size":24,"speed":400,"controls":{
+            "size":{"input":"tilt","min":0.1},
+            "angle":{"input":"twist"},
+            "flow":{"input":"speed","min":1.0,"max":0.2}
+        },"strokes":[
+            {"points":[[8,20,1,-1,0,350],[108,20,1,1,0,10],[128,20]]},
+            {"points":[[8,40],[108,40]],"speed":800,"controls":{"size":{"input":"pressure"}}}
+        ]});
+        let strokes = strokes(&batch, [256, 128]).unwrap();
+        let first = &strokes[0];
+        assert_eq!(first.samples.len(), 122);
+        assert_eq!(first.samples[50].tilt, Some([0., 0.]));
+        assert_eq!(first.samples[50].twist, Some(0.));
+        assert_eq!(first.samples[120].tilt, Some([1., 0.]));
+        assert_eq!(first.samples[120].twist, Some(10.));
+        assert_eq!(strokes[1].samples.len(), 52);
+        let base = first.style.brush().unwrap().preset;
+        let second = strokes[1].style.brush().unwrap().preset;
+        let drivers = |brush: &BrushPreset, key: &str| {
+            brush
+                .dynamics
+                .iter()
+                .filter(|d| d.param == key)
+                .map(|d| d.input.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drivers(&base, "size"), ["tilt"]);
+        assert_eq!(drivers(&second, "size"), ["pressure"]);
+        assert_eq!(drivers(&second, "flow"), ["speed"]);
+        assert_eq!(drivers(&second, "angle"), ["twist"]);
+        assert_eq!(
+            base.dynamics
+                .iter()
+                .find(|d| d.param == "angle")
+                .unwrap()
+                .max,
+            360.
+        );
+    }
+
+    #[test]
+    fn ink_tilt_controls_real_diameter_without_touching_the_preset() {
+        let (mut arena, picture, layer) = canvas();
+        let batch = json!({"controls":{"size":{"input":"tilt","min":0.1}},
+            "size":30,"points":[[10,32,1,0,0],[220,32,1,0,-1]]});
+        let (edit, _, _) = draw(&arena, picture, layer, &batch).unwrap();
+        let mut history = UndoStack::new();
+        history.apply(&mut arena, edit).unwrap();
+        let bytes = doc::raster(&arena, layer).unwrap().bytes().unwrap();
+        let width = |x: usize| {
+            (0..64)
+                .filter(|y| bytes[(*y * 256 + x) * 4 + 3] > 64)
+                .count()
+        };
+        assert!(width(185) > 2 * width(42));
+        let plain = strokes(&json!({"points":[[45,55]]}), [256, 128]).unwrap();
+        assert!(
+            !plain[0]
+                .style
+                .brush()
+                .unwrap()
+                .preset
+                .dynamics
+                .iter()
+                .any(|d| d.input == "tilt")
+        );
+        history.undo(&mut arena).unwrap();
+        assert!(
+            doc::raster(&arena, layer)
+                .unwrap()
+                .bytes()
+                .unwrap()
+                .iter()
+                .all(|&b| b == 0)
+        );
+    }
+
+    #[test]
+    fn ink_rejects_partial_or_out_of_bounds_pen_parameters_as_a_batch() {
+        let tap = json!({"points":[[21,22]]});
+        for bad in [
+            json!({"points":[[8,9,1,0.1]]}),
+            json!({"points":[[8,9,1,-1.1,0.1]]}),
+            json!({"points":[[8,9,1,0,0,361]]}),
+            json!({"points":[[8,9]],"speed":0}),
+            json!({"points":[[8,9]],"controls":{"size":{"input":"pressure","max":1.1}}}),
+            json!({"points":[[8,9]],"controls":{"flow":{"input":"unknown"}}}),
+            json!({"points":[[8,9]],"controls":{"scatter":{"input":"pressure"}}}),
+            json!({"points":[[8,9]],"controls":{"angle":{"input":"twist","amount":1}}}),
+        ] {
+            assert!(
+                strokes(&json!({"strokes":[tap,bad]}), [256, 128]).is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

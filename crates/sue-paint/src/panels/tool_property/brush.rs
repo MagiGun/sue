@@ -9,6 +9,45 @@ use sue_wm::ui::{Space, TextRole};
 use super::{Category, Rows, small_text};
 use crate::brush::{Dynamics, Jitter, TaperMode};
 
+/// Flow and brush density use the same pen controls as size. An imported
+/// formula with several bindings for one input still gets its base slider.
+pub(super) fn amount_row(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    id: &str,
+    label: &str,
+    value: &mut f32,
+    drivers: &mut crate::tools::brush_rows::Drivers,
+) -> bool {
+    use sue_model::brush::param;
+    let (category, key) = match id {
+        "flow" => (Category::Stroke, param::FLOW),
+        "paper-grain" => (Category::Texture, param::TEXTURE_STRENGTH),
+        _ => (Category::BrushTip, param::DENSITY),
+    };
+    let Some(mut curve) = drivers.controls(key) else {
+        return rows.percent(ui, id, category, label, value, 0., 100.);
+    };
+    let mut percent = *value * 100.;
+    let changed = dynamic_row(
+        ui,
+        rows,
+        id,
+        category,
+        label,
+        &mut percent,
+        0.0..=100.0,
+        " %",
+        false,
+        &mut curve,
+        |_, _| {},
+    );
+    if changed {
+        *value = percent / 100.;
+    }
+    drivers.update(key, &curve) || changed
+}
+
 /// A slider row with a dynamics button at its end (Brush Size and Opacity,
 /// as in Clip Studio Paint): the button is lit while the pen changes the
 /// setting and opens its dynamics. `extra` adds the setting's own options

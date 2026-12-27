@@ -130,16 +130,21 @@ impl Shape for Ribbon<'_> {
     }
 
     fn coverage(&self, p: [f32; 2]) -> f32 {
-        self.sample_at(p, false).0
+        self.sample_at(p, false).map_or(0.0, |sample| sample.alpha)
     }
 }
 
-impl Ribbon<'_> {
-    pub(crate) fn sample_color(&self, p: [f32; 2]) -> (f32, Option<[f32; 3]>) {
-        self.sample_at(p, true)
-    }
+/// The nearest part of the strip and its sample. Paint can interpolate
+/// pen values here without a second search through the path.
+pub(crate) struct RibbonSample {
+    pub alpha: f32,
+    pub rgb: Option<[f32; 3]>,
+    pub segment: usize,
+    pub t: f32,
+}
 
-    fn sample_at(&self, p: [f32; 2], color: bool) -> (f32, Option<[f32; 3]>) {
+impl Ribbon<'_> {
+    pub(crate) fn sample_at(&self, p: [f32; 2], color: bool) -> Option<RibbonSample> {
         let mut best: Option<Nearest> = None;
         for (segment, w) in self.points.windows(2).enumerate() {
             let (a, b) = (w[0].disc.at, w[1].disc.at);
@@ -161,11 +166,9 @@ impl Ribbon<'_> {
                 });
             }
         }
-        let Some(near) = best else {
-            return (0.0, None);
-        };
+        let near = best?;
         if !self.paint.contains(&near.segment) {
-            return (0.0, None);
+            return None;
         }
         let last = self.points.len() - 2;
         // Square ends, antialiased like a hard rim: how far past the
@@ -180,7 +183,7 @@ impl Ribbon<'_> {
         }
         let end = (0.5 - past).clamp(0.0, 1.0);
         if end <= 0.0 {
-            return (0.0, None);
+            return None;
         }
         let (from, to) = (self.points[near.segment], self.points[near.segment + 1]);
         let t = near.t.clamp(0.0, 1.0);
@@ -195,7 +198,7 @@ impl Ribbon<'_> {
             near.distance
         };
         if radius <= 0.0 || distance > radius + self.fringe(radius) {
-            return (0.0, None);
+            return None;
         }
         let strength = from.disc.strength + (to.disc.strength - from.disc.strength) * t;
         let along = from.arc + (to.arc - from.arc) * t;
@@ -216,7 +219,12 @@ impl Ribbon<'_> {
         } else {
             (self.image.sample(tx, ty, footprint, true), None)
         };
-        (alpha * strength * end, rgb)
+        Some(RibbonSample {
+            alpha: alpha * strength * end,
+            rgb,
+            segment: near.segment,
+            t,
+        })
     }
 }
 
