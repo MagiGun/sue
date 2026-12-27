@@ -1048,6 +1048,9 @@ fn binding_preview_opens_at_the_page_turns_and_closes() {
 
 // ----- Frames and balloons (P4-15) --------------------------------------------
 
+mod boundaries;
+mod style;
+
 /// The canvas' frame border layer (the topmost) and the panels of every
 /// frame border layer, bottom first (each frame drawn with the tool is in
 /// a frame folder of its own).

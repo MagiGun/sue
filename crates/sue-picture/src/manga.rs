@@ -23,6 +23,9 @@ pub const PANELS: &str = "frame.panels";
 pub const BORDER: &str = "frame.border";
 /// A frame layer's gap between panels when divided, in pixels (`Float`).
 pub const GUTTER: &str = "frame.gutter";
+
+pub mod style;
+
 /// The class of a balloon layer.
 pub const BALLOON: &str = "sue.paint.balloon";
 /// A balloon layer's shapes (`Text`, see [`encode_shapes`]).

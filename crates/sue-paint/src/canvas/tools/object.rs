@@ -106,7 +106,7 @@ impl SuePaint {
         if picks(PICKS_COMIC) && self.on_comic_layer(&cx.world.arena) {
             // Frame borders and effect lines: their panels, corners and
             // ends move.
-            let reach = 10.0 / zoom.max(0.01);
+            let reach = self.grab_reach / zoom.max(0.01);
             self.gesture = self.comic_object_at(p, reach, modifiers.shift, &cx.world.arena);
             return;
         }

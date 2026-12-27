@@ -773,11 +773,16 @@ impl SuePaint {
             return None;
         }
         let picks = |bit: u8| sub.objects & bit != 0;
-        if (picks(PICKS_COMIC) && self.on_comic_layer(arena))
-            || (picks(PICKS_3D)
-                && self
-                    .layer()
-                    .is_some_and(|layer| crate::three::is_3d(arena, layer)))
+        if picks(PICKS_COMIC) && self.on_comic_layer(arena) {
+            let p = view.to_picture(viewport, size, pos);
+            return self
+                .boundary_cursor(arena, p, reach / view.zoom.max(0.01))
+                .map(|cursor| (None, cursor));
+        }
+        if picks(PICKS_3D)
+            && self
+                .layer()
+                .is_some_and(|layer| crate::three::is_3d(arena, layer))
         {
             return None;
         }

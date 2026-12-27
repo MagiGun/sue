@@ -968,7 +968,7 @@ impl SuePaint {
         &mut self,
         ui: &mut Ui,
         tool: Tool,
-        arena: &sue_core::Arena,
+        cx: &mut sue_wm::AppletContext<'_>,
         theme: &Theme,
     ) -> Option<&'static str> {
         // A transform open: its settings, whatever the tool (not Move
@@ -977,6 +977,10 @@ impl SuePaint {
             self.transform_properties(ui, theme);
             return None;
         }
+        if tool == Tool::Operation && self.frame_line_properties(ui, cx, theme) {
+            return None;
+        }
+        let arena = &cx.world.arena;
         if tool == Tool::Operation
             && let Some(folder) = self.camera_folder(arena)
         {

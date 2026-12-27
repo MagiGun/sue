@@ -5923,3 +5923,6 @@ inner-border-height = Inner border height
 
 use-frame-preferences = Space of frame border in Preferences
 frame-preferences-hint = Use the gutters in Settings, Layer/Frame. Edit a width here to set both for this tool only.
+
+frame-keep-gutters = Keep gutters aligned
+frame-horizontal-adjacent = Horizontal & adjacent
