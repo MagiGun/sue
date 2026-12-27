@@ -7,6 +7,7 @@ use egui::{Pos2, vec2};
 use sue_platform::{FormFactor, NoTextures};
 use sue_wm::AppletId;
 
+mod balloons;
 mod hub;
 mod menus;
 mod p6_anim;

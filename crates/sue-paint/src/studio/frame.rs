@@ -47,6 +47,7 @@ impl SuePaint {
             .unwrap_or(0)
             .min(self.docs.len().saturating_sub(1));
         for (index, doc) in self.docs.iter_mut().enumerate() {
+            doc.follow_lasso(arena);
             // The version drives the modified dot and quit prompt even
             // when another picture is active. Track only changed linked
             // sources here and defer the actual rendering until shown.
@@ -80,6 +81,7 @@ impl SuePaint {
                     .as_ref()
                     .is_some_and(|selection| selection.size() != size)
             {
+                doc.selection_history = Default::default();
                 doc.selection = None;
                 doc.edges = None;
             }

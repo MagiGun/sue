@@ -1048,7 +1048,7 @@ impl SuePaint {
         };
         let (Some(lettering), Some([x0, y0, x1, y1])) = (
             crate::lettering::Lettering::of(entity),
-            crate::lettering::area_of(entity),
+            crate::comic::balloons::word_box(entity),
         ) else {
             return;
         };

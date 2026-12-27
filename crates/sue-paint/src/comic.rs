@@ -14,7 +14,7 @@ use crate::brush::AntiAlias;
 use crate::doc;
 use crate::manga::{self, Panel, Shape};
 use crate::studio::SuePaint;
-use crate::tools::{SubTool, Tool};
+use crate::tools::{FrameLayers, SubTool, Tool};
 
 type Edit = sue_core::txn::Batch<sue_core::Arena>;
 
@@ -32,6 +32,8 @@ pub(crate) use crate::tools::{
 #[derive(Clone, Debug)]
 pub(crate) enum ComicEdit {
     Boundary(Box<edges::Boundary>),
+    /// A speech balloon, its tail tip, or just the words.
+    Balloon(balloons::Drag),
     /// A panel moved, or one of its corners.
     Panel {
         layer: EntityId,
@@ -56,6 +58,7 @@ impl ComicEdit {
     pub(crate) fn to(&mut self, p: Pos2, snap: bool) {
         match self {
             Self::Boundary(edit) => edit.drag(p, snap),
+            Self::Balloon(drag) => drag.to(p),
             Self::Panel {
                 base,
                 now,
@@ -67,8 +70,10 @@ impl ComicEdit {
                 let by = [p.x - start[0], p.y - start[1]];
                 let mut moved = base.clone();
                 if let Some(points) = moved.get_mut(*panel) {
-                    for (index, point) in points.iter_mut().enumerate() {
-                        if corner.is_none_or(|corner| corner == index) {
+                    if let Some(corner) = *corner {
+                        shapes::move_corner(points, corner, by);
+                    } else {
+                        for point in points {
                             *point = [point[0] + by[0], point[1] + by[1]];
                         }
                     }
@@ -99,6 +104,7 @@ impl ComicEdit {
     pub(crate) fn outlines(&self) -> Vec<Vec<[f32; 2]>> {
         match self {
             Self::Boundary(edit) => edit.outlines(),
+            Self::Balloon(drag) => drag.outlines(),
             Self::Panel { now, panel, .. } => now.get(*panel).cloned().into_iter().collect(),
             Self::Effect { now, .. } => vec![effect_outline(now)],
         }
@@ -121,6 +127,8 @@ pub(crate) fn effect_outline(lines: &manga::EffectLines) -> Vec<[f32; 2]> {
         })
         .collect()
 }
+
+pub(crate) mod shapes;
 
 /// A frame border layer's settings when it is made.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +192,8 @@ impl FrameSpec {
         true
     }
 }
+
+pub(crate) mod balloons;
 
 /// A balloon layer's line color, `#rrggbb` (`Text`). Saved data: never
 /// renamed without a migration. A layer without it has black lines.
@@ -630,7 +640,13 @@ impl SuePaint {
                     borders.inner
                 });
             let panel = manga::rectangle([left, top], [right, bottom]);
-            if self.add_frame_folder(cx, panel, &spec, false, &tr!("new-frame-border-folder")) {
+            if self.add_frame_folder(
+                cx,
+                panel,
+                &spec,
+                FrameLayers::default(),
+                &tr!("new-frame-border-folder"),
+            ) {
                 // A custom tool layout may move the cutter to another slot.
                 let cutter = crate::commands::subtool::find(
                     &self.toolbox,
@@ -748,18 +764,45 @@ impl SuePaint {
     ) {
         let (a, b) = ([from.x, from.y], [to.x, to.y]);
         if sub.mode == 1 {
-            self.cut_frame(cx, sub, a, b);
+            self.cut_frame(cx, sub, &[a, b]);
             return;
         }
         if (b[0] - a[0]).abs() < 4.0 || (b[1] - a[1]).abs() < 4.0 {
             return;
         }
-        self.add_panel(cx, manga::rectangle(a, b), sub, &tr!("rectangle-frame"));
+        if sub.adjust_angle
+            && let Some(picture) = self.picture()
+        {
+            self.select_turn = Some(crate::studio::SelectTurn {
+                picture,
+                sub: Box::new(sub.clone()),
+                op: crate::select::Op::Replace,
+                from,
+                to,
+            });
+            return;
+        }
+        self.frame_figure(cx, shapes::figure(sub, from, to, 0.0), sub);
     }
 
-    /// Try the active frame first, then visible frames under the drag.
+    pub(crate) fn frame_figure(&mut self, cx: &mut AppletContext<'_>, panel: Panel, sub: &SubTool) {
+        let label = match sub.kind {
+            1 => tr!("frame-ellipse"),
+            2 => tr!("frame-polygon"),
+            _ => tr!("rectangle-frame"),
+        };
+        self.add_panel(cx, panel, sub, &label);
+    }
+
+    /// Try the active frame first, then visible frames under the path.
     /// After one split the next cut can land on either side of it.
-    fn cut_frame(&mut self, cx: &mut AppletContext<'_>, sub: &SubTool, a: [f32; 2], b: [f32; 2]) {
+    pub(crate) fn cut_frame(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        sub: &SubTool,
+        path: &[[f32; 2]],
+    ) {
+        let [a, .., b] = path else { return };
         let arena = &cx.world.arena;
         let Some(picture) = self.picture() else {
             return;
@@ -768,7 +811,23 @@ impl SuePaint {
             cx.fail(tr!("make-frame-borders-first-layer-new"));
             return;
         };
-        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        // The halfway point follows the bends. The middle of the chord
+        // between the ends could fall in a different panel or a gutter.
+        let length = |w: &[[f32; 2]]| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let mut left = path.windows(2).map(length).sum::<f32>() * 0.5;
+        let Some(middle) = path.windows(2).find_map(|w| {
+            let segment = length(w);
+            if segment > 0.0 && segment >= left {
+                return Some(std::array::from_fn(|i| {
+                    w[0][i] + (w[1][i] - w[0][i]) * (left / segment)
+                }));
+            }
+            left -= segment;
+            None
+        }) else {
+            cx.notify(tr!("drag-across-panel-divide"));
+            return;
+        };
         let mut layers = doc::layers(arena, picture);
         layers.reverse();
         layers.sort_by_key(|info| info.id != active);
@@ -787,7 +846,7 @@ impl SuePaint {
             let panels = Self::frame_of(arena, info.id)?;
             let index = panels
                 .iter()
-                .position(|panel| manga::signed_distance(panel, middle) < 0.0)?;
+                .position(|panel| manga::outside(panel, middle) < 0.0)?;
             Some((info.id, panels, index))
         });
         let Some((layer, mut panels, index)) = hit else {
@@ -797,8 +856,9 @@ impl SuePaint {
         // A downwards cut leaves a vertical gutter between adjacent panels.
         let vertical = (b[0] - a[0]).abs() < (b[1] - a[1]).abs();
         let gutter = cut_gutters(cx, sub)[usize::from(!vertical)];
-        let Some(mut halves) = manga::divide(&panels[index..=index], a, b, gutter) else {
-            cx.notify(tr!("drag-across-panel-divide"));
+        let Some(mut halves) = manga::divide_along(&panels[index], path, gutter).map(Vec::from)
+        else {
+            cx.notify(tr!("frame-invalid-cut"));
             return;
         };
         let label = tr!("divide-frame");
@@ -859,15 +919,14 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
     ) {
         let (a, b) = ([from.x, from.y], [to.x, to.y]);
-        let under = self
-            .balloon_at(&cx.world.arena, a)
-            .map(|(_, balloon)| balloon);
+        let mut body = None;
         let new = match sub.mode {
             1 | THOUGHT_TAIL => {
-                let Some(balloon) = under else {
+                let Some((target, balloon)) = self.balloon_at(&cx.world.arena, a) else {
                     cx.fail(tr!("start-tail-inside-balloon"));
                     return;
                 };
+                body = Some(target);
                 if sub.mode == THOUGHT_TAIL {
                     manga::bubbles(balloon, b)
                 } else {
@@ -902,7 +961,7 @@ impl SuePaint {
         } else {
             tr!("balloon")
         };
-        self.add_balloon_shapes(cx, new, sub, &label, Some(a));
+        self.add_balloon_shapes(cx, new, sub, &label, body);
     }
 
     /// The Balloon pen: a balloon in the outline drawn.
@@ -938,46 +997,6 @@ impl SuePaint {
             .unwrap_or_default()
     }
 
-    /// The balloon layers of the current picture, the current layer first
-    /// when it is one, then from the top down.
-    fn balloon_layers(&self, arena: &sue_core::Arena) -> Vec<EntityId> {
-        let Some(picture) = self.picture() else {
-            return Vec::new();
-        };
-        let is = |id: EntityId| {
-            arena
-                .get_by_id(id)
-                .is_ok_and(|entity| entity.class() == manga::BALLOON)
-        };
-        let current = self.layer().filter(|id| is(*id));
-        current
-            .into_iter()
-            .chain(
-                doc::layers(arena, picture)
-                    .into_iter()
-                    .rev()
-                    .map(|info| info.id)
-                    .filter(|id| is(*id) && Some(*id) != current),
-            )
-            .collect()
-    }
-
-    /// The balloon at `p` (picture pixels), on whichever balloon layer
-    /// holds it, the current one first: its layer and its box.
-    fn balloon_at(&self, arena: &sue_core::Arena, p: [f32; 2]) -> Option<(EntityId, [f32; 4])> {
-        self.balloon_layers(arena).into_iter().find_map(|layer| {
-            Self::shapes_of(arena, layer)
-                .iter()
-                .rev()
-                .find_map(|shape| {
-                    shape.balloon().filter(|[x0, y0, x1, y1]| {
-                        p[0] > *x0 && p[0] < *x1 && p[1] > *y0 && p[1] < *y1
-                    })
-                })
-                .map(|balloon| (layer, balloon))
-        })
-    }
-
     /// A balloon layer's line width (3 pixels where it names none).
     fn line_of(arena: &sue_core::Arena, layer: EntityId) -> f32 {
         arena
@@ -986,83 +1005,6 @@ impl SuePaint {
             .and_then(|entity| entity.property(manga::LINE))
             .and_then(Value::as_f64)
             .map_or(3.0, |line| line as f32)
-    }
-
-    /// Adds `new` shapes to a balloon layer as one undo step called
-    /// `label`. A tail goes to the layer of the balloon it leaves. A
-    /// balloon goes to the current layer when it is a balloon layer
-    /// drawn the way the sub tool says (How to add: Add to selected
-    /// layer), else to a new balloon layer with the sub tool's edge and
-    /// colors, so every balloon looks as its tool was set.
-    fn add_balloon_shapes(
-        &mut self,
-        cx: &mut AppletContext<'_>,
-        new: Vec<Shape>,
-        sub: &SubTool,
-        label: &str,
-        from: Option<[f32; 2]>,
-    ) {
-        let Some((_, [width, height], _)) = self.page(&cx.world.arena) else {
-            return;
-        };
-        let arena = &cx.world.arena;
-        let tail = matches!(sub.mode, 1 | THOUGHT_TAIL);
-        let (existing, style, line) = if tail {
-            let layer = from
-                .and_then(|p| self.balloon_at(arena, p))
-                .map(|(layer, _)| layer)
-                .or_else(|| self.layer_of_class(arena, manga::BALLOON));
-            let Some(layer) = layer else {
-                return;
-            };
-            let style = arena
-                .get_by_id(layer)
-                .map_or_else(|_| self.balloon_style(sub), BalloonStyle::of);
-            (Some(layer), style, Self::line_of(arena, layer))
-        } else {
-            let style = self.balloon_style(sub);
-            let line = if sub.edge { sub.tip.size.max(0.5) } else { 0.0 };
-            let same = |layer: &EntityId| {
-                arena.get_by_id(*layer).is_ok_and(|entity| {
-                    BalloonStyle::of(entity) == style
-                        && (Self::line_of(arena, *layer) - line).abs() < 0.01
-                })
-            };
-            let existing = (!sub.new_layer)
-                .then(|| self.layer())
-                .flatten()
-                .filter(|layer| {
-                    arena
-                        .get_by_id(*layer)
-                        .is_ok_and(|entity| entity.class() == manga::BALLOON)
-                })
-                .filter(same);
-            (existing, style, line)
-        };
-        let mut shapes = existing.map_or_else(Vec::new, |layer| Self::shapes_of(arena, layer));
-        shapes.extend(new);
-        let mut pixels = manga::render_balloons(&shapes, width, height, line);
-        style.tint(&mut pixels);
-        let text = manga::encode_shapes(&shapes);
-        match existing {
-            Some(layer) => {
-                self.redraw_layer(cx, layer, label, manga::SHAPES, text, pixels);
-            }
-            None => {
-                self.spawn_drawn_layer(
-                    cx,
-                    &tr!("balloon"),
-                    manga::BALLOON,
-                    pixels,
-                    vec![
-                        (manga::SHAPES, Value::from(text)),
-                        (manga::LINE, Value::from(f64::from(line))),
-                        (BALLOON_LINE_COLOR, Value::from(hex(style.line))),
-                        (BALLOON_FILL_COLOR, Value::from(hex(style.fill))),
-                    ],
-                );
-            }
-        }
     }
 
     /// The colors a new balloon of `sub` is drawn in: its Line color and
@@ -1105,7 +1047,12 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) {
-        self.add_panel(cx, points, sub, &tr!("polyline-frame"));
+        self.add_panel(
+            cx,
+            shapes::polyline(sub, points),
+            sub,
+            &tr!("polyline-frame"),
+        );
     }
 
     /// The Frame pen: a frame round the outline drawn, smoothed a little.
@@ -1148,10 +1095,11 @@ impl SuePaint {
         if sub.new_layer && !on_layout {
             let spec = FrameSpec {
                 border,
+                aa: sub.tip.aa,
                 gap: sub.gutter[0],
                 ..Default::default()
             };
-            self.add_frame_folder(cx, panel, &spec, true, label);
+            self.add_frame_folder(cx, panel, &spec, sub.frame_layers, label);
             return;
         }
         match self.frame_layer_near(&cx.world.arena) {
@@ -1210,13 +1158,13 @@ impl SuePaint {
     }
 
     /// Make the masked folder and editable line as one undo step.
-    /// Drawing a frame with the tool also adds paper and a drawing layer.
+    /// The tool can include paper, an empty drawing layer, or both.
     fn add_frame_folder(
         &mut self,
         cx: &mut AppletContext<'_>,
         panel: Panel,
         spec: &FrameSpec,
-        with_layers: bool,
+        layers: FrameLayers,
         label: &str,
     ) -> bool {
         let arena = &cx.world.arena;
@@ -1279,12 +1227,19 @@ impl SuePaint {
         let mut edit = Edit::new(label).then(spawn_folder).then(
             SpawnEntity::new(mask).with_relation(Relation::new(folder_id, doc::MASK, mask_id)),
         );
-        if with_layers {
+        if layers.fill {
             let back = Entity::empty(tr!("frame-paper"), doc::FILL_LAYER).with_property(
                 doc::FILL_COLOR,
                 sue_core::Color::srgb8(paper[0], paper[1], paper[2]),
             );
             let back_id = back.id();
+            edit = edit.then(
+                SpawnEntity::new(back)
+                    .with_relation(child(back_id, back_key))
+                    .with_relation(member(back_id)),
+            );
+        }
+        if layers.raster {
             let Ok((draw, draw_id)) = doc::add_raster_layer_at(
                 arena,
                 picture,
@@ -1294,13 +1249,7 @@ impl SuePaint {
             ) else {
                 return false;
             };
-            edit = edit
-                .then(
-                    SpawnEntity::new(back)
-                        .with_relation(child(back_id, back_key))
-                        .with_relation(member(back_id)),
-                )
-                .then(draw.with_relation(member(draw_id)));
+            edit = edit.then(draw.with_relation(member(draw_id)));
         }
         let edit = edit.then(
             SpawnEntity::new(frame)
@@ -1516,6 +1465,9 @@ impl SuePaint {
         let painter = ui.painter().with_clip_rect(viewport);
         let stroke = egui::Stroke::new(theme.focus_stroke().width, theme.selection.to_opaque());
         let arena = &cx.world.arena;
+        if self.toolbox.tool() == Tool::Operation && self.gesture.is_none() {
+            self.balloon_handles(&painter, &screen, arena, theme);
+        }
         if self.toolbox.tool() == crate::tools::Tool::Operation
             && self.on_comic_layer(arena)
             && let Some((layer, picked)) = self.picked_panels(arena)
@@ -1562,6 +1514,7 @@ impl SuePaint {
     pub(crate) fn finish_comic_edit(&mut self, edit: ComicEdit, cx: &mut AppletContext<'_>) {
         match edit {
             ComicEdit::Boundary(change) => self.finish_boundary(*change, cx),
+            ComicEdit::Balloon(drag) => self.finish_balloon_drag(drag, cx),
             ComicEdit::Panel {
                 layer, base, now, ..
             } => {

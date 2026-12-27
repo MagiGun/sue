@@ -198,18 +198,13 @@ pub fn puppet(
     out
 }
 
-/// Draws the part of `source` under triangle `from` onto `out` where
-/// triangle `to` lies, sampling backwards; laid over what is there when
-/// `over`, else in its place.
-#[allow(clippy::too_many_arguments, reason = "a triangle and where it goes")]
-fn draw_triangle(
-    out: &mut [u8],
+/// Visit each destination pixel and its source coordinates. Ink and
+/// selection masks must agree on ownership of every shared mesh edge.
+pub(crate) fn triangle_samples(
     [width, height]: [u32; 2],
-    (source, [sw, sh]): (&[u8], [u32; 2]),
     from: &Triangle,
     to: &Triangle,
-    interpolation: Interpolation,
-    over: bool,
+    mut visit: impl FnMut(usize, [f32; 2]),
 ) {
     let [a, b, c] = *to;
     let area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -249,38 +244,54 @@ fn draw_triangle(
                 let d = from[0][i] - a[i];
                 p[i] + d + l1 * (from[1][i] - b[i] - d) + l2 * (from[2][i] - c[i] - d)
             };
-            let [sx, sy] = [0, 1].map(source_at);
-            let pixel = match interpolation {
-                Interpolation::Smooth => sample(source, sw, sh, sx, sy),
-                Interpolation::Nearest => {
-                    let (nx, ny) = (sx.floor(), sy.floor());
-                    if nx < 0.0 || ny < 0.0 || nx >= sw as f32 || ny >= sh as f32 {
-                        [0; 4]
-                    } else {
-                        let at = ((ny as u32 * sw + nx as u32) * 4) as usize;
-                        [source[at], source[at + 1], source[at + 2], source[at + 3]]
-                    }
-                }
-            };
-            let at = ((y * width + x) * 4) as usize;
-            if !over {
-                out[at..at + 4].copy_from_slice(&pixel);
-                continue;
-            }
-            let cover = f32::from(pixel[3]) / 255.0;
-            if cover <= 0.0 {
-                continue;
-            }
-            let under = f32::from(out[at + 3]) / 255.0;
-            let alpha = cover + under * (1.0 - cover);
-            for channel in 0..3 {
-                let mixed = f32::from(pixel[channel]) * cover
-                    + f32::from(out[at + channel]) * under * (1.0 - cover);
-                out[at + channel] = (mixed / alpha).round().clamp(0.0, 255.0) as u8;
-            }
-            out[at + 3] = (alpha * 255.0).round() as u8;
+            visit(
+                y as usize * width as usize + x as usize,
+                [0, 1].map(source_at),
+            );
         }
     }
+}
+
+fn draw_triangle(
+    out: &mut [u8],
+    size: [u32; 2],
+    (source, [sw, sh]): (&[u8], [u32; 2]),
+    from: &Triangle,
+    to: &Triangle,
+    interpolation: Interpolation,
+    over: bool,
+) {
+    triangle_samples(size, from, to, |index, [sx, sy]| {
+        let pixel = match interpolation {
+            Interpolation::Smooth => sample(source, sw, sh, sx, sy),
+            Interpolation::Nearest => {
+                let (nx, ny) = (sx.floor(), sy.floor());
+                if nx < 0.0 || ny < 0.0 || nx >= sw as f32 || ny >= sh as f32 {
+                    [0; 4]
+                } else {
+                    let at = ((ny as u32 * sw + nx as u32) * 4) as usize;
+                    [source[at], source[at + 1], source[at + 2], source[at + 3]]
+                }
+            }
+        };
+        let at = index * 4;
+        if !over {
+            out[at..at + 4].copy_from_slice(&pixel);
+            return;
+        }
+        let cover = f32::from(pixel[3]) / 255.0;
+        if cover <= 0.0 {
+            return;
+        }
+        let under = f32::from(out[at + 3]) / 255.0;
+        let alpha = cover + under * (1.0 - cover);
+        for channel in 0..3 {
+            let mixed = f32::from(pixel[channel]) * cover
+                + f32::from(out[at + channel]) * under * (1.0 - cover);
+            out[at + channel] = (mixed / alpha).round().clamp(0.0, 255.0) as u8;
+        }
+        out[at + 3] = (alpha * 255.0).round() as u8;
+    });
 }
 
 /// `source` bent by a lattice: the grid of points `from` (`columns` by

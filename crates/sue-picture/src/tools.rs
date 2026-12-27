@@ -843,6 +843,13 @@ pub struct SharedBrush {
     pub preset: std::sync::Arc<sue_model::BrushPreset>,
 }
 
+/// Optional contents of a new frame folder, below its editable border.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameLayers {
+    pub raster: bool,
+    pub fill: bool,
+}
+
 /// A ready-made setting of a tool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubTool {
@@ -907,7 +914,9 @@ pub struct SubTool {
     /// What a ruler sub tool lays or does: the Special Ruler's kind
     /// (`rulers::Special::NAMES`) or the Perspective Ruler's process (0
     /// add a vanishing point, 1 delete one); for an eraser, how it erases
-    /// vector lines (`vector::Erase::NAMES`). For a frame cut, 0 keeps
+    /// vector lines (`vector::Erase::NAMES`). For Rectangle Frame this
+    /// selects rectangle, ellipse or polygon, and for Polyline frame
+    /// straight or smooth segments. For a frame cut, 0 keeps
     /// one folder, 1 duplicates its contents and 2 starts an empty one.
     pub kind: u8,
     /// A perspective ruler keeps its eye level where it is while its
@@ -932,7 +941,7 @@ pub struct SubTool {
     /// Holding the pen still at a stroke's end makes it a clean shape
     /// (Smart Shape).
     pub smart_shape: bool,
-    /// The Figure tool's Polygon: how many corners, 3 to 32.
+    /// A polygon drawn with Figure or Rectangle Frame: 3 to 32 corners.
     pub corners: u32,
     /// The Figure tool's rectangles and polygons: how round their
     /// corners are, in picture pixels (Roundness of corner; 0 sharp).
@@ -976,7 +985,7 @@ pub struct SubTool {
     /// Close and fill: which of the closed areas fill, judged on the
     /// editing layer (Target color).
     pub close_target: Target,
-    /// A rectangle or ellipse selection turns with the pointer after the
+    /// A box selection or Rectangle Frame turns with the pointer after the
     /// drag until a click fixes it (Adjust angle after fixed).
     pub adjust_angle: bool,
     /// A brush's paint behaviours as Sub Tool Detail set them (its paper
@@ -1010,6 +1019,8 @@ pub struct SubTool {
     /// A balloon or frame border is drawn with its edge line; off, with
     /// none (no edge).
     pub edge: bool,
+    /// Layers to include when the Frame Border tool makes a new folder.
+    pub frame_layers: FrameLayers,
     /// The Text tool's style, bits of `STYLE_*` (bold, italic, underline,
     /// strike through).
     pub text_style: u8,
@@ -1039,6 +1050,8 @@ pub struct SubTool {
     /// Read both gaps from the live Layer/Frame preferences until the
     /// artist edits them on this cutter. Toggling back restores local widths.
     pub preference_gutters: bool,
+    /// Frame division path: 0 straight drag, 1 polyline, 2 open curve.
+    pub division_shape: u8,
 }
 
 /// The Light table sub tool's click puts its layers back where they were
@@ -1184,6 +1197,10 @@ impl SubTool {
             line_color: ColorPick::Drawing,
             fill_color: ColorPick::Other,
             edge: true,
+            frame_layers: FrameLayers {
+                raster: true,
+                fill: true,
+            },
             text_style: 0,
             line_fill: FIGURE_LINE,
             curve_control_point: false,
@@ -1194,6 +1211,7 @@ impl SubTool {
             connect: false,
             gutter: [20.0, 40.0],
             preference_gutters: true,
+            division_shape: 0,
         }
     }
 

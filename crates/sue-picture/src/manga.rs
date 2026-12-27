@@ -15,6 +15,9 @@ use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
 
 use crate::doc;
 
+mod division;
+pub use division::divide_along;
+
 /// The class of a frame border layer.
 pub const FRAME: &str = "sue.paint.frame";
 /// A frame layer's panels (`Text`, see [`encode_panels`]).
@@ -38,7 +41,8 @@ pub const EFFECT: &str = "sue.paint.effect";
 /// An effect line layer's settings (`Text`, see [`EffectLines::encode`]).
 pub const EFFECT_SPEC: &str = "effect.spec";
 
-/// A panel: a convex polygon in picture pixels.
+/// A panel is a simple polygon in picture pixels. A bent cut can leave a
+/// concave side, so use [`outside`] for panel hit testing.
 pub type Panel = Vec<[f32; 2]>;
 
 // ----- Frame borders ------------------------------------------------------------
@@ -153,47 +157,18 @@ fn polygon_distance(polygon: &[[f32; 2]], p: [f32; 2]) -> f32 {
     if inside { -nearest } else { nearest }
 }
 
-/// A convex polygon cut to where `dot(normal, p) >= offset`.
-fn clip(polygon: &[[f32; 2]], normal: [f32; 2], offset: f32) -> Panel {
-    let side = |p: [f32; 2]| p[0] * normal[0] + p[1] * normal[1] - offset;
-    let mut out = Vec::new();
-    for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-        let (sa, sb) = (side(*a), side(*b));
-        if sa >= 0.0 {
-            out.push(*a);
-        }
-        if (sa >= 0.0) != (sb >= 0.0) {
-            let t = sa / (sa - sb);
-            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-        }
-    }
-    out
-}
-
 /// The panels with the one under the middle of the line from `a` to `b`
 /// cut in two along it, `gap` apart (Clip Studio Paint's frame border
 /// division). `None` if the line cuts no panel.
 #[must_use]
 pub fn divide(panels: &[Panel], a: [f32; 2], b: [f32; 2], gap: f32) -> Option<Vec<Panel>> {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let length = dx.hypot(dy);
-    if length < 1.0 {
-        return None;
-    }
-    let normal = [-dy / length, dx / length];
     let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
     let index = panels
         .iter()
-        .position(|panel| signed_distance(panel, middle) < 0.0)?;
-    let offset = normal[0] * a[0] + normal[1] * a[1];
-    let half = gap.max(0.0) / 2.0;
-    let one = clip(&panels[index], normal, offset + half);
-    let other = clip(&panels[index], [-normal[0], -normal[1]], -offset + half);
-    if one.len() < 3 || other.len() < 3 {
-        return None;
-    }
+        .position(|panel| outside(panel, middle) < 0.0)?;
+    let halves = divide_along(&panels[index], &[a, b], gap)?;
     let mut out = panels.to_vec();
-    out.splice(index..=index, [one, other]);
+    out.splice(index..=index, halves);
     Some(out)
 }
 
@@ -238,21 +213,79 @@ pub fn copy_frame_folder(
     ))
 }
 
-fn frame_distances(panels: &[Panel], [width, height]: [u32; 2], border: f32) -> Vec<f32> {
+fn frame_distances(panels: &[Panel], size: [u32; 2], border: f32) -> Vec<f32> {
+    frame_samples(panels, size, border, |_, _, _| {})
+}
+
+/// Scan each outline once per row. For a curved frame, testing every
+/// sample of the curve at every pixel would make large pages expensive.
+/// Only the band within the widest border and its soft edge needs exact
+/// distances. Beyond it, the even-odd rule alone decides coverage.
+/// `win` receives the pixel, panel and distance whenever a panel wins.
+fn frame_samples(
+    panels: &[Panel],
+    [width, height]: [u32; 2],
+    border: f32,
+    mut win: impl FnMut(usize, usize, f32),
+) -> Vec<f32> {
     let mut distance = vec![f32::INFINITY; (width * height) as usize];
-    for panel in panels {
-        let reach = border + 2.0;
+    let reach = border.max(0.0) + 2.0;
+    let mut nearest = vec![reach; width as usize];
+    let mut crossings = Vec::new();
+    for (number, panel) in panels.iter().enumerate() {
+        if panel.len() < 3 {
+            continue;
+        }
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
         for p in panel {
             (x0, y0, x1, y1) = (x0.min(p[0]), y0.min(p[1]), x1.max(p[0]), y1.max(p[1]));
         }
-        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
+        let clamp = |value: f32, top: u32| (value as usize).min(top as usize);
+        let span = clamp(x0 - reach, width)..clamp(x1 + reach + 1.0, width);
         for y in clamp(y0 - reach, height)..clamp(y1 + reach + 1.0, height) {
-            for x in clamp(x0 - reach, width)..clamp(x1 + reach + 1.0, width) {
-                let index = (y * width + x) as usize;
-                let d = polygon_distance(panel, [x as f32 + 0.5, y as f32 + 0.5]);
+            let cy = y as f32 + 0.5;
+            nearest[span.clone()].fill(reach);
+            crossings.clear();
+            for (a, b) in panel.iter().zip(panel.iter().cycle().skip(1)) {
+                if cy < a[1].min(b[1]) - reach || cy > a[1].max(b[1]) + reach {
+                    continue;
+                }
+                let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
+                let wy = cy - a[1];
+                if (a[1] > cy) != (b[1] > cy) {
+                    crossings.push(a[0] + ex * wy / ey);
+                }
+                // Restrict long slanted edges to the part near this row.
+                let [left, right] = if ey == 0.0 {
+                    [a[0], b[0]]
+                } else {
+                    [wy - reach, wy + reach].map(|v| a[0] + ex * (v / ey).clamp(0.0, 1.0))
+                };
+                let first = clamp(left.min(right) - reach, width);
+                let last = clamp(left.max(right) + reach + 1.0, width);
+                let length_sq = (ex * ex + ey * ey).max(1e-12);
+                for (offset, d) in nearest[first..last].iter_mut().enumerate() {
+                    let wx = (offset + first) as f32 + 0.5 - a[0];
+                    let t = ((wx * ex + wy * ey) / length_sq).clamp(0.0, 1.0);
+                    *d = d.min((wx - ex * t).hypot(wy - ey * t));
+                }
+            }
+            // Count intersections strictly to the right of the pixel,
+            // exactly as polygon_distance does for Object hit testing.
+            crossings.sort_unstable_by(|a, b| b.total_cmp(a));
+            for x in span.clone() {
+                while crossings.last().is_some_and(|v| *v <= x as f32 + 0.5) {
+                    crossings.pop();
+                }
+                let index = y * width as usize + x;
+                let d = if crossings.len() % 2 == 1 {
+                    -nearest[x]
+                } else {
+                    nearest[x]
+                };
                 if d < distance[index] {
                     distance[index] = d;
+                    win(index, number, d);
                 }
             }
         }
@@ -326,6 +359,7 @@ pub fn render_frames(
 }
 
 /// Panels as text: each panel's points as `x,y`, panels apart by `;`.
+/// Keep subpixel joins so a later cut follows the existing mask exactly.
 #[must_use]
 pub fn encode_panels(panels: &[Panel]) -> String {
     panels
@@ -333,7 +367,7 @@ pub fn encode_panels(panels: &[Panel]) -> String {
         .map(|panel| {
             panel
                 .iter()
-                .map(|[x, y]| format!("{},{}", x.round(), y.round()))
+                .map(|[x, y]| format!("{x},{y}"))
                 .collect::<Vec<_>>()
                 .join(" ")
         })
@@ -431,7 +465,8 @@ fn spikes([x0, y0, x1, y1]: [f32; 4]) -> Vec<[f32; 2]> {
 
 impl Shape {
     /// How far `p` is outside the shape (negative inside).
-    fn distance(&self, p: [f32; 2]) -> f32 {
+    #[must_use]
+    pub fn distance(&self, p: [f32; 2]) -> f32 {
         match self {
             Self::Ellipse(rect) => ellipse_distance(*rect, p),
             Self::Tail(points) => signed_distance(points, p),
@@ -468,7 +503,8 @@ impl Shape {
     }
 
     /// Its box, `[x0, y0, x1, y1]`.
-    fn bounds(&self) -> [f32; 4] {
+    #[must_use]
+    pub fn bounds(&self) -> [f32; 4] {
         let around = |points: &[[f32; 2]]| {
             points.iter().fold(
                 [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
@@ -1260,6 +1296,48 @@ mod tests {
 
     fn alpha(pixels: &[u8], width: u32, x: u32, y: u32) -> u8 {
         pixels[((y * width + x) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn curved_frame_scanlines_match_point_distances_at_every_edge() {
+        let panels = [
+            smooth_closed(
+                &[
+                    [-4.75, 5.5],
+                    [30.5, 1.5],
+                    [8.75, 15.0],
+                    [35.0, 37.4],
+                    [4.0, 25.0],
+                ],
+                16,
+            ),
+            vec![
+                [7.5, 1.5],
+                [34.5, 1.5],
+                [34.5, 30.0],
+                [24.0, 8.0],
+                [11.0, 23.0],
+            ],
+            rectangle([2.0, 16.5], [5.0, 21.5]),
+        ];
+        for border in [0.0, 1.5, 8.0] {
+            let radius = border + 2.0;
+            let mut owner = vec![usize::MAX; 40 * 32];
+            let actual = frame_samples(&panels, [40, 32], border, |i, panel, _| owner[i] = panel);
+            for (i, &d) in actual.iter().enumerate() {
+                let p = [(i % 40) as f32 + 0.5, (i / 40) as f32 + 0.5];
+                let (panel, expected) = panels
+                    .iter()
+                    .map(|panel| outside(panel, p))
+                    .enumerate()
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap();
+                assert_eq!(d.min(radius), expected.clamp(-radius, radius), "{p:?}");
+                if d.abs() < radius && d != 0.0 {
+                    assert_eq!(owner[i], panel, "{p:?}");
+                }
+            }
+        }
     }
 
     #[test]

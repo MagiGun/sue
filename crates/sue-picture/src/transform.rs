@@ -8,6 +8,9 @@
 
 use crate::select::Selection;
 
+mod selection;
+pub use selection::map_selection;
+
 /// A quad's corners: top left, top right, bottom right, bottom left.
 pub type Quad = [[f32; 2]; 4];
 
@@ -376,7 +379,29 @@ pub fn lift(
     height: u32,
     selection: Option<&Selection>,
 ) -> Option<([u32; 4], Vec<u8>, Vec<u8>)> {
-    let cover = |x: u32, y: u32| selection.map_or(1.0, |selection| selection.at(x, y));
+    lift_at(pixels, width, height, selection, [0, 0])
+}
+
+/// Like [`lift`], reading a picture-space selection directly at the
+/// layer's offset. A layer grown past the canvas may be wider than the
+/// mask, even where both cover the same visible pixels.
+#[must_use]
+pub fn lift_at(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    selection: Option<&Selection>,
+    offset: [i64; 2],
+) -> Option<([u32; 4], Vec<u8>, Vec<u8>)> {
+    let cover = |x: u32, y: u32| {
+        let Some(mask) = selection else { return 1.0 };
+        let px = offset[0].saturating_add(i64::from(x));
+        let py = offset[1].saturating_add(i64::from(y));
+        match (u32::try_from(px), u32::try_from(py)) {
+            (Ok(x), Ok(y)) => mask.at(x, y),
+            _ => 0.0,
+        }
+    };
     let mut bounds: Option<[u32; 4]> = None;
     for y in 0..height {
         for x in 0..width {

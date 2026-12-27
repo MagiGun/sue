@@ -13,7 +13,14 @@ pub(super) fn frame_properties(
     defaults: [f32; 2],
 ) {
     if sub.mode == 1 {
-        // Frame Border Division: the gutters between the panels it cuts.
+        rows.choice_u8(
+            ui,
+            "frame-division-shape",
+            Category::Operation,
+            &tr!("frame-division-shape"),
+            &mut sub.division_shape,
+            &[tr!("name-straight-line"), tr!("polyline"), tr!("curve")],
+        );
         rows.choice_u8(
             ui,
             "frame-division",
@@ -62,7 +69,11 @@ pub(super) fn frame_properties(
             sub.gutter = shown;
             sub.preference_gutters = false;
         }
-        rows.hint(ui, &tr!("frame-cut-hint"));
+        if sub.division_shape == 0 {
+            rows.hint(ui, &tr!("frame-cut-hint"));
+        } else {
+            rows.hint(ui, &tr!("frame-path-hint"));
+        }
         return;
     }
     let mut add = u8::from(sub.new_layer);
@@ -75,6 +86,62 @@ pub(super) fn frame_properties(
         &[tr!("add-to-frame-folder"), tr!("create-new-frame-folder")],
     ) {
         sub.new_layer = add == 1;
+    }
+    if sub.new_layer {
+        rows.check(
+            ui,
+            "frame-create-raster",
+            Category::Operation,
+            &tr!("frame-create-raster"),
+            None,
+            &mut sub.frame_layers.raster,
+        );
+        rows.check(
+            ui,
+            "frame-fill-inside",
+            Category::Operation,
+            &tr!("frame-fill-inside"),
+            None,
+            &mut sub.frame_layers.fill,
+        );
+    }
+    if sub.mode == 0 {
+        rows.choice_u8(
+            ui,
+            "frame-figure",
+            Category::Operation,
+            &tr!("figure"),
+            &mut sub.kind,
+            &[tr!("rectangle"), tr!("ellipse"), tr!("name-polygon")],
+        );
+        if sub.kind == 2 {
+            rows.slider_u32(
+                ui,
+                "frame-sides",
+                Category::Operation,
+                &tr!("frame-sides"),
+                &mut sub.corners,
+                3..=32,
+            );
+        }
+        super::select::aspect_rows(ui, rows, &mut sub.aspect);
+        rows.check(
+            ui,
+            "frame-adjust-angle",
+            Category::Operation,
+            &tr!("adjust-angle-after-fixed"),
+            Some(&tr!("frame-adjust-angle-hint")),
+            &mut sub.adjust_angle,
+        );
+    } else if sub.mode == POLYLINE_FRAME {
+        rows.choice_u8(
+            ui,
+            "frame-curve",
+            Category::Operation,
+            &tr!("curve"),
+            &mut sub.kind,
+            &[tr!("name-straight-line"), tr!("smooth")],
+        );
     }
     rows.check(
         ui,
@@ -96,15 +163,16 @@ pub(super) fn frame_properties(
             false,
         );
     }
-    if sub.mode == 0 {
-        super::select::aspect_rows(ui, rows, &mut sub.aspect);
+    if sub.new_layer {
+        rows.anti_aliasing(ui, "frame-anti-aliasing", &mut sub.tip.aa);
     }
     rows.hint(
         ui,
         &match sub.mode {
             POLYLINE_FRAME => tr!("click-corners-frame"),
             FRAME_PEN => tr!("draw-round-frame"),
-            _ => tr!("drag-draw-rectangle-panel"),
+            _ if sub.adjust_angle => tr!("frame-adjust-angle-hint"),
+            _ => tr!("frame-drag-hint"),
         },
     );
 }

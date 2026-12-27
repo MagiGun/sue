@@ -42,6 +42,10 @@ mod vector;
 
 pub(crate) mod compact;
 mod extend;
+mod history;
+pub(crate) use history::SelectionHistory;
+#[cfg(test)]
+mod selection;
 mod touch;
 
 /// What a press in the transform box grabbed.
@@ -336,6 +340,19 @@ impl TransformSession {
         }
     }
 
+    /// Recombining a partially selected pixel with its remainder would
+    /// change its opacity even when the transform was reset.
+    fn unchanged_selection(&self, quad: &Quad) -> bool {
+        if !self.selected {
+            return false;
+        }
+        if let Some(mesh) = &self.mesh {
+            return mesh.from == mesh.to;
+        }
+        let [x0, y0, x1, y1] = self.rect;
+        *quad == [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    }
+
     /// The rotation centre now, in picture pixels.
     pub(crate) fn pivot_point(&self) -> [f32; 2] {
         self.pivot.on(&self.quad()).unwrap_or(self.pivot_at)
@@ -479,6 +496,12 @@ impl TransformSession {
     ) -> Option<[u32; 4]> {
         let part = &self.parts[index];
         let layer = part.size;
+        if let Some((quad, _, false, _)) = target
+            && self.unchanged_selection(quad)
+        {
+            bytes.copy_from_slice(&part.before);
+            return Some([0, 0, layer[0], layer[1]]);
+        }
         let kept_before = self
             .bare
             .or_else(|| self.shown.as_ref().map(|shown| shown.2));
@@ -898,9 +921,8 @@ impl SuePaint {
                 continue;
             };
             let size = [raster.width(), raster.height()];
-            let shifted = selection.map(|selection| selection.shifted(info.style.offset));
             let Some((rect, piece, rest)) =
-                transform::lift(&before, size[0], size[1], shifted.as_ref())
+                transform::lift_at(&before, size[0], size[1], selection, info.style.offset)
             else {
                 continue;
             };
@@ -929,6 +951,13 @@ impl SuePaint {
                 rect[2].max(x1),
                 rect[3].max(y1),
             ];
+        }
+        // The lattice must span the whole lasso, including empty space
+        // between the ink and the selection edge. Layer pieces stay tight.
+        if vector.is_none()
+            && let Some(bounds) = selection.and_then(crate::select::Selection::bounds)
+        {
+            rect = bounds.map(|value| value as f32);
         }
         let [columns, rows] = self.transform_prefs.mesh;
         let mut session = TransformSession {
@@ -1088,6 +1117,7 @@ impl SuePaint {
             self.transform_label(session.free)
         };
         let quad = session.quad();
+        let keep = keep && (keep_original || !session.unchanged_selection(&quad));
         let frames = (0..session.parts.len())
             .map(|i| session.destination(i, &quad))
             .collect::<Result<Vec<_>, _>>();
@@ -1138,20 +1168,25 @@ impl SuePaint {
                     )));
                 }
             }
+            if session.selected
+                && let Some(doc) = self.doc_mut()
+                && let Some(old) = doc.selection.as_ref()
+            {
+                let moved = transform::map_selection(
+                    old,
+                    session.rect,
+                    &quad,
+                    session.mesh.as_ref(),
+                    interpolation,
+                );
+                if let Some(step) = doc.move_lasso(moved, &label) {
+                    cx.record(ArenaEdit(step));
+                }
+            }
         });
         if let Some(doc) = self.docs.get_mut(self.active) {
             doc.compositor
                 .refresh(&cx.world.arena, [0, 0, u32::MAX, u32::MAX]);
-        }
-        if session.selected
-            && session.mesh.is_none()
-            && let Some(doc) = self.doc_mut()
-            && let Some(old) = doc.selection.as_ref()
-        {
-            let [width, height] = old.size();
-            let mut moved = crate::select::Selection::new(width, height);
-            moved.polygon(&quad, crate::select::Op::Replace);
-            doc.set_selection(Some(moved));
         }
     }
 

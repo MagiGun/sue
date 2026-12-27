@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod shapes;
+
 #[test]
 fn sue_paint_stories_add_step_through_delete_and_export_pages() {
     let (mut runtime, root) = runtime("paint-story");
@@ -1135,7 +1137,7 @@ fn frame_border_folder_starts_at_the_inner_border_and_cuts_into_masked_folders()
     driver.click_text("OK");
     let (line, original) = frame_panels(&driver).unwrap();
     assert_eq!(original.len(), 1);
-    assert_eq!(panel_box(&original[0]), inner.map(f32::round));
+    assert_eq!(panel_box(&original[0]), inner);
     let arena = &driver.runtime.engine.world.arena;
     let folder = doc::folder_of(arena, line).unwrap();
     assert_eq!(arena.get_by_id(folder).unwrap().name(), "Frame 1");
@@ -1296,6 +1298,124 @@ fn frame_border_full_canvas_can_mix_shared_and_independent_cuts() {
     assert!(pixels(a) == pixels(b));
 }
 
+/// The division shape is a dropdown in a narrow palette and a group of
+/// buttons when there is enough room for all three names.
+fn choose_division_shape(driver: &mut PaintDriver, shape: &str) {
+    driver.click_text("Tool Property");
+    let label = driver
+        .rect_of("Shape of division")
+        .expect("division properties");
+    let beside = |text: &str| {
+        driver
+            .texts
+            .iter()
+            .find(|(name, rect)| name == text && (rect.center().y - label.center().y).abs() < 10.0)
+            .map(|(_, rect)| rect.center())
+    };
+    if let Some(at) = beside(shape) {
+        press_at(driver, at, egui::PointerButton::Primary);
+    } else {
+        let at = beside("Straight line").unwrap_or(label.right_center() + vec2(60.0, 0.0));
+        let before = driver.texts.clone();
+        press_at(driver, at, egui::PointerButton::Primary);
+        let at = driver
+            .texts
+            .iter()
+            .find(|pair| pair.0 == shape && !before.contains(pair))
+            .unwrap_or_else(|| panic!("{shape} in the division list: {:?}", driver.texts))
+            .1
+            .center();
+        press_at(driver, at, egui::PointerButton::Primary);
+    }
+}
+
+/// Setting up Comic Frame Panels, 4:26 to 4:35. Lay an open path, edit its
+/// corners, then divide a shared border or make two masked frame folders.
+#[test]
+fn frame_division_paths_edit_points_and_commit_both_masks_in_one_step() {
+    use egui::PointerButton::{Primary, Secondary};
+    use sue_paint::doc;
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    for (tool, shape, separate) in [
+        ("Frame_Border_Division", "Polyline", false),
+        ("Divide_Frame_Folder", "Curve", true),
+    ] {
+        let mut driver = PaintDriver::new(tool);
+        test_gutters(&mut driver, 12, 37);
+        driver.command("layer.new.frame");
+        driver.settle(4);
+        driver.click_text("OK");
+        let (line, original) = frame_panels(&driver).unwrap();
+        let [_, _, w, h] = panel_box(&original[0]);
+        driver.command(&format!("subtool.frame_border.{tool}"));
+        driver.settle(4);
+        choose_division_shape(&mut driver, shape);
+        let mid = paint_middle(&driver.runtime);
+        let first = mid - vec2(16.0, 75.0);
+        let last = mid + vec2(-16.0, 75.0);
+        let depth = driver.runtime.engine.history.depth();
+        let tap = |driver: &mut PaintDriver, k| {
+            driver.step(vec![key(k, egui::Modifiers::NONE)]);
+            driver.settle(3);
+        };
+        press_at(&mut driver, first, Primary);
+        press_at(&mut driver, last, Primary);
+        tap(&mut driver, egui::Key::Escape);
+        tap(&mut driver, egui::Key::Enter);
+        assert_eq!(frame_panels(&driver), Some((line, original.clone())));
+        press_at(&mut driver, first, Primary);
+        press_at(&mut driver, mid + vec2(65.0, -25.0), Primary);
+        tap(&mut driver, egui::Key::Backspace);
+        press_at(&mut driver, mid, Primary);
+        press_at(&mut driver, mid + vec2(65.0, 25.0), Primary);
+        press_at(&mut driver, mid, Secondary);
+        press_at(&mut driver, last, Primary);
+        assert_eq!(driver.runtime.engine.history.depth(), depth);
+        if separate {
+            press_at(&mut driver, last, Primary);
+        } else {
+            tap(&mut driver, egui::Key::Enter);
+        }
+        let (other, panels) = frame_panels(&driver).unwrap();
+        assert_eq!(panels.len(), 2);
+        assert_eq!(line != other, separate);
+        for panel in &panels {
+            assert!(if separate {
+                panel.len() > 12
+            } else {
+                panel.len() == 5
+            });
+        }
+        let arena = &driver.runtime.engine.world.arena;
+        let mask = |line| {
+            let folder = doc::folder_of(arena, line).unwrap();
+            doc::raster(arena, doc::mask_of(arena, folder).unwrap()).unwrap()
+        };
+        let (left, right) = (mask(line), mask(other));
+        let row = |x| {
+            [
+                doc::cover(left, x, h as i64 / 2),
+                doc::cover(right, x, h as i64 / 2),
+            ]
+        };
+        let shared = if separate { 0.0 } else { 1.0 };
+        assert_eq!(row(w as i64 / 4), [1.0, shared]);
+        assert_eq!(row(w as i64 * 3 / 4), [shared, 1.0]);
+        let empty = (1..w as i64 - 1).filter(|&x| row(x) == [0.0, 0.0]).count();
+        assert!(
+            (10..=14).contains(&empty),
+            "{shape} vertical gutter: {empty}"
+        );
+        assert_eq!(driver.runtime.engine.history.depth(), depth + 1);
+        driver.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
+        driver.settle(4);
+        assert_eq!(frame_panels(&driver), Some((line, original)));
+        driver.step(vec![key(egui::Key::Y, egui::Modifiers::COMMAND)]);
+        driver.settle(4);
+        assert_eq!(frame_panels(&driver), Some((other, panels)));
+    }
+}
+
 /// FGV-1: Divide Frame Border Equally cuts the panel picked into equal
 /// panels and Combine Frames makes panels picked (Shift adds) one; each
 /// is one undo step that undoes and redoes exactly.
@@ -1417,8 +1537,7 @@ fn rectangle_frames_snap_to_the_page_default_border() {
     let (_, panels) = frame_panels(&driver).unwrap();
     let made = panel_box(panels.last().unwrap());
     assert!(
-        // Panels are kept to the whole pixel.
-        (made[0] - inner[0]).abs() <= 0.5 && (made[1] - inner[1]).abs() <= 0.5,
+        (made[0] - inner[0]).abs() <= 0.001 && (made[1] - inner[1]).abs() <= 0.001,
         "snapped onto the default border {inner:?}: {made:?}"
     );
     // Far from it, a corner stays where it was let go.
