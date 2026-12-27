@@ -13,6 +13,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Share selected images, brush tips, papers and built-in patterns as a
+  `.suepack`. Check thumbnails and names before installing. Preserve
+  scale, tiling, layer order, tags and favorites. Confirm removals and
+  protect library changes made in another window.
+- Read pen size, colors, zoom, frame and Undo state on an approved
+  Companion controller. Each press shows its result on the controller.
+
 - Apply one editable shadow to neighboring flat colors, adjust it in place and keep hand-painted versions as hidden layers. Sue can reopen those lighting controls from its own CLIP exports.
 - Remove Dust and Fill Leftover Areas follow moved masks and partial selections. Shading and layer merges now respect the alpha of an isolated source.
 

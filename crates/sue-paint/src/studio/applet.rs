@@ -431,6 +431,7 @@ impl SueApplet for SuePaint {
         opens(path)
             || has_extension(path, &["cmc"])
             || has_extension(path, BRUSHES)
+            || has_extension(path, &[crate::materials::pack::EXTENSION])
             || (self.present && self.picture().is_some() && canvas_import(path).is_some())
     }
 
@@ -1103,6 +1104,9 @@ impl SuePaint {
             "photoshop-copy" => self.photoshop_picked(cx, path),
             "press-profile" => self.pick_press_profile(path, cx),
             "new-from-movie" => self.new_from_movie(path, cx),
+            "open" if has_extension(path, &[crate::materials::pack::EXTENSION]) => {
+                self.review_material_pack(cx, path)
+            }
             "open" => self.open_picked(cx, path, false),
             // A picture dropped on a canvas becomes its layer.
             "import" if has_extension(path, &["cmc"]) => {
@@ -1146,6 +1150,8 @@ impl SuePaint {
                 self.story_script_picked(cx, &pick.purpose, path)
             }
             "brush-import" => self.import_brushes(cx, path),
+            "material-import" => self.review_material_pack(cx, path),
+            "material-export" => self.write_material_pack(cx, path),
             "brush-export" => self.write_brush_set(cx, path),
             "tool-layout" => self.import_tool_layout(cx, path),
             "batch" => self.export_canvases(cx, path),

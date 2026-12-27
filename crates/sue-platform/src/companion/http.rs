@@ -14,9 +14,10 @@ pub(super) enum Request<'a> {
     Control(&'a str, Action<'a>),
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Action<'a> {
     State,
-    Send(&'a str),
+    Send(u32, &'a str),
     Leave,
 }
 
@@ -140,7 +141,12 @@ impl Site {
                         {
                             return Err(Reply::Bad);
                         }
-                        Action::Send(std::str::from_utf8(body).map_err(|_| Reply::Bad)?)
+                        let serial = header("X-Sue-Serial")?
+                            .filter(|v| v.bytes().all(|c| c.is_ascii_digit()))
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .filter(|n| *n > 0)
+                            .ok_or(Reply::Bad)?;
+                        Action::Send(serial, std::str::from_utf8(body).map_err(|_| Reply::Bad)?)
                     }
                     _ => return Err(Reply::Bad),
                 };

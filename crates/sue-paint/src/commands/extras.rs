@@ -283,8 +283,20 @@ fn material_favorite(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'
     paint.toggle_material_favorite(cx);
 }
 
+fn material_select(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
+    paint.extras.material.multiple = !paint.extras.material.multiple;
+}
+
+fn material_select_on(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
+    flag(paint.extras.material.multiple)
+}
+
+fn can_pack(paint: &SuePaint, _: &Facts<'_>, _: Call<'_>) -> ItemState {
+    when(!paint.extras.material.picked.is_empty())
+}
+
 fn material_delete(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.delete_picked_materials(cx);
+    paint.review_material_removal(cx);
 }
 
 fn material_size(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
@@ -491,6 +503,26 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         material_favorite,
     )
     .state(material_favorite_on),
+    c(
+        "material.select_multiple",
+        "pack-multiple",
+        "check",
+        material_select,
+    )
+    .state(material_select_on),
+    c(
+        "material.import_pack",
+        "pack-import",
+        "import",
+        |_, cx, _| SuePaint::choose_material_pack(cx),
+    ),
+    c(
+        "material.export_pack",
+        "pack-export",
+        "export",
+        |paint, cx, _| paint.export_material_pack(cx),
+    )
+    .state(can_pack),
     c(
         "material.delete",
         "delete-material",

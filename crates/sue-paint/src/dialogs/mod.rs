@@ -23,6 +23,7 @@ mod filter;
 mod frame;
 pub mod hand_scanner;
 mod lines_tones;
+mod material_pack;
 mod modifiers;
 mod new;
 mod pattern;
@@ -106,6 +107,9 @@ pub(crate) enum Dialog {
     /// Several pictures came in at once: what they become.
     ImportMany(crate::studio::import_many::ImportMany),
     BrushInstall(Box<crate::brush_rows::share::Package>),
+    MaterialPack(Box<material_pack::Review>),
+    /// Review all selected files, including selections hidden by a search.
+    RemoveMaterials(crate::materials::removal::Removal),
     RecoverLettering(Box<crate::clip_io::lettering::Preview>),
     Canvas(CanvasDialog),
     Resolution(ResolutionDialog),
@@ -422,6 +426,21 @@ impl Dialog {
                 .room(14.0)
                 .enter_is_the_bodys(),
             Dialog::Frame(_) => Look::new(tr!("new-frame-border-folder"), Form, ok()),
+            Dialog::RemoveMaterials(_) => Look::new(
+                tr!("delete-material"),
+                Form,
+                Footer::destroy_cancel(tr!("delete")),
+            )
+            .enter_is_the_bodys(),
+            Dialog::MaterialPack(_) => Look::new(
+                tr!("pack-review"),
+                Form,
+                Footer {
+                    accept: Some(tr!("pack-add")),
+                    ..Footer::ok_cancel()
+                },
+            )
+            .enter_is_the_bodys(),
             Dialog::BrushInstall(_) => Look::new(
                 tr!("brush-share-title"),
                 Form,
@@ -659,6 +678,9 @@ impl SuePaint {
         {
             host = host.accept_enabled(form.valid());
         }
+        if let Dialog::MaterialPack(review) = &dialog {
+            host = host.accept_enabled(review.has_selection());
+        }
         if let Some(label) = &look.footer.extra {
             host = host.extra(label.clone());
         }
@@ -762,6 +784,8 @@ impl SuePaint {
             Dialog::Comps(comps) => self.comps_ui(ui, comps, cx, theme),
             Dialog::Exposure => self.exposure_ui(ui, cx, theme),
             Dialog::Frame(frame) => frame_ui(ui, frame, theme),
+            Dialog::RemoveMaterials(entries) => material_pack::review_removal(ui, theme, entries),
+            Dialog::MaterialPack(review) => review.body(ui, theme),
             Dialog::BrushInstall(package) => brush_install::body(ui, package, theme),
             Dialog::RecoverLettering(preview) => recover_lettering::body(ui, preview, theme),
             Dialog::ImportMany(many) => crate::studio::import_many::import_many_ui(ui, many, theme),
@@ -876,6 +900,8 @@ impl SuePaint {
             Dialog::Filter(filter) => self.keep_filter(cx, &filter),
             Dialog::Pressure(pressure) => Self::pressure_ok(cx, &pressure),
             Dialog::Frame(frame) => self.add_frame_layer(cx, frame),
+            Dialog::RemoveMaterials(entries) => self.delete_reviewed_materials(cx, &entries),
+            Dialog::MaterialPack(review) => self.install_material_pack(cx, &review),
             Dialog::BrushInstall(package) => self.brush_install_ok(cx, &package),
             Dialog::RecoverLettering(preview) => self.recover_lettering_ok(cx, &preview),
             Dialog::ImportMany(many) => self.import_many_ok(cx, &many),
@@ -956,6 +982,8 @@ impl SuePaint {
             | Dialog::Comps(_)
             | Dialog::Exposure
             | Dialog::Frame(_)
+            | Dialog::MaterialPack(_)
+            | Dialog::RemoveMaterials(_)
             | Dialog::BrushInstall(_)
             | Dialog::RecoverLettering(_)
             | Dialog::ImportMany(_)

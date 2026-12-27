@@ -5931,3 +5931,60 @@ clip-report-relight = Relight settings and source links. Clip Studio Paint uses 
 clip-report-relight-loss = Relight settings and source links that Sue could not verify. Translucent edges may look different.
 
 psd-relight = editable light settings (the shadow becomes a clipped layer and translucent edges may change)
+
+material-pack-data-invalid = This material pack contains a damaged picture, unsafe name, or invalid settings.
+material-pack-data-large = The material pack is too large. Use up to 256 materials and 32 MiB, with pictures up to 4096 pixels per side and 4 megapixels each. Split large collections or reduce their image sizes.
+material-pack-data-version = This version of the material pack format is unsupported.
+material-pack-data-changed = The material library changed during review. Open the pack again to check the new names and matches.
+material-pack-data-folder = Choose a materials folder before installing a pack.
+material-pack-data-history = Import material tags and favorites
+
+companion-readout-consent = The controller will see your tool, brush size, both colors, zoom, flip, undo and redo availability, frame and playback status. Your artwork and file names stay here.
+companion-pad-sending = Waiting for Sue
+companion-pad-changed = Applied
+companion-pad-unchanged = No change
+companion-pad-blocked = Unavailable
+companion-pad-expired = Tap expired
+companion-pad-unknown = Unconfirmed
+companion-pad-stale = Waiting for Sue
+companion-pad-no-timeline = No timeline
+
+pack-import = Import Material Pack...
+pack-export = Export Selected Materials...
+pack-kind = Sue material pack
+pack-name = Materials
+pack-multiple = Select Multiple Materials
+pack-review = Review Materials
+pack-add = Add to Library
+pack-new = Add as a new material
+pack-rename = Add as “{ $name }” and keep the existing material
+pack-merge = Combine tags and favorites with the matching material
+pack-duplicate = Already in your library
+pack-unsupported = Unavailable in this version of Sue
+pack-no-changes = Nothing to add. Your library will stay as it is.
+pack-select-all = Select all ({ $count } of { $total } selected)
+pack-paper = Paper texture
+pack-pattern = Pattern
+pack-image = Image
+pack-size = { $width } by { $height } px
+pack-tile = Tile
+pack-tags = Tags   { $value }
+pack-view-tags = Show { $count } tags
+pack-hide-tags = Hide tags
+pack-clear = Clear selection ({ $count })
+pack-too-large = The material pack exceeds 32 MiB. Choose a smaller pack.
+pack-too-many = Select up to { $limit } materials for one pack.
+pack-select-items = Select images, brush tips, paper textures or patterns in the Material palette.
+pack-cannot-share = Deselect “{ $name }” to export this pack. Choose registered PNG images, brush tips, paper textures or built-in patterns.
+pack-close-dialog = Finish the current dialog before opening a material pack.
+pack-installed = Added { $added }, updated { $merged }, skipped { $skipped }.
+pack-extension = Save a material pack with the .suepack extension.
+pack-exists = A file with this name already exists. Choose another name to keep both.
+pack-write = Could not save the material pack. { $error }
+
+material-delete-confirm = Delete the selected files from the material library? This includes hidden selections. You cannot undo this. Selected files ({ $count })
+material-pick-again = The selection changed. Review the materials and try again.
+
+pack-local-match = Matches “{ $name }” in this library
+material-library-conflict = Another window changed the material library. Sue will reload it. Review the materials before trying again.
+material-kept-copy = The library could not finish removing a file. A copy remains at { $name }.

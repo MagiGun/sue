@@ -57,7 +57,7 @@ impl MaterialsPlace {
         if self
             .library
             .as_ref()
-            .is_none_or(|(scanned, _)| *scanned != folder)
+            .is_none_or(|(scanned, library)| *scanned != folder || library.stale())
         {
             let library = Library::scan(kinds, folder.as_deref());
             self.library = Some((folder, library));

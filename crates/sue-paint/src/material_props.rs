@@ -173,62 +173,108 @@ impl MaterialProps {
     /// it pastes on a `size` canvas: scaled by its ratio, then repeated
     /// over the canvas or put in its middle (shrunk to fit if it is
     /// still larger).
-    pub(crate) fn paste(&self, tile: &RasterTile2D, size: [u32; 2]) -> Option<RasterTile2D> {
-        let scaled = scaled(tile, self.scale)?;
-        if self.tile {
-            crate::materials::tiled(&scaled, size)
+    pub(crate) fn paste_at(
+        &self,
+        tile: &RasterTile2D,
+        size: [u32; 2],
+        at: Option<[f32; 2]>,
+    ) -> Option<RasterTile2D> {
+        let (w, h) = (tile.width(), tile.height());
+        if w == 0
+            || h == 0
+            || size.contains(&0)
+            || !self.scale.is_finite()
+            || tile.format() != PixelFormat::Rgba8
+        {
+            return None;
+        }
+        let ratio = self.scale.clamp(0.01, 10.);
+        if (ratio - 1.).abs() < 1e-4 {
+            return if self.tile {
+                crate::materials::tiled(tile, size)
+            } else {
+                crate::materials::placed(tile, size, at)
+            };
+        }
+        // Compute the repeat or the fitted bounds without allocating the
+        // oversized repeat. A 2048 square at 1000% must still fit on a phone.
+        let bytes = tile.bytes()?;
+        let dim = [w, h].map(|v| (v as f64 * f64::from(ratio)).round().max(1.0));
+        let fit = if self.tile {
+            1.0
         } else {
-            crate::materials::placed(&scaled, size, None)
+            (f64::from(size[0]) / dim[0])
+                .min(f64::from(size[1]) / dim[1])
+                .min(1.0)
+        };
+        let [nw, nh] = dim.map(|d| ((d * fit).round() as u32).max(1));
+        let center = at.unwrap_or(size.map(|x| x as f32 * 0.5));
+        if center.iter().any(|x| !x.is_finite()) {
+            return None;
         }
-    }
-}
+        let coord = |n: u32, from: u32, window: u32, c: f32| {
+            let offset = if self.tile {
+                0
+            } else {
+                i64::from(n.saturating_sub(window) / 2)
+                    + (c.clamp(-(n as f32), 2. * n as f32) - n as f32 * 0.5).round() as i64
+            };
+            let begin = offset.clamp(0, i64::from(n)) as u32;
+            let end = if self.tile {
+                n
+            } else {
+                (offset + i64::from(window)).clamp(0, i64::from(n)) as u32
+            };
+            let sample = move |v: u32| {
+                let v = (i64::from(v) - offset) as u32 % window;
+                ((v as f32 + 0.5) * (from as f32 / window as f32) - 0.5)
+                    .clamp(0., (from - 1) as f32)
+            };
+            (begin..end, sample)
+        };
+        let (xs, px) = coord(size[0], w, nw, center[0]);
+        let (ys, py) = coord(size[1], h, nh, center[1]);
+        let len = (size[0] as usize)
+            .checked_mul(size[1] as usize)?
+            .checked_mul(4)?;
+        let mut out = vec![0u8; len];
+        let get = |x: u32, y: u32, c: usize| {
+            f32::from(bytes[((y as usize * w as usize + x as usize) * 4) + c])
+        };
+        for y in ys {
+            let sy = py(y);
+            for x in xs.clone() {
+                let sx = px(x);
+                let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
+                let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+                let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+                // Colors weighed by their alpha, so a clear edge does not
+                // darken.
+                let mut sum = [0.0_f32; 4];
+                for (px, py, weight) in [
+                    (x0, y0, (1.0 - fx) * (1.0 - fy)),
+                    (x1, y0, fx * (1.0 - fy)),
+                    (x0, y1, (1.0 - fx) * fy),
+                    (x1, y1, fx * fy),
+                ] {
+                    let a = get(px, py, 3) * weight;
+                    for (c, part) in sum.iter_mut().take(3).enumerate() {
+                        *part += get(px, py, c) * a;
+                    }
+                    sum[3] += a;
+                }
+                let at = (y as usize * size[0] as usize + x as usize) * 4;
+                if sum[3] > 0.0 {
+                    for c in 0..3 {
+                        out[at + c] = (sum[c] / sum[3]).round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                out[at + 3] = sum[3].round().clamp(0.0, 255.0) as u8;
+            }
+        }
 
-/// `tile` (straight RGBA8) scaled by `ratio`, bilinear, at least one
-/// pixel each way.
-pub(crate) fn scaled(tile: &RasterTile2D, ratio: f32) -> Option<RasterTile2D> {
-    if (ratio - 1.0).abs() < 1e-4 {
-        return Some(tile.clone());
+        RasterTile2D::from_bytes(size[0], size[1], PixelFormat::Rgba8, out).ok()
     }
-    let bytes = tile.bytes()?;
-    let (w, h) = (tile.width(), tile.height());
-    let (nw, nh) = (
-        ((w as f32 * ratio).round() as u32).clamp(1, 16_384),
-        ((h as f32 * ratio).round() as u32).clamp(1, 16_384),
-    );
-    let mut out = vec![0_u8; (nw * nh * 4) as usize];
-    let get = |x: u32, y: u32, c: usize| f32::from(bytes[((y * w + x) * 4) as usize + c]);
-    for y in 0..nh {
-        for x in 0..nw {
-            let sx = ((x as f32 + 0.5) / ratio - 0.5).clamp(0.0, (w - 1) as f32);
-            let sy = ((y as f32 + 0.5) / ratio - 0.5).clamp(0.0, (h - 1) as f32);
-            let (x0, y0) = (sx.floor() as u32, sy.floor() as u32);
-            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
-            let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
-            // Colors weighed by their alpha, so a clear edge does not
-            // darken.
-            let mut sum = [0.0_f32; 4];
-            for (px, py, weight) in [
-                (x0, y0, (1.0 - fx) * (1.0 - fy)),
-                (x1, y0, fx * (1.0 - fy)),
-                (x0, y1, (1.0 - fx) * fy),
-                (x1, y1, fx * fy),
-            ] {
-                let a = get(px, py, 3) * weight;
-                for (c, part) in sum.iter_mut().take(3).enumerate() {
-                    *part += get(px, py, c) * a;
-                }
-                sum[3] += a;
-            }
-            let at = ((y * nw + x) * 4) as usize;
-            if sum[3] > 0.0 {
-                for c in 0..3 {
-                    out[at + c] = (sum[c] / sum[3]).round().clamp(0.0, 255.0) as u8;
-                }
-            }
-            out[at + 3] = sum[3].round().clamp(0.0, 255.0) as u8;
-        }
-    }
-    RasterTile2D::from_bytes(nw, nh, PixelFormat::Rgba8, out).ok()
 }
 
 /// Pictures shared by brush presets. A second tip is available by hash
@@ -479,7 +525,12 @@ mod tests {
             p.copy_from_slice(&[10, 20, 30, 255]);
         }
         let tile = RasterTile2D::from_bytes(8, 8, PixelFormat::Rgba8, bytes).unwrap();
-        let half = scaled(&tile, 0.5).unwrap();
+        let half = MaterialProps {
+            scale: 0.5,
+            ..MaterialProps::default()
+        }
+        .paste_at(&tile, [4, 4], None)
+        .unwrap();
         assert_eq!((half.width(), half.height()), (4, 4));
         assert_eq!(&half.bytes().unwrap()[..4], &[10, 20, 30, 255]);
         let alpha = |r: &RasterTile2D, x: u32, y: u32| {
@@ -490,7 +541,7 @@ mod tests {
             tile: true,
             ..MaterialProps::default()
         }
-        .paste(&tile, [20, 20])
+        .paste_at(&tile, [20, 20], None)
         .unwrap();
         assert!(
             (0..20).all(|x| alpha(&tiled, x, 19) == 255),
@@ -500,10 +551,52 @@ mod tests {
             scale: 0.5,
             ..MaterialProps::default()
         }
-        .paste(&tile, [20, 20])
+        .paste_at(&tile, [20, 20], None)
         .unwrap();
         assert_eq!(alpha(&once, 10, 10), 255);
         assert_eq!(alpha(&once, 2, 2), 0, "once, in the middle");
+    }
+
+    #[test]
+    fn scaled_drop_keeps_its_target_and_clips_the_repeat_to_the_page() {
+        let stamp = RasterTile2D::from_bytes(
+            2,
+            1,
+            PixelFormat::Rgba8,
+            vec![30, 80, 70, 255, 10, 10, 10, 0],
+        )
+        .unwrap();
+        let props = MaterialProps {
+            scale: 2.,
+            ..MaterialProps::default()
+        };
+        let result = props.paste_at(&stamp, [16, 12], Some([4., 8.])).unwrap();
+        let pixel =
+            |x: usize, y: usize| &result.bytes().unwrap()[(y * 16 + x) * 4..(y * 16 + x + 1) * 4];
+        assert_eq!(pixel(2, 7), [30, 80, 70, 255]);
+        assert_eq!(pixel(3, 8), [30, 80, 70, 191]);
+        assert_eq!(pixel(7, 6), [0; 4]);
+        let repeated = MaterialProps {
+            tile: true,
+            ..props
+        };
+        let result = repeated.paste_at(&stamp, [12, 4], Some([6., 3.])).unwrap();
+        let bytes = result.bytes().unwrap();
+        assert_eq!(&bytes[..16], &bytes[16..32]);
+        assert_eq!(&bytes[..16], &bytes[48..64]);
+        assert_eq!(&bytes[..4], &[30, 80, 70, 255]);
+        let large =
+            RasterTile2D::from_bytes(2048, 2048, PixelFormat::Rgba8, vec![160; 2048 * 2048 * 4])
+                .unwrap();
+        for tile in [true, false] {
+            let props = MaterialProps {
+                tile,
+                scale: 10.,
+                ..MaterialProps::default()
+            };
+            let small = props.paste_at(&large, [8, 8], None).unwrap();
+            assert_eq!(small.bytes().unwrap(), &[160; 256]);
+        }
     }
 
     #[test]

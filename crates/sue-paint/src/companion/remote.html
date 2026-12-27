@@ -21,6 +21,7 @@
     --type: clamp(13px, 1.8dvh, 16px);
     --radius: clamp(12px, 1.9dvh, 17px);
     --swatch: #ff8466;
+    --warn: #ffd3aa;
     font: 15px/1.25 system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     background: var(--base);
@@ -158,10 +159,12 @@ header { min-height: 48px; }
 .brand { flex: 1; }
 .connected { display: flex; align-items: center; gap: 6px; color: var(--mute); font-size: 12px; margin-top: 2px; }
 .connected::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-#wait { color: #ffd3aa; font-size: 12px; }
-#feedback { text-align: right; color: var(--mute); font-size: 12px; }
-#feedback b { display: block; margin-top: 2px; font-size: 13px; color: var(--accent); font-weight: 600; }
-#feedback:has(b:empty) { display: none; }
+#wait, #feedback { text-align: right; color: var(--mute); font-size: 12px; max-width: 38%; overflow-wrap: anywhere; }
+#feedback b { display: block; margin-top: 2px; font-size: 13px; color: var(--ink); font-weight: 600; }
+#feedback[data-result="changed"] b { color: var(--accent); }
+#feedback[data-result="blocked"] b, #feedback[data-result="expired"] b, #feedback[data-result="unknown"] b,
+#wait, [data-stale] .connected { color: var(--warn); }
+[data-stale] .connected::before { background: var(--warn); }
 #keys {
     display: grid;
     grid-template-areas: "history" "tools" "view" "animation";
@@ -169,10 +172,12 @@ header { min-height: 48px; }
     gap: var(--space);
 }
 .group { display: grid; grid-template-rows: auto 1fr; gap: var(--gap); }
-.group h2 { padding-left: 3px; }
+.group h2 { padding-inline: 3px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.group h2 strong { color: var(--ink); font-size: 12px; text-transform: none; letter-spacing: .015em; font-weight: 600; }
+.group h2 strong:empty { display: none; }
 .grid { display: grid; gap: var(--gap); grid-auto-rows: 1fr; }
 .grid button { padding: 4px; }
-.grid button[data-last] {
+.grid button[aria-pressed="true"]:not(.primary) {
     color: var(--accent);
     border-color: var(--accent);
     background: #243c36;
@@ -195,18 +200,40 @@ header { min-height: 48px; }
     font-size: var(--type);
     font-weight: 550;
 }
-#size span { align-self: center; padding: 2px; }
+#size span { align-self: center; padding: 2px; font-size: 12px; }
+#size small { font-size: inherit; }
+#size b { display: block; color: var(--ink); font-size: var(--type); }
+#size[data-locked] b { color: var(--warn); }
 #size svg { width: 22px; height: 22px; }
-#open-color i, #preview {
+#preview {
     background: var(--swatch);
     border: 1px solid #ffffff4d;
     border-radius: 50%;
     width: var(--icon);
     height: var(--icon);
 }
-#open-color i {
-    background: var(--applied, conic-gradient(#fa787f, #ffd275, #8cdcaf, #78c6ff, #b292fb, #fa787f));
+/* Main and sub colors reflect Sue. The wheel below keeps its own draft. */
+.live-colors { display: flex; align-items: center; padding: 2px; }
+.live-colors i {
+    display: block;
+    background: var(--main);
+    width: calc(var(--icon) - 4px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px #ffffff4d, 0 0 0 3px var(--base);
 }
+.live-colors i + i { margin-left: -3px; background: var(--sub); }
+.live-colors[data-active="main"] i:first-child,
+.live-colors[data-active="sub"] i:last-child {
+    box-shadow: 0 0 0 2px white, 0 0 0 4px var(--base);
+    z-index: 1;
+}
+.live-colors[data-erase]::before {
+    content: ""; width: 14px; aspect-ratio: 1; margin-right: 7px;
+    background: repeating-conic-gradient(#666 0 25%, white 0 50%) 50% / 8px 8px;
+    outline: 2px solid var(--accent); border-radius: 50%;
+}
+[data-stale] .live-colors { visibility: hidden; }
 .view { grid-area: view; }
 .view .grid { grid-template-columns: repeat(4, 1fr); }
 .animation { grid-area: animation; }
@@ -215,7 +242,9 @@ header { min-height: 48px; }
 .animation svg { width: 22px; height: 22px; }
 .animation .row { gap: 3px; font-size: 18px; font-weight: 600; }
 .animation .primary svg { width: 28px; height: 24px; }
-.animation .primary[data-last] { background: var(--accent); color: #11382d; box-shadow: inset 0 0 0 3px #11382d; }
+.animation .primary[aria-pressed="true"] { background: #ffdf9e; color: #392a11; }
+.animation .primary[aria-pressed="true"] .start,
+.animation .primary:not([aria-pressed="true"]) .stop { display: none; }
 
 /* One color picker, docked on a tablet or opened from the Color key. */
 #dock { display: none; }
@@ -288,7 +317,8 @@ header { min-height: 48px; }
     #palette #wheel { width: min(70vw, max(120px, 94dvh - 344px)); }
 }
 @media (max-width: 355px) {
-    header .quiet { font-size: 0; gap: 0; width: 44px; }
+    header .quiet { font-size: 0; gap: 0; width: 44px; flex-shrink: 0; }
+    header .mark { display: none; }
     h1 { font-size: 16px; }
 }
 @media (min-width: 540px) and (max-height: 619px) {
@@ -363,14 +393,19 @@ header { min-height: 48px; }
      data-unreachable="{{unreachable}}" data-rate="{{rate}}"></p>
 </main>
 
-<main id="pad" hidden>
+<main id="pad" data-stale hidden>
+  <select id="tool-labels" hidden aria-hidden="true">{{tool-labels}}</select>
   <header class="row">
     <svg class="mark" aria-hidden="true"><use href="#mark"/></svg>
     <div class="brand">
       <h1>{{title}}</h1>
-      <div class="connected">{{connected}}</div>
+      <div id="connection" class="connected" data-live="{{connected}}" data-stale="{{stale}}">{{connected}}</div>
     </div>
-    <output id="feedback" aria-live="polite">{{last-sent}}<b id="sent"></b></output>
+    <output id="feedback" aria-live="polite" aria-atomic="true"
+            data-sending="{{sending}}" data-changed="{{changed}}" data-unchanged="{{unchanged}}"
+            data-blocked="{{blocked}}" data-expired="{{expired}}" data-unknown="{{unknown}}">
+      <span id="sent"></span><b id="result"></b>
+    </output>
     <output id="wait" hidden>{{busy}}</output>
     <button class="quiet" id="leave" aria-label="{{leave}}">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8m-3-8h11m-4-4 4 4-4 4"/></svg>
@@ -390,7 +425,7 @@ header { min-height: 48px; }
       </button>
     </div>
     <section class="tools group">
-      <h2>{{tools}}</h2>
+      <h2>{{tools}}<strong id="tool"></strong></h2>
       <div class="draw grid">
         <button data-cmd="pen">
           <svg viewBox="0 0 28 28" aria-hidden="true">
@@ -436,16 +471,18 @@ header { min-height: 48px; }
           <button data-cmd="size_down" aria-label="{{size-down}}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16" stroke-width="2.4"/></svg>
           </button>
-          <span>{{size}}</span>
+          <span><small id="size-label" data-title="{{size}}" data-locked="{{locked}}">{{size}}</small><b id="diameter" data-unit="{{px}}"></b></span>
           <button data-cmd="size_up" aria-label="{{size-up}}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16" stroke-width="2.4"/></svg>
           </button>
         </div>
-        <button id="open-color" aria-haspopup="dialog"><i></i>{{color}}</button>
+        <button id="open-color" aria-haspopup="dialog">
+          <span class="live-colors" role="img"><i></i><i></i></span>{{color}}
+        </button>
       </div>
     </section>
     <section class="view group">
-      <h2>{{view}}</h2>
+      <h2>{{view}}<strong id="zoom"></strong></h2>
       <div class="grid">
         <button data-cmd="zoom_out">
           <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m19 19 6 6M8 12h8"/></svg>
@@ -468,15 +505,18 @@ header { min-height: 48px; }
       </div>
     </section>
     <section class="animation group">
-      <h2>{{animation}}</h2>
+      <h2>{{animation}}<strong id="frame" data-frame="{{frame}}" data-empty="{{no-timeline}}"></strong></h2>
       <div class="grid">
         <button data-cmd="previous">
           <span class="row" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 5v14m13-14L8 12l10 7z"/></svg>&minus;1</span>
           {{previous}}
         </button>
-        <button data-cmd="play" class="primary">
-          <svg viewBox="0 0 28 24" aria-hidden="true"><path d="M2 4v16l12-8zM18 4h3v16h-3zm6 0h3v16h-3z" class="solid"/></svg>
-          {{play}}
+        <button data-cmd="play" class="primary" data-start="{{start}}" data-stop="{{stop}}">
+          <svg viewBox="0 0 28 24" aria-hidden="true">
+            <path d="M8 3v18l15-9z" class="start solid"/>
+            <path d="M6 4h16v16H6z" class="stop solid"/>
+          </svg>
+          <span id="play-label">{{start}}</span>
         </button>
         <button data-cmd="next">
           <span class="row" aria-hidden="true">+1<svg viewBox="0 0 24 24"><path d="M19 5v14M6 5l10 7-10 7z"/></svg></span>
@@ -499,6 +539,8 @@ header { min-height: 48px; }
   <div id="picker">
     <div class="row">
       <h2 id="color-title">{{color}}</h2>
+      <span id="inks" class="live-colors" role="img" data-main="{{main-color}}"
+            data-sub="{{sub-color}}" data-transparent="{{transparent}}"><i></i><i></i></span>
       <i id="preview"></i><output id="hex"></output>
       <button id="close" aria-label="{{close}}" class="quiet" autofocus>
         <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cross"/></svg>
@@ -532,6 +574,11 @@ const message = byId("message"), retry = byId("retry"), check = byId("check");
 const pad = byId("pad"), palette = byId("palette"), confirmLeave = byId("confirm");
 const keys = byId("keys"), feedback = byId("feedback"), sent = byId("sent"), wait = byId("wait");
 const sendLabel = byId("send-label"), sendText = sendLabel.textContent;
+const inkNames = byId("inks").dataset;
+const commands = new Map(Array.from(keys.querySelectorAll("[data-cmd]"), b => [b.dataset.cmd, b]));
+const play = commands.get("play"), frame = byId("frame"), connection = byId("connection");
+const diameter = byId("diameter"), sizeLabel = byId("size-label");
+const toolButtons = keys.querySelectorAll(".draw > button[data-cmd]");
 let session = null;
 let pollTimer, busyTimer;
 
@@ -539,7 +586,10 @@ let pollTimer, busyTimer;
 async function post(path, token, command) {
     if (typeof globalThis.localSuePair === 'function') return globalThis.localSuePair(path, token, command);
     const headers = path === "/pair" ? {"X-Sue-Code": token} : {"X-Sue-Ticket": token};
-    if (path === "/send") headers["Content-Type"] = "text/plain";
+    if (path === "/send") {
+        headers["Content-Type"] = "text/plain";
+        headers["X-Sue-Serial"] = String(session.serial);
+    }
     return fetch(path, {
         method: "POST", mode: "same-origin", redirect: "error", credentials: "omit",
         cache: "no-store", headers, body: command, signal: AbortSignal.timeout(5000),
@@ -571,7 +621,9 @@ function end(reason, release = false) {
     session = null;
     if (release && current?.ticket) post("/leave", current.ticket).catch(() => {});
     check.textContent = code.value = sent.textContent = "";
-    document.querySelector("[data-last]")?.removeAttribute("data-last");
+    byId("result").textContent = "";
+    delete feedback.dataset.result;
+    readout(null);
     clearBusy();
     code.disabled = false;
     submit.textContent = submit.dataset.pair;
@@ -583,7 +635,9 @@ function end(reason, release = false) {
 function schedule() {
     clearTimeout(pollTimer);
     if (session && !document.hidden && byId("interrupted").hidden) {
-        pollTimer = setTimeout(readState, pad.hidden ? 1200 : 15000);
+        // A tap already returns a fresh readout. Poll only while the pad
+        // is visible and idle, with a faster cadence during playback.
+        pollTimer = setTimeout(readState, pad.hidden ? 1200 : session.playing ? 450 : 2000);
     }
 }
 
@@ -591,7 +645,7 @@ async function readState() {
     const current = session;
     if (!current?.ticket || current.checking || current.sending || document.hidden) return;
     // A slow poll must not dismiss the warning from a newer failed send.
-    const before = current.ready;
+    const before = current.serial;
     current.checking = true;
     retry.disabled = true;
     try {
@@ -599,10 +653,11 @@ async function readState() {
         const state = response.ok ? await response.json() : null;
         if (current !== session) return;
         if (response.status === 403) return end("ended");
-        if (before !== current.ready) return;
+        if (before !== current.serial) return;
         if (state?.status === "connected") {
             current.approved = true;
             check.textContent = "";
+            readout(state.pad);
             show("pad");
         } else if (state?.status === "pending" && !current.approved) {
             if (Date.now() >= current.expires) return end("ended", true);
@@ -613,16 +668,17 @@ async function readState() {
         }
         schedule();
     } catch {
-        if (current === session && before === current.ready) show("interrupted", "unreachable");
+        if (current === session && before === current.serial) show("interrupted", "unreachable");
     } finally {
         current.checking = false;
         retry.disabled = false;
+        if (current === session && before !== current.serial && !current.sending) schedule();
     }
 }
 
 async function pair() {
     if (session || !/^[0-9]{6}$/.test(code.value)) return;
-    const current = {};
+    const current = {serial: 0, ready: 0};
     session = current;
     code.disabled = submit.disabled = true;
     submit.textContent = submit.dataset.pairing;
@@ -661,38 +717,120 @@ function busy() {
     busyTimer = setTimeout(clearBusy, 800);
 }
 
-// One flight, no queue. A selection means "last sent", never desktop state.
-async function send(command, label, button) {
+function asHex(rgb) {
+    if (!Array.isArray(rgb) || rgb.length !== 3 ||
+        !rgb.every(c => Number.isInteger(c) && c >= 0 && c <= 255)) return "";
+    return "#" + rgb.map(c => c.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function readout(data) {
+    const main = asHex(data?.main), sub = asHex(data?.sub);
+    const tool = byId("tool-labels").options[data?.tool];
+    const live = !!(main && sub && tool && Number.isFinite(data.size) && Number.isFinite(data.zoom)
+        && Number.isInteger(data.frames) && Number.isInteger(data.frame));
+    pad.toggleAttribute("data-stale", !live);
+    connection.textContent = live ? connection.dataset.live : connection.dataset.stale;
+    for (const button of commands.values()) button.disabled = !live;
+    byId("send-color").disabled = !live;
+    byId("open-color").disabled = !live;
+    for (const button of toolButtons) {
+        button.setAttribute("aria-pressed", String(live && tool.value === button.dataset.cmd));
+    }
+    byId("tool").textContent = live ? tool.textContent : "";
+    byId("zoom").textContent = live ? Math.round(1000 * data.zoom) / 10 + "%" : "";
+    commands.get("flip").setAttribute("aria-pressed", String(live && data.flipped));
+    byId("size").toggleAttribute("data-locked", live && data.locked);
+    sizeLabel.textContent = live && data.locked ? sizeLabel.dataset.locked : sizeLabel.dataset.title;
+    diameter.textContent = live ? Math.round(data.size * 10) / 10 + diameter.dataset.unit : "";
+    const playing = live && data.playing;
+    if (session) session.playing = playing;
+    play.setAttribute("aria-pressed", String(playing));
+    byId("play-label").textContent = playing ? play.dataset.stop : play.dataset.start;
+    frame.textContent = !live ? "" : data.frames
+        ? frame.dataset.frame + " " + data.frame + " / " + data.frames : frame.dataset.empty;
+    for (const chip of document.querySelectorAll(".live-colors")) {
+        chip.style.setProperty("--main", main);
+        chip.style.setProperty("--sub", sub);
+        chip.toggleAttribute("data-erase", live && data.transparent);
+        chip.dataset.active = !live ? "" : data.subActive ? "sub" : "main";
+        chip.setAttribute("aria-label", !live ? "" : [
+            data.transparent ? inkNames.transparent : "",
+            inkNames.main + " " + main, inkNames.sub + " " + sub
+        ].filter(Boolean).join(", "));
+    }
+    if (!live) return;
+    commands.get("undo").disabled = !data.undo;
+    commands.get("redo").disabled = !data.redo;
+    commands.get("size_down").disabled = data.locked || data.size <= 0.5;
+    commands.get("size_up").disabled = data.locked || data.size >= 2000;
+    for (const name of ["previous", "play", "next"]) commands.get(name).disabled = !data.frames;
+    // Follow the studio until the user edits the draft. A poll or an
+    // unrelated command must never replace an unsent color.
+    const active = data.subActive ? sub : main;
+    if (!session.draft && hex.value !== active) choose(active);
+}
+
+function report(label, result) {
+    feedback.dataset.result = result;
+    sent.textContent = label;
+    byId("result").textContent = feedback.dataset[result];
+}
+
+// One in flight, no queue. Acknowledgement comes only after dispatch.
+// A lost reply is uncertain. Reconnect by reading state, never resending.
+async function send(command, label) {
     const current = session;
-    if (!current?.approved || pad.hidden || document.hidden) return;
+    if (!current?.approved || pad.hidden || document.hidden || pad.hasAttribute("data-stale")) return;
     const now = performance.now();
     if (current.sending || now < current.ready) return busy();
     current.sending = true;
+    current.serial++;
     current.ready = now + 50;
     clearTimeout(pollTimer);
+    const waiting = setTimeout(() => {
+        if (session !== current) return;
+        report(label, "sending");
+        if (palette.open) sendLabel.textContent = feedback.dataset.sending;
+    }, 160);
     try {
         const response = await post("/send", current.ticket, command);
+        const state = response.ok ? await response.json() : null;
         if (session !== current) return;
+        clearBusy();
         if (response.status === 403) return end("ended");
         if (response.status === 429) {
             current.ready = performance.now() + 800;
+            report(label, "blocked");
             busy();
-        } else if (response.status === 204) {
-            clearBusy();
-            sent.textContent = label;
-            keys.querySelector("[data-last]")?.removeAttribute("data-last");
-            button.setAttribute("data-last", "");
+        } else if (state?.status === "connected" &&
+                   ["changed", "unchanged", "blocked", "expired"].includes(state.result)) {
+            readout(state.pad);
+            report(label, state.result);
             if (command.startsWith("color=")) {
-                rememberColor(label);
-                if (hex.value === label) palette.close();
+                if (["changed", "unchanged"].includes(state.result)) {
+                    rememberColor(label);
+                    if (hex.value === label) {
+                        current.draft = false;
+                        palette.close();
+                    }
+                } else {
+                    sendLabel.textContent = feedback.dataset[state.result];
+                    busyTimer = setTimeout(clearBusy, 1200);
+                }
             }
         } else {
+            report(label, "unknown");
             return show("interrupted", "unreachable");
         }
         schedule();
     } catch {
-        if (session === current) show("interrupted", "unreachable");
+        if (session === current) {
+            clearBusy();
+            report(label, "unknown");
+            show("interrupted", "unreachable");
+        }
     } finally {
+        clearTimeout(waiting);
         current.sending = false;
     }
 }
@@ -710,17 +848,20 @@ document.querySelectorAll("[data-leave]").forEach(button => {
 });
 document.addEventListener("visibilitychange", () => {
     clearTimeout(pollTimer);
-    if (!document.hidden && byId("interrupted").hidden) readState();
+    if (document.hidden) readout(null);
+    else if (byId("interrupted").hidden) readState();
 });
 window.addEventListener("pagehide", () => end(undefined, true));
 document.addEventListener("keydown", event => {
     if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
 });
-keys.querySelectorAll("[data-cmd]").forEach(button => {
-    const command = button.dataset.cmd;
-    const label = button.getAttribute("aria-label") || button.lastChild.textContent.trim();
-    button.addEventListener("click", () => send(command, label, button));
-});
+for (const [command, button] of commands) {
+    button.addEventListener("click", () => {
+        const label = button.getAttribute("aria-label") ||
+            (button === play ? byId("play-label").textContent : button.lastChild.textContent.trim());
+        send(command, label);
+    });
+}
 
 // Hue runs clockwise from red at the top. The wheel and swatches only
 // edit the draft. One explicit tap sends a single opaque sRGB color.
@@ -778,12 +919,14 @@ function swatch(color) {
     const button = document.createElement("button");
     button.style.setProperty("--chip", color);
     button.setAttribute("aria-label", color);
-    button.addEventListener("click", () => choose(color));
+    button.addEventListener("click", () => {
+        if (session) session.draft = true;
+        choose(color);
+    });
     return button;
 }
 
 function rememberColor(color) {
-    openColor.style.setProperty("--applied", color);
     const other = Array.from(recent.children).filter(b => b.getAttribute("aria-label") !== color);
     recent.replaceChildren(swatch(color), ...other.slice(0, 5));
     byId("recent-title").hidden = false;
@@ -791,13 +934,13 @@ function rememberColor(color) {
 }
 
 function resetColors() {
-    openColor.style.removeProperty("--applied");
     recent.replaceChildren();
     byId("recent-title").hidden = true;
     choose(colors[2]);
 }
 
 function point(event) {
+    if (session) session.draft = true;
     const box = wheel.getBoundingClientRect();
     const x = (event.clientX - box.left) * 2 / box.width - 1;
     const y = (event.clientY - box.top) * 2 / box.height - 1;
@@ -822,10 +965,14 @@ wheel.addEventListener("keydown", event => {
         default: return;
     }
     event.preventDefault();
+    if (session) session.draft = true;
     updateColor();
 });
-value.addEventListener("input", updateColor);
-byId("send-color").addEventListener("click", () => send("color=" + hex.value, hex.value, openColor));
+value.addEventListener("input", () => {
+    if (session) session.draft = true;
+    updateColor();
+});
+byId("send-color").addEventListener("click", () => send("color=" + hex.value, hex.value));
 byId("swatches").append(...colors.map(swatch));
 resetColors();
 

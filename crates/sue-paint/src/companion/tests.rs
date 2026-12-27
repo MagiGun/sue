@@ -139,12 +139,110 @@ fn companion_respects_mixed_slots_and_locked_brushes() {
         paint.toolbox.lock_settings(true);
         let first = paint.toolbox.current().clone();
         for cmd in ["size_up", "size_down"] {
-            paint.pad_press(parse(cmd).unwrap(), cx);
+            assert_eq!(
+                paint.pad_press(parse(cmd).unwrap(), cx),
+                ResultCode::Unchanged
+            );
+            assert!(paint.pad_readout(cx).locked);
             assert_eq!(paint.toolbox.current(), &first);
         }
         paint.toolbox.lock_settings(false);
-        paint.pad_press(parse("size_up").unwrap(), cx);
+        assert_eq!(
+            paint.pad_press(parse("size_up").unwrap(), cx),
+            ResultCode::Changed
+        );
+        assert_eq!(paint.pad_readout(cx).size, paint.toolbox.current().tip.size);
         assert!(paint.toolbox.current().tip.size > first.tip.size);
         assert_eq!(cx.history.len(), before);
+    });
+}
+
+#[test]
+fn companion_reports_the_actual_tool_and_both_inks_without_custom_names() {
+    crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+        paint.toolbox.pick(Tool::Pen);
+        assert_eq!(
+            paint.pad_press(Press::Pick(Tool::Pen), cx),
+            ResultCode::Unchanged
+        );
+        assert_eq!(
+            paint.pad_press(Press::Pick(Tool::Brush), cx),
+            ResultCode::Changed
+        );
+        paint.main = [8, 90, 32];
+        paint.sub = [200, 201, 202];
+        paint.sub_active = true;
+        paint.transparent = true;
+        let first = paint.pad_readout(cx);
+        assert!(first.transparent && first.sub_active);
+        assert_eq!(Tool::ALL[usize::from(first.tool)], Tool::Brush);
+        assert_eq!(
+            paint.pad_press(Press::Color(first.sub), cx),
+            ResultCode::Changed
+        );
+        assert_eq!(
+            paint.pad_press(Press::Color(first.sub), cx),
+            ResultCode::Unchanged
+        );
+        assert_eq!(
+            paint.pad_press(Press::Color([30, 40, 50]), cx),
+            ResultCode::Changed
+        );
+        let now = paint.pad_readout(cx);
+        assert_eq!(now.main, first.main);
+        assert_eq!(now.sub, [30, 40, 50]);
+        assert!(!now.transparent);
+        // Desktop changes without a remote tap are also reflected.
+        paint.toolbox.pick(Tool::Text);
+        paint.doc_mut().unwrap().view.zoom = 1.25;
+        let local = paint.pad_readout(cx);
+        assert_eq!(Tool::ALL[usize::from(local.tool)], Tool::Text);
+        assert_eq!(local.zoom, 1.25);
+    });
+}
+
+#[test]
+fn companion_uses_one_based_frames_and_real_playback_and_history_state() {
+    crate::canvas::with_test_layers(vec![], |paint, cx, _| {
+        let picture = paint.picture().unwrap();
+        assert_eq!(paint.pad_readout(cx).frames, 0);
+        assert_eq!(
+            paint.pad_press(parse("play").unwrap(), cx),
+            ResultCode::Blocked
+        );
+        assert!(paint.doc().unwrap().playing.is_none());
+        let timeline = crate::anim::new_timeline(&cx.world.arena, picture, 12, 36);
+        assert!(SuePaint::apply(cx, timeline));
+        assert_eq!(paint.pad_readout(cx).frame, 1);
+        assert_eq!(
+            paint.pad_press(parse("previous").unwrap(), cx),
+            ResultCode::Changed
+        );
+        let last = paint.pad_readout(cx);
+        assert_eq!((last.frame, last.frames), (36, 36));
+        for playing in [true, false] {
+            assert_eq!(
+                paint.pad_press(parse("play").unwrap(), cx),
+                ResultCode::Changed
+            );
+            assert_eq!(paint.pad_readout(cx).playing, playing);
+        }
+        assert!(paint.pad_readout(cx).undo);
+        assert_eq!(
+            paint.pad_press(parse("undo").unwrap(), cx),
+            ResultCode::Changed
+        );
+        let undone = paint.pad_readout(cx);
+        assert!(undone.redo);
+        assert_eq!((undone.frame, undone.frames), (0, 0));
+        assert_eq!(
+            paint.pad_press(parse("redo").unwrap(), cx),
+            ResultCode::Changed
+        );
+        assert_eq!(paint.pad_readout(cx).frames, 36);
+        assert_eq!(
+            paint.pad_press(parse("redo").unwrap(), cx),
+            ResultCode::Unchanged
+        );
     });
 }

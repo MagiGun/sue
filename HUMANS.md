@@ -2528,3 +2528,22 @@ Save a file or register several images in the Material palette. The canvas stays
 Under Edit, open Shading Assist on one drawing, an isolated Normal folder or neighboring flat color layers. Aim the light on the preview. Applying to multiple layers puts their originals in a Normal folder. Open the same command on its shadow to adjust the light without adding another layer. Keep the previous shadow to save a variation. Sue protects hand-painted edits from replacement.
 
 Save a .sue master. Sue can read its lighting settings back from a .clip file it wrote, while other editors can drop the extra data or render edges differently. Photoshop exports keep the result as painted layers and report the conversion.
+
+### Material packs and controller feedback
+
+In Window > Material, select the check mark to pick several materials.
+Their thumbnails show a small check. A star marks a favorite. Choose
+Export Selected Materials. To use the pack elsewhere, drag it into Sue
+or choose Import Material Pack. Check the list and choose Add to Library.
+Matching entries keep their local names. If an item matches an existing
+material, opt in to combine its tags and favorite. You can cancel the
+review without changing your library. Paste is a separate drawing edit.
+
+Delete lists all selected files, even those hidden by a search. It also
+removes their placement settings. Keep a pack if you need a backup.
+
+Open Window > Companion to pair a controller. Compare the numbers and
+approve on the drawing screen. The controller shows the active tool,
+colors, size, zoom and animation position. After a tap it tells you if
+Sue applied the change. On the web, use another window in the same
+browser profile. Use the local network option only on a trusted network.

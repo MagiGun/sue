@@ -5288,3 +5288,21 @@ separate hit areas. The pose key and frame jump both use the displayed time.
 ### Editable Shading Assist
 
 The versioned lighting recipe links a clipped Multiply layer to its source. A pixel stamp protects local edits and a bounded coverage mask preserves the selection. The compositor multiplies against the isolated source, then applies its original alpha once. The editing transaction also preserves the exposure when shading an animation cel. The CLIP reader reconnects a recipe only after validating its owner, mapped layer, stamps and decoded coverage. The PSD and PSB conversion reports flag the lost recipe. See [the local MCP guide](docs/local-mcp.md) for commands and state fields.
+
+### Material packs and controller feedback
+
+The material pack reader limits file size, decoded area, item count and
+metadata before installation. It uses the existing PNG decoder and
+material registries. Pack entries have no absolute paths. Conflicting
+names get fresh filenames. Metadata changes go through the library
+history with guarded writes. Removal checks the reviewed files again
+and stages them during the metadata commit. The hub reloads a stale
+library instead of overwriting changes from a different window.
+Automation can open or drop a pack and inspect pending_review.
+
+Companion waits for the editor to report the result of a command. Its
+bounded readout contains tool settings and playback state. It excludes
+file names, layer names and pixels. It is available only after approval.
+The network transport is local HTTP. The browser version uses a second
+window in the same browser profile. The controller never retries a press
+automatically when the response is missing.

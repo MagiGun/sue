@@ -24,23 +24,32 @@ impl SuePaint {
         cx: &mut AppletContext<'_>,
         material: &crate::materials::Material,
     ) {
+        self.paste_material_at(cx, material, None);
+    }
+
+    pub(crate) fn paste_material_at(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        material: &crate::materials::Material,
+        at: Option<[f32; 2]>,
+    ) -> bool {
         match material.placement {
             crate::materials::Placement::Pose => {
                 self.apply_pose_material(cx, material);
-                return;
+                return true;
             }
             crate::materials::Placement::Layers => {
                 self.apply_template(cx, material);
-                return;
+                return true;
             }
             crate::materials::Placement::Model => {
                 self.place_model_material(cx, material);
-                return;
+                return true;
             }
             crate::materials::Placement::Cover | crate::materials::Placement::Fit => {}
         }
         let Some(picture) = self.picture() else {
-            return;
+            return false;
         };
         let Some(size) = cx
             .world
@@ -49,7 +58,7 @@ impl SuePaint {
             .ok()
             .and_then(picture::size)
         else {
-            return;
+            return false;
         };
         // A picture registered with its own paste settings (FGV-48):
         // scaled, tiled or not, its layer at the top or above the current.
@@ -62,12 +71,16 @@ impl SuePaint {
         .filter(|_| material.placement == crate::materials::Placement::Fit);
         let raster = match &props {
             Some(props) => crate::materials::picture(material, size, self.drawing_color())
-                .and_then(|tile| props.paste(&tile, size)),
+                .and_then(|tile| props.paste_at(&tile, size, at)),
+            None if at.is_some() && material.placement == crate::materials::Placement::Fit => {
+                crate::materials::picture(material, [512, 512], self.drawing_color())
+                    .and_then(|tile| crate::materials::placed(&tile, size, at))
+            }
             None => crate::materials::layer(material, size, self.drawing_color()),
         };
         let Some(raster) = raster else {
             cx.fail(tr!("cannot-read-the-material", name = material.name));
-            return;
+            return false;
         };
         let above = match props.map(|props| props.order) {
             Some(crate::material_props::Order::Top) => doc::layers(&cx.world.arena, picture)
@@ -79,19 +92,23 @@ impl SuePaint {
             &cx.world.arena,
             picture,
             above,
-            material.name.clone(),
+            crate::localize(&material.name),
             raster,
         ) {
             Ok((spawn, id)) => {
-                if Self::apply(
+                let added = Self::apply(
                     cx,
                     doc::Edit::new(tr!("paste-2", name = material.name)).then(spawn),
-                ) && let Some(doc) = self.doc_mut()
-                {
+                );
+                if added && let Some(doc) = self.doc_mut() {
                     doc.layer = Some(id);
                 }
+                added
             }
-            Err(error) => cx.fail(error),
+            Err(error) => {
+                cx.fail(error);
+                false
+            }
         }
     }
 

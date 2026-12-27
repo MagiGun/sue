@@ -226,6 +226,13 @@ tools and any eraser warning before choosing Add to Sub Tool or Cancel.
 New brushes belong to this session's private profile. Repeated errors
 report on the call that raised them, even if an older notice is visible.
 
+Use `{"action":"drop","name":"Tide pool.suepack"}` for a material pack.
+Opening the pack also starts a review. Inspect `sue_ui` for the pictures,
+tags and possible conflicts. Review the selected items and choose Add to
+Library or Cancel. The library belongs to the private profile. Placing a
+material on the page is a separate edit that you can undo. Save the pack
+through the picker to share the materials with another session.
+
 A batch stops on its first error. Earlier edits and published files remain.
 Check the state before retrying. Use `strokes` in a single `sue_ink`
 call to group up to 64 strokes on one layer into one undo step.

@@ -7,7 +7,7 @@ use crate::tools::Tool;
 use egui::Ui;
 use std::{net::Ipv4Addr, time::Duration};
 use sue_core::EntityId;
-use sue_platform::companion::{Host, Status};
+use sue_platform::companion::{Host, Readout, ResultCode, Status};
 use sue_wm::{AppletContext, Theme};
 
 mod panel;
@@ -68,7 +68,61 @@ fn parse(input: &str) -> Option<Press> {
 }
 
 impl SuePaint {
-    fn pad_press(&mut self, press: Press, cx: &mut AppletContext<'_>) {
+    fn pad_readout(&self, cx: &AppletContext<'_>) -> Readout {
+        let sub = self.toolbox.current();
+        let doc = self.doc();
+        let arena = &cx.world.arena;
+        let frames = doc
+            .filter(|d| crate::anim::timeline(arena, d.picture).is_some())
+            .map_or(0, |d| crate::anim::length(arena, d.picture));
+        Readout {
+            // Index into the static labels on this session's page. Never
+            // transmit a custom sub tool name, a layer or a history label.
+            tool: Tool::ALL
+                .iter()
+                .position(|&tool| tool == sub.tool)
+                .unwrap_or(Tool::ALL.len()) as u8,
+            size: sub.tip.size,
+            locked: sub.locked,
+            main: self.main,
+            sub: self.sub,
+            sub_active: self.sub_active,
+            transparent: self.transparent,
+            zoom: doc.map_or(1., |d| d.view.zoom),
+            flipped: doc.is_some_and(|d| d.view.flip_h),
+            frame: doc.map_or(0, |d| d.frame.saturating_add(1).min(frames)),
+            frames,
+            playing: frames > 0 && doc.is_some_and(|d| d.playing.is_some()),
+            undo: cx.history.can_undo(),
+            redo: cx.history.can_redo(),
+        }
+    }
+
+    fn pad_press(&mut self, press: Press, cx: &mut AppletContext<'_>) -> ResultCode {
+        let before = self.pad_readout(cx);
+        if matches!(
+            press,
+            Press::Command("anim.play" | "anim.next" | "anim.prev")
+        ) && before.frames == 0
+        {
+            return ResultCode::Blocked;
+        }
+        let undo = cx.history.cursor();
+        let view = self.doc().map(|d| d.view);
+        self.apply_pad_press(press, cx);
+        // Fit can change only the pan. An undo or redo can leave both
+        // history buttons enabled. Check those effects locally as well.
+        if undo != cx.history.cursor()
+            || view != self.doc().map(|d| d.view)
+            || before != self.pad_readout(cx)
+        {
+            ResultCode::Changed
+        } else {
+            ResultCode::Unchanged
+        }
+    }
+
+    fn apply_pad_press(&mut self, press: Press, cx: &mut AppletContext<'_>) {
         match press {
             Press::Command(id) => self.run(id, cx),
             Press::Pick(tool) => {
@@ -166,16 +220,24 @@ impl SuePaint {
         // Poll only while paired, and never initiate a connection at startup.
         ui.ctx()
             .request_repaint_after(Duration::from_millis(if connected { 40 } else { 180 }));
-        for _ in 0..64 {
-            let Some(input) = self.companion.host.as_ref().and_then(Host::pop) else {
-                break;
-            };
-            if connected
-                && self.companion_available(ui)
-                && let Some(press) = parse(&input)
+        if !connected {
+            return;
+        }
+        let completed = host.pop().map(|tap| {
+            let result = if self.companion_available(ui)
+                && let Some(press) = parse(&tap.word)
             {
-                self.pad_press(press, cx);
-            }
+                self.pad_press(press, cx)
+            } else {
+                ResultCode::Blocked
+            };
+            (tap, result)
+        });
+        if self.picture() != self.companion.bound {
+            self.companion_unlink();
+            cx.notify(tr!("companion-ended"));
+        } else if let Some(host) = &self.companion.host {
+            host.publish(self.pad_readout(cx), completed);
         }
     }
 

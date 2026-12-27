@@ -164,6 +164,7 @@ impl Companion {
                 self.code = None;
                 let peer = session::peer(peer);
                 note(ui, &tr!("companion-pending", peer = peer), theme);
+                note(ui, &tr!("companion-readout-consent"), theme);
                 ui.vertical_centered(|ui| display_code(ui, &check));
                 let ready = self.shown.as_ref() == Some(&check);
                 self.shown = Some(check.clone());

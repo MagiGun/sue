@@ -3,13 +3,18 @@
 //! A random invitation channel handles pairing only. An approved controller
 //! has a separate channel with its own ticket, sequence and short tap life.
 
+#[path = "../companion/feedback.rs"]
+mod feedback;
 use crate::time::Instant;
+use feedback::Display;
+pub use feedback::{Readout, ResultCode, Tap};
 use js_sys::{Array, JsString};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{Blob, BlobPropertyBag, BroadcastChannel, MessageEvent, Url};
@@ -160,22 +165,41 @@ impl Host {
 
     /// Only consuming a fresh command, not polling, extends an approved session.
     #[must_use]
-    pub fn pop(&self) -> Option<String> {
+    pub fn pop(&self) -> Option<Tap> {
         with_pad(self.0, |pad, now| {
             let client = pad.client.as_mut()?;
-            if pad.document.hidden() {
-                client.queue.clear();
+            let (expires, sent, tap) = client.queued.take()?;
+            // Some browser monotonic clocks pause during system sleep.
+            if pad.document.hidden()
+                || now >= expires
+                || fresh(sent, pad.visible_since, wall_ms()).is_none()
+            {
+                client.finish(now, tap, ResultCode::Expired);
                 return None;
             }
-            while let Some((expires, sent, word)) = client.queue.pop_front() {
-                // Some browser monotonic clocks pause during system sleep.
-                if now < expires && fresh(sent, pad.visible_since, wall_ms()).is_some() {
-                    pad.stop_at = now + IDLE;
-                    return Some(word);
+            pad.stop_at = now + IDLE;
+            Some(tap)
+        })?
+    }
+
+    /// Publish the current readout and answer a tap only after dispatch.
+    pub fn publish(&self, data: Readout, completed: Option<(Tap, ResultCode)>) {
+        with_pad(self.0, |pad, now| {
+            if let Some(client) = pad.client.as_mut().filter(|c| c.approved) {
+                if completed
+                    .as_ref()
+                    .is_some_and(|(tap, _)| !Arc::ptr_eq(&client.session, &tap.session))
+                {
+                    return;
+                }
+                if !pad.document.hidden() {
+                    client.display.update(now, data);
+                }
+                if let Some((tap, result)) = completed {
+                    client.finish(now, tap, result);
                 }
             }
-            None
-        })?
+        });
     }
 }
 
@@ -215,7 +239,20 @@ struct Client {
     last: u32,
     channel: BroadcastChannel,
     sends: VecDeque<Instant>,
-    queue: VecDeque<(Instant, u64, String)>,
+    queued: Option<(Instant, u64, Tap)>,
+    display: Display,
+    session: Arc<()>,
+}
+
+impl Client {
+    fn finish(&self, now: Instant, tap: Tap, result: ResultCode) {
+        answer(
+            &self.channel,
+            tap.serial,
+            200,
+            self.display.response(now, true, Some(result)),
+        );
+    }
 }
 
 impl Drop for Client {
@@ -281,12 +318,15 @@ impl Pad {
         lobby.set_onmessage(Some(pair.as_ref().unchecked_ref()));
         let now = Instant::now();
         let visibility = Closure::<dyn FnMut()>::new(move || {
-            with_pad(id, |pad, _| {
+            with_pad(id, |pad, now| {
                 // The browser can suspend both the render loop and message
                 // delivery. Never replay a command from before a tab switch.
                 pad.visible_since = wall_ms();
                 if let Some(c) = &mut pad.client {
-                    c.queue.clear();
+                    c.display = Display::default();
+                    if let Some((_, _, tap)) = c.queued.take() {
+                        c.finish(now, tap, ResultCode::Expired);
+                    }
                 }
             });
         });
@@ -399,7 +439,9 @@ impl Pad {
             last: r.serial,
             channel,
             sends: VecDeque::new(),
-            queue: VecDeque::new(),
+            queued: None,
+            display: Display::default(),
+            session: Arc::new(()),
         })
     }
 
@@ -413,8 +455,12 @@ impl Pad {
         c.last = r.serial;
         let status = match r.path {
             "/state" if r.body.is_empty() => {
-                let phase = if c.approved { "connected" } else { "pending" };
-                answer(&c.channel, r.serial, 200, json!({"status":phase}));
+                answer(
+                    &c.channel,
+                    r.serial,
+                    200,
+                    c.display.response(now, c.approved, None),
+                );
                 return;
             }
             "/leave" if r.body.is_empty() => {
@@ -427,16 +473,21 @@ impl Pad {
                 if !self.document.hidden()
                     && let Some(remaining) = fresh(r.sent, self.visible_since, wall_ms())
                 {
-                    if c.queue.len() >= 64 || !admit(&mut c.sends, now, 24, Duration::from_secs(1))
-                    {
+                    if c.queued.is_some() || !admit(&mut c.sends, now, 24, Duration::from_secs(1)) {
                         429
                     } else {
-                        c.queue
-                            .push_back((now + remaining, r.sent, r.body.to_owned()));
-                        204
+                        let tap = Tap {
+                            serial: r.serial,
+                            word: r.body.to_owned(),
+                            session: Arc::clone(&c.session),
+                        };
+                        c.queued = Some((now + remaining, r.sent, tap));
+                        return;
                     }
                 } else {
-                    429
+                    let expired = c.display.response(now, true, Some(ResultCode::Expired));
+                    answer(&c.channel, r.serial, 200, expired);
+                    return;
                 }
             }
             _ => 403,
@@ -603,7 +654,7 @@ const ADAPTER: &str = r#"<script>
             }
             function answer({data}) {
                 if (data === "closed") return finish([403, null]);
-                if (typeof data !== "string" || data.length > 192) return;
+                if (typeof data !== "string" || data.length > 512) return;
                 let reply;
                 try { reply = JSON.parse(data); } catch { return; }
                 if (!Array.isArray(reply) || reply.length !== 3 || reply[0] !== id) return;
@@ -613,7 +664,11 @@ const ADAPTER: &str = r#"<script>
                     /^[0-9]{4}$/.test(value.check)) return finish([status, value]);
                 if (status === 200 && path === "/state" &&
                     ["pending", "connected"].includes(value?.status)) return finish([status, value]);
-                if ((status === 204 && (path === "/send" || path === "/leave")) ||
+                if (status === 200 && path === "/send" && value?.status === "connected" &&
+                    ["changed", "unchanged", "blocked", "expired"].includes(value.result)) {
+                    return finish([status, value]);
+                }
+                if ((status === 204 && path === "/leave") ||
                     status === 403 || status === 429) finish([status, null]);
             }
             const timer = setTimeout(() => finish(null), 4500);

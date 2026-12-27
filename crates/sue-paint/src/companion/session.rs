@@ -20,6 +20,18 @@ pub(super) fn page() -> String {
             rest = tail;
             break;
         };
+        if name == "tool-labels" {
+            // Only built-in tools, in the exact order used by pad_readout.
+            for tool in super::Tool::ALL {
+                page.push_str("<option value=\"");
+                page.push_str(&escaped(tool.id()));
+                page.push_str("\">");
+                page.push_str(&escaped(&tool.label()));
+                page.push_str("</option>");
+            }
+            rest = after;
+            continue;
+        }
         let translation = match name {
             "title" => tr!("companion-pad-title"),
             "enter-code" => tr!("companion-pad-enter-code"),
@@ -40,7 +52,22 @@ pub(super) fn page() -> String {
             "connected" => tr!("companion-pad-connected"),
             "leave" => tr!("companion-pad-leave"),
             "disconnect" => tr!("companion-pad-disconnect"),
-            "last-sent" => tr!("companion-pad-last-sent"),
+            "sending" => tr!("companion-pad-sending"),
+            "changed" => tr!("companion-pad-changed"),
+            "unchanged" => tr!("companion-pad-unchanged"),
+            "blocked" => tr!("companion-pad-blocked"),
+            "expired" => tr!("companion-pad-expired"),
+            "unknown" => tr!("companion-pad-unknown"),
+            "stale" => tr!("companion-pad-stale"),
+            "no-timeline" => tr!("companion-pad-no-timeline"),
+            "main-color" => tr!("main-color"),
+            "sub-color" => tr!("sub-color"),
+            "transparent" => tr!("transparent-color"),
+            "locked" => tr!("graph-locked"),
+            "frame" => tr!("frame"),
+            "start" => tr!("play"),
+            "stop" => tr!("stop"),
+            "px" => tr!("px"),
             "undo" => tr!("companion-pad-undo"),
             "redo" => tr!("companion-pad-redo"),
             "tools" => tr!("companion-pad-tools"),
@@ -68,7 +95,6 @@ pub(super) fn page() -> String {
             "flip" => tr!("companion-pad-flip"),
             "animation" => tr!("companion-pad-animation"),
             "previous" => tr!("companion-pad-previous"),
-            "play" => tr!("companion-pad-play"),
             "next" => tr!("companion-pad-next"),
             _ => String::new(),
         };
@@ -104,6 +130,12 @@ mod tests {
         let text = super::page();
         assert!(text.len() < 256 * 1024);
         assert!(text.contains("Sue Remote"));
+        assert_eq!(
+            text.matches("<option value=").count(),
+            super::super::Tool::ALL.len()
+        );
+        assert!(text.contains("X-Sue-Serial"));
+        assert!(!text.contains("data-last") && !text.contains("Last sent"));
         assert!(!text.contains("{{") && !text.contains("companion-pad-"));
         assert_eq!(super::escaped("&<>\"'"), "&amp;&lt;&gt;&quot;&#39;");
     }

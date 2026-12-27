@@ -44,10 +44,15 @@ fn exchange(host: &Host, request: &str) -> String {
 
 fn post(host: &Host, path: &str, credential: &str, body: &str) -> (u16, String) {
     let addr = address(host);
+    let serial = if path == "send" {
+        "X-Sue-Serial: 1\r\n"
+    } else {
+        ""
+    };
     let field = if path == "pair" { "Code" } else { "Ticket" };
     let request = format!(
         "POST /{path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\n\
-         X-Sue-{field}: {credential}\r\nContent-Type: text/plain;charset=UTF-8\r\n\
+         {serial}X-Sue-{field}: {credential}\r\nContent-Type: text/plain;charset=UTF-8\r\n\
          Content-Length: {}\r\n\r\n{body}",
         body.len()
     );
@@ -80,6 +85,36 @@ fn pair(host: &Host) -> (String, String) {
         }
     );
     (ticket, check)
+}
+
+fn readout() -> Readout {
+    Readout {
+        tool: 2,
+        size: 12.,
+        locked: false,
+        main: [255, 160, 72],
+        sub: [255; 3],
+        sub_active: false,
+        transparent: false,
+        zoom: 1.,
+        flipped: false,
+        frame: 3,
+        frames: 12,
+        playing: false,
+        undo: false,
+        redo: true,
+    }
+}
+
+fn wait_for_tap(host: &Host) -> Tap {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(tap) = host.pop() {
+            return tap;
+        }
+        assert!(Instant::now() < deadline, "studio never received control");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -126,6 +161,7 @@ fn loopback_invitation_approval_control_and_disconnect() {
 
     let initial = host.code();
     let (old, stale_check) = pair(&host);
+    host.publish(readout(), None);
     assert_eq!(
         post(&host, "state", &old, ""),
         (200, r#"{"status":"pending"}"#.to_owned())
@@ -151,11 +187,30 @@ fn loopback_invitation_approval_control_and_disconnect() {
         post(&host, "state", &ticket, ""),
         (200, r#"{"status":"connected"}"#.to_owned())
     );
-    for word in ["brush_size=12", "color=#ffa048", "undo"] {
-        assert_eq!(post(&host, "send", &ticket, word).0, 204);
-    }
-    assert_eq!(host.pop().as_deref(), Some("brush_size=12"));
-    assert_eq!(host.pop().as_deref(), Some("color=#ffa048"));
+    std::thread::scope(|scope| {
+        let sender = scope.spawn(|| post(&host, "send", &ticket, "color=#ffa048"));
+        let tap = wait_for_tap(&host);
+        assert_eq!(tap.word, "color=#ffa048");
+        assert!(host.pop().is_none());
+        // Other requests work while the command is waiting for Sue.
+        assert_eq!(post(&host, "state", &ticket, "").0, 200);
+        assert!(!sender.is_finished());
+        host.publish(readout(), Some((tap, ResultCode::Changed)));
+        let (status, body) = sender.join().unwrap();
+        assert_eq!(status, 200);
+        let reply: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(reply["result"], "changed");
+        assert_eq!(reply["pad"]["main"], serde_json::json!([255, 160, 72]));
+        assert_eq!(reply["pad"]["frame"], 3);
+        assert!(!body.contains(&ticket));
+    });
+    // Neither a repeated serial nor a refresh may replay that tap.
+    assert_eq!(post(&host, "send", &ticket, "undo").0, 429);
+    let (_, body) = post(&host, "state", &ticket, "");
+    let live: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(live.get("result").is_none());
+    assert_eq!(live["pad"]["size"], 12.);
+    assert!(host.pop().is_none());
     let code = host.code();
     assert_eq!(post(&host, "leave", &ticket, "").0, 204);
     assert_eq!(host.status(), Status::Waiting);
@@ -182,35 +237,36 @@ fn rate_limits_queue_bounds_peer_identity_and_expiry() {
         let deadline = state.stop_at;
         let other = Ipv4Addr::new(127, 0, 0, 2);
         assert!(matches!(
-            state.control(other, &ticket, Action::Send("undo"), now),
-            Reply::Forbidden
+            state.control(other, &ticket, Action::Send(1, "undo"), now),
+            Some(Reply::Forbidden)
         ));
         assert!(matches!(
             state.control(LOCAL, &ticket, Action::State, now),
-            Reply::Json(_)
+            Some(Reply::Json(_))
         ));
         assert_eq!(state.stop_at, deadline);
-        for index in 0..QUEUE_LIMIT {
-            let at = now + Duration::from_secs((index / 24) as u64);
-            assert!(matches!(
-                state.control(LOCAL, &ticket, Action::Send("undo"), at),
-                Reply::Empty
-            ));
-            if index == 23 {
-                assert!(matches!(
-                    state.control(LOCAL, &ticket, Action::Send("undo"), at),
-                    Reply::Limited
-                ));
-            }
+        assert!(
+            state
+                .control(LOCAL, &ticket, Action::Send(1, "undo"), now)
+                .is_none()
+        );
+        assert!(state.receipt(&ticket, 1, now).is_none());
+        // One in flight, regardless of the number of open sockets.
+        assert!(matches!(
+            state.control(LOCAL, &ticket, Action::Send(2, "redo"), now),
+            Some(Reply::Limited)
+        ));
+        let later = now + CONTROL_LIFE;
+        let Some(Reply::Json(data)) = state.receipt(&ticket, 1, later) else {
+            panic!("missing expiry")
+        };
+        assert!(data.contains("expired"));
+        for _ in 0..24 {
+            assert!(state.sends.admit(later, 24, Duration::from_secs(1)));
         }
         assert!(matches!(
-            state.control(
-                LOCAL,
-                &ticket,
-                Action::Send("undo"),
-                now + Duration::from_secs(4)
-            ),
-            Reply::Limited
+            state.control(LOCAL, &ticket, Action::Send(3, "undo"), later),
+            Some(Reply::Limited)
         ));
         assert_eq!(
             state.stop_at, deadline,
@@ -231,19 +287,75 @@ fn old_taps_and_revoked_controls_are_never_delivered() {
     {
         let mut state = state(&host.shared);
         let now = Instant::now();
-        for (at, word) in [(now - CONTROL_LIFE, "undo"), (now, "redo")] {
-            assert!(matches!(
-                state.control(LOCAL, &ticket, Action::Send(word), at),
-                Reply::Empty
-            ));
-        }
+        assert!(
+            state
+                .control(LOCAL, &ticket, Action::Send(1, "undo"), now - CONTROL_LIFE)
+                .is_none()
+        );
     }
-    assert_eq!(host.pop().as_deref(), Some("redo"));
     assert!(host.pop().is_none());
-    assert_eq!(post(&host, "send", &ticket, "undo").0, 204);
+    {
+        let mut state = state(&host.shared);
+        let now = Instant::now();
+        assert!(
+            matches!(state.receipt(&ticket, 1, now), Some(Reply::Json(data)) if data.contains("expired"))
+        );
+        assert!(
+            state
+                .control(LOCAL, &ticket, Action::Send(2, "redo"), now)
+                .is_none()
+        );
+    }
+    let tap = host.pop().unwrap();
+    assert_eq!(tap.word, "redo");
+    host.publish(readout(), Some((tap, ResultCode::Blocked)));
+    {
+        let mut state = state(&host.shared);
+        let now = Instant::now();
+        assert!(
+            matches!(state.receipt(&ticket, 2, now), Some(Reply::Json(data)) if data.contains("blocked"))
+        );
+        assert!(
+            state
+                .control(LOCAL, &ticket, Action::Send(3, "undo"), now)
+                .is_none()
+        );
+    }
     host.reject();
     assert!(host.pop().is_none());
     assert_eq!(post(&host, "state", &ticket, "").0, 403);
+}
+
+#[test]
+fn a_late_result_cannot_cross_an_invitation_change() {
+    let host = host();
+    let (old, check) = pair(&host);
+    host.allow(&check);
+    assert!(
+        state(&host.shared)
+            .control(LOCAL, &old, Action::Send(1, "pen"), Instant::now())
+            .is_none()
+    );
+    let stale = host.pop().unwrap();
+    host.reject();
+    let (ticket, check) = pair(&host);
+    host.allow(&check);
+    assert!(
+        state(&host.shared)
+            .control(LOCAL, &ticket, Action::Send(1, "undo"), Instant::now())
+            .is_none()
+    );
+    host.publish(readout(), Some((stale, ResultCode::Changed)));
+    let mut state = state(&host.shared);
+    let now = Instant::now();
+    assert!(state.receipt(&ticket, 1, now).is_none());
+    assert!(matches!(
+        state.receipt(&old, 1, now),
+        Some(Reply::Forbidden)
+    ));
+    assert!(
+        matches!(state.control(LOCAL, &ticket, Action::State, now), Some(Reply::Json(data)) if !data.contains("pad"))
+    );
 }
 
 #[test]
@@ -291,12 +403,17 @@ fn partial_request_never_blocks_the_controller_or_host_shutdown() {
     idle.write_all(b"GET / HTTP/1.1\r\n").unwrap();
     let (ticket, check) = pair(&host);
     host.allow(&check);
-    assert_eq!(post(&host, "send", &ticket, "redo").0, 204);
+    std::thread::scope(|scope| {
+        let sender = scope.spawn(|| post(&host, "send", &ticket, "redo"));
+        let tap = wait_for_tap(&host);
+        host.publish(readout(), Some((tap, ResultCode::Unchanged)));
+        assert!(sender.join().unwrap().1.contains("unchanged"));
+    });
     let shared = Arc::clone(&host.shared);
     drop(host);
     let state = state(&shared);
     assert!(state.listener.is_none() && state.controller.is_none());
-    assert!(state.code.is_empty() && state.controls.is_empty());
+    assert!(state.code.is_empty());
 }
 
 #[test]
@@ -335,7 +452,7 @@ fn rejects_cross_origin_ambiguous_framing_and_non_control_payloads() {
     ));
     let send = |body: &str| {
         format!(
-            "POST /send HTTP/1.1\r\nHost: 127.0.0.1:12345\r\nOrigin: http://127.0.0.1:12345\r\nX-Sue-Ticket: {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /send HTTP/1.1\r\nHost: 127.0.0.1:12345\r\nOrigin: http://127.0.0.1:12345\r\nX-Sue-Ticket: {}\r\nX-Sue-Serial: 1\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
             "a".repeat(32),
             body.len()
         )
@@ -346,12 +463,22 @@ fn rejects_cross_origin_ambiguous_framing_and_non_control_payloads() {
     }
     assert!(matches!(
         site.parse(valid.as_bytes()),
-        Ok(Some(Request::Control(_, Action::Send(_))))
+        Ok(Some(Request::Control(_, Action::Send(1, _))))
     ));
     assert!(
         site.parse(valid.replace("text/plain", "text/html").as_bytes())
             .is_err()
     );
+    for bad in [
+        "",
+        "X-Sue-Serial: 0\r\n",
+        "X-Sue-Serial: +1\r\n",
+        "X-Sue-Serial: 4294967296\r\n",
+        "X-Sue-Serial: 1\r\nX-Sue-Serial: 2\r\n",
+    ] {
+        let request = valid.replace("X-Sue-Serial: 1\r\n", bad);
+        assert!(site.parse(request.as_bytes()).is_err());
+    }
     for body in [
         "",
         "undo\n",

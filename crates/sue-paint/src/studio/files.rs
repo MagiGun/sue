@@ -614,6 +614,10 @@ impl SuePaint {
     /// Route a file handed to the studio using the same importers as
     /// the menus. An action set is imported, never played by a drop.
     pub(super) fn take_file(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
+        if has_extension(path, &[crate::materials::pack::EXTENSION]) {
+            self.review_material_pack(cx, path);
+            return;
+        }
         if has_extension(path, BRUSHES) {
             self.import_brushes(cx, path);
             return;

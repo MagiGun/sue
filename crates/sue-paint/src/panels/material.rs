@@ -18,14 +18,17 @@ use sue_wm::ui::{Density, ListRow, Space, TextRole, Tip, TreeRow};
 use sue_wm::{AppletContext, Theme};
 
 use crate::hub::Node;
-use crate::materials::{Entry, Material, Placement};
+use crate::materials::{Entry, Material};
 use crate::panels::item_bank::CanvasDrop;
 use crate::studio::SuePaint;
 
 /// The commands of the Material palette's menu.
-pub(crate) const MENU_COMMANDS: [&str; 6] = [
+pub(crate) const MENU_COMMANDS: [&str; 9] = [
     "material.paste",
     "material.favorite",
+    "material.select_multiple",
+    "material.import_pack",
+    "material.export_pack",
     "material.delete",
     "material.size_small",
     "material.size_large",
@@ -67,6 +70,9 @@ pub(crate) struct MaterialView {
     pub size: ThumbSize,
     /// The materials picked, by library key, in the order picked.
     pub picked: Vec<String>,
+    /// Pick materials in order by tap without a keyboard modifier.
+    pub multiple: bool,
+    pub export: Vec<Entry>,
     /// The tags of the first one picked, as typed.
     pub tags: Option<(String, String)>,
     /// The tree's All folder is folded.
@@ -171,6 +177,34 @@ fn material_source(
     response | source.response
 }
 
+/// The outside selection stroke can disappear next to white or black
+/// artwork. Keep a check and a star legible over either kind of picture.
+fn corner_marks(ui: &Ui, rect: Rect, theme: &Theme, checked: bool, favorite: bool) {
+    if !checked && !favorite {
+        return;
+    }
+    let inset = theme.space(Space::P2);
+    let side = Density::of(ui).icon().min(rect.width() * 0.44);
+    let stamp = |center, icon, solid| {
+        let plate = Rect::from_center_size(center, vec2(side, side));
+        ui.painter()
+            .rect_filled(plate, theme.corner(sue_wm::ui::Radius::Xs), theme.panel);
+        let bounds = plate.shrink(inset);
+        if solid {
+            sue_wm::icons::paint_styled(ui.painter(), bounds, icon, IconStyle::Solid, theme.text);
+        } else {
+            sue_wm::icons::paint(ui.painter(), bounds, icon, theme.text);
+        }
+    };
+    let d = inset + side * 0.5;
+    if favorite {
+        stamp(rect.left_top() + vec2(d, d), Icon::Star, true);
+    }
+    if checked {
+        stamp(rect.right_bottom() - vec2(d, d), Icon::Check, false);
+    }
+}
+
 impl SuePaint {
     /// Every material of the library, without reading its pixels.
     pub(crate) fn material_entries(&mut self, cx: &AppletContext<'_>) -> Vec<Entry> {
@@ -179,7 +213,7 @@ impl SuePaint {
     }
 
     /// The picked materials' library entries, in the order picked.
-    fn picked_entries(&mut self, cx: &AppletContext<'_>) -> Vec<Entry> {
+    pub(crate) fn picked_entries(&mut self, cx: &AppletContext<'_>) -> Vec<Entry> {
         let all = self.material_entries(cx);
         self.extras
             .material
@@ -225,19 +259,8 @@ impl SuePaint {
     /// point `at` (in the middle without one), a tone or pattern over the
     /// whole canvas, a pose onto the figure; and notes it as used.
     fn paste_entry(&mut self, entry: &Entry, at: Option<[f32; 2]>, cx: &mut AppletContext<'_>) {
-        let material = &entry.material;
-        if material.placement == Placement::Fit {
-            let Some(tile) = crate::materials::picture(material, [512, 512], self.drawing_color())
-            else {
-                cx.fail(tr!("cannot-read-the-material", name = material.name));
-                return;
-            };
-            let name = crate::localize(&material.name);
-            if !self.paste_picture_at(cx, &name, &tile, at) {
-                return;
-            }
-        } else {
-            self.paste_material(cx, material);
+        if !self.paste_material_at(cx, &entry.material, at) {
+            return;
         }
         self.mark_material_used(cx, entry.id);
     }
@@ -280,26 +303,34 @@ impl SuePaint {
         let on = !picked.first().is_some_and(|entry| entry.favorite);
         let folder = crate::materials::location(cx);
         let library = self.hub.library(&self.material_kinds, folder);
-        for entry in &picked {
-            if let Err(error) = library.set_favorite(entry.id, on) {
-                cx.fail(error);
-                return;
-            }
+        let ids = picked.iter().map(|e| e.id).collect::<Vec<_>>();
+        if let Err(error) = library.set_many(
+            &ids,
+            crate::materials::FAVORITE_KEY,
+            sue_core::Value::Bool(on),
+        ) {
+            cx.fail(error);
         }
     }
 
     /// Deletes the picked materials people added (their files).
-    pub(crate) fn delete_picked_materials(&mut self, cx: &mut AppletContext<'_>) {
-        for entry in self.picked_entries(cx) {
-            if let crate::materials::Source::File(path) = &entry.material.source {
-                match sue_platform::fs::remove_file(path) {
-                    Ok(()) => cx.notify(tr!("is-no-longer-a-material", name = entry.material.name)),
-                    Err(error) => cx.fail(tr!(
-                        "cannot-delete-the-material",
-                        error = crate::why(&error)
-                    )),
-                }
-            }
+    pub(crate) fn delete_reviewed_materials(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        review: &crate::materials::removal::Removal,
+    ) {
+        if self.picked_entries(cx) != review.entries || !self.material_picked_removable() {
+            return cx.fail(tr!("material-pick-again"));
+        }
+        let folder = crate::materials::location(cx);
+        let library = self.hub.library(&self.material_kinds, folder);
+        if let Err(error) = review.apply(library) {
+            cx.fail(error);
+        } else if let [entry] = review.entries.as_slice() {
+            cx.notify(tr!(
+                "is-no-longer-a-material",
+                name = entry.material.name.clone()
+            ));
         }
         self.extras.material.picked.clear();
         self.extras.material.tags = None;
@@ -353,7 +384,12 @@ impl SuePaint {
         theme: &Theme,
     ) {
         // A palette: Compact rows and controls.
-        sue_wm::ui::Density::Compact.scope(ui, |ui| {
+        let density = if sue_wm::widgets::is_touch(ui.ctx()) {
+            Density::Touch
+        } else {
+            Density::Compact
+        };
+        density.scope(ui, |ui| {
             self.material_panel_body(ui, body, cx, theme);
         });
     }
@@ -396,7 +432,8 @@ impl SuePaint {
         let body = body.shrink(pad);
         // The search and the size buttons.
         let top = Rect::from_min_size(body.min, vec2(body.width(), control));
-        let sizes = 3.0 * (button + gap);
+        let wide = body.width() >= 5. * button + 3. * gap;
+        let sizes = if wide { 3. * (button + gap) } else { 0. };
         let mut search = std::mem::take(&mut self.extras.material.search);
         {
             let mut inner = crate::panels::child(ui, top, "material-search");
@@ -411,25 +448,33 @@ impl SuePaint {
                 );
         }
         self.extras.material.search = search;
-        let buttons = crate::panels::child(ui, top, "material-sizes");
-        let mut x = top.right() - sizes + gap;
-        for (command, icon) in [
-            ("material.size_small", Icon::ViewGridSmall),
-            ("material.size_large", Icon::ViewGrid),
-            ("material.size_list", Icon::ViewList),
-        ] {
-            let rect =
-                Rect::from_min_size(pos2(x, top.center().y - button / 2.0), vec2(button, button));
-            self.command_button(&buttons, rect, command, icon, cx, theme);
-            x += button + gap;
+        if wide {
+            let buttons = crate::panels::child(ui, top, "material-sizes");
+            let mut x = top.right() - sizes + gap;
+            for (command, icon) in [
+                ("material.size_small", Icon::ViewGridSmall),
+                ("material.size_large", Icon::ViewGrid),
+                ("material.size_list", Icon::ViewList),
+            ] {
+                let rect = Rect::from_min_size(
+                    pos2(x, top.center().y - button / 2.0),
+                    vec2(button, button),
+                );
+                self.command_button(&buttons, rect, command, icon, cx, theme);
+                x += button + gap;
+            }
+            // One button per folder, each opening the palette at it, as Clip
+            // Studio Paint keeps a Material palette per folder.
         }
-        // One button per folder, each opening the palette at it, as Clip
-        // Studio Paint keeps a Material palette per folder.
+        // Use the large picker or tree on touch screens and narrow docks.
+        let quick = density != Density::Touch && body.width() >= button * 7.;
         let folders = Rect::from_min_size(
             pos2(body.left(), top.bottom() + gap),
-            vec2(body.width(), button),
+            vec2(body.width(), if quick { button } else { 0. }),
         );
-        self.material_folder_buttons(ui, folders, theme);
+        if quick {
+            self.material_folder_buttons(ui, folders, theme);
+        }
         // The bottom: the picked material's tags and its buttons.
         let bottom = Rect::from_min_max(
             pos2(body.left(), body.bottom() - control - gap - button),
@@ -491,6 +536,7 @@ impl SuePaint {
                 ThumbSize::Large => (button * 2.6).round(),
                 ThumbSize::List => button,
             };
+            let multiple = self.extras.material.multiple;
             let picked = self.extras.material.picked.clone();
             let picture = self.picture();
             let thumbs = &mut self.material_thumbs;
@@ -604,19 +650,13 @@ impl SuePaint {
                                                     stroke,
                                                     StrokeKind::Outside,
                                                 );
-                                                if entry.favorite {
-                                                    let mark = Rect::from_min_size(
-                                                        rect.min + vec2(gap, gap),
-                                                        vec2(density.icon(), density.icon()) * 0.6,
-                                                    );
-                                                    sue_wm::icons::paint_styled(
-                                                        ui.painter(),
-                                                        mark,
-                                                        Icon::Star,
-                                                        IconStyle::Solid,
-                                                        theme.text,
-                                                    );
-                                                }
+                                                corner_marks(
+                                                    ui,
+                                                    rect,
+                                                    theme,
+                                                    is_picked && (multiple || picked.len() > 1),
+                                                    entry.favorite,
+                                                );
                                                 rect
                                             }
                                         });
@@ -650,7 +690,7 @@ impl SuePaint {
                                         clicked =
                                             Some((key.clone(), ui.input(|input| input.modifiers)));
                                     }
-                                    if response.double_clicked() {
+                                    if !multiple && response.double_clicked() {
                                         paste = Some(entry.clone());
                                     }
                                 }
@@ -661,7 +701,7 @@ impl SuePaint {
         }
         if let Some((key, modifiers)) = clicked {
             let picked = &mut self.extras.material.picked;
-            if modifiers.command || modifiers.shift {
+            if self.extras.material.multiple || modifiers.command || modifiers.shift {
                 if let Some(at) = picked.iter().position(|known| *known == key) {
                     picked.remove(at);
                 } else {
@@ -681,7 +721,18 @@ impl SuePaint {
             .and_then(|key| all.iter().find(|entry| entry.material.key() == *key))
             .cloned();
         let tags_row = Rect::from_min_size(bottom.min, vec2(bottom.width(), control));
-        if let Some(entry) = &first {
+        if self.extras.material.multiple || self.extras.material.picked.len() > 1 {
+            let count = self.extras.material.picked.len();
+            let title = tr!("pack-clear", count = count);
+            if sue_wm::ui::button("material-clear-rows", &title)
+                .enabled(count > 0)
+                .show_at(ui, tags_row, theme)
+                .clicked()
+            {
+                self.extras.material.picked.clear();
+                self.extras.material.tags = None;
+            }
+        } else if let Some(entry) = &first {
             let key = entry.material.key();
             let typed = match self.extras.material.tags.take() {
                 Some((of, typed)) if of == key => typed,
@@ -722,11 +773,21 @@ impl SuePaint {
         );
         let buttons = crate::panels::child(ui, row, "material-buttons");
         let mut x = row.left();
-        for (command, icon) in [
-            ("material.paste", Icon::Paste),
-            ("material.favorite", Icon::Star),
-            ("material.delete", Icon::Delete),
-        ] {
+        let slots = ((row.width() + gap) / (button + gap)).floor() as usize;
+        let compact = slots < 6 && density == Density::Touch;
+        let actions = [
+            ("material.paste", Icon::Paste, true),
+            (
+                "material.select_multiple",
+                Icon::Check,
+                compact || slots >= 6,
+            ),
+            ("material.favorite", Icon::Star, !compact),
+            ("material.delete", Icon::Delete, !compact),
+            ("material.import_pack", Icon::Import, true),
+            ("material.export_pack", Icon::Export, true),
+        ];
+        for (command, icon, _) in actions.into_iter().filter(|a| a.2).take(slots) {
             let rect = Rect::from_min_size(pos2(x, row.top()), vec2(button, button));
             self.command_button(&buttons, rect, command, icon, cx, theme);
             x += button + gap;
@@ -740,14 +801,16 @@ impl SuePaint {
     /// The folders of the tree as one picker, for a palette too narrow
     /// for the tree: All, each kind, Favorites and Recent.
     fn material_folder_picker(&mut self, ui: &mut Ui, rect: Rect, theme: &Theme) {
-        let mut nodes = vec![(Node::All, tr!("all"))];
+        let mut nodes = vec![
+            (Node::All, tr!("all")),
+            (Node::Favorite, tr!("material-favorites")),
+            (Node::Recent, tr!("material-recent")),
+        ];
         nodes.extend(
             self.material_kinds
                 .iter()
                 .map(|kind| (Node::Kind(kind.id.clone()), crate::localize(&kind.name))),
         );
-        nodes.push((Node::Favorite, tr!("material-favorites")));
-        nodes.push((Node::Recent, tr!("material-recent")));
         let names: Vec<String> = nodes.iter().map(|(_, name)| name.clone()).collect();
         let view = &mut self.extras.material;
         let mut chosen = nodes

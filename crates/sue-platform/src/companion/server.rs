@@ -1,7 +1,7 @@
 //! A single nonblocking worker handles a fixed number of short requests.
 //! Idle browser preconnects cannot stall another controller request.
 
-use super::http::{MAX_REQUEST, Request, Site};
+use super::http::{Action, MAX_REQUEST, Request, Site};
 use super::{Instant, Limit, Shared, state};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -89,8 +89,13 @@ impl Server {
         }
     }
 
-    fn handle(&self, peer: Ipv4Addr, bytes: &[u8]) -> Option<Arc<[u8]>> {
-        let request = match self.site.parse(bytes) {
+    fn handle(&self, connection: &mut Connection) -> Option<Arc<[u8]>> {
+        if let Some((ticket, serial)) = &connection.waiting {
+            let result = state(&self.shared).receipt(ticket, *serial, Instant::now())?;
+            return Some(result.wire());
+        }
+        let peer = connection.peer;
+        let request = match self.site.parse(&connection.input[..connection.offset]) {
             Ok(request) => request?,
             Err(error) => return Some(error.wire()),
         };
@@ -101,7 +106,15 @@ impl Server {
             match request {
                 Request::Page => return Some(Arc::clone(&self.site.page)),
                 Request::Pair(code) => state.pair(peer, code, now),
-                Request::Control(ticket, action) => state.control(peer, ticket, action, now),
+                Request::Control(ticket, action) => {
+                    let reply = state.control(peer, ticket, action, now);
+                    if reply.is_none()
+                        && let Action::Send(serial, _) = action
+                    {
+                        connection.waiting = Some((ticket.to_owned(), serial));
+                    }
+                    reply?
+                }
             }
         };
         Some(reply.wire())
@@ -114,6 +127,7 @@ struct Connection {
     deadline: Instant,
     input: Box<[u8]>,
     output: Option<Arc<[u8]>>,
+    waiting: Option<(String, u32)>,
     offset: usize,
 }
 
@@ -125,6 +139,7 @@ impl Connection {
             deadline: now + TIMEOUT,
             input: vec![0; MAX_REQUEST].into_boxed_slice(),
             output: None,
+            waiting: None,
             offset: 0,
         }
     }
@@ -135,13 +150,15 @@ impl Connection {
         if now >= self.deadline {
             return Ok(false);
         }
-        if self.output.is_none() {
+        if self.output.is_none() && self.waiting.is_none() {
             let n = self.stream.read(&mut self.input[self.offset..])?;
             if n == 0 {
                 return Ok(false);
             }
             self.offset += n;
-            let Some(bytes) = server.handle(self.peer, &self.input[..self.offset]) else {
+        }
+        if self.output.is_none() {
+            let Some(bytes) = server.handle(self) else {
                 return Ok(true);
             };
             self.output = Some(bytes);

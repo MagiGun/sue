@@ -30,7 +30,7 @@ impl Drop for Private {
 pub(super) fn tool_spec() -> Tool {
     tool(
         "sue_file",
-        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs with camera motion (up to 4096 frames, playback range by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
+        "List workspace inputs, open a private copy, drop an image into the current canvas or a .suebrush or .suepack for review with sue_ui, save a new .sue checkpoint, export a new .clip/.psd/.psb with a frame preview and conversion report, import_frames from files in playback order, export_frames as a .zip of full-resolution PNGs with camera motion (up to 4096 frames, playback range by default), export_sheet or import_sheet (.csv or .xdts), or answer/cancel the pending file picker. CSV frame numbers start at 1. XDTS cel timing and key or breakdown marks use zero-based frame numbers. Review omitted_marks on XDTS export. Import replaces each listed animation folder in full, using existing drawings. Empty entries hold, x clears. Use single filenames. Native Save works in private storage. Use this tool to publish a copy before disconnecting.",
         json!({
             "action":{"enum":["list","open","drop","save","export","import_frames","export_frames","export_sheet","import_sheet","answer","cancel"]},"name":{"type":"string"},
             "x":{"type":"number"},"y":{"type":"number"},
@@ -186,6 +186,13 @@ impl Session {
                 }
                 self.runtime.finish_jobs_now();
                 self.frames(8);
+                if name.to_ascii_lowercase().ends_with(".suepack")
+                    && self.runtime.applets.captures_keys()
+                {
+                    let mut state = self.state(&json!({}))?;
+                    state["pending_review"] = true.into();
+                    return Ok(state);
+                }
                 if self.runtime.revision() == before
                     && self.runtime.project() != Some(target.as_path())
                 {

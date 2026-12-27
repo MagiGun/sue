@@ -14,9 +14,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use sue_core::ReversibleTransaction;
 use sue_core::txn::SetProperty;
 use sue_core::{Arena, Entity, EntityId, PixelFormat, RasterTile2D, SueFile, UndoStack, Value};
+use sue_platform::fs::project::{self, Stamp};
 use sue_wm::icons::Icon;
+
+pub mod pack;
+pub(crate) mod removal;
 
 /// How a material goes onto a canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,7 +384,7 @@ pub(crate) fn register_imported_model(
         match sue_platform::fs::write_new(&kept, bytes) {
             Ok(()) => return Ok(kept),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if same_model_file(&kept, bytes) {
+                if same_file(&kept, bytes) {
                     return Ok(kept);
                 }
             }
@@ -393,7 +398,7 @@ pub(crate) fn register_imported_model(
     }
 }
 
-fn same_model_file(path: &Path, bytes: &[u8]) -> bool {
+fn same_file(path: &Path, bytes: &[u8]) -> bool {
     use std::io::Read as _;
 
     if !sue_platform::fs::metadata(path)
@@ -1127,6 +1132,24 @@ pub struct Library {
     history: UndoStack<Arena>,
     materials: Vec<(EntityId, Material)>,
     folder: Option<PathBuf>,
+    // A pack may be reviewed for some time before its files are installed.
+    // Only the metadata actually opened or saved here may be replaced.
+    stamp: std::sync::Mutex<Option<Stamp>>,
+    stale: std::sync::atomic::AtomicBool,
+}
+
+fn new_material(material: &Material, key: String) -> Entity {
+    let added = match &material.source {
+        Source::File(path) => sue_platform::fs::metadata(path)
+            .ok()
+            .and_then(|metadata| metadata.modified())
+            .and_then(|time| time.duration_since(sue_platform::time::UNIX_EPOCH).ok())
+            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0)),
+        Source::Builtin(_) => 0,
+    };
+    Entity::empty(material.name.clone(), CLASS)
+        .with_property(SOURCE_KEY, key)
+        .with_property(ADDED_KEY, added)
 }
 
 impl Library {
@@ -1134,10 +1157,17 @@ impl Library {
     /// favorites and use an earlier run kept there.
     #[must_use]
     pub fn scan(kinds: &MaterialKinds, folder: Option<&Path>) -> Self {
+        let mut stamp = None;
         let previous = folder
             .and_then(|folder| sue_platform::fs::read(folder.join(LIBRARY_FILE)).ok())
-            .and_then(|bytes| SueFile::from_bytes(&bytes).ok())
-            .and_then(|file| file.arena(&sue_model::registry()).ok());
+            .and_then(|bytes| {
+                let arena = SueFile::from_bytes(&bytes)
+                    .ok()?
+                    .arena(&sue_model::registry())
+                    .ok()?;
+                stamp = Some(Stamp::of_bytes(&bytes));
+                Some(arena)
+            });
         // A large saved library should cost one pass over the metadata,
         // even when the first thing opened this session is the finder.
         let mut kept = HashMap::new();
@@ -1156,21 +1186,7 @@ impl Library {
             let key = material.key();
             let entity = match kept.get(key.as_str()).copied() {
                 Some(entity) => entity.clone(),
-                None => {
-                    let added = match &material.source {
-                        Source::File(path) => sue_platform::fs::metadata(path)
-                            .ok()
-                            .and_then(|metadata| metadata.modified())
-                            .and_then(|time| {
-                                time.duration_since(sue_platform::time::UNIX_EPOCH).ok()
-                            })
-                            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0)),
-                        Source::Builtin(_) => 0,
-                    };
-                    Entity::empty(material.name.clone(), CLASS)
-                        .with_property(SOURCE_KEY, key)
-                        .with_property(ADDED_KEY, added)
-                }
+                None => new_material(&material, key),
             }
             .with_property(KIND_KEY, material.kind.clone());
             let id = entity.id();
@@ -1183,6 +1199,8 @@ impl Library {
             history: UndoStack::new(),
             materials,
             folder: folder.map(Path::to_path_buf),
+            stamp: std::sync::Mutex::new(stamp),
+            stale: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -1258,10 +1276,41 @@ impl Library {
     }
 
     fn set(&mut self, id: EntityId, key: &str, value: Value) -> Result<(), String> {
-        self.history
-            .apply(&mut self.arena, SetProperty::new(id, key, value))
+        self.set_many(&[id], key, value)
+    }
+
+    pub(crate) fn stale(&self) -> bool {
+        self.stale.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_many(
+        &mut self,
+        ids: &[EntityId],
+        key: &str,
+        value: Value,
+    ) -> Result<(), String> {
+        let mut changes = sue_core::txn::Batch::new(tr!("material-pack-data-history"));
+        for &id in ids {
+            let e = self
+                .arena
+                .get_by_id(id)
+                .map_err(|error| error.to_string())?;
+            if e.property(key) != Some(&value) {
+                changes.push(Box::new(SetProperty::new(id, key, value.clone())));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        changes
+            .apply(&mut self.arena)
             .map_err(|error| error.to_string())?;
-        self.save()
+        if let Err(error) = self.save() {
+            let _ = changes.revert(&mut self.arena);
+            return Err(error);
+        }
+        self.history.record(changes);
+        Ok(())
     }
 
     /// Takes back the last change (`redo` puts it back). Returns `true`
@@ -1276,7 +1325,14 @@ impl Library {
             self.history.undo(&mut self.arena)
         }
         .map_err(|error| error.to_string())?;
-        self.save()?;
+        if done && let Err(error) = self.save() {
+            if redo {
+                let _ = self.history.undo(&mut self.arena);
+            } else {
+                let _ = self.history.redo(&mut self.arena);
+            }
+            return Err(error);
+        }
         Ok(done)
     }
 
@@ -1291,8 +1347,22 @@ impl Library {
         let mut file = SueFile::new();
         file.set_arena(&self.arena);
         sue_platform::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-        sue_platform::write_atomic(&folder.join(LIBRARY_FILE), &file.to_bytes())
-            .map_err(|error| error.to_string())
+        let path = folder.join(LIBRARY_FILE);
+        let bytes = file.to_bytes();
+        let mut stamp = self
+            .stamp
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(error) = project::write_if_unchanged(&path, *stamp, &bytes) {
+            self.stale.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Err(if error.kind() == std::io::ErrorKind::AlreadyExists {
+                tr!("material-library-conflict")
+            } else {
+                error.to_string()
+            });
+        }
+        *stamp = Some(Stamp::of_bytes(&bytes));
+        Ok(())
     }
 }
 

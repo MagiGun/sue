@@ -1026,14 +1026,31 @@ fn materials_are_searched_tagged_and_dragged_onto_the_canvas() {
             .collect()
     };
     kept.click("Folder", None);
-    // The list of folders is longer than the list shows: scrolled to its
-    // end, where Favorites and Recent are.
+    // The two shortcuts must be immediately visible on small screens.
+    let favorite = kept.node("Favorites", Some(Role::ListBoxOption)).rect;
+    let recent = kept.node("Recent", Some(Role::ListBoxOption)).rect;
+    assert!(favorite.center().y < recent.center().y);
+    // Check that the remaining folders are still reachable by scrolling.
     let list = kept.node("All", Some(Role::ListBoxOption)).rect.center();
     kept.step(vec![
         egui::Event::PointerMoved(list),
         egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, -400.0),
+            modifiers: Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+        },
+    ]);
+    kept.settle(6);
+    assert!(kept.nodes.iter().any(
+        |node| node.role == Role::ListBoxOption && node.name.eq_ignore_ascii_case("3D objects")
+    ));
+    kept.step(vec![
+        egui::Event::PointerMoved(list),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 400.0),
             modifiers: Modifiers::NONE,
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Wheel,
@@ -1047,21 +1064,11 @@ fn materials_are_searched_tagged_and_dragged_onto_the_canvas() {
     expected.sort();
     assert_eq!(favorites, expected, "Favorites shows the favorites");
     kept.click("Folder", None);
-    let list = kept
-        .node("Favorites", Some(Role::ListBoxOption))
-        .rect
-        .center();
-    kept.step(vec![
-        egui::Event::PointerMoved(list),
-        egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: egui::vec2(0.0, 400.0),
-            modifiers: Modifiers::NONE,
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Wheel,
-        },
-    ]);
-    kept.settle(6);
+    assert!(
+        kept.node("Favorites", Some(Role::ListBoxOption))
+            .rect
+            .is_positive()
+    );
     kept.click("All", None);
     assert_eq!(thumbs(&kept).len(), all.len(), "All shows every one again");
     // Tagged: the tag is the library's, and the search finds it.

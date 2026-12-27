@@ -1179,6 +1179,12 @@ impl Default for SuePaint {
             crate::brush_rows::share::MAX_BYTES,
             tr!("brush-share-large"),
         );
+        #[cfg(target_arch = "wasm32")]
+        sue_platform::web::limit_staged_import(
+            crate::materials::pack::EXTENSION,
+            crate::materials::pack::MAX_BYTES,
+            tr!("pack-too-large"),
+        );
         Self {
             toolbox: Toolbox::default(),
             companion: crate::companion::Companion::default(),

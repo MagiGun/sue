@@ -2,6 +2,7 @@
 //! The transport carries a static page and short control words. The app
 //! decides which words have meaning. Plain HTTP offers no confidentiality.
 
+mod feedback;
 mod http;
 mod server;
 
@@ -15,13 +16,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use crate::time::Instant;
+use feedback::Display;
+pub use feedback::{Readout, ResultCode, Tap};
 use http::{Action, Reply};
 
 const CODE_LIFE: Duration = Duration::from_secs(300);
 const APPROVAL_LIFE: Duration = Duration::from_secs(60);
 const IDLE_LIFE: Duration = Duration::from_secs(600);
 const CONTROL_LIFE: Duration = Duration::from_secs(1);
-const QUEUE_LIMIT: usize = 64;
 
 /// Operational private IPv4 interfaces, without loopback or duplicates.
 /// This only reads the local interface list.
@@ -131,18 +133,37 @@ impl Host {
         state.stop_at = now + IDLE_LIFE;
     }
 
-    /// Take one fresh approved control. Discard delayed taps after a stall
-    /// or time in the background. The app must still match a known action.
-    pub fn pop(&self) -> Option<String> {
+    /// Take one fresh approved control. Expiry or revocation never
+    /// delivers a word, even after a stalled frame.
+    #[must_use]
+    pub fn pop(&self) -> Option<Tap> {
         let mut state = state(&self.shared);
         let now = Instant::now();
-        while let Some((received, word)) = state.controls.pop_front() {
-            if now.saturating_duration_since(received) < CONTROL_LIFE {
-                state.stop_at = now + IDLE_LIFE;
-                return Some(word);
-            }
+        let client = state.controller.as_mut()?;
+        let (expires, tap) = client.queued.take()?;
+        if now >= expires {
+            client.result = Some(ResultCode::Expired);
+            return None;
         }
-        None
+        state.stop_at = now + IDLE_LIFE;
+        Some(tap)
+    }
+
+    /// Publish the current readout together with any completed tap.
+    /// A passive refresh does not extend the idle deadline.
+    pub fn publish(&self, data: Readout, completed: Option<(Tap, ResultCode)>) {
+        let mut state = state(&self.shared);
+        if let Some(client) = state.controller.as_mut().filter(|c| c.approved) {
+            if let Some((tap, result)) = completed {
+                // A disconnected pad and its replacement may both use
+                // serial 1. Never publish a late reply to the new pad.
+                if !Arc::ptr_eq(&client.session, &tap.session) || client.last != tap.serial {
+                    return;
+                }
+                client.result = Some(result);
+            }
+            client.display.update(Instant::now(), data);
+        }
     }
 }
 
@@ -182,6 +203,11 @@ struct Controller {
     ticket: String,
     check: String,
     approved: bool,
+    display: Display,
+    session: Arc<()>,
+    last: u32,
+    queued: Option<(Instant, Tap)>,
+    result: Option<ResultCode>,
 }
 
 struct State {
@@ -195,7 +221,6 @@ struct State {
     stop_at: Instant,
     guesses: Limit,
     sends: Limit,
-    controls: VecDeque<(Instant, String)>,
 }
 
 impl State {
@@ -209,7 +234,6 @@ impl State {
             stop_at: Instant::now() + IDLE_LIFE,
             guesses: Limit::default(),
             sends: Limit::default(),
-            controls: VecDeque::new(),
         })
     }
 
@@ -217,7 +241,6 @@ impl State {
         self.listener = None;
         self.code.clear();
         self.controller = None;
-        self.controls.clear();
     }
 
     fn reset(&mut self, now: Instant) {
@@ -230,7 +253,6 @@ impl State {
         };
         self.code = code;
         self.controller = None;
-        self.controls.clear();
         self.sends = Limit::default();
         self.deadline = now + CODE_LIFE;
     }
@@ -260,42 +282,84 @@ impl State {
             ticket,
             check,
             approved: false,
+            display: Display::default(),
+            session: Arc::new(()),
+            last: 0,
+            queued: None,
+            result: None,
         });
         self.deadline = now + APPROVAL_LIFE;
         reply
     }
 
-    fn control(&mut self, peer: Ipv4Addr, ticket: &str, action: Action<'_>, now: Instant) -> Reply {
-        let Some(client) = self.controller.as_ref() else {
-            return Reply::Forbidden;
+    // None means this socket must wait for the studio to finish one tap.
+    // All other sockets (including Disconnect) remain serviceable.
+    fn control(
+        &mut self,
+        peer: Ipv4Addr,
+        ticket: &str,
+        action: Action<'_>,
+        now: Instant,
+    ) -> Option<Reply> {
+        let Some(client) = self.controller.as_mut() else {
+            return Some(Reply::Forbidden);
         };
         if client.peer != peer || ticket != client.ticket {
-            return Reply::Forbidden;
+            return Some(Reply::Forbidden);
         }
-        match action {
-            Action::State => {
-                let status = if client.approved {
-                    "connected"
-                } else {
-                    "pending"
-                };
-                Reply::Json(serde_json::json!({ "status": status }).to_string())
-            }
+        Some(match action {
+            Action::State => Reply::Json(
+                client
+                    .display
+                    .response(now, client.approved, None)
+                    .to_string(),
+            ),
             Action::Leave => {
                 self.reset(now);
                 Reply::Empty
             }
-            Action::Send(_) if !client.approved => Reply::Forbidden,
-            Action::Send(word) => {
-                if self.controls.len() >= QUEUE_LIMIT
+            Action::Send(_, _) if !client.approved => Reply::Forbidden,
+            Action::Send(serial, word) => {
+                if serial <= client.last
+                    || (client.last != 0 && client.result.is_none())
                     || !self.sends.admit(now, 24, Duration::from_secs(1))
                 {
-                    return Reply::Limited;
+                    return Some(Reply::Limited);
                 }
-                self.controls.push_back((now, word.to_owned()));
-                Reply::Empty
+                client.last = serial;
+                client.result = None;
+                client.queued = Some((
+                    now + CONTROL_LIFE,
+                    Tap {
+                        serial,
+                        word: word.to_owned(),
+                        session: Arc::clone(&client.session),
+                    },
+                ));
+                return None;
             }
+        })
+    }
+
+    fn receipt(&mut self, ticket: &str, serial: u32, now: Instant) -> Option<Reply> {
+        let Some(client) = self.controller.as_mut() else {
+            return Some(Reply::Forbidden);
+        };
+        if !client.approved || client.ticket != ticket || client.last != serial {
+            return Some(Reply::Forbidden);
         }
+        if client
+            .queued
+            .as_ref()
+            .is_some_and(|(expires, _)| now >= *expires)
+        {
+            client.queued = None;
+            client.result = Some(ResultCode::Expired);
+        }
+        let result = client.result?;
+        Some(Reply::Json(
+            client.display.response(now, true, Some(result)).to_string(),
+        ))
     }
 }
 
