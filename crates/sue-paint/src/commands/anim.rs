@@ -1943,6 +1943,23 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
     )
     .state(render_camera_state)
     .with(Flags::PALETTE),
+    c("anim.preview3d.auto", "preview-3d-auto", "film", preview_3d)
+        .state(preview_3d_state)
+        .with(Flags::PALETTE),
+    c("anim.preview3d.full", "preview-3d-full", "film", preview_3d)
+        .state(preview_3d_state)
+        .with(Flags::PALETTE),
+    c("anim.preview3d.half", "preview-3d-half", "film", preview_3d)
+        .state(preview_3d_state)
+        .with(Flags::PALETTE),
+    c(
+        "anim.preview3d.draft",
+        "preview-3d-draft",
+        "film",
+        preview_3d,
+    )
+    .state(preview_3d_state)
+    .with(Flags::PALETTE),
     // A key button by each camera value in Tool Property: keys that value
     // alone at the frame shown, or takes its key there away.
     Command::family(
@@ -2080,6 +2097,16 @@ fn playback_camera(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>
     let mut playback = anim::setup::Playback::of(&cx.world.arena, here.picture);
     playback.render_camera = !playback.render_camera;
     SuePaint::apply(cx, playback.apply(here.picture));
+}
+
+fn preview_3d(paint: &mut SuePaint, _: &mut AppletContext<'_>, call: Call<'_>) {
+    if let Some(mode) = crate::panels::timeline::Preview3d::of(call.name) {
+        paint.anim_ui.preview_3d = mode;
+    }
+}
+
+fn preview_3d_state(paint: &SuePaint, _: &Facts<'_>, call: Call<'_>) -> ItemState {
+    flag(crate::panels::timeline::Preview3d::of(call.name) == Some(paint.anim_ui.preview_3d))
 }
 
 fn render_camera_state(paint: &SuePaint, facts: &Facts<'_>, _: Call<'_>) -> ItemState {

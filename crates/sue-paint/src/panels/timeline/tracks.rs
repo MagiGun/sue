@@ -5,6 +5,8 @@
 //! drag or Shift and a click; what is picked moves by a drag; a right
 //! click opens the commands for that frame.
 
+mod exposure;
+
 use std::collections::{HashMap, HashSet};
 
 use egui::{
@@ -1205,30 +1207,26 @@ impl SuePaint {
                 (Kind::Cels, Some(cel)) => format!(
                     "{} : {}",
                     anim::track_name(&cx.world.arena, track),
-                    cx.world.arena.get_by_id(cel).map_or_else(
-                        |_| "?".to_owned(),
-                        |entity| {
-                            use anim::cels::drawing::Role;
-                            let Some(role) = Role::of(entity) else {
-                                return entity.name().to_owned();
-                            };
-                            let label = match role {
-                                Role::Key => tr!("cel-mark-key"),
-                                Role::Breakdown => tr!("cel-mark-breakdown"),
-                                Role::Between => tr!("cel-mark-between"),
-                            };
-                            tr!("cel-marked-name", name = entity.name(), role = label)
-                        }
-                    )
+                    cx.world
+                        .arena
+                        .get_by_id(cel)
+                        .map_or_else(|_| "?".to_owned(), exposure::marked_name)
                 ),
                 (Kind::Audio, _) if track.muted => format!("{}{}", track.name, tr!("muted")),
                 (Kind::Audio, _) => track.name.clone(),
                 _ => anim::track_name(&cx.world.arena, track),
             };
-            names_painter.text(
-                pos2(kind_rect.right() + pad, line),
+            let mut title_rect = name_rect;
+            title_rect.min.x = kind_rect.right() + pad;
+            title_rect.max.x -= if locked {
+                icon_side + pad * 2.
+            } else {
+                half_pad
+            };
+            names_painter.with_clip_rect(title_rect).text(
+                pos2(title_rect.left(), line),
                 Align2::LEFT_CENTER,
-                title,
+                &title,
                 font.clone(),
                 // A locked layer reads as such: its name in the danger
                 // color, with the lock beside it.
@@ -1270,6 +1268,8 @@ impl SuePaint {
                 ui.scope_id().with(("timeline-name", row.track)),
                 Sense::click(),
             );
+            name_click.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
+            let name_click = name_click.on_hover_text(&title);
             if name_click.clicked() {
                 actions.push(Action::Go {
                     track: row.track,
@@ -1292,54 +1292,70 @@ impl SuePaint {
             match row.kind {
                 Kind::Cels => {
                     let until = last_seen.min(length);
-                    let mut keys =
-                        anim::visible_keys(track, sequence.rate, first..until).peekable();
-                    while let Some((at, cel, wanted)) = keys.next() {
-                        let end = keys.peek().map_or(until, |(next, _, _)| *next);
+                    let keys: Vec<_> =
+                        anim::visible_keys(track, sequence.rate, first..until).collect();
+                    let mut strip = exposure::Strip::new(
+                        Rect::from_min_max(pos2(cells.left(), top + row.band), cells.max),
+                        row_size,
+                        half_pad,
+                    );
+                    let start = |i: usize| keys.get(i).map_or(until, |key| key.0);
+                    for (i, &(at, cel, wanted)) in keys.iter().enumerate() {
+                        let end = start(i + 1);
+                        if at >= end {
+                            continue;
+                        }
                         let x = column(at);
+                        let span = Rect::from_min_max(
+                            pos2(x, top + row.band),
+                            pos2(column(end), cells.bottom()),
+                        );
+                        // The playhead also separates label slots. Leave its
+                        // column edge clear when a compact run crosses it.
+                        let before = if at == frame || i == 0 {
+                            0.
+                        } else {
+                            x - column(start(i - 1))
+                        };
+                        let after = if end == frame {
+                            0.
+                        } else {
+                            column(start(i + 2)) - column(end)
+                        };
+                        let slot = strip.slot(span, before, after);
                         let ink = if wanted.is_some() {
                             theme.text_muted()
                         } else {
                             theme.text
                         };
-                        let name = cel.map_or_else(
-                            || wanted.unwrap_or("x").to_owned(),
-                            |cel| {
-                                cx.world.arena.get_by_id(cel).map_or_else(
-                                    |_| "?".to_owned(),
-                                    |entity| entity.name().to_owned(),
-                                )
-                            },
-                        );
-                        cells_painter.text(
-                            pos2(x + pad / 2.0, line + row.band),
-                            Align2::LEFT_CENTER,
-                            name,
-                            font.clone(),
-                            ink,
-                        );
+                        let drawing = cel.and_then(|id| arena.get_by_id(id).ok());
+                        let name = match (drawing, cel) {
+                            (Some(entity), _) => entity.name(),
+                            (None, Some(_)) => "?",
+                            _ => wanted.unwrap_or("x"),
+                        };
+                        let label_font = if span.width() < row_size * 2. {
+                            &micro
+                        } else {
+                            &font
+                        };
+                        strip.label(&cells_painter, span, slot, name, label_font.clone(), ink);
                         if let Some(cel) = cel {
-                            // A line for as long as it shows.
+                            // Keep even a one-frame exposure visible at minimum zoom.
+                            let inset = half_pad.min(span.width() * 0.2);
                             cells_painter.hline(
-                                (x + pad / 2.0)..=column(end) - pad / 2.0,
-                                top + row_size - pad / 2.0 + row.band,
+                                (x + inset)..=column(end) - inset,
+                                strip.baseline(),
                                 clip_tint.map_or_else(
                                     || Stroke::new(theme.hairline().width, theme.text_muted()),
                                     |tint| Stroke::new(thick, tint),
                                 ),
                             );
-                            if let Some(role) = arena
-                                .get_by_id(cel)
-                                .ok()
-                                .and_then(anim::cels::drawing::Role::of)
-                            {
+                            if let Some(role) = drawing.and_then(anim::cels::drawing::Role::of) {
                                 use anim::cels::drawing::Role;
-                                let r = (step * 0.24).min(row_size * 0.14);
-                                let center = pos2(
-                                    x + step.min(row_size) / 2.0,
-                                    top + row_size - pad / 2.0 + row.band,
-                                );
-                                let stroke = Stroke::new(thick, ink);
+                                let r = (step * 0.3).min(half_pad * 1.5);
+                                let center = pos2(x + step.min(row_size) / 2.0, strip.baseline());
+                                let stroke = Stroke::new(thick.min(r * 0.55), ink);
                                 let p = |dx: f32, dy: f32| center + vec2(dx * r, dy * r);
                                 // Center the mark on the exposure line. It can
                                 // coexist with both timing notes and cel numbers.
@@ -1370,13 +1386,7 @@ impl SuePaint {
                                     );
                                 }
                             }
-                            if thumb_height > 0.0 {
-                                let width = ((end - at) as f32 * step - pad / 2.0)
-                                    .clamp(pad, thumb_height * aspect);
-                                let rect = Rect::from_min_size(
-                                    pos2(x + pad / 4.0, top + row_size + row.band),
-                                    vec2(width, thumb_height - pad),
-                                );
+                            if let Some(rect) = strip.thumbnail(span, aspect) {
                                 self.track_thumb(
                                     &cells_painter,
                                     rect,
@@ -1671,6 +1681,37 @@ impl SuePaint {
                 egui::Id::unique(("timeline-cells", picture, row.track)),
                 Sense::click_and_drag(),
             );
+            if row.kind == Kind::Cels {
+                let describe = |at: u32| {
+                    let key =
+                        anim::visible_keys(track, sequence.rate, at..at.saturating_add(1)).last();
+                    let drawing = match key {
+                        Some((_, Some(id), _)) => arena
+                            .get_by_id(id)
+                            .map_or_else(|_| "?".to_owned(), exposure::marked_name),
+                        Some((_, None, Some(wanted))) => format!("?  {wanted}"),
+                        _ => tr!("blank-cel"),
+                    };
+                    let time = tr!(
+                        "frame-under-the-pointer",
+                        value = self.anim_ui.unit.show(at, fps)
+                    );
+                    format!(
+                        "{}  /  {time}  /  {drawing}",
+                        anim::track_name(arena, track)
+                    )
+                };
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Canvas, true, describe(frame))
+                });
+                if key_tip.is_none()
+                    && hovered_row == Some(index)
+                    && let Some(at) = hover_frame.filter(|&at| at < length)
+                    && hover.is_some_and(|pos| pos.y >= top + row.band)
+                {
+                    key_tip = Some(describe(at));
+                }
+            }
             let response = match key_tip {
                 Some(tip) => response.on_hover_text_at_pointer(tip),
                 None => response,

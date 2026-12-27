@@ -214,7 +214,10 @@ impl Pose {
 /// `None` when it has none that count.
 #[must_use]
 pub fn pose(arena: &Arena, layer: EntityId, time: Time, size: [u32; 2]) -> Option<Pose> {
-    let entity = arena.get_by_id(layer).ok()?;
+    pose_of(arena.get_by_id(layer).ok()?, time, size)
+}
+
+fn pose_of(entity: &Entity, time: Time, size: [u32; 2]) -> Option<Pose> {
     if !keyframes_on(entity) {
         return None;
     }
@@ -249,20 +252,26 @@ pub type Poses = (Vec<(EntityId, [f32; 6])>, Vec<(EntityId, f32)>);
 /// maps and opacities a frame view shows them with.
 #[must_use]
 pub fn poses(arena: &Arena, picture: EntityId, time: Time, size: [u32; 2]) -> Poses {
-    collect_poses(arena, picture, time, size, None)
+    collect_poses(
+        arena,
+        super::index::layers(arena, picture),
+        time,
+        size,
+        None,
+    )
 }
 
-pub(super) fn collect_poses(
+pub(super) fn collect_poses<'a>(
     arena: &Arena,
-    picture: EntityId,
+    layers: impl IntoIterator<Item = super::index::Layer<'a>>,
     time: Time,
     size: [u32; 2],
     mut frame: Option<&mut crate::composite::FrameView>,
 ) -> Poses {
     let mut moves = Vec::new();
     let mut opacities = Vec::new();
-    for info in crate::doc::layers(arena, picture) {
-        let Some(pose) = pose(arena, info.id, time, size) else {
+    for info in layers {
+        let Some(pose) = pose_of(info.entity, time, size) else {
             continue;
         };
         if let Some(frame) = frame.as_mut() {

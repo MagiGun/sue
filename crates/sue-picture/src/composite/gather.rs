@@ -10,6 +10,8 @@ use sue_model::picture::{self, LayerKind, LayerStyle};
 
 use super::{Compositor, FrameView, LiveStroke, RenderOptions, split};
 
+mod export;
+
 /// A correction layer's change, ready for every pixel: a table a channel
 /// for corrections that treat channels apart, else the filter itself.
 pub(super) enum Correction {

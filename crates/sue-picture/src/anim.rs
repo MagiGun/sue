@@ -22,6 +22,7 @@
 pub mod audio;
 pub mod cels;
 pub mod editing;
+mod index;
 pub mod motion;
 pub mod setup;
 pub mod storyboard;
@@ -1499,8 +1500,7 @@ pub fn cel_folder(arena: &Arena, layer: EntityId) -> Option<EntityId> {
 /// folders too (a folder cel), bottom first.
 #[must_use]
 pub fn cels(arena: &Arena, picture: EntityId, folder: EntityId) -> Vec<EntityId> {
-    crate::doc::layers(arena, picture)
-        .into_iter()
+    index::layers(arena, picture)
         .map(|info| info.id)
         .filter(|id| crate::doc::folder_of(arena, *id) == Some(folder))
         .collect()
@@ -1890,20 +1890,7 @@ pub fn view_in(
     frame: u32,
     onion: Option<&Onion>,
 ) -> FrameView {
-    let mut out = view(sequence, frame, onion);
-    for index in folders(sequence) {
-        let track = &sequence.tracks[index];
-        let Some(folder) = track_folder(track) else {
-            continue;
-        };
-        let now = cel_at(track, sequence.rate, frame);
-        out.hidden.extend(
-            cels(arena, picture, folder)
-                .into_iter()
-                .filter(|cel| Some(*cel) != now),
-        );
-    }
-    cels::whole_folders(arena, picture, out)
+    index::Stack::new(arena, picture).view(sequence, frame, onion)
 }
 
 #[cfg(test)]

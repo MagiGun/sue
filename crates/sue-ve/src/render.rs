@@ -684,50 +684,21 @@ pub fn still(arena: &Arena, id: EntityId) -> Option<VideoFrame> {
 #[must_use]
 pub fn picture(arena: &Arena, id: EntityId, source_time: Time, max: u32) -> Option<VideoFrame> {
     let options = sue_picture::composite::RenderOptions::default();
-    let (tile, index) = match sue_picture::anim::timeline(arena, id) {
-        Some(sequence) if sue_picture::anim::length(arena, id) > 0 => {
+    let (view, index) = match sue_picture::anim::timeline(arena, id) {
+        Some(sequence) => {
             let length = sue_picture::anim::length(arena, id);
             let frame = source_time
                 .frame(sequence.rate)
                 .clamp(0, i64::from(length) - 1) as u32;
             // Camera and layer animation live on the picture's layers.
             let view = sue_picture::anim::frame_view(arena, id, frame, None, None)?;
-            (
-                sue_picture::composite::flatten_view(arena, id, options, Some(&view))?,
-                i64::from(frame),
-            )
+            (Some(view), i64::from(frame))
         }
-        _ => (sue_picture::composite::flatten(arena, id, options)?, 0),
+        None => (None, 0),
     };
-    let rgba = rgba_of(&tile)?;
-    let (width, height) = (tile.width(), tile.height());
-    if width.max(height) <= max {
-        return Some(VideoFrame::new(width, height, rgba, index));
-    }
-    // Shrink by whole steps, averaging, to at most `max`.
-    let step = width.max(height).div_ceil(max.max(1)).max(1);
-    let (w, h) = (width.div_ceil(step), height.div_ceil(step));
-    let mut small = vec![0_u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = [0_u32; 4];
-            let mut count = 0;
-            for sy in y * step..((y + 1) * step).min(height) {
-                for sx in x * step..((x + 1) * step).min(width) {
-                    let at = ((sy * width + sx) * 4) as usize;
-                    for channel in 0..4 {
-                        sum[channel] += u32::from(rgba[at + channel]);
-                    }
-                    count += 1;
-                }
-            }
-            let at = ((y * w + x) * 4) as usize;
-            for channel in 0..4 {
-                small[at + channel] = (sum[channel] / count.max(1)) as u8;
-            }
-        }
-    }
-    Some(VideoFrame::new(w, h, small, index))
+    let (rgba, [width, height]) =
+        sue_picture::composite::reduced_view(arena, id, max, options, view.as_ref())?;
+    Some(VideoFrame::new(width, height, rgba, index))
 }
 
 /// The picture of a source that is not a movie: a still, a picture or
@@ -753,5 +724,7 @@ pub fn generated(
     }
 }
 
+#[cfg(test)]
+mod reduced;
 #[cfg(test)]
 mod tests;

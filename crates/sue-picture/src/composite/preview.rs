@@ -8,6 +8,9 @@ use super::gather::{Layer, Source, gather, gather_view};
 use super::rows::{checker, pixel, rows};
 use super::{FrameView, RenderOptions};
 
+mod reduce;
+pub use reduce::reduced_view;
+
 /// The picture's and its layers' revisions, in stacking order: when this
 /// changes, the picture looks different.
 #[must_use]

@@ -321,7 +321,10 @@ impl SuePaint {
             }
         });
         let world_guide = self.show_world_guide(arena, world_edit);
-        let preview_step = self.anim_ui.world_quality.step(size);
+        let preview_step = self
+            .anim_ui
+            .preview_3d
+            .step(size, &self.anim_ui.world_quality);
         if let Some(doc) = self.doc_mut() {
             let playing = doc.playing.is_some();
             let shown = peeked.unwrap_or(doc.frame);
@@ -338,11 +341,12 @@ impl SuePaint {
                 world::preview(arena, doc.picture, &mut view, preview_step);
             }
             if !playing && peeked.is_none() {
+                view.world_edit = world_edit;
                 if let Some((layer, sample)) = actor_preview {
                     view.figures.retain(|(id, _)| *id != layer);
                     view.figures.push((layer, sample));
+                    world::preview_actor(arena, &mut view, layer);
                 }
-                view.world_edit = world_edit;
                 view.world_guide = world_guide;
                 view.world_place = world_place;
             }

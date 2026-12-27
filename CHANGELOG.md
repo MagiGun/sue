@@ -13,6 +13,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Drop a model into a selected World Space camera. The new model lands
+  at the pointer with its colors, bones and timeline track. Undo the
+  import in one step.
+- Pick Adaptive, Full Resolution, Half Resolution or Draft for moving
+  3D previews in Playback Settings. Paused artwork and exports keep
+  their resolution. Dense cel runs show staggered names.
+- Export a numbered PNG sequence from a local agent with
+  `sue_file export_frames`. The ZIP can include paper or transparency.
+
 - Animate a drawing figure and its attached artwork on the timeline. Edit
   the selected joint in degrees, switch between held and smooth poses and
   time the camera separately. Changing the frame rate now retimes layer,

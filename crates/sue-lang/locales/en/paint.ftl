@@ -5854,3 +5854,11 @@ graph-joint-z = Swing Z
 graph-last-joint-key = Keep one key on each axis so the pose can play.
 
 world-pose-key = Pose key
+
+preview-3d-playback = 3D Playback Quality
+preview-3d-auto = Adaptive 3D Preview
+preview-3d-full = Full Resolution 3D Preview
+preview-3d-half = Half Resolution 3D Preview
+preview-3d-draft = Draft 3D Preview
+
+world-model-size = This model is too large or small for this camera. Adjust the camera distance or export the model at a different scale.

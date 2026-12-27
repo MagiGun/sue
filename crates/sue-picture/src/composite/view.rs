@@ -185,11 +185,17 @@ pub struct Skin {
 pub fn render_view(
     arena: &Arena,
     picture: EntityId,
-    [x0, y0, x1, y1]: [u32; 4],
+    rect: [u32; 4],
     options: RenderOptions,
     view: Option<&FrameView>,
 ) -> Vec<u8> {
-    let mut layers = gather_view(arena, picture, options, view);
+    render_layers(gather_view(arena, picture, options, view), rect)
+}
+
+pub(super) fn render_layers(
+    mut layers: Vec<super::gather::Layer<'_>>,
+    [x0, y0, x1, y1]: [u32; 4],
+) -> Vec<u8> {
     prepare(&mut layers, [x0, y0, x1, y1]);
     let (width, height) = (
         x1.saturating_sub(x0) as usize,
@@ -241,6 +247,31 @@ pub fn flatten_view(
 }
 
 impl Compositor {
+    /// Sample a displayed pixel without a GPU readback. Parked screens
+    /// lend the current camera projections to a one-pixel composite. The
+    /// gather validates the lens, figure, cel and source revisions again
+    /// in case input arrived before the next draw. The disposable map
+    /// shares all its entries, even a large rig's pose and scene pixels.
+    #[must_use]
+    pub fn screen_pixel(&self, arena: &Arena, x: u32, y: u32) -> Option<[u8; 4]> {
+        if !self.is_parked() {
+            return self.pixel(x, y);
+        }
+        let [w, h] = picture::size(arena.get_by_id(self.picture).ok()?)?;
+        if x >= w || y >= h {
+            return None;
+        }
+        let mut layers = self.camera_rasters.clone().gather(
+            arena,
+            self.picture,
+            RenderOptions::default(),
+            self.view(),
+            None,
+        );
+        prepare(&mut layers, [x, y, x + 1, y + 1]);
+        Some(super::rows::shown(pixel(&layers, x, y), x, y))
+    }
+
     /// Whether the last sync already saw these document revisions. A
     /// palette preview may repaint a clean tab without editing the picture.
     #[must_use]

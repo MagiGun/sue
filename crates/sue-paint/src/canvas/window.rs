@@ -341,7 +341,10 @@ impl SuePaint {
             let over = drop_position(ui).is_some_and(|at| area.contains(at));
             if over && !dropped.is_empty() {
                 self.chrome.landing = None;
-                for path in dropped.iter().filter(|path| crate::studio::opens(path)) {
+                for path in dropped
+                    .iter()
+                    .filter(|path| Self::accepts_canvas_drop(path, dropped.len()))
+                {
                     self.chrome.drops.retain(|(seen, _)| seen != path);
                     self.chrome.drops.push((path.clone(), index));
                 }
@@ -372,7 +375,7 @@ impl SuePaint {
                 };
                 let mut images = Vec::new();
                 for path in &dropped {
-                    if crate::studio::opens(path) {
+                    if Self::accepts_canvas_drop(path, dropped.len()) {
                         images.push(path.clone());
                     } else {
                         cx.request(ShellRequest::OpenFile(path.clone()));
@@ -464,6 +467,7 @@ impl SuePaint {
         if dropped.is_empty() || !self.present {
             return;
         }
+        let count = dropped.len();
         if image_drop::is_download(ui.ctx()) {
             if let Some((index, at)) = Destination::resolve(ui, self)
                 && cx.world.arena.get_by_id(self.docs[index].picture).is_ok()
@@ -471,7 +475,7 @@ impl SuePaint {
                 self.chrome.landing = Some(at);
                 self.chrome.drops = dropped
                     .into_iter()
-                    .filter(|path| crate::studio::opens(path))
+                    .filter(|path| Self::accepts_canvas_drop(path, count))
                     .map(|path| (path, index))
                     .collect();
                 self.chrome.dropped = self.chrome.drops.len();
@@ -490,11 +494,11 @@ impl SuePaint {
         if over_tabs || !canvas {
             return;
         }
-        let pictures: Vec<PathBuf> = dropped
+        self.chrome.drops = dropped
             .into_iter()
-            .filter(|path| crate::studio::opens(path))
+            .filter(|path| Self::accepts_canvas_drop(path, count))
+            .map(|path| (path, index))
             .collect();
-        self.chrome.drops = pictures.into_iter().map(|path| (path, index)).collect();
         self.chrome.dropped = self.chrome.drops.len();
     }
 

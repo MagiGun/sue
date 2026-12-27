@@ -2455,3 +2455,22 @@ The graph previews a drag locally and updates the drawing on release.
 Change Frame Rate keeps motion keys on their frame numbers. Shortening
 the timeline removes later animation keys. Undo restores those keys and
 the old rate together.
+
+### World Space model drops and 3D playback quality
+
+Select the World Space camera layer in the Layers palette. Drop one
+supported 3D model onto the canvas. Sue centers it under the pointer
+at the drawing depth and selects Move. Adjust Scale to fit the scene.
+The added object can have its own keys, parent and appearance.
+Undo removes it and its track together. Select a regular layer before
+dropping to make an independent 3D layer outside the scene.
+
+Under Animation, open Playback Settings and choose 3D Playback Quality.
+Adaptive adjusts detail as you play. Full Resolution shows finer edges,
+Half Resolution reduces the work on each side and Draft aims for a
+quick preview on a large canvas. Small canvases may look identical.
+Stopping returns the camera to the full view. These choices last for
+the session and leave exports and saved keys alone.
+
+When the drawings are close together on a timeline, the names can use
+two rows. Point at an exposure to see its full name.

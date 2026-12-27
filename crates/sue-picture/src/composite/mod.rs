@@ -37,7 +37,9 @@ mod view;
 
 pub use bend::{PinWarp, SampleMap};
 pub use painted::painted_in;
-pub use preview::{preview, preview_frame, preview_rows, sampled, signature, thumbnail};
+pub use preview::{
+    preview, preview_frame, preview_rows, reduced_view, sampled, signature, thumbnail,
+};
 pub use stroke::view_step;
 pub use stroke::{BrushLive, share_brush_pool};
 pub(crate) use tiles::each_index;
@@ -298,7 +300,7 @@ impl Compositor {
     /// set with [`Self::set_live`] is only kept, and the rectangles the
     /// refreshes are given are kept for [`Self::take_parked_changes`].
     /// The screen image goes stale; the eyedropper and the like read
-    /// pixels with [`shown_pixel`] instead.
+    /// pixels with [`Self::screen_pixel`] instead.
     pub fn park(&mut self) {
         self.parked = true;
         self.camera_rasters = scene::CameraRasters::default();

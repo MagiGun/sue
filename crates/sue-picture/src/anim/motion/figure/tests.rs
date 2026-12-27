@@ -221,7 +221,13 @@ fn figure_keys_keep_hidden_actors_separate_from_world_placement_and_preview() {
         .apply(&mut arena)
         .unwrap();
     let mut frame = FrameView::default().hiding([layer]);
-    let _ = motion::collect_poses(&arena, picture, at(3), [16, 16], Some(&mut frame));
+    let _ = motion::collect_poses(
+        &arena,
+        crate::anim::index::layers(&arena, picture),
+        at(3),
+        [16, 16],
+        Some(&mut frame),
+    );
     assert_eq!(frame.figures.len(), 1);
     assert_eq!(frame.figure(layer), Some(&body));
     assert_eq!(frame.figure(camera), None);

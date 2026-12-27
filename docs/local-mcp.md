@@ -281,6 +281,24 @@ of retained fitted pixels. Decoding failures leave the old timeline intact.
 `sue_state.timeline.playback` gives the first and last playback frame,
 inclusive. The full timeline can be longer than this range.
 
+To render a shot, call `sue_file` once. Sue streams full canvas PNGs into
+a new ZIP, including the camera, figures and attached artwork at each frame.
+The timeline playhead stays where it was. Set `paper` to false to omit the
+paper layer. Other layers can still cover the background.
+
+```json
+{"action":"export_frames","name":"Lift.zip","frame":6,"last_frame":23,"paper":false}
+```
+
+Both endpoints are inclusive and zero based. Omit both for the playback
+range. This example writes 18 images named `000007.png` through
+`000024.png`, matching the frame numbers in the timeline. The answer
+includes the original frame rate in `fps`, the canvas `size`, the number
+of images in `frames` and how many needed rendering in `rendered`. Held
+drawings still have a file for every frame. A request can cover up to
+4096 frames of 33,554,432 pixels each, within the classic ZIP size limit
+of 4 GiB. Split longer shots into ranges. Audio is separate.
+
 For an ordinary layered canvas, save the native project first, then export
 a fresh handoff copy. `frame` is zero based. The default is the playback
 range start. Save and export both refuse to overwrite an existing file.

@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use sue_core::{Arena, Entity, EntityId, PixelFormat, REF, RasterTile2D};
 
@@ -42,8 +43,8 @@ struct Kept {
 }
 
 /// Only the most recent visible frame, never a raster per keyframe.
-#[derive(Debug, Default)]
-pub(super) struct CameraRasters(HashMap<EntityId, Kept>);
+#[derive(Clone, Debug, Default)]
+pub(super) struct CameraRasters(HashMap<EntityId, Arc<Kept>>);
 
 struct Frame<'a> {
     view: Option<&'a FrameView>,
@@ -259,13 +260,13 @@ impl CameraRasters {
             } else {
                 draw(arena, id, &camera, size, figure)
             } {
-                Kept {
+                Arc::new(Kept {
                     camera,
                     source,
                     pixels,
                     frame: sample.map(Box::new),
                     figure: figure.cloned().map(Box::new),
-                }
+                })
             } else {
                 // Missing model data still leaves the layer's saved image.
                 continue;

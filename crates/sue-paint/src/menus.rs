@@ -729,6 +729,15 @@ pub fn menus() -> Vec<Menu> {
                         item("anim.loop"),
                         item("anim.audio.scrub"),
                         item("anim.playback.camera"),
+                        sub(
+                            &tr!("preview-3d-playback"),
+                            vec![
+                                item("anim.preview3d.auto"),
+                                item("anim.preview3d.full"),
+                                item("anim.preview3d.half"),
+                                item("anim.preview3d.draft"),
+                            ],
+                        ),
                     ],
                 ),
                 sub(

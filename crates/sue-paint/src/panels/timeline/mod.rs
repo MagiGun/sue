@@ -25,6 +25,7 @@ pub(crate) use bar::icon;
 pub(crate) use edit::Action;
 pub(crate) use playback::CelPeek;
 pub(crate) use playback::target::{TimingTarget, show_target};
+pub(crate) use playback::world::Preview as Preview3d;
 pub(crate) use view::TimelineView;
 
 use std::collections::HashMap;
@@ -86,6 +87,10 @@ pub(crate) const MENU: &[&str] = &[
     "anim.loop",
     "anim.audio.scrub",
     "anim.playback.camera",
+    "anim.preview3d.auto",
+    "anim.preview3d.full",
+    "anim.preview3d.half",
+    "anim.preview3d.draft",
     "anim.play_range.start",
     "anim.play_range.end",
     "anim.play_range.clear",
@@ -303,6 +308,7 @@ pub(crate) struct AnimUi {
     /// The frames a second playback reached.
     pub measured: f64,
     world_quality: playback::world::Quality,
+    pub(crate) preview_3d: Preview3d,
     /// The Animation Cels palette's picked entry, held slider and drop
     /// places.
     pub cels: crate::panels::cels::CelsUi,

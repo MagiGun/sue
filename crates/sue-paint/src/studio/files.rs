@@ -24,7 +24,7 @@ use super::{
 };
 use crate::composite::{self, RenderOptions};
 use crate::doc;
-use world_drop::Landing;
+pub(super) use world_drop::Landing;
 
 /// What File's exports keep between one export and the next, and the
 /// dialogs they show: the export settings dialog, Batch Convert
@@ -689,16 +689,8 @@ impl SuePaint {
         if let Some(dir) = path.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }
-        // A 3D model (dropped on the canvas, or opened) becomes a 3D
-        // layer of the canvas that is open.
-        if self.picture().is_some()
-            && path.extension().is_some_and(|extension| {
-                crate::model3d::EXTENSIONS
-                    .iter()
-                    .any(|known| extension.eq_ignore_ascii_case(known))
-            })
-        {
-            self.import_3d(cx, path);
+        if self.picture().is_some() && has_extension(path, &crate::model3d::EXTENSIONS) {
+            self.import_3d_at(cx, path, at);
             return;
         }
         match sue_platform::fs::read(path) {
@@ -721,11 +713,11 @@ impl SuePaint {
         }
     }
 
-    /// Opens picture file `bytes` (read from `path`) as a new canvas, or as
-    /// a new layer of the current canvas.
+    /// Opens picture file `bytes` (read from `path`) as a new canvas or as a
+    /// new layer. A single-file model goes on the current canvas.
     ///
     /// # Errors
-    /// If no format reads the file as pixels.
+    /// If the file cannot be decoded as a picture or model.
     pub fn open_bytes(
         &mut self,
         cx: &mut AppletContext<'_>,
@@ -751,6 +743,24 @@ impl SuePaint {
         let file = path
             .file_name()
             .map_or_else(String::new, |file| file.to_string_lossy().into_owned());
+        // Virtual drops have no directory to resolve sidecars against.
+        // Some providers supply a generic name for a self-contained GLB.
+        if self.picture().is_some()
+            && (has_extension(path, &crate::model3d::EXTENSIONS)
+                || (as_layer && bytes.starts_with(b"glTF")))
+        {
+            let extension = if bytes.starts_with(b"glTF") && !has_extension(path, &["vrm"]) {
+                "glb"
+            } else {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or_default()
+            };
+            let model = crate::model3d::import(bytes.to_vec(), &name, extension, &|_| None)
+                .map_err(|error| tr!("cannot-import", name = name, error = crate::why(&error)))?;
+            self.place_model(cx, &name, model, at)?;
+            return Ok(());
+        }
         let layered = bytes.starts_with(b"8BPS") || sue_io::clip::sniff(bytes);
         let place = layered && as_layer && at.is_some() && self.picture().is_some();
         if layered && !place {

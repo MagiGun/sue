@@ -319,3 +319,177 @@ fn world_cache_sample_ignores_unrelated_tracks_but_detects_its_own() {
     frame.hidden.insert(member);
     assert_ne!(initial, shot_frame(&frame, &relevant));
 }
+
+#[test]
+fn parked_screen_projects_once_and_checks_frame_and_source_before_sampling() {
+    let (mut arena, picture, actor) = scene();
+    let mut screen = Compositor::new(picture);
+    screen.set_view(Some(frame(&arena, picture, 6)));
+    screen.sync(&arena);
+    let expected = screen.display().0.to_vec();
+    let cached = screen.camera_rasters.0[&actor].clone();
+    // A screen can still be sampled on workers without a GPU adapter.
+    screen.parked = true;
+    for x in [0, 64, 79, 96, 116, SIZE[0] - 1] {
+        let pixel = (SIZE[0] * 48 + x) as usize * 4;
+        assert_eq!(
+            screen.screen_pixel(&arena, x, 48).unwrap(),
+            &expected[pixel..pixel + 4]
+        );
+    }
+    assert!(screen.screen_pixel(&arena, SIZE[0], 0).is_none());
+    let mut sample = screen.camera_rasters.clone();
+    let _ = sample.gather(
+        &arena,
+        picture,
+        RenderOptions::default(),
+        screen.view(),
+        None,
+    );
+    assert!(Arc::ptr_eq(&cached, &sample.0[&actor]));
+
+    let check = |screen: &Compositor, arena: &Arena| {
+        let exact = composite::render_view(
+            arena,
+            picture,
+            RECT,
+            RenderOptions::default(),
+            screen.view(),
+        );
+        for x in [49, 72, 82, 87, 96, 124, 127, 150] {
+            let offset = (SIZE[0] * 47 + x) as usize * 4;
+            assert_eq!(
+                screen.screen_pixel(arena, x, 47).unwrap(),
+                &exact[offset..offset + 4]
+            );
+        }
+        assert!(expected.as_slice() != exact.as_slice());
+    };
+    screen.set_view(Some(frame(&arena, picture, 12)));
+    check(&screen, &arena);
+    screen.set_view(Some(frame(&arena, picture, 6)));
+    let model = three::model_of(&arena, actor).unwrap();
+    let mut shift = sue_core::txn::SetProperty::new(model, three::OBJECT_X, 0.7);
+    shift.apply(&mut arena).unwrap();
+    check(&screen, &arena);
+    shift.revert(&mut arena).unwrap();
+    screen.unpark();
+    screen.sync(&arena);
+    assert!(screen.display().0 == expected.as_slice());
+}
+
+#[test]
+fn switching_cpu_gpu_and_sampling_preserves_one_projection_and_exact_pixels() {
+    let (arena, picture, actor) = scene();
+    gpu_tests::with_own_canvas(|gpu| {
+        let mut device = GpuCompositor::new(1);
+        let mut screen = Compositor::new(picture);
+        screen.set_view(Some(frame(&arena, picture, 6)));
+        screen.sync(&arena);
+        let cached = screen.camera_rasters.0[&actor].clone();
+        let before = screen.display().2;
+        device.render_screen(gpu, &arena, &mut screen).unwrap();
+        assert!(screen.is_parked());
+        assert_eq!(before, screen.display().2);
+        assert!(Arc::ptr_eq(&cached, &screen.camera_rasters.0[&actor]));
+        let sent = device.pages_sent();
+        for i in 0..48 {
+            let _ = screen.screen_pixel(&arena, i + 64, 45).unwrap();
+        }
+        assert!(
+            device
+                .render_screen(gpu, &arena, &mut screen)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(Arc::ptr_eq(&cached, &screen.camera_rasters.0[&actor]));
+        assert_eq!(sent, device.pages_sent());
+        screen.set_view(Some(frame(&arena, picture, 11)));
+        assert!(
+            !device
+                .render_screen(gpu, &arena, &mut screen)
+                .unwrap()
+                .is_empty()
+        );
+        assert_ne!(before, screen.display().2);
+        let updated = screen.camera_rasters.0[&actor].clone();
+        assert!(!Arc::ptr_eq(&cached, &updated));
+        let expected = gpu.read(1, RECT).unwrap();
+        screen.unpark();
+        screen.sync(&arena);
+        assert!(Arc::ptr_eq(&updated, &screen.camera_rasters.0[&actor]));
+        assert_eq!(gpu_tests::differences(&expected, screen.display().0).1, 0);
+        device.release(gpu);
+    });
+}
+
+#[test]
+#[ignore = "Large camera projection and repeated Information palette samples"]
+fn parked_world_sampling_timing() {
+    use crate::three::world;
+    use sue_core::clock::Instant;
+    for [width, height] in [[768, 576], [2334, 1658]] {
+        let mut arena = Arena::new();
+        let (mut insert, picture) = doc::create(&doc::NewPicture {
+            width,
+            height,
+            ..Default::default()
+        })
+        .unwrap();
+        insert.apply(&mut arena).unwrap();
+        let (mut add, camera) = world::create(&arena, picture, None).unwrap();
+        add.apply(&mut arena).unwrap();
+        let (mut add, layer) = three::new_layer(
+            &arena,
+            picture,
+            None,
+            "Model",
+            crate::figure::new_model("Actor"),
+        )
+        .unwrap();
+        add.apply(&mut arena).unwrap();
+        world::attach(&arena, picture, camera, layer)
+            .unwrap()
+            .apply(&mut arena)
+            .unwrap();
+        let mut view = FrameView::default();
+        view.views_3d.push((
+            camera,
+            View3D {
+                yaw: 18.,
+                ..Default::default()
+            },
+        ));
+        let mut screen = Compositor::new(picture);
+        screen.set_view(Some(view.clone()));
+        screen.sync(&arena);
+        screen.parked = true;
+        let gather = |fresh: bool, n: u32| {
+            let start = Instant::now();
+            let seen: Vec<_> = (0..n)
+                .map(|i| {
+                    let (x, y) = (width / 2 + 3 * (i % 8), height / 2 - 5 * (i % 8));
+                    if fresh {
+                        composite::shown_pixel(
+                            &arena,
+                            picture,
+                            x,
+                            y,
+                            RenderOptions::default(),
+                            Some(&view),
+                        )
+                    } else {
+                        screen.screen_pixel(&arena, x, y)
+                    }
+                })
+                .collect();
+            let us = start.elapsed().as_secs_f64() * 1e6 / f64::from(n);
+            (seen, us)
+        };
+        let (a, cold) = gather(true, 8);
+        let (b, hot) = gather(false, 128);
+        assert_eq!(&a, &b[..8]);
+        assert!(b.iter().all(Option::is_some));
+        println!("World sample {width}x{height} cold {cold:.1} us, shared {hot:.1} us");
+    }
+}

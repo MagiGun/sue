@@ -17,6 +17,7 @@ mod model;
 mod plane;
 #[cfg(test)]
 mod tests;
+mod upscale;
 
 pub use mapping::{Drawing, Pick, drawing, pick};
 
@@ -283,30 +284,7 @@ fn paint<'a>(
     if view.shrink == 1 {
         return Some(output);
     }
-    enlarge(&output, size, view.shrink)
-}
-
-fn enlarge(tile: &RasterTile2D, [w, h]: [u32; 2], step: u32) -> Option<RasterTile2D> {
-    let pixels = tile.bytes()?;
-    let mut out = RasterTile2D::new(w, h, PixelFormat::Rgba8).ok()?;
-    let stride = w as usize * 4;
-    let source =
-        |n: usize, count: u32| ((n as f32 + 0.5) / step as f32).clamp(0.5, count as f32 - 0.5);
-    in_bands(out.bytes_mut()?, stride, |first, band| {
-        for (row, line) in band.chunks_exact_mut(stride).enumerate() {
-            let y = source(first + row, tile.height());
-            for (x, pixel) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                *pixel = warp::sample(
-                    pixels,
-                    tile.width(),
-                    tile.height(),
-                    source(x, tile.width()),
-                    y,
-                );
-            }
-        }
-    });
-    Some(out)
+    upscale::enlarge(&output, size, view.shrink)
 }
 
 struct Layer<'a> {

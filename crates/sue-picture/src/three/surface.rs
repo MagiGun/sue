@@ -9,6 +9,9 @@ pub use finish::Finish;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+#[cfg(test)]
+mod normals;
+
 use super::{Buffers, Camera, ShadowMap, View3D, cross, dot, normalized, sub};
 
 /// Fine relief over part of a surface: heights over a rectangle of its
@@ -150,42 +153,77 @@ impl Surface {
     /// edges and a ball is round.
     #[must_use]
     pub fn creased(positions: &[[f32; 3]], indices: &[u32], crease: f32) -> Self {
+        let normals = Self::crease_normals(positions, indices, crease);
+        Self::with_corners(positions, indices, normals)
+    }
+
+    /// Face order matters: keep the area weighted sums bit identical
+    /// to a per-point list. A packed list avoids one allocation for
+    /// every vertex in a new mesh.
+    pub(crate) fn crease_normals(
+        positions: &[[f32; 3]],
+        indices: &[u32],
+        crease: f32,
+    ) -> Vec<[f32; 3]> {
         let fold = crease.to_radians().cos();
-        let faces: Vec<[f32; 3]> = indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|t| {
-                let [a, b, c] = t.map(|i| positions[i as usize]);
-                cross(sub(b, a), sub(c, a))
-            })
-            .collect();
-        // The faces round each point.
-        let mut around: Vec<Vec<u32>> = vec![Vec::new(); positions.len()];
-        for (face, t) in indices.as_chunks::<3>().0.iter().enumerate() {
-            for &i in t {
-                around[i as usize].push(face as u32);
-            }
+        let tris = indices.as_chunks::<3>().0;
+        let corners = tris.as_flattened();
+        let mut starts = vec![0usize; positions.len() + 1];
+        let mut faces = Vec::with_capacity(tris.len());
+        for tri in tris {
+            let [a, b, c] = tri.map(|i| {
+                starts[i as usize] += 1;
+                positions[i as usize]
+            });
+            let vector = cross(sub(b, a), sub(c, a));
+            faces.push((vector, normalized(vector)));
         }
-        let mut out = Self::default();
-        for (face, t) in indices.as_chunks::<3>().0.iter().enumerate() {
-            let mine = normalized(faces[face]);
-            for &i in t {
-                let mut normal = [0.0_f32; 3];
-                for &other in &around[i as usize] {
-                    let theirs = faces[other as usize];
-                    if dot(mine, normalized(theirs)) >= fold {
+        let mut count = 0;
+        for offset in &mut starts {
+            count += *offset;
+            *offset = count;
+        }
+        let mut around = vec![0u32; corners.len()];
+        for (corner, &index) in corners.iter().enumerate().rev() {
+            let end = &mut starts[index as usize];
+            *end -= 1;
+            around[*end] = (corner / 3) as u32;
+        }
+        let mut normals = Vec::with_capacity(corners.len());
+        for (face, tri) in tris.iter().enumerate() {
+            let mine = faces[face].1;
+            for &index in tri {
+                let at = index as usize;
+                let mut sum = [0.0f32; 3];
+                for &neighbor in &around[starts[at]..starts[at + 1]] {
+                    let (area, unit) = faces[neighbor as usize];
+                    if dot(mine, unit) >= fold {
                         for axis in 0..3 {
-                            normal[axis] += theirs[axis];
+                            sum[axis] += area[axis];
                         }
                     }
                 }
-                out.indices.push(out.positions.len() as u32);
-                out.positions.push(positions[i as usize]);
-                out.normals.push(normalized(normal));
+                normals.push(normalized(sum));
             }
         }
-        out
+        normals
+    }
+
+    pub(crate) fn with_corners(
+        points: &[[f32; 3]],
+        corners: &[u32],
+        normals: Vec<[f32; 3]>,
+    ) -> Self {
+        let count = normals.len();
+        Self {
+            positions: corners[..count]
+                .iter()
+                .map(|&at| points[at as usize])
+                .collect(),
+            normals,
+            indices: (0..count as u32).collect(),
+            ..Self::default()
+        }
     }
 
     /// The middle and largest extent of the surface.

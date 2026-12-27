@@ -1357,6 +1357,37 @@ impl GpuCompositor {
         result
     }
 
+    /// Render the interactive screen. Lend it the document's camera
+    /// projections, so switching to the GPU, reading a pixel and falling
+    /// back to CPU rendering do not each redraw the same 3D scene.
+    ///
+    /// # Errors
+    /// The same as [Self::render]. On error the caller can resume the CPU
+    /// compositor at its prior version.
+    pub fn render_screen(
+        &mut self,
+        gpu: &mut dyn CanvasGpu,
+        arena: &Arena,
+        screen: &mut super::Compositor,
+    ) -> Result<Vec<[u32; 4]>, GpuRenderError> {
+        std::mem::swap(&mut self.camera_rasters, &mut screen.camera_rasters);
+        let result = self.render(
+            gpu,
+            arena,
+            screen.picture,
+            RenderOptions::default(),
+            screen.view(),
+        );
+        if result.is_ok() {
+            // Park first. This tracks the display version for tab dirtiness
+            // without doing a full, hidden CPU composite before the GPU.
+            screen.park();
+            screen.sync(arena);
+        }
+        std::mem::swap(&mut self.camera_rasters, &mut screen.camera_rasters);
+        result
+    }
+
     fn render_inner(
         &mut self,
         gpu: &mut dyn CanvasGpu,

@@ -19,6 +19,8 @@ mod cels;
 mod files;
 #[cfg(test)]
 mod movie_tests;
+#[cfg(test)]
+mod retained;
 
 /// What a picked file is exported with: the settings kept in the dialog
 /// before it.
@@ -117,10 +119,10 @@ impl Frames {
         self.frames.start
     }
 
-    /// The `index`th frame written, flattened as it plays; `None` when it
-    /// will not render.
+    /// A single frame with a fresh renderer for reference comparisons.
+    #[cfg(test)]
     pub(crate) fn render(&self, index: usize) -> Option<RasterTile2D> {
-        self.flatten(&self.view(index)?)
+        self.renderer(self.output, true)(&self.view(index)?)
     }
 
     fn view(&self, index: usize) -> Option<composite::FrameView> {
@@ -129,10 +131,6 @@ impl Frames {
             return None;
         }
         anim::frame_view(&self.arena, self.picture, frame, None, Some(self.camera))
-    }
-
-    fn flatten(&self, view: &composite::FrameView) -> Option<RasterTile2D> {
-        self.flatten_area(view, self.output, true)
     }
 
     // The crop, format and Paper choice are constant for this snapshot.
@@ -146,6 +144,7 @@ impl Frames {
         mut write: impl FnMut(usize, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let area = if form.crop { self.output } else { None };
+        let mut render = self.renderer(area, form.paper);
         let scale = u64::from(form.scale.clamp(1, 400));
         let mut previous = None;
         let mut bytes = Vec::new();
@@ -155,9 +154,7 @@ impl Frames {
             let failed = || tr!("sequence-frame-failed", value = index + 1);
             let view = self.view(index).ok_or_else(failed)?;
             if previous.as_ref() != Some(&view) {
-                let frame = self
-                    .flatten_area(&view, area, form.paper)
-                    .ok_or_else(failed)?;
+                let frame = render(&view).ok_or_else(failed)?;
                 let size = [frame.width(), frame.height()]
                     .map(|n| (u64::from(n) * scale / 100).max(1) as u32);
                 let frame = scaled(frame, size);
@@ -175,20 +172,22 @@ impl Frames {
         Ok(())
     }
 
-    fn flatten_area(
+    fn renderer(
         &self,
-        view: &composite::FrameView,
         area: Option<[i64; 4]>,
         paper: bool,
-    ) -> Option<RasterTile2D> {
+    ) -> impl FnMut(&composite::FrameView) -> Option<RasterTile2D> + '_ {
         let options = RenderOptions {
             paper,
             drafts: false,
         };
-        let tile = composite::flatten_view(&self.arena, self.picture, options, Some(view))?;
-        match area {
-            Some(rect) => cropped(&tile, rect),
-            None => Some(tile),
+        let mut flatten = composite::FrameView::export_renderer(&self.arena, self.picture, options);
+        move |view| {
+            let tile = flatten(view)?;
+            match area {
+                Some(rect) => cropped(&tile, rect),
+                None => Some(tile),
+            }
         }
     }
 
@@ -227,6 +226,7 @@ fn encode_movie(
 ) -> Result<usize, String> {
     let order = retimed(frames.len(), frames.fps, settings.rate.0);
     let total = order.len();
+    let mut render = frames.renderer(frames.output, true);
     let mut last: Option<(usize, composite::FrameView, RasterTile2D)> = None;
     let mut sound = Vec::new();
     for (at, index) in order.enumerate() {
@@ -248,7 +248,7 @@ fn encode_movie(
             {
                 *was = index;
             } else {
-                let frame = frames.flatten(&view).ok_or_else(unavailable)?;
+                let frame = render(&view).ok_or_else(unavailable)?;
                 last = Some((
                     index,
                     view,
@@ -335,15 +335,20 @@ fn write_animated(
     let mut bytes = 0;
     sue_platform::fs::write_atomic_seekable(target, |out| {
         let error = std::io::Error::other;
+        let mut render = frames.renderer(frames.output, true);
         let written = sue_io::write_animation(out, format, frames.sequence.rate, count, |index| {
             steps.go_on()?;
             steps.part(index, count, 0.95);
-            let frame = frames.render(index).ok_or_else(|| {
-                tr!(
-                    "movie-frame-unavailable",
-                    number = frames.first() as usize + index + 1
-                )
-            })?;
+            let frame = frames
+                .view(index)
+                .as_ref()
+                .and_then(&mut render)
+                .ok_or_else(|| {
+                    tr!(
+                        "movie-frame-unavailable",
+                        number = frames.first() as usize + index + 1
+                    )
+                })?;
             Ok(match size {
                 Some(size) => scaled(frame, size),
                 None => frame,

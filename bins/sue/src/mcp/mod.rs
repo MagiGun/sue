@@ -318,6 +318,7 @@ impl Session {
                             | "open"
                             | "drop"
                             | "import_frames"
+                            | "export_frames"
                             | "export"
                             | "import_sheet"
                             | "export_sheet"

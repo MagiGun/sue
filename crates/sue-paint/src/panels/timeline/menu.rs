@@ -86,6 +86,15 @@ pub(crate) const TREE: &[Entry] = &[
             Item("anim.loop"),
             Item("anim.audio.scrub"),
             Item("anim.playback.camera"),
+            Sub(
+                || tr!("preview-3d-playback"),
+                &[
+                    Item("anim.preview3d.auto"),
+                    Item("anim.preview3d.full"),
+                    Item("anim.preview3d.half"),
+                    Item("anim.preview3d.draft"),
+                ],
+            ),
             Line,
             Item("anim.play_range.start"),
             Item("anim.play_range.end"),

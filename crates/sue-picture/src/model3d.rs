@@ -22,7 +22,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, Weak};
 
 use sue_core::{Entity, Shared, Value};
 use sue_model::{Encoded, Geometry, PrimKind};
@@ -411,6 +411,8 @@ struct Morph {
 /// A model read from a file: its points and triangles as modeled, its
 /// skeleton when it has one, its colors and its morph targets.
 struct Parsed {
+    /// Lazily derived in model coordinates. Evicted with the parsed file.
+    rest_normals: OnceLock<Vec<[f32; 3]>>,
     points: Vec<[f32; 3]>,
     /// Corner normals retained by the static FBX conversion.
     fbx_normals: Vec<[f32; 3]>,
@@ -509,6 +511,7 @@ fn parse(gltf: &Gltf) -> Result<Parsed, String> {
     }
     let world: Vec<Mat4> = world.into_iter().map(|m| m.unwrap_or(ONE)).collect();
     let mut out = Parsed {
+        rest_normals: OnceLock::new(),
         points: Vec::new(),
         fbx_normals: Vec::new(),
         tris: Vec::new(),
@@ -1321,16 +1324,33 @@ fn surface_from(
         return None;
     }
     let look = Look::with(entity, Some(parsed));
-    let points: Vec<[f32; 3]> = if place.is_identity() {
-        morphed(parsed, &look)
+    let at_rest = place.is_identity() && look.morphs.iter().all(|(_, value)| *value == 0.);
+    let changed;
+    let points = if at_rest {
+        parsed.points.as_slice()
     } else {
-        morphed(parsed, &look)
-            .into_iter()
-            .map(|p| place.apply(p))
-            .collect()
+        let mut points = morphed(parsed, &look);
+        if !place.is_identity() {
+            for p in &mut points {
+                *p = place.apply(*p);
+            }
+        }
+        changed = points;
+        &changed
     };
-    let mut surface = fbx::surface(parsed, &points, place)
-        .unwrap_or_else(|| Surface::creased(&points, &parsed.tris, 50.0));
+    let mut surface = fbx::surface(parsed, points, place).unwrap_or_else(|| {
+        // The source stays in model space as the World member and
+        // camera move. Never reuse normals for a different deformation.
+        const LIMIT: usize = 2 * 1024 * 1024 / std::mem::size_of::<[f32; 3]>();
+        if at_rest && parsed.tris.len() <= LIMIT {
+            let normals = parsed
+                .rest_normals
+                .get_or_init(|| Surface::crease_normals(points, &parsed.tris, 50.));
+            Surface::with_corners(points, &parsed.tris, normals.clone())
+        } else {
+            Surface::creased(points, &parsed.tris, 50.)
+        }
+    });
     let edits = Edits::of(entity, parsed);
     if look.colors && (!parsed.colors.is_empty() || !edits.is_empty()) {
         // The folded surface has a point for every corner, in the

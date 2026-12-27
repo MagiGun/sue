@@ -28,7 +28,6 @@ use sue_core::Arena;
 use sue_platform::time::Instant;
 use sue_wm::AppletContext;
 
-use crate::composite::RenderOptions;
 use crate::composite::gpu::{GpuCompositor, GpuRenderError};
 use crate::composite::gpu_probe::{self, Measured};
 use crate::studio::{Doc, SuePaint};
@@ -484,9 +483,8 @@ impl SuePaint {
         let arena = &cx.world.arena;
         let timed = doc.canvas_report.begin(cx.view.now);
         let before = doc.compositor.display().2;
-        // Parked, this only notes what changed (the tabs' modified dot
-        // follows it).
-        doc.compositor.sync(arena);
+        // The chosen compositor follows the edits exactly once. In
+        // particular, a pointer drag gets its actual tile time budget.
         let key = doc.gpu_key;
         // A picture moves to the GPU between strokes and drags, never in
         // the middle of one (its first composite there sends every page).
@@ -524,13 +522,8 @@ impl SuePaint {
                 let result = if gpu.is_lost() {
                     Err(GpuRenderError::Gpu(sue_platform::CanvasGpuError::Lost))
                 } else {
-                    show.compositor.render(
-                        gpu,
-                        arena,
-                        doc.picture,
-                        RenderOptions::default(),
-                        doc.compositor.view(),
-                    )
+                    show.compositor
+                        .render_screen(gpu, arena, &mut doc.compositor)
                 };
                 let lost = gpu.is_lost();
                 match result {
@@ -543,7 +536,6 @@ impl SuePaint {
                             mips.extend(drawn);
                         }
                         show.shown = true;
-                        doc.compositor.park();
                         doc.canvas_report
                             .finish(Path::Chosen(true, why), timed, changed);
                         return;
@@ -600,16 +592,7 @@ impl SuePaint {
         };
         let arena = &cx.world.arena;
         if doc.compositor.is_parked() {
-            // Nothing changed in the arena since the parked look above:
-            // a picture saved stays saved.
-            let (_, _, before) = doc.compositor.display();
-            let clean = self.clean.get(&doc.picture) == Some(&before);
-            doc.compositor.unpark();
-            doc.compositor.sync(arena);
-            if clean {
-                let (_, _, now) = doc.compositor.display();
-                self.clean.insert(doc.picture, now);
-            }
+            resume_cpu(arena, &mut doc.compositor, self.clean.get_mut(&doc.picture));
             return;
         }
         match within {
@@ -702,30 +685,56 @@ impl SuePaint {
     }
 }
 
+/// Keep a clean tab clean across a GPU fallback. An edit on the same
+/// tick as a fallback still needs to invalidate its old saved version.
+fn resume_cpu(arena: &Arena, screen: &mut crate::composite::Compositor, saved: Option<&mut u64>) {
+    screen.sync(arena);
+    let clean = saved.filter(|version| **version == screen.display().2);
+    screen.unpark();
+    screen.sync(arena);
+    if let Some(version) = clean {
+        *version = screen.display().2;
+    }
+}
+
 impl Doc {
     /// Picture pixel `(x, y)` as the screen shows it, over the
     /// transparency checkerboard: from the CPU's screen image, or
     /// composited on the CPU for that pixel alone while the GPU shows the
     /// picture.
     pub(crate) fn screen_pixel(&self, arena: &Arena, x: u32, y: u32) -> Option<[u8; 4]> {
-        if self.compositor.is_parked() {
-            crate::composite::shown_pixel(
-                arena,
-                self.picture,
-                x,
-                y,
-                RenderOptions::default(),
-                self.compositor.view(),
-            )
-        } else {
-            self.compositor.pixel(x, y)
-        }
+        self.compositor.screen_pixel(arena, x, y)
     }
 }
 
 #[cfg(test)]
 mod report_tests {
     use super::*;
+
+    #[test]
+    fn gpu_fallback_does_not_mark_a_concurrent_edit_as_saved() {
+        use sue_core::ReversibleTransaction;
+        let mut arena = Arena::new();
+        let (mut make, picture) = crate::doc::create(&crate::doc::NewPicture {
+            width: 8,
+            height: 4,
+            ..Default::default()
+        })
+        .unwrap();
+        make.apply(&mut arena).unwrap();
+        let mut screen = crate::composite::Compositor::new(picture);
+        screen.sync(&arena);
+        let mut saved = screen.display().2;
+        screen.park();
+        resume_cpu(&arena, &mut screen, Some(&mut saved));
+        assert_eq!(saved, screen.display().2);
+        screen.park();
+        let layer = crate::doc::layers(&arena, picture).last().unwrap().id;
+        let mut change = sue_core::txn::SetProperty::new(layer, sue_model::picture::OPACITY, 0.42);
+        change.apply(&mut arena).unwrap();
+        resume_cpu(&arena, &mut screen, Some(&mut saved));
+        assert_ne!(saved, screen.display().2);
+    }
 
     #[test]
     fn information_times_only_requested_changed_syncs_and_resets_on_fallback() {

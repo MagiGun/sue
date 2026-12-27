@@ -749,7 +749,8 @@ pub(super) fn frame_on(
         .ok()
         .and_then(sue_model::picture::size)
         .unwrap_or([0, 0]);
-    let mut view = super::view_in(arena, picture, sequence, frame, onion);
+    let mut stack = super::index::Stack::new(arena, picture);
+    let mut view = stack.view(sequence, frame, onion);
     view.hidden.extend(
         off_clip(sequence, frame)
             .into_iter()
@@ -757,13 +758,21 @@ pub(super) fn frame_on(
     );
     let time = Time::from_frames(i64::from(frame), sequence.rate);
     if cameras.unwrap_or_else(|| Playback::of(arena, picture).render_camera) {
-        view.cameras = crate::camera::views(arena, picture, Some(time), size);
-        view.opacities
-            .extend(crate::camera::opacities(arena, picture, time));
+        use crate::camera::{Camera, is_camera};
+        for layer in &stack.layers {
+            let id = layer.id;
+            if is_camera(arena, id) {
+                view.cameras
+                    .push((id, Camera::of(arena, id, Some(time), size).map(size)));
+                if let Some(opacity) = Camera::opacity(arena, id, time) {
+                    view.opacities.push((id, opacity));
+                }
+            }
+        }
     }
-    let mut view = super::cels::whole_folders(arena, picture, view);
+    let mut view = stack.expand(view);
     let (moves, opacities) =
-        super::motion::collect_poses(arena, picture, time, size, Some(&mut view));
+        super::motion::collect_poses(arena, stack.layers, time, size, Some(&mut view));
     view.moves = moves;
     view.opacities.extend(opacities);
     view

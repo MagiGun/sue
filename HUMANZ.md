@@ -5222,3 +5222,23 @@ manual handle to the corresponding frame interval at the new rate. Manual
 handle time scales with the segment while the vertical offset stays in its
 native units. A sample on an exact interior key returns the stored value.
 The World MCP actions and examples are documented in docs/local-mcp.md.
+
+### World Space model drops and 3D playback quality
+
+The frame view indexes animation folders in painting order. Avoid
+materializing names and brush state on every frame. A moving 3D view
+gets a temporary camera scale during playback or a pose drag. Keep
+this separate from saved keys, paused views and export. Camera rasters
+are shared for sampling and reused only while their evaluation matches.
+A CPU fallback must honor a pending edit even after a GPU preview.
+The export renderer bounds retained projections. The local MCP sequence
+writer drains the ZIP one PNG at a time and can reuse identical holds.
+
+Use the ignored timing tests in anim::index, composite::scene,
+three::surface::normals, three::world::render::upscale and
+sue_ve::render::reduced to compare work on the same machine. Pixel and
+normal comparisons are enforced independently of wall time. Check
+camera and layer keys, cels, preview resolution changes, stop and
+export on the same picture. A direct model drop uses the sampled view,
+its current transforms and the same transaction as the World layer
+and track. Keep the unowned model route for an ordinary canvas.

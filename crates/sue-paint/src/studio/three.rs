@@ -299,6 +299,15 @@ impl SuePaint {
     /// file is kept inside the model, so the picture needs nothing
     /// beside it, and kept among the 3D object materials to use again.
     pub(super) fn import_3d(&mut self, cx: &mut AppletContext<'_>, path: &Path) {
+        self.import_3d_at(cx, path, None);
+    }
+
+    pub(super) fn import_3d_at(
+        &mut self,
+        cx: &mut AppletContext<'_>,
+        path: &Path,
+        at: Option<super::files::Landing>,
+    ) {
         if let Some(dir) = path.parent() {
             self.last_dir = Some(dir.to_path_buf());
         }
@@ -308,8 +317,15 @@ impl SuePaint {
         match crate::materials::model_with_source(path) {
             Ok((model, source)) => {
                 let id = model.id();
-                if self.add_3d_layer(cx, &name, model)
-                    && let Some(folder) = crate::materials::location(cx)
+                match self.place_model(cx, &name, model, at) {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(error) => {
+                        cx.fail(error);
+                        return;
+                    }
+                }
+                if let Some(folder) = crate::materials::location(cx)
                     && let Ok(imported) = cx.world.arena.get_by_id(id)
                 {
                     match crate::materials::register_imported_model(&folder, source, imported) {
