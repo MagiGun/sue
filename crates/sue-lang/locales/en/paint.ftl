@@ -5988,3 +5988,5 @@ material-pick-again = The selection changed. Review the materials and try again.
 pack-local-match = Matches “{ $name }” in this library
 material-library-conflict = Another window changed the material library. Sue will reload it. Review the materials before trying again.
 material-kept-copy = The library could not finish removing a file. A copy remains at { $name }.
+
+tip-nib = Nib

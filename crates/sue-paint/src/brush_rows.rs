@@ -444,6 +444,9 @@ pub(crate) struct BrushWork {
     /// The brush tip picker, while it is open: what is typed in its
     /// search.
     pub tip_search: Option<String>,
+    /// Switching from a native nib to Material replaces that nib. The
+    /// separate Add button always keeps the existing contacts.
+    pub replace_nib: Option<u32>,
     /// The tips the picker offers, found again while it is open.
     pub tips: Vec<TipChoice>,
     /// The brush shape picked in the Brush shape row.

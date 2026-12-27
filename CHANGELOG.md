@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Gave drawing pencils, dry sticks, markers and paint brushes distinct tips. Brush Tip can restore the original nib after a material change. Graphite responds to the scale and direction of the worn lead. Flat pen strokes close small gaps at normal spacing.
+
 - Adjust Flow, Brush density and Paper grain with pen input. Keep custom
   brush bindings when importing and editing sub tools. Paint ribbon
   brushes with wet color, jitter and pressure without gaps or double

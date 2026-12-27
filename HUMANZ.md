@@ -5323,3 +5323,9 @@ for the replay only. The schema excludes controls that could expand
 the declared diameter or increase scatter. Time sampling has a lower
 speed bound. Tilt travels in two axes and barrel rotation follows the
 shorter arc across zero degrees.
+
+### Drawing with a nib, paper or both
+
+The preset catalog supplies named tip metadata. The picture engine constructs each coverage mask once on demand and registers it through the same tip store as other materials. The mask travels with the tool. Dry media add a stationary paper coordinate and seed-dependent deposits at a scale derived from the diameter. Maximum coverage keeps a pass from turning opaque simply because the tip moved slowly.
+
+The stamp planner joins nearby samples for simple flat pens at continuous spacing. It preserves separate stamps for textured tips, spray, scatter and intentional wide spacing. Historical recording tests keep the exact prior preset geometry and their original checksums. The drawing contact proof renders a tap, a pass without paper and a pressure arc from each built-in preset through the live brush conversion.

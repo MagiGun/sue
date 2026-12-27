@@ -1399,6 +1399,11 @@ fn original_textured_pen() -> BrushPreset {
     use sue_brush::paint::field;
     use sue_model::brush::{Texture, TextureSource};
     let mut brush = sue_brush::presets::find("sue.pen.textured_pen").unwrap();
+    // The embedded Multiply preset used a round, fixed-direction nib.
+    brush.tip = sue_model::brush::TipSource::Round;
+    brush.engine = sue_model::brush::EngineKind::Stroke;
+    brush.dynamics.retain(|d| d.param != param::ANGLE);
+    brush.set(param::SPACING, 0.06);
     brush.texture = Some(Texture::new(TextureSource::Grain));
     brush
         .extra
@@ -1608,6 +1613,41 @@ fn build_up_darkens_where_a_stroke_crosses_itself_and_a_pen_does_not() {
     assert!(
         alpha(&c, 250, 75) > alpha(&d, 250, 75) + 20,
         "build-up stacks"
+    );
+}
+
+#[test]
+fn calligraphy_has_smooth_flanks_and_still_honors_an_explicit_dab_gap() {
+    let mut pen_brush = sue_brush::presets::find("sue.pen.calligraphy").unwrap();
+    pen_brush.set(param::SIZE, 100.0);
+    pen_brush.taper = Default::default();
+    let samples = pen(|s| [100.0 + 480.0 * s as f32, 75.0], 0.6, |_| 1.0);
+    // Both runs place the same nib every six pixels. Compare the ink in
+    // successive columns well inside the caps, separately on each side.
+    let variation = |preset: BrushPreset| {
+        let mut layer = clear();
+        draw(&mut layer, &Brush::new(preset), &samples, 42);
+        [30, 96].map(|top| {
+            let ink = |x| {
+                (top..top + 24)
+                    .map(|y| u32::from(alpha(&layer, x, y)))
+                    .sum::<u32>()
+            };
+            let columns = (200..480).map(ink);
+            let low = columns.clone().min().unwrap();
+            let high = columns.max().unwrap();
+            assert!(low > 6 * 255 && high < 18 * 255);
+            high - low
+        })
+    };
+    let smooth = variation(pen_brush.clone());
+    assert!(smooth.into_iter().all(|spread| spread < 64), "{smooth:?}");
+    pen_brush.spacing = Spacing::Fixed;
+    pen_brush.set(param::SPACING, 6.0);
+    let stamped = variation(pen_brush);
+    assert!(
+        stamped.into_iter().all(|spread| spread > 100),
+        "{stamped:?}"
     );
 }
 

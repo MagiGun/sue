@@ -61,6 +61,7 @@ pub(super) struct Deposit {
     along: [f32; 2],
     across: [f32; 2],
     footprint: f32,
+    flecks: f32,
     pigment: f32,
     paper: f32,
 }
@@ -83,18 +84,18 @@ impl Deposit {
                 // face on the sheet, longer slivers ride over the tooth.
                 let face = smoothstep(0.25, 1.22, scale);
                 (
-                    1.14 + 1.92 * face,
+                    1.10 + 4.52 * face,
                     1.0,
-                    2.0,
-                    0.74 + 0.10 * face,
-                    0.67 - 0.14 * face,
+                    0.79,
+                    0.69 + 0.10 * face,
+                    0.63 - 0.25 * face,
                 )
             }
-            DryMedium::Mechanical => (1.7, 0.70, 0.78, 0.60, 0.80),
-            DryMedium::Charcoal => (1.6, 0.94, 2.25, 0.74, 0.64),
-            DryMedium::Crayon => (2.0, 0.86, 2.4, 0.76, 0.66),
-            DryMedium::Pastel => (3.0, 1.1, 2.4, 0.66, 0.75),
-            DryMedium::Chalk => (1.2, 0.90, 1.8, 0.52, 0.85),
+            DryMedium::Mechanical => (1.7, 0.70, 0.50, 0.60, 0.62),
+            DryMedium::Charcoal => (3.3, 0.74, 0.74, 0.75, 0.45),
+            DryMedium::Crayon => (2.1, 0.86, 0.81, 0.84, 0.45),
+            DryMedium::Pastel => (4.2, 0.98, 0.79, 0.62, 0.52),
+            DryMedium::Chalk => (1.3, 0.72, 0.64, 0.71, 0.48),
         };
         let wear = (scale * width / limit).max(1.0);
         let turn = if medium == DryMedium::Graphite {
@@ -110,6 +111,7 @@ impl Deposit {
             along: [cos * along, sin * along],
             across: [-sin * across, cos * across],
             footprint: (across / scale).max(1.30),
+            flecks: 0.26 + 0.65 * (1.0 - smoothstep(0.13, 0.30, scale)),
             pigment,
             paper,
         }
@@ -128,13 +130,55 @@ impl Deposit {
         // tooth already sampled for this pixel, even across tile edges.
         let x = self.along[0] * u + self.along[1] * v + texture.origin[0];
         let y = self.across[0] * u + self.across[1] * v + texture.origin[1] + 3.0 * fine;
-        let loose = texture.paper.sample(x, y, self.footprint) - mean;
+        // Small lead fragments break across the paper grain. Quantize
+        // in the rotated, scaled lead frame to keep these flecks stable
+        // across dab and tile boundaries with no small repeating tile.
+        let loose = if self.medium == DryMedium::Graphite {
+            let a = (x * 1.03).floor() as i64;
+            let b = (y * 0.81).floor() as i64;
+            let speck = chance(a as u64, b as u64, 0x7369_6c74) - 0.5;
+            let grit = texture
+                .paper
+                .sample(x + speck, y + 0.92 * speck, self.footprint)
+                - mean;
+            0.77 * grit + self.flecks * speck
+        } else {
+            // Keep wax flakes and chalk dust small even when the
+            // stick is broad. A little irregular scatter breaks up
+            // the surface instead of stamping the paper's large clouds.
+            let a = (x * 0.91).floor() as i64;
+            let b = (y * 1.17).floor() as i64;
+            let dust = chance(a as u64, b as u64, 0x6475_7374) - 0.5;
+            let loose = texture.paper.sample(x, y, self.footprint) - mean;
+            let (film, density) = match self.medium {
+                DryMedium::Mechanical => (0.58, 0.23),
+                DryMedium::Charcoal => (0.64, 0.32),
+                DryMedium::Crayon => (0.53, 0.37),
+                DryMedium::Pastel => (0.60, 0.23),
+                DryMedium::Chalk => (0.55, 0.43),
+                DryMedium::Graphite => unreachable!(),
+            };
+            film * loose + density * dust
+        };
         mean + self.pigment * loose + self.paper * fine
     }
 
     /// The coverage already includes the artist's pressure curve and
     /// the tip mask. Use it at the rim too, where contact falls away.
     /// Keep other texture modes available with their ordinary response.
+    /// A deposit of fine lead leaves a film even in a shallow
+    /// depression. Let a little more tooth through under a light hand.
+    pub(super) fn film(&self, t: f32, c: f32) -> Option<f32> {
+        if self.medium == DryMedium::Chalk {
+            // A chalk pass lays a dusty film between the sharper specks.
+            return Some(c * (0.15 + 0.85 * t));
+        }
+        (self.medium == DryMedium::Graphite).then(|| {
+            let load = 0.42 * t + 0.58 * smoothstep(0.12, 0.96, t);
+            c * (load + (1.0 - load) * (0.248 + 0.48 * load) * c)
+        })
+    }
+
     pub(super) fn contact(&self, mode: TextureMode, t: f32, c: f32) -> f32 {
         use DryMedium::{Chalk, Charcoal, Crayon, Graphite, Mechanical, Pastel};
         use TextureMode::{Height, Subtract};
@@ -151,11 +195,11 @@ impl Deposit {
                 let lumps = smoothstep(0.49 - 0.05 * c, 0.97 - 0.13 * c, t);
                 1.0 - (1.0 - lumps) * (0.87 - 0.12 * c) * c
             }
-            (Crayon, Subtract) => 0.37 * t + 0.63 * smoothstep(0.46, 0.98, t + 0.04 * c),
+            (Crayon, Subtract) => 0.12 * t + 0.88 * smoothstep(0.40, 0.85, t + 0.035 * c),
             // A veil of soft pastel remains between smears. Chalk
             // breaks more sharply into bright grains and bare paper.
             (Pastel, Subtract) => 1.0 - (1.0 - smoothstep(0.36, 0.94, t)) * (0.44 + 0.56 * c),
-            (Chalk, Height) => smoothstep(0.31, 0.73, t),
+            (Chalk, Height) => smoothstep(0.18, 0.79, t),
             _ => t,
         }
     }

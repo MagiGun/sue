@@ -442,6 +442,13 @@ impl<'a> Texture<'a> {
                 {
                     s *= 1.0 - 0.45 * grain.narrow;
                 }
+                if let Some(film) = self
+                    .grain
+                    .and_then(|g| g.deposit)
+                    .and_then(|d| d.film(t, c))
+                {
+                    return unit(c + s * (film - c));
+                }
                 let depth = c * (1.0 - 0.45 * s);
                 let height = t - (1.0 - depth);
                 let crisp = if let Some(grain) = self.grain {

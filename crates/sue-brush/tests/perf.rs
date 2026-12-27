@@ -65,6 +65,25 @@ impl Heavy {
     fn historical_brush(&self) -> Brush {
         use sue_brush::paint::field;
         let mut brush = self.brush();
+        // These recordings predate contact images. Restore their exact
+        // round geometry and driver set without updating the golden hashes.
+        if matches!(
+            self.preset.id.as_str(),
+            "sue.pencil.pastel"
+                | "sue.brush.round_watercolor"
+                | "sue.brush.oil_paint"
+                | "sue.brush.gouache"
+        ) {
+            let old = &mut brush.preset;
+            old.tip = sue_model::brush::TipSource::Round;
+            old.dynamics
+                .retain(|driver| !matches!(driver.param.as_str(), param::SPACING | param::ANGLE));
+            old.set(param::SPACING, 0.06);
+            if old.id == "sue.pencil.pastel" {
+                old.set(param::TEXTURE_STRENGTH, 0.8);
+                old.texture.as_mut().unwrap().scale = 1.5;
+            }
+        }
         if matches!(
             self.preset.id.as_str(),
             "sue.pencil.pastel" | "sue.brush.round_watercolor" | "sue.brush.oil_paint"

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use sue_core::{JobPool, RasterTile2D};
 use sue_model::BrushPreset;
-use sue_model::brush::{EngineKind, Spacing, TipSource};
+use sue_model::brush::{EngineKind, Spacing, TipSource, param};
 
 use super::color::Jitter;
 use super::color_buffer::ColorBuffer;
@@ -25,7 +25,7 @@ use super::lay::{EraseTarget, Lay, lay_field};
 use super::overflow::Region;
 use super::plan::{PlanSettings, Planned, Planner, edge_of};
 use super::settings::{Behaviours, DualBrush, TipOrder};
-use super::stamp::{Tips, stamp_coverage, stamp_coverage_shared};
+use super::stamp::{Tips, join_flat, stamp_coverage, stamp_coverage_shared};
 use super::wet::{Backdrop, MixingSpace, SharedTips, SplitLoad, Wet, WetCanvas, blender};
 use crate::buffer::{Combine, MergeError, StrokeBuffer, TILE, TileKey};
 use crate::input::{Pipeline, StrokePoint};
@@ -100,6 +100,10 @@ pub struct PaintStroke {
     /// How many of `waiting` at its start are context only.
     context: usize,
     scratch: Vec<Planned>,
+    /// A continuous flat pen joins the rims of adjacent dabs, including
+    /// the last committed one when replacing a provisional tail.
+    flat_pen: bool,
+    last_nib: Option<Planned>,
     /// A ribbon brush (its tip bent along the stroke), when the stroke
     /// is one.
     ribbon: Option<RibbonPath>,
@@ -307,6 +311,29 @@ impl PaintStroke {
         {
             texture.enable_driver(diameter);
         }
+        // Respect individual stamps, spray, scatter and explicit gaps.
+        // The shipped flat pens use the normal ratio.
+        let flat_pen = preset.engine == EngineKind::Stroke
+            && matches!(preset.tip, TipSource::Round)
+            && preset.value(param::ASPECT).is_some_and(|v| v < 1.0)
+            && !preset.build_up
+            && pictures.is_empty()
+            && texture.is_none()
+            && behaviours.dual.is_none()
+            && behaviours.spray.is_none()
+            && behaviours.continuous.is_none()
+            && preset.value(param::SCATTER).unwrap_or(0.0) == 0.0
+            && !preset.bindings(param::SCATTER).any(|b| b.on)
+            && !preset.bindings(param::SPACING).any(|b| b.on)
+            && match preset.spacing {
+                Spacing::Auto => true,
+                Spacing::Fixed => false,
+                Spacing::Ratio => registry.param(param::SPACING).is_some_and(|def| {
+                    preset
+                        .value(param::SPACING)
+                        .is_none_or(|gap| gap <= def.default)
+                }),
+            };
         Self {
             behaviours,
             reveal_pooling: false,
@@ -317,6 +344,8 @@ impl PaintStroke {
             waiting: Vec::new(),
             context: 0,
             scratch: Vec::new(),
+            flat_pen,
+            last_nib: None,
             ribbon: (preset.engine == EngineKind::Ribbon && !pictures.is_empty())
                 .then(|| RibbonPath::new(diameter)),
             pictures,
@@ -467,6 +496,18 @@ impl PaintStroke {
                         }
                     }
                     None => stamp_coverage(&mut painter, dabs, &tips, texture),
+                }
+                if self.flat_pen {
+                    let mut previous = self.last_nib.as_ref();
+                    for dab in dabs {
+                        if let Some(last) = previous {
+                            join_flat(&mut painter, last, dab, self.edge);
+                        }
+                        previous = Some(dab);
+                    }
+                    if !tail && let Some(last) = dabs.last() {
+                        self.last_nib = Some(*last);
+                    }
                 }
             }
             Target::Color(buffer) => {

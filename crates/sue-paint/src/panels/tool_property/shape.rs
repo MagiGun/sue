@@ -293,14 +293,26 @@ pub(super) fn tip_rows(
     work: &mut BrushWork,
 ) -> bool {
     let tips = tips_of(sub);
-    let mut kind = usize::from(!tips.is_empty());
+    let nib = sue_brush::presets::original_nib(sub.tool.id(), &sub.name)
+        .map(crate::decoration::shape)
+        .filter(|&id| id != 0);
+    let native = nib.is_some_and(|id| tips.as_slice() == [id]);
+    let mut kind = if native {
+        2
+    } else {
+        usize::from(!tips.is_empty())
+    };
+    let mut options = vec![tr!("tip-circle"), tr!("tip-material")];
+    if nib.is_some() {
+        options.push(tr!("tip-nib"));
+    }
     if rows.choice(
         ui,
         "tip-kind",
         Category::BrushTip,
         &tr!("tip-shape"),
         &mut kind,
-        &[tr!("tip-circle"), tr!("tip-material")],
+        &options,
     ) {
         if kind == 0 {
             sub.tip.shape = 0;
@@ -310,11 +322,19 @@ pub(super) fn tip_rows(
                 true
             });
             work.tip_search = None;
+            work.replace_nib = None;
+        } else if kind == 2 {
+            if let Some(id) = nib {
+                set_tips(sub, vec![id]);
+            }
+            work.tip_search = None;
+            work.replace_nib = None;
         } else {
             work.tip_search = Some(String::new());
+            work.replace_nib = nib.filter(|_| native);
         }
     }
-    if kind == 1 || work.tip_search.is_some() {
+    if kind != 0 || work.tip_search.is_some() {
         tip_list(ui, rows, sub, work, &tips);
         if !sub.tip.eraser
             && tips.iter().any(|&id| {
@@ -504,6 +524,7 @@ fn tip_list(
                 .show(ui, theme)
                 .clicked()
             {
+                work.replace_nib = None;
                 work.tip_search = match work.tip_search {
                     Some(_) => None,
                     None => Some(String::new()),
@@ -538,7 +559,11 @@ fn tip_list(
                     let row = sue_wm::ui::list_row(("sue-paint-tip-pick", tip.id), &shown)
                         .show(ui, theme);
                     if row.response.clicked() && enabled {
-                        let mut more = tips.to_vec();
+                        let mut more = if work.replace_nib.is_some_and(|id| tips == [id]) {
+                            Vec::new()
+                        } else {
+                            tips.to_vec()
+                        };
                         more.push(tip.id);
                         out = Some(more);
                     }
@@ -548,9 +573,10 @@ fn tip_list(
         })
         .flatten();
     if let Some(list) = added {
-        if list.len() > tips.len() {
+        if list.len() > tips.len() || work.replace_nib.take().is_some() {
             // A tip was added: the picker has done its work.
             work.tip_search = None;
+            work.replace_nib = None;
         }
         set_tips(sub, list);
     }

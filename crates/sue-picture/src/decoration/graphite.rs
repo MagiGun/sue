@@ -17,15 +17,26 @@ pub(super) fn tip() -> TipShape {
             let v = y * 2.0 / SIDE as f32 - 1.0;
             // Distance inside each of the flats, in radii. Nothing
             // clips this to a disc: a corner can project past one radius.
-            let face = (0.86 - (u + 0.18 * v).abs())
-                .min(0.82 - (v - 0.12 * u).abs())
-                .min(0.88 - (0.62 * u + 0.78 * v + 0.06).abs())
-                .min(0.83 - (0.80 * u - 0.60 * v - 0.08).abs());
-            let chip = grain.sample(31.0 + x * 0.38, y * 0.38, 1.0) - mean;
+            // The long bevel carries the mark. One corner is worn
+            // down to a facet, with a narrow split on the high side.
+            let along = u + 0.24 * v;
+            let side = v - 0.15 * u;
+            let split = (1.0 - 18.0 * (side + 0.43 + 0.12 * u).abs()).clamp(0.0, 1.0);
+            let face = (0.71 - (along - 0.065).abs())
+                .min(0.767 - v + 0.13 * u - 0.12 * u * u)
+                .min(0.79 + side + 0.13 * along - 0.075 * along * along)
+                .min(0.77 - 0.67 * u - 0.70 * v)
+                .min(0.81 + 0.83 * u - 0.69 * v)
+                .min(0.73 + 0.76 * u + 0.65 * v - 0.23 * split);
+            let chip = grain.sample(31.0 + x * 0.34, y * 0.45, 1.0) - mean;
             let grit = grain.sample(103.0 + x, 109.0 + y, 1.0) - mean;
-            let edge = (0.5 + 5.0 * (face + 0.85 * chip + 0.65 * grit)).clamp(0.0, 1.0);
-            let lead = (1.07 + 1.65 * chip + 1.9 * grit).clamp(0.0, 1.0);
-            cover.push(edge * lead);
+            let edge = (0.48
+                + 3.7 * (face + (0.156 - 0.046 * v) * chip + (0.103 - 0.042 * v) * grit))
+                .clamp(0.0, 1.0);
+            let lead =
+                (0.97 + 0.75 * chip + 0.60 * grit - 0.11 * side - 0.12 * split).clamp(0.0, 1.0);
+            let margin = ((1.0 - u.abs().max(v.abs())) * 12.0).clamp(0.0, 1.0);
+            cover.push(edge * lead * margin);
         }
     }
     TipShape {

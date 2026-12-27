@@ -2561,3 +2561,9 @@ A pressure curve imported with a brush can be more complex than the
 controls in this panel. Editing unrelated settings keeps that curve.
 The local MCP guide has examples of tilting and rotating the pen with
 a reproducible seed. These options do not change your saved brush.
+
+### Drawing with a nib, paper or both
+
+Try a tap and a slow turn with Pencil, Mechanical pencil, Charcoal and Crayon. Lower the texture strength to see the shape by itself. Use the fine lead for a clean eyelid or hatching. A broader pencil leaves longer broken flecks. The dry ink brush fans out into separate hairs. Sumi ink comes to a point.
+
+For a built-in brush with a shaped tip, open Brush Tip in Advanced Tool Settings. Circle uses a plain tip, Nib restores the original contact, and Material lets you choose a different stamp. Picking a material replaces the built-in contact. Use Add to combine tips. A clean G-pen stays round.

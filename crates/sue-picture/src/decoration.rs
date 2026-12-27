@@ -8,6 +8,8 @@
 //! jitter, and turning with the line. The shapes are drawn here from their
 //! geometry, so they are Sue's own and crisp at any size.
 
+mod dry;
+mod fibers;
 mod graphite;
 
 use std::f32::consts::{PI, TAU};
@@ -67,9 +69,25 @@ fn coverage(inside: Inside) -> Vec<f32> {
 /// time it is asked for.
 #[must_use]
 pub fn shape(name: &str) -> u32 {
-    if name == sue_brush::presets::GRAPHITE {
-        static LEAD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        return *LEAD.get_or_init(|| register_shape(graphite::tip()));
+    if name.starts_with("Sue ") {
+        use std::sync::{LazyLock, OnceLock};
+        type Contact = (&'static str, OnceLock<u32>);
+        static TIPS: LazyLock<Vec<Contact>> = LazyLock::new(|| {
+            sue_brush::presets::contacts()
+                .map(|name| (name, OnceLock::new()))
+                .collect()
+        });
+        if let Some((_, slot)) = TIPS.iter().find(|(known, _)| *known == name) {
+            return *slot.get_or_init(|| {
+                if name == sue_brush::presets::GRAPHITE {
+                    register_shape(graphite::tip())
+                } else {
+                    dry::tip(name)
+                        .or_else(|| fibers::tip(name))
+                        .map_or(0, register_shape)
+                }
+            });
+        }
     }
     static IDS: std::sync::OnceLock<Vec<(&'static str, u32)>> = std::sync::OnceLock::new();
     let ids = IDS.get_or_init(|| {
@@ -481,4 +499,17 @@ mod tests {
             std::fs::write(path, png).unwrap();
         }
     }
+}
+
+#[test]
+fn every_drawing_tool_contact_resolves_once() {
+    let mut stamps = std::collections::HashSet::new();
+    for name in sue_brush::presets::contacts() {
+        let stamp = shape(name);
+        assert_ne!(stamp, 0, "{name} was not registered");
+        assert_eq!(stamp, shape(name));
+        assert!(stamps.insert(stamp), "{name} reuses a stamp");
+    }
+    assert!(stamps.len() >= 19);
+    assert_eq!(shape("Sue missing tip"), 0);
 }

@@ -25,6 +25,33 @@ use sue_model::brush::{
 /// Qualify it so a downloaded brush called Graphite stays independent.
 pub const GRAPHITE: &str = "Sue graphite point";
 
+/// Registered drawing tips. These names are part of a saved brush,
+/// independent of which preset or display name is active.
+pub fn contacts() -> impl Iterator<Item = &'static str> {
+    CATALOG.iter().filter_map(contact)
+}
+
+/// Get the native tip for a built-in drawing tool so the artist can
+/// restore just that nib after trying a custom material.
+#[must_use]
+pub fn original_nib(tool: &str, name: &str) -> Option<&'static str> {
+    CATALOG
+        .iter()
+        .find(|p| tool_of(p) == Some(tool) && p.name == name)
+        .and_then(contact)
+}
+
+fn contact(preset: &BrushPreset) -> Option<&str> {
+    if let TipSource::Images { pictures, .. } = &preset.tip
+        && let [PictureRef::Named(name)] = pictures.as_slice()
+        && name.starts_with("Sue ")
+    {
+        Some(name.as_str())
+    } else {
+        None
+    }
+}
+
 /// The tools whose sub tools are brushes, by the key their presets' ids
 /// carry, in the tool palette's order. The Blend tool's blenders are
 /// brushes of the engine too (they paint nothing of their own).
@@ -120,6 +147,7 @@ struct Make {
     wet: Option<(f32, f32, f32)>,
     /// The density of paint follows pressure down to this.
     density_pressure: Option<f32>,
+    worn: bool,
     /// The watercolor edge: range, inside opacity, rim darkness, blur.
     watercolor: Option<(f32, f32, f32, f32)>,
     /// Opacity follows pressure down to this (with `opacity_pressure`).
@@ -156,6 +184,7 @@ impl Make {
             paper_angle: 0.0,
             wet: None,
             density_pressure: None,
+            worn: false,
             watercolor: None,
             opacity_min: 0.0,
             blender: None,
@@ -328,6 +357,13 @@ impl Make {
 
     fn turn_jitter(mut self, value: f32) -> Self {
         self.turn_jitter = value;
+        self
+    }
+
+    // Irregularly arriving flakes should not comb the edge of a
+    // wide pass into teeth at the exact spacing of the stamps.
+    fn worn_edge(mut self) -> Self {
+        self.worn = true;
         self
     }
 
@@ -511,6 +547,11 @@ impl Make {
                 .dynamics
                 .push(Binding::new(paint_key::PAINT_DENSITY, input::PRESSURE).range(min, 1.0));
         }
+        if self.worn {
+            preset
+                .dynamics
+                .push(Binding::new(param::SPACING, input::RANDOM).range(0.53, 1.36));
+        }
         preset.tip = match self.shape {
             Some(name) => TipSource::Images {
                 pictures: vec![PictureRef::Named(name.to_owned())],
@@ -594,9 +635,12 @@ fn make_builtin() -> Vec<BrushPreset> {
         // starts without correction, for small cleanup marks.
         pen("sue.pen.g_pen", "G-pen", 10.0).tapered().direct(),
         pen("sue.pen.grainy_g_pen", "Grainy G-pen", 10.0)
+            .shape("Sue grainy nib")
+            .spacing(0.065)
+            .follow()
             .pressure_min(0.05)
-            .grain(0.3)
-            .paper("grain", Subtract, 1.0)
+            .grain(0.21)
+            .paper("grain", Subtract, 0.52)
             .stabilization(10),
         pen("sue.pen.mapping_pen", "Mapping pen", 10.0)
             .tapered()
@@ -609,6 +653,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .stabilization(10)
             .flick(),
         pen("sue.pen.textured_pen", "Textured pen", 12.0)
+            .shape("Sue etched nib")
+            .spacing(0.069)
+            .follow()
             .hardness(0.6)
             .aa(Weak)
             .pressure_min(0.2)
@@ -619,9 +666,14 @@ fn make_builtin() -> Vec<BrushPreset> {
             .stabilization(10),
         // 1.2 mm in Clip Studio, at 350 dpi.
         pen("sue.pen.rough_pen", "Rough pen", 17.0)
+            .shape("Sue ragged nib")
+            .worn_edge()
+            .spacing(0.071)
+            .follow()
             .aa(Weak)
             .pressure_min(0.2)
-            .grain(0.6)
+            .grain(0.27)
+            .paper("grain", Subtract, 0.69)
             .stabilization(10),
         pen("sue.pen.calligraphy", "Calligraphy", 30.0)
             .tapered()
@@ -634,6 +686,8 @@ fn make_builtin() -> Vec<BrushPreset> {
             .no_size_pressure()
             .stabilization(10),
         marker("sue.pen.felt_pen", "Felt pen", 20.0)
+            .shape("Sue felt wedge")
+            .spacing(0.069)
             .opacity(0.9)
             .aa(Weak)
             .no_size_pressure()
@@ -643,6 +697,8 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Hard)
             .at_least_one(),
         marker("sue.pen.flat_marker", "Flat marker", 40.0)
+            .shape("Sue chisel")
+            .spacing(0.026)
             .opacity(0.7)
             .flat(0.3, 60.0)
             .aa(Weak)
@@ -656,18 +712,23 @@ fn make_builtin() -> Vec<BrushPreset> {
         pencil("sue.pencil.pencil", "Pencil", 10.0)
             .medium(DryMedium::Graphite)
             .shape(GRAPHITE)
-            .spacing(0.115)
-            .turn_jitter(0.14)
+            .worn_edge()
+            .spacing(0.057)
+            .turn_jitter(0.052)
             .aa(Weak)
             .grain(0.85)
             .paper("grain", Height, 0.48)
             .paper_angle(23.0)
-            .set(paint_key::TEXTURE_BRIGHTNESS, -0.49)
-            .set(paint_key::TEXTURE_CONTRAST, 0.70)
+            .set(paint_key::TEXTURE_BRIGHTNESS, -0.16)
+            .set(paint_key::TEXTURE_CONTRAST, 0.33)
             .pressure_min(0.5)
             .opacity_pressure_min(0.2)
             .stabilization(10),
         pencil("sue.pencil.mechanical_pencil", "Mechanical pencil", 5.0)
+            .shape("Sue fine lead")
+            .worn_edge()
+            .spacing(0.063)
+            .turn_jitter(0.018)
             .medium(DryMedium::Mechanical)
             .tapered()
             .aa(Weak)
@@ -678,51 +739,63 @@ fn make_builtin() -> Vec<BrushPreset> {
             .opacity_pressure_min(0.25)
             .stabilization(10),
         pencil("sue.pencil.charcoal", "Charcoal", 20.0)
+            .shape("Sue charcoal edge")
+            .worn_edge()
+            .spacing(0.084)
             .medium(DryMedium::Charcoal)
             .flat(0.72, 34.0)
-            .turn_jitter(0.08)
+            .turn_jitter(0.038)
             .aa(Weak)
             .hardness(0.6)
-            .grain(0.8)
-            .paper("grain", Subtract, 1.3)
+            .grain(0.67)
+            .paper("grain", Subtract, 0.78)
             .pressure_min(0.5)
             .opacity_pressure_min(0.4)
             .stabilization(10),
         // Wax and chalk sit on the paper's tooth and skip its valleys:
         // crisp specks of paper show through even a firm stroke.
         pastel("sue.pencil.crayon", "Crayon", 24.0)
+            .shape("Sue worn wax")
+            .worn_edge()
+            .spacing(0.085)
             .medium(DryMedium::Crayon)
             .flat(0.82, 22.0)
-            .turn_jitter(0.14)
+            .turn_jitter(0.064)
             .tapered()
             .aa(Weak)
             .hardness(0.8)
-            .grain(1.0)
-            .paper("grain", Subtract, 1.0)
-            .set(paint_key::TEXTURE_CONTRAST, 0.6)
+            .grain(0.73)
+            .paper("grain", Subtract, 0.83)
+            .set(paint_key::TEXTURE_CONTRAST, 0.18)
             .pressure_min(0.6)
             .opacity_pressure_min(0.5)
             .stabilization(10),
         pastel("sue.pencil.pastel", "Pastel", 40.0)
+            .shape("Sue pastel side")
+            .worn_edge()
+            .spacing(0.071)
             .medium(DryMedium::Pastel)
             .tapered()
             .hardness(0.5)
             .aa(Hard)
-            .grain(0.8)
-            .paper("grain", Subtract, 1.5)
+            .grain(0.65)
+            .paper("grain", Subtract, 0.82)
             .mix(0.5)
             .wet(0.85, 0.3, 0.2)
             .pressure_min(0.6)
             .opacity_pressure_min(0.3)
             .stabilization(10),
         pastel("sue.pencil.chalk", "Chalk", 30.0)
+            .shape("Sue chalk block")
+            .worn_edge()
+            .spacing(0.075)
             .medium(DryMedium::Chalk)
             .flat(0.78, 15.0)
-            .turn_jitter(0.06)
+            .turn_jitter(0.037)
             .hardness(0.85)
             .aa(Weak)
-            .grain(1.0)
-            .paper("grain", Height, 1.0)
+            .grain(0.68)
+            .paper("grain", Height, 0.72)
             // Leave some chalk dust visible at full pressure too.
             .set(paint_key::TEXTURE_BRIGHTNESS, -0.135)
             .pressure_min(0.7)
@@ -730,6 +803,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .stabilization(10),
         // The Brush tool: watercolor, thick paint and ink brushes.
         watercolor("sue.brush.round_watercolor", "Round watercolor brush", 60.0)
+            .shape("Sue round tuft")
+            .spacing(0.065)
+            .follow()
             .hardness(0.75)
             .opacity(0.8)
             .aa(Weak)
@@ -743,6 +819,7 @@ fn make_builtin() -> Vec<BrushPreset> {
             .tapers(10.0, 30.0)
             .stabilization(2),
         watercolor("sue.brush.flat_watercolor", "Flat watercolor brush", 70.0)
+            .shape("Sue flat wash")
             .hardness(0.8)
             .opacity(0.8)
             .flat(0.35, 70.0)
@@ -759,6 +836,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .opacity_pressure_min(0.6)
             .stabilization(10),
         thick("sue.brush.gouache", "Gouache", 60.0)
+            .shape("Sue gouache filbert")
+            .spacing(0.05)
+            .follow()
             .hardness(0.9)
             .mix(0.6)
             .wet(0.96, 0.25, 0.0)
@@ -768,6 +848,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .tapers(10.0, 25.0)
             .stabilization(2),
         thick("sue.brush.oil_paint", "Oil paint", 60.0)
+            .shape("Sue oil bristle")
+            .spacing(0.05)
+            .follow()
             .hardness(0.85)
             .mix(0.6)
             .wet(0.8, 0.5, 0.05)
@@ -779,6 +862,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .pressure_min(0.6)
             .stabilization(2),
         thick("sue.brush.thick_oil_paint", "Thick oil paint", 60.0)
+            .shape("Sue loaded hog")
+            .spacing(0.05)
+            .follow()
             .hardness(0.9)
             .mix(0.8)
             .wet(0.75, 0.65, 0.0)
@@ -790,6 +876,9 @@ fn make_builtin() -> Vec<BrushPreset> {
             .pressure_min(0.6)
             .stabilization(2),
         watercolor("sue.brush.wet_wash", "Wet wash", 40.0)
+            .shape("Sue wash mop")
+            .spacing(0.075)
+            .follow()
             .hardness(0.3)
             .build_up()
             .flow(0.5)
@@ -799,18 +888,27 @@ fn make_builtin() -> Vec<BrushPreset> {
             .aa(Hard)
             .stabilization(10),
         ink("sue.brush.brush_pen", "Brush pen", 40.0)
+            .shape("Sue sumi point")
+            .spacing(0.05)
+            .follow()
             .tapers(60.0, 100.0)
             .pressure_min(0.05)
             .stabilization(10)
             .flick(),
         ink("sue.brush.dry_ink", "Dry ink", 40.0)
+            .shape("Sue dry ink")
+            .spacing(0.05)
+            .follow()
             .aa(Strong)
-            .grain(0.7)
-            .paper("grain", Height, 1.5)
+            .grain(0.23)
+            .paper("grain", Height, 0.83)
             .tapers(40.0, 80.0)
             .pressure_min(0.1)
             .stabilization(10),
         ink("sue.brush.watery_ink", "Watery ink", 50.0)
+            .shape("Sue wet bamboo")
+            .spacing(0.05)
+            .follow()
             .hardness(0.7)
             .aa(Strong)
             .watercolor(6.0, 0.6, 0.35, 1.0)

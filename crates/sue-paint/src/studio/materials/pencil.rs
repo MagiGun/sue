@@ -130,7 +130,11 @@ fn pencil_shows_paper_through_the_center_and_tracks_pen_pressure() {
             // Both the paper and the lead must show. A flat gray stripe
             // could meet the mean alone.
             assert!((165.0..205.0).contains(&mean));
-            assert!(open * 7 > count && dark * 2 > count);
+            // Graphite should give us midtones, not a stencil of black
+            // islands surrounded by white. Keep texture and the dark core.
+            assert!(open * 40 < count);
+            assert!(dark * 16 > count && dark * 2 < count);
+            assert!((count - open - dark) * 2 > count);
         }
         mean
     };
@@ -368,5 +372,6 @@ fn pencil_imported_mouse_sheet() {
 }
 
 mod grain;
+mod media;
 
 mod dynamics;

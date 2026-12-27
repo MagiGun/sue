@@ -295,6 +295,101 @@ pub fn stamp_coverage(
     }
 }
 
+/// One side of the small gap between the rims of two overlapping flat
+/// nibs. Only visit the strip near their common tangent. The dabs have
+/// already painted the interior and both round ends.
+struct FlatEdge {
+    bounds: PixelRect,
+    start: [f32; 2],
+    along: [f32; 2],
+    normal: [f32; 2],
+    depth: f32,
+    tip: RoundTip,
+    strength: f32,
+}
+
+impl Shape for FlatEdge {
+    fn bounds(&self) -> PixelRect {
+        self.bounds
+    }
+
+    fn coverage(&self, p: [f32; 2]) -> f32 {
+        let dot = |v: [f32; 2]| (p[0] - self.start[0]) * v[0] + (p[1] - self.start[1]) * v[1];
+        let distance = dot(self.normal);
+        if distance < -self.depth || !(0.0..=1.0).contains(&dot(self.along)) {
+            return 0.0;
+        }
+        self.tip.hard_at(distance, self.depth) * self.strength
+    }
+}
+
+/// Fill the two scallops left by the close steps of a hard, flat pen.
+/// In the nib's frame, stretch its short axis until both ellipses are
+/// circles. Their common tangents then account for pressure as well as
+/// direction. Map each tangent back before measuring the antialiasing.
+pub(super) fn join_flat(painter: &mut Painter<'_>, a: &Planned, b: &Planned, edge: f32) {
+    let aspect = a.aspect;
+    let tip = RoundTip::hard(edge);
+    let radius = a.disc.radius.min(b.disc.radius);
+    if !(0.01..1.0).contains(&aspect)
+        || aspect != b.aspect
+        || a.turn != b.turn
+        || a.hardness.min(b.hardness) < RoundTip::HARD
+        || a.disc.strength != b.disc.strength
+        || radius * aspect < Disc::THINNEST.max(tip.reach())
+    {
+        return;
+    }
+    let (c, s) = (a.turn.cos(), a.turn.sin());
+    let (a, b) = (a.disc, b.disc);
+    let (x, y) = (b.at[0] - a.at[0], b.at[1] - a.at[1]);
+    let (u, v) = (c * x + s * y, (c * y - s * x) / aspect);
+    let d2 = u * u + v * v;
+    let growth = b.radius - a.radius;
+    let length2 = d2 - growth * growth;
+    // Leave separated stamps alone. Nested circles have no tangent.
+    if d2 > radius * radius || length2 <= 1.0e-6 {
+        return;
+    }
+    // At most half the tangent length from a contact, the smaller
+    // circle's fully covered interior starts within this depth.
+    let inner = radius - tip.reach() / aspect;
+    let depth = radius - (inner * inner - length2 * 0.25).max(0.0).sqrt();
+    let gradient = |u: f32, v: f32| [c * u - s * v / aspect, s * u + c * v / aspect];
+    let length = length2.sqrt();
+    for length in [length, -length] {
+        // A unit outward normal satisfies u * nx + v * ny = -growth.
+        let nx = (length * v - growth * u) / d2;
+        let ny = (-length * u - growth * v) / d2;
+        let ray = [c * nx - s * ny * aspect, s * nx + c * ny * aspect];
+        let contact = |d: Disc| [d.at[0] + d.radius * ray[0], d.at[1] + d.radius * ray[1]];
+        let start = contact(a);
+        let end = contact(b);
+        let [gx, gy] = gradient(nx, ny);
+        let scale = (gx * gx + gy * gy).sqrt();
+        // Compress the strip along with the nib, especially when the
+        // pen moves along its long axis and the rim is almost flat.
+        let extent = |i: usize| {
+            let inside = -depth * ray[i];
+            let outside = tip.reach() * scale * ray[i];
+            (
+                start[i].min(end[i]) + inside.min(outside),
+                start[i].max(end[i]) + inside.max(outside),
+            )
+        };
+        let ((x0, x1), (y0, y1)) = (extent(0), extent(1));
+        painter.fill(&FlatEdge {
+            bounds: PixelRect::around([x0, y0], [x1, y1]),
+            start,
+            along: gradient(-ny / length, nx / length),
+            normal: [gx / scale, gy / scale],
+            depth: depth / scale,
+            tip,
+            strength: a.strength,
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +408,39 @@ mod tests {
             wet: [1.0; 3],
             index: 0,
         }
+    }
+
+    #[test]
+    fn a_widening_nib_joins_both_tangents_without_rounding_the_caps() {
+        use crate::buffer::{Combine, StrokeBuffer};
+
+        let a = Planned {
+            disc: Disc::new([20.0, 60.0], 50.0, 1.0),
+            aspect: 0.2,
+            turn: Turn::along(0.0, 1.0),
+            tip: None,
+            ..planned([false; 2])
+        };
+        let b = Planned {
+            disc: Disc::new([26.0, 60.0], 55.0, 1.0),
+            ..a
+        };
+        let mut buffer = StrokeBuffer::new(Combine::Max);
+        let tips = Tips::round(0.0);
+        stamp_coverage(&mut buffer.committed(), &[a, b], &tips, None);
+        assert_eq!(buffer.coverage(21, 8), 0);
+        assert_eq!(buffer.coverage(21, 111), 0);
+        let work = buffer.counters().pixels;
+        join_flat(&mut buffer.committed(), &a, &b, tips.edge);
+        // The two tangents cross x = 21.5 at y = 8.02 and 111.98.
+        for y in [8, 111] {
+            assert_eq!(buffer.coverage(21, y), u16::MAX);
+        }
+        for y in [7, 112] {
+            assert_eq!(buffer.coverage(21, y), 0);
+        }
+        assert_eq!(buffer.coverage(16, 10), 0);
+        assert!(buffer.counters().pixels - work < work / 4);
     }
 
     #[test]

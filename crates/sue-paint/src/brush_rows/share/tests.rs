@@ -798,7 +798,10 @@ fn shared_wet_brush_keeps_the_senders_paper_even_after_factory_changes() {
         factory.tip.size = 13.;
         let bytes = export(std::slice::from_ref(&factory)).unwrap();
         let mut package = inspect(&bytes).unwrap();
-        let current = package.rows[0].materialize(&BTreeMap::new()).unwrap();
+        // Contact pictures travel in the package alongside the paper.
+        let tips = package.register_tips(|| Ok(())).unwrap();
+        assert_eq!(tips.len(), 1, "{name}");
+        let current = package.rows[0].materialize(&tips).unwrap();
         assert!(
             sample(&current).bytes() == sample(&factory).bytes(),
             "{name}"
@@ -817,7 +820,8 @@ fn shared_wet_brush_keeps_the_senders_paper_even_after_factory_changes() {
         assert_eq!(p.extra(STYLE).unwrap()[2], 0);
         let old = file::encode(&package).unwrap();
         let restored = inspect(&old).unwrap();
-        let prior = restored.rows[0].materialize(&BTreeMap::new()).unwrap();
+        let pictures = restored.register_tips(|| Ok(())).unwrap();
+        let prior = restored.rows[0].materialize(&pictures).unwrap();
         let settings = Behaviours::from_preset(&brush_of(&prior, false, false).unwrap().preset);
         let texture = settings.texture.as_ref().unwrap();
         assert!(!texture.settings.vary_stroke && !texture.settings.follow_size);
