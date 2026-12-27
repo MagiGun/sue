@@ -169,10 +169,12 @@ sub	figure	Scattered speed line
 sub	figure	Dark speed line
 sub	figure	Rain
 tool	Frame Border	frame_border	U
-group	Frame Border
+group	Create frame
 sub	frame_border	Rectangle Frame
 sub	frame_border	Polyline frame
 sub	frame_border	Frame pen
+group	Cut frame border
+sub	frame_border	Divide Frame Folder
 sub	frame_border	Frame Border Division
 tool	Ruler	ruler	U
 group	Create ruler

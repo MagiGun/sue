@@ -72,6 +72,16 @@ const CLIP_NAMES: &[(&str, &str, &str)] = &[
         "pref-opacity-of-selection-layers",
         "sue_paint.selection_layer_opacity",
     ),
+    (
+        "pref-layer-frame",
+        "pref-vertical-gutter",
+        crate::comic::VERTICAL,
+    ),
+    (
+        "pref-layer-frame",
+        "pref-horizontal-gutter",
+        crate::comic::HORIZONTAL,
+    ),
     ("pref-canvas", "pref-step", "sue_paint.rotate_step"),
     (
         "pref-tools",
@@ -166,6 +176,10 @@ pub(crate) fn page(title: &str) -> SettingsPage {
                     crate::commands::PALETTE_IN_FOLDER,
                     crate::commands::PALETTE_ON_CANVAS,
                 ]),
+            ),
+            group(
+                tr!("pref-layer-frame"),
+                params(&[crate::comic::VERTICAL, crate::comic::HORIZONTAL]),
             ),
             group(
                 tr!("webtoon-display-settings"),

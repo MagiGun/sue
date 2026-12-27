@@ -11,7 +11,9 @@
 //! one outline. Both draw again from their shapes after
 //! every edit, so edits stay sharp.
 
-use sue_core::{PixelFormat, RasterTile2D};
+use sue_core::{Arena, EntityId, PixelFormat, RasterTile2D};
+
+use crate::doc;
 
 /// The class of a frame border layer.
 pub const FRAME: &str = "sue.paint.frame";
@@ -192,17 +194,48 @@ pub fn divide(panels: &[Panel], a: [f32; 2], b: [f32; 2], gap: f32) -> Option<Ve
     Some(out)
 }
 
-/// Frame borders drawn into RGBA8 pixels: clear inside the panels, the
-/// border (`border` pixels, black) along each panel's inner edge, and
-/// `gutter` (the paper's color) everywhere else.
-#[must_use]
-pub fn render_frames(
-    panels: &[Panel],
-    width: u32,
-    height: u32,
-    border: f32,
-    gutter: [u8; 3],
-) -> Vec<u8> {
+/// The second folder of a cut, beside the first. Returns the edit and
+/// the new frame line and mask ids, so resizing both halves can be part
+/// of the same undo step. Copying a block remaps nested layers and masks.
+///
+/// # Errors
+/// The frame is missing its folder or mask, or copying would separate
+/// linked artwork from its animation or camera.
+pub fn copy_frame_folder(
+    arena: &Arena,
+    picture: EntityId,
+    layer: EntityId,
+    name: String,
+    contents: bool,
+) -> Result<(doc::Edit, EntityId, EntityId), String> {
+    let missing = || tr!("layer-not-picture");
+    let folder = doc::folder_of(arena, layer).ok_or_else(missing)?;
+    let mask = doc::mask_of(arena, folder).ok_or_else(missing)?;
+    let block = if contents {
+        let block = doc::with_members(arena, picture, &[folder]);
+        doc::check_world_selection(arena, picture, &block)?;
+        if let Some(sequence) = crate::anim::timeline(arena, picture)
+            && block
+                .iter()
+                .any(|id| crate::anim::track_of(sequence, *id).is_some())
+        {
+            return Err(tr!("frame-cut-animated"));
+        }
+        block
+    } else {
+        vec![layer, folder]
+    };
+    let keys = doc::keys_above(arena, picture, Some(folder), block.len());
+    let roots = std::collections::HashMap::from([(folder, (doc::folder_of(arena, folder), name))]);
+    let (edit, copies) = doc::duplicate_block(arena, picture, &block, keys, &roots)?;
+    Ok((
+        edit,
+        *copies.get(&layer).ok_or_else(missing)?,
+        *copies.get(&mask).ok_or_else(missing)?,
+    ))
+}
+
+fn frame_distances(panels: &[Panel], [width, height]: [u32; 2], border: f32) -> Vec<f32> {
     let mut distance = vec![f32::INFINITY; (width * height) as usize];
     for panel in panels {
         let reach = border + 2.0;
@@ -221,6 +254,51 @@ pub fn render_frames(
             }
         }
     }
+    distance
+}
+
+/// A folder's black frame lines (RGBA8) and mask (Gray8). Both use
+/// the same distance field and anti-aliasing width, in pixels.
+#[must_use]
+pub fn render_frame_folder(
+    panels: &[Panel],
+    size: [u32; 2],
+    border: f32,
+    edge: f32,
+) -> (Vec<u8>, Vec<u8>) {
+    let coverage = |distance: f32| {
+        if edge <= 0.0 {
+            if distance >= 0.0 { 255 } else { 0 }
+        } else {
+            ((distance / edge + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
+        }
+    };
+    let distance = frame_distances(panels, size, border);
+    let mut mask = vec![0; distance.len()];
+    let mut ink = vec![0; distance.len() * 4];
+    for (index, d) in distance.into_iter().enumerate() {
+        mask[index] = coverage(-d);
+        // The mask already smooths the outer edge. Only smooth the
+        // inner edge of the line here.
+        if mask[index] > 0 && border > 0.0 {
+            ink[index * 4 + 3] = coverage(d + border);
+        }
+    }
+    (ink, mask)
+}
+
+/// Frame borders drawn into RGBA8 pixels: clear inside the panels, the
+/// border (`border` pixels, black) along each panel's inner edge, and
+/// `gutter` (the paper's color) everywhere else.
+#[must_use]
+pub fn render_frames(
+    panels: &[Panel],
+    width: u32,
+    height: u32,
+    border: f32,
+    gutter: [u8; 3],
+) -> Vec<u8> {
+    let distance = frame_distances(panels, [width, height], border);
     let half = border.max(0.0) / 2.0;
     let mut out = vec![0; (width * height * 4) as usize];
     for (index, d) in distance.into_iter().enumerate() {
@@ -1179,6 +1257,24 @@ mod tests {
 
     fn alpha(pixels: &[u8], width: u32, x: u32, y: u32) -> u8 {
         pixels[((y * width + x) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn frame_folder_ink_and_mask_follow_the_same_diagonal() {
+        let panels = vec![vec![[1.0, 1.0], [19.0, 1.0], [1.0, 19.0]]];
+        let (ink, hard) = render_frame_folder(&panels, [20, 20], 2.0, 0.0);
+        assert!(hard.iter().all(|&v| v == 0 || v == 255));
+        assert!(ink.iter().all(|&v| v == 0 || v == 255));
+        assert_eq!(alpha(&ink, 20, 1, 5), 255);
+        assert_eq!(alpha(&ink, 20, 5, 5), 0);
+        assert_eq!(hard[5 * 20 + 5], 255);
+        assert_eq!(hard[15 * 20 + 15], 0);
+        let (ink, soft) = render_frame_folder(&panels, [20, 20], 2.0, 1.5);
+        assert!(soft.iter().any(|&v| (1..255).contains(&v)));
+        assert!(ink.iter().any(|&v| (1..255).contains(&v)));
+        let (clear, same_mask) = render_frame_folder(&panels, [20, 20], 0.0, 1.5);
+        assert_eq!(same_mask, soft);
+        assert!(clear.iter().all(|&v| v == 0));
     }
 
     #[test]

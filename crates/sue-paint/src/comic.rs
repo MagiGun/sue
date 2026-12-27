@@ -10,10 +10,11 @@ use sue_core::{Entity, EntityId, PixelFormat, RasterTile2D, Relation, Value};
 use sue_model::picture::{self, LayerKind};
 use sue_wm::AppletContext;
 
+use crate::brush::AntiAlias;
 use crate::doc;
 use crate::manga::{self, Panel, Shape};
 use crate::studio::SuePaint;
-use crate::tools::SubTool;
+use crate::tools::{SubTool, Tool};
 
 type Edit = sue_core::txn::Batch<sue_core::Arena>;
 
@@ -116,10 +117,13 @@ pub(crate) fn effect_outline(lines: &manga::EffectLines) -> Vec<[f32; 2]> {
 }
 
 /// A frame border layer's settings when it is made.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FrameSpec {
-    /// Which of [`manga::LAYOUTS`].
-    pub layout: usize,
+    /// A template from [`manga::LAYOUTS`], or one frame on the inner border.
+    pub layout: Option<usize>,
+    pub name: String,
+    pub draw: bool,
+    pub aa: AntiAlias,
     /// Border width in pixels.
     pub border: f32,
     /// Space from the page's edges in pixels.
@@ -128,6 +132,51 @@ pub(crate) struct FrameSpec {
     pub gap: f32,
     /// Gap between rows, in pixels.
     pub gap_y: f32,
+}
+
+impl FrameSpec {
+    /// Keep the name last so it can contain commas. The page bounds
+    /// come from the destination picture when the action plays.
+    pub(crate) fn action(&self) -> String {
+        format!(
+            "frame:{},{},{},{},{},{},{},{}",
+            self.layout.map_or(0, |index| index + 1),
+            self.draw,
+            self.aa as usize,
+            self.border,
+            self.margin,
+            self.gap,
+            self.gap_y,
+            self.name.replace(['\r', '\n', '\t'], " "),
+        )
+    }
+
+    pub(crate) fn replay(&mut self, text: &str) -> bool {
+        let read = || {
+            let mut fields = text.splitn(8, ',');
+            let index = fields.next()?.parse::<usize>().ok()?;
+            if index > manga::LAYOUTS.len() {
+                return None;
+            }
+            let bounded = |value: &str, max: f32| {
+                let n = value.parse::<f32>().ok()?;
+                (0.0..=max).contains(&n).then_some(n)
+            };
+            Some(Self {
+                layout: index.checked_sub(1),
+                draw: fields.next()?.parse().ok()?,
+                aa: *AntiAlias::ALL.get(fields.next()?.parse::<usize>().ok()?)?,
+                border: bounded(fields.next()?, 40.0)?,
+                margin: bounded(fields.next()?, 400.0)?,
+                gap: bounded(fields.next()?, 200.0)?,
+                gap_y: bounded(fields.next()?, 200.0)?,
+                name: fields.next()?.to_owned(),
+            })
+        };
+        let Some(spec) = read() else { return false };
+        *self = spec;
+        true
+    }
 }
 
 /// A balloon layer's line color, `#rrggbb` (`Text`). Saved data: never
@@ -195,9 +244,6 @@ fn parse_hex(text: &str) -> Option<[u8; 3]> {
     Some([byte(0)?, byte(2)?, byte(4)?])
 }
 
-/// How near, in screen points, a frame's corner snaps to the default
-/// border.
-const FRAME_SNAP: f32 = 12.0;
 /// How strongly a picked panel is tinted with the selection color, 0 to 1:
 /// enough to see which panel is picked, little enough to see the drawing.
 const SELECTION_TINT: f32 = 0.3;
@@ -232,13 +278,13 @@ pub(crate) fn divide_frame_ui(
                 .range(1.0..=MOST_PANELS)
                 .show(ui, theme);
         });
-        form.row(&tr!("gutter-across"), |ui| {
+        form.row(&tr!("pref-vertical-gutter"), |ui| {
             sue_wm::ui::number_field("sue-paint-divide-gap-x", &mut spec.gap_x)
                 .range(0.0..=MOST_GUTTER)
                 .suffix(&px)
                 .show(ui, theme);
         });
-        form.row(&tr!("gutter-down"), |ui| {
+        form.row(&tr!("pref-horizontal-gutter"), |ui| {
             sue_wm::ui::number_field("sue-paint-divide-gap-y", &mut spec.gap_y)
                 .range(0.0..=MOST_GUTTER)
                 .suffix(&px)
@@ -269,6 +315,28 @@ pub(crate) fn divide_frame_ui(
 const MOST_PANELS: f64 = 12.0;
 /// The widest gutter it leaves, in pixels.
 const MOST_GUTTER: f64 = 500.0;
+
+pub(crate) const VERTICAL: &str = "sue_paint.vertical_gutter";
+pub(crate) const HORIZONTAL: &str = "sue_paint.horizontal_gutter";
+
+/// Vertical gutters run between columns. Horizontal gutters run between rows.
+pub(crate) fn frame_gutters(cx: &AppletContext<'_>) -> [f32; 2] {
+    let width = |key, default| {
+        cx.rice()
+            .get_i64(key)
+            .unwrap_or(default)
+            .clamp(0, MOST_GUTTER as i64) as f32
+    };
+    [width(VERTICAL, 20), width(HORIZONTAL, 40)]
+}
+
+fn cut_gutters(cx: &AppletContext<'_>, sub: &SubTool) -> [f32; 2] {
+    if sub.preference_gutters {
+        frame_gutters(cx)
+    } else {
+        sub.gutter
+    }
+}
 
 /// The box round `panel`: `[left, top, right, bottom]`.
 fn bounds(panel: &Panel) -> [f32; 4] {
@@ -439,29 +507,32 @@ pub(crate) fn is_frame_folder(arena: &sue_core::Arena, folder: EntityId) -> bool
     })
 }
 
-/// How much of each pixel of a `size` picture the panels cover, 0 to
-/// 255: a frame folder's mask.
-fn panel_cover(panels: &[Panel], [width, height]: [u32; 2]) -> Vec<u8> {
-    let mut out = vec![0_u8; (width * height) as usize];
-    for panel in panels {
-        let [x0, y0, x1, y1] = bounds(panel);
-        let clamp = |value: f32, top: u32| (value.max(0.0) as u32).min(top);
-        for y in clamp(y0 - 1.0, height)..clamp(y1 + 2.0, height) {
-            for x in clamp(x0 - 1.0, width)..clamp(x1 + 2.0, width) {
-                let d = manga::outside(panel, [x as f32 + 0.5, y as f32 + 0.5]);
-                let cover = ((0.5 - d).clamp(0.0, 1.0) * 255.0).round() as u8;
-                let at = &mut out[(y * width + x) as usize];
-                *at = (*at).max(cover);
-            }
+pub(crate) fn next_frame_name(arena: &sue_core::Arena, picture: EntityId) -> String {
+    let layers = doc::layers(arena, picture);
+    let mut number = layers
+        .iter()
+        .filter(|info| is_frame_folder(arena, info.id))
+        .count()
+        + 1;
+    loop {
+        let name = tr!("frame-folder-name", value = number);
+        if !layers.iter().any(|info| info.name == name) {
+            return name;
         }
+        number += 1;
     }
-    out
 }
+
+/// The anti-aliasing band of a frame border and its mask, in pixels.
+const FRAME_EDGE: &str = "frame.edge";
 
 impl Default for FrameSpec {
     fn default() -> Self {
         Self {
-            layout: 5,
+            layout: None,
+            name: String::new(),
+            draw: true,
+            aa: AntiAlias::Weak,
             border: 6.0,
             margin: 60.0,
             gap: 20.0,
@@ -541,13 +612,45 @@ impl SuePaint {
         Some(id)
     }
 
-    /// Makes a frame border layer with `spec`'s layout.
+    /// One masked frame ready to divide, or an explicit page template.
     pub(crate) fn add_frame_layer(&mut self, cx: &mut AppletContext<'_>, spec: FrameSpec) {
-        let Some((_, [width, height], paper)) = self.page(&cx.world.arena) else {
+        let Some((picture, [width, height], paper)) = self.page(&cx.world.arena) else {
             cx.fail(tr!("open-a-page-first"));
             return;
         };
-        let rows = manga::LAYOUTS[spec.layout.min(manga::LAYOUTS.len() - 1)].1;
+        let Some(layout) = spec.layout else {
+            let [left, top, right, bottom] = crate::story::borders(&cx.world.arena, picture)
+                .map_or([0.0, 0.0, width as f32, height as f32], |borders| {
+                    borders.inner
+                });
+            let panel = manga::rectangle([left, top], [right, bottom]);
+            if self.add_frame_folder(cx, panel, &spec, false, &tr!("new-frame-border-folder")) {
+                // A custom tool layout may move the cutter to another slot.
+                let cutter = crate::commands::subtool::find(
+                    &self.toolbox,
+                    Tool::Frame,
+                    "Divide Frame Folder",
+                )
+                .or_else(|| {
+                    self.toolbox
+                        .slots()
+                        .iter()
+                        .enumerate()
+                        .find_map(|(slot, entry)| {
+                            entry
+                                .subs()
+                                .iter()
+                                .position(|sub| sub.tool == Tool::Frame && sub.mode == 1)
+                                .map(|index| (slot, index))
+                        })
+                });
+                if let Some(state) = cutter {
+                    self.set_tool_state(state);
+                }
+            }
+            return;
+        };
+        let rows = manga::LAYOUTS[layout.min(manga::LAYOUTS.len() - 1)].1;
         let panels = manga::layout(
             rows,
             width as f32,
@@ -570,25 +673,13 @@ impl SuePaint {
         );
     }
 
-    /// A frame layer's panels, border and gutter.
-    fn frame_of(arena: &sue_core::Arena, layer: EntityId) -> Option<(Vec<Panel>, f32, f32)> {
-        let entity = arena.get_by_id(layer).ok()?;
-        let number = |key, default: f64| {
-            entity
-                .property(key)
-                .and_then(Value::as_f64)
-                .unwrap_or(default) as f32
-        };
-        let panels = entity
+    fn frame_of(arena: &sue_core::Arena, layer: EntityId) -> Option<Vec<Panel>> {
+        arena
+            .get_by_id(layer)
+            .ok()?
             .property(manga::PANELS)
             .and_then(Value::as_str)
             .map(manga::decode_panels)
-            .unwrap_or_default();
-        Some((
-            panels,
-            number(manga::BORDER, 6.0),
-            number(manga::GUTTER, 20.0),
-        ))
     }
 
     /// Gives a drawn layer new shapes: the property and the drawing, as
@@ -608,27 +699,72 @@ impl SuePaint {
         let Ok(raster) = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels) else {
             return;
         };
-        let mut edit = Edit::new(label);
-        // A frame folder's mask shows its panels as they are now.
-        if key == manga::PANELS
-            && let Some(mask) = self
-                .picture()
-                .and_then(|_| doc::folder_of(&cx.world.arena, layer))
-                .filter(|folder| is_frame_folder(&cx.world.arena, *folder))
-                .and_then(|folder| doc::mask_of(&cx.world.arena, folder))
-            && let Ok(cover) = RasterTile2D::from_bytes(
-                width,
-                height,
-                PixelFormat::Gray8,
-                panel_cover(&manga::decode_panels(&text), [width, height]),
-            )
-        {
-            edit = edit.then(ReplaceComponent::new(mask, cover, label));
-        }
-        let edit = edit
+        let edit = Edit::new(label)
             .then(SetProperty::new(layer, key, Value::from(text)))
             .then(ReplaceComponent::new(layer, raster, label));
         Self::apply(cx, edit);
+    }
+
+    /// Keep the lines and mask together. A split can also redraw a copy
+    /// whose layer and mask are about to be created in the same edit.
+    fn frame_edit(
+        &self,
+        arena: &sue_core::Arena,
+        layer: EntityId,
+        panels: &[Panel],
+        label: &str,
+        copy: Option<(EntityId, EntityId)>,
+    ) -> Option<Edit> {
+        let (_, size @ [width, height], paper) = self.page(arena)?;
+        let source = arena.get_by_id(layer).ok()?;
+        let number = |key, default| {
+            source
+                .property(key)
+                .and_then(Value::as_f64)
+                .unwrap_or(default) as f32
+        };
+        let border = number(manga::BORDER, 6.0);
+        let (target, mask) = match copy {
+            Some((layer, mask)) => (layer, Some(mask)),
+            None => (
+                layer,
+                doc::folder_of(arena, layer)
+                    .filter(|folder| is_frame_folder(arena, *folder))
+                    .and_then(|folder| doc::mask_of(arena, folder)),
+            ),
+        };
+        let mut edit = Edit::new(label);
+        let pixels = if let Some(mask) = mask {
+            let (pixels, coverage) =
+                manga::render_frame_folder(panels, size, border, number(FRAME_EDGE, 1.0));
+            let raster =
+                RasterTile2D::from_bytes(width, height, PixelFormat::Gray8, coverage).ok()?;
+            edit = edit.then(ReplaceComponent::new(mask, raster, label));
+            pixels
+        } else {
+            manga::render_frames(panels, width, height, border, paper)
+        };
+        let raster = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels).ok()?;
+        Some(
+            edit.then(SetProperty::new(
+                target,
+                manga::PANELS,
+                manga::encode_panels(panels),
+            ))
+            .then(ReplaceComponent::new(target, raster, label)),
+        )
+    }
+
+    fn redraw_frames(
+        &self,
+        cx: &mut AppletContext<'_>,
+        layer: EntityId,
+        panels: &[Panel],
+        label: &str,
+    ) {
+        if let Some(edit) = self.frame_edit(&cx.world.arena, layer, panels, label, None) {
+            Self::apply(cx, edit);
+        }
     }
 
     /// A Frame Border tool drag from `from` to `to` (picture pixels): a
@@ -640,76 +776,95 @@ impl SuePaint {
         sub: &SubTool,
         cx: &mut AppletContext<'_>,
     ) {
-        let Some((_, [width, height], paper)) = self.page(&cx.world.arena) else {
-            return;
-        };
-        let (a, mut b) = ([from.x, from.y], [to.x, to.y]);
-        let existing = self.frame_layer_near(&cx.world.arena);
+        let (a, b) = ([from.x, from.y], [to.x, to.y]);
         if sub.mode == 1 {
-            // Frame border division: straight across when nearly so.
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            if dy.abs() < dx.abs() * 0.14 {
-                b[1] = a[1];
-            } else if dx.abs() < dy.abs() * 0.14 {
-                b[0] = a[0];
-            }
-            let Some(layer) = existing else {
-                cx.fail(tr!("make-frame-borders-first-layer-new"));
-                return;
-            };
-            let Some((panels, border, _)) = Self::frame_of(&cx.world.arena, layer) else {
-                return;
-            };
-            // The sub tool's gutters: a cut running down leaves the
-            // vertical gutter between the panels side by side, a cut
-            // across the horizontal one.
-            let gutter = if (b[0] - a[0]).abs() < (b[1] - a[1]).abs() {
-                sub.gutter[0]
-            } else {
-                sub.gutter[1]
-            };
-            // Divide along the whole line through the drag.
-            let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
-            let reach = (width + height) as f32;
-            let length = ex.hypot(ey).max(1e-3);
-            let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-            let (start, end) = (
-                [
-                    middle[0] - ex / length * reach,
-                    middle[1] - ey / length * reach,
-                ],
-                [
-                    middle[0] + ex / length * reach,
-                    middle[1] + ey / length * reach,
-                ],
-            );
-            let Some(divided) = manga::divide(&panels, start, end, gutter).map(|mut divided| {
-                // Only the panel under the drag's middle is cut.
-                divided.retain(|panel| panel.len() >= 3);
-                divided
-            }) else {
-                cx.notify(tr!("drag-across-panel-divide"));
-                return;
-            };
-            let pixels = manga::render_frames(&divided, width, height, border, paper);
-            self.redraw_layer(
-                cx,
-                layer,
-                &tr!("divide-frame"),
-                manga::PANELS,
-                manga::encode_panels(&divided),
-                pixels,
-            );
+            self.cut_frame(cx, sub, a, b);
             return;
         }
-        // The corners snap to the page's default border.
-        let reach = self.frame_reach();
-        let a = self.frame_snap(&cx.world.arena, a, reach);
-        let b = self.frame_snap(&cx.world.arena, b, reach);
         if (b[0] - a[0]).abs() < 4.0 || (b[1] - a[1]).abs() < 4.0 {
             return;
         }
         self.add_panel(cx, manga::rectangle(a, b), sub, &tr!("rectangle-frame"));
+    }
+
+    /// Try the active frame first, then visible frames under the drag.
+    /// After one split the next cut can land on either side of it.
+    fn cut_frame(&mut self, cx: &mut AppletContext<'_>, sub: &SubTool, a: [f32; 2], b: [f32; 2]) {
+        let arena = &cx.world.arena;
+        let Some(picture) = self.picture() else {
+            return;
+        };
+        let Some(active) = self.frame_layer_near(arena) else {
+            cx.fail(tr!("make-frame-borders-first-layer-new"));
+            return;
+        };
+        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let mut layers = doc::layers(arena, picture);
+        layers.reverse();
+        layers.sort_by_key(|info| info.id != active);
+        let hit = layers.iter().find_map(|info| {
+            if !info.style.visible
+                || info.locked
+                || arena.get_by_id(info.id).ok()?.class() != manga::FRAME
+                || doc::folders_around(arena, info.id).iter().any(|parent| {
+                    layers
+                        .iter()
+                        .any(|f| f.id == *parent && (!f.style.visible || f.locked))
+                })
+            {
+                return None;
+            }
+            let panels = Self::frame_of(arena, info.id)?;
+            let index = panels
+                .iter()
+                .position(|panel| manga::signed_distance(panel, middle) < 0.0)?;
+            Some((info.id, panels, index))
+        });
+        let Some((layer, mut panels, index)) = hit else {
+            cx.notify(tr!("drag-across-panel-divide"));
+            return;
+        };
+        // A downwards cut leaves a vertical gutter between adjacent panels.
+        let vertical = (b[0] - a[0]).abs() < (b[1] - a[1]).abs();
+        let gutter = cut_gutters(cx, sub)[usize::from(!vertical)];
+        let Some(mut halves) = manga::divide(&panels[index..=index], a, b, gutter) else {
+            cx.notify(tr!("drag-across-panel-divide"));
+            return;
+        };
+        let label = tr!("divide-frame");
+        let separate = sub.kind != 0
+            && doc::folder_of(arena, layer).is_some_and(|folder| {
+                is_frame_folder(arena, folder) && doc::mask_of(arena, folder).is_some()
+            });
+        let mut edit = Edit::new(&label);
+        if separate {
+            let name = next_frame_name(arena, picture);
+            let (copy, line, mask) =
+                match manga::copy_frame_folder(arena, picture, layer, name, sub.kind == 1) {
+                    Ok(copy) => copy,
+                    Err(error) => return cx.fail(error),
+                };
+            let Some(second) =
+                self.frame_edit(arena, layer, &halves[1..], &label, Some((line, mask)))
+            else {
+                return;
+            };
+            edit = edit.then(copy).then(second);
+            halves.truncate(1);
+        }
+        panels.splice(index..=index, halves);
+        let Some(first) = self.frame_edit(arena, layer, &panels, &label, None) else {
+            return;
+        };
+        if Self::apply(cx, edit.then(first)) {
+            self.sync_docs(&cx.world.arena);
+            self.comic_picked = None;
+            if let Some(doc) = self.doc_mut() {
+                doc.layer = Some(layer);
+                doc.picked.clear();
+                doc.mask_edit = false;
+            }
+        }
     }
 
     /// A Balloon tool drag: a new balloon of the sub tool's shape, or a
@@ -997,10 +1152,9 @@ impl SuePaint {
         // How to add: Create new frame folder makes a folder for every
         // frame, one after another, even while the last one's frame
         // border layer is picked. Only a frame border layer of a layout
-        // (New Frame Border Folder: a page of panels in one layer, not in
-        // a folder this tool made) takes the panel in, as a page of
-        // panels does. Add to frame folder always puts the panel with the
-        // frame border layer being worked on.
+        // (an explicit template with all panels in one layer) takes
+        // the panel in. Add to frame folder always puts the panel with
+        // the frame border layer being worked on.
         let arena = &cx.world.arena;
         let on_layout = self.layer().is_some_and(|layer| {
             arena
@@ -1010,24 +1164,21 @@ impl SuePaint {
                     .is_some_and(|folder| is_frame_folder(arena, folder))
         });
         if sub.new_layer && !on_layout {
-            self.add_frame_folder(cx, panel, sub, border, label);
+            let spec = FrameSpec {
+                border,
+                gap: sub.gutter[0],
+                ..Default::default()
+            };
+            self.add_frame_folder(cx, panel, &spec, true, label);
             return;
         }
         match self.frame_layer_near(&cx.world.arena) {
             Some(layer) => {
-                let Some((mut panels, border, _)) = Self::frame_of(&cx.world.arena, layer) else {
+                let Some(mut panels) = Self::frame_of(&cx.world.arena, layer) else {
                     return;
                 };
                 panels.push(panel);
-                let pixels = manga::render_frames(&panels, width, height, border, paper);
-                self.redraw_layer(
-                    cx,
-                    layer,
-                    label,
-                    manga::PANELS,
-                    manga::encode_panels(&panels),
-                    pixels,
-                );
+                self.redraw_frames(cx, layer, &panels, label);
             }
             None => {
                 let panels = vec![panel];
@@ -1076,23 +1227,19 @@ impl SuePaint {
             .or_else(|| self.layer_of_class(arena, manga::FRAME))
     }
 
-    /// A frame folder holding `panel` (Clip Studio Paint's frame border
-    /// folder): a folder masked to the panel, holding a white background,
-    /// a layer to draw on and the frame border layer that inks its
-    /// border, made where a new layer goes as one undo step. The frame
-    /// border layer becomes the current layer, so the Object tool and
-    /// the division work on it at once.
+    /// Make the masked folder and editable line as one undo step.
+    /// Drawing a frame with the tool also adds paper and a drawing layer.
     fn add_frame_folder(
         &mut self,
         cx: &mut AppletContext<'_>,
         panel: Panel,
-        sub: &SubTool,
-        border: f32,
+        spec: &FrameSpec,
+        with_layers: bool,
         label: &str,
-    ) {
+    ) -> bool {
         let arena = &cx.world.arena;
         let Some((picture, [width, height], paper)) = self.page(arena) else {
-            return;
+            return false;
         };
         // Beside the frame folder being worked in (never inside it), else
         // where a new layer goes.
@@ -1111,52 +1258,35 @@ impl SuePaint {
         };
         let [back_key, draw_key, frame_key, folder_key] =
             <[_; 4]>::try_from(keys).ok().unwrap_or_default();
-        let count = doc::layers(arena, picture)
-            .iter()
-            .filter(|info| is_frame_folder(arena, info.id))
-            .count();
-        let folder = Entity::empty(
-            tr!("frame-folder-name", value = count + 1),
-            sue_model::class::FOLDER,
-        )
-        .with_property(doc::OPEN, true)
-        .with_property(doc::MASK_ON, true)
-        .with_property(FRAME_FOLDER, true);
+        let name = match spec.name.trim() {
+            "" => next_frame_name(arena, picture),
+            name => name.to_owned(),
+        };
+        let folder = Entity::empty(name, sue_model::class::FOLDER)
+            .with_property(doc::OPEN, true)
+            .with_property(doc::MASK_ON, true)
+            .with_property(FRAME_FOLDER, true);
         let folder_id = folder.id();
-        let Ok(mask_raster) = RasterTile2D::from_bytes(
-            width,
-            height,
-            PixelFormat::Gray8,
-            panel_cover(std::slice::from_ref(&panel), [width, height]),
-        ) else {
-            return;
+        let border = if spec.draw { spec.border } else { 0.0 };
+        let panels = [panel];
+        let edge = spec.aa.edge();
+        let (pixels, cover) = manga::render_frame_folder(&panels, [width, height], border, edge);
+        let Ok(mask_raster) = RasterTile2D::from_bytes(width, height, PixelFormat::Gray8, cover)
+        else {
+            return false;
         };
         let mask = Entity::new(tr!("mask"), mask_raster).with_class(doc::MASK_CLASS);
         let mask_id = mask.id();
-        let back = Entity::empty(tr!("frame-paper"), doc::FILL_LAYER).with_property(
-            doc::FILL_COLOR,
-            sue_core::Color::srgb8(paper[0], paper[1], paper[2]),
-        );
-        let back_id = back.id();
-        let Ok((draw, draw_id)) =
-            doc::add_raster_layer_at(arena, picture, draw_key, tr!("frame-drawing-layer"), None)
+        let Ok(frame_raster) = RasterTile2D::from_bytes(width, height, PixelFormat::Rgba8, pixels)
         else {
-            return;
-        };
-        let panels = vec![panel];
-        let Ok(frame_raster) = RasterTile2D::from_bytes(
-            width,
-            height,
-            PixelFormat::Rgba8,
-            manga::render_frames(&panels, width, height, border, paper),
-        ) else {
-            return;
+            return false;
         };
         let frame = Entity::new(tr!("frame"), frame_raster)
             .with_class(manga::FRAME)
             .with_property(manga::PANELS, Value::from(manga::encode_panels(&panels)))
             .with_property(manga::BORDER, Value::from(f64::from(border)))
-            .with_property(manga::GUTTER, Value::from(f64::from(sub.gutter[0])));
+            .with_property(FRAME_EDGE, f64::from(edge))
+            .with_property(manga::GUTTER, f64::from(spec.gap));
         let frame_id = frame.id();
         let child = |id: EntityId, key| Relation::new(picture, sue_core::CHILD, id).ordered(key);
         let member = |id: EntityId| Relation::new(folder_id, doc::MEMBER, id);
@@ -1164,31 +1294,47 @@ impl SuePaint {
         if let Some(outer) = outer {
             spawn_folder = spawn_folder.with_relation(Relation::new(outer, doc::MEMBER, folder_id));
         }
-        let edit = Edit::new(label)
-            .then(spawn_folder)
-            .then(SpawnEntity::new(mask).with_relation(Relation::new(
-                folder_id,
-                doc::MASK,
-                mask_id,
-            )))
-            .then(
-                SpawnEntity::new(back)
-                    .with_relation(child(back_id, back_key))
-                    .with_relation(member(back_id)),
-            )
-            .then(draw.with_relation(member(draw_id)))
-            .then(
-                SpawnEntity::new(frame)
-                    .with_relation(child(frame_id, frame_key))
-                    .with_relation(member(frame_id)),
+        let mut edit = Edit::new(label).then(spawn_folder).then(
+            SpawnEntity::new(mask).with_relation(Relation::new(folder_id, doc::MASK, mask_id)),
+        );
+        if with_layers {
+            let back = Entity::empty(tr!("frame-paper"), doc::FILL_LAYER).with_property(
+                doc::FILL_COLOR,
+                sue_core::Color::srgb8(paper[0], paper[1], paper[2]),
             );
+            let back_id = back.id();
+            let Ok((draw, draw_id)) = doc::add_raster_layer_at(
+                arena,
+                picture,
+                draw_key,
+                tr!("frame-drawing-layer"),
+                None,
+            ) else {
+                return false;
+            };
+            edit = edit
+                .then(
+                    SpawnEntity::new(back)
+                        .with_relation(child(back_id, back_key))
+                        .with_relation(member(back_id)),
+                )
+                .then(draw.with_relation(member(draw_id)));
+        }
+        let edit = edit.then(
+            SpawnEntity::new(frame)
+                .with_relation(child(frame_id, frame_key))
+                .with_relation(member(frame_id)),
+        );
         if !Self::apply(cx, edit) {
-            return;
+            return false;
         }
         self.sync_docs(&cx.world.arena);
         if let Some(doc) = self.doc_mut() {
             doc.layer = Some(frame_id);
+            doc.picked.clear();
+            doc.mask_edit = false;
         }
+        true
     }
 
     /// Whether the current layer is one the Object tool edits as comic
@@ -1216,7 +1362,7 @@ impl SuePaint {
         let at = [p.x, p.y];
         let near = |q: [f32; 2]| (q[0] - at[0]).hypot(q[1] - at[1]) <= reach;
         let edit = if entity.class() == manga::FRAME {
-            let (panels, _, _) = Self::frame_of(arena, layer)?;
+            let panels = Self::frame_of(arena, layer)?;
             // A corner first, then the panel the press is inside.
             let found = panels
                 .iter()
@@ -1288,7 +1434,7 @@ impl SuePaint {
     /// that panel picked.
     pub(crate) fn picked_panels(&self, arena: &sue_core::Arena) -> Option<(EntityId, Vec<usize>)> {
         let layer = self.layer_of_class(arena, manga::FRAME)?;
-        let (panels, _, _) = Self::frame_of(arena, layer)?;
+        let panels = Self::frame_of(arena, layer)?;
         let mut picked: Vec<usize> = match &self.comic_picked {
             Some((on, picked)) if *on == layer => picked
                 .iter()
@@ -1315,24 +1461,26 @@ impl SuePaint {
             cx.notify(tr!("pick-one-panel-to-divide"));
             return;
         };
-        let gutter = Self::frame_of(arena, layer).map_or(20.0, |(_, _, gutter)| gutter);
+        let sub = self.toolbox.current();
+        let [vertical, horizontal] = if sub.tool == Tool::Frame && sub.mode == 1 {
+            cut_gutters(cx, sub)
+        } else {
+            frame_gutters(cx)
+        };
         self.dialog = Some(crate::dialogs::Dialog::DivideFrame(DivideSpec {
             layer,
             panel,
             across: 2.0,
             down: 1.0,
-            gap_x: f64::from(gutter),
-            gap_y: f64::from(gutter * 2.0),
+            gap_x: f64::from(vertical),
+            gap_y: f64::from(horizontal),
         }));
     }
 
     /// Divides the panel `spec` names as it says, as one undo step; the
     /// new panels are picked.
     pub(crate) fn divide_frame_ok(&mut self, cx: &mut AppletContext<'_>, spec: &DivideSpec) {
-        let Some((_, [width, height], paper)) = self.page(&cx.world.arena) else {
-            return;
-        };
-        let Some((mut panels, border, _)) = Self::frame_of(&cx.world.arena, spec.layer) else {
+        let Some(mut panels) = Self::frame_of(&cx.world.arena, spec.layer) else {
             return;
         };
         let Some(panel) = panels.get(spec.panel) else {
@@ -1349,24 +1497,13 @@ impl SuePaint {
         }
         let made = pieces.len();
         panels.splice(spec.panel..=spec.panel, pieces);
-        let pixels = manga::render_frames(&panels, width, height, border, paper);
-        self.redraw_layer(
-            cx,
-            spec.layer,
-            &tr!("divide-frame-border-equally"),
-            manga::PANELS,
-            manga::encode_panels(&panels),
-            pixels,
-        );
+        self.redraw_frames(cx, spec.layer, &panels, &tr!("divide-frame-border-equally"));
         self.comic_picked = Some((spec.layer, (spec.panel..spec.panel + made).collect()));
     }
 
     /// Layer, Ruler/Frame, Combine Frames: the panels picked become one,
     /// the smallest convex panel holding them all, as one undo step.
     pub(crate) fn combine_frames(&mut self, cx: &mut AppletContext<'_>) {
-        let Some((_, [width, height], paper)) = self.page(&cx.world.arena) else {
-            return;
-        };
         let Some((layer, picked)) = self.picked_panels(&cx.world.arena) else {
             return;
         };
@@ -1374,42 +1511,17 @@ impl SuePaint {
             cx.notify(tr!("pick-panels-to-combine"));
             return;
         }
-        let Some((panels, border, _)) = Self::frame_of(&cx.world.arena, layer) else {
+        let Some(panels) = Self::frame_of(&cx.world.arena, layer) else {
             return;
         };
         let Some((combined, at)) = combine_panels(&panels, &picked) else {
             return;
         };
-        let pixels = manga::render_frames(&combined, width, height, border, paper);
-        self.redraw_layer(
-            cx,
-            layer,
-            &tr!("combine-frames"),
-            manga::PANELS,
-            manga::encode_panels(&combined),
-            pixels,
-        );
+        self.redraw_frames(cx, layer, &combined, &tr!("combine-frames"));
         self.comic_picked = Some((layer, vec![at]));
     }
 
-    /// Where a Rectangle frame's corner lands: on the page's default
-    /// border when it is within `reach` of it (picture pixels), as Clip
-    /// Studio Paint's frames snap to it.
-    fn frame_snap(&self, arena: &sue_core::Arena, p: [f32; 2], reach: f32) -> [f32; 2] {
-        self.picture()
-            .and_then(|picture| crate::story::borders(arena, picture))
-            .map_or(p, |borders| snap_to_border(p, borders.inner, reach))
-    }
-
-    /// How near a frame corner snaps to the default border, in picture
-    /// pixels at the current zoom.
-    fn frame_reach(&self) -> f32 {
-        FRAME_SNAP / self.doc().map_or(1.0, |doc| doc.view.zoom.max(0.01))
-    }
-
-    /// What the canvas shows over the page for comic work: the panels the
-    /// Object tool picked, and where a Rectangle frame being dragged will
-    /// land once it snaps to the default border.
+    /// Show the panels the Object tool picked.
     pub(crate) fn comic_overlay(
         &self,
         ui: &egui::Ui,
@@ -1433,7 +1545,7 @@ impl SuePaint {
                 .comic_picked
                 .as_ref()
                 .is_some_and(|(on, _)| *on == layer)
-            && let Some((panels, _, _)) = Self::frame_of(arena, layer)
+            && let Some(panels) = Self::frame_of(arena, layer)
         {
             for panel in picked.iter().filter_map(|index| panels.get(*index)) {
                 let points: Vec<egui::Pos2> = panel.iter().map(|p| screen(*p)).collect();
@@ -1450,33 +1562,11 @@ impl SuePaint {
                 painter.add(egui::Shape::closed_line(points, stroke));
             }
         }
-        if let Some(crate::studio::Gesture::Shape {
-            tool: crate::tools::Tool::Frame,
-            sub,
-            from,
-            to,
-            ..
-        }) = &self.gesture
-            && sub.mode == 0
-        {
-            let reach = self.frame_reach();
-            let a = self.frame_snap(arena, [from.x, from.y], reach);
-            let b = self.frame_snap(arena, [to.x, to.y], reach);
-            if a != [from.x, from.y] || b != [to.x, to.y] {
-                painter.add(egui::Shape::closed_line(
-                    manga::rectangle(a, b).into_iter().map(screen).collect(),
-                    stroke,
-                ));
-            }
-        }
     }
 
     /// The Object tool let go: the moved panel or effect lines kept as one
     /// undo step.
     pub(crate) fn finish_comic_edit(&mut self, edit: ComicEdit, cx: &mut AppletContext<'_>) {
-        let Some((_, [width, height], paper)) = self.page(&cx.world.arena) else {
-            return;
-        };
         match edit {
             ComicEdit::Panel {
                 layer, base, now, ..
@@ -1484,18 +1574,7 @@ impl SuePaint {
                 if now == base {
                     return;
                 }
-                let Some((_, border, _)) = Self::frame_of(&cx.world.arena, layer) else {
-                    return;
-                };
-                let pixels = manga::render_frames(&now, width, height, border, paper);
-                self.redraw_layer(
-                    cx,
-                    layer,
-                    &tr!("edit-frame"),
-                    manga::PANELS,
-                    manga::encode_panels(&now),
-                    pixels,
-                );
+                self.redraw_frames(cx, layer, &now, &tr!("edit-frame"));
             }
             ComicEdit::Effect {
                 layer, base, now, ..

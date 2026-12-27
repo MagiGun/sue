@@ -29,6 +29,16 @@ const STROKE_PREVIEW: f32 = 48.0;
 /// The width of a sub tool's sample stroke in the Sub Tool list.
 const SAMPLE_WIDTH: f32 = 88.0;
 
+/// Keep the saved name and shortcut of Frame Border Division while
+/// showing the two cutters by their names in the Frame Border palette.
+fn sub_tool_label(sub: &SubTool) -> String {
+    if sub.tool == crate::tools::Tool::Frame && sub.name == "Frame Border Division" {
+        tr!("frame-divide-border")
+    } else {
+        crate::localize(&sub.name)
+    }
+}
+
 /// How tall the Sub Tool palette's list shows in `room`: all of it when
 /// its `count` rows of `tall` points (and the Add Sub Tool row of `add`
 /// points) fit, else as many whole rows as fit, so no row is cut through
@@ -258,7 +268,7 @@ impl SuePaint {
         let range = entry.group_range(shown_group);
         let names: Vec<String> = entry.subs()[range.clone()]
             .iter()
-            .map(|sub| crate::localize(&sub.name))
+            .map(sub_tool_label)
             .collect();
         // Sample strokes when the entry is a painting tool's, whichever
         // sub tool is picked (Fill's Lasso fill is a Figure sub tool).
@@ -333,7 +343,14 @@ impl SuePaint {
                         Some(key) => format!("{name} ({key})"),
                         None => name.clone(),
                     };
-                    let response = response.on_hover_text(format!("{named}{steps}"));
+                    let tooltip = if sub.tool == crate::tools::Tool::Frame
+                        && sub.name == "Frame Border Division"
+                    {
+                        format!("{named}\n{}{steps}", tr!("frame-border-division"))
+                    } else {
+                        format!("{named}{steps}")
+                    };
+                    let response = response.on_hover_text(tooltip);
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::ListItem, true, chosen, &named)
                     });
@@ -640,7 +657,7 @@ impl SuePaint {
                 .layer_info(&cx.world.arena)
                 .filter(|info| info.id == layer)
                 .map_or_else(|| tr!("gradient"), |info| info.name),
-            (None, None) => crate::localize(&self.toolbox.current().name),
+            (None, None) => sub_tool_label(self.toolbox.current()),
         };
         if self.on_touch_sheet(ui) && transforming.is_none() {
             self.touch_tool_header(&mut inner, &sub_name, cx, theme);

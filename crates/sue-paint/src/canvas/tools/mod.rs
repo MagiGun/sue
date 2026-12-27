@@ -174,7 +174,7 @@ impl SuePaint {
             Some(Gesture::Pan { .. }) => self.pan_drag(pos),
             Some(Gesture::BrushSize { .. }) => self.brush_size_drag(pos),
             Some(Gesture::Rotate { .. }) => self.rotate_drag(pos, viewport, size),
-            Some(Gesture::Shape { .. }) => self.shape_drag(pos, viewport, size),
+            Some(Gesture::Shape { .. }) => self.shape_drag(pos, viewport, size, &cx.world.arena),
             Some(Gesture::SelectPaint { .. }) => self.select_paint_drag(pos, viewport, size),
             Some(Gesture::RulerPen { .. }) => self.ruler_pen_drag(pos, viewport, size),
             Some(Gesture::Comic(_)) => self.comic_drag(pos, viewport, size),
@@ -201,7 +201,7 @@ impl SuePaint {
     /// The box or line most tools drag out (a selection, a figure, a
     /// gradient, a ruler, a frame, a balloon, a dust box) carried on to
     /// `pos`.
-    fn shape_drag(&mut self, pos: Pos2, viewport: Rect, size: [u32; 2]) {
+    fn shape_drag(&mut self, pos: Pos2, viewport: Rect, size: [u32; 2], arena: &sue_core::Arena) {
         let (
             Some(Gesture::Shape {
                 tool,
@@ -216,7 +216,16 @@ impl SuePaint {
             return;
         };
         let p = doc.view.to_picture(viewport, size, pos);
-        *to = select::shape_end(*tool, sub, *from, p);
+        *to = if *tool == Tool::Frame {
+            let p = if sub.mode == 0 {
+                frame::snap(arena, doc, p)
+            } else {
+                p
+            };
+            frame::end(sub, *from, p, self.modifiers.shift)
+        } else {
+            select::shape_end(*tool, sub, *from, p)
+        };
     }
 
     /// An outline traced freehand (the lasso, the balloon pen, Text on

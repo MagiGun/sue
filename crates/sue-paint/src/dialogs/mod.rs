@@ -512,7 +512,7 @@ impl Dialog {
             )
             .room(COMMAND_BAR_ROOM)
             .enter_is_the_bodys(),
-            Dialog::CanvasProperties(_) => Look::new(tr!("canvas-properties"), Form, ok()),
+            Dialog::CanvasProperties(props) => Look::new(props.title(), Form, ok()),
             Dialog::Proof(_) => Look::new(tr!("color-profile-preview-settings"), Form, ok()),
             Dialog::PageSettings(_) => Look::new(tr!("change-page-settings"), Form, ok()),
             Dialog::StoryInfo(_) => Look::new(tr!("change-story-information"), Form, ok()),
@@ -898,7 +898,7 @@ impl SuePaint {
             Dialog::StoryInfo(info) => Self::story_info_ok(cx, &info),
             Dialog::StoryEditor(editor) => self.story_editor_ok(cx, editor),
             Dialog::Proof(profile) => self.proof_ok(profile),
-            Dialog::CanvasProperties(props) => Self::canvas_properties_ok(cx, &props),
+            Dialog::CanvasProperties(props) => self.canvas_properties_ok(cx, &props),
             Dialog::Convert(convert) => self.convert_ok(cx, &convert),
             Dialog::LinesTones(lines) => self.lines_tones_ok(cx, &lines),
             Dialog::Poses(library) => self.use_pose_library(cx, *library),

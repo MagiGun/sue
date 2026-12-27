@@ -6,30 +6,63 @@ use super::{Category, Rows};
 use crate::tools::{BALLOON_PEN, ColorPick, FRAME_PEN, POLYLINE_FRAME, SubTool, THOUGHT_TAIL};
 
 /// The Frame Border tool: how a panel is drawn or divided.
-pub(super) fn frame_properties(ui: &mut Ui, rows: &mut Rows<'_>, sub: &mut SubTool) {
+pub(super) fn frame_properties(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    sub: &mut SubTool,
+    defaults: [f32; 2],
+) {
     if sub.mode == 1 {
         // Frame Border Division: the gutters between the panels it cuts.
-        rows.slider(
+        rows.choice_u8(
             ui,
-            "frame-gutter-across",
+            "frame-division",
             Category::Operation,
-            &tr!("vertical-gutter"),
-            &mut sub.gutter[0],
-            0.0..=200.0,
-            &tr!("px"),
-            false,
+            &tr!("frame-dividing-method"),
+            &mut sub.kind,
+            &[
+                tr!("frame-divide-shared"),
+                tr!("frame-divide-duplicate"),
+                tr!("frame-divide-empty"),
+            ],
         );
-        rows.slider(
+        rows.check(
             ui,
-            "frame-gutter-down",
+            "frame-use-preferences",
             Category::Operation,
-            &tr!("horizontal-gutter"),
-            &mut sub.gutter[1],
-            0.0..=200.0,
-            &tr!("px"),
-            false,
+            &tr!("use-frame-preferences"),
+            Some(&tr!("frame-preferences-hint")),
+            &mut sub.preference_gutters,
         );
-        rows.hint(ui, &tr!("drag-line-across-panel-divide"));
+        let mut shown = if sub.preference_gutters {
+            defaults
+        } else {
+            sub.gutter
+        };
+        let mut change = false;
+        for ((id, label), value) in [
+            ("frame-gutter-across", tr!("pref-vertical-gutter")),
+            ("frame-gutter-down", tr!("pref-horizontal-gutter")),
+        ]
+        .into_iter()
+        .zip(&mut shown)
+        {
+            change |= rows.slider(
+                ui,
+                id,
+                Category::Operation,
+                label.trim_end_matches(':'),
+                value,
+                0.0..=500.0,
+                &tr!("px"),
+                false,
+            );
+        }
+        if change {
+            sub.gutter = shown;
+            sub.preference_gutters = false;
+        }
+        rows.hint(ui, &tr!("frame-cut-hint"));
         return;
     }
     let mut add = u8::from(sub.new_layer);

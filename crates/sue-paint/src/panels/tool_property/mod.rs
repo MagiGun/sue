@@ -935,7 +935,7 @@ impl SuePaint {
             Tool::Ruler => command = ruler::ruler_properties(ui, rows, sub),
             Tool::CorrectLine => correct::correct_line_properties(ui, rows, sub),
             Tool::Blend => paint::blend_properties(ui, rows, sub),
-            Tool::Frame => comic::frame_properties(ui, rows, sub),
+            Tool::Frame => comic::frame_properties(ui, rows, sub, self.frame_gutters),
             Tool::Balloon => comic::balloon_properties(ui, rows, sub),
             Tool::Text => text::text_properties(ui, rows, sub, self.typing.as_mut(), theme),
             // The Operation tool's four sub tools.

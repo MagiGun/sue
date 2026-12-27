@@ -480,6 +480,7 @@ impl SuePaint {
         theme: &Theme,
     ) {
         if !self.launcher
+            || self.typing.is_some()
             || self.gesture.is_some()
             || self.transform.is_some()
             || (sue_wm::widgets::is_touch(ui.ctx())
@@ -927,8 +928,89 @@ impl SuePaint {
         );
     }
 
-    /// The Text launcher, under the current text layer's words: edit
-    /// them, make them smaller or larger, set them upright or centered.
+    /// Toggle the palette directly. Running a menu command would save
+    /// the draft before its settings can be changed.
+    fn draft_detail(&mut self, screen: Rect, words: Rect) {
+        let detail = crate::dock::Palette::SubToolDetail;
+        if self.bare || self.touch.handheld {
+            self.toggle_sheet(crate::phone::Sheet::Desktop(detail));
+            return;
+        }
+        let fresh = !self.dock.has(detail);
+        self.toggle_palette(detail);
+        // Give a new floating palette the wider side. A docked
+        // palette or an existing window keeps its own position.
+        if fresh
+            && let Some((_, rect)) = self
+                .dock
+                .floating
+                .iter()
+                .find(|(panel, _)| *panel == detail)
+        {
+            let left = words.left() - screen.left();
+            let right = screen.right() - words.right();
+            let width = left.max(right).min(rect.width());
+            if width >= rect.width() * 0.65 {
+                let x = if left > right {
+                    screen.left()
+                } else {
+                    screen.right() - width
+                };
+                let next = Rect::from_min_size(pos2(x, rect.top()), vec2(width, rect.height()));
+                self.dock.set_floating_rect(detail, next);
+            }
+        }
+    }
+
+    /// A new draft has no layer until confirmed.
+    fn draft_launcher(
+        &mut self,
+        ui: &mut Ui,
+        mut viewport: Rect,
+        corners: &[Pos2; 4],
+        cx: &mut AppletContext<'_>,
+        theme: &Theme,
+    ) {
+        let detail = crate::dock::Palette::SubToolDetail;
+        let slots = [
+            Button::own("text.detail", Icon::Wrench, tr!("sub-tool-detail"))
+                .lit(self.palette_showing(detail)),
+            Button::own("text.ok", Icon::Confirm, tr!("ok")),
+            Button::own("text.cancel", Icon::Cancel, tr!("cancel")),
+        ]
+        .map(Slot::Button);
+        // At the bottom of the canvas put the bar above the text
+        // when possible, so it does not cover the line being typed.
+        if !sue_wm::widgets::is_touch(ui.ctx()) {
+            let (bar, _, _) = bar_rect(viewport, corners, slots.len(), 0, ui, theme);
+            let frame = Rect::from_points(corners);
+            let above = frame.top() - theme.space(Space::P4);
+            if bar.top() < frame.bottom()
+                && above - viewport.top() >= bar.height() + theme.space(Space::P8)
+            {
+                viewport.max.y = viewport.bottom().min(above);
+            }
+        }
+        let (clicked, bar) =
+            self.action_bar(touch::Kind::TextDraft, ui, viewport, corners, &slots, theme);
+        match clicked.as_deref() {
+            Some("launcher.text.detail") => {
+                let gap = theme.space(Space::P8);
+                let words = Rect::from_points(corners).union(bar);
+                self.draft_detail(ui.ctx().content_rect().shrink(gap), words.expand(gap));
+            }
+            Some("launcher.text.ok") => self.finish_typing(cx),
+            Some("launcher.text.cancel") => self.cancel_typing(cx),
+            _ => return,
+        }
+        if self.typing.is_none() || self.sheet.is_some() {
+            crate::lettering::release_editor(ui.ctx());
+        }
+        ui.ctx().request_repaint();
+    }
+
+    /// Show the draft's actions while typing and the layer's editing
+    /// actions once its text has been confirmed.
     pub(crate) fn text_launcher(
         &mut self,
         ui: &mut Ui,
@@ -951,6 +1033,13 @@ impl SuePaint {
         let Some(doc) = self.docs.get(self.active) else {
             return;
         };
+        if let Some(typing) = self.typing.as_ref() {
+            let [x0, y0, x1, y1] = typing.frame();
+            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+                .map(|[x, y]| doc.view.to_screen(viewport, size, pos2(x, y)));
+            self.draft_launcher(ui, viewport, &corners, cx, theme);
+            return;
+        }
         let Some(layer) = doc.layer else {
             return;
         };

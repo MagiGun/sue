@@ -210,6 +210,7 @@ impl SuePaint {
     }
 
     pub(super) fn frame(&mut self, ui: &mut Ui, cx: &mut AppletContext<'_>) {
+        self.frame_gutters = crate::comic::frame_gutters(cx);
         // Android can rotate or lose focus without delivering the
         // matching pointer release. Discard old coordinates before any
         // new input, changing the active document or hiding the dock.

@@ -122,6 +122,7 @@ fn sue_paint_stories_add_step_through_delete_and_export_pages() {
 
 #[test]
 fn sue_paint_makes_manga_frames_balloons_and_focus_lines() {
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
     let (mut runtime, root) = runtime("paint-manga");
     let ctx = egui::Context::default();
     let start = Instant::now();
@@ -202,10 +203,27 @@ fn sue_paint_makes_manga_frames_balloons_and_focus_lines() {
         };
     let middle = paint_middle(&runtime);
 
-    // A frame border folder of the manga layout: five panels.
+    // Choose the five-panel manga template explicitly.
     command(&mut runtime, "layer.new.frame");
-    step(&mut runtime, Vec::new());
-    step(&mut runtime, vec![key(egui::Key::Enter, plain)]);
+    for name in ["Single frame", "Manga page (2, 1, 2)", "OK"] {
+        for _ in 0..4 {
+            step(&mut runtime, Vec::new());
+        }
+        let output = ctx.run_ui(next_frame_input(&ctx, Vec::new()), |ui| {
+            runtime.ui(ui, &mut NoTextures, start);
+        });
+        let at = text_rects(&output)
+            .into_iter()
+            .find(|(text, _)| text == name)
+            .unwrap_or_else(|| panic!("the frame dialog shows {name}"))
+            .1
+            .center();
+        output.drop_without_applying_deltas();
+        let mut click = click_at(at);
+        for event in 0..3 {
+            step(&mut runtime, click(event));
+        }
+    }
     step(&mut runtime, Vec::new());
     let frame = layer_of(&runtime, sue_paint::manga::FRAME).expect("a frame layer");
     let panels = |runtime: &Runtime| {
@@ -1082,12 +1100,206 @@ fn frame_from(driver: &mut PaintDriver, a: Pos2, b: Pos2) -> (egui::Vec2, Pos2) 
     (scale, Pos2::new(x0 - a.x * scale.x, y0 - a.y * scale.y))
 }
 
+/// Setting up Comic Frame Panels, 2:39 and 3:37. Accept the frame and
+/// drag at once, without picking a tool or a panel first.
+#[test]
+fn frame_border_folder_starts_at_the_inner_border_and_cuts_into_masked_folders() {
+    use sue_paint::doc;
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = PaintDriver::new("frame-border-menu");
+    driver.command("story.add");
+    driver.settle(5);
+    let page = shown_page(&driver).unwrap();
+    let inner = sue_paint::story::borders(&driver.runtime.engine.world.arena, page)
+        .unwrap()
+        .inner;
+    let depth = driver.runtime.engine.history.depth();
+    driver.command("layer.new.frame");
+    driver.settle(5);
+    for label in [
+        "Single frame",
+        "Frame 1",
+        "Draw border",
+        "Line width",
+        "Anti-aliasing",
+    ] {
+        assert!(
+            driver.rect_of(label).is_some(),
+            "{label}: {:?}",
+            driver.texts
+        );
+    }
+    driver.click_text("OK");
+    let (line, original) = frame_panels(&driver).unwrap();
+    assert_eq!(original.len(), 1);
+    assert_eq!(panel_box(&original[0]), inner.map(f32::round));
+    let arena = &driver.runtime.engine.world.arena;
+    let folder = doc::folder_of(arena, line).unwrap();
+    assert_eq!(arena.get_by_id(folder).unwrap().name(), "Frame 1");
+    let mask = doc::mask_of(arena, folder).unwrap();
+    let center = [
+        (inner[0] + inner[2]) as i64 / 2,
+        (inner[1] + inner[3]) as i64 / 2,
+    ];
+    let cover = doc::raster(arena, mask).unwrap();
+    assert_eq!(doc::cover(cover, 0, 0), 0.0);
+    assert_eq!(doc::cover(cover, center[0], center[1]), 1.0);
+    assert_eq!(driver.runtime.engine.history.depth(), depth + 1);
+
+    let mid = paint_middle(&driver.runtime);
+    driver.drag(
+        mid - vec2(0.0, 60.0),
+        mid + vec2(0.0, 60.0),
+        egui::PointerButton::Primary,
+    );
+    let (copy_line, halves) = frame_panels(&driver).unwrap();
+    assert_eq!(halves.len(), 2);
+    assert_ne!(line, copy_line);
+    let arena = &driver.runtime.engine.world.arena;
+    let copy = doc::folder_of(arena, copy_line).unwrap();
+    assert_ne!(copy, folder);
+    let copy_mask = doc::mask_of(arena, copy).unwrap();
+    assert_ne!(copy_mask, mask);
+    let left = doc::raster(arena, mask).unwrap();
+    let right = doc::raster(arena, copy_mask).unwrap();
+    let gap = ((panel_box(&halves[0])[2] + panel_box(&halves[1])[0]) * 0.5) as i64;
+    for (x, coverage) in [
+        (gap - 80, [1.0, 0.0]),
+        (gap, [0.0, 0.0]),
+        (gap + 80, [0.0, 1.0]),
+    ] {
+        assert_eq!(
+            [
+                doc::cover(left, x, center[1]),
+                doc::cover(right, x, center[1])
+            ],
+            coverage
+        );
+    }
+    assert_eq!(driver.runtime.engine.history.depth(), depth + 2);
+    // Cut the other side, without changing the selected layer.
+    let at = mid + vec2(80.0, 0.0);
+    driver.drag(
+        at - vec2(30.0, 0.0),
+        at + vec2(30.0, 0.0),
+        egui::PointerButton::Primary,
+    );
+    assert_eq!(frame_panels(&driver).unwrap().1.len(), 3);
+    for _ in 0..2 {
+        driver.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
+        driver.settle(4);
+    }
+    assert_eq!(frame_panels(&driver), Some((line, original)));
+    assert!(driver.runtime.engine.world.arena.get_by_id(copy).is_err());
+    driver.step(vec![key(egui::Key::Y, egui::Modifiers::COMMAND)]);
+    driver.settle(4);
+    assert_eq!(frame_panels(&driver), Some((copy_line, halves)));
+    assert_eq!(
+        doc::mask_of(&driver.runtime.engine.world.arena, copy),
+        Some(copy_mask)
+    );
+}
+
+/// A lone illustration uses its full canvas. Keep two panels in one
+/// folder, then cut one away and duplicate the drawing into its own mask.
+fn test_gutters(driver: &mut PaintDriver, vertical: i64, horizontal: i64) {
+    for (path, width) in [
+        ("sue_paint.vertical_gutter", vertical),
+        ("sue_paint.horizontal_gutter", horizontal),
+    ] {
+        driver
+            .runtime
+            .engine
+            .world
+            .rice
+            .set(path, sue_rice::RiceValue::Int(width))
+            .unwrap();
+    }
+    driver.settle(4);
+}
+
+#[test]
+fn frame_border_full_canvas_can_mix_shared_and_independent_cuts() {
+    use sue_paint::doc;
+    let _english = sue_lang::scope(sue_lang::ENGLISH);
+    let mut driver = PaintDriver::new("frame-border-shared");
+    test_gutters(&mut driver, 12, 37);
+    let page = shown_page(&driver).unwrap();
+    driver.command("layer.new.frame");
+    driver.settle(4);
+    driver.click_text("Draw border");
+    driver.click_text("OK");
+    let (line, first) = frame_panels(&driver).unwrap();
+    let arena = &driver.runtime.engine.world.arena;
+    let folder = doc::folder_of(arena, line).unwrap();
+    let [w, h] = sue_model::picture::size(arena.get_by_id(page).unwrap()).unwrap();
+    assert_eq!(panel_box(&first[0]), [0.0, 0.0, w as f32, h as f32]);
+    assert!(
+        doc::raster(arena, line)
+            .unwrap()
+            .bytes()
+            .unwrap()
+            .iter()
+            .all(|&v| v == 0)
+    );
+    let mid = paint_middle(&driver.runtime);
+    driver.command("subtool.frame_border.Frame_Border_Division");
+    driver.settle(4);
+    driver.drag(
+        mid - vec2(0.0, 60.0),
+        mid + vec2(0.0, 60.0),
+        egui::PointerButton::Primary,
+    );
+    let (same_line, halves) = frame_panels(&driver).unwrap();
+    assert_eq!(same_line, line);
+    assert_eq!(halves.len(), 2);
+    let (left, right) = (panel_box(&halves[0]), panel_box(&halves[1]));
+    assert!(
+        (right[0] - left[2] - 12.0).abs() < 0.5,
+        "vertical space {left:?} {right:?}"
+    );
+    driver.command("layer.new.fill");
+    driver.settle(4);
+    driver.command("subtool.frame_border.Divide_Frame_Folder");
+    driver.settle(4);
+    driver.drag(
+        mid + vec2(50.0, 0.0),
+        mid + vec2(130.0, 0.0),
+        egui::PointerButton::Primary,
+    );
+    let (copy_line, panels) = frame_panels(&driver).unwrap();
+    assert_eq!(panels.len(), 3);
+    assert_eq!(panels[0], halves[0], "the uncut panel stays in place");
+    let mut rows = [panel_box(&panels[1]), panel_box(&panels[2])];
+    rows.sort_by(|a, b| a[1].total_cmp(&b[1]));
+    assert!(
+        (rows[1][1] - rows[0][3] - 37.0).abs() < 0.5,
+        "horizontal space {rows:?}"
+    );
+    let arena = &driver.runtime.engine.world.arena;
+    let copy = doc::folder_of(arena, copy_line).unwrap();
+    assert_ne!(folder, copy);
+    let art = |folder, line| {
+        doc::members(arena, page, folder)
+            .into_iter()
+            .find(|&id| id != line)
+            .unwrap()
+    };
+    let a = art(folder, line);
+    let b = art(copy, copy_line);
+    assert_ne!(a, b);
+    let pixels = |id| doc::raster(arena, id).unwrap().bytes().unwrap();
+    assert_eq!(pixels(a)[3], 255);
+    assert!(pixels(a) == pixels(b));
+}
+
 /// FGV-1: Divide Frame Border Equally cuts the panel picked into equal
 /// panels and Combine Frames makes panels picked (Shift adds) one; each
 /// is one undo step that undoes and redoes exactly.
 #[test]
 fn frames_divide_equally_and_combine_as_one_step_each() {
     let mut driver = PaintDriver::new("frame-commands");
+    test_gutters(&mut driver, 12, 37);
     let middle = paint_middle(&driver.runtime);
     let (a, b) = (middle - vec2(150.0, 90.0), middle + vec2(150.0, 90.0));
     let (scale, zero) = frame_from(&mut driver, a, b);
@@ -1133,7 +1345,10 @@ fn frames_divide_equally_and_combine_as_one_step_each() {
         ((left[2] - left[0]) - (right[2] - right[0])).abs() < 0.5,
         "equal: {left:?} {right:?}"
     );
-    assert!(right[0] > left[2], "a gutter between: {left:?} {right:?}");
+    assert!(
+        (right[0] - left[2] - 12.0).abs() < 0.5,
+        "preference for equal cuts {left:?} {right:?}"
+    );
     assert_eq!(driver.runtime.engine.history.depth(), depth + 1);
     let two = text_of(&driver);
     driver.step(vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);

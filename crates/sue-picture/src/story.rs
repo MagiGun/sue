@@ -10,6 +10,9 @@ use sue_model::picture;
 
 use crate::doc::{self, NewPicture};
 
+mod borders;
+pub use borders::{BorderSettings, InnerBorder};
+
 /// The class of a story.
 pub const STORY: &str = "sue.paint.story";
 /// Which edge the pages are bound on: `right` (manga, read right to left)
@@ -166,7 +169,12 @@ pub fn folio_for(arena: &Arena, page: EntityId) -> Option<(String, [f32; 2], f32
     let dpi = number(picture::DPI).unwrap_or(72.0) as f32;
     let mm = dpi / 25.4;
     let bleed = number(PAGE_BLEED).map_or(3.0 * mm, |value| value as f32 * mm);
-    let inner = number(PAGE_INNER).map_or(10.0 * mm, |value| value as f32 * mm);
+    let inner = if InnerBorder::of(entity).is_some() {
+        let borders = borders(arena, page)?;
+        borders.trim[3] - borders.inner[3]
+    } else {
+        number(PAGE_INNER).map_or(10.0 * mm, |value| value as f32 * mm)
+    };
     let size = folio.size * dpi / 72.0;
     // In the margin under the inner border, inside the finished page.
     let margin = if inner > size * 1.5 {
@@ -557,6 +565,14 @@ pub fn page_settings(
             ];
             edit = edit.then(doc::resize_canvas(arena, page, size, shift)?);
         }
+        // Changing the uniform inset in Change Page Settings replaces a
+        // custom border. A resolution-only change keeps its dimensions.
+        if let Ok(entity) = arena.get_by_id(page)
+            && InnerBorder::of(entity).is_some()
+            && BorderSettings::of(entity).inset_mm != inner
+        {
+            edit = InnerBorder::clear(edit, page);
+        }
         edit = edit
             .then(sue_core::txn::SetProperty::new(page, picture::DPI, dpi))
             .then(sue_core::txn::SetProperty::new(page, PAGE_BLEED, bleed))
@@ -659,26 +675,20 @@ pub const DEFAULT_BLEED_MM: f64 = 3.0;
 /// The inner border a page has when it says none, in millimeters.
 pub const DEFAULT_INNER_MM: f64 = 10.0;
 
-/// `page`'s [`Borders`], from its size, resolution, bleed and inner
-/// border. `None` when `page` is in no story, since only a story's pages
-/// are printed and cut.
+/// Printed pages have borders by default. A standalone picture only
+/// has them after the artist sets a border explicitly.
 #[must_use]
 pub fn borders(arena: &Arena, page: EntityId) -> Option<Borders> {
-    story_of(arena, page)?;
     let entity = arena.get_by_id(page).ok()?;
-    let [width, height] = picture::size(entity)?;
-    let number = |key: &str| entity.property(key).and_then(Value::as_f64);
-    let mm = number(picture::DPI).unwrap_or(72.0) / 25.4;
-    let (w, h) = (f64::from(width), f64::from(height));
-    // Never more than a page can hold: a quarter of its shorter side.
-    let most = w.min(h) / 4.0;
-    let bleed = (number(PAGE_BLEED).unwrap_or(DEFAULT_BLEED_MM) * mm).clamp(0.0, most);
-    let inner = bleed + (number(PAGE_INNER).unwrap_or(DEFAULT_INNER_MM) * mm).clamp(0.0, most);
-    let rect = |by: f64| [by as f32, by as f32, (w - by) as f32, (h - by) as f32];
-    Some(Borders {
-        trim: rect(bleed),
-        inner: rect(inner),
-    })
+    let settings = BorderSettings::of(entity);
+    if settings.inner.is_none() {
+        story_of(arena, page)?;
+    }
+    let dpi = entity
+        .property(picture::DPI)
+        .and_then(Value::as_f64)
+        .unwrap_or(72.0);
+    Some(settings.borders(picture::size(entity)?, dpi))
 }
 
 /// Where each of `count` pages stands in the Page Manager's webtoon view:

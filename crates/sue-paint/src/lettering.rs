@@ -460,6 +460,7 @@ impl SuePaint {
             && typing.holds(p)
         {
             typing.place = Some(typing.index_at(p));
+            typing.reading_focus = false;
             return;
         }
         self.finish_typing(cx);
@@ -716,6 +717,19 @@ impl Typing {
         self.lettering.spec()
     }
 
+    /// The dashed editing frame, also the anchor for its launcher.
+    /// Reuse the bounds of the current preview rather than laying out
+    /// the words again each time the caret blinks.
+    pub(crate) fn frame(&self) -> [f32; 4] {
+        let room = self.lettering.size * 0.5;
+        if let Some((_, _, [x0, y0, x1, y1])) = &self.drawn {
+            [x0 + room, y0 + room, x1 - room, y1 - room]
+        } else {
+            let [x, y] = self.lettering.at;
+            [x, y, x, y + self.lettering.size]
+        }
+    }
+
     fn slots(&self) -> Vec<sue_type::raster::CaretSlot> {
         sue_type::raster::caret_slots_runs(&self.spec(), &self.lettering.runs())
     }
@@ -760,6 +774,12 @@ impl Typing {
 /// The hidden text box that takes the typed keys.
 fn typing_id() -> egui::Id {
     egui::Id::unique("sue-paint-typing")
+}
+
+/// Release the canvas editor's keyboard as soon as the draft ends
+/// or a touch sheet opens over it.
+pub(crate) fn release_editor(ctx: &egui::Context) {
+    ctx.memory_mut(|memory| memory.surrender_focus(typing_id()));
 }
 
 impl SuePaint {
@@ -826,6 +846,15 @@ impl SuePaint {
     /// Ends the typing: the words are kept as one undo step (none when
     /// nothing changed).
     pub(crate) fn finish_typing(&mut self, cx: &mut AppletContext<'_>) {
+        self.end_typing(cx, true);
+    }
+
+    /// Discard the draft without creating a layer or recording an edit.
+    pub(crate) fn cancel_typing(&mut self, cx: &mut AppletContext<'_>) {
+        self.end_typing(cx, false);
+    }
+
+    fn end_typing(&mut self, cx: &mut AppletContext<'_>, keep: bool) {
         let Some(typing) = self.typing.take() else {
             return;
         };
@@ -838,11 +867,8 @@ impl SuePaint {
             return;
         };
         let active = std::mem::replace(&mut self.active, index);
-        self.keep_typed(cx, &typing);
-        self.active = active;
-    }
-
-    fn keep_typed(&mut self, cx: &mut AppletContext<'_>, typing: &Typing) {
+        // An edited layer is hidden while the live preview is on top.
+        // Cancel needs those pixels back, and OK needs them for undo.
         if let (Some(layer), Some(before)) = (typing.layer, typing.before.as_ref())
             && let Some(bytes) =
                 crate::doc::raster_mut(&mut cx.world.arena, layer).and_then(RasterTile2D::bytes_mut)
@@ -851,6 +877,13 @@ impl SuePaint {
             bytes.copy_from_slice(before);
             self.refresh_all(cx);
         }
+        if keep {
+            self.keep_typed(cx, &typing);
+        }
+        self.active = active;
+    }
+
+    fn keep_typed(&mut self, cx: &mut AppletContext<'_>, typing: &Typing) {
         let unchanged = typing.layer.is_some_and(|layer| {
             cx.world
                 .arena
@@ -907,10 +940,11 @@ impl SuePaint {
         let done = self.toolbox.tool() != crate::tools::Tool::Text
             || self.picture() != Some(typing.picture)
             || self.dialog.is_some()
-            || ui.input_mut(|input| {
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                    || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
-            });
+            || (self.sheet.is_none()
+                && ui.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                        || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                }));
         if done {
             self.finish_typing(cx);
             return;
@@ -932,8 +966,19 @@ impl SuePaint {
         let screen = |[x, y]: [f32; 2]| view.to_screen(viewport, size, pos2(x, y));
         let ctx = ui.ctx().clone();
         let id = typing_id();
+        let sheet = self.sheet.is_some();
+        if sheet {
+            release_editor(&ctx);
+        }
+        let placed = typing.place.is_some();
         if let Some(index) = typing.place.take() {
-            let mut state = egui::text_edit::TextEditState::load(&ctx, id).unwrap_or_default();
+            // The editor id is shared across sessions. A fresh draft
+            // must not bring back cancelled words through its local Undo.
+            let mut state = if typing.drawn.is_none() {
+                egui::text_edit::TextEditState::default()
+            } else {
+                egui::text_edit::TextEditState::load(&ctx, id).unwrap_or_default()
+            };
             state
                 .cursor
                 .set_char_range(Some(egui::text::CCursorRange::one(
@@ -988,9 +1033,9 @@ impl SuePaint {
                         .desired_rows(1)
                         .desired_width(1.0),
                 );
-                // The keys stay with the words until the typing ends (or
-                // while a reading is typed in Tool Property).
-                if !typing.reading_focus {
+                // Palette fields have their own keyboard. Restore the
+                // words' focus after a sheet closes or a field lets go.
+                if !sheet && !typing.reading_focus && (placed || !ctx.text_edit_focused()) {
                     response.request_focus();
                 }
                 response.changed()
@@ -1007,6 +1052,9 @@ impl SuePaint {
         if (edited || stale)
             && let Some([x0, y0, x1, y1]) = typing.area()
         {
+            // Keep the exact frame even at high zoom. Only the preview
+            // texture needs integer pixel bounds.
+            let frame = [x0, y0, x1, y1];
             let (x0, y0) = (x0.floor(), y0.floor());
             let (w, h) = (
                 (x1 - x0).ceil().max(1.0) as u32,
@@ -1017,15 +1065,12 @@ impl SuePaint {
             let (pixels, _) = shifted.draw(w, h);
             let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
             let texture = ctx.load_texture("sue-paint-typing", image, egui::TextureOptions::LINEAR);
-            typing.drawn = Some((
-                texture,
-                typing.lettering.clone(),
-                [x0, y0, x0 + w as f32, y0 + h as f32],
-            ));
+            typing.drawn = Some((texture, typing.lettering.clone(), frame));
         }
         let painter = ui.painter().with_clip_rect(viewport);
         if let Some((texture, _, [x0, y0, x1, y1])) = &typing.drawn {
-            let corners = [[*x0, *y0], [*x1, *y0], [*x1, *y1], [*x0, *y1]].map(screen);
+            let (x0, y0, x1, y1) = (x0.floor(), y0.floor(), x1.ceil(), y1.ceil());
+            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(screen);
             let mut mesh = egui::Mesh::with_texture(texture.id());
             let uvs = [
                 pos2(0.0, 0.0),
@@ -1044,15 +1089,9 @@ impl SuePaint {
             painter.add(egui::Shape::mesh(mesh));
         }
         // Clip Studio Paint's frame around the words being typed.
-        if let Some([x0, y0, x1, y1]) = typing.area() {
-            let room = typing.lettering.size * 0.5;
-            let corners = [
-                [x0 + room, y0 + room],
-                [x1 - room, y0 + room],
-                [x1 - room, y1 - room],
-                [x0 + room, y1 - room],
-            ]
-            .map(screen);
+        {
+            let [x0, y0, x1, y1] = typing.frame();
+            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(screen);
             let mut line = corners.to_vec();
             line.push(corners[0]);
             painter.extend(egui::Shape::dashed_line(

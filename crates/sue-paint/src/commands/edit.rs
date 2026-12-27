@@ -566,6 +566,14 @@ fn crop(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
 }
 
 fn canvas_properties(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    open_canvas_properties(paint, cx, false);
+}
+
+pub(super) fn open_canvas_properties(
+    paint: &mut SuePaint,
+    cx: &mut AppletContext<'_>,
+    crop_only: bool,
+) {
     let Some(picture) = paint.picture() else {
         return;
     };
@@ -585,6 +593,23 @@ fn canvas_properties(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'
         });
     paint.dialog = Some(Dialog::CanvasProperties(crate::dialogs::CanvasProperties {
         picture,
+        crop_only,
+        borders: entity.and_then(|page| {
+            let size = picture::size(page)?;
+            let mut settings = crate::story::BorderSettings::of(page);
+            if settings.inner.is_none() && crate::story::story_of(arena, picture).is_none() {
+                if !crop_only {
+                    return None;
+                }
+                let dpi = page
+                    .property(picture::DPI)
+                    .and_then(Value::as_f64)
+                    .unwrap_or(72.0);
+                settings.bleed_mm = 0.0;
+                settings.inner = Some(settings.dimensions(size, dpi));
+            }
+            Some((settings, size))
+        }),
         name: entity
             .map(|entity| entity.name().to_owned())
             .unwrap_or_default(),

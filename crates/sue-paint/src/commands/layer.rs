@@ -312,8 +312,17 @@ fn new_tone(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
     }
 }
 
-fn new_frame(paint: &mut SuePaint, _: &mut AppletContext<'_>, _: Call<'_>) {
-    paint.dialog = Some(Dialog::Frame(crate::comic::FrameSpec::default()));
+fn new_frame(paint: &mut SuePaint, cx: &mut AppletContext<'_>, _: Call<'_>) {
+    let Some(picture) = paint.picture() else {
+        return;
+    };
+    // Command-only recordings used the five-panel manga template. New
+    // recordings supply the chosen frame settings after opening.
+    paint.dialog = Some(Dialog::Frame(crate::comic::FrameSpec {
+        layout: paint.auto.replaying.then_some(5),
+        name: crate::comic::next_frame_name(&cx.world.arena, picture),
+        ..Default::default()
+    }));
 }
 
 /// Divide Frame Border Equally: asks how to cut the panel picked.

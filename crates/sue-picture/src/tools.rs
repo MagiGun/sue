@@ -428,6 +428,10 @@ impl Tool {
                     border("Rectangle Frame", 0),
                     border("Polyline frame", POLYLINE_FRAME),
                     border("Frame pen", FRAME_PEN),
+                    SubTool {
+                        kind: 1,
+                        ..border("Divide Frame Folder", 1)
+                    },
                     border("Frame Border Division", 1),
                 ]
             }
@@ -903,7 +907,8 @@ pub struct SubTool {
     /// What a ruler sub tool lays or does: the Special Ruler's kind
     /// (`rulers::Special::NAMES`) or the Perspective Ruler's process (0
     /// add a vanishing point, 1 delete one); for an eraser, how it erases
-    /// vector lines (`vector::Erase::NAMES`).
+    /// vector lines (`vector::Erase::NAMES`). For a frame cut, 0 keeps
+    /// one folder, 1 duplicates its contents and 2 starts an empty one.
     pub kind: u8,
     /// A perspective ruler keeps its eye level where it is while its
     /// vanishing points move (Fix eye level).
@@ -1031,6 +1036,9 @@ pub struct SubTool {
     /// The Frame Border tool's divide: the gap across and down between
     /// the panels it makes, in pixels (Vertical and Horizontal gutter).
     pub gutter: [f32; 2],
+    /// Read both gaps from the live Layer/Frame preferences until the
+    /// artist edits them on this cutter. Toggling back restores local widths.
+    pub preference_gutters: bool,
 }
 
 /// The Light table sub tool's click puts its layers back where they were
@@ -1185,6 +1193,7 @@ impl SubTool {
             add_points: false,
             connect: false,
             gutter: [20.0, 40.0],
+            preference_gutters: true,
         }
     }
 
