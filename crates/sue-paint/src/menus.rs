@@ -679,6 +679,7 @@ pub fn menus() -> Vec<Menu> {
                 ),
                 item("anim.cel.new"),
                 item("anim.cel.duplicate"),
+                item("anim.color_pins"),
                 sub(
                     &tr!("edit-track"),
                     vec![

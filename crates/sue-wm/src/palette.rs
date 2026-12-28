@@ -106,10 +106,24 @@ impl Palette {
     /// The entries matching the query, best first, as indices into `entries`.
     #[must_use]
     pub fn matches(&self, entries: &[PaletteEntry]) -> Vec<usize> {
+        let needle = self.query.trim().to_lowercase();
         let mut scored: Vec<(i32, usize)> = entries
             .iter()
             .enumerate()
-            .filter_map(|(index, entry)| Some((fuzzy_score(&self.query, &entry.label)?, index)))
+            .filter_map(|(index, entry)| {
+                let mut score = fuzzy_score(&self.query, &entry.label);
+                if !needle.is_empty() && !entry.aliases.is_empty() {
+                    for word in entry.aliases.split('|').map(str::trim) {
+                        // Do not let a fuzzy match cross into a second name.
+                        if word.to_lowercase().contains(&needle)
+                            && let Some(value) = fuzzy_score(&needle, word)
+                        {
+                            score = score.max(Some(value - 1));
+                        }
+                    }
+                }
+                score.map(|s| (s, index))
+            })
             .collect();
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         scored.into_iter().map(|(_, index)| index).collect()
@@ -332,10 +346,37 @@ mod tests {
 
     fn entry(label: &str) -> PaletteEntry {
         PaletteEntry {
+            aliases: String::new(),
             label: label.to_owned(),
             command: label.to_owned(),
             hint: String::new(),
         }
+    }
+
+    #[test]
+    fn alternate_names_find_the_same_action_once_and_keep_its_label() {
+        let mut item = entry("Auto Paint Frames");
+        item.aliases =
+            "Frame Range | AutoFill | Color Pins | Speedfill | Multi Frame Fill".to_owned();
+        let entries = [item, entry("AutoFill")];
+        let mut p = Palette::open();
+        for q in [
+            "Color Pins",
+            "speedfill",
+            "Frame Range",
+            "multi frame",
+            "paint fr",
+        ] {
+            p.set_query(q);
+            assert_eq!(p.matches(&entries), vec![0]);
+        }
+        p.set_query("autofill");
+        assert_eq!(p.matches(&entries), vec![1, 0]);
+        p.set_query("Pins speed");
+        assert!(p.matches(&entries).is_empty());
+        p.set_query("");
+        assert_eq!(p.matches(&entries), vec![0, 1]);
+        assert_eq!(entries[0].label, "Auto Paint Frames");
     }
 
     #[test]

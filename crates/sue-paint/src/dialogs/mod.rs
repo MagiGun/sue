@@ -15,6 +15,7 @@ pub(crate) mod assets;
 mod brush_install;
 mod canvas;
 mod color;
+mod color_pins;
 mod colorize;
 mod command_bar;
 mod comps;
@@ -204,6 +205,8 @@ pub(crate) enum Dialog {
     /// Edit, Colorize: the line art, the hint layer and the blur.
     Colorize(ColorizeDialog),
     Shade(Box<shading::Review>),
+    /// Paint regions on successive cels using editable color hints.
+    ColorPins(Box<color_pins::Review>),
     Companion,
     /// The Hand Scanner: the camera poses the 3D hand (its camera,
     /// tracker and the pose to go back to live on the studio).
@@ -605,6 +608,12 @@ impl Dialog {
             Dialog::Companion => {
                 Look::new(tr!("companion-title"), Form, Footer::close()).enter_is_the_bodys()
             }
+            Dialog::ColorPins(review) => Look::new(
+                tr!("color-pins-title"),
+                Width::Points(884.),
+                review.footer(),
+            )
+            .fixed(606.),
             Dialog::Shade(review) => Look::new(tr!("shade-title"), Form, review.footer()),
             Dialog::Colorize(_) => Look::new(tr!("colorize"), Form, Footer::none()),
             Dialog::HandScanner => Look::new(tr!("hand-scanner-title"), Wide, ok()),
@@ -658,7 +667,7 @@ impl SuePaint {
         // Show cel settings over the canvas, even when a separate export
         // window would come up behind the working window.
         .host(
-            if matches!(dialog, Dialog::Pressure(_))
+            if matches!(dialog, Dialog::Pressure(_) | Dialog::ColorPins(_))
                 || matches!(&dialog, Dialog::Anim(anim) if matches!(**anim, AnimDialog::Cels(_) | AnimDialog::GoToFrame(_) | AnimDialog::Camera(_)))
             {
                 DialogHost::Embedded
@@ -672,6 +681,9 @@ impl SuePaint {
         .resizable();
         if let Some(label) = &look.footer.accept {
             host = host.accept(label.clone());
+        }
+        if let Dialog::ColorPins(review) = &dialog {
+            host = host.accept_enabled(review.can_apply());
         }
         if let Dialog::Anim(anim) = &dialog {
             match anim.as_ref() {
@@ -693,8 +705,10 @@ impl SuePaint {
             // Never taller than the window less the dialog's own frame.
             let screen = ctx.content_rect();
             let room = screen.height() - theme.space(Space::P48) * 4.0;
-            let height = if matches!(dialog, Dialog::Poses(_) | Dialog::Views(_))
-                && screen.width().min(screen.height()) < 640.
+            let height = if matches!(
+                dialog,
+                Dialog::Poses(_) | Dialog::Views(_) | Dialog::ColorPins(_)
+            ) && screen.width().min(screen.height()) < 640.
             {
                 // Keep both the gallery and the confirmation row in reach
                 // when the phone turns sideways. Ask the host for its actual
@@ -831,6 +845,7 @@ impl SuePaint {
             Dialog::Perspective(perspective) => perspective_ui(ui, perspective, theme),
             Dialog::Correction(_, filter, ..) => self.correction_dialog_ui(ui, filter, cx, theme),
             Dialog::Companion => self.companion_panel(ui, cx, theme),
+            Dialog::ColorPins(review) => review.show(ui, theme, &cx.world.arena),
             Dialog::Shade(review) => review.show(ui, theme),
             Dialog::Colorize(colorize) => colorize_ui(ui, colorize, theme),
             Dialog::HandScanner => self.hand_scanner_ui(ui, cx, theme),
@@ -881,6 +896,16 @@ impl SuePaint {
 
     /// What OK (or Enter) does, for each kind of dialog.
     pub(crate) fn dialog_ok(&mut self, cx: &mut AppletContext<'_>, mut dialog: Dialog) {
+        if let Dialog::ColorPins(review) = &mut dialog {
+            let applied = self.color_pins_ok(cx, review);
+            if !applied {
+                self.auto.queue.clear();
+                self.dialog = Some(dialog);
+            } else {
+                self.record_dialog_closed(None);
+            }
+            return;
+        }
         if let Dialog::Shade(review) = &mut dialog {
             if review.started() {
                 self.dialog = Some(dialog);
@@ -950,6 +975,7 @@ impl SuePaint {
                 self.companion_dismiss();
                 cx.notify(tr!("companion-on"));
             }
+            Dialog::ColorPins(_) => unreachable!("color pins complete before recording"),
             Dialog::Shade(_) => unreachable!("shade completes before recording"),
             Dialog::Colorize(colorize) => self.colorize_ok(cx, &colorize),
             Dialog::HandScanner => self.hand_scanner_end(cx, true),
@@ -1026,6 +1052,7 @@ impl SuePaint {
             | Dialog::DivideFrame(_)
             | Dialog::SimpleTone(_)
             | Dialog::Anim(_)
+            | Dialog::ColorPins(_)
             | Dialog::Shade(_)
             | Dialog::Colorize(_) => {}
             Dialog::Companion => self.companion_dismiss(),

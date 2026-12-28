@@ -545,6 +545,100 @@ track or a stale `if_revision` rejects the edit. Use an actual start
 frame and an available destination. The same actions work on a World
 drawing plane converted to animation cels.
 
+## Make drawings, paint a sequence and check a shot
+
+MCP uses zero-based frames. Frame 0 here appears as frame 1 in Paint.
+Use `sue_canvas` with `{"action":"timeline","frames":24,"fps":12}` on a
+new picture. Send the following calls to `sue_cel`. Replace FOLDER with
+the `layer` returned by the first call.
+
+```json
+{"action":"folder","name":"A   Key poses"}
+{"action":"new","layer":"FOLDER","frame":0,"name":"A1"}
+{"action":"new","layer":"FOLDER","frame":4,"name":"A2"}
+```
+
+A drawing holds up to the next exposure or the end. Draw a separate ink
+contour in each `ink` layer with `sue_path` or `sue_ink` when `ink_editable`
+is true. For a small test, send the path below with INK set to the first
+ink UUID. For the second drawing, change the UUID and shift both vertical
+edges right by four pixels.
+
+```json
+{"layer":"INK","paths":[{"d":"M10 10 L70 10 L70 50 L10 50 Z","stroke":"#30203F","width":3}]}
+```
+
+Use `sue_cel` actions `list` and `inspect` to find the saved UUIDs. To
+show A1 again at frame 8, use `assign` with the A1 `cel` UUID. To create
+an independent copy use `duplicate`. A `blank` stops a hold. The `hold`
+action removes a boundary and extends the preceding drawing. An existing
+assignment needs `replace:true`. Check the key before replacing it.
+These edits leave the playhead in place.
+
+### Auto Paint Frames
+
+Use `sue_color_pins` with the animation folder UUID. A pin in this
+protocol is a color mark in **Animation > Auto Paint Frames**. The
+stable command ID is `anim.color_pins`.
+
+```json
+{"action":"candidates","layer":"FOLDER","frame":0}
+{"action":"preview","layer":"FOLDER","pins":[{"color":"#D58768","marks":[{"frame":0,"x":34,"y":25}]}]}
+```
+
+`candidates` supplies interior points and bounds in ink pixels before
+transforms. It can help a text-only agent locate a shape. `preview`
+reports unique drawings, targets, scores and unresolved regions. Inspect
+`summary.issues` and the issue list even when the first drawing looks
+correct. Use `offset` and `issue_offset` for later pages. Test a guide
+mark on a later frame of the same drawing sequence when a feature moves.
+A new pin can also have `"exclude":true` to reserve a highlight or a
+`swatch` UUID from `list` in place of a literal color.
+
+Repeat the selected preview request with action `apply`, no pagination
+and `if_revision` set to the preview revision. This saves the marks and
+writes the resolved areas as editable, masked fill layers below the ink.
+The source lines remain editable. One undo reverses the pass. Reused
+drawings show the same result at every exposure, even outside the range.
+Unresolved regions keep existing paint. Check sample pixels with
+`sue_inspect`, or render selected frames with `sue_preview`.
+
+Use `save_marks` to record instructions without tracking or painting.
+It returns `tracked:false`. A new mark receives a persistent ID on save
+or apply. Later corrections include that `id`, for example
+`{"id":1,"marks":[{"frame":4,"x":43,"y":24}]}`.
+`start_frame` and `end_frame` bound one pass inclusively. If a cut
+exceeds the reported drawing or memory limits, follow the shorter range
+in the error. `reverse:true` starts at the other end. Use a gap value of
+0 to 3 pixels where small breaks in the ink need closing.
+
+To remove generated paint for one saved mark, call `preview_clear` with
+`layer`, `pin` and the desired frame range. Check `fills` and
+`shared_drawings`. Repeat with `clear_fills` and `if_revision`. This
+keeps the mark, timing, ink and other fills. A modified or protected
+result can block the operation. Inspect the layers before retrying.
+
+### Move a 2D camera
+
+Use `sue_camera2d` for 2D Camera Folder shots. On a separate 1280 by
+960 picture with a timeline, start with
+`{"action":"new_camera","width":928,"height":580}`. Only the first
+camera can choose the shared output size. Pass the returned camera UUID
+as `folder` to `sue_layer` with `action:"move"` and the standalone art
+layer UUID. Then send the following to `sue_camera2d`.
+
+```json
+{"action":"key_camera","camera":"CAMERA","frame":0,"x":640,"y":480,"scale":1,"ease":"linear"}
+{"action":"key_camera","camera":"CAMERA","frame":12,"x":620,"y":444,"scale":1.16,"angle":-1.2}
+{"action":"inspect","camera":"CAMERA","frame":6}
+```
+
+The camera center uses picture pixels. Positive angles rotate the camera
+clockwise. Check `item.output_quad` for the four corners of the view
+before export. Inspection does not seek. Existing keys require
+`replace:true`. Use `remove_camera_key` to remove all camera channels
+at one exact frame. For 3D drawing planes use `sue_world`.
+
 ## Exchange cel timing
 
 On an open Paint canvas use `sue_file`. Start with an export to learn

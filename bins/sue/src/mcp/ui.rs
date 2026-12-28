@@ -61,12 +61,14 @@ fn page(mut rows: Vec<Json>, args: &Json) -> Json {
     let query = args["query"].as_str().unwrap_or("").trim().to_lowercase();
     if !query.is_empty() {
         rows.retain(|row| {
-            let text = ["label", "id", "group", "category", "summary", "applet"]
-                .iter()
-                .filter_map(|k| row[*k].as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase();
+            let text = [
+                "label", "id", "group", "category", "summary", "applet", "aliases",
+            ]
+            .iter()
+            .filter_map(|k| row[*k].as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
             query.split_whitespace().all(|term| text.contains(term))
         });
         // Keep visual/registry order for ties and preserve the original control handles.
@@ -75,7 +77,12 @@ fn page(mut rows: Vec<Json>, args: &Json) -> Json {
             let id = row["id"].as_str().unwrap_or_default().to_lowercase();
             if label == query || id == query {
                 0
-            } else if label.starts_with(&query) || id.starts_with(&query) {
+            } else if row["aliases"]
+                .as_str()
+                .is_some_and(|words| words.split('|').any(|w| w.trim().to_lowercase() == query))
+                || label.starts_with(&query)
+                || id.starts_with(&query)
+            {
                 1
             } else {
                 2
@@ -232,7 +239,15 @@ impl Session {
                         .iter()
                         .filter(|c| !c.flags.has(sue_wm::Flags::HIDDEN))
                     {
-                        self.catalog.push(json!({"applet":id,"id":c.name,"label":sue_paint::registry().label(c.name).unwrap_or_else(||sue_lang::text("paint",c.label)),"group":c.group,"family":c.flags.has(sue_wm::Flags::FAMILY)}));
+                        let mut info = json!({
+                            "applet":id,"id":c.name,
+                            "label":sue_paint::registry().label(c.name).unwrap_or_else(||sue_lang::text("paint",c.label)),
+                            "group":c.group,"family":c.flags.has(sue_wm::Flags::FAMILY)
+                        });
+                        if !c.alias_key.is_empty() {
+                            info["aliases"] = json!(c.aliases("paint"));
+                        }
+                        self.catalog.push(info);
                     }
                 } else {
                     for c in app.commands() {

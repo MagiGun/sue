@@ -43,6 +43,7 @@ impl Sheet {
         let mut palette = Palette::open();
         palette.set_query("new");
         let entry = |label: &str, hint: &str| PaletteEntry {
+            aliases: String::new(),
             label: label.to_owned(),
             command: label.to_owned(),
             hint: hint.to_owned(),

@@ -54,6 +54,7 @@ pub(crate) const MENU: &[&str] = &[
     "anim.layer.camera",
     "anim.cel.new",
     "anim.cel.duplicate",
+    "anim.color_pins",
     "anim.edit.delete",
     "anim.edit.cut",
     "anim.edit.copy",

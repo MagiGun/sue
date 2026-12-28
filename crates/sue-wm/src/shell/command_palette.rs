@@ -16,6 +16,7 @@ enum PaletteAction {
 
 fn entry(label: &str, hint: String) -> PaletteEntry {
     PaletteEntry {
+        aliases: String::new(),
         label: label.to_owned(),
         command: label.to_owned(),
         hint,
@@ -105,6 +106,7 @@ impl Shell {
                 entries.push((
                     PaletteEntry {
                         label: format!("{}: {}", manifest.title(), command.label),
+                        aliases: command.aliases,
                         command: command.command.clone(),
                         hint: command.hint.clone(),
                     },

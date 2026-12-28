@@ -121,6 +121,8 @@ pub struct Command<S: 'static> {
     pub name: &'static str,
     /// Its message in the studio's language namespace.
     pub label: &'static str,
+    /// Optional translation key for alternate search phrases.
+    pub alias_key: &'static str,
     /// Its group for the palette and for who owns it: `file`, `layer`.
     pub group: &'static str,
     /// Default chords as Settings writes them (`Ctrl+E`,
@@ -174,6 +176,7 @@ impl<S: 'static> Command<S> {
         Self {
             name,
             label,
+            alias_key: "",
             group,
             chords: "",
             icon: "",
@@ -192,6 +195,22 @@ impl<S: 'static> Command<S> {
         run: fn(&mut S, &mut AppletContext<'_>, Call<'_>),
     ) -> Self {
         Self::new(prefix, label, group, run).with(Flags::FAMILY)
+    }
+
+    /// Other names for this action, such as a tutorial or older menu label.
+    #[must_use]
+    pub const fn search_as(mut self, key: &'static str) -> Self {
+        self.alias_key = key;
+        self
+    }
+
+    /// Localized search terms for command palettes and other catalogs.
+    #[must_use]
+    pub fn aliases(&self, namespace: &'static str) -> String {
+        if self.alias_key.is_empty() {
+            return String::new();
+        }
+        sue_lang::text(namespace, self.alias_key)
     }
 
     /// The same command with these default chords.
@@ -401,6 +420,7 @@ impl<S: 'static> CommandRegistry<S> {
         self.listed()
             .filter(|command| command.flags.has(Flags::PALETTE))
             .map(|command| PaletteEntry {
+                aliases: command.aliases(self.namespace),
                 label: sue_lang::text(self.namespace, command.label),
                 command: command.name.to_owned(),
                 hint: shortcuts::chords_among(
@@ -797,6 +817,7 @@ mod tests {
             .unwrap();
         let _english = sue_lang::scope(sue_lang::ENGLISH);
         let entry = |label: &str, command: &str, hint: &str| PaletteEntry {
+            aliases: String::new(),
             label: label.to_owned(),
             command: command.to_owned(),
             hint: hint.to_owned(),

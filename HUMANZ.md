@@ -5378,3 +5378,27 @@ file tool reports source and output frame rates and the cropped size.
 Cycle copies preserve the exposure references. Sparse key selections
 are checked as a group. A newly created 3D drawing samples the current
 camera and rig before removing the source animation channels.
+
+### Auto Paint Frames
+
+`sue-picture::anim::color_pins` holds explicit marks against ink
+identities on the animation folder. A bounded review resolves unique
+drawings incrementally. It reads connected transparent spans, follows
+shape and movement, checks conflicting claims and expands paint under
+antialiased lines. Repeated regions can use corroborating pairs of
+details or distinct moving landmarks. Later explicit observations can
+disambiguate an earlier prediction. A repeated exposure contributes
+timing without duplicating paint. Tracking uses a separate budget for
+32-bit targets.
+
+The paint edit wraps bare ink where needed, preserves source identities
+and creates cropped fill masks. Repainting and clearing check the saved
+ownership and content before touching an existing result. A clear also
+checks for locks, references and manual changes. Saving instructions
+alone bypasses tracking. Preview textures cover the visible crop with a
+small border for panning.
+
+The Paint dialog, `sue_cel`, `sue_color_pins` and `sue_camera2d` use
+native animation transactions. English command aliases help searches
+from other painting programs without registering duplicate actions.
+See [Local MCP](docs/local-mcp.md) for revision checks and examples.

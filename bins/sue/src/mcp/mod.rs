@@ -1,10 +1,13 @@
 //! A local headless Sue session. Only sue-cli explicitly starts this
 //! service. The regular app and its live documents are never attached.
+mod camera2d;
+mod cels;
 mod document;
 mod files;
 mod ink;
 mod layers;
 mod paths;
+mod pins;
 mod protocol;
 mod ui;
 mod world;
@@ -72,6 +75,9 @@ fn registry() -> Vec<Tool> {
             Session::action,
         ),
         document::canvas_tool(),
+        camera2d::tool_spec(),
+        cels::cel_tool(),
+        pins::pins_tool(),
         document::preview_tool(),
         document::inspect_tool(),
         layers::layer_tool(),
@@ -208,7 +214,9 @@ impl Session {
         let mut session = Self {
             runtime,
             root,
-            workspace: workspace.to_owned(),
+            // Compare workspace inputs and their parent in the same path
+            // representation, including the verbatim prefix on Windows.
+            workspace: workspace.canonicalize().map_err(err)?,
             ctx: egui::Context::default(),
             painter: Graphics {
                 textures,
@@ -313,6 +321,14 @@ impl Session {
             return Err("A file picker is open. Use sue_file to answer or cancel.".into());
         }
         let data_edit = matches!(name, "sue_canvas" | "sue_action" | "sue_path")
+            || (name == "sue_color_pins"
+                && matches!(
+                    args["action"].as_str(),
+                    Some("apply" | "save_marks" | "clear_fills")
+                ))
+            || (name == "sue_camera2d"
+                && !matches!(args["action"].as_str(), Some("list" | "inspect")))
+            || (name == "sue_cel" && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_layer"
                 && !matches!(args["action"].as_str(), Some("list" | "inspect")))
             || (name == "sue_world" && !matches!(args["action"].as_str(), Some("list" | "rig")))

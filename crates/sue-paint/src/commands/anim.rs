@@ -1414,6 +1414,14 @@ pub(super) const COMMANDS: &[Command<SuePaint>] = &[
         "film",
         layer_camera,
     ),
+    c(
+        "anim.color_pins",
+        "color-pins-title",
+        "tool-fill",
+        |paint, cx, _| paint.open_color_pins(cx),
+    )
+    .with(Flags::PALETTE)
+    .search_as("auto-paint-terms"),
     c("anim.cel.new", "new-animation-cel", "cel-new", cel_new),
     c(
         "anim.cel.duplicate",

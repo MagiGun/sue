@@ -2610,3 +2610,30 @@ Use Animation > Playback Settings > Render Before Starting Playback
 when a shot stutters. You can stop during preparation. For delivery,
 set a different frame rate in Image Sequence. A two-second shot drawn
 at 12 fps exports as 60 images at 30 fps. It still lasts two seconds.
+
+### Auto Paint Frames
+
+Open **Animation > Auto Paint Frames** on an animation folder. Start
+with ink on transparency. Choose a color and tap inside the first
+closed shape. Try **Sweep** to give several areas the same color or
+**Keep Clear** for a reflection. A Project Color keeps the generated
+fill linked to its swatch.
+
+Use **Next Issue** to find a lost or conflicting match. Select the
+mark and use **Move Mark** to correct it on that drawing. A correction
+on a later drawing can guide the intervening poses. **Backward** starts
+from the far end. Check small shapes after a big turn or an occlusion.
+A plausible match can still be wrong. A gap setting of one to three
+pixels can bridge a small break without changing the ink.
+
+**Save marks only** stores the instructions. **Paint Frames** adds
+editable masked fills under the ink on the resolved drawings. A hold
+or a reused drawing shares that paint wherever it appears. Undo once
+to reverse the pass. Removing a mark keeps its paint. To remove the
+paint, select a saved mark, use **Clear Fills...** and review the count
+before confirming. Sue keeps the mark for the next pass.
+
+For a turning head, put rear hair in the lowest animation folder.
+Place the neck above it, then the face, then foreground locks. Draw the
+neck behind the jaw and continue the eyes behind the bangs. This lets
+you change one color without cutting holes in a different part.

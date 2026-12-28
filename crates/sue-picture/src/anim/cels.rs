@@ -9,11 +9,11 @@ pub mod drawing;
 
 pub use deletion::without_layers;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sue_core::txn::{Relate, Rename, SetExtension, SpawnEntity};
 use sue_core::{Arena, CHILD, Entity, EntityId, OrderKey, RasterTile2D, Relation};
-use sue_model::Sequence;
+use sue_model::{Sequence, SequenceEdit};
 
 use super::{Edit, assign, cel_at, cels, keys, length, timeline, track_of};
 use crate::composite::{FrameView, Skin};
@@ -147,7 +147,14 @@ fn empty_structure(
     name: &str,
     orders: &mut dyn Iterator<Item = OrderKey>,
 ) -> Result<(Edit, EntityId), String> {
-    let block = crate::doc::with_members(arena, picture, &[source]);
+    // A pin's fill belongs to that drawing. A fresh cel needs only its
+    // ink layers. Duplicate Cel still copies the fills and remaps the ids.
+    let mut block = crate::doc::with_members(arena, picture, &[source]);
+    block.retain(|&id| {
+        !arena
+            .get_by_id(id)
+            .is_ok_and(super::color_pins::is_pin_fill)
+    });
     let [width, height] = arena
         .get_by_id(picture)
         .ok()
@@ -239,7 +246,7 @@ pub fn new_cel_with_frame(
     folder: EntityId,
     frame: u32,
 ) -> Result<(Edit, EntityId, u32), String> {
-    add_cel(arena, picture, folder, frame, false)
+    add_cel(arena, picture, folder, frame, Placement::New)
 }
 
 /// Copy the drawing exposed at `frame` and assign the independent copy
@@ -254,7 +261,7 @@ pub fn duplicate_cel(
     folder: EntityId,
     frame: u32,
 ) -> Result<(Edit, EntityId, u32), String> {
-    add_cel(arena, picture, folder, frame, true)
+    add_cel(arena, picture, folder, frame, Placement::Duplicate)
 }
 
 pub(super) fn duplicate_source(
@@ -294,12 +301,57 @@ pub(super) fn duplicate_source(
     Ok(source)
 }
 
+/// Create a cel at exactly `frame`, even on an occupied key. This
+/// replaces the exposure only and keeps the old drawing available.
+/// Callers must confirm that replacing an assignment is intentional.
+///
+/// # Errors
+/// As for [`new_cel`].
+pub fn new_cel_at(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+    frame: u32,
+) -> Result<(Edit, EntityId), String> {
+    add_cel(arena, picture, folder, frame, Placement::Exact(None)).map(|(edit, cel, _)| (edit, cel))
+}
+
+/// Copy `source` from the same folder and expose the independent
+/// drawing at exactly `frame`. The same replacement rule as
+/// [`new_cel_at`] applies.
+///
+/// # Errors
+/// As for [`duplicate_cel`], including a source from another folder.
+pub fn duplicate_cel_at(
+    arena: &Arena,
+    picture: EntityId,
+    folder: EntityId,
+    frame: u32,
+    source: EntityId,
+) -> Result<(Edit, EntityId), String> {
+    add_cel(
+        arena,
+        picture,
+        folder,
+        frame,
+        Placement::Exact(Some(source)),
+    )
+    .map(|(edit, cel, _)| (edit, cel))
+}
+
+#[derive(Clone, Copy)]
+enum Placement {
+    New,
+    Duplicate,
+    Exact(Option<EntityId>),
+}
+
 fn add_cel(
     arena: &Arena,
     picture: EntityId,
     folder: EntityId,
     frame: u32,
-    duplicate: bool,
+    placement: Placement,
 ) -> Result<(Edit, EntityId, u32), String> {
     let sequence = timeline(arena, picture)
         .ok_or_else(|| tr!("make-timeline-first-animation-timeline-new"))?;
@@ -312,24 +364,26 @@ fn add_cel(
     // belong to another drawing entirely. Never copy a previous drawing
     // through an explicit blank or a stale link to a different folder.
     let exposure = cel_at(row, sequence.rate, frame);
-    let source = if duplicate {
-        Some(duplicate_source(arena, picture, folder, exposure)?)
-    } else {
-        None
+    let source = match placement {
+        Placement::New | Placement::Exact(None) => None,
+        Placement::Duplicate => Some(duplicate_source(arena, picture, folder, exposure)?),
+        Placement::Exact(Some(id)) => Some(duplicate_source(arena, picture, folder, Some(id))?),
     };
     // A hold can be split exactly where the artist clicked. An actual
     // assignment advances past consecutive keys. Fill a selected blank
     // in place, but never overwrite a planned drawing or a later blank.
     let length = length(arena, picture);
     let mut target = frame;
-    for (at, cel, wanted) in super::visible_keys(row, sequence.rate, frame..length) {
-        if at < target {
-            continue;
+    if !matches!(placement, Placement::Exact(_)) {
+        for (at, cel, wanted) in super::visible_keys(row, sequence.rate, frame..length) {
+            if at < target {
+                continue;
+            }
+            if at != target || (at == frame && cel.is_none() && wanted.is_none()) {
+                break;
+            }
+            target += 1;
         }
-        if at != target || (at == frame && cel.is_none() && wanted.is_none()) {
-            break;
-        }
-        target += 1;
     }
     if target >= length {
         return Err(tr!("no-free-cel-frame"));
@@ -531,41 +585,60 @@ pub fn rekeyed(arena: &Arena, picture: EntityId, from: &[EntityId], to: EntityId
 /// the timeline. `None` when `cel` is no cel of an animation folder.
 #[must_use]
 pub fn wrap_cel(arena: &Arena, picture: EntityId, cel: EntityId, folder: EntityId) -> Option<Edit> {
-    let parent = super::cel_folder(arena, cel)?;
-    track_of(timeline(arena, picture)?, parent)?;
-    let name = arena.get_by_id(cel).ok()?.name().to_owned();
-    let mut edit = Edit::new(tr!("create-folder-and-insert-layer")).then(Rename::new(folder, name));
-    // The layer tree belongs to the picture, including timelines kept
-    // aside. Preserve every exposure, label and blank when wrapping a
-    // shared cel. Editing just the source keeps the clip order intact.
+    wrap_cels(arena, picture, &[(cel, folder)])
+}
+
+/// Substitute all the new folder cels in a single delta per timeline.
+/// Separate edits prepared from the same sequence would lose earlier
+/// replacements. Keep clip identities, labels, holds and planned blanks.
+pub(super) fn wrap_cels(
+    arena: &Arena,
+    picture: EntityId,
+    pairs: &[(EntityId, EntityId)],
+) -> Option<Edit> {
+    let sequence = timeline(arena, picture)?;
+    let mut targets = HashMap::new();
+    let mut edit = Edit::new(tr!("create-folder-and-insert-layer"));
+    for &(cel, folder) in pairs {
+        let parent = super::cel_folder(arena, cel)?;
+        track_of(sequence, parent)?;
+        let entity = arena.get_by_id(cel).ok()?;
+        targets.insert(cel, (parent, folder));
+        edit = edit.then(Rename::new(folder, entity.name()));
+        if let Some(role) = drawing::Role::of(entity) {
+            use sue_core::txn::SetProperty;
+            edit = edit
+                .then(SetProperty::new(folder, drawing::PROPERTY, role.name()))
+                .then(SetProperty::remove(cel, drawing::PROPERTY));
+        }
+    }
     for entry in super::setup::timelines(arena, picture) {
         let owner = entry.aside.unwrap_or(picture);
         let Some(sequence) = timeline(arena, owner) else {
             continue;
         };
-        let Some(track) = track_of(sequence, parent) else {
-            continue;
-        };
-        if !sequence.tracks[track]
-            .clips()
+        let mut output = None;
+        for (index, track) in sequence
+            .tracks
             .iter()
-            .any(|clip| super::key_cel(clip) == Some(cel))
+            .enumerate()
+            .filter(|(_, t)| t.kind == super::CELS)
         {
-            continue;
-        }
-        let mut output = sequence.clone();
-        for clip in output.tracks[track].clips_mut() {
-            if super::key_cel(clip) == Some(cel) {
-                clip.source = folder;
+            let parent = super::track_folder(track);
+            for (i, clip) in track.clips().iter().enumerate() {
+                if let Some(&(from, to)) = super::key_cel(clip).and_then(|id| targets.get(&id))
+                    && Some(from) == parent
+                {
+                    let out = output.get_or_insert_with(|| sequence.clone());
+                    out.tracks[index].clips_mut()[i].source = to;
+                }
             }
         }
-        edit = edit.then(SetExtension::set(owner, output));
-    }
-    if let Some(role) = drawing::Role::of(arena.get_by_id(cel).ok()?) {
-        use sue_core::txn::SetProperty;
-        edit = edit
-            .then(SetProperty::new(folder, drawing::PROPERTY, role.name()))
-            .then(SetProperty::remove(cel, drawing::PROPERTY));
+        if let Some(output) = output
+            && let Some(change) = SequenceEdit::between(owner, tr!("edit-track"), sequence, &output)
+        {
+            edit = edit.then(change);
+        }
     }
     Some(edit)
 }
@@ -651,6 +724,49 @@ mod wrap_tests {
 
     use super::*;
     use crate::doc::{NewPicture, create};
+
+    #[test]
+    fn exact_cel_placement_replaces_only_the_exposure_and_keeps_both_source_drawings() {
+        let mut arena = Arena::new();
+        let (mut edit, page) = create(&NewPicture {
+            width: 8,
+            height: 8,
+            ..NewPicture::default()
+        })
+        .unwrap();
+        edit.apply(&mut arena).unwrap();
+        crate::anim::new_timeline(&arena, page, 12, 3)
+            .apply(&mut arena)
+            .unwrap();
+        let folder = crate::anim::track_folder(&timeline(&arena, page).unwrap().tracks[0]).unwrap();
+        let [a, b] = [0, 1].map(|frame| {
+            let (mut create, id) = new_cel(&arena, page, folder, frame).unwrap();
+            create.apply(&mut arena).unwrap();
+            id
+        });
+        let mut history = UndoStack::new();
+        let (copy, c) = duplicate_cel_at(&arena, page, folder, 1, a).unwrap();
+        history.apply(&mut arena, copy).unwrap();
+        let at = |arena: &Arena, frame: u32| {
+            let seq = timeline(arena, page).unwrap();
+            cel_at(&seq.tracks[0], seq.rate, frame)
+        };
+        assert_eq!(at(&arena, 0), Some(a));
+        assert_eq!(at(&arena, 1), Some(c));
+        assert!(cels(&arena, page, folder).contains(&b));
+        assert_ne!(c, a);
+        let (blank, d) = new_cel_at(&arena, page, folder, 0).unwrap();
+        history.apply(&mut arena, blank).unwrap();
+        assert_eq!(at(&arena, 0), Some(d));
+        assert_eq!(at(&arena, 2), Some(c));
+        assert!(new_cel_at(&arena, page, folder, 3).is_err());
+        assert!(duplicate_cel_at(&arena, page, folder, 0, page).is_err());
+        assert!(history.undo(&mut arena).unwrap());
+        assert!(history.undo(&mut arena).unwrap());
+        assert_eq!(at(&arena, 0), Some(a));
+        assert_eq!(at(&arena, 1), Some(b));
+        assert_eq!(cels(&arena, page, folder).len(), 2);
+    }
 
     #[test]
     fn a_cel_wrapped_in_a_folder_hands_the_folder_its_name_and_frames() {

@@ -460,6 +460,7 @@ fn the_palette_offers_what_it_offered() {
             "anim.storyboard.add",
             "anim.storyboard.prev",
             "anim.storyboard.next",
+            "anim.color_pins",
             "anim.drawing.key",
             "anim.drawing.breakdown",
             "anim.drawing.between",

@@ -13,6 +13,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Paint an animation across drawings. Mark closed areas, reserve
+  highlights, sweep through shapes and correct a match on a later
+  drawing. Undo a paint pass or clear one mark's generated fills.
+- Build and reuse animation cels, check color matches and key a
+  2D camera from Sue's local MCP tools.
+
 - Set up a 2D camera with a named folder and an output frame. Check the
   guides and the result through the camera. Prepare frames before
   playback and choose an output frame rate for image sequences.

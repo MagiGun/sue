@@ -634,6 +634,9 @@ pub struct ShellView {
 /// One entry of the command palette.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaletteEntry {
+    /// Alternative search phrases separated by a vertical bar. Only the
+    /// current display label appears in the command palette.
+    pub aliases: String,
     /// What the user reads, e.g. `Paint: Export .jxl`.
     pub label: String,
     /// The command an applet's [`SueApplet::command`] runs.

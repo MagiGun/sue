@@ -21,6 +21,7 @@
 
 pub mod audio;
 pub mod cels;
+pub mod color_pins;
 pub mod editing;
 mod index;
 pub mod motion;
